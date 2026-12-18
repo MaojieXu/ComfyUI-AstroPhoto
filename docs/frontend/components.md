@@ -1,6 +1,6 @@
 # 前端组件选择与官方源码复用
 
-[前端导航](../frontend_new.md) · [视觉规范](design.md) · [文件归属](architecture.md) · [功能接入](development.md)
+[前端导航](README.md) · [视觉规范](design.md) · [文件归属](architecture.md) · [功能接入](development.md)
 
 ## 组件复用顺序
 

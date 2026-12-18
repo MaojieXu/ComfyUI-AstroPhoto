@@ -1,31 +1,81 @@
 import { isRecord } from '@/api/errors'
-import type { NamedRecord, Page } from '../model/types'
+import { kinds, patterns } from '../model/equipmentFields'
+import type { Device, DeviceDetail, Detail, Impact, Page, Usage } from '../model/types'
+
+export function isId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+export function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function cursor(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && value.length > 0)
+}
 
 export function parsePage<T>(data: unknown, parse: (item: unknown) => T): Page<T> {
-  if (!isRecord(data) || !Array.isArray(data.items)
-    || typeof data.total !== 'number' || !Number.isSafeInteger(data.total) || data.total < 0
-    || !(data.next === null || (typeof data.next === 'string' && data.next))) {
+  if (!isRecord(data) || !Array.isArray(data.items) || !count(data.total) || !cursor(data.next_cursor))
     throw new TypeError('Invalid equipment page')
-  }
-  return { items: data.items.map(parse), total: data.total, next: data.next }
+  return { items: data.items.map(parse), total: data.total, next_cursor: data.next_cursor }
 }
 
-export function isId(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value)
+function named(data: unknown) {
+  return isRecord(data) && isId(data.id) && typeof data.name === 'string' && !!data.name.trim()
 }
 
-export function isNamedRecord(value: unknown): value is NamedRecord & Record<string, unknown> {
-  return isRecord(value) && isId(value.id) && typeof value.name === 'string'
-    && (typeof value.notes === 'string' || value.notes === null)
-    && typeof value.row_version === 'number' && Number.isSafeInteger(value.row_version) && value.row_version > 0
+export function base(data: unknown): data is Record<string, unknown> {
+  return isRecord(data) && named(data) && count(data.row_version) && data.row_version > 0
+    && (data.status === 'active' || data.status === 'inactive')
 }
 
-export function parseImpact(value: unknown) {
-  if (!isRecord(value) || typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token)
-    || !isRecord(value.references)) throw new TypeError('Invalid deletion impact')
-  const { trains, assets, attributes } = value.references
-  if (!Array.isArray(trains) || !Array.isArray(assets) || !Array.isArray(attributes)
-    || !trains.every(row => isRecord(row) && typeof row.name === 'string')
-    || !assets.every(isRecord) || !attributes.every(isRecord)) throw new TypeError('Invalid references')
-  return { token: value.token, references: { trains, assets, attributes } }
+export function detail(data: Record<string, unknown>): data is Record<string, unknown> & Detail {
+  return (data.notes === null || typeof data.notes === 'string')
+    && typeof data.created_at_utc === 'string' && typeof data.updated_at_utc === 'string'
+    && typeof data.has_capture_references === 'boolean'
+}
+
+function isDevice(data: unknown): data is Device {
+  return base(data) && typeof data.product_name === 'string' && kinds.some(kind => data.equipment_type === kind)
+}
+
+export function parseDevice(data: unknown) {
+  if (!isDevice(data)) throw new TypeError('Invalid device')
+  return data
+}
+
+function isDetail(data: unknown): data is DeviceDetail {
+  if (!isRecord(data) || !isDevice(data) || !detail(data) || !isRecord(data.specifications)) return false
+  const pattern = data.specifications.cfa_pattern
+  return (pattern === undefined || (data.equipment_type === 'camera' && patterns.some(p => p === pattern)))
+    && typeof data.type_change_allowed === 'boolean' && Array.isArray(data.usage_summary)
+    && data.usage_summary.every(named)
+}
+
+export function parseDeviceDetail(data: unknown) {
+  if (!isDetail(data)) throw new TypeError('Invalid device detail')
+  return data
+}
+
+function counts(data: unknown): data is Record<string, number> {
+  return isRecord(data) && Object.values(data).every(count)
+}
+
+export function parseUsage(data: unknown): Usage {
+  if (!isRecord(data) || !counts(data.counts) || !cursor(data.next_cursor)
+    || !Array.isArray(data.items) || !data.items.every(item => named(item) && item.relation === 'equipment_setup'))
+    throw new TypeError('Invalid usage')
+  return { counts: data.counts, next_cursor: data.next_cursor, items: data.items }
+}
+
+export function parseImpact(data: unknown): Impact {
+  if (!isRecord(data) || !isId(data.id) || !count(data.row_version) || !data.row_version
+    || !counts(data.counts) || !Array.isArray(data.blockers) || !data.blockers.every(code => typeof code === 'string'))
+    throw new TypeError('Invalid deletion impact')
+  const result = { id: data.id, row_version: data.row_version, counts: data.counts, blockers: data.blockers }
+  if (data.allowed === true && !data.blockers.length && typeof data.confirmation === 'string' && data.confirmation.trim())
+    return { ...result, allowed: true, confirmation: data.confirmation }
+  if (data.allowed === false && data.blockers.length && !('confirmation' in data))
+    return { ...result, allowed: false }
+  throw new TypeError('Invalid deletion confirmation')
 }

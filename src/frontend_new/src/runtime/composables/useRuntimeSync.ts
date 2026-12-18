@@ -19,7 +19,9 @@ interface Consumer {
   dispose(): void
 }
 
-export function useRuntimeSync(api: EventApi, owner: Owner) {
+export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
+  // Count accepted hints, not server revisions. A write can finish after a newer hint.
+  const changes: Record<ChangeScope, number> = { equipment: 0, library: 0 }
   const consumers = new Set<Consumer>()
   const { offline } = owner
   let sawConnectionEvent = false
@@ -39,13 +41,16 @@ export function useRuntimeSync(api: EventApi, owner: Owner) {
     if (!offline.value && !disposed) void owner.refresh().catch(() => undefined)
   }
 
-  const unsubscribe = subscribeRuntimeEvents(api, {
+  function invalidateScope(scope: ChangeScope) {
+    changes[scope]++
+    for (const consumer of consumers)
+      if (consumer.scope === scope) consumer.refresh()
+  }
+
+  const unsubscribe = api && subscribeRuntimeEvents(api, {
     currentStorage,
     checkIdentity,
-    changed(scope) {
-      for (const consumer of consumers)
-        if (consumer.scope === scope) consumer.refresh()
-    },
+    changed: invalidateScope,
     disconnected() {
       sawConnectionEvent = true
       owner.setOffline(true)
@@ -79,6 +84,7 @@ export function useRuntimeSync(api: EventApi, owner: Owner) {
     let target: Storage | undefined
     let running: AbortController | undefined
     let dirty = false
+    let reusable = false
 
     function cancel() {
       const previous = running
@@ -88,6 +94,7 @@ export function useRuntimeSync(api: EventApi, owner: Owner) {
     }
 
     function refresh() {
+      reusable = false
       if (!visible || !target || running) {
         if (running) dirty = true
         return
@@ -117,23 +124,35 @@ export function useRuntimeSync(api: EventApi, owner: Owner) {
       })
     }
 
+    function accept(data: T) {
+      if (!target || target !== currentStorage()) return
+      cancel()
+      state.value = { phase: 'ready', data }
+    }
+
     function reconcile() {
       const next = currentStorage()
       const allowed = next && (!options.instanceId || next.instanceId === options.instanceId)
         && (!options.capability || owner.state.value.snapshot?.capabilities[options.capability]?.available)
       const available = allowed ? next : undefined
       if (available === target) return
+      reusable = false
       cancel()
       target = available
       state.value = target ? { phase: 'stale' } : { phase: 'unavailable' }
       refresh()
     }
 
-    function setVisible(value: boolean) {
+    function setVisible(value: boolean, reuseIfClean = false) {
       if (!consumers.has(consumer) || visible === value) return
       visible = value
-      if (visible) refresh()
-      else {
+      if (visible) {
+        const last = state.value
+        if (reuseIfClean && reusable && last.phase === 'stale' && last.data !== undefined)
+          state.value = { phase: 'ready', data: last.data }
+        else refresh()
+      } else {
+        reusable = state.value.phase === 'ready'
         cancel()
         if (state.value.phase !== 'unavailable')
           state.value = { phase: 'stale', data: state.value.data }
@@ -152,17 +171,17 @@ export function useRuntimeSync(api: EventApi, owner: Owner) {
     }
     consumers.add(consumer)
     reconcile()
-    return { state: computed(() => state.value), setVisible, refresh, dispose: consumer.dispose }
+    return { state: computed(() => state.value), setVisible, refresh, accept, dispose: consumer.dispose }
   }
 
   function dispose() {
     if (disposed) return
     disposed = true
-    unsubscribe()
+    unsubscribe?.()
     unwatch()
     for (const consumer of consumers) consumer.dispose()
     owner.dispose()
   }
 
-  return { observe, checkIdentity, offline, dispose }
+  return { observe, invalidateScope, checkIdentity, offline, dispose, changeCount: (scope: ChangeScope) => changes[scope] }
 }

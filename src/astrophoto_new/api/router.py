@@ -7,14 +7,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from types import UnionType
-from typing import Literal
 
 from aiohttp import web
 from pydantic import TypeAdapter
 
 from ..core.concurrency import run_blocking
 from ..core.config.http import DEFAULT_JSON_LIMIT
-from ..core.error_catalog import ErrorCategory, ErrorCode
 from ..runtime import Runtime
 from ..schemas.common import InputModel, OutputModel, QueryModel
 from .dependencies import RequestContext, Scope, bind
@@ -37,14 +35,12 @@ class JsonRoute:
     target: BrowserTarget | None = None
     scope: Scope = Scope.STORAGE
     caller: CallerKind | None = None
-    field_error: ErrorCode | None = None
     status: ResultStatus = 200
     path_model: type[InputModel] | None = None
     query_model: type[QueryModel] | None = None
     body_model: type[InputModel] | None = None
     body_required: bool = False
     body_limit: int = DEFAULT_JSON_LIMIT
-    invalid_status: Literal[400, 422] = 422
     poll: bool = False
 
 
@@ -83,8 +79,6 @@ def _json_handler(runtime: Runtime, route: JsonRoute):
         raise ValueError("Only 204 routes omit the response model")
     if route.body_limit < 0 or (route.body_required and route.body_model is None):
         raise ValueError("Invalid JSON body declaration")
-    if route.field_error is not None and route.field_error.category != ErrorCategory.VALIDATION:
-        raise ValueError("Field errors must use a validation code")
     adapter = TypeAdapter(route.response_model) if route.response_model is not None else None
     asynchronous = inspect.iscoroutinefunction(route.action) or inspect.iscoroutinefunction(type(route.action).__call__)
 
@@ -95,7 +89,6 @@ def _json_handler(runtime: Runtime, route: JsonRoute):
             body_model=route.body_model,
             required=route.body_required,
             agent=caller.agent,
-            field_error=route.field_error,
         )
 
     def work(data: RequestData, caller: Caller, request_id: str) -> tuple[int, bytes]:
@@ -140,8 +133,7 @@ def _handler(runtime: Runtime, route: Route):
             return await serve(request)
 
     async def serve(request: web.Request) -> web.StreamResponse:
-        background = route.poll or (route.method == "GET" and "X-AstroPhoto-Background" in request.headers)
-        log = RequestLog(request.method, name, background, runtime.logging)
+        log = RequestLog(request.method, name, route.poll, runtime.logging)
         headers = {"X-Request-ID": log.request_id, "Cache-Control": "no-store"}
         native = NativeResponse(headers)
         with log.context(request.headers.get("traceparent", "")):
@@ -172,12 +164,8 @@ def _handler(runtime: Runtime, route: Route):
                 log.cancelled = True
                 raise
             except Exception as exc:
-                invalid_status = route.invalid_status if isinstance(route, JsonRoute) else 422
-                if isinstance(exc, web.HTTPClientError):
-                    log.error = invalid("request", "http_error")
-                    invalid_status = exc.status
-                else:
-                    log.error = request_failure(exc)
+                client_error = exc if isinstance(exc, web.HTTPClientError) else None
+                log.error = invalid("request", "http_error") if client_error is not None else request_failure(exc)
                 if native.stream is not None and native.stream.prepared:
                     # A second HTTP response cannot replace bytes already on the wire.
                     log.status = native.stream.status
@@ -188,7 +176,7 @@ def _handler(runtime: Runtime, route: Route):
                 response = error_response(
                     log.error,
                     log.request_id,
-                    invalid_status=invalid_status,
+                    client_error=client_error,
                     native=isinstance(route, NativeRoute),
                     public_fields=public_fields,
                 )

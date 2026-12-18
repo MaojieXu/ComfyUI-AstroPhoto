@@ -9,7 +9,7 @@ from astrophoto_new.mcp.registry import assemble
 
 
 def test_explicit_domains_validate_ownership_without_opening_storage(tmp_path):
-    app = Application(AppSettings(extension_id="test", version="test", data_home=tmp_path), trusted_local=True)
+    app = Application(AppSettings(data_home=tmp_path), trusted_local=True)
 
     def domain(key, owner):
         return SimpleNamespace(CATEGORY=key, DESCRIPTION=key, operations=lambda app: (sample_operation(f"{key}_get", owner),))

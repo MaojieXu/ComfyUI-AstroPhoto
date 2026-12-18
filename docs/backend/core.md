@@ -1,6 +1,6 @@
 # Core 基础能力
 
-[后端导航](../backend_new.md) · [开发环境](../development.md#开发实例) · [测试规范](../testing.md#运行与验证)
+[后端导航](README.md) · [开发环境](../development.md#开发实例) · [验证范围](../testing.md#选择验证范围)
 
 Core 收纳协议无关的基础能力。只在同类调用方确实共享语义时提取公共函数，领域状态、HTTP 错误映射、ORM 和宿主入口由各自模块维护。
 
@@ -33,7 +33,8 @@ raise AstroPhotoError(
 - 新增错误时在错误枚举中同时声明稳定字符串值和 `ErrorCategory`。使用已有分类前先核对语义，禁止重复值或传入裸错误码字符串。
 - 业务判断用枚举，协议输出取 `code.value`。仅在调用方需要独立捕获和处理时增加异常子类。
 - 文件和数据库适配器在知道操作含义的位置转换底层异常，使用 `raise ... from exc` 保留原因。配置校验只提取字段名与校验类型。
-- 默认异常文本仅含错误码。`details` 和 `diagnostic.observed` 仍可能包含敏感信息。HTTP、MCP、日志各自筛选可公开字段，不直接转发异常对象、输入或堆栈。
+- 默认异常文本仅含错误码。HTTP 和 MCP 通过 [public_error](../../src/astrophoto_new/core/error_details.py) 生成公开事实，日志独立筛选字段。三者对阶段和原因使用同一诊断标识规则 `[a-z][a-z0-9_]{0,63}`。格式检查不能代替受控来源，禁止用用户输入拼接标识。
+- 模型校验共用 `validation_failure`。跨字段约束用 PydanticCustomError 声明稳定类型，互斥或缺失的字段对可通过 `related_fields` 指定。只取声明字段、类型及受控字段对，不转发原始输入、异常消息、完整上下文或 `diagnostic.observed`。
 - 事务提交状态由事务所有者判断。记录实际观测到的阶段，不根据错误分类推测根因。日志失败不得触发已完成写入的重试。
 
 ## 7. 路径与文件操作
@@ -128,3 +129,11 @@ def example(settings: AppSettings, runtime_id: str, request_id: str) -> None:
 - 普通事件直接交给选定的会话。若渲染期间会话关闭，事件携带原运行编号回退至标准错误流，不写入其他会话。
 - 写入与快照共享 Handler 锁。短写、写入或刷新失败会关闭故障流，本会话后续事件只向 stderr 输出过滤后的内容。锁内不再次调用 logging。关闭流报错但句柄已关闭时只记录诊断；仍打开则保留仅用于再次关闭的引用，应用关闭重试前不释放根锁。
 - 需要明确写入回执时检查 `session.record(...)` 的布尔值。`session.available` 表示文件流可用，`session.snapshot()` 返回文件名和当前完整文件字节，不可用时抛出 `OSError`。调用方负责下载权限及大文件读取的调度。
+
+### 故障排查与上报
+
+1. 记录操作入口、复现步骤、发生时间和时区、预期与实际结果。保留界面或客户端返回的错误码和关联编号。
+2. 用当前实例的 `runtime_id` 在数据根的 `logs/` 下定位对应 JSONL。开发实例默认查 `.artifact/dev-home/.astrophoto/logs/`。宿主未启动或文件日志不可用时查看宿主标准错误输出，记录在哪一步中断。
+3. 按 UTC 时间、`source` 和 `event_name` 缩小范围，再用 `attributes` 中已有的 `request_id`、`mcp_call_id` 或 `operation_id` 串联事件。核对失败前后的 `stage`、`reason_code` 和 `outcome`，检查后续是否恢复。
+4. 分开说明已观察的事实和仍缺少的证据。例如 MCP 监听失败时，单独查看存储状态。写入结果未确认时，先用业务凭据查询，避免重复提交。
+5. 上报时附复现步骤和少量相关日志行，注明重复次数和恢复情况。分享前去除凭据、本地目录、文件名及其他私人信息，由用户决定是否提交。

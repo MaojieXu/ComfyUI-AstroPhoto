@@ -8,6 +8,7 @@ from enum import StrEnum
 from ..core.error_catalog import ErrorCode
 from ..core.errors import AstroPhotoError, FailureEvidence
 from ..runtime import Runtime
+from ..services import Services
 from ..storage.runtime import StorageBinding
 from .middleware.security import Caller
 
@@ -23,6 +24,13 @@ class RequestContext:
     request_id: str
     caller: Caller
     storage: StorageBinding[object] | None
+
+
+def require_services(context: RequestContext) -> Services:
+    binding = context.storage
+    if binding is None or not isinstance(binding.services, Services):
+        raise AstroPhotoError(ErrorCode.STORAGE_NOT_OPEN)
+    return binding.services
 
 
 @contextmanager

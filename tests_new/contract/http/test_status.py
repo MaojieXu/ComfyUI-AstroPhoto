@@ -19,7 +19,7 @@ LOCAL = {"X-AstroPhoto-Local": "1"}
 
 
 def application(root, *, trusted=True):
-    return Application(AppSettings(extension_id="test", version="1", data_home=root), trusted_local=trusted, services=Probe)
+    return Application(AppSettings(data_home=root), trusted_local=trusted, services=Probe)
 
 
 def storage_routes():

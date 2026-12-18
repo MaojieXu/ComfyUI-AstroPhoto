@@ -100,7 +100,7 @@ it('withholds both copy actions until a new successful status and detail follow 
 })
 
 it.each([
-  ['INVALID_CONFIG', 'Invalid MCP port'],
+  ['INVALID_CONFIG', 'Invalid MCP configuration'],
   ['UNTRUSTED_DEPLOYMENT', 'This deployment'],
   ['GUIDE_INVALID', 'MCP guide'],
 ])('avoids ineffective retries for %s', async (code, text) => {
@@ -110,6 +110,23 @@ it.each([
   await vi.waitFor(() => expect(document.body.textContent).toContain(text))
   expect(button('Retry startup')).toBeUndefined()
   expect(button('Check again')).toBeDefined()
+})
+
+it.each([
+  [['port'], 'Invalid MCP port', 'MCP 端口配置无效'],
+  [['graceful_shutdown_seconds'], 'Invalid MCP shutdown timeout', 'MCP 关闭超时配置无效'],
+  [['graceful_shutdown_seconds', 'port'], 'Invalid MCP port and shutdown timeout', 'MCP 端口和关闭超时配置无效'],
+  [['private-value'], 'Invalid MCP configuration', 'MCP 配置无效'],
+] as const)('explains invalid settings %j in both languages', async (fields, en, zh) => {
+  for (const locale of ['en', 'zh'] as const) {
+    fixture = mountConnection(locale, true)
+    fixture.details.mockResolvedValueOnce(Response.json({ ...failed, error: { code: 'INVALID_CONFIG', fields } }))
+    fixture.trigger.click()
+    await vi.waitFor(() => expect(document.body.textContent).toContain(locale === 'zh' ? zh : en))
+    expect(document.body.textContent).not.toContain('private-value')
+    expect(button(locale === 'zh' ? '重试启动' : 'Retry startup')).toBeUndefined()
+    if (locale === 'en') fixture.dispose()
+  }
 })
 
 it('does not guess an unknown port or claim a successful start from HTTP 200', async () => {

@@ -1,6 +1,5 @@
 """The four public protocol tools and their sanitized error boundary."""
 
-import re
 from collections.abc import Callable
 from uuid import uuid4
 
@@ -11,11 +10,11 @@ from pydantic import Field
 
 from ..core.concurrency import run_blocking
 from ..core.error_catalog import ErrorCode
-from ..core.error_details import PUBLIC_TOKEN, public_reference
 from ..core.errors import AstroPhotoError
-from ..core.logging import fallback, get_logger
+from ..core.logging import current_request_id, fallback, get_logger, log_context
 from ..schemas.common import Empty, InputModel
 from .discovery import ENTRIES, Catalog, PublicTool, validate
+from .recovery import tool_error
 
 
 class CategoryRequest(InputModel):
@@ -27,25 +26,9 @@ class Call(InputModel):
     arguments: dict[str, object] = Field(default_factory=dict)
 
 
-async def failure(exc: AstroPhotoError) -> ToolResult:
-    request_id = str(uuid4())
-    code = exc.code.value
-    error: dict[str, object] = {"code": code, "message": code}
-    if exc.code == ErrorCode.WRITE_UNCONFIRMED and exc.details:
-        if reference := public_reference(exc.details):
-            error["details"] = reference
-    elif exc.code == ErrorCode.INVALID_REQUEST and exc.details:
-        details = {}
-        for key in ("field", "validation_type"):
-            value = exc.details.get(key)
-            if isinstance(value, str) and PUBLIC_TOKEN.fullmatch(value):
-                details[key] = value
-        if details:
-            error["details"] = details
-    if exc.diagnostic:
-        for key, value in (("stage", exc.diagnostic.stage), ("reason_code", exc.diagnostic.reason_code)):
-            if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", value):
-                error[key] = value
+async def failure(exc: AstroPhotoError, public_fields: frozenset[str] = frozenset(), operation: str = "") -> ToolResult:
+    request_id = current_request_id()
+    error = tool_error(exc, public_fields, operation)
     try:
         await run_blocking(
             lambda: get_logger(__name__).warning("mcp.tool_failed", source="mcp", request_id=request_id, error=exc), source="mcp"
@@ -57,13 +40,15 @@ async def failure(exc: AstroPhotoError) -> ToolResult:
 
 class PublicTools(Middleware):
     async def on_call_tool(self, context, call_next) -> ToolResult:
-        if context.message.name not in ENTRIES:
-            return await failure(AstroPhotoError(ErrorCode.UNKNOWN_TOOL))
-        return await call_next(context)
+        with log_context(request_id=str(uuid4())):
+            if context.message.name not in ENTRIES:
+                return await failure(AstroPhotoError(ErrorCode.UNKNOWN_TOOL))
+            return await call_next(context)
 
 
 class Entry(Tool):
     invoke: Callable[[dict[str, object]], str | dict[str, object]] = Field(exclude=True)
+    parameter_fields: Callable[[str], frozenset[str]] = Field(exclude=True)
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         try:
@@ -72,7 +57,11 @@ class Entry(Tool):
                 return ToolResult(content=result)
             return ToolResult(structured_content=result)
         except AstroPhotoError as exc:
-            return await failure(exc)
+            name = arguments.get("name") if self.name == PublicTool.CALL else None
+            fields = self.parameter_fields(name) if isinstance(name, str) else frozenset()
+            if exc.code == ErrorCode.INVALID_REQUEST:
+                fields = fields.union(self.parameters["properties"])
+            return await failure(exc, fields, name if isinstance(name, str) else "")
         except Exception:
             return await failure(AstroPhotoError(ErrorCode.INTERNAL_ERROR))
 
@@ -109,5 +98,6 @@ def register_entrypoints(server: FastMCP, catalog: Catalog, guide: str) -> None:
                 parameters=model.model_json_schema(),
                 annotations={"readOnlyHint": name != PublicTool.CALL, "openWorldHint": False},
                 invoke=action,
+                parameter_fields=catalog.parameter_fields,
             )
         )

@@ -82,6 +82,8 @@ def _connect(path: Path, *, read_only: bool, settings: DatabaseSettings) -> sqli
             isolation_level=None,
         )
         try:
+            # UDFs belong to each physical connection, including NullPool readers.
+            connection.create_function("astrophoto_casefold", 1, str.casefold, deterministic=True)
             connection.execute(f"PRAGMA foreign_keys={FOREIGN_KEYS}")
             if not read_only:
                 connection.execute(f"PRAGMA synchronous={SYNCHRONOUS}")

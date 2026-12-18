@@ -6,6 +6,7 @@ from pydantic import Field
 from .common import OutputModel
 
 type ListenerState = Literal["stopped", "starting", "running", "failed", "stopping"]
+type ListenerConfigField = Literal["port", "graceful_shutdown_seconds"]
 
 
 class StorageStatus(OutputModel):
@@ -41,6 +42,7 @@ class ClientActivity(OutputModel):
 class ListenerError(OutputModel):
     code: str = Field(pattern="^[A-Z][A-Z0-9_]*$")
     port: int | None = Field(default=None, ge=1, le=65535)
+    fields: list[ListenerConfigField] | None = None
 
 
 class McpDetails(OutputModel):

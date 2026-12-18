@@ -39,7 +39,7 @@ it('preserves independent availability, absent capabilities and unknown reasons'
 
 it('does not infer equipment setups from an unrelated capability', () => {
   const snapshot = parseRuntimeStatus({
-    ...readyStatus(), capabilities: { optical_trains: { available: true } },
+    ...readyStatus(), capabilities: { equipment: { available: true } },
   })
   expect(snapshot.capabilities.equipment_setups).toBeUndefined()
 })
@@ -71,8 +71,8 @@ it.each([
   expect(() => parseRuntimeStatus({ ...readyStatus(), ...fields })).toThrow(TypeError)
 })
 
-it.each([null, [], { extension: { id: 'ComfyUI_AstroPhoto' }, api_version: 'v1', status: 'ok' }])(
-  'rejects an invalid or legacy response %j', value => {
+it.each([null, [], {}])(
+  'rejects an invalid response %j', value => {
     expect(() => parseRuntimeStatus(value)).toThrow(TypeError)
   },
 )

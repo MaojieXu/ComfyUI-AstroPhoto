@@ -1,10 +1,11 @@
 """Create a new staged database or inspect an existing one without repairing it."""
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import Connection, Engine, inspect, select
+from sqlalchemy import Connection, Engine, Inspector, Table, UniqueConstraint, inspect, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.types import NullType
 
@@ -15,14 +16,29 @@ from .engine import create_database_engine, create_empty_database_file, enable_w
 from .errors import translate_database_errors
 from .models import Base, StorageIdentity
 
-SCHEMA_REVISION = 1
-
 
 @dataclass(frozen=True, slots=True)
 class DatabaseHealth:
-    revision: int
     journal_mode: str
     foreign_keys: bool
+
+
+def _check_constraints(inspector: Inspector, table: Table, stage: str) -> None:
+    unique = {tuple(c.columns.keys()) for c in table.constraints if isinstance(c, UniqueConstraint)}
+    if unique and not unique.issubset(tuple(c["column_names"]) for c in inspector.get_unique_constraints(table.name)):
+        raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "unique_constraint_missing"))
+
+    # Empty member tables pass foreign_key_check even if a delete action is wrong.
+    expected = {
+        (tuple(fk.column_keys), fk.referred_table.name, tuple(e.column.name for e in fk.elements), fk.ondelete or "NO ACTION")
+        for fk in table.foreign_key_constraints
+    }
+    actual = {
+        (tuple(fk["constrained_columns"]), fk["referred_table"], tuple(fk["referred_columns"]), fk["options"].get("ondelete", "NO ACTION"))
+        for fk in inspector.get_foreign_keys(table.name)
+    }
+    if actual != expected:
+        raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "foreign_key_mismatch"))
 
 
 def _check_structure(connection: Connection, stage: str) -> None:
@@ -45,6 +61,11 @@ def _check_structure(connection: Connection, stage: str) -> None:
                 raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "column_mismatch"))
         if inspector.get_pk_constraint(table.name)["constrained_columns"] != table.primary_key.columns.keys():
             raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "primary_key_mismatch"))
+        if table.dialect_options["sqlite"]["autoincrement"]:
+            ddl = connection.exec_driver_sql("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table.name,)).scalar_one()
+            if not re.search(r"\bAUTOINCREMENT\b", ddl, re.IGNORECASE):
+                raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "autoincrement_missing"))
+        _check_constraints(inspector, table, stage)
 
     checks = inspector.get_check_constraints(StorageIdentity.__tablename__)
     if not any("".join(check["sqltext"].lower().split()) == "id=1" for check in checks):
@@ -67,17 +88,6 @@ def _check_structure(connection: Connection, stage: str) -> None:
         raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "foreign_key_parent_missing"))
 
 
-def _check_identity_and_revision(connection: Connection, instance_id: str, *, stage: str, full: bool) -> int:
-    revision = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
-    if revision != SCHEMA_REVISION:
-        evidence = FailureEvidence(stage, "revision_mismatch", {"expected": SCHEMA_REVISION, "actual": revision})
-        raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=evidence)
-    if full:
-        _check_structure(connection, stage)
-    verify_identity(connection, instance_id, stage=stage)
-    return revision
-
-
 def verify_identity(connection: Connection, instance_id: str, *, stage: str) -> None:
     """Check the file backing this transaction, including after a NullPool reconnect."""
     try:
@@ -96,11 +106,14 @@ def verify_identity(connection: Connection, instance_id: str, *, stage: str) -> 
 
 def validate_backup_source(connection: Connection, instance_id: str) -> None:
     """Check ownership and structure in the read snapshot used for copying. Non-WAL sources are valid."""
-    _check_identity_and_revision(connection, instance_id, stage="validate_backup_source", full=True)
+    _check_structure(connection, "validate_backup_source")
+    verify_identity(connection, instance_id, stage="validate_backup_source")
 
 
 def _inspect_database(connection: Connection, instance_id: str, *, stage: str, full: bool) -> DatabaseHealth:
-    revision = _check_identity_and_revision(connection, instance_id, stage=stage, full=full)
+    if full:
+        _check_structure(connection, stage)
+    verify_identity(connection, instance_id, stage=stage)
     mode = connection.exec_driver_sql("PRAGMA journal_mode").scalar_one()
     if mode != JOURNAL_MODE.lower():
         raise AstroPhotoError(ErrorCode.DATABASE_WAL_UNAVAILABLE, diagnostic=FailureEvidence(stage, "wal_unavailable"))
@@ -120,7 +133,7 @@ def _inspect_database(connection: Connection, instance_id: str, *, stage: str, f
             raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=evidence) from exc
         if violation is not None:
             raise AstroPhotoError(ErrorCode.DATABASE_INVALID, diagnostic=FailureEvidence(stage, "foreign_key_violation"))
-    return DatabaseHealth(revision, mode, foreign_keys)
+    return DatabaseHealth(mode, foreign_keys)
 
 
 def create_database(path: Path, instance_id: str, *, settings: DatabaseSettings = DEFAULT_DATABASE) -> None:
@@ -136,7 +149,6 @@ def create_database(path: Path, instance_id: str, *, settings: DatabaseSettings 
             with connection.begin():
                 Base.metadata.create_all(connection)
                 connection.execute(StorageIdentity.__table__.insert(), {"instance_id": instance_id})
-                connection.exec_driver_sql(f"PRAGMA user_version={SCHEMA_REVISION}")
                 _inspect_database(connection, instance_id, stage=stage, full=True)
     finally:
         engine.dispose()

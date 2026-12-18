@@ -1,10 +1,12 @@
 # HTTP 接入与目标身份
 
-[后端导航](../backend_new.md) · [开发环境](../development.md#开发实例) · [测试规范](../testing.md#运行与验证)
+设备和组合路径使用 `/equipment/12`、`/equipment-setups/7` 形式的正十进制整数，不允许前导零。成员 ID 和写入回执中的业务 ID 均为 JSON 整数。目标按名称读取仅用于 MCP，HTTP 按名称查列表使用 `exact_name`。
+
+[后端导航](README.md) · [开发环境](../development.md#开发实例) · [测试规范](../testing.md#运行与验证)
 
 ## 已注册接口
 
-[根入口](../../__init__.py)通过[宿主装配](../../src/astrophoto_new/host/extension.py)调用 [runtime_routes](../../src/astrophoto_new/api/routes/status.py)。下表省略 `/astrophoto/v1`。响应字段见[状态模型](../../src/astrophoto_new/schemas/status.py)。
+[根入口](../../__init__.py)通过[宿主装配](../../src/astrophoto_new/host/extension.py)调用 [build_routes](../../src/astrophoto_new/api/registry.py)。下表省略 `/astrophoto/v1`。响应字段见[状态模型](../../src/astrophoto_new/schemas/status.py)。
 
 | 操作 | 身份要求 | 结果 |
 |---|---|---|
@@ -19,7 +21,23 @@ Local 为 `X-AstroPhoto-Local: 1`，Runtime 和 Instance 分别为 `X-AstroPhoto
 2. 缺失必需身份头返回 422 INVALID_REQUEST。重复、空值、运行时或库不匹配返回 409 TARGET_INSTANCE_MISMATCH。必需存储未打开返回 503 STORAGE_NOT_OPEN。
 3. 写操作使用发起时的身份，不能把旧草稿重新绑定到另一个库。重连先读状态，同库也要重新核对记录版本。结果未知先在原目标回读。
 
-只有 storage.status 为 ready 时才提供非空 instance_id。缺失的能力键表示尚未提供。当前正式能力映射为空；MCP 摘要不返回地址或客户端。响应禁用缓存，JSON 的 request_id 与 X-Request-ID 对应。
+只有 storage.status 为 ready 时才提供非空 instance_id。GET /status 和 POST /mcp/retry 从同一组已安装路由生成 capabilities。缺失的键表示未装配。存储不可用或关闭中时，已装配能力返回 available=false 和 storage_in_use 或 storage_unavailable。单独的 MCP 监听失败不禁用设备 HTTP。响应禁用缓存，JSON 的 request_id 与 X-Request-ID 对应。
+
+## 设备与组合
+
+[单件](../../src/astrophoto_new/api/routes/equipment.py)路径为 `/equipment`，能力键为 equipment。[组合](../../src/astrophoto_new/api/routes/equipment_setups.py)路径为 `/equipment-setups`，能力键为 equipment_setups。以下以 R 代表任一路径。每组七项一起装配，均要求 Local、Runtime 和 Instance，拒绝 Agent 头。ComfyUI 实例上的查询示例为 `GET /api/astrophoto/v1/equipment?type=camera&status=active&limit=20`。
+
+| 请求 | 输入与成功结果 |
+|---|---|
+| GET R | q、status、sort、after、limit。单件另有 type。200 返回 items、total 和 next_cursor |
+| POST R | [创建模型](schemas.md#设备与组合的共享契约)。201 返回新详情，组合另存也走创建 |
+| GET R/{id} | 200 返回详情。停用后仍可按 ID 读取 |
+| PATCH R/{id} | expected_version 与变更字段。200 返回最新详情，启停修改 status |
+| GET R/{id}/usage | 200 返回 counts、items、next_cursor。单件可按 equipment_setup 筛选 relation。组合暂无上游，省略 relation、after |
+| GET R/{id}/deletion-impact | 200 返回版本、计数和阻止项，仅允许删除时返回 confirmation |
+| DELETE R/{id} | JSON 正文提交 expected_version 和 confirmation，204 无正文，保留 X-Request-ID |
+
+GET 禁止请求体，写操作必传 JSON 对象。公开冲突及回读语义见[错误契约](../api/README.md#新后端-http-错误契约)。接口不暴露 ORM 内部字段。
 
 ## 10. HTTP 接入
 
@@ -33,7 +51,7 @@ Local 为 `X-AstroPhoto-Local: 1`，Runtime 和 Instance 分别为 `X-AstroPhoto
 | [依赖](../../src/astrophoto_new/api/dependencies.py) | `Scope.RUNTIME` 不取得存储租约，`OPTIONAL` 在库已打开时持有租约，`STORAGE` 必须取得租约。Runtime ID 约束运行实例，Instance ID 与租约内的实际库核对。 |
 | [输入](../../src/astrophoto_new/api/request.py) | `JsonRoute` 声明路径、查询和正文模型。使用 [公共 Schema](../../src/astrophoto_new/schemas/common.py)，拒绝重复查询参数。JSON 以路由和宿主有效字节上限中较小者为准，宿主上限为零时只用路由预算。 |
 | [输出](../../src/astrophoto_new/api/response.py) | JSON 按声明模型投影，204 无正文。路由在业务确认提交后可返回 [Committed(result, reference)](../../src/astrophoto_new/core/receipts.py)。同步处理器不能返回协程。原生上传、二进制与 WebSocket 使用 `NativeRoute`，发送前调用 `await reply.prepare(request, stream)`。 |
-| [错误](../../src/astrophoto_new/api/errors.py) | 新错误码及回执语义见 [HTTP 公共契约](../api/README.md#新后端-http-错误契约)。输入模型校验可用 `field_error` 单独指定领域校验码，`invalid_status` 只控制 `INVALID_REQUEST`。 |
+| [错误](../../src/astrophoto_new/api/errors.py) | 按 [HTTP 公共契约](../api/README.md#新后端-http-错误契约)映射状态与响应头。输入模型校验统一为 422 `INVALID_REQUEST`，领域校验由 Service 裁决。保留宿主正文上限等原生 4xx 状态。 |
 | [日志](../../src/astrophoto_new/api/middleware/logging.py) | 请求编号关联工作线程及响应。`action` 由方法和路径模板生成，例如 `get_equipment_id`。事件循环筛选轮询，实际日志写入交给工作线程。 |
 
 同步业务在线程内获取和释放存储。异步处理器需要执行同步工作时使用 [公共执行器](../../src/astrophoto_new/core/concurrency.py) 的 `await run_blocking(work, source="http")`。取消后跳过尚未开始的工作，已开始的工作结束后再释放外层资源，迟发错误关联原请求编号。客户端断开与服务端任务取消需分别验证。

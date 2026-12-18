@@ -60,4 +60,4 @@ class RequestLog:
                 error=self.error,
             )
         except Exception as exc:
-            fallback(f"stage=http_log exception={type(exc).__name__}")
+            fallback(f"stage=http_log request_id={self.request_id} exception={type(exc).__name__}")

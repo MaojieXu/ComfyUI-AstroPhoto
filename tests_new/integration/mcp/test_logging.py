@@ -13,6 +13,7 @@ from astrophoto_new.api.router import BASE
 from astrophoto_new.app import Application
 from astrophoto_new.core.config import AppSettings
 from astrophoto_new.core.errors import WriteUnconfirmedError
+from astrophoto_new.core.logging import current_request_id, log_context
 from astrophoto_new.mcp import entrypoints, server
 from astrophoto_new.mcp.discovery import Catalog
 
@@ -30,7 +31,7 @@ def test_blocked_failure_log_does_not_stall_http(tmp_path, monkeypatch, name, pa
     monkeypatch.setattr(entrypoints, "get_logger", lambda _: SimpleNamespace(warning=warning))
 
     async def exercise():
-        app = Application(AppSettings(extension_id="test", version="1", data_home=tmp_path), trusted_local=True)
+        app = Application(AppSettings(data_home=tmp_path), trusted_local=True)
         await app.start()
         try:
             async with client_for(*build_routes(app), runtime=app.runtime) as http, Client(server.create_server()) as client:
@@ -61,18 +62,55 @@ def test_logging_exception_preserves_write_receipt(monkeypatch, capsys):
     attempts = []
 
     def write(_):
-        attempts.append(1)
+        attempts.append(current_request_id())
         raise WriteUnconfirmedError(details={"record_id": 12})
 
     async def exercise():
         catalog = Catalog({"example": "Example"}, [sample_operation("write", execute=write, read_only=False)])
         async with Client(server.create_server(catalog)) as client:
             result = await client.call_tool("call_tool", {"name": "write"}, raise_on_error=False)
-            assert result.is_error and attempts == [1]
+            assert result.is_error
             body = json.loads(result.content[0].text)
+            assert attempts == [body["request_id"]] and body["request_id"]
             assert body["error"]["code"] == "WRITE_UNCONFIRMED"
             assert body["error"]["details"] == {"record_id": 12}
             output = capsys.readouterr().err
             assert body["request_id"] in output and "private-log-detail" not in output
+
+    asyncio.run(exercise())
+
+
+def test_overlapping_calls_restore_context_after_cancellation():
+    async def exercise():
+        middleware = entrypoints.PublicTools()
+        context = SimpleNamespace(message=SimpleNamespace(name="call_tool"))
+        active = asyncio.Event()
+        seen = []
+
+        async def wait_for_cancel(_):
+            seen.append(current_request_id())
+            active.set()
+            await asyncio.Event().wait()
+
+        async def cancel_one():
+            try:
+                await middleware.on_call_tool(context, wait_for_cancel)
+            finally:
+                assert current_request_id() == "parent"
+
+        async def complete(_):
+            seen.append(current_request_id())
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert current_request_id() == seen[1]
+            return entrypoints.ToolResult(content="done")
+
+        with log_context(request_id="parent"):
+            task = asyncio.create_task(cancel_one())
+            await active.wait()
+            await middleware.on_call_tool(context, complete)
+            assert current_request_id() == "parent"
+        assert all(seen) and len(set(seen + ["parent"])) == 3
 
     asyncio.run(exercise())

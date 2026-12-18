@@ -105,7 +105,7 @@ def test_vacuum_source_stays_unchanged_and_only_copy_switches_to_wal(database_pa
         ("missing", ErrorCode.DATABASE_UNAVAILABLE),
         ("corrupt", ErrorCode.DATABASE_INVALID),
         ("foreign", ErrorCode.DATABASE_IDENTITY_MISMATCH),
-        ("revision", ErrorCode.DATABASE_SCHEMA_MISMATCH),
+        ("missing_business_table", ErrorCode.DATABASE_SCHEMA_MISMATCH),
         ("missing_parent", ErrorCode.DATABASE_SCHEMA_MISMATCH),
         ("missing_check", ErrorCode.DATABASE_SCHEMA_MISMATCH),
         ("invalid_text", ErrorCode.DATABASE_IDENTITY_MISMATCH),
@@ -118,8 +118,8 @@ def test_invalid_source_never_creates_target(database_path, tmp_path, defect, co
         database_path.write_bytes(b"not a database")
     elif defect != "foreign":
         with closing(sqlite3.connect(database_path)) as db:
-            if defect == "revision":
-                db.execute("PRAGMA user_version=0")
+            if defect == "missing_business_table":
+                db.execute("DROP TABLE equipment_setup_members")
             elif defect == "missing_parent":
                 db.execute("CREATE TABLE child(owner INTEGER REFERENCES absent(id))")
             elif defect == "missing_check":

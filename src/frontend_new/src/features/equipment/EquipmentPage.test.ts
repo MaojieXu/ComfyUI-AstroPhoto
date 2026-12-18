@@ -2,264 +2,289 @@ import { h, KeepAlive, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
-import { createApiClient } from '@/api/client'
+import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import { confirmKey } from '@/host/types'
 import type { Transport } from '@/api/types'
 import { createFrontendI18n } from '@/i18n'
-import { SearchInput } from '@/shared/ui'
+import { camera, connect, pageOf, setup, status } from '../../../tests/support/equipmentFixtures'
+import { deferred } from '../../../tests/support/runtimeFixtures'
 import EquipmentPage from './EquipmentPage.vue'
 import EquipmentTree from './components/EquipmentTree.vue'
-import type { EquipmentEntry } from './model/equipmentTree'
+import DeviceForm from './components/DeviceForm.vue'
+import { SingleSelect } from '@/shared/ui'
 
-const status = {
-  status: 'degraded', runtime_id: 'runtime', mcp: { status: 'running' },
-  storage: { status: 'ready', instance_id: 'library' }, capabilities: { equipment: { available: true } },
-}
-const camera = {
-  name: 'Camera A', product_name: 'ASI', id: '00000000-0000-4000-8000-000000000001',
-  notes: null, row_version: 1, equipment_type: 'camera', pixel_size_um: 3.76, sensor_color: 'mono',
-}
-const list = { items: [camera], next: null, total: 1 }
+const cleanup: (() => void)[] = []
+afterEach(() => cleanup.splice(0).forEach(stop => stop()))
 
 async function render(transport: Transport) {
-  const owner = useRuntimeStatus(transport)
-  const client = createApiClient(transport)
-  const refresh = () => owner.refresh()
-  void refresh()
-  const wrapper = mount(() => h(EquipmentPage, { client, runtime: owner.state.value, onRefresh: refresh }), {
+  const { owner, sync, events } = await connect(async (route, init) => {
+    if (route.includes('?')) return Response.json(route.includes('type=camera') ? pageOf(camera) : pageOf())
+    return transport(route, init)
+  })
+  const wrapper = mount(EquipmentPage, {
+    props: { owner, sync },
     global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: async () => true } },
     attachTo: document.body,
   })
+  cleanup.push(() => { wrapper.unmount(); sync.dispose() })
   await flushPromises()
-  return wrapper
+  const tree = wrapper.getComponent(EquipmentTree)
+  async function edit() {
+    tree.vm.$emit('open', camera.id, wrapper.get('input').element)
+    await flushPromises()
+    await wrapper.findAll('button').find(el => el.text() === 'Edit')!.trigger('click')
+    await flushPromises()
+  }
+  return { wrapper, tree, owner, events, edit }
 }
 
-afterEach(() => document.body.replaceChildren())
-
-it('does not query an unavailable library and checks again on retry', async () => {
+it('keeps drafts on name conflict and only publishes the confirmed creation', async () => {
   const transport = vi.fn<Transport>()
-    .mockResolvedValueOnce(Response.json({ ...status, storage: { status: 'closed', instance_id: null } }))
-    .mockResolvedValueOnce(Response.json(status))
-    .mockResolvedValueOnce(Response.json({ items: [], next: null, total: 0 }))
-  const wrapper = await render(transport)
-  expect(transport).toHaveBeenCalledOnce()
-  expect(wrapper.get('input').attributes('disabled')).toBeDefined()
-  expect(wrapper.text()).not.toContain('No equipment yet')
-  await wrapper.get('[role="alert"] button').trigger('click')
-  await flushPromises()
-  expect(wrapper.text()).toContain('No equipment yet')
-  wrapper.unmount()
-})
-
-it('keeps filters, focus and results when returning from a real detail request', async () => {
-  const transport = vi.fn<Transport>(async route => {
-    if (route.endsWith('/status')) return Response.json(status)
-    if (route.endsWith(camera.id)) return Response.json({ ...camera, usage_summary: [{ train_id: camera.id, name: 'SHO' }] })
-    return Response.json(list)
-  })
-  const wrapper = await render(transport)
-  wrapper.getComponent(SearchInput).vm.$emit('search', 'ASI')
-  await flushPromises()
-  const route = transport.mock.calls.at(-1)![0]
-  expect(route).toContain('q=ASI')
-  const row = wrapper.get('input')
-  wrapper.getComponent(EquipmentTree).vm.$emit('open', camera.id, row.element)
-  await flushPromises()
-  expect(wrapper.text()).toContain('3.76 μm')
-  expect(wrapper.text()).toContain('Monochrome')
-  expect(wrapper.text()).toContain('SHO')
-  await wrapper.get('button[aria-label="Back"]').trigger('click')
-  await flushPromises()
-  expect(document.activeElement).toBe(row.element)
-  expect(transport.mock.calls.at(-1)![0]).toContain(camera.id)
-  wrapper.unmount()
-})
-
-it.each([camera.id, 'private-text'])('only shows safe localized request references: %s', async id => {
-  const transport = vi.fn<Transport>()
-    .mockResolvedValueOnce(Response.json(status))
-    .mockResolvedValueOnce(Response.json({ request_id: id, error: { code: 'PRIVATE_CODE' } }, { status: 500 }))
-  const wrapper = await render(transport)
-  const message = wrapper.get('[role="alert"]').text()
-  expect(message).not.toContain('PRIVATE_CODE')
-  if (id === camera.id) expect(message).toContain('Request ID ' + id)
-  else expect(message).not.toContain(id)
-  wrapper.unmount()
-})
-
-it('retries a failed page without reporting incomplete category counts', async () => {
-  const transport = vi.fn<Transport>()
-    .mockResolvedValueOnce(Response.json(status))
-    .mockResolvedValueOnce(Response.json({ ...list, next: camera.id, total: 2 }))
-    .mockRejectedValueOnce(new Error('Offline'))
-    .mockResolvedValueOnce(Response.json({ ...list, next: camera.id, total: 2 }))
-    .mockResolvedValueOnce(Response.json({ ...list, items: [{ ...camera, id: camera.id.replace(/1$/, '2'), name: 'Camera B' }], total: 2 }))
-  const wrapper = await render(transport)
-  expect(wrapper.get('[role="alert"]').text()).toContain('Could not load equipment')
-  const incomplete: EquipmentEntry = wrapper.getComponent({ name: 'TreeExplorerV2' }).props('root')
-  const category = incomplete.children?.find(child => child.key === 'camera')
-  expect(category?.data?.count).toBeUndefined()
-  expect(category?.children).toEqual([])
-  await wrapper.get('[role="alert"] button').trigger('click')
-  await flushPromises()
-  expect(transport.mock.calls[4][0]).toContain('after=' + camera.id)
-  const tree: EquipmentEntry = wrapper.getComponent({ name: 'TreeExplorerV2' }).props('root')
-  const complete = tree.children?.find(child => child.key === 'camera')
-  expect(complete?.data?.count).toBe(2)
-  expect(complete?.children?.map(row => row.data?.deviceId)).toEqual([camera.id, camera.id.replace(/1$/, '2')])
-  wrapper.unmount()
-})
-
-it('keeps the create draft on duplicate name, edits the returned device and refreshes the filtered list once', async () => {
-  const created = { ...camera, usage_summary: [] }
-  const updated = { ...created, name: 'Camera B', row_version: 2 }
-  const transport = vi.fn<Transport>()
-    .mockResolvedValueOnce(Response.json(status))
-    .mockResolvedValueOnce(Response.json(list))
-    .mockResolvedValueOnce(Response.json(list))
     .mockResolvedValueOnce(Response.json({
-      error: { code: 'EQUIPMENT_VALIDATION_FAILED', details: { fields: { name: 'duplicate' } } },
-    }, { status: 422 }))
-    .mockResolvedValueOnce(Response.json(created, { status: 201 }))
-    .mockResolvedValueOnce(Response.json(updated))
-    .mockResolvedValueOnce(Response.json({ ...list, items: [updated] }))
-  const wrapper = await render(transport)
-  const button = (text: string) => wrapper.findAll('button').find(el => el.text() === text)!
-  wrapper.getComponent(SearchInput).vm.$emit('search', 'ASI')
-  await flushPromises()
-  wrapper.getComponent(EquipmentTree).vm.$emit('create', 'camera', wrapper.get('input').element)
-  await flushPromises()
+      error: { code: 'EQUIPMENT_CONFLICT', details: { reason: 'name_taken' } },
+      request_id: '11ca2cd5-31bc-4388-a4ad-5c3316b9d85c',
+    }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(camera, { status: 201 }))
+  const { wrapper, tree } = await render(transport)
+  tree.vm.$emit('create', 'camera', wrapper.get('input').element)
+  await nextTick()
   await wrapper.get('#ap-product_name').setValue('ASI')
-  expect(wrapper.get<HTMLInputElement>('#ap-name').element.value).toBe('ASI')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(wrapper.get('[role="alert"]').text()).toContain('already in use')
+  expect(wrapper.get('#ap-name').attributes('aria-invalid')).toBe('true')
+  expect(wrapper.text()).toContain('11ca2cd5-31bc-4388-a4ad-5c3316b9d85c')
   expect(wrapper.get<HTMLInputElement>('#ap-product_name').element.value).toBe('ASI')
-  await wrapper.get('#ap-name').setValue('Camera A')
+  await wrapper.get('#ap-name').setValue('Main')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(wrapper.get('header').text()).toContain('Camera A')
-  await button('Edit').trigger('click')
-  expect(wrapper.find('#ap-device-type').exists()).toBe(false)
-  await wrapper.get('#ap-name').setValue('Camera B')
-  await wrapper.get('form').trigger('submit')
-  await flushPromises()
-  expect(wrapper.get('header').text()).toContain('Camera B')
-  expect(JSON.parse(String(transport.mock.calls[5][1].body))).toEqual({ name: 'Camera B', expected_version: 1 })
-  await wrapper.get('button[aria-label="Back"]').trigger('click')
-  await flushPromises()
-  const tree: EquipmentEntry = wrapper.getComponent({ name: 'TreeExplorerV2' }).props('root')
-  expect(tree.children?.[0].children?.[0].label).toBe('Camera B')
-  expect(transport.mock.calls[6][0]).toContain('q=ASI')
-  expect(transport).toHaveBeenCalledTimes(7)
-  wrapper.unmount()
+  expect(wrapper.get('header').text()).toContain('Main')
+  expect(transport).toHaveBeenCalledTimes(2)
 })
 
-it('keeps the shared status request alive while the device page is hidden', async () => {
-  let finish!: (value: Response) => void
-  const first = new Promise<Response>(resolve => { finish = resolve })
-  const transport = vi.fn<Transport>().mockReturnValueOnce(first).mockResolvedValue(Response.json(list))
-  const owner = useRuntimeStatus(transport)
-  const client = createApiClient(transport)
-  const active = ref(true)
-  const pending = owner.refresh()
-  const wrapper = mount(() => h(KeepAlive, () => active.value
-    ? h(EquipmentPage, { client, runtime: owner.state.value }) : null), {
-    global: { plugins: [createFrontendI18n('en')] },
+it('keeps a draft through external revision, failed reload and explicit recovery', async () => {
+  let record = camera
+  let fail = false
+  const transport = vi.fn<Transport>(async () => {
+    if (fail) throw new Error('Offline')
+    return Response.json(record)
   })
-  active.value = false
+  const { wrapper, events, edit } = await render(transport)
+  await edit()
+  await wrapper.get('#ap-name').setValue('Draft')
+  record = { ...camera, name: 'Updated', row_version: 2 }
+  events.change()
+  await flushPromises()
+  expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+  fail = true
+  await wrapper.get('[role=alert] button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get<HTMLInputElement>('#ap-name').element.value).toBe('Draft')
+  fail = false
+  await wrapper.get('[role=alert] button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get<HTMLInputElement>('#ap-name').element.value).toBe('Updated')
+  expect(transport.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+})
+
+it('keeps the original identity, drops CFA on correction and sends only the difference', async () => {
+  const transport = vi.fn<Transport>(async (_, init) => Response.json(init.method === 'PATCH'
+    ? { ...camera, equipment_type: 'filter', row_version: 2 }
+    : { ...camera, specifications: { cfa_pattern: 'Mono' } }))
+  const { wrapper, edit } = await render(transport)
+  await edit()
+  wrapper.getComponent(DeviceForm).getComponent(SingleSelect).vm.$emit('update:modelValue', 'filter')
+  await flushPromises()
+  expect(wrapper.find('#ap-cfa').exists()).toBe(false)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const writes = transport.mock.calls.filter(([, init]) => init.method === 'PATCH')
+  expect(writes).toHaveLength(1)
+  expect(writes[0][0]).toContain(camera.id)
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ expected_version: 1, equipment_type: 'filter' })
+})
+
+it('blocks corrections on linked devices and follows the setup by ID', async () => {
+  const { wrapper, edit } = await render(async route => Response.json(route.endsWith('/' + setup.id) ? setup
+    : { ...camera, type_change_allowed: false, usage_summary: [{ name: setup.name, id: setup.id }] }))
+  await edit()
+  expect(wrapper.getComponent(DeviceForm).getComponent(SingleSelect).props('disabled')).toBe(true)
+  expect(wrapper.get('form').text()).toContain('SHO')
+  await wrapper.get('form header button').trigger('click')
+  await flushPromises()
+  await wrapper.findAll('button').find(el => el.text() === 'SHO')!.trigger('click')
+  await flushPromises()
+  expect(wrapper.get('header').text()).toContain('SHO')
+})
+
+it('keeps an uncertain edit through disconnect and only compares a fresh read', async () => {
+  const transport = vi.fn<Transport>(async (_, init) => init.method === 'PATCH'
+    ? new Response('broken') : Response.json(camera))
+  const { wrapper, owner, edit } = await render(transport)
+  await edit()
+  await wrapper.get('#ap-name').setValue('Draft')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  owner.setOffline(true)
+  await nextTick()
+  expect(wrapper.get<HTMLInputElement>('#ap-name').element.value).toBe('Draft')
+  owner.setOffline(false)
+  await owner.refresh()
+  await flushPromises()
+  await wrapper.get('form [role=alert] button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('form').text()).toContain('differs')
+  await wrapper.get('form').trigger('submit')
+  expect(transport.mock.calls.filter(([, init]) => init.method === 'PATCH')).toHaveLength(1)
+})
+
+it('does not interrupt the shared status request and reads only enabled groups after activation', async () => {
+  const first = deferred<Response>()
+  const transport = vi.fn<Transport>(async route => route.endsWith('/status') ? first.promise : Response.json(pageOf()))
+  const owner = useRuntimeStatus(transport, ['GET /equipment-setups'])
+  const sync = useRuntimeSync(undefined, owner)
+  const visible = ref(true)
+  const pending = owner.refresh()
+  const wrapper = mount(() => h(KeepAlive, () => visible.value ? h(EquipmentPage, { owner, sync }) : null),
+    { global: { plugins: [createFrontendI18n('en')] } })
+  cleanup.push(() => { wrapper.unmount(); sync.dispose() })
+  visible.value = false
   await nextTick()
   expect(transport.mock.calls[0][1].signal?.aborted).toBe(false)
-  finish(Response.json(status))
+  first.resolve(Response.json({ ...status, capabilities: { equipment_setups: { available: true } } }))
   await pending
   expect(transport).toHaveBeenCalledOnce()
-  active.value = true
+  visible.value = true
   await flushPromises()
-  expect(transport.mock.calls.map(([route]) => route.split('?')[0])).toEqual([
-    '/astrophoto/v1/status', '/astrophoto/v1/equipment',
-  ])
-  wrapper.unmount()
-  owner.dispose()
+  expect(transport).toHaveBeenCalledTimes(2)
+  expect(transport.mock.calls[1][0]).toContain('/equipment-setups')
 })
 
-it('checks a committed creation independently of the current search and refreshes on return', async () => {
-  const created = { ...camera, name: 'A & B', usage_summary: [], pixel_size_um: null, sensor_color: null }
-  const empty = { items: [], total: 0, next: null }
-  const transport = vi.fn<Transport>()
-    .mockResolvedValueOnce(Response.json(status))
-    .mockResolvedValueOnce(Response.json(list))
-    .mockResolvedValueOnce(Response.json(empty))
-    .mockRejectedValueOnce(new Error('Reply lost'))
-    .mockResolvedValueOnce(Response.json({ ...list, items: [created] }))
-    .mockResolvedValueOnce(Response.json(created))
-    .mockResolvedValueOnce(Response.json(empty))
-  const wrapper = await render(transport)
-  wrapper.getComponent(SearchInput).vm.$emit('search', 'unrelated')
+it.each(['00000000-0000-4000-8000-000000000001', 'private-text'])('shows only safe request references: %s', async id => {
+  const { wrapper, tree } = await render(async () => Response.json({
+    request_id: id, error: { code: 'PRIVATE_CODE' },
+  }, { status: 500 }))
+  tree.vm.$emit('open', camera.id, wrapper.get('input').element)
   await flushPromises()
-  wrapper.getComponent(EquipmentTree).vm.$emit('create', 'camera', wrapper.get('input').element)
-  await nextTick()
-  await wrapper.get('#ap-product_name').setValue('ASI')
-  await wrapper.get('#ap-name').setValue('A & B')
-  await wrapper.get('form').trigger('submit')
-  await flushPromises()
-  expect(wrapper.get<HTMLInputElement>('#ap-name').element.value).toBe('A & B')
-  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
-  await wrapper.get('form').trigger('submit')
-  await wrapper.get('[role="alert"] button').trigger('click')
-  await flushPromises()
-  expect(wrapper.get('header').text()).toContain('A & B')
-  expect(transport.mock.calls[4][0]).toContain('?exact_name=A+%26+B')
-  await wrapper.get('button[aria-label="Back"]').trigger('click')
-  await flushPromises()
-  expect(transport.mock.calls[6][0]).toContain('q=unrelated')
-  expect(transport.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
-  wrapper.unmount()
+  const message = wrapper.get('[role=alert]').text()
+  expect(message).not.toContain('PRIVATE_CODE')
+  if (id !== 'private-text') expect(message).toContain(id)
+  else expect(message).not.toContain(id)
 })
 
-it.each(['conflict', 'lost response'])('does not reuse stale details after cancelling a %s', async reason => {
-  const current = { ...camera, name: 'Updated', row_version: 2, usage_summary: [] }
-  const transport = vi.fn<Transport>()
-    .mockResolvedValueOnce(Response.json(status))
-    .mockResolvedValueOnce(Response.json(list))
-    .mockResolvedValueOnce(Response.json({ ...camera, usage_summary: [] }))
-    .mockResolvedValueOnce(reason === 'conflict'
-      ? Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
-      : new Response('broken'))
-    .mockResolvedValueOnce(Response.json(current))
-    .mockResolvedValueOnce(Response.json({ ...list, items: [current] }))
-  const wrapper = await render(transport)
+it.each([true, false])('requires explicit recovery and never submits to another library (same=%s)', async same => {
+  let snapshot = status
+  const transport = vi.fn<Transport>(async (route, init) => {
+    if (route.endsWith('/status')) return Response.json(snapshot)
+    if (route.includes('?')) return Response.json(pageOf())
+    return Response.json(init.method === 'PATCH' ? { ...camera, row_version: 2, name: 'Draft' } : camera)
+  })
+  const owner = useRuntimeStatus(transport, ['GET /equipment', 'GET /equipment-setups', 'GET /equipment/:id', 'PATCH /equipment/:id'])
+  const sync = useRuntimeSync(undefined, owner)
+  await owner.refresh()
+  const wrapper = mount(EquipmentPage, {
+    props: { owner, sync },
+    global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: async () => true } },
+  })
+  cleanup.push(() => { wrapper.unmount(); sync.dispose() })
   wrapper.getComponent(EquipmentTree).vm.$emit('open', camera.id, wrapper.get('input').element)
   await flushPromises()
   await wrapper.findAll('button').find(el => el.text() === 'Edit')!.trigger('click')
   await wrapper.get('#ap-name').setValue('Draft')
+  owner.setOffline(true)
+  await nextTick()
+  snapshot = { ...status, runtime_id: 'restart', storage: { ...status.storage,
+    instance_id: same ? status.storage.instance_id : 'other' } }
+  owner.setOffline(false)
+  await owner.refresh()
+  await flushPromises()
+  const writes = () => transport.mock.calls.filter(([, init]) => init.method === 'PATCH')
+  expect(wrapper.get<HTMLInputElement>('#ap-name').element.value).toBe('Draft')
+  expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
   await wrapper.get('form').trigger('submit')
-  await flushPromises()
-  await wrapper.get('form header button').trigger('click')
-  await flushPromises()
-  expect(wrapper.get('header').text()).toContain('Updated')
-  await wrapper.get('header button').trigger('click')
-  await flushPromises()
-  expect(transport.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'GET', 'GET', 'PATCH', 'GET', 'GET'])
-  wrapper.unmount()
+  expect(writes()).toHaveLength(0)
+  if (same) {
+    await wrapper.get('form [role=alert] button').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(writes()).toHaveLength(1)
+    expect(new Headers(writes()[0][1].headers).get('X-AstroPhoto-Runtime-ID')).toBe('restart')
+  } else {
+    expect(wrapper.get('form [role=alert]').text()).toContain('data source changed')
+    await wrapper.get('form header button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(writes()).toHaveLength(0)
+  }
 })
 
-it('refreshes the list when an unconfirmed create is dismissed without verification', async () => {
-  const transport = vi.fn<Transport>()
-    .mockResolvedValueOnce(Response.json(status))
-    .mockResolvedValueOnce(Response.json({ items: [], total: 0, next: null }))
-    .mockResolvedValueOnce(new Response('not JSON', { status: 201 }))
-    .mockResolvedValueOnce(Response.json(list))
-  const wrapper = await render(transport)
-  wrapper.getComponent(EquipmentTree).vm.$emit('create', 'camera', wrapper.get('input').element)
-  await nextTick()
-  await wrapper.get('#ap-product_name').setValue('ASI')
-  await wrapper.get('#ap-name').setValue(camera.name)
+it('withdraws a type correction if a new reference locks the device without a version bump', async () => {
+  let linked = false
+  const transport = vi.fn<Transport>(async () => Response.json(linked
+    ? { ...camera, type_change_allowed: false, usage_summary: [{ id: setup.id, name: setup.name }] }
+    : { ...camera, specifications: { cfa_pattern: 'RGGB' } }))
+  const { wrapper, edit, events } = await render(transport)
+  await edit()
+  wrapper.getComponent(DeviceForm).getComponent(SingleSelect).vm.$emit('update:modelValue', 'filter')
+  await flushPromises()
+  linked = true
+  events.change()
+  await flushPromises()
+  expect(wrapper.get('form').text()).toContain('SHO')
+  expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+  await wrapper.get('form small button').trigger('click')
+  expect(wrapper.getComponent(DeviceForm).findAllComponents(SingleSelect)[1].props('modelValue')).toBe('RGGB')
+  expect(transport.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+})
+
+it('clears an optional pattern using a nested null and never sends unchanged fields', async () => {
+  const transport = vi.fn<Transport>(async (_, init) => Response.json(init.method === 'PATCH'
+    ? { ...camera, row_version: 2 } : { ...camera, specifications: { cfa_pattern: 'Mono' } }))
+  const { wrapper, edit } = await render(transport)
+  await edit()
+  wrapper.getComponent(DeviceForm).findAllComponents(SingleSelect)[1].vm.$emit('update:modelValue', 'unspecified')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  await wrapper.get('form header button').trigger('click')
+  const writes = transport.mock.calls.filter(([, init]) => init.method === 'PATCH')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ expected_version: 1, specifications: { cfa_pattern: null } })
+})
+
+it.each([false, true])('ignores a late reload after a newer notification (deleted=%s)', async deleted => {
+  const late = deferred<Response>()
+  const transport = vi.fn<Transport>(async () => Response.json(camera))
+  const { wrapper, edit, events } = await render(transport)
+  await edit()
+  await wrapper.get('#ap-name').setValue('Draft')
+  const old = { ...camera, name: 'Previous', row_version: 2 }
+  transport.mockResolvedValueOnce(Response.json(old))
+  events.change()
   await flushPromises()
-  const root: EquipmentEntry = wrapper.getComponent({ name: 'TreeExplorerV2' }).props('root')
-  expect(root.children?.find(group => group.key === 'camera')?.children?.[0].label).toBe(camera.name)
-  expect(transport.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'GET', 'POST', 'GET'])
-  wrapper.unmount()
+  transport.mockReturnValueOnce(late.promise)
+  await wrapper.get('[role=alert] button').trigger('click')
+  await flushPromises()
+  transport.mockResolvedValueOnce(deleted ? Response.json({ error: { code: 'RESOURCE_NOT_FOUND' } }, { status: 404 })
+    : Response.json({ ...camera, name: 'Latest', row_version: 3 }))
+  events.change()
+  await flushPromises()
+  late.resolve(Response.json(old))
+  await flushPromises()
+  expect(wrapper.get<HTMLInputElement>('#ap-name').element.value).toBe('Draft')
+  expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+})
+
+it('keeps both creation paths closed while revalidating the previous snapshot', async () => {
+  const { owner, tree, wrapper } = await render(async () => Response.json(pageOf()))
+  owner.setOffline(true)
+  owner.setOffline(false)
+  const pending = owner.refresh()
+  expect(owner.availableStorageTarget('equipment')).toBeUndefined()
+  await nextTick()
+  expect(tree.props('devicesAvailable')).toBe(false)
+  expect(tree.props('setupsAvailable')).toBe(false)
+  tree.vm.$emit('create', 'camera', wrapper.get('input').element)
+  tree.vm.$emit('newSetup', wrapper.get('input').element)
+  await pending
+  await flushPromises()
+  expect(wrapper.find('form').exists()).toBe(false)
+  expect(tree.props('devicesAvailable')).toBe(true)
 })

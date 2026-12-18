@@ -5,7 +5,7 @@ import type { RequestTarget } from '@/api/types'
 type Storage = Extract<RequestTarget, { scope: 'storage' }>
 interface Revision {
   target: Storage
-  id: string
+  id: number
   version: number
 }
 
@@ -18,9 +18,6 @@ export type Receipt<T> =
 export function useDraftGuard<T>(original: Revision, current: () => Revision | undefined) {
   const { id, version, target } = original
   let authorized = target
-  let generation = 0
-  let previousRead: object | undefined
-  const asking = shallowRef(false)
   const receipt = shallowRef<Receipt<T>>({ kind: 'idle' })
 
   function sameRecord(latest: Revision | undefined): latest is Revision {
@@ -32,7 +29,7 @@ export function useDraftGuard<T>(original: Revision, current: () => Revision | u
   }
 
   function busy() {
-    return asking.value || receipt.value.kind === 'pending'
+    return receipt.value.kind === 'pending'
   }
 
   function resume() {
@@ -40,30 +37,7 @@ export function useDraftGuard<T>(original: Revision, current: () => Revision | u
     if (busy() || receipt.value.kind === 'unknown' || !sameRecord(latest) || latest.version !== version)
       return false
     authorized = latest.target
-    invalidateConfirmation()
     return true
-  }
-
-  // Call when the input changes or the view detaches, without losing a pending write.
-  function invalidateConfirmation() {
-    generation++
-    asking.value = false
-  }
-
-  async function canLeave(dirty: boolean, confirm: () => Promise<boolean | null>) {
-    if (busy()) return false
-    if (!dirty && receipt.value.kind !== 'unknown') return true
-    const before = current()
-    if (!sameRecord(before)) return false
-    const token = ++generation
-    asking.value = true
-    try {
-      if (!await confirm() || token !== generation) return false
-      const after = current()
-      return sameRecord(after) && before.target === after.target && before.version === after.version
-    } finally {
-      if (token === generation) asking.value = false
-    }
   }
 
   async function submit(input: T, send: (revision: Revision, submitted: T) => Promise<unknown>) {
@@ -80,7 +54,6 @@ export function useDraftGuard<T>(original: Revision, current: () => Revision | u
       receipt.value = { kind: 'confirmed' }
       return true
     } catch (error) {
-      previousRead = current()
       receipt.value = knownRejection(error)
         ? { kind: 'rejected', error }
         : { kind: 'unknown', submitted, error }
@@ -88,16 +61,8 @@ export function useDraftGuard<T>(original: Revision, current: () => Revision | u
     }
   }
 
-  // A matching read describes the record, not which request produced it.
-  function compareReadback(equals: (submitted: T) => boolean) {
-    const latest = current()
-    const result = receipt.value
-    if (result.kind !== 'unknown' || !sameRecord(latest) || latest === previousRead) return 'unverified'
-    return latest.version > version && equals(result.submitted) ? 'matches' : 'different'
-  }
-
   return {
     receipt: computed(() => receipt.value),
-    canLeave, invalidateConfirmation, resume, submit, compareReadback,
+    resume, submit,
   }
 }

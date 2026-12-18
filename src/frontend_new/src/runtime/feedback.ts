@@ -16,6 +16,18 @@ export function reference(error: unknown) {
   return id && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ? id : undefined
 }
 
+// Never turn a missing write receipt into permission to repeat the operation.
+export function storageFailure(error: unknown, outcome: 'read' | 'rejected' | 'unknown') {
+  if (!(error instanceof ApiError)) return
+  const uncertain = outcome === 'unknown'
+  switch (error.code) {
+    case 'DATABASE_BUSY': return uncertain ? undefined : 'databaseBusy'
+    case 'DATABASE_READ_ONLY': return uncertain ? 'readOnlyUnknown' : 'databaseReadOnly'
+    case 'DATABASE_UNAVAILABLE': return uncertain ? 'databaseUnknown' : 'databaseUnavailable'
+    case 'INSUFFICIENT_DISK_SPACE': return uncertain ? 'diskFullUnknown' : 'diskFull'
+  }
+}
+
 function errorFeedback(error: unknown, operation: 'status' | 'read' | 'write'): Feedback | undefined {
   if (error instanceof InvalidTargetError || (error instanceof DOMException && error.name === 'AbortError'))
     return
@@ -32,6 +44,8 @@ function errorFeedback(error: unknown, operation: 'status' | 'read' | 'write'): 
     if (error.code === 'REVISION_CONFLICT')
       return { ...base, message: 'draftConflict', action: 'reviewLatest' }
     if (error.code === 'INVALID_REQUEST') return { ...base, message: 'badRequest' }
+    const storage = storageFailure(error, operation === 'write' ? 'rejected' : 'read')
+    if (storage) return { ...base, message: storage, action: operation === 'write' ? undefined : action }
     if (operation !== 'write') {
       if (error.kind === 'network') return { ...base, message: 'serviceUnreachable', action }
       if (error.kind === 'timeout') return { ...base, message: 'readTimeout', action }
@@ -94,7 +108,7 @@ export function draftFeedback(receipt: Receipt<unknown>, issue?: DraftIssue, mat
   if (issue === 'differentLibrary') return { message: 'targetChanged', severity: 'warning' }
   if (issue === 'deleted') return { message: 'draftDeleted', severity: 'warning' }
   if (receipt.kind === 'unknown') return {
-    message: matches ? 'draftMatch' : 'draftUnknown',
+    message: matches ? 'draftMatch' : storageFailure(receipt.error, 'unknown') ?? 'draftUnknown',
     severity: 'warning', action: 'verifySave', requestId: reference(receipt.error),
   }
   if (receipt.kind === 'pending') return { message: 'saving' }

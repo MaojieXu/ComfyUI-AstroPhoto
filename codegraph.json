@@ -1,0 +1,9 @@
+{
+  "exclude": [
+    "/src/astrophoto/",
+    "/src/frontend/",
+    "/src/astrophoto_software/basic_nodes/",
+    "/tests/",
+    "/js/"
+  ]
+}

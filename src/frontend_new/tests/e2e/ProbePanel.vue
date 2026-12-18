@@ -23,7 +23,7 @@ onUnmounted(record.dispose)
 
 const current = computed(() => record.state.value.phase === 'ready' ? record.state.value.data : undefined)
 const revision = computed(() => current.value
-  ? { id: 'probe', version: current.value.version, target: owner.storageTarget() }
+  ? { id: 1, version: current.value.version, target: owner.storageTarget() }
   : undefined)
 const draft = ref('')
 const guard = shallowRef<ReturnType<typeof useDraftGuard<string>>>()
@@ -32,11 +32,14 @@ const draftLibrary = ref('')
 const isolated = computed(() => !!guard.value && revision.value?.target.instanceId !== draftLibrary.value)
 const decision = ref('')
 let answer: ((value: boolean) => void) | undefined
-watch(revision, () => guard.value?.invalidateConfirmation(), { flush: 'sync' })
+let generation = 0
+watch([revision, draft, guard], () => { generation++ }, { flush: 'sync' })
 
 async function ask() {
   decision.value = 'waiting'
-  const allowed = await guard.value?.canLeave(true, () => new Promise<boolean>(resolve => { answer = resolve }))
+  const before = generation
+  const confirmed = await new Promise<boolean>(resolve => { answer = resolve })
+  const allowed = confirmed && before === generation && !!revision.value && guard.value?.receipt.value.kind !== 'pending'
   answer = undefined
   decision.value = allowed ? 'accepted' : 'expired'
 }
@@ -67,7 +70,7 @@ async function save() {
     <output data-testid="probe-offline">{{ sync.offline.value }}</output>
     <output v-if="isolated">Draft isolated</output>
     <form v-if="guard && !isolated" @submit.prevent="save">
-      <input v-model="draft" aria-label="Probe value" required maxlength="80" @input="guard.invalidateConfirmation()" />
+      <input v-model="draft" aria-label="Probe value" required maxlength="80" />
       <button :disabled="!current || guard.receipt.value.kind !== 'idle'">Save probe</button>
       <button type="button" @click="guard.resume()">Resume draft</button>
       <button type="button" :disabled="decision === 'waiting'" @click="ask">Ask to leave</button>

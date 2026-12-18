@@ -10,7 +10,7 @@ from astrophoto_new.core.logging import SessionLog, configure_logging
 
 @pytest.fixture
 def settings(tmp_path: Path) -> AppSettings:
-    return AppSettings(extension_id="test", version="test", data_home=tmp_path / "data")
+    return AppSettings(data_home=tmp_path / "data")
 
 
 @pytest.fixture

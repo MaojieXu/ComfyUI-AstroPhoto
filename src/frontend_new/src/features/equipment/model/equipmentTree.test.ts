@@ -1,42 +1,21 @@
 import { expect, it } from 'vitest'
+import { camera, setup } from '../../../../tests/support/equipmentFixtures'
 import { equipmentTree, groups } from './equipmentTree'
-import type { Train } from './types'
 
-const camera = { name: 'Camera 10', product_name: 'A', notes: null, id: 'a', equipment_type: 'camera' as const, row_version: 1 }
-const train: Train = {
-  name: 'SHO', id: 's', notes: null, row_version: 1,
-  camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [], other_ids: [],
-  summary: { camera: null, primary_optics: null, accessories: [], filters: [], others: [] },
-}
-const filters = Object.fromEntries(groups.map(key => [key, true]))
-
-it('keeps six ordered folders and sorts only their members', () => {
-  const members = [camera, { ...camera, id: 'b', name: 'Camera 2' }]
-  const root = equipmentTree(members, [train], filters, key => key, true, false, true, true)
-  expect(root.children?.map(item => item.key)).toEqual(['combinations', 'camera', 'primary_optics', 'optical_accessory', 'filter', 'other'])
-  expect(root.children?.[0].children?.[0].data?.deviceId).toBeUndefined()
-  expect(root.children?.[1].children?.map(item => item.label)).toEqual(['Camera 2', 'Camera 10'])
-  expect(root.children?.[1].data?.count).toBe(2)
-  expect(members[0]).toBe(camera)
+it('preserves six groups, server ordering, totals and unknown counts', () => {
+  const sections = groups.map(group => ({ group, loading: false, page: group === 'camera'
+    ? { items: [camera, { ...camera, id: 2, name: 'A' }], total: 12, next_cursor: 'after' }
+    : group === 'combinations' ? undefined : { items: [], total: 0, next_cursor: null } }))
+  const root = equipmentTree(sections, key => key, () => undefined)
+  expect(root.children?.map(row => row.key)).toEqual(groups)
+  expect(root.children?.map(row => row.data?.count)).toEqual([undefined, 12, 0, 0, 0, 0])
+  expect(root.children?.[1].children?.map(row => row.label)).toEqual(['Main', 'A', 'loadMore'])
 })
 
-it('distinguishes an unavailable group count from an empty device category', () => {
-  const root = equipmentTree([], [], filters, key => key, false, false, true, false)
-  expect(root.children?.[0].data?.count).toBeUndefined()
-  expect(root.children?.[1].data?.count).toBe(0)
-})
-
-it('keeps ordered references inside each group even when the device list is filtered out', () => {
-  const setup = {
-    ...train, camera_id: camera.id, primary_optics_id: 'p', accessory_id: 'x',
-    filter_ids: ['h', 'b'], other_ids: ['z'],
-    summary: { camera: camera.name, primary_optics: 'Scope', accessories: ['Reducer'], filters: ['Ha', 'Blue'], others: ['EAF'] },
-  }
-  const root = equipmentTree([], [setup, { ...setup, id: 'second' }], filters, key => key, true, true, true, true)
-  const [first, second] = root.children![0].children!
-  expect(first.type).toBe('folder')
-  expect(first.data?.count).toBe(6)
-  expect(first.children?.map(row => row.label)).toEqual([camera.name, 'Scope', 'Reducer', 'Ha', 'Blue', 'EAF'])
-  expect(first.children?.map(row => row.data?.deviceId)).toEqual(['a', 'p', 'x', 'h', 'b', 'z'])
-  expect(first.children![0].key).not.toBe(second.children![0].key)
+it('uses the member ID from detail and keeps duplicate appearances distinct', () => {
+  const page = { items: [setup, { ...setup, id: 9 }], next_cursor: null, total: 2 }
+  const tree = equipmentTree([{ group: 'combinations', page, loading: false }], key => key, () => setup)
+  const rows = tree.children![0].children!
+  expect(rows.map(row => row.children![0].data?.deviceId)).toEqual([camera.id, camera.id])
+  expect(rows[0].children![0].key).not.toBe(rows[1].children![0].key)
 })

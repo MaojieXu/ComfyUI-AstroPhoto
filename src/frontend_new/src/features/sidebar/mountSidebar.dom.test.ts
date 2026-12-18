@@ -5,20 +5,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { mountSidebar } from './mountSidebar'
 
 describe('mountSidebar', () => {
-  it('keeps the configured reporter on guarded status requests', async () => {
-    const report = vi.fn()
-    const client = createApiClient(async () => Response.json({}), report)
-    const destroy = mountSidebar(document.createElement('aside'), {
-      settings: new EventTarget(), getLocale: () => 'en', client, confirm: vi.fn(), catalog: catalogSource(async () => []),
-    })
-    try {
-      await vi.waitFor(() => expect(report).toHaveBeenCalledWith('/status', expect.objectContaining({ kind: 'schema' }), expect.anything()))
-      expect(report).toHaveBeenCalledOnce()
-    } finally {
-      destroy()
-    }
-  })
-
   it('tracks the host locale only while mounted and preserves host content', async () => {
     const container = document.createElement('div')
     container.textContent = 'host'

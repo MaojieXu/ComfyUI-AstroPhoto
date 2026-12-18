@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class InputModel(BaseModel):
@@ -23,11 +23,16 @@ class Empty(InputModel):
     """An empty JSON object."""
 
 
-CanonicalId = Annotated[
-    str,
-    Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", json_schema_extra={"format": "uuid"}),
-]
+# JSON consumers must be able to round-trip identifiers exactly.
+ResourceId = Annotated[int, Field(strict=True, gt=0, le=9_007_199_254_740_991)]
 
 
 class IdPath(InputModel):
-    id: CanonicalId
+    id: ResourceId
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def decimal_path(cls, value: object) -> int:
+        if not isinstance(value, str) or not value.isascii() or not value.isdecimal() or value.startswith("0"):
+            raise ValueError("Expected a positive decimal path ID")
+        return int(value)

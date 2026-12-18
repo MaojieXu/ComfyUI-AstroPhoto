@@ -115,6 +115,11 @@ class Database:
         self._reads = sessionmaker(self._reader, autobegin=False)
         self._writes = sessionmaker(self._writer, autobegin=False)
 
+    @property
+    def instance_id(self) -> str:
+        """The storage identity verified on every transaction."""
+        return self._instance_id
+
     @contextmanager
     def read(self) -> Iterator[Session]:
         """Read a consistent snapshot. Build the service result inside this scope."""

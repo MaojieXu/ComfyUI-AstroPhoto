@@ -40,8 +40,9 @@ export class ApiError extends Error {
 // A 409 can mean the write committed but the server could not return its receipt.
 export function knownRejection(error: unknown) {
   if (!(error instanceof ApiError) || error.kind !== 'http' || error.code === 'WRITE_UNCONFIRMED') return false
+  if (error.status === 503 && error.code === 'STORAGE_NOT_OPEN') return true
   if (error.status === 409)
-    return ['REVISION_CONFLICT', 'TARGET_INSTANCE_MISMATCH', 'DATABASE_TARGET_EXISTS'].includes(error.code)
+    return ['EQUIPMENT_CONFLICT', 'REVISION_CONFLICT', 'TARGET_INSTANCE_MISMATCH', 'DATABASE_TARGET_EXISTS'].includes(error.code)
   return error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408
 }
 
@@ -69,7 +70,7 @@ export async function httpError(response: Response) {
   return new ApiError({
     kind: 'http',
     status: response.status,
-    code: header('X-AstroPhoto-Error-Code') ?? text(error.code) ?? text(envelope.reason) ?? 'http',
+    code: header('X-AstroPhoto-Error-Code') ?? text(error.code) ?? 'http',
     requestId: text(envelope.request_id) ?? header('X-Request-ID'),
     details: isRecord(error.details) ? error.details : undefined,
     stage: text(error.stage) ?? header('X-AstroPhoto-Failure-Stage'),

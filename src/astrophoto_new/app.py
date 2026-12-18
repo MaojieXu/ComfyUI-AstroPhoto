@@ -12,6 +12,7 @@ from .core.logging import SessionLog, configure_logging, fallback
 from .database.session import ChangeScope, Database
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
+from .services import build_services
 from .storage.runtime import StorageRuntime
 
 
@@ -27,10 +28,11 @@ class Application[T]:
     ) -> None:
         self.settings = settings
         self.listener = listener
+        self.production_services = services is None
         runtime_id = str(uuid4())
         self.storage = StorageRuntime(
             settings.data_home,
-            services if services is not None else lambda _: None,
+            services if services is not None else partial(build_services, runtime_id=runtime_id),
             database_settings=settings.database,
             on_change=partial(publish_change, runtime_id) if publish_change else None,
         )

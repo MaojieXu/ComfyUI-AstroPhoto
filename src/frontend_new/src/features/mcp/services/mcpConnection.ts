@@ -36,7 +36,10 @@ export function parseMcpDetails(value: unknown) {
     const port = error.port
     if (port != null && (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535))
       throw new TypeError('Invalid listener port')
-    return { status, url, recent_clients: [], error: { code: error.code, port } } as const
+    const fields = error.code === 'INVALID_CONFIG' && Array.isArray(error.fields)
+      ? error.fields.filter((key: unknown) => key === 'port' || key === 'graceful_shutdown_seconds')
+      : []
+    return { status, url, recent_clients: [], error: { code: error.code, port, fields } } as const
   }
   if (error !== null || status === 'running') throw new TypeError('Unexpected listener error')
   return { status, url, recent_clients: [], error } as const

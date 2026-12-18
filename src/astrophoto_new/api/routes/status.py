@@ -2,13 +2,13 @@ from collections.abc import Awaitable, Callable
 
 from ...app import Application
 from ...schemas.common import Empty
-from ...schemas.status import McpDetails, McpStatus, Status, StorageStatus
+from ...schemas.status import Capability, McpDetails, McpStatus, Status, StorageStatus
 from ..dependencies import Scope
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..router import JsonRoute
 
 
-def snapshot(app: Application, mcp: McpStatus) -> Status:
+def snapshot(app: Application, mcp: McpStatus, groups: tuple[str, ...] = ()) -> Status:
     state, identity, reason = app.storage.snapshot()
     storage = StorageStatus.model_validate(
         {
@@ -25,14 +25,21 @@ def snapshot(app: Application, mcp: McpStatus) -> Status:
         overall = "degraded"
     else:
         overall = "ready"
-    return Status(status=overall, runtime_id=app.runtime.runtime_id, storage=storage, mcp=mcp, capabilities={})
+    available = state == "ready" and not app.stopping
+    unavailable = "storage_in_use" if reason == "storage_in_use" else "storage_unavailable"
+    capabilities = {
+        key: Capability(available=True) if available else Capability(available=False, reason_code=unavailable) for key in groups
+    }
+    return Status(status=overall, runtime_id=app.runtime.runtime_id, storage=storage, mcp=mcp, capabilities=capabilities)
 
 
-def status_route(app: Application, summary: Callable[[], McpStatus] = lambda: McpStatus(status="stopped")) -> JsonRoute:
+def status_route(
+    app: Application, summary: Callable[[], McpStatus] = lambda: McpStatus(status="stopped"), *, groups: tuple[str, ...] = ()
+) -> JsonRoute:
     return JsonRoute(
         method="GET",
         path="/status",
-        action=lambda ctx, call: snapshot(app, summary()),
+        action=lambda ctx, call: snapshot(app, summary(), groups),
         policy=AccessPolicy.LOCAL,
         target=BrowserTarget.DISCOVERY,
         scope=Scope.RUNTIME,
@@ -42,16 +49,16 @@ def status_route(app: Application, summary: Callable[[], McpStatus] = lambda: Mc
     )
 
 
-def runtime_routes(app: Application) -> list[JsonRoute]:
+def runtime_routes(app: Application, groups: tuple[str, ...] = ()) -> list[JsonRoute]:
     listener = app.listener
     if listener is None:
-        return [status_route(app)]
+        return [status_route(app, groups=groups)]
 
     async def retry() -> Status:
         await listener.retry()
-        return snapshot(app, listener.summary())
+        return snapshot(app, listener.summary(), groups)
 
-    return [status_route(app, listener.summary), *mcp_routes(listener.details, retry)]
+    return [status_route(app, listener.summary, groups=groups), *mcp_routes(listener.details, retry)]
 
 
 def mcp_routes(details: Callable[[], McpDetails], retry: Callable[[], Awaitable[Status]]) -> tuple[JsonRoute, JsonRoute]:

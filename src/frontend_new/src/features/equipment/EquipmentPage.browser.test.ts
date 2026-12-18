@@ -4,21 +4,23 @@ import { page, userEvent } from 'vitest/browser'
 import type { Transport } from '@/api/types'
 import { createApiClient } from '@/api/client'
 import { mountSidebar } from '../sidebar/mountSidebar'
+import { camera as fixture, setup as group, pageOf } from '../../../tests/support/equipmentFixtures'
 import '@/styles/index.css'
 
 function render(
   width: number, height: number, locale: string, transport: Transport,
-  { trains = false, devices = true, missing = false, confirm = async () => false } = {},
+  { setups = false, devices = true, missing = false, confirm = async () => false } = {},
 ) {
   const panel = document.createElement('aside')
   panel.style.cssText = `width: ${width}px; height: ${height}px;`
   document.body.append(panel)
   const client = createApiClient(async (route, init) => {
-    if (route.endsWith('/storage/operations')) return Response.json({ operations: [] })
     if (route.endsWith('/status')) return Response.json({
       runtime_id: 'runtime', mcp: { status: 'running' }, status: 'ready',
-      storage: { status: 'ready', instance_id: 'library' }, capabilities: missing ? {} : { equipment: { available: devices }, equipment_setups: { available: trains } },
+      storage: { status: 'ready', instance_id: 'library' }, capabilities: missing ? {} : { equipment: { available: devices }, equipment_setups: { available: setups } },
     })
+    if (route.includes('type=') && !route.includes('type=camera') && !route.includes('type=primary_optics'))
+      return Response.json(pageOf())
     return transport(route, init)
   })
   const unmount = mountSidebar(panel, {
@@ -58,12 +60,12 @@ it.each([true, false])('keeps six unknown counts without requests (capabilities 
 
 it('restores the virtualized device row after viewing a detail far from the top', async () => {
   const items = Array.from({ length: 100 }, (_, i) => ({
-    id: '00000000-0000-4000-8000-' + String(i).padStart(12, '0'), name: 'Camera ' + i,
-    product_name: 'ASI', equipment_type: 'camera', row_version: 1, notes: null,
+    id: i + 1, name: 'Camera ' + i,
+    status: 'active', product_name: 'ASI', equipment_type: 'camera', row_version: 1,
   }))
   const { panel, destroy } = render(360, 560, 'en', async route => {
-    if (route.endsWith(items[99].id)) return Response.json({ ...items[99], usage_summary: [] })
-    return Response.json({ items, total: items.length, next: null })
+    if (route.endsWith('/' + items[99].id)) return Response.json({ ...fixture, ...items[99] })
+    return Response.json(route.includes('type=camera') ? pageOf(...items) : pageOf())
   })
   try {
     await page.getByRole('tab', { name: 'Gear' }).click()
@@ -83,15 +85,15 @@ it('restores the virtualized device row after viewing a detail far from the top'
 
 it('searches and filters a narrow device library, opens details and restores focus on return', async () => {
   const camera = {
-    id: '00000000-0000-4000-8000-000000000001', equipment_type: 'camera',
-    name: 'Deep sky camera', product_name: 'ASI2600MM Pro', notes: null, row_version: 1, pixel_size_um: 3.76,
+    ...fixture,
+    name: 'Deep sky camera', product_name: 'ASI2600MM Pro', specifications: { cfa_pattern: 'RGGB' },
   }
   const requests: string[] = []
   const { panel, destroy } = render(240, 540, 'zh', async route => {
     requests.push(route)
-    if (route.endsWith(camera.id)) return Response.json({ ...camera, usage_summary: [] })
-    const optics = { ...camera, id: camera.id.replace(/1$/, '2'), name: 'ASI optics', equipment_type: 'primary_optics' }
-    return Response.json({ items: [camera, optics], next: null, total: 2 })
+    if (route.endsWith('/' + camera.id)) return Response.json({ ...camera, usage_summary: [] })
+    const optics = { ...camera, id: 2, name: 'ASI optics', equipment_type: 'primary_optics' }
+    return Response.json(pageOf(route.includes('type=camera') ? camera : optics))
   })
   try {
     expect(requests.some(route => route.includes('/equipment'))).toBe(false)
@@ -105,7 +107,7 @@ it('searches and filters a narrow device library, opens details and restores foc
     await expect.poll(() => page.getByText('ASI optics').elements().length).toBe(0)
     const row = page.getByRole('treeitem', { name: /Deep sky camera/ })
     await row.click()
-    await expect.element(page.getByText('3.76 μm')).toBeVisible()
+    await expect.element(page.getByText('RGGB')).toBeVisible()
     const body = panel.querySelector<HTMLElement>('#tabpanel-devices')!
     expect(body.scrollWidth).toBe(body.clientWidth)
     await page.getByRole('button', { name: '返回' }).click()
@@ -113,162 +115,70 @@ it('searches and filters a narrow device library, opens details and restores foc
     await expect.element(page.getByPlaceholder('搜索设备…')).toHaveValue('ASI')
     expect(body.scrollWidth).toBe(body.clientWidth)
     await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByText('3.76 μm')).toBeVisible()
+    await expect.element(page.getByText('RGGB')).toBeVisible()
   } finally {
     destroy()
   }
 })
 
-it('preserves numeric precision, cancels tab changes and clears a persisted value', async () => {
-  const camera = {
-    id: '00000000-0000-4000-8000-000000000001', equipment_type: 'camera',
-    name: 'Camera A', product_name: 'ASI', notes: null, row_version: 1, pixel_size_um: 3.76, usage_summary: [],
-  }
-  const writes: unknown[] = []
-  const { panel, destroy } = render(260, 480, 'en', async (route, init) => {
-    if (init.method === 'PATCH') {
-      writes.push(JSON.parse(String(init.body)))
-      return Response.json({ ...camera, pixel_size_um: null, row_version: 2 })
-    }
-    if (route.endsWith(camera.id)) return Response.json(camera)
-    return Response.json({ items: [camera], next: null, total: 1 })
-  })
-  try {
-    await page.getByRole('tab', { name: 'Gear' }).click()
-    await page.getByText('Camera', { exact: true }).click()
-    const listPanel = panel.querySelector<HTMLElement>('#tabpanel-devices')!
-    listPanel.style.maxHeight = '150px'
-    const row = page.getByRole('treeitem', { name: /Camera A/ })
-    await expect.element(row).toBeVisible()
-    listPanel.scrollTop = 60
-    expect(listPanel.scrollTop).toBeGreaterThan(0)
-    await row.click()
-    await expect.element(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
-    expect(listPanel.scrollTop).toBe(0)
-    listPanel.style.maxHeight = ''
-    await page.getByRole('button', { name: 'Edit', exact: true }).click()
-    const pixel = page.getByRole('spinbutton', { name: 'Pixel size', exact: true })
-    const save = page.getByRole('button', { name: 'Save', exact: true })
-    // Incomplete numbers must not erase a previously persisted value.
-    await pixel.fill('-')
-    await userEvent.keyboard('{Tab}')
-    await expect.element(pixel).toHaveValue('3.76')
-    await expect.element(save).toBeDisabled()
-    await pixel.fill('.')
-    await userEvent.keyboard('{Enter}')
-    await expect.element(pixel).toHaveValue('3.76')
-    expect(writes).toEqual([])
-    await pixel.fill('-')
-    await save.click()
-    await expect.element(pixel).toHaveValue('3.76')
-    expect(writes).toEqual([])
-    await pixel.fill('3.76842')
-    await page.getByRole('heading', { name: 'Sensor', exact: true }).click()
-    await expect.element(pixel).toHaveValue('3.76842')
-    await page.getByRole('tab', { name: 'Assets' }).click()
-    await expect.element(pixel).toHaveValue('3.76842')
-    const body = panel.querySelector<HTMLElement>('#tabpanel-devices')!
-    expect(body.scrollWidth).toBe(body.clientWidth)
-    await pixel.fill('3.76')
-    await userEvent.keyboard('{Tab}')
-    await expect.element(save).toBeDisabled()
-    await pixel.fill('')
-    await expect.element(save).toBeEnabled()
-    await save.click()
-    await expect.poll(() => writes.length).toBe(1)
-    expect(writes[0]).toEqual({ pixel_size_um: null, expected_version: 1 })
-  } finally {
-    destroy()
-  }
-})
-
-it('switches types only on confirmation and submits the current filter fields using Enter', async () => {
+it('confirms clearing the native array and protects a draft when changing tabs', async () => {
   let accept = false
   const writes: unknown[] = []
-  const { destroy } = render(390, 500, 'zh', async (route, init) => {
+  const { destroy } = render(390, 590, 'zh', async (_, init) => {
     if (init.method === 'POST') {
       writes.push(JSON.parse(String(init.body)))
       return Response.json({ error: { code: 'DENIED' } }, { status: 403 })
     }
-    return Response.json({ items: [], total: 0, next: null })
+    return Response.json(pageOf())
   }, { confirm: async () => accept })
   try {
     await page.getByRole('tab', { name: '设备' }).click()
     await page.getByRole('button', { name: '新增', exact: true }).click()
     await page.getByRole('menu').getByText('相机', { exact: true }).click()
     await page.getByRole('textbox', { name: /产品型号/ }).fill('Ha')
-    const pixel = page.getByRole('spinbutton', { name: '像元尺寸', exact: true })
-    await pixel.fill('3.76')
-    await userEvent.keyboard('{Tab}')
-    await pixel.fill('-')
-    await page.getByRole('heading', { name: '传感器', exact: true }).click()
-    await expect.element(pixel).toHaveValue('3.76')
+    const pattern = page.getByRole('combobox', { name: '原生阵列' })
+    await pattern.click()
+    await page.getByRole('option', { name: 'RGGB', exact: true }).click()
+    await page.getByRole('tab', { name: '项目' }).click()
+    await expect.element(pattern).toHaveTextContent('RGGB')
     const type = page.getByRole('combobox', { name: '设备类型' })
     await type.click()
     await page.getByRole('option', { name: '滤镜', exact: true }).click()
-    await expect.element(pixel).toHaveValue('3.76')
+    await expect.element(pattern).toHaveTextContent('RGGB')
     accept = true
     await type.click()
     await page.getByRole('option', { name: '滤镜', exact: true }).click()
-    const wavelength = page.getByRole('spinbutton', { name: '中心波长', exact: true })
-    await wavelength.fill('656.28')
+    await page.getByRole('textbox', { name: /产品型号/ }).click()
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => writes.length).toBe(1)
-    expect(writes[0]).toEqual({ equipment_type: 'filter', name: 'Ha', product_name: 'Ha', notes: null, center_wavelength_nm: 656.28 })
-    await expect.element(wavelength).toHaveValue('656.28')
+    expect(writes[0]).toEqual({ equipment_type: 'filter', name: 'Ha', product_name: 'Ha', notes: null })
   } finally {
     destroy()
   }
 })
 
-it('lists groups read-only and opens the correct form from an empty device folder', async () => {
-  const calls: string[] = []
-  const { destroy } = render(380, 650, 'zh', async (route, init) => {
-    calls.push(init.method ?? 'GET')
-    if (route.includes('/optical-trains')) return Response.json({
-      items: [{
-        id: '00000000-0000-4000-8000-000000000007', row_version: 1, name: 'SHO', notes: null,
-        camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [], other_ids: [],
-        summary: { camera: null, primary_optics: null, accessories: [], filters: [], others: [] },
-      }], next: null, total: 1,
-    })
-    return Response.json({ items: [], next: null, total: 0 })
-  }, { trains: true })
+it('opens the correct simplified form from an empty folder', async () => {
+  const { destroy } = render(380, 650, 'zh', async () => Response.json(pageOf()))
   try {
     await page.getByRole('tab', { name: '设备' }).click()
-    await page.getByText('设备组合', { exact: true }).click()
-    await page.getByText('SHO', { exact: true }).click()
-    await expect.element(page.getByRole('heading', { name: 'SHO' })).toBeVisible()
-    await expect.element(page.getByText('此组合暂无设备')).toBeVisible()
-    await page.getByRole('button', { name: '返回' }).click()
-    await expect.element(page.getByRole('button', { name: 'SHO' })).toHaveFocus()
     await page.getByText('滤镜', { exact: true }).hover()
     await page.getByRole('button', { name: '新增滤镜' }).click()
     await expect.element(page.getByRole('combobox', { name: '设备类型' })).toHaveTextContent('滤镜')
-    await expect.element(page.getByRole('spinbutton', { name: '中心波长', exact: true })).toBeVisible()
-    expect(calls.every(method => method === 'GET')).toBe(true)
+    expect(page.getByRole('spinbutton').elements()).toHaveLength(0)
   } finally {
     destroy()
   }
 })
 
 it('separates group expansion from detail navigation and opens the referenced device', async () => {
-  const camera = {
-    id: '00000000-0000-4000-8000-000000000001', name: 'Main', product_name: 'ASI2600MM',
-    notes: null, row_version: 1, equipment_type: 'camera', usage_summary: [],
-  }
-  const group = {
-    id: '00000000-0000-4000-8000-000000000007', row_version: 1, name: 'SHO', notes: 'Night rig',
-    camera_id: camera.id, primary_optics_id: null, accessory_id: null, filter_ids: [], other_ids: [],
-    summary: { camera: camera.name, primary_optics: null, accessories: [], filters: [], others: [] },
-  }
+  const camera = { ...fixture, product_name: 'ASI2600MM' }
   const calls: string[] = []
   const { panel, destroy } = render(320, 560, 'en', async (route, init) => {
     calls.push(init.method + ' ' + route)
-    if (route.endsWith(camera.id)) return Response.json(camera)
-    const items = route.includes('/optical-trains') ? [group] : [camera]
-    return Response.json({ items, next: null, total: 1 })
-  }, { trains: true })
+    if (route.endsWith('/' + camera.id)) return Response.json(camera)
+    if (route.endsWith('/' + group.id)) return Response.json(group)
+    return Response.json(route.includes('/equipment-setups') ? pageOf(group) : pageOf())
+  }, { setups: true })
   try {
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await page.getByRole('tab', { name: 'Gear' }).click()
@@ -281,7 +191,7 @@ it('separates group expansion from detail navigation and opens the referenced de
     await expect.element(folder).toHaveAttribute('aria-expanded', 'true')
     const leaf = page.getByRole('treeitem', { name: /Main/ })
     await expect.element(leaf).toHaveAttribute('aria-level', '3')
-    expect(calls).toHaveLength(2)
+    expect(calls.filter(route => route.endsWith('/' + group.id))).toHaveLength(1)
     await leaf.click()
     await expect.element(page.getByText('ASI2600MM')).toBeVisible()
     expect(calls.at(-1)).toBe('GET /astrophoto/v1/equipment/' + camera.id)
@@ -296,7 +206,140 @@ it('separates group expansion from detail navigation and opens the referenced de
     await button('Back').click()
     await expect.element(folder).toHaveAttribute('aria-expanded', 'true')
     expect(panel.querySelectorAll('.quantity')).toHaveLength(7)
-    expect(calls).toHaveLength(4)
+    expect(calls.filter(route => route.endsWith('/' + group.id))).toHaveLength(1)
+  } finally {
+    destroy()
+  }
+})
+
+it('loads one page at a time and resets the cursor on status changes', async () => {
+  const requests: string[] = []
+  const { destroy } = render(380, 620, 'en', async route => {
+    if (!route.includes('type=camera')) return Response.json(pageOf())
+    requests.push(route)
+    if (route.includes('status=inactive')) return Response.json(pageOf())
+    if (route.includes('after=')) return Response.json({
+      ...pageOf({ ...fixture, id: 2, name: 'Backup' }), total: 2,
+    })
+    return Response.json({ ...pageOf(fixture), next_cursor: 'second', total: 2 })
+  })
+  try {
+    await page.getByRole('tab', { name: 'Gear' }).click()
+    await page.getByText('Camera', { exact: true }).click()
+    await expect.element(page.getByText('Main', { exact: true })).toBeVisible()
+    expect(requests).toHaveLength(1)
+    await page.getByText('Load more').click()
+    await expect.element(page.getByText('Backup')).toBeVisible()
+    expect(requests[1]).toContain('after=second')
+    await page.getByRole('button', { name: 'Equipment type' }).click()
+    await page.getByRole('menu').getByText('Inactive', { exact: true }).click()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(page.getByText('No matching equipment', { exact: false })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: 'Clear filters' })).toBeVisible()
+    expect(requests[2]).toContain('status=inactive')
+    expect(requests[2]).not.toContain('after=')
+  } finally {
+    destroy()
+  }
+})
+
+it('creates a group in a narrow panel and opens a member picker without overflow', async () => {
+  const writes: unknown[] = []
+  const { panel, destroy } = render(300, 640, 'en', async (route, init) => {
+    if (init.method === 'POST') {
+      writes.push(JSON.parse(String(init.body)))
+      return Response.json(group, { status: 201 })
+    }
+    if (route.endsWith('/' + group.id)) return Response.json(group)
+    return Response.json(route.includes('type=camera') ? pageOf(fixture) : pageOf())
+  }, { setups: true })
+  try {
+    await page.getByRole('tab', { name: 'Gear' }).click()
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByRole('menu').getByText('New equipment group').click()
+    await page.getByRole('textbox', { name: /Group name/ }).fill('SHO')
+    await page.getByRole('button', { name: 'Choose Camera', exact: true }).click()
+    const body = panel.querySelector<HTMLElement>('#tabpanel-devices')!
+    await expect.element(page.getByRole('button', { name: /Main.*ASI/ })).toBeVisible()
+    expect(body.scrollWidth).toBe(body.clientWidth)
+    await page.getByRole('button', { name: /Main.*ASI/ }).click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.element(page.getByRole('heading', { name: 'SHO' })).toBeVisible()
+    expect(writes).toEqual([{ name: 'SHO', notes: null, camera_id: fixture.id,
+      primary_optics_id: null, optical_accessory_ids: [], filter_ids: [], other_ids: [] }])
+  } finally {
+    destroy()
+  }
+})
+
+it('shows blocked and optional members separately and confirms deletion only for the group', async () => {
+  const calls: string[] = []
+  const filter = { ...fixture, name: 'SII', equipment_type: 'filter', id: 2, status: 'inactive' }
+  const record = { ...group, summary: { ...group.summary, filters: ['SII'] },
+    availability: { available: false, blockers: [{ code: 'camera_inactive', equipment_id: fixture.id }],
+      warnings: [{ code: 'filter_inactive', equipment_id: filter.id }] },
+    components: [{ role: 'camera', position: 0, equipment: { ...fixture, status: 'inactive' } },
+      { role: 'filter', position: 0, equipment: filter }] }
+  const { destroy } = render(340, 640, 'en', async (route, init) => {
+    if (route.endsWith('/deletion-impact')) {
+      calls.push('impact')
+      return Response.json({ id: group.id, row_version: 1, allowed: true, confirmation: 'once', blockers: [], counts: {} })
+    }
+    if (init.method === 'DELETE') {
+      calls.push(route)
+      return new Response(null, { status: 204 })
+    }
+    if (route.endsWith('/' + group.id)) return Response.json(record)
+    return Response.json(route.includes('equipment-setups') && !calls.length ? pageOf(record) : pageOf())
+  }, { setups: true, confirm: async () => { calls.push('confirm'); return true } })
+  try {
+    await page.getByRole('tab', { name: 'Gear' }).click()
+    await page.getByText('Equipment groups', { exact: true }).click()
+    await page.getByRole('button', { name: 'SHO' }).click()
+    await expect.element(page.getByText(/Unavailable for new captures.*Main/)).toBeVisible()
+    await expect.element(page.getByText(/Inactive filter.*SII/)).toBeVisible()
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await page.getByRole('menu').getByText('Delete permanently').click()
+    await expect.element(page.getByPlaceholder('Search equipment…')).toBeVisible()
+    expect(calls).toEqual(['impact', 'confirm', '/astrophoto/v1/equipment-setups/' + group.id])
+  } finally {
+    destroy()
+  }
+})
+
+it('highlights the entire member on hover and keyboard focus without shifting controls', async () => {
+  const accessory = { ...fixture, id: 3, equipment_type: 'optical_accessory', name: 'Reducer' }
+  const record = { ...group, summary: { ...group.summary, accessories: ['Reducer'] },
+    components: [...group.components, { role: 'optical_accessory', position: 0, equipment: accessory }] }
+  const { panel, destroy } = render(320, 750, 'en', async route => {
+    if (route.endsWith('/' + group.id)) return Response.json(record)
+    return Response.json(route.includes('equipment-setups') ? pageOf(record) : pageOf())
+  }, { setups: true })
+  try {
+    panel.style.setProperty('--accent', 'rgb(48, 49, 50)')
+    await page.getByRole('tab', { name: 'Gear' }).click()
+    await page.getByText('Equipment groups', { exact: true }).click()
+    await page.getByRole('button', { name: 'SHO' }).click()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const remove = page.getByRole('button', { name: 'Remove Reducer' })
+    const row = remove.element().closest<HTMLElement>('.member')!
+    const camera = page.getByRole('button', { name: 'Remove Main' })
+    const cameraRow = camera.element().closest<HTMLElement>('.member')!
+    const positions = () => [row, row.querySelector('span')!, remove.element()].map(el => el.getBoundingClientRect().toJSON())
+    const initial = positions()
+    await remove.hover()
+    await expect.poll(() => getComputedStyle(row).backgroundColor).toBe('rgb(48, 49, 50)')
+    expect(getComputedStyle(cameraRow).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+    expect(positions()).toEqual(initial)
+    await page.getByRole('heading', { name: 'Edit equipment group' }).hover()
+    panel.querySelector<HTMLElement>('#pick-camera')!.focus()
+    await userEvent.keyboard('{Tab}')
+    await expect.element(camera).toHaveFocus()
+    expect(getComputedStyle(cameraRow).backgroundColor).toBe('rgb(48, 49, 50)')
+    expect(getComputedStyle(row).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('button', { name: 'Choose Camera' })).toHaveFocus()
+    await expect.element(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   } finally {
     destroy()
   }

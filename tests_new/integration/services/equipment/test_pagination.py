@@ -1,0 +1,129 @@
+import pytest
+from sqlalchemy import event
+
+from astrophoto_new.core.error_catalog import ErrorCode
+from astrophoto_new.core.errors import AstroPhotoError
+from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
+from astrophoto_new.schemas.equipment_common import EquipmentUsageInput
+from astrophoto_new.schemas.equipment_setup import SetupCreate, SetupListInput, SetupUsageInput
+
+
+def test_signed_device_pages_keep_filter_and_status_scope(devices, camera, notifications):
+    other = devices.create(EquipmentCreate(name="Backup", product_name=camera.product_name, equipment_type="camera")).result
+    devices.create(EquipmentCreate(name="ASI2600 Filter", product_name="Ha", equipment_type="filter"))
+    devices.update(other.id, EquipmentPatch(expected_version=1, status="inactive"))
+    notifications.clear()
+    assert devices.list(EquipmentListInput()).total == 2
+    assert devices.list(EquipmentListInput(status="inactive")).items[0].id == other.id
+    query = EquipmentListInput(q="ASI2600", type="camera", status="all", limit=1, sort="alphabetical")
+    first = devices.list(query)
+    assert first.total == 2 and first.items[0].id == other.id
+    assert first.next_cursor
+    last = devices.list(query.model_copy(update={"after": first.next_cursor}))
+    assert last.total == 2 and last.items[0].id == camera.id and last.next_cursor is None
+    with pytest.raises(AstroPhotoError) as caught:
+        devices.list(EquipmentListInput(after=first.next_cursor))
+    assert caught.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
+    assert not notifications
+
+
+def test_usage_cursor_is_bound_to_target_and_counts_inactive_setups(devices, camera, notifications, attach_setup):
+    zulu = attach_setup(camera.id, name="Zulu", status="inactive")
+    alpha = attach_setup(camera.id, name="Alpha")
+    first_id, second_id = sorted((zulu, alpha))
+    other = devices.create(EquipmentCreate(name="Other", product_name="Model", equipment_type="camera")).result
+    notifications.clear()
+    assert [item.id for item in devices.get(camera.id).usage_summary] == [alpha, zulu]
+    first = devices.usage(camera.id, EquipmentUsageInput(limit=1, relation="equipment_setup"))
+    assert first.items[0].id == first_id and first.next_cursor
+    query = EquipmentUsageInput(limit=1, relation="equipment_setup", after=first.next_cursor)
+    last = devices.usage(camera.name, query)
+    assert first.counts == last.counts == devices.deletion_impact(camera.id).counts == {"equipment_setup": 2}
+    assert last.items[0].id == second_id and last.next_cursor is None
+    with pytest.raises(AstroPhotoError) as caught:
+        devices.usage(other.name, query)
+    assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
+    assert not notifications
+
+
+def test_no_current_usage_or_list_match_does_not_invent_rows(devices, camera, mark_used, notifications):
+    mark_used(camera.id)
+    assert devices.get(camera.id).has_capture_references
+    assert devices.usage(camera.id, EquipmentUsageInput()).model_dump() == {
+        "counts": {"equipment_setup": 0},
+        "items": [],
+        "next_cursor": None,
+    }
+    assert devices.list(EquipmentListInput(q="absent")).model_dump() == {"total": 0, "items": [], "next_cursor": None}
+    assert not notifications
+
+
+def test_setup_pages_search_inactive_members_once_and_keep_all_components(devices, setups, kit):
+    devices.update(kit.optical_accessory_ids[0], EquipmentPatch(expected_version=1, product_name="ASI2600 adapter"))
+    zulu = setups.create(kit.model_copy(update={"name": "Zulu"})).result
+    alpha = setups.create(kit.model_copy(update={"name": "Alpha"})).result
+    devices.update(kit.camera_id, EquipmentPatch(expected_version=1, status="inactive", name="Retired"))
+    query = SetupListInput(q="ASI2600", limit=1, sort="alphabetical")
+    first = setups.list(query)
+    assert first.total == 2 and first.items[0].id == alpha.id
+    assert first.items[0].summary.camera == "Retired"
+    assert first.items[0].summary.filters == ["Ha", "SII"]
+    assert not first.items[0].availability.available
+    last = setups.list(SetupListInput(q="ASI2600", limit=1, sort="alphabetical", after=first.next_cursor))
+    assert last.total == 2 and last.items[0].id == zulu.id and last.next_cursor is None
+    assert setups.list(SetupListInput(q="retired")).total == 2
+    assert setups.list(SetupListInput(q="Main")).total == 0
+    assert setups.list(SetupListInput(q="Zulu")).total == 1
+    cursor = devices.list(EquipmentListInput(limit=1)).next_cursor
+    with pytest.raises(AstroPhotoError) as caught:
+        setups.list(SetupListInput(after=cursor))
+    assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
+
+
+def test_setup_usage_has_no_upstream_cursor(setups, camera, attach_setup):
+    key = attach_setup(camera.id, status="inactive")
+    assert setups.usage(key, SetupUsageInput()).model_dump() == {"counts": {}, "items": [], "next_cursor": None}
+    assert setups.list(SetupListInput()).total == 0
+    assert setups.list(SetupListInput(status="inactive")).items[0].id == key
+    assert setups.list(SetupListInput(status="all")).total == 1
+    with pytest.raises(AstroPhotoError) as caught:
+        setups.usage(key, SetupUsageInput(after="invalid"))
+    assert caught.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
+
+
+def test_service_batch_reads_do_not_scale_with_setup_count(database, setups, camera, kit):
+    for index in range(50):
+        setups.create(SetupCreate(name=f"Group {index}", camera_id=camera.id, filter_ids=kit.filter_ids))
+    reads = []
+
+    def observe(conn, cursor, statement, parameters, context, many):
+        if statement.lstrip().upper().startswith("SELECT") and "equipment" in statement.lower():
+            reads.append(statement)
+
+    event.listen(database._reader, "before_cursor_execute", observe)
+    try:
+        counts = []
+        for limit in (1, 50):
+            reads.clear()
+            page = setups.list(SetupListInput(q="Group", limit=limit))
+            assert len(page.items) == limit and page.total == 50
+            assert all(row.summary.camera == camera.name and row.summary.filters == ["Ha", "SII"] for row in page.items)
+            counts.append(len(reads))
+        assert 0 < counts[0] == counts[1] <= 3
+    finally:
+        event.remove(database._reader, "before_cursor_execute", observe)
+
+
+def test_exact_name_uses_only_the_profile_key(devices, setups, camera):
+    other = devices.create(EquipmentCreate(name="Straße", product_name="Main", equipment_type="camera")).result
+    devices.update(other.id, EquipmentPatch(expected_version=1, status="inactive"))
+    setups.create(SetupCreate(name="Main rig", camera_id=camera.id))
+    group = setups.create(SetupCreate(name="Straße", camera_id=camera.id)).result
+    assert devices.list(EquipmentListInput(exact_name="STRASSE")).total == 0
+    matches = devices.list(EquipmentListInput(exact_name=" STRASSE ", status="all"))
+    assert [row.id for row in matches.items] == [other.id]
+    assert devices.list(EquipmentListInput(exact_name="Main", status="all")).total == 1
+    assert setups.list(SetupListInput(exact_name="Main")).total == 0
+    assert setups.list(SetupListInput(exact_name="STRASSE")).items[0].id == group.id

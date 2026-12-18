@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from structlog.processors import JSONRenderer
 
 from ..error_catalog import ErrorCode
+from ..error_details import diagnostic_label, public_token
 from ..errors import AstroPhotoError
 
 _context: ContextVar[dict[str, str] | None] = ContextVar("astrophoto_log_context", default=None)
@@ -18,8 +19,11 @@ _IDS = {"trace_id", "request_id", "operation_id", "mcp_call_id", "prompt_id", "n
 _LABELS = {"stage", "reason_code", "phase", "outcome", "tool_name", "action", "error_code", "method"}
 _METRICS = {"duration_ms", "file_count", "http_status", "failed_count", "occurrences", "size_bytes"}
 _NAME = re.compile(r"[a-z][a-z0-9_.]{0,95}")
-_TOKEN = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 _json = JSONRenderer(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def current_request_id() -> str | None:
+    return (_context.get() or {}).get("request_id")
 
 
 @contextmanager
@@ -76,8 +80,8 @@ def _event_fields(level: str, fields: dict[str, object], runtime_id: str) -> dic
     if isinstance(module, str) and _NAME.fullmatch(module):
         attrs["component"] = module
     for key in _IDS | _LABELS:
-        value = facts.get(key)
-        if isinstance(value, str) and _TOKEN.fullmatch(value):
+        sanitize = diagnostic_label if key in ("stage", "reason_code") else public_token
+        if value := sanitize(facts.get(key)):
             attrs[key] = value
     for key in _METRICS:
         value = facts.get(key)

@@ -15,7 +15,7 @@ from astrophoto_new.mcp.discovery import Catalog
 
 def test_visibility_and_input_safety(tmp_path, caplog, capsys):
     async def exercise():
-        app = Application(AppSettings(extension_id="test", version="1", data_home=tmp_path), trusted_local=True, services=Probe)
+        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
         await app.start()
         rights = {"visible": True, "write": True}
         entries = operations(app, rights)
@@ -69,7 +69,7 @@ def test_visibility_and_input_safety(tmp_path, caplog, capsys):
 def test_discovery_tracks_visibility_without_open_storage(tmp_path):
     async def exercise():
         (tmp_path / "foreign").touch()
-        app = Application(AppSettings(extension_id="test", version="1", data_home=tmp_path), trusted_local=True, services=Probe)
+        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
         rights = {"visible": True, "write": True}
         catalog = Catalog({"probe": "Test record"}, operations(app, rights)[1:])
         await app.start()

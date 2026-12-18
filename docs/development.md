@@ -6,11 +6,9 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| [__init__.py](../__init__.py)、[host/](../src/astrophoto/host/) | ComfyUI 扩展入口、节点装配、服务启动与关闭 |
-| [src/astrophoto/](../src/astrophoto/) | 旧版 Core 节点、工作流、存储、业务服务、HTTP 与 MCP |
+| [__init__.py](../__init__.py)、[host/](../src/astrophoto_new/host/) | ComfyUI 扩展入口、宿主装配、服务启动与关闭 |
 | [src/astrophoto_software/](../src/astrophoto_software/) | 各 Software 的实现和独立测试 |
-| [src/frontend/](../src/frontend/) | 旧版 Vue 与 TypeScript 源码、前端工具和测试 |
-| [js/](../js/)、[locales/](../locales/) | 旧版前端产物与项目翻译资源 |
+| [locales/](../locales/) | 宿主可加载的翻译资源 |
 | [src/astrophoto_new/](../src/astrophoto_new/)、[tests_new/](../tests_new/) | 8188 新版后端及默认公共 Python 测试套件 |
 | [src/frontend_new/](../src/frontend_new/) | 新版工作台、前端测试及构建配置，常规产物写入 `js_new/` |
 | [benchmark/](../benchmark/README.md) | 按需性能评估 |
@@ -23,6 +21,7 @@
 
 - 源码目录、文件、类、类型、函数和变量用英文命名。代码注释、Python Docstring 和 TypeScript JSDoc 使用英文，说明必要的设计原因、约束或副作用。
 - 日志和内部错误消息使用英文。保留错误码、请求编号、用户输入和外部系统返回的原始信息。
+- Git 提交标题和正文统一使用英文，文档更新和备份提交也遵循此约定。写法见 [Git 与协作](../AGENTS.md#git-与协作)。
 - 用户可见文案通过国际化资源或节点翻译声明提供中英文。界面根据错误码选择本地化提示，诊断信息保留原文。
 - 开发文档和 Feature 记录使用中文，保留代码标识、命令和协议字段的原始拼写。测试命名和多语言样本见[测试语言规范](testing.md#测试语言规范)。
 
@@ -48,6 +47,14 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 ```
 
 宿主解释器在其他位置时替换 `--python` 后的路径。只向宿主安装扩展的运行依赖，开发工具留在项目环境中。隔离测试也复用原 ComfyUI 的 `.venv`，隔离的是数据和测试扩展。不要复制运行依赖到临时 deps/，也不要将项目开发环境的 site-packages 注入宿主。
+
+## CodeGraph 索引
+
+从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只排除旧前后端、旧测试、旧构建产物和暂未接入新版的 Basic Nodes。规则锚定仓库根，保留新版源码、相邻测试、`tests_new/`、工程工具及未来新增的 Software。已由 Git 忽略的开发产物无需重复列出。
+
+- 首次使用由用户决定是否运行 `codegraph init`。已有索引时用 `codegraph sync` 同步范围变化，`codegraph status` 查看状态。若仍召回排除目录的旧符号，用 `codegraph index` 重新索引后复查。
+- 用新版入口及其测试做正向检查，再用旧工程独有的符号核对返回路径。对照 [Agent 检索规则](../AGENTS.md#codegraph) 处理索引盲区。接入 Basic Nodes 或将新版改回原目录名时，先调整对应排除项。
+- Git 共享根配置，本机数据库留在 `.codegraph/`。两者均不进入 Registry 包。索引排除不改变 Git 跟踪、运行时注册或测试收集。
 
 ## 开发实例
 
@@ -120,13 +127,15 @@ pnpm -C src/frontend_new watch
 
 在同源工作台通过宿主 API 读取 `/astrophoto/v1/status`，携带 `X-AstroPhoto-Local: 1`。核对 `runtime_id`、存储状态、就绪时的 `storage.instance_id` 与独立根身份。按[接口契约](api/README.md)携带当前运行时身份读取 MCP 详情，核对运行时实际地址。根路径由启动环境核实，不要求状态响应公开本地路径。
 
-日常预览无需运行浏览器回归。需要自动化验证时，按[真实宿主验证](testing.md#真实宿主验证)选择隔离环境。 启动、排空和原生退出限制见[运行时指南](backend/runtime.md)；仅要求重启时遵守[重启规则](../AGENTS.md#开发环境与操作授权)。
+日常预览无需运行浏览器回归。需要自动化验证时，按[真实宿主验证](testing.md#真实宿主验证)选择隔离环境。启动、排空和原生退出限制见[运行时指南](backend/runtime.md)。仅要求重启时遵守[重启规则](../AGENTS.md#开发环境与操作授权)。
 
 ### 数据根
 
 新版 [AppSettings](../src/astrophoto_new/core/config/app.py) 默认使用 `~/.astrophoto/`。`ASTROPHOTO_DATA_HOME` 直接指定最终根，不重复追加 `.astrophoto`。隔离测试不得复用开发根。
 
 ## 开发产物管理
+
+按[首版开发规则](../AGENTS.md#历史兼容与设计替换)，当场清理针对的是旧代码、旧实现及任何历史开发版本的兼容逻辑。获准实施时发现遗漏，无论是显式版本判断，还是通过字段、目录、表结构或失败回退隐式兼容，都在授权范围内当场移除，沿调用链同步清理专属测试和文档。不得借此扩大到无关修改。只读任务只报告。确认开发结构替换且需重建时，核对当前实例及路径，停对应宿主并确认锁已释放，移除旧开发根后启动当前入口。已有可用新根则只移除旧副本，不建立带版本号的根、备份或迁移流程。
 
 仓库根目录的 `.artifact/` 只存可丢弃数据，按需建目录，不提交 Git，不进入发行包。清空它会删除本地开发库、设备、项目和受管素材副本。普通重启保留这些数据。清理前核对实例和路径，不沿链接删除外部内容，详见[开发环境与操作授权](../AGENTS.md#开发环境与操作授权)。
 
@@ -145,7 +154,11 @@ pnpm -C src/frontend_new watch
 
 ### 交付流程
 
-按用户能完成的操作组织工作。小范围修改可合并步骤，以下状态用于说明实际进度，无需新增状态系统。各阶段均遵守[操作授权](../AGENTS.md#沟通与协作)，设计完成不自动授权实施。
+默认由[主 Chat](../AGENTS.md#主-chat-与业务交付)按用户能完成的操作组织批次，统一协调设计、实现、验证和交付。用户决定关键业务取舍和最终体验验收。各阶段均遵守[操作授权](../AGENTS.md#沟通与协作)，设计完成不自动授权实施。下表用于说明实际进度，小范围修改可合并步骤。
+
+以设备组合调序为例，沿“保存顺序 → 持久化 → 另一入口回读”核对规则、存储和协议。复用已核实的评审结论和源码定位。跨端契约未定、出现不可逆操作或用户要求分步时，单列需要决定的部分。
+
+批次结束按[影响范围](testing.md#选择验证范围)汇总检查。当前 Feature 已有证据时引用其位置，补记新增结果与缺口。分析耗时时分开看实现、等待、测试、构建和宿主启动，有计时才比较耗时，不能把各轮通过数相加当成独立用例数或耗时依据。
 
 | 阶段 | 完成条件 |
 |---|---|
@@ -158,24 +171,49 @@ pnpm -C src/frontend_new watch
 | 已验收（Accepted） | 需要用户判断的视觉、交互与实际操作已由用户确认，其他验收条件有对应证据 |
 | 已接受限制 | 记录未覆盖场景、实际影响、用户决定与需要重新评估的条件。该结论不等于对应技术能力已经实现 |
 
-前后端可依据同一组样例并行开发。某端使用模拟依赖时，只记录已验证的局部结果。依赖可用后按[跨阶段验收](testing.md#跨阶段验收)补测。生效的规则和接口同步至所属文档，当前 Feature 保留选择、证据与延期项。归档按用户指令执行。
+前后端依据同一份[跨端契约](contracts.md)和样例开发。某端使用模拟依赖时，只记录已验证的局部结果。依赖可用后按[跨阶段验收](testing.md#跨阶段验收)补测。
+
+### 按变化更新文档
+
+普通修复恢复已约定的行为且说明仍准确时，只改实现和必要测试。发现说明过时或用户要求留痕时，更新对应位置。多处受影响时，事实只写一次，其余页面引用。
+
+| 发生变化 | 更新位置 |
+|---|---|
+| 业务规则、阶段决定或验收结果 | 当前 Feature 对应专题或验收页。现行产品行为变化时同步受影响的使用说明 |
+| 共享字段、错误语义、接口约定 | [跨端契约](contracts.md)或对应[接口参考](api/README.md) |
+| 架构、模块职责或工程操作 | 对应开发指南 |
+| 长期协作原则或可复用操作流程 | 原则写入 AGENTS.md，专项流程写入对应 Skill，遵守各自修改授权 |
+
+### 复用技术验证
+
+接入已有能力前，核对原验证覆盖的依赖版本、配置、调用入口和失败边界。例如新增 MCP 领域可沿用已验证的渐进发现机制，重点验证新领域的可见性、参数和执行结果。已有技术结论不能替代本批业务验收。
+
+引入新依赖、重大升级、使用原验证未覆盖的能力或实际行为与结论不符时，针对差异做最小验证。证据不足时标明缺口，获准后补证。记录适用条件与结果，不按模块重跑整套实验。
+
+### 契约与分工
+
+1. **确定最小契约。** 从本批用户操作和完成条件倒推，按需明确输入输出样例、共享类型与函数签名、身份与权限、写入归属、失败后保留的状态和回读方式。已有声明、[跨端契约](contracts.md)和验收编号直接引用。缺口可以在会话或现有计划写清，无须另建文档、空接口或占位实现。
+2. **找出先后关系。** 先处理会阻塞其他工作的决定。依赖同一稳定约定且修改范围互不重叠的工作可以并行。依赖仍在变化或频繁共同修改一个文件时，由一人串行处理。上游变化只通知受影响的执行者并更新对应契约，其他独立工作继续。
+3. **按需分工。** 默认由主 Chat 执行。获准委派后，局部改动通常无需拆分，中型业务可用 1～2 名助手，大型跨端任务可用 2～3 名，跨领域且确有独立工作时再考虑 3～5 名。人数仅供估算，受用户授权、可独立交付的工作数及协调成本限制。
+4. **明确写入边界。** 每项说明目标、依赖、可写及禁止修改的范围、对应测试、完成条件和可执行的检查。实现者同时维护测试。共享 Schema、注册入口、配置、锁文件和夹具各指定一名修改者，其他人提出所需变更。主 Chat 负责用户可见交互、跨端场景、文档和最终装配。
+5. **先整合再验证。** 各项交付说明已改文件、契约差异、已有证据和缺口。主 Chat 沿正式入口复核参数、返回值、提交与恢复路径，检查遗漏的消费者和重复测试。解决差异后按[影响范围](testing.md#选择验证范围)集中验证。不能用模块单测代替实际接入。
+
+例如调序的成员顺序和版本规则确定后，持久化与查询测试、HTTP/MCP 映射与契约测试可分别推进。主 Chat 负责编辑及冲突反馈，最后核对保存后另一入口的顺序和过期写入是否保留草稿。
 
 ### 按范围查阅
 
-新工程优先查阅[新版前端](frontend_new.md)和[新版后端](backend_new.md)。下表用于定位旧版宿主行为和公共模块。
-
 | 变更 | 先查阅 |
 | --- | --- |
-| 模块职责与依赖方向 | [架构总览](architecture.md) |
+| 模块职责与依赖方向 | [后端架构](backend/architecture.md) · [前端架构](frontend/architecture.md) |
+| 后端装配、存储、错误和日志 | [后端开发指南](backend/README.md) |
+| 设备与组合业务 | [设备管理](modules/equipment.md) |
 | Software、算法和控件 | [Software 开发指南](modules/software.md) |
-| 节点连线、预览、正式执行 | [工作流](modules/workflow.md) |
-| 前端交互与界面 | [新版前端开发指南](frontend_new.md) · [视觉与交互](frontend/design.md) · [组件选型](frontend/components.md) |
-| HTTP 或 MCP 契约 | [接口参考](api/README.md)与 [MCP 模块](modules/mcp.md) |
-| 数据、错误与日志 | [存储](modules/storage.md)与[诊断](modules/diagnostics.md) |
+| 前端交互与界面 | [前端开发指南](frontend/README.md) · [视觉与交互](frontend/design.md) · [组件选型](frontend/components.md) |
+| HTTP 或 MCP 契约 | [跨端契约](contracts.md) · [接口参考](api/README.md) · [MCP 模块](modules/mcp.md) |
 
 ### 节点接口
 
-从 [astrophoto.workflow](../src/astrophoto/workflow/__init__.py) 导入声明类型。节点结构、参数选择、组件绑定和分组顺序见 [Software 开发指南](modules/software.md#节点结构)。节点或分组文案变化后运行 `uv run python -m scripts.node_locales` 同步翻译。
+节点声明、参数选择、组件绑定和分组顺序见 [Software 开发指南](modules/software.md#节点结构)。节点或分组文案变化后运行 `uv run python -m scripts.node_locales` 同步翻译。
 
 ### 工程脚本
 
@@ -191,7 +229,7 @@ pnpm -C src/frontend_new watch
 
 ## 发行与安装
 
-用户安装见[项目说明](../README.md)。项目版本在 [pyproject.toml](../pyproject.toml) 的 `project.version` 维护。发布前核对依赖、前端产物、节点翻译和[发行过滤规则](../.comfyignore)。
+用户安装见[项目说明](../README.md)。项目版本在 [pyproject.toml](../pyproject.toml) 的 `project.version` 维护。首版发布前不随开发批次递增，运行时不读取项目元数据。发布前核对依赖、前端产物、节点翻译和[发行过滤规则](../.comfyignore)。
 
 ```powershell
 uv run python scripts/release.py check
@@ -207,6 +245,8 @@ uv run python scripts/release.py artifacts --registry dist/registry.zip
 | `registry` | 从 Git 已跟踪文件和未忽略的新文件中按 `.comfyignore` 筛选，在临时目录保留项目与 Comfy 元数据，打包并校验 ZIP。 |
 | `artifacts --registry <路径>` | 对照工作树筛选出的文件清单报告 ZIP 中的缺件和多余文件，独立检查交付边界、必要资源、项目元数据与运行依赖。复核 CI 构件时使用对应提交的干净工作树。 |
 
-交付内容包括扩展入口、运行源码、产品 MCP Skill、前端产物、翻译、安装元数据、许可证和 README。Software 通过[发行过滤规则](../.comfyignore)显式纳入。开发工具、测试及本地数据不随包发布。发行测试的归属见[发行验证](testing.md#发行验证)。
+当前 [发行过滤](../.comfyignore) 排除 `src/astrophoto_new/` 和 `js_new/`，现有构件不能证明当前工作台可独立安装。正式切换时须先对齐根入口、运行源码、前端构建、CI 与发行清单，并在干净环境验收。
+
+目标交付内容包括扩展入口、运行源码、产品 MCP Skill、前端产物、翻译、安装元数据、许可证和 README。Software 通过[发行过滤规则](../.comfyignore)显式纳入。开发工具、测试及本地数据不随包发布。发行测试的归属见[发行验证](testing.md#发行验证)。
 
 [发布工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时调用[完整 Windows CI](testing.md#ci-与验证结果)。标签与项目版本匹配且全部检查成功后，发布作业下载同次运行的 `distributions`，复核并解压 `registry.zip`，再从暂存目录调用 Windows 环境中的 `comfy.exe` 发布。手动运行 CI 只验证和打包，不发布。发布失败时先核对 Registry 上的实际状态。

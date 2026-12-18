@@ -1,33 +1,20 @@
-import tomllib
 from pathlib import Path
 
 import pytest
 
-from astrophoto_new.core.config import load_config, load_mcp_config
+from astrophoto_new.core.config import DatabaseSettings, LoggingSettings, load_config, load_mcp_config
 from astrophoto_new.core.errors import ConfigurationError, FailureEvidence
 
 
-@pytest.fixture
-def metadata(tmp_path: Path) -> Path:
-    path = tmp_path / "pyproject.toml"
-    path.write_text('[project]\nname = "Example"\nversion = "1.2.3"\n', encoding="utf-8")
-    return path
-
-
-def test_project_identity_comes_only_from_metadata(monkeypatch, pytestconfig):
-    monkeypatch.setenv("ASTROPHOTO_EXTENSION_ID", "untrusted")
-    monkeypatch.setenv("ASTROPHOTO_VERSION", "untrusted")
-    monkeypatch.delenv("ASTROPHOTO_DATA_HOME", raising=False)
-    with (pytestconfig.rootpath / "pyproject.toml").open("rb") as stream:
-        project = tomllib.load(stream)["project"]
+def test_internal_settings_do_not_read_environment_overrides(monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATABASE", "not-json")
     monkeypatch.setenv("ASTROPHOTO_LOGGING", "not-json")
-    settings = load_config()
-    assert (settings.extension_id, settings.version) == (project["name"], project["version"])
+    assert load_config().database == DatabaseSettings()
+    assert load_config().logging == LoggingSettings()
 
 
 @pytest.mark.parametrize("value", [None, ""])
-def test_defaults_do_not_create_storage(metadata, tmp_path, monkeypatch, value):
+def test_defaults_do_not_create_storage(tmp_path, monkeypatch, value):
     for key in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(key, str(tmp_path))
     for key in ("ASTROPHOTO_DATA_HOME", "ASTROPHOTO_MCP_PORT"):
@@ -35,54 +22,31 @@ def test_defaults_do_not_create_storage(metadata, tmp_path, monkeypatch, value):
             monkeypatch.delenv(key, raising=False)
         else:
             monkeypatch.setenv(key, value)
-    settings = load_config(metadata_path=metadata)
+    settings = load_config()
     assert settings.data_home == tmp_path / ".astrophoto"
     assert not settings.data_home.exists()
     assert load_mcp_config().url == "http://127.0.0.1:8765/mcp"
 
 
-def test_process_overrides_and_isolated_settings(metadata, tmp_path, monkeypatch):
+def test_process_overrides_and_isolated_settings(tmp_path, monkeypatch):
     root = tmp_path / "Test Data"
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(root))
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", "9200")
-    original = load_config(metadata_path=metadata)
+    original = load_config()
     assert original.data_home == root
     assert load_mcp_config().url == "http://127.0.0.1:9200/mcp"
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", "~/other")
-    second = load_config(metadata_path=metadata)
+    second = load_config()
     assert second.data_home == Path.home() / "other"
     assert original.data_home == root
     assert not root.exists()
 
 
-@pytest.mark.parametrize("content", [b"[project", b"\xff", b"[other]", b'project = "wrong"', b"[project]\nname = 5\nversion = '  '"])
-def test_invalid_project_metadata(metadata, content):
-    metadata.write_bytes(content)
-    with pytest.raises(ConfigurationError) as caught:
-        load_config(metadata_path=metadata)
-    assert caught.value.diagnostic.stage == "load_identity"
-    assert caught.value.__cause__ is not None
-
-
-def test_field_errors_exclude_raw_values(metadata):
-    metadata.write_text('[project]\nname = ["private"]\n', encoding="utf-8")
-    with pytest.raises(ConfigurationError) as caught:
-        load_config(metadata_path=metadata)
-    assert caught.value.details == {"fields": {"name": "string_type", "version": "missing"}}
-
-
-def test_missing_metadata_reports_read_failure(tmp_path):
-    with pytest.raises(ConfigurationError) as caught:
-        load_config(metadata_path=tmp_path / "missing.toml")
-    assert caught.value.diagnostic == FailureEvidence("load_identity", "metadata_read_failed")
-    assert isinstance(caught.value.__cause__, FileNotFoundError)
-
-
 @pytest.mark.parametrize("path", ["relative/data", "  ", ".."])
-def test_reject_invalid_data_home(metadata, monkeypatch, path):
+def test_reject_invalid_data_home(monkeypatch, path):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", path)
     with pytest.raises(ConfigurationError) as caught:
-        load_config(metadata_path=metadata)
+        load_config()
     assert "data_home" in caught.value.details["fields"]
 
 
@@ -107,9 +71,9 @@ def test_reject_invalid_ports_without_echoing_input(monkeypatch, port):
 
 
 @pytest.mark.parametrize("key", ["ASTROPHOTO_MCP_PORT", "ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS"])
-def test_invalid_listener_does_not_block_application_settings(metadata, monkeypatch, key):
+def test_invalid_listener_does_not_block_application_settings(monkeypatch, key):
     monkeypatch.setenv(key, "invalid")
     monkeypatch.delenv("ASTROPHOTO_DATA_HOME", raising=False)
-    assert load_config(metadata_path=metadata).extension_id == "Example"
+    assert load_config().data_home == Path.home() / ".astrophoto"
     with pytest.raises(ConfigurationError):
         load_mcp_config()

@@ -1,10 +1,10 @@
 # 前端运行时、状态同步与恢复
 
-[前端导航](../frontend_new.md) · [HTTP 通信](http.md) · [后端运行时](../backend/runtime.md) · [界面反馈](design.md#详情编辑与快速创建)
+[前端导航](README.md) · [HTTP 通信](http.md) · [后端运行时](../backend/runtime.md) · [界面反馈](design.md#详情编辑与快速创建)
 
 ## 工作台与共享状态
 
-[侧栏](../../src/frontend_new/src/features/sidebar/Sidebar.vue) 持有一份 [运行时状态](../../src/frontend_new/src/runtime/composables/useRuntimeStatus.ts)，设备、任务和连接 AI 共用同一快照。首次挂载由侧栏请求 `/status`。页面切换不重复请求，业务组件不另存一套身份。重连、显式重查和必要的状态复核都交给同一所有者。沿[状态服务](../../src/frontend_new/src/runtime/services/runtimeStatus.ts)、[公共 Client](../../src/frontend_new/src/api/client.ts)、[请求生命周期](../../src/frontend_new/src/api/transport.ts)和[宿主适配](../../src/frontend_new/src/host/comfyApi.ts)查看请求链路。
+[侧栏](../../src/frontend_new/src/features/sidebar/Sidebar.vue) 持有一份 [运行时状态](../../src/frontend_new/src/runtime/composables/useRuntimeStatus.ts)，设备和连接 AI 共用同一快照。首次挂载由侧栏请求 `/status`。页面切换不重复请求，业务组件不另存一套身份。重连、显式重查和必要的状态复核都交给同一所有者。沿[状态服务](../../src/frontend_new/src/runtime/services/runtimeStatus.ts)、[公共 Client](../../src/frontend_new/src/api/client.ts)、[请求生命周期](../../src/frontend_new/src/api/transport.ts)和[宿主适配](../../src/frontend_new/src/host/comfyApi.ts)查看请求链路。
 
 ## 状态与资源所有权
 
@@ -30,19 +30,23 @@
 1. [运行时](../../src/frontend_new/src/runtime/composables/useRuntimeStatus.ts) 统一管理状态查询及目标有效性。按[跨端契约](../contracts.md)区分运行时、存储实例、资源 ID 与修订号。操作开始时绑定目标，发送前及响应解析后复核。不能用新库身份替换旧操作的目标。
 2. [宿主事件](../../src/frontend_new/src/host/runtimeEvents.ts) 校验 `astrophoto.resources.changed` 的双身份和作用域。通知只提示数据可能过期，HTTP 重读决定最终显示内容。
 3. [同步逻辑](../../src/frontend_new/src/runtime/composables/useRuntimeSync.ts) 合并同一消费者的连续通知。读取中再次变化时，结束后补一次仍需执行的查询。隐藏时暂停，重新激活时校准。断线撤销旧目标，重连先取状态再读数据。仅同目标刷新失败可以保留上次数据并标明过期，换库清除旧展示。
-4. [草稿保护](../../src/frontend_new/src/runtime/composables/useDraftGuard.ts) 负责目标、版本、确认和提交回执。业务模块持有可编辑输入与最近一次成功读取的修订对象。编辑或视图解绑时撤销旧确认。同库重启后重读版本并明确恢复，跨库同 ID 也不能续交。结果未知时只核对原目标，不自动重发。回读一致不能证明是哪次请求写入。
+4. [草稿保护](../../src/frontend_new/src/runtime/composables/useDraftGuard.ts) 负责目标、版本和提交回执。表单负责离开确认，业务模块持有可编辑输入与最近一次成功读取的修订对象。编辑或视图解绑时撤销旧确认。同库重启后重读版本并明确恢复，跨库同 ID 也不能续交。结果未知时只核对原目标，不自动重发。回读一致不能证明是哪次请求写入。
 
 公共机制已在隔离环境验证。具体业务能否读写仍取决于对应能力、目标绑定与订阅接入。按[公共反馈](../../src/frontend_new/src/runtime/components/RuntimeFeedback.vue)区分未提供、暂时不可用和读取失败。
 
+## 失败反馈
+
+- [公共反馈](../../src/frontend_new/src/runtime/feedback.ts) 按稳定错误码选择本地化提示。数据库繁忙时保留输入。只读、存储不可用或磁盘不足时，根据写入证据决定是否必须核对。故障原因不能单独证明写入未提交。
+- [设备错误解释](../../src/frontend_new/src/features/equipment/model/equipmentFeedback.ts) 只供读取与明确拒绝使用。刷新、保留草稿、另存及核对由具体操作负责。仅字段出错时也展示格式合法的请求编号。
+- 「连接 AI」按[监听器字段](../api/README.md#新后端-http-错误契约)区分端口、关闭超时、两项配置错误和未知配置错误。修改配置后重启宿主，端口占用解除后可直接重试启动。
+
 ## 任务栏接入要求
 
-底部任务栏保留入口，仅在任务能力可用时读取导入回执。按业务契约判断哪些任务仍在执行，仅为这些任务维持活动轮询。等待用户操作、暂停或阻塞时说明原因，失败时展示错误及可用操作，完成后移出活动计数。浏览器隐藏时停止轮询。查询失败时保留上次成功结果并标明刷新失败，首次读取失败也不能显示为空列表。
-
-以上为任务能力开放时的目标行为。现有任务栏仍需接入身份守卫和同目标刷新失败保护。
+[底部任务栏](../../src/frontend_new/src/features/tasks/TaskBar.vue)保留禁用入口，不请求任务列表、轮询或展示模拟进度。任务功能接入时依据当时确认的操作契约和身份守卫实现。区分不可用、读取失败和有效空列表，切库时不展示旧目标任务。
 
 ## 宿主写入回执
 
 - 涉及持久化时，同时核对扩展公开接口、类型声明和目标宿主安装包中的实际返回路径。参考仓和类型包可能与运行版本不同。Promise 正常结束只表示调用返回，不能单独证明数据已保存。
 - 以[节点收藏适配器](../../src/frontend_new/src/host/nodeBookmarks.ts)为例，当前宿主的 `setting.set` 在 HTTP 拒绝时可返回 `refused`，结果不明时可返回 `indeterminate`。前者可能已回滚，后者可能保留新内存值。由宿主适配器识别结果，业务层提示失败或未确认，重新读取当前内存状态，不将回读当作落盘证据，不自动重发。
 - 测试分别模拟成功、明确拒绝、结果未知和抛错。覆盖有无变化事件、内存回滚和保留两种情况，断言错误提示、回读内容与实际写入次数。真实持久化另用隔离实例验证。
-- 设备保存回执丢失时保留提交快照，编辑按 ID、新增按原名称精确查询，再核对类型、可写字段及适用的修订号。同名不能单独证明创建成功。核对失败保留草稿，退出后重新查询受影响的详情和列表。
+- 设备保存回执丢失时保留提交快照，编辑按 ID、新增无有效 ID 时按原名称用 `exact_name`、`status=all` 精确查询，由服务端统一处理大小写，再核对类型、可写字段及适用的修订号。同名不能单独证明创建成功。核对失败保留草稿，退出后重新查询受影响的详情和列表。

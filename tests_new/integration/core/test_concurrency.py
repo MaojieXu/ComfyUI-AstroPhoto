@@ -65,7 +65,7 @@ def test_cancelled_worker_drains_and_reports_its_source(tmp_path, source):
             await task
         assert finished.is_set()
 
-    settings = AppSettings(extension_id="test", version="1", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     with closing(configure_logging(settings, str(uuid4()))) as log:
         asyncio.run(exercise())
         _, data = log.snapshot()

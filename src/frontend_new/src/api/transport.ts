@@ -2,7 +2,7 @@ import { ApiError, evidence, httpError } from './errors'
 import type { RequestOptions, Transport } from './types'
 
 const prefix = '/astrophoto/v1'
-export const defaultTimeoutMs = 10_000
+const defaultTimeoutMs = 10_000
 
 function routeFor(path: string) {
   const route = prefix + path
@@ -17,7 +17,7 @@ export async function send<T>(
   transport: Transport, path: string, init: RequestInit, options: RequestOptions,
   readBody: (response: Response) => Promise<T>,
 ): Promise<T> {
-  const { signal, timeoutMs = defaultTimeoutMs, background, cache } = options
+  const { signal, timeoutMs = defaultTimeoutMs, cache } = options
   const route = routeFor(path)
   const headers = new Headers(init.headers)
   headers.set('X-AstroPhoto-Local', '1')
@@ -26,7 +26,6 @@ export async function send<T>(
     if (options.target.scope === 'storage')
       headers.set('X-AstroPhoto-Instance-ID', options.target.instanceId)
   }
-  if (background) headers.set('X-AstroPhoto-Background', background)
   const controller = new AbortController()
   const cancel = () => controller.abort()
   if (signal?.aborted) cancel()

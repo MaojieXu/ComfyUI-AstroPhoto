@@ -2,7 +2,9 @@
 
 一个 Software 是 `src/astrophoto_software/<软件名>/` 下独立维护的一组处理节点。本文以 [Basic Nodes](../../src/astrophoto_software/basic_nodes/) 为例，说明如何组织代码、设计节点、选择参数和验证结果。
 
-已有软件增加算法，从[节点结构](#节点结构)开始。新接入一个软件，先确定[目录和职责](#software-结构)，再按[接入流程](#接入流程)完成注册。公用的文件导入、选择、聚合与入库节点由 [Core](../../src/astrophoto/nodes/) 管理。
+**适用范围**　[宿主入口](../../__init__.py) 的 `get_node_list()` 当前返回空列表。8188 工作台尚未挂载这些节点、配套控件、软件管理和预览服务。可在软件目录内开发算法、维护声明并单独测试。
+
+以下 Python 示例、组件行为和注册细节描述 Basic Nodes 现有的 `astrophoto.workflow` 接口及配套参考实现。新版后端不导入该包。新节点可参考其输入输出和算法设计，新版注册接口及界面交互待接入时确认。
 
 **组件速查**　[数值、枚举和开关](#数值枚举和开关) · [图像预览](#图像预览) · [矩形和点集](#矩形和点集) · [文件选择和入库](#文件选择和入库控件) · [批量执行](#预览与批量执行)
 
@@ -33,15 +35,6 @@ basic_nodes/
 | [tests/](../../src/astrophoto_software/basic_nodes/tests/) | 管理本软件的测试、夹具、输入样本和压力用例 | 行为变化或出现新的独立风险 |
 
 Basic Nodes 用 `get_env=cache(BasicNodesEnvironment)` 延迟创建并复用环境。注册时只保存提供者，节点运行时通过 `ctx.env` 使用它。每帧的像素、参数和输出路径留在本次调用内。叠加时，环境负责分块交付数据，节点决定使用中值还是 Sigma 剔除。
-
-## 软件启停
-
-在「设置 → 软件管理」中，点击基础节点卡片查看状态、节点数量与分组。右侧开关独立操作，首次默认启用。选择保存在当前数据根的 `config/settings.json` 中，切换立即生效，重启后恢复。
-
-- [公共生命周期](../../src/astrophoto/software/lifecycle.py) 管理由宿主装配的 Software。Core 始终可用。软件 ID 和节点归属来自注册表，节点类始终保留，已有画布可以继续打开。
-- 正在提交、排队、执行或生成预览时拒绝停用，开关保持开启。任务完成后用户可再次操作。只有画布上放置了节点不会阻止停用。
-- 停用后，AstroPhoto 目录、ComfyUI 原生节点库及搜索、MCP 发现与添加同步隐藏相应节点。执行按宿主输出分支校验，独立有效的输出仍可运行。共享预览服务在使用缓存前检查目标及上游节点。
-- 专属界面放在 [frontend/](../../src/astrophoto_software/basic_nodes/frontend/)，经 [frontend-entry.ts](../../src/frontend/frontend-entry.ts) 接入公共软件管理页。普通算法继续复用公共控件。详见[启停接口](../api/http/contracts.md#软件启停)。
 
 ## 节点结构
 
@@ -122,7 +115,7 @@ NODE = NodeDefinition(
 ### 组件如何生效
 
 1. [resolve_components](../../src/astrophoto/workflow/components.py#L75) 校验对象归属和类型。`bind` 必须是 `parameters` 中的同一个对象，每个参数最多绑定一个组件。即便 ID 相同，重新创建的对象也无法替代原声明。
-2. [component_config](../../src/astrophoto/workflow/components.py#L120) 将绑定转成参数 ID、端口方向和预览 ID。[节点接口](../../src/astrophoto/workflow/preview/routes.py) 通过 `/astrophoto/v1/node-components/widgets` 提供中英文声明。
+2. [component_config](../../src/astrophoto/workflow/components.py#L120) 将绑定转成参数 ID、端口方向和预览 ID，供配套渲染器识别。
 3. [mountDeclared](../../src/frontend/src/node_components/renderer.tsx#L33) 为每个 `Preview` 挂载预览界面。打开大图检查器（Inspector）后，普通参数按 `parameters` 顺序呈现。每个检查器使用同一节点的参数。矩形和点集通过对应预览编辑。
 4. [bindParameters](../../src/frontend/src/node_components/parameterBinding.ts) 按字段 ID 读写宿主 Widget。修改会通知画布并参与撤销。只读画布、仅选择模式或禁用字段不会写入。执行函数通过 `ctx[参数对象]` 取值。
 
@@ -199,7 +192,7 @@ point_components = (view, PointsSelector(view, points))
 
 ### 文件选择和入库控件
 
-[宿主适配器](../../src/astrophoto/workflow/comfy.py#L100) 根据字段类型选择专用 Widget，[前端注册入口](../../src/frontend/src/node_components/fileWidgets.tsx#L102) 负责挂载。下列类型直接写在输入或参数声明中，无需加入 `components`。
+[宿主适配器](../../src/astrophoto/workflow/comfy.py#L124) 根据字段类型选择专用 Widget，[前端注册入口](../../src/frontend/src/node_components/fileWidgets.tsx#L103) 负责挂载。下列类型直接写在输入或参数声明中，无需加入 `components`。
 
 | 声明 | 交互与执行时的值 |
 | --- | --- |
@@ -244,7 +237,7 @@ point_components = (view, PointsSelector(view, points))
 | `native=None`、`supports_native=None` | 未提供原生批处理函数时逐帧调用。提供后可用 `supports_native(ctx)` 在执行前判断本次输入是否适用。 |
 | `native_reports_frames=False` | 原生处理默认只支持 `stop`。能提供逐帧结果时声明为 `True`，才可选用 `skip`。详见[批量执行器](../../src/astrophoto/workflow/execution/batch.py)。 |
 
-画布与 MCP 共用 `PreviewService`。预览和正式执行复用节点算法，各自管理输出位置。缓存、结果发布和资源回收交给框架，详见[声明式预览与参数](workflow.md#声明式预览与参数)和[正式执行](workflow.md#声明式节点的正式执行)。
+独立验证预览和正式执行时，使用同一组参数和输入比较算法结果。预览与正式产物分开存放，裁剪或缩放后按坐标映射核对对应区域。
 
 ## 接入流程
 
@@ -252,22 +245,22 @@ point_components = (view, PointsSelector(view, points))
 2. **完成节点声明**。为节点、端口和参数填写中英文名称、说明及必要的调参提示。独立验证算法的数值结果，再接入文件读写。
 3. **登记分组**。在 [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) 的 `GROUPS` 中放入定义。例如 `("Integration", "叠加", (average.NODE, median_stack.NODE, sigma_stack.NODE))`。分组及组内顺序按元组排列，批量版本自动跟随单张节点。软件根名称由 `NAME` 提供。
 4. **传递分类翻译**。在 [bundle.py](../../src/astrophoto_software/basic_nodes/bundle.py) 从注册表生成 `category_labels=(NAME, *((en, zh) for en, zh, _ in GROUPS))`。分类按英文名称共享，同名分类的中文译名必须一致，否则生成器在写入前报错。
-5. **接入新软件**。在 [get_software_bundles()](../../src/astrophoto/software/bundles.py) 内显式导入 Bundle，按注册顺序加入返回元组，并在[发行过滤规则](../../.comfyignore)中放行该软件的运行文件。宿主和[翻译生成脚本](../../scripts/node_locales.py)共用这份清单。停用软件仍保留翻译，移出清单并重新生成后才清除其独有词条。
-6. **同步和核对**。从仓库根目录运行 `uv run python -m scripts.node_locales`，同步中英文分类和中文节点词条。追加 `--check` 可只检查差异。按下节选择测试。重启开发宿主后，通过 `/object_info` 核对 ID、端口和分类，通过 `/api/i18n` 核对双语名称，再按需预览真实工作流。
+5. **核对注册和翻译范围**。[翻译生成脚本](../../scripts/node_locales.py) 从 `astrophoto.nodes.registry.CORE_BUNDLE` 和 `astrophoto.software.bundles.get_software_bundles()` 收集声明。对该清单中的节点，从仓库根目录运行 `uv run python -m scripts.node_locales` 同步分类及中文节点词条，追加 `--check` 可只检查差异。新增软件目录不会自动进入清单。
+6. **区分独立注册和宿主接入**。用软件自身的注册测试核对 ID、端口、分组、参数和批量版本。未来接入宿主时，再核对发行文件、实际加载的节点列表、`/object_info` 和 `/api/i18n`，并用真实工作流检查预览与执行。生成词条不会注册宿主节点。
 
 ## 测试结构
 
 按[测试所有权](../testing.md#测试所有权)和[测试分层](../testing.md#测试分层)选择用例。具体 Software 的测试、夹具和样本全部归自己的 `tests/`，包括前端、注册、发行、真实宿主和跨模块用例。
 
-以基础节点启停为例，以下是新增用例的落点。按独立风险选择，已有覆盖无需重写。
+以下按独立风险选择用例。涉及协议、前端或宿主的验证取决于对应入口是否已接入。
 
 | 目录 | 入口与通过条件 |
 | --- | --- |
-| `unit/` | 给定任务依赖图，只有参与输出的基础节点会阻止停用。 |
-| `integration/` | 保存停用状态并重新打开数据根，确认预览和正式执行均受限。 |
-| `contract/` | 调用启停接口，验证布尔输入、状态字段和忙碌错误码 `SOFTWARE_BUSY`。 |
-| `frontend/` | 在组件中点击开关，忙碌时仍显示开启并给出原因。按需在该目录内分层。 |
-| `e2e/` | 在真实宿主停用后，通过原生搜索和 MCP 核对节点不可用，重新启用后可再次添加。 |
+| `unit/` | 用已知像素和参数核对算法结果及边界。 |
+| `integration/` | 核对真实 FITS 读写、注册和逐帧结果。 |
+| `contract/` | 核对对外声明的字段、类型及错误。 |
+| `frontend/` | 验证控件修改能写回正确参数。按需在该目录内分层。 |
+| `e2e/` | 在真实宿主搜索、添加和执行节点，核对输出。 |
 | `performance/` | 用固定图像重复处理，比较耗时与峰值内存并核对结果。 |
 
 以下为 [Basic Nodes 测试目录](../../src/astrophoto_software/basic_nodes/tests/) 的主要文件。
@@ -295,4 +288,4 @@ tests/
     └── stress.py                    # 显式运行的压力用例
 ```
 
-从仓库根目录运行 `uv run pytest src/astrophoto_software/basic_nodes/tests` 即可覆盖常规单元和集成用例。根目录直接运行 `uv run pytest` 使用项目级测试范围。[CI](../../.github/workflows/ci.yml) 单独执行各 Software 的测试。分层命令见[测试说明](../../src/astrophoto_software/basic_nodes/tests/README.md)。
+从仓库根目录单独运行 `uv run pytest src/astrophoto_software/basic_nodes/tests` 收集该软件的 Python 用例。涉及配套参考实现的测试只能说明对应实现的行为。前端、真实宿主和压力用例另见[测试说明](../../src/astrophoto_software/basic_nodes/tests/README.md)。

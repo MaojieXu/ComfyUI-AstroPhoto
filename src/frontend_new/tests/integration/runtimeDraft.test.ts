@@ -40,16 +40,14 @@ async function setup() {
   const revision = computed(() => {
     const result = detail.state.value
     if (result.phase !== 'ready') return
-    return { id: 'probe', version: result.data.row_version, target: owner.storageTarget() }
+    return { id: 1, version: result.data.row_version, target: owner.storageTarget() }
   })
   const guard = useDraftGuard<typeof draft>(
-    { id: 'probe', version: 1, target: owner.storageTarget() },
+    { id: 1, version: 1, target: owner.storageTarget() },
     () => revision.value,
   )
   const save = () => guard.submit(draft, ({ target, version }, submitted) =>
     owner.client.json(path, { target, method: 'PATCH', body: { ...submitted, expected_version: version } }))
-  const compare = () => guard.compareReadback(submitted =>
-    detail.state.value.phase === 'ready' && detail.state.value.data.value === submitted.value)
   async function reconnect(next: keyof typeof libraries, nextRuntime: string) {
     api.dispatchEvent(new Event('reconnecting'))
     library = next
@@ -58,16 +56,12 @@ async function setup() {
     await vi.waitFor(() => expect(owner.state.value.phase).toBe('ready'))
     if (next === 'A') await ready()
   }
-  return { sync, guard, save, compare, draft, reconnect, patch, read, requests, detail, ready, libraries, api }
+  return { sync, guard, save, draft, reconnect, patch, read, requests, detail, ready, libraries, api }
 }
 
 it.each(['one', 'restart'])('requires a fresh decision after same-library reconnect to %s', async runtime => {
   const { guard, reconnect, save, patch, requests, sync } = await setup()
-  const answer = deferred<boolean>()
-  const leaving = guard.canLeave(true, () => answer.promise)
   await reconnect('A', runtime)
-  answer.resolve(true)
-  expect(await leaving).toBe(false)
   expect(await save()).toBe(false)
   expect(patch).not.toHaveBeenCalled()
   expect(guard.resume()).toBe(true)
@@ -129,25 +123,24 @@ it.each(['{"error":{"code":"WRITE_UNCONFIRMED"}}', '{"error":', '{}', '{"error":
 )
 
 it.each([true, false])('does not replay a lost receipt (committed: %s)', async committed => {
-  const { guard, save, compare, ready, draft, reconnect, libraries, patch, read, detail, sync } = await setup()
+  const { guard, save, ready, draft, reconnect, libraries, patch, read, detail, sync } = await setup()
   patch.mockImplementationOnce(async value => {
     if (committed) libraries.A = { value, row_version: 2 }
     throw new Error('lost response')
   })
   expect(await save()).toBe(false)
   expect(guard.receipt.value.kind).toBe('unknown')
-  expect(compare()).toBe('unverified')
   expect(guard.resume()).toBe(false)
   read.mockRejectedValueOnce(new Error('read failed'))
   detail.refresh()
   await vi.waitFor(() => expect(detail.state.value.phase).toBe('failed'))
-  expect(compare()).toBe('unverified')
+  expect(guard.receipt.value.kind).toBe('unknown')
   expect(draft.value).toBe('after')
   await reconnect('B', 'two')
-  expect(compare()).toBe('unverified')
+  expect(guard.receipt.value.kind).toBe('unknown')
   await reconnect('A', 'three')
   await ready()
-  expect(compare()).toBe(committed ? 'matches' : 'different')
+  expect(detail.state.value).toMatchObject({ phase: 'ready', data: committed ? { value: 'after', row_version: 2 } : initial })
   expect(guard.receipt.value.kind).toBe('unknown')
   expect(await save()).toBe(false)
   expect(patch).toHaveBeenCalledOnce()
@@ -156,7 +149,7 @@ it.each([true, false])('does not replay a lost receipt (committed: %s)', async c
 })
 
 it('never attributes a coincidental matching value to a write invalidated in flight', async () => {
-  const { save, compare, guard, patch, libraries, reconnect, sync } = await setup()
+  const { save, guard, patch, libraries, reconnect, sync, detail } = await setup()
   const late = deferred<Response>()
   patch.mockReturnValueOnce(late.promise)
   const pending = save()
@@ -164,10 +157,10 @@ it('never attributes a coincidental matching value to a write invalidated in fli
   await reconnect('B', 'two')
   late.resolve(Response.json({ value: 'after', row_version: 2 }))
   expect(await pending).toBe(false)
-  expect(compare()).toBe('unverified')
+  expect(guard.receipt.value.kind).toBe('unknown')
   libraries.A = { value: 'after', row_version: 2 }
   await reconnect('A', 'three')
-  expect(compare()).toBe('matches')
+  expect(detail.state.value).toMatchObject({ phase: 'ready', data: libraries.A })
   expect(guard.receipt.value.kind).toBe('unknown')
   expect(await save()).toBe(false)
   expect(patch).toHaveBeenCalledOnce()

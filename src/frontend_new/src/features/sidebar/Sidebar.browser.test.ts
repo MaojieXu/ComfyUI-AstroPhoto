@@ -26,7 +26,6 @@ function render(width: number, locale: string, capabilities: Record<string, { av
   const client = createApiClient(async (route, init) => {
     headers.push(new Headers(init.headers))
     requests.push(route)
-    if (route.endsWith('/storage/operations')) return Response.json({ operations: [] })
     if (route.endsWith('/mcp')) return Response.json({
       status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null,
       recent_clients: [], transport: 'streamable_http',
@@ -35,7 +34,7 @@ function render(width: number, locale: string, capabilities: Record<string, { av
       runtime_id: 'runtime', mcp: { status: 'running' }, status: 'ready',
       storage: { status: 'ready', instance_id: 'library' }, capabilities,
     })
-    return Response.json({ items: [], total: 0, next: null })
+    return Response.json({ items: [], total: 0, next_cursor: null })
   })
   const load = vi.fn(async () => Array.from({ length: 50 }, (_, i) => ({
     id: 'node-' + i, title: 'Node ' + i, aliases: ['item' + i], categories: ['Tools'],

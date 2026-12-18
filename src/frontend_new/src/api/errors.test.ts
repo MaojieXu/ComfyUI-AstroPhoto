@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { httpError } from './errors'
+import { httpError, knownRejection } from './errors'
 
 describe('httpError', () => {
   it('retains field errors and the backend request context', async () => {
@@ -28,9 +28,19 @@ describe('httpError', () => {
   })
 
   it('keeps the HTTP status when the server sends an unexpected envelope', async () => {
-    const error = await httpError(Response.json({ error: { code: 3, details: { fields: [] } } }, { status: 502 }))
+    const error = await httpError(Response.json({ reason: 'untrusted', error: { code: 3, details: { fields: [] } } }, { status: 502 }))
     expect(error.code).toBe('http')
     expect(error.status).toBe(502)
     expect(error.fields).toBeUndefined()
   })
+})
+
+it.each([
+  [503, 'STORAGE_NOT_OPEN', true], [503, 'DATABASE_UNAVAILABLE', false],
+  [423, 'DATABASE_BUSY', true], [409, 'WRITE_UNCONFIRMED', false],
+  [409, 'EQUIPMENT_CONFLICT', true], [409, 'REVISION_CONFLICT', true], [409, 'UNKNOWN', false],
+  [507, 'INSUFFICIENT_DISK_SPACE', false], [503, 'DATABASE_READ_ONLY', false],
+] as const)('classifies %s %s from explicit write evidence', async (status, code, expected) => {
+  const error = await httpError(Response.json({ error: { code } }, { status }))
+  expect(knownRejection(error)).toBe(expected)
 })

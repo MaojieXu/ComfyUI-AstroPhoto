@@ -208,22 +208,18 @@ def test_wire_validation_field_errors_and_conflicts_are_distinct():
             body_model=Form,
             query_model=Filters,
             response_model=Count,
-            invalid_status=400,
-            field_error=ErrorCode.EQUIPMENT_VALIDATION_FAILED,
         )
         async with client_for(route) as client:
             path = "/astrophoto/v1/equipment"
             for query, body in [("", b"{"), ("?limit=1&limit=2", b"{}"), ("?unknown=1", b"{}")]:
                 response = await client.post(path + query, headers={"Content-Type": "application/json"}, data=body)
-                assert response.status == 400 and (await response.json())["error"]["code"] == "INVALID_REQUEST"
-            for data, fields in [
-                ({"gain": True, "private": "raw"}, {"name": "required", "gain": "invalid_value"}),
-                ({"name": "used", "gain": 1}, {"name": "duplicate"}),
-            ]:
-                response = await client.post(path, json=data)
                 error = (await response.json())["error"]
-                assert response.status == 422 and error["code"] == "EQUIPMENT_VALIDATION_FAILED"
-                assert error["details"] == {"fields": fields}
+                assert response.status == 422 and error["code"] == "INVALID_REQUEST"
+                assert "field" not in error["details"]
+            response = await client.post(path, json={"name": "used", "gain": 1})
+            error = (await response.json())["error"]
+            assert response.status == 422 and error["code"] == "EQUIPMENT_VALIDATION_FAILED"
+            assert error["details"] == {"fields": {"name": "duplicate"}}
             conflict = await client.post(path, json={"name": "copy", "gain": 2})
             error = (await conflict.json())["error"]
             assert conflict.status == 409 and error["code"] == "REVISION_CONFLICT"
@@ -266,11 +262,18 @@ def test_field_reasons_survive_custom_validators_and_service_rejections():
             policy=AccessPolicy.EQUIPMENT,
             body_model=Selection,
             response_model=Count,
-            field_error=ErrorCode.EQUIPMENT_VALIDATION_FAILED,
         )
         async with client_for(route) as client:
+            for data, field, reason in [
+                ({"name": " ", "members": []}, "name", "required"),
+                ({"name": "A", "members": ["a", "a"]}, "members", "duplicate"),
+            ]:
+                response = await client.post(BASE + "/selection", json=data)
+                error = (await response.json())["error"]
+                assert response.status == 422 and error["code"] == "INVALID_REQUEST"
+                assert error["details"] == {"location": "body", "field": field, "validation_type": reason}
+                assert "private input" not in str(error)
             for data, expected in [
-                ({"name": " ", "members": ["a", "a"]}, {"name": "required", "members": "duplicate"}),
                 ({"name": "A", "members": [], "camera_name": "B", "camera_id": "1"}, {"camera_name": "duplicate_selector"}),
                 ({"name": "A", "members": [], "camera_name": "B"}, {"camera_name": "missing_equipment"}),
             ]:
@@ -312,7 +315,7 @@ def test_partial_stream_failure_closes_transport_without_second_response(tmp_pat
                 await asyncio.wait_for(response.read(), 3)
             return response.headers["X-Request-ID"]
 
-    settings = AppSettings(extension_id="test", version="test", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     with closing(configure_logging(settings, str(uuid4()))) as log:
         request_id = asyncio.run(exercise())
         raw = log.snapshot()[1]

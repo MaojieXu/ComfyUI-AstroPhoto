@@ -84,7 +84,7 @@ def test_released_savepoint_waits_for_outer_commit(database, notifications):
 
 @pytest.fixture
 def log(tmp_path):
-    settings = AppSettings(extension_id="test", version="test", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     with closing(configure_logging(settings, str(uuid4()))) as session:
         yield session
 

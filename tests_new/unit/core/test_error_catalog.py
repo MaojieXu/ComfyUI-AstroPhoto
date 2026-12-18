@@ -7,6 +7,7 @@ from astrophoto_new.core.error_catalog import ErrorCategory, ErrorCode
     ("value", "category"),
     [
         ("INVALID_REQUEST", ErrorCategory.VALIDATION),
+        ("EQUIPMENT_CONFLICT", ErrorCategory.CONFLICT),
         ("CONFIGURATION_ERROR", ErrorCategory.INTERNAL),
         ("INTERNAL_ERROR", ErrorCategory.INTERNAL),
         ("WRITE_UNCONFIRMED", ErrorCategory.UNCERTAIN),

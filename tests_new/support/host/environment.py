@@ -16,6 +16,8 @@ E2E = PROJECT / ".artifact/tests/e2e"
 PROBE_MODES = ("probe", "joint")
 WINDOW_MODES = ("status", "window", *PROBE_MODES)
 PAIR_PORTS = {"pair-a": (HTTP_PORT, MCP_PORT), "pair-b": (18189, 18766), "pair-reopen": (18189, 18766)}
+EQUIPMENT_MODES = ("equipment", "equipment-reopen")
+MANAGED_PORTS = {**PAIR_PORTS, **dict.fromkeys(EQUIPMENT_MODES, (HTTP_PORT, MCP_PORT))}
 
 
 def check_port(address=ADDRESS):
@@ -41,8 +43,8 @@ def prepare(run, mode):
     env["ASTROPHOTO_TEST_LISTENER"] = "0"
     env["ASTROPHOTO_TEST_WEB"] = "1" if mode == "joint" else "0"
     env["ASTROPHOTO_TEST_PROBE"] = "1" if mode in PROBE_MODES or mode in PAIR_PORTS else "0"
-    if mode in PAIR_PORTS:
-        env.update(ASTROPHOTO_TEST_LISTENER="1", ASTROPHOTO_MCP_PORT=str(PAIR_PORTS[mode][1]))
+    if mode in MANAGED_PORTS:
+        env.update(ASTROPHOTO_TEST_LISTENER="1", ASTROPHOTO_MCP_PORT=str(MANAGED_PORTS[mode][1]))
     elif mode in ("listener", *PROBE_MODES):
         env.update(ASTROPHOTO_TEST_LISTENER="1", ASTROPHOTO_MCP_PORT=str(MCP_PORT))
     return base, env

@@ -88,7 +88,7 @@ def test_cancelled_server_task_observes_late_write_failure_once(tmp_path):
         with pytest.raises(asyncio.CancelledError):
             await handler
 
-    settings = AppSettings(extension_id="test", version="test", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     with closing(configure_logging(settings, str(uuid4()))) as log:
         asyncio.run(exercise())
         raw = log.snapshot()[1]

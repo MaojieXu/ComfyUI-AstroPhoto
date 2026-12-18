@@ -22,7 +22,9 @@ if __name__ == "__main__" and not __package__:
 from tests_new.support.host.environment import (
     ADDRESS,
     E2E,
+    EQUIPMENT_MODES,
     HOST,
+    MANAGED_PORTS,
     MCP_PORT,
     MCP_URL,
     PAIR_PORTS,
@@ -46,7 +48,7 @@ async def inspect_host(mode, root):
     assert app.settings.data_home == root and app.storage.status == "ready"
     assert not any(name == "astrophoto" or name.startswith("astrophoto.") for name in sys.modules)
     instance = app.storage.instance_id
-    if mode in WINDOW_MODES or mode in PAIR_PORTS or mode == "listener":
+    if mode in WINDOW_MODES or mode in MANAGED_PORTS or mode == "listener":
         import folder_paths
         import nodes
 
@@ -56,13 +58,13 @@ async def inspect_host(mode, root):
         assert loaded == [custom / "isolated"]
         if mode == "joint":
             assert Path(nodes.EXTENSION_WEB_DIRS["isolated"]) == custom / "isolated/web"
-        if mode in PROBE_MODES or mode in PAIR_PORTS:
+        if mode in PROBE_MODES or mode in MANAGED_PORTS:
             async with asyncio.timeout(15):
                 while app.listener.summary().status == "starting":
                     await asyncio.sleep(0.05)
-            port = PAIR_PORTS[mode][1] if mode in PAIR_PORTS else MCP_PORT
+            port = MANAGED_PORTS[mode][1] if mode in MANAGED_PORTS else MCP_PORT
             assert app.listener.details().url == f"http://127.0.0.1:{port}/mcp"
-        else:
+        if mode not in PROBE_MODES and mode not in PAIR_PORTS:
             assert "tests_new.support.probe" not in sys.modules
         return {"runtime": app.runtime.runtime_id, "instance": instance, "loaded": [str(p) for p in loaded], "root": str(root)}
     with app.storage.acquire() as binding:
@@ -134,7 +136,8 @@ def status_window(root, evidence, mode):
             conn.close()
         assert data["status"] == "ready" and data["runtime_id"] == evidence["runtime"]
         assert data["storage"] == {"status": "ready", "instance_id": identity}
-        assert data["mcp"] == {"status": "running" if probe else "stopped"} and data["capabilities"] == {}
+        assert data["mcp"] == {"status": "running" if probe else "stopped"}
+        assert data["capabilities"] == ({} if probe else {key: {"available": True} for key in ("equipment", "equipment_setups")})
         if probe:
             headers = {"X-AstroPhoto-Local": "1", "X-AstroPhoto-Runtime-ID": data["runtime_id"], "X-AstroPhoto-Instance-ID": identity}
             conn = http.client.HTTPConnection(*ADDRESS, timeout=5)
@@ -194,7 +197,7 @@ def verify_listener(blocker, evidence):
             guide = await client.call_tool("usage_guide", {})
             assert "list_tool_categories" in guide.content[0].text
             categories = (await client.call_tool("list_tool_categories", {})).structured_content
-            assert categories == {"categories": []}
+            assert [item["name"] for item in categories["categories"]] == ["equipment"]
             uri = "skill://astrophoto-management/SKILL.md"
             assert [skill.uri for skill in await client.list_skills()] == [uri]
             assert "list_category_tools" in (await client.read_resource(uri))[0].text
@@ -224,7 +227,7 @@ def child(mode):
     assert root.parent.parent == E2E and root.name == ".astrophoto"
     assert list((base / "custom_nodes").iterdir()) == [base / "custom_nodes/isolated"]
     assert not (HOST / "extra_model_paths.yaml").exists()
-    address = ("127.0.0.1", PAIR_PORTS[mode][0]) if mode in PAIR_PORTS else ADDRESS
+    address = ("127.0.0.1", MANAGED_PORTS[mode][0]) if mode in MANAGED_PORTS else ADDRESS
     check_port(address)
     if mode == "listener":
         blocker = socket.socket()
@@ -272,14 +275,14 @@ def child(mode):
                 status_window(root, evidence, mode)
             elif mode == "listener":
                 verify_listener(blocker, evidence)
-            elif mode in PAIR_PORTS:
+            elif mode in MANAGED_PORTS:
                 from astrophoto_new.core.files import write_json_atomic
                 from astrophoto_new.host.extension import _APPLICATION
 
                 run = root.parent
                 server = PromptServer.instance
                 app = server.app[_APPLICATION]
-                evidence.update(pid=os.getpid(), ports=PAIR_PORTS[mode])
+                evidence.update(pid=os.getpid(), ports=MANAGED_PORTS[mode])
                 write_json_atomic(run / f"{mode}-ready.json", evidence, replace=False)
                 deadline = time.monotonic() + 180
                 while not (run / f"{mode}-stop").exists():
@@ -288,7 +291,7 @@ def child(mode):
                     time.sleep(0.1)
                 if mode == "pair-a":
                     evidence["drain"] = asyncio.run_coroutine_threadsafe(inspect_host("controlled", root), server.loop).result(timeout=25)
-                elif mode == "pair-reopen":
+                elif mode == "pair-reopen" or mode in EQUIPMENT_MODES:
                     asyncio.run_coroutine_threadsafe(app.close(), server.loop).result(timeout=20)
                 evidence["exit_requested"] = True
         finally:
@@ -307,7 +310,7 @@ def child(mode):
     from astrophoto_new.host.extension import _APPLICATION
 
     evidence["after_main"] = PromptServer.instance.app[_APPLICATION].storage.status
-    if mode in PAIR_PORTS:
+    if mode in MANAGED_PORTS:
         assert evidence.get("exit_requested")
         evidence["listener_after_main"] = PromptServer.instance.app[_APPLICATION].listener.summary().status
         if mode != "pair-b":

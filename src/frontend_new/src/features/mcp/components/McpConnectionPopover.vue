@@ -80,7 +80,13 @@ const problem = computed(() => {
   const issue = details.value.error
   switch (issue?.code) {
     case 'PORT_IN_USE': return issue.port ? t('mcpPortInUse', { port: String(issue.port) }) : t('mcpPortUnknown')
-    case 'INVALID_CONFIG': return t('mcpBadConfig')
+    case 'INVALID_CONFIG': {
+      const port = issue.fields.includes('port')
+      const timeout = issue.fields.includes('graceful_shutdown_seconds')
+      if (port && timeout) return t('mcpBadPortAndTimeout')
+      if (port) return t('mcpBadPort')
+      return t(timeout ? 'mcpBadTimeout' : 'mcpBadConfig')
+    }
     case 'UNTRUSTED_DEPLOYMENT': return t('mcpUntrusted')
     case 'GUIDE_INVALID': return t('mcpGuideInvalid')
     case 'LISTENER_EXITED': return t('mcpExited')

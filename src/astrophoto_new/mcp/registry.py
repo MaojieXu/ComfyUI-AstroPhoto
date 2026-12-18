@@ -34,5 +34,8 @@ def assemble(app: "Application", domains: Iterable[Domain]) -> Catalog:
 
 
 def build_catalog(app: "Application") -> Catalog:
-    # Import supported modules here when their services ship. Probe is injected separately.
-    return assemble(app, ())
+    if not app.production_services:
+        return assemble(app, ())
+    from .operations import equipment
+
+    return assemble(app, (equipment,))

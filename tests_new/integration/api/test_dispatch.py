@@ -15,7 +15,6 @@ from astrophoto_new.api.middleware.security import AccessPolicy, CallerKind
 from astrophoto_new.api.request import read_json_body
 from astrophoto_new.api.router import BASE, JsonRoute, NativeRoute, register_routes
 from astrophoto_new.core.config.http import READ_CHUNK_BYTES
-from astrophoto_new.core.error_catalog import ErrorCode
 from astrophoto_new.core.errors import AstroPhotoError
 from astrophoto_new.core.receipts import Committed
 from astrophoto_new.database import ChangeScope, Database
@@ -166,14 +165,14 @@ def test_http_write_is_not_replayed_after_committed_receipt_fails(tmp_path):
             policy=AccessPolicy.EQUIPMENT,
             body_model=Value,
             response_model=Count,
-            invalid_status=400,
-            field_error=ErrorCode.EQUIPMENT_VALIDATION_FAILED,
         )
         async with client_for(route, runtime=runtime) as client:
             url = BASE + "/samples"
             invalid = await client.post(url, json={"value": True})
             assert invalid.status == 422
-            assert (await invalid.json())["error"]["details"]["fields"] == {"value": "invalid_value"}
+            error = (await invalid.json())["error"]
+            assert error["code"] == "INVALID_REQUEST"
+            assert error["details"] == {"field": "value", "location": "body", "validation_type": "int_type"}
             response = await client.post(url, json={"value": 7})
             assert response.status == 409
             error = (await response.json())["error"]

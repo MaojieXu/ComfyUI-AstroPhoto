@@ -1,6 +1,6 @@
 # 数据根与使用权
 
-[后端导航](../backend_new.md) · [开发环境](../development.md#开发实例) · [测试规范](../testing.md#运行与验证)
+[后端导航](README.md) · [开发环境](../development.md#开发实例) · [测试规范](../testing.md#运行与验证)
 
 ## 根目录
 

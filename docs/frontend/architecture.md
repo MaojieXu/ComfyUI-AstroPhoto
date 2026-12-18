@@ -1,6 +1,6 @@
 # 前端架构与文件归属
 
-[前端导航](../frontend_new.md) · [工程目录](../frontend_new.md#3-目录与职责) · [功能接入](development.md) · [前端规则](../../src/frontend_new/AGENTS.md)
+[前端导航](README.md) · [工程目录](#目录与职责) · [功能接入](development.md) · [前端规则](../../src/frontend_new/AGENTS.md)
 
 ## 先找现有实现
 
@@ -38,11 +38,11 @@ features/equipment/
 
 ## 过渡边界与自动检查
 
-项目、素材库、校准库、拍摄会话的现有示例可读取 preview。正式接口逐个替换这些引用，最后移除无消费者的示例，禁止扩展为业务中心。diagnostics 的旧上报适配仅有测试使用，新接口确认前不接入正式入口。resourceBrowser.css 是资源目录组件共享的 scoped 布局，不放单页样式。
+项目、素材库、校准库、拍摄会话的现有展示可读取明确标注的 preview。接入真实业务时，同批移除对应示例依赖、模拟服务、旧解析、翻译及专属测试。最后一个使用者移除后删除共享样例。失败、空库、断线和无权限时展示实际状态，不回退为示例。resourceBrowser.css 是资源目录组件共享的 scoped 布局，不放单页样式。
 
 [ESLint](../../src/frontend_new/eslint.config.mjs) 检查生产源码的静态导入方向。目录归属、业务语义和必要性仍须人工核对。迁移时连同相邻测试移动，核对收集环境并更新引用，不保留旧路径转发。
 
-具体 Software 的界面及翻译由 `src/astrophoto_software/<软件名>/frontend/` 管理。公共前端负责接入边界，测试归属见[测试设计](../frontend_new.md#5-测试设计)。
+具体 Software 的界面及翻译由 `src/astrophoto_software/<软件名>/frontend/` 管理。公共前端负责接入边界，测试归属见[测试设计](development.md#测试设计)。
 
 [架构测试](../../src/frontend_new/tests/integration/architecture.test.ts)覆盖相对路径和别名等违规示例。统一控件从 shared/ui 导出。排查 lint 报错先找到依赖所有者，避免为单一调用方放宽整个目录的权限。
 
@@ -55,3 +55,36 @@ features/equipment/
 | 表单、查询、规格和共享解析 | [设备管理](../../src/frontend_new/src/features/equipment/) |
 | 独立浮层与异步读取 | [连接 AI](../../src/frontend_new/src/features/mcp/) |
 | 跨模块生命周期 | [运行时](runtime.md) |
+
+## 目录与职责
+
+```text
+src/frontend_new/
+├── frontend-entry.ts          接收宿主 app，定位构建后的样式
+├── src/
+│   ├── main.ts                装配通信和扩展入口
+│   ├── app/                   注册扩展与侧栏
+│   ├── host/                  宿主类型与公开 API 适配
+│   ├── api/                   HTTP 请求、取消、超时与错误
+│   ├── runtime/               状态与身份、资源同步、草稿保护和反馈
+│   ├── features/              按业务组织页面、状态与服务
+│   ├── shared/
+│   │   ├── ui/                官方基础控件的统一导出入口
+│   │   └── components/        项目公共布局与组合控件
+│   ├── styles/                扩展根样式与必要的宿主适配
+│   └── i18n/                  语言解析与界面翻译
+└── tests/                     跨模块测试和测试环境初始化
+```
+
+新增文件先看[前端目录规则](../../src/frontend_new/AGENTS.md)，再按[模块归属](#feature-内部结构)判断模块、依赖方向与测试位置。
+
+## 分层与数据流
+
+```text
+Page 组合表单 → Component 发出提交事件 → Composable 管理草稿和提交状态
+  → Service 选择业务路径、参数和解析函数
+  → Client 构造请求 → 宿主 fetchApi → 后端
+  → Client 读取响应 → 业务解析函数校验 → 更新列表或保留草稿并提示
+```
+
+这是典型业务链路。简单交互可在组件内完成，具体拆分见[设备保存示例](development.md#沿一次操作阅读代码)。宿主事件由 host 适配，Sidebar 持有共享运行时，业务页消费快照。涉及异步操作时分别核对[请求生命周期](http.md#取消与超时)和[状态所有权](runtime.md#状态与资源所有权)。

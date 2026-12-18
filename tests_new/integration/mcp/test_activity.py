@@ -94,7 +94,7 @@ def test_two_real_clients_share_display_name_and_remain_recent(tmp_path, monkeyp
 
         monkeypatch.setattr(Entry, "run", blocked)
         listener = Listener(trusted_local=True)
-        app = Application(AppSettings(extension_id="test", version="1", data_home=tmp_path), trusted_local=True, listener=listener)
+        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=listener)
         await app.start()
         await listener.retry()
         url = listener.details().url

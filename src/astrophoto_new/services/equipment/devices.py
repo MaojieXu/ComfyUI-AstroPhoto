@@ -1,0 +1,159 @@
+"""Single-device service bound to one database and signing context."""
+
+from dataclasses import dataclass
+
+from pydantic import MISSING
+from sqlalchemy.orm import Session
+
+from ...core.error_catalog import ErrorCode
+from ...core.errors import AstroPhotoError
+from ...core.receipts import Committed
+from ...database.models import Equipment
+from ...database.repositories.equipment.devices import list_devices
+from ...database.repositories.equipment.usage import count_setup_references, list_equipment_usage, list_setup_references
+from ...database.session import ChangeScope, Database
+from ...domain.equipment import name_key
+from ...schemas.equipment import EquipmentCreate, EquipmentDetail, EquipmentListInput, EquipmentPage, EquipmentPatch
+from ...schemas.equipment_common import (
+    DeletedResource,
+    DeleteInput,
+    DeletionBlocker,
+    DeletionImpact,
+    EquipmentUsageInput,
+    UsageItem,
+    UsagePage,
+)
+from .persistence import flush_profile, require_profile
+from .projections import equipment_detail, equipment_summary
+from .rules import resolve_specifications, type_change_allowed
+from .tokens import DeletionScope, EquipmentTokens
+
+
+def _deletion_facts(session: Session, item: Equipment) -> tuple[int, list[DeletionBlocker]]:
+    count = count_setup_references(session, item.id)
+    blockers: list[DeletionBlocker] = []
+    if count:
+        blockers.append("equipment_setup")
+    if item.first_used_at_utc is not None:
+        blockers.append("capture_history")
+    return count, blockers
+
+
+@dataclass(frozen=True, slots=True)
+class EquipmentService:
+    database: Database
+    tokens: EquipmentTokens
+
+    def list(self, query: EquipmentListInput) -> EquipmentPage:
+        after = self.tokens.list_key(query)
+        with self.database.read() as session:
+            page = list_devices(
+                session,
+                keyword=query.q,
+                exact_name=None if query.exact_name is MISSING else query.exact_name,
+                equipment_type=None if query.type is MISSING else query.type,
+                status=None if query.status == "all" else query.status,
+                sort=query.sort,
+                after=after,
+                limit=query.limit,
+            )
+            return EquipmentPage(
+                items=[equipment_summary(item) for item in page.items],
+                total=page.total,
+                next_cursor=self.tokens.list_cursor(query, page.next_key),
+            )
+
+    def get(self, equipment_id: int | str) -> EquipmentDetail:
+        with self.database.read() as session:
+            item = require_profile(session, Equipment, equipment_id)
+            return equipment_detail(item, list_setup_references(session, item.id))
+
+    def create(self, data: EquipmentCreate) -> Committed:
+        item = Equipment(
+            name=data.name,
+            name_key=name_key(data.name),
+            equipment_type=data.equipment_type,
+            product_name=data.product_name,
+            notes=data.notes,
+            specifications={} if data.specifications is MISSING else data.specifications.model_dump(),
+        )
+        with self.database.write() as tx:
+            tx.session.add(item)
+            flush_profile(tx.session, Equipment)
+            result = equipment_detail(item, [])
+            tx.reference = {"resource_id": item.id}
+            tx.changed(ChangeScope.EQUIPMENT)
+        return Committed(result, tx.reference)
+
+    def update(self, equipment_id: int, data: EquipmentPatch) -> EquipmentDetail | Committed:
+        with self.database.write() as tx:
+            item = require_profile(tx.session, Equipment, equipment_id, expected_version=data.expected_version)
+            # Even unchanged requests exit through the transaction's commit boundary.
+            tx.reference = {"resource_id": item.id}
+            references = list_setup_references(tx.session, item.id)
+            kind = item.equipment_type if data.equipment_type is MISSING else data.equipment_type
+            if kind != item.equipment_type and not type_change_allowed(
+                referenced=bool(references), has_history=item.first_used_at_utc is not None
+            ):
+                raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "type_locked"})
+            specs = resolve_specifications(item.equipment_type, kind, item.specifications, data.specifications)
+
+            # Only explicitly writable fields participate, including for flat MCP inputs.
+            if data.name is not MISSING:
+                item.name = data.name
+                item.name_key = name_key(data.name)
+            if data.product_name is not MISSING:
+                item.product_name = data.product_name
+            if data.notes is not MISSING:
+                item.notes = data.notes
+            if data.status is not MISSING:
+                item.status = data.status
+            item.equipment_type = kind
+            item.specifications = specs
+            if not tx.session.is_modified(item, include_collections=False):
+                return equipment_detail(item, references)
+
+            item.row_version += 1
+            flush_profile(tx.session, Equipment)
+            result = equipment_detail(item, references)
+            tx.changed(ChangeScope.EQUIPMENT)
+        return Committed(result, tx.reference)
+
+    def usage(self, equipment_id: int | str, query: EquipmentUsageInput) -> UsagePage:
+        with self.database.read() as session:
+            equipment_id = require_profile(session, Equipment, equipment_id).id
+            after = self.tokens.usage_key(equipment_id, query)
+            page = list_equipment_usage(session, equipment_id, after=after, limit=query.limit)
+            return UsagePage(
+                counts={"equipment_setup": page.total},
+                items=[UsageItem(relation="equipment_setup", id=row.id, name=row.name) for row in page.items],
+                next_cursor=self.tokens.usage_cursor(equipment_id, query, page.next_key),
+            )
+
+    def deletion_impact(self, equipment_id: int | str) -> DeletionImpact:
+        with self.database.read() as session:
+            item = require_profile(session, Equipment, equipment_id)
+            count, blockers = _deletion_facts(session, item)
+            # Only a device with no dependencies can receive a confirmation.
+            return DeletionImpact(
+                id=item.id,
+                row_version=item.row_version,
+                allowed=not blockers,
+                blockers=blockers,
+                counts={"equipment_setup": count},
+                confirmation=MISSING if blockers else self.tokens.confirmation(DeletionScope("equipment", item.id, item.row_version)),
+            )
+
+    def delete(self, equipment_id: int, data: DeleteInput) -> Committed:
+        with self.database.write() as tx:
+            item = require_profile(tx.session, Equipment, equipment_id, expected_version=data.expected_version)
+            _, blockers = _deletion_facts(tx.session, item)
+            if blockers:
+                raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
+            self.tokens.verify_confirmation(DeletionScope("equipment", item.id, item.row_version), data.confirmation)
+            tx.session.delete(item)
+            tx.session.flush()
+            result = DeletedResource(id=item.id)
+            tx.reference = {"resource_id": item.id}
+            tx.changed(ChangeScope.EQUIPMENT)
+        return Committed(result, tx.reference)

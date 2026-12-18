@@ -59,18 +59,18 @@ def test_same_callable_has_distinct_template_labels_without_actual_path_values(t
                 action=partial(listing),
                 response_model=Count,
             )
-            for name in ("equipment", "optical-trains")
+            for name in ("equipment", "equipment-setups")
         ]
         async with client_for(*routes) as client:
-            for path in ("/equipment", "/optical-trains"):
+            for path in ("/equipment", "/equipment-setups"):
                 assert (await client.get(BASE + path + "/private-id")).status == 200
 
-    settings = AppSettings(extension_id="test", version="test", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     with closing(configure_logging(settings, str(uuid4()))) as log:
         asyncio.run(exercise())
         raw = log.snapshot()[1]
         actions = [json.loads(line)["attributes"]["action"] for line in raw.splitlines()]
-    assert actions == ["get_equipment_id", "get_optical_trains_id"]
+    assert actions == ["get_equipment_id", "get_equipment_setups_id"]
     assert b"private-id" not in raw
 
 
@@ -94,7 +94,7 @@ def test_concurrent_requests_correlate_worker_and_http_logs_without_raw_input(tm
             assert invalid.status == 422
             return ids, invalid.headers["X-Request-ID"]
 
-    settings = AppSettings(extension_id="test", version="test", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     with closing(configure_logging(settings, str(uuid4()))) as log:
         ids, failed = asyncio.run(exercise())
         raw = log.snapshot()[1]
@@ -126,7 +126,7 @@ def test_poll_logging_keeps_denials_and_slow_responses(tmp_path):
         async with client_for(route, runtime=runtime) as client:
             assert (await client.get(BASE + "/poll")).status == 200
 
-    settings = AppSettings(extension_id="test", version="test", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     with closing(configure_logging(settings, str(uuid4()))) as log:
         asyncio.run(exercise())
         rows = [json.loads(line)["attributes"] for line in log.snapshot()[1].splitlines()]
@@ -154,4 +154,4 @@ def test_logging_failure_never_replays_a_successful_write(monkeypatch, capsys):
     monkeypatch.setattr(http_logging._logger, "info", unavailable)
     asyncio.run(exercise())
     stderr = capsys.readouterr().err
-    assert "stage=http_log" in stderr and "private" not in stderr
+    assert f"stage=http_log request_id={writes[0]}" in stderr and "private" not in stderr

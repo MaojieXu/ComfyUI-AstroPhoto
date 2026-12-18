@@ -186,7 +186,7 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
     monkeypatch.setattr(Probe, "get", blocked)
 
     async def exercise():
-        settings = AppSettings(extension_id="test", version="1", data_home=tmp_path)
+        settings = AppSettings(data_home=tmp_path)
         app = Application(settings, trusted_local=True, services=Probe)
         await app.start()
         identity = app.storage.instance_id

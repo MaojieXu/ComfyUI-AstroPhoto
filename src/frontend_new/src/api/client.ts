@@ -1,8 +1,6 @@
 import { ApiError, evidence } from './errors'
-import { defaultTimeoutMs, send } from './transport'
+import { send } from './transport'
 import type { JsonOptions, Parser, RequestGuard, RequestOptions, Transport } from './types'
-
-type ReportFailure = (path: string, error: ApiError, timeoutMs: number | null) => void | Promise<void>
 
 async function readJson(response: Response) {
   try {
@@ -39,7 +37,7 @@ async function parseJson<T>(
   }
 }
 
-export function createApiClient(transport: Transport, report?: ReportFailure, guard?: RequestGuard) {
+export function createApiClient(transport: Transport, guard?: RequestGuard) {
   async function request<T>(
     path: string,
     options: RequestOptions,
@@ -59,13 +57,6 @@ export function createApiClient(transport: Transport, report?: ReportFailure, gu
       check()
       if (target && error instanceof ApiError && error.kind === 'http')
         guard?.rejected(target, error.code)
-      if (report && error instanceof ApiError && error.kind !== 'http' && !path.startsWith('/diagnostics/')) {
-        const { timeoutMs = defaultTimeoutMs } = options
-        void Promise.resolve().then(() => report(path, error, timeoutMs))
-          .catch(failure => console.error('AstroPhoto diagnostic delivery failed', failure instanceof ApiError
-            ? { code: failure.code, status: failure.status, requestId: failure.requestId }
-            : 'Unexpected error'))
-      }
       throw error
     }
   }
@@ -106,7 +97,7 @@ export function createApiClient(transport: Transport, report?: ReportFailure, gu
     }))
   }
 
-  return { json, upload, binary, transport, report }
+  return { json, upload, binary, transport }
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>

@@ -51,14 +51,13 @@ it('recovers using the affected read only, then drops old data on disconnect and
   }
 })
 
-it('offers only readback for an unknown receipt and respects a cancelled host confirmation', async () => {
+it('offers only readback for an unknown receipt', async () => {
   const owner = useRuntimeStatus(async () => Response.json(readyStatus()))
   await owner.refresh()
-  const record = { target: owner.storageTarget(), id: 'probe', version: 1 }
+  const record = { target: owner.storageTarget(), id: 1, version: 1 }
   const guard = useDraftGuard<{ value: string }>(record, () => record)
   const send = vi.fn(async () => { throw new Error('private payload') })
   const verifySave = vi.fn()
-  const confirm = vi.fn(async () => null)
   const draft = { value: 'keep' }
   const wrapper = mount(() => h(RuntimeFeedback, {
     runtime: owner.state.value, draft: { receipt: guard.receipt.value }, actions: { verifySave },
@@ -69,7 +68,6 @@ it('offers only readback for an unknown receipt and respects a cancelled host co
   await wrapper.get('button').trigger('click')
   expect(verifySave).toHaveBeenCalledOnce()
   expect(send).toHaveBeenCalledOnce()
-  expect(await guard.canLeave(true, confirm)).toBe(false)
   expect(draft.value).toBe('keep')
   expect(wrapper.text()).not.toContain('private')
   owner.dispose()

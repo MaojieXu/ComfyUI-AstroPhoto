@@ -17,15 +17,13 @@ describe('transport', () => {
     const transport = vi.fn<Transport>((_, { signal }) => new Promise((_, reject) => {
       signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
     }))
-    const report = vi.fn()
-    const client = createApiClient(transport, report)
+    const client = createApiClient(transport)
     await expect(client.json('/status', { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' })
     expect(transport).not.toHaveBeenCalled()
     const controller = new AbortController()
     const pending = client.json('/status', { signal: controller.signal })
     controller.abort()
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
-    expect(report).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -43,18 +41,16 @@ describe('transport', () => {
   it.each(['timeout', 'cancel'])('handles %s while consuming the response body', async action => {
     vi.useFakeTimers()
     const caller = new AbortController()
-    const report = vi.fn()
     const client = createApiClient(async (_, { signal }) => new Response(new ReadableStream({
       start(controller) {
         signal!.addEventListener('abort', () => controller.error(signal!.reason), { once: true })
       },
-    }), { headers: { 'X-Request-ID': 'body' } }), report)
+    }), { headers: { 'X-Request-ID': 'body' } }))
     const pending = client.json('/status', { timeoutMs: 25, signal: caller.signal })
     await Promise.resolve()
     if (action === 'cancel') {
       caller.abort()
       await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
-      expect(report).not.toHaveBeenCalled()
     } else {
       vi.advanceTimersByTime(25)
       await expect(pending).rejects.toMatchObject({ kind: 'timeout', status: 200, requestId: 'body' })
@@ -65,9 +61,8 @@ describe('transport', () => {
   it.each(['cancel', 'timeout'])('preserves the first abort reason when %s wins a race', async first => {
     vi.useFakeTimers()
     const caller = new AbortController()
-    const report = vi.fn()
     let finish!: (response: Response) => void
-    const client = createApiClient(() => new Promise(resolve => { finish = resolve }), report)
+    const client = createApiClient(() => new Promise(resolve => { finish = resolve }))
     const pending = client.json('/status', { signal: caller.signal, timeoutMs: 25 })
     if (first === 'cancel') caller.abort()
     vi.advanceTimersByTime(25)
@@ -75,20 +70,17 @@ describe('transport', () => {
     finish(Response.json('late'))
     if (first === 'cancel') {
       await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
-      expect(report).not.toHaveBeenCalled()
     } else {
       await expect(pending).rejects.toMatchObject({ kind: 'timeout' })
-      expect(report).toHaveBeenCalledOnce()
     }
   })
 
   it.each(['success', 'cancel', 'reject'])('ends the network deadline before delayed parser %s', async outcome => {
     vi.useFakeTimers()
     const caller = new AbortController()
-    const report = vi.fn()
     const client = createApiClient(async () => Response.json('body', {
       headers: { 'X-Request-ID': 'parsed' },
-    }), report)
+    }))
     let start!: () => void
     const started = new Promise<void>(resolve => { start = resolve })
     let finish!: () => void
@@ -109,7 +101,6 @@ describe('transport', () => {
       caller.abort()
       await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
       finish()
-      expect(report).not.toHaveBeenCalled()
     } else {
       finish()
       if (outcome === 'success') await expect(pending).resolves.toBe('body')

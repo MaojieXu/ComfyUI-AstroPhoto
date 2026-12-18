@@ -1,6 +1,6 @@
 # AstroPhoto 前端工程操作手册
 
-首次运行按第 1～3 节操作。已有开发环境可直接查看[命令速查](#4-命令速查)。从[前端开发指南](../../docs/frontend_new.md)按任务进入[架构](../../docs/frontend/architecture.md)、[功能接入](../../docs/frontend/development.md)、[视觉规范](../../docs/frontend/design.md)、[组件选型](../../docs/frontend/components.md)或[测试设计](../../docs/frontend_new.md#5-测试设计)。
+首次运行按第 1～3 节操作。已有开发环境可直接查看[命令速查](#4-命令速查)。从[前端开发指南](../../docs/frontend/README.md)按任务进入[架构](../../docs/frontend/architecture.md)、[功能接入](../../docs/frontend/development.md)、[视觉规范](../../docs/frontend/design.md)、[组件选型](../../docs/frontend/components.md)或[测试设计](../../docs/frontend/development.md#测试设计)。
 
 ## 1. 环境准备
 

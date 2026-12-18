@@ -1,10 +1,10 @@
 # 后端架构与资源所有权
 
-[后端导航](../backend_new.md) · [开发路径](development.md) · [启动与关闭](runtime.md)
+[后端导航](README.md) · [开发路径](development.md) · [启动与关闭](runtime.md)
 
 ## 依赖方向
 
-图示为业务接入时的依赖方向。当前常规入口见[已注册接口](http.md#已注册接口)。具体业务服务、Repository 和节点按实际需求接入。
+图示为业务接入时的依赖方向。[设备与组合服务](services.md)随存储绑定装配，由[设备 HTTP 路由](http.md#设备与组合)和[MCP 领域操作](mcp.md#设备操作)共享。显式替换服务工厂时，公共运行时路由保留，默认设备路由、能力键和 MCP 分类均不装配。
 
 ```text
 前端 → HTTP 路由 ──────────────┐
@@ -14,7 +14,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 
 - HTTP、MCP 和节点入口分别处理自身的参数、权限、结果与错误表达。相同业务操作共享服务逻辑，MCP 通过公开服务接口调用。
 - 业务服务决定事务范围和执行顺序。Repository 在传入的会话中读写。文件发布与数据库提交的失败处理由拥有两者上下文的业务操作协调。
-- Core 提供下层公共能力，不导入具体业务、宿主私有实现或旧后端。新代码不得通过包装器、动态导入或测试夹具绕回旧包。
+- Core 提供下层公共能力，不导入具体业务或宿主私有实现。
 
 ## 从实际入口查找负责人
 
@@ -22,13 +22,14 @@ ComfyUI → 节点入口 ────────────┘           └�
 | --- | --- | --- |
 | 新增 HTTP 功能 | [api/registry.py](../../src/astrophoto_new/api/registry.py) | 领域路由显式组合，router 负责批次预检，Host 负责安装 |
 | 定义业务数据 | [Schema](schemas.md) · [ORM 注册](database.md#建库和打开) | 区分公开字段和持久化约束。不能靠调用方偶然导入模型 |
+| 装配设备与组合服务 | [build_services](../../src/astrophoto_new/services/__init__.py) · [事务编排](services.md) | 同一绑定共享 Database 和签名上下文，每次操作独立取得 Session |
 | 将能力接入原宿主 | [host/extension.py](../../src/astrophoto_new/host/extension.py) | 取得 PromptServer，装配应用、路由和 MCP 目录。不要让业务代码读取宿主单例 |
 | 启动和关闭 | [app.py](../../src/astrophoto_new/app.py) | Application 管理准入、排空、日志、存储和可选 Listener。运行身份与数据库身份有不同生命周期 |
 | 取得运行上下文 | [runtime.py](../../src/astrophoto_new/runtime.py) | Runtime 是冻结的依赖视图，提供运行身份、部署可信性、操作和存储作用域入口及日志策略，不负责开库或关闭 |
 | 校验请求目标 | [api/dependencies.py](../../src/astrophoto_new/api/dependencies.py) | HTTP 绑定调用者和实际存储租约。MCP 直接使用应用提供的服务入口，不伪造浏览器请求 |
 | 持有数据库和服务 | [storage/runtime.py](../../src/astrophoto_new/storage/runtime.py) | StorageRuntime 在同一临界区取得绑定和使用权。StorageBinding 关联库身份与业务服务，禁止跨租约缓存 |
 | 执行阻塞操作 | [core/concurrency.py](../../src/astrophoto_new/core/concurrency.py) | 已启动的线程持有资源时，应等它真正结束。仅等待协程取消不能证明线程已停止 |
-| 区分写入与响应失败 | [core/receipts.py](../../src/astrophoto_new/core/receipts.py) · [公开引用](../../src/astrophoto_new/core/error_details.py) | HTTP 和 MCP 共享提交事实与回读标识，分别负责响应封装、字段白名单及调用权限 |
+| 区分写入与响应失败 | [core/receipts.py](../../src/astrophoto_new/core/receipts.py) · [公开引用](../../src/astrophoto_new/core/error_details.py) | HTTP 和 MCP 共享提交事实、字段白名单及回读标识，分别负责封装和调用权限 |
 | 发布宿主事件 | [host/events.py](../../src/astrophoto_new/host/events.py) | 数据变更携带运行身份、库身份和范围。MCP 活动只标识运行实例。事件提示重读，不能代替真实回执 |
 
 ## 故障边界
@@ -37,3 +38,66 @@ ComfyUI → 节点入口 ────────────┘           └�
 - MCP 由 Listener 管理监听、重试和关闭。EmbeddedServer 管理嵌入式 HTTP 服务，ClientActivities 跟随监听会话。停止监听不关闭数据库。
 - 应用受控关闭先停止新操作，等待监听、请求与存储使用者排空，再按数据库、日志、根锁顺序释放。原生进程退出不保证执行受控清理，详见[运行时限制](runtime.md)。
 - [配置](config.md)提供部署设置和运行策略。[路径校验](../../src/astrophoto_new/core/paths.py)负责通用 Windows 安全检查，StorageLayout 负责库、锁和身份路径，日志会话与 MCP Skill 各自管理专属文件。不要通过配置绕过路径检查。
+
+## 目录与职责
+
+修改前查看[后端目录规则](../../src/astrophoto_new/AGENTS.md)。公共测试的归属见[测试所有权](../testing.md#测试所有权)。
+
+以下路径相对 `src/astrophoto_new/`。包内使用相对导入，外部调用示例使用完整包名。
+
+| 源码 | 负责 | 交给调用方或其他模块 |
+| --- | --- | --- |
+| [core/config/](../../src/astrophoto_new/core/config/) | 应用与 MCP 启动设置、各领域运行策略 | 目录创建、持久化用户偏好、端口监听 |
+| [core/errors.py](../../src/astrophoto_new/core/errors.py) | 异常对象、失败事实和写入结果不确定的语义 | 底层异常转换、事务状态跟踪 |
+| [core/error_catalog.py](../../src/astrophoto_new/core/error_catalog.py) | 错误码及业务分类 | HTTP 状态、MCP 消息和界面翻译 |
+| [core/paths.py](../../src/astrophoto_new/core/paths.py) | 路径语法、链接检查、相对键拼接 | 工作区归属、卷准入、配额和删除权限 |
+| [core/json_codec.py](../../src/astrophoto_new/core/json_codec.py) | UTF-8 对象解码及非有限数值拒绝 | HTTP 状态与文件读取 |
+| [core/files.py](../../src/astrophoto_new/core/files.py) | JSON 对象读写、小文件原子发布、短暂占用重试 | 大型 FITS 流式处理、文件所有权和恢复 |
+| [core/logging/setup.py](../../src/astrophoto_new/core/logging/setup.py) | Logger 装配、会话选择与替换 | 宿主启动、卸载时机 |
+| [core/logging/processors.py](../../src/astrophoto_new/core/logging/processors.py) | 上下文、字段筛选、异常转换、UTC 时间和 JSON 序列化 | 选择本次业务确实需要的事实 |
+| [core/logging/session.py](../../src/astrophoto_new/core/logging/session.py) | 会话写入、历史清理、快照、关闭 | 下载鉴权、业务数据根重置 |
+| [database/engine.py](../../src/astrophoto_new/database/engine.py) | 物理连接、文件安全、WAL 与事务模式 | 卷准入、数据根锁、正式发布 |
+| [database/models/](../../src/astrophoto_new/database/models/) | 存储身份、设备、组合和成员映射及约束 | 当前引用和历史保护规则 |
+| [database/repositories/equipment/](../../src/astrophoto_new/database/repositories/equipment/) | 组合与单件分页、引用查询及关系替换 | 事务提交和对外回执 |
+| [services/equipment/](../../src/astrophoto_new/services/equipment/) | 单件与组合各七项操作、变更登记和结果投影 | 协议适配、权限和界面恢复 |
+| [database/schema.py](../../src/astrophoto_new/database/schema.py) | 独占建库、结构与身份验证、健康检查 | 数据根实例 ID 的来源 |
+| [database/errors.py](../../src/astrophoto_new/database/errors.py) | SQLite 结果码和异常链 | 约束冲突的业务语义 |
+| [database/session.py](../../src/astrophoto_new/database/session.py) | 读写事务、提交结果、提交后通知 | 业务范围、可查询凭据、宿主消息投递 |
+| [database/backup.py](../../src/astrophoto_new/database/backup.py) | 只读来源、一致性复制、副本复验 | 暂存目录清理、恢复编排与素材文件备份 |
+| [schemas/common.py](../../src/astrophoto_new/schemas/common.py) | 公共输入、查询、输出和标识符模型 | 具体业务字段及约束 |
+| [api/registry.py](../../src/astrophoto_new/api/registry.py) | 组合正式与显式注入的路由 | 请求执行和宿主装配 |
+| [api/router.py](../../src/astrophoto_new/api/router.py) | 路由声明、注册与调度 | 宿主启动和卸载 |
+| [api/request.py](../../src/astrophoto_new/api/request.py) | 请求体预算、解析与输入校验 | 业务规则和原生文件流 |
+| [api/response.py](../../src/astrophoto_new/api/response.py) | 公开字段投影、回执和编码 | 事务提交结果判断 |
+| [api/errors.py](../../src/astrophoto_new/api/errors.py) | HTTP 状态、响应头和公开错误封装 | 领域错误及 MCP 表达 |
+| [api/dependencies.py](../../src/astrophoto_new/api/dependencies.py) | HTTP 调用者与存储租约绑定 | 实例装配与资源关闭顺序 |
+| [api/middleware/security.py](../../src/astrophoto_new/api/middleware/security.py) | 部署、来源、访问策略及调用者限制 | 具体业务操作权限 |
+| [api/middleware/logging.py](../../src/astrophoto_new/api/middleware/logging.py) | 请求关联、耗时与结果 | 业务事实与日志文件管理 |
+| [runtime.py](../../src/astrophoto_new/runtime.py) | 应用依赖视图 | HTTP 请求解析 |
+| [core/concurrency.py](../../src/astrophoto_new/core/concurrency.py) | 工作线程取消与排空 | 协议错误转换 |
+| [core/receipts.py](../../src/astrophoto_new/core/receipts.py) · [error_details.py](../../src/astrophoto_new/core/error_details.py) | 写入回执、校验事实和公共错误投影 | 业务提交与协议封装 |
+| [app.py](../../src/astrophoto_new/app.py) | 装配、运行身份与关闭顺序 | 宿主 API 适配 |
+| [host/](../../src/astrophoto_new/host/) | V3 接入、事件投递 | 业务决策 |
+| [storage/](../../src/astrophoto_new/storage/) | 根锁、初始化、绑定与租约 | SQLite 事务 |
+| [api/routes/status.py](../../src/astrophoto_new/api/routes/status.py) | 概览、详情和重试 | 监听生命周期 |
+| [MCP 协议入口](../../src/astrophoto_new/mcp/entrypoints.py) | 四入口、请求编号和[工具恢复指导](../../src/astrophoto_new/mcp/recovery.py) | 正式业务注册 |
+| [领域装配](../../src/astrophoto_new/mcp/registry.py) · [操作声明](../../src/astrophoto_new/mcp/operations/) | [领域接入](mcp.md#领域操作接入)、业务调用适配 | 业务规则与数据库查询 |
+| [监听](../../src/astrophoto_new/mcp/lifecycle.py) | 启停、目录工厂、状态与重试 | 领域权限 |
+
+## 跨端契约变更
+
+按[跨端契约设计指南](../contracts.md)对齐消费者和联调证据。后端重点核对公开字段到业务操作、存储约束和错误投影的映射。输入缺省、显式清空和无变化提交分别覆盖。
+
+## 领域建模与生命周期
+
+从[资源所有权](../product.md#5-所有权与生命周期)和实际查询路径决定表结构。先写出改名、解除关系、删除后应保留的事实，再定外键和事务范围。
+
+| 判断 | 建模原则 |
+|---|---|
+| 同名或改名后怎样识别 | 稳定 ID 负责身份，名称负责检索与展示，唯一范围由业务定义 |
+| 子项能否脱离父项存在 | 独立资源通过 ID 关联，删除关系保留目标。仅对确实随所有者消失的内容考虑级联 |
+| 当时的事实是否必须可查 | 查当前资料用引用。需要保留当时事实时只保存必要快照，明确写入时点和更正范围，不随当前档案改写 |
+| 谁控制状态 | 主动停用等用户意图持久化。由成员状态决定的可用性按当前事实计算，在实际写入时复核 |
+| 变更是否产生新身份 | 解绑只移除关系，停用保留身份，另存生成新 ID 并明确复用与排除项，删除按实际依赖判断 |
+
+例如成员恢复后，组合仍可能被主动停用。将两种原因合并到一个可写布尔值会丢失用户意图。没有独立查询、约束或生命周期需求时，不提前引入版本表、历史实体或状态同步任务。

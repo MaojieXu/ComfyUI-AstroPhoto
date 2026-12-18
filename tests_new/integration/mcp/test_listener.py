@@ -12,6 +12,7 @@ from astrophoto_new.api.registry import build_routes
 from astrophoto_new.api.router import BASE
 from astrophoto_new.app import Application
 from astrophoto_new.core.config import AppSettings
+from astrophoto_new.core.errors import ConfigurationError
 from astrophoto_new.mcp.discovery import Catalog
 from astrophoto_new.mcp.lifecycle import Listener
 
@@ -70,7 +71,7 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
             second = available_port()
         mcp = listener(monkeypatch, first)
         monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(second))
-        app = Application(AppSettings(extension_id="test", version="1", data_home=tmp_path), trusted_local=True, listener=mcp)
+        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
         headers = {"X-AstroPhoto-Local": "1", RUNTIME_HEADER: app.runtime.runtime_id, "Sec-Fetch-Site": "same-origin"}
         async with client_for(*build_routes(app), runtime=app.runtime) as client:
             trace_id = "a" * 32
@@ -113,13 +114,67 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize(("trusted", "value", "code"), [(False, "18765", "UNTRUSTED_DEPLOYMENT"), (True, "bad", "INVALID_CONFIG")])
-def test_failed_policy_or_config_never_listens(monkeypatch, trusted, value, code):
+@pytest.mark.parametrize(
+    ("port", "timeout", "fields"),
+    [
+        ("private-port", "5", ["port"]),
+        ("18765", "private-timeout", ["graceful_shutdown_seconds"]),
+        ("private-port", "private-timeout", ["port", "graceful_shutdown_seconds"]),
+    ],
+)
+def test_invalid_listener_config_exposes_only_field_names_over_http(tmp_path, monkeypatch, port, timeout, fields):
+    monkeypatch.setenv("ASTROPHOTO_MCP_PORT", port)
+    monkeypatch.setenv("ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS", timeout)
+
+    async def exercise():
+        mcp = Listener(trusted_local=True)
+        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
+        headers = {"X-AstroPhoto-Local": "1", RUNTIME_HEADER: app.runtime.runtime_id}
+        async with client_for(*build_routes(app), runtime=app.runtime) as client:
+            try:
+                await app.start()
+                await mcp.retry()
+                response = await client.get(BASE + "/status", headers=headers)
+                assert response.status == 200
+                snapshot = await response.json()
+                assert snapshot["status"] == "degraded" and snapshot["storage"]["status"] == "ready"
+                assert snapshot["mcp"] == {"status": "failed", "reason_code": "invalid_config"}
+                response = await client.get(BASE + "/mcp", headers=headers)
+                assert response.status == 200
+                info = await response.json()
+                assert info["error"] == {"code": "INVALID_CONFIG", "fields": fields}
+                assert info["url"] is None
+                assert "private-" not in json.dumps([snapshot, info])
+            finally:
+                await app.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("fields", [None, {"unknown": "private-value"}])
+def test_no_public_config_fields_omits_list(monkeypatch, fields):
+    def fail():
+        raise ConfigurationError(details={"fields": fields})
+
+    monkeypatch.setattr("astrophoto_new.mcp.lifecycle.load_mcp_config", fail)
+
+    async def exercise():
+        mcp = Listener(trusted_local=True)
+        await mcp.retry()
+        assert mcp.details().model_dump(exclude_unset=True)["error"] == {"code": "INVALID_CONFIG"}
+        await mcp.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("value", ["18765", "bad"])
+def test_untrusted_deployment_never_listens_or_reports_config_fields(monkeypatch, value):
     async def exercise():
         monkeypatch.setenv("ASTROPHOTO_MCP_PORT", value)
-        mcp = Listener(trusted_local=trusted)
+        mcp = Listener(trusted_local=False)
         await mcp.retry()
-        assert mcp.details().url is None and mcp.details().error.code == code
+        assert mcp.details().url is None and mcp.details().error.code == "UNTRUSTED_DEPLOYMENT"
+        assert mcp.details().error.fields is None
         await mcp.close()
 
     asyncio.run(exercise())
@@ -138,7 +193,7 @@ def test_catalog_failure_is_local_to_mcp_and_retry_reassembles(tmp_path, monkeyp
     async def exercise():
         nonlocal broken
         mcp = Listener(trusted_local=True, catalog_factory=build)
-        app = Application(AppSettings(extension_id="test", version="1", data_home=tmp_path), trusted_local=True, listener=mcp)
+        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
         async with client_for(*build_routes(app), runtime=app.runtime) as client:
             try:
                 await app.start()

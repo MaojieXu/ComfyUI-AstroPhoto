@@ -17,7 +17,6 @@ export class InvalidTargetError extends Error {
 export function useRuntimeStatus(
   transport: Transport,
   storageRoutes: readonly string[] = [],
-  report?: Parameters<typeof createApiClient>[1],
 ) {
   const current = shallowRef<QueryState>({ phase: 'idle' })
   let pending: { controller: AbortController; promise: Promise<RuntimeStatus> } | undefined
@@ -44,7 +43,10 @@ export function useRuntimeStatus(
       if (!target) throw new InvalidTargetError()
       if (route === 'GET /mcp' || route === 'POST /mcp/retry') {
         if (target === runtime) return
-      } else if (storageRoutes.includes(route) && target === storage) return
+      } else if (target === storage && !route.includes(':id')) {
+        const pattern = route.replace(/\/[1-9][0-9]*(?=\/|$)/, '/:id')
+        if (storageRoutes.includes(route) || storageRoutes.includes(pattern)) return
+      }
       throw new InvalidTargetError()
     },
     rejected(target, code) {
@@ -52,7 +54,7 @@ export function useRuntimeStatus(
       if (code === 'STORAGE_NOT_OPEN' && target.scope === 'storage') invalidate(true)
     },
   }
-  const client = createApiClient(transport, report, guard)
+  const client = createApiClient(transport, guard)
 
   function publish(snapshot: RuntimeStatus) {
     const { runtime_id: runtimeId, storage: store } = snapshot
@@ -95,6 +97,12 @@ export function useRuntimeStatus(
     return runtime
   }
 
+  function availableStorageTarget(capability: string) {
+    const state = current.value
+    if (offline.value || state.phase !== 'ready' || !state.snapshot.capabilities[capability]?.available) return
+    return storage
+  }
+
   function storageTarget() {
     if (!storage) throw new InvalidTargetError()
     return storage
@@ -106,7 +114,7 @@ export function useRuntimeStatus(
   }
 
   return {
-    state: computed(() => current.value), client, refresh, runtimeTarget, storageTarget,
+    state: computed(() => current.value), client, refresh, runtimeTarget, storageTarget, availableStorageTarget,
     offline: computed(() => offline.value),
     setOffline(value: boolean) {
       if (value === offline.value) return

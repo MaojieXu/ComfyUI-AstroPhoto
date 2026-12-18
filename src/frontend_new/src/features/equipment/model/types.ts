@@ -1,57 +1,84 @@
-import type { DeviceKind, Specification, units } from './deviceSpecifications'
+import type { RequestTarget } from '@/api/types'
+import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
+import type { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
+import type { DeviceKind, Pattern } from './equipmentFields'
 
-export interface NamedRecord {
-  id: string
+export type StorageTarget = Extract<RequestTarget, { scope: 'storage' }>
+export type Owner = ReturnType<typeof useRuntimeStatus>
+export type Sync = ReturnType<typeof useRuntimeSync>
+export type Status = 'active' | 'inactive'
+
+interface Base {
+  id: number
   name: string
-  notes: string | null
+  status: Status
   row_version: number
 }
 
-export type DeviceInput = {
-  name: string
+export interface Detail {
   notes: string | null
-  product_name: string
-  sensor_color?: 'mono' | 'color' | null
-} & Partial<Record<keyof typeof units, number | null>>
-  & Partial<Record<Exclude<Specification, keyof typeof units | 'sensor_color'>, string | null>>
-
-export type Device = NamedRecord & DeviceInput & { equipment_type: DeviceKind }
-export type DeviceDetail = Device & { usage_summary: { train_id: string, name: string }[] }
-
-export interface TrainInput {
-  name: string
-  notes: string | null
-  camera_id: string | null
-  primary_optics_id: string | null
-  accessory_id: string | null
-  filter_ids: string[]
-  other_ids: string[]
+  created_at_utc: string
+  updated_at_utc: string
+  has_capture_references: boolean
 }
 
-export interface Train extends NamedRecord, TrainInput {
+export interface Device extends Base {
+  equipment_type: DeviceKind
+  product_name: string
+}
+export interface DeviceDetail extends Device, Detail {
+  specifications: { cfa_pattern?: Pattern }
+  type_change_allowed: boolean
+  usage_summary: { id: number; name: string }[]
+}
+export interface DeviceInput {
+  equipment_type: DeviceKind
+  product_name: string
+  name: string
+  notes?: string | null
+  specifications?: { cfa_pattern?: Pattern | null }
+}
+
+interface Reason { code: string; equipment_id: number | null }
+export interface EquipmentSetup extends Base {
   summary: {
-    camera: string | null
+    camera: string
     primary_optics: string | null
     accessories: string[]
     filters: string[]
     others: string[]
   }
+  availability: { available: boolean; blockers: Reason[]; warnings: Reason[] }
 }
-
-export interface TrainDetail extends Train {
-  components: Device[]
-  has_capture_references: boolean
+export interface SetupDetail extends EquipmentSetup, Detail {
+  components: { role: DeviceKind; position: number; equipment: Device }[]
 }
-
+export interface SetupInput {
+  name: string
+  camera_id: number
+  notes?: string | null
+  primary_optics_id?: number | null
+  optical_accessory_ids?: number[]
+  filter_ids?: number[]
+  other_ids?: number[]
+}
 export interface ListQuery {
   q?: string
+  exact_name?: string
   after?: string
   limit?: number
-  sort?: 'name_asc' | 'name_desc' | 'created_desc' | 'updated_desc'
+  sort?: 'original' | 'alphabetical'
+  status?: Status | 'all'
 }
-
 export interface Page<T> {
   items: T[]
-  next: string | null
+  next_cursor: string | null
   total: number
 }
+export interface Usage {
+  counts: Record<string, number>
+  items: { relation: string; id: number; name: string }[]
+  next_cursor: string | null
+}
+export type Impact = { id: number; row_version: number; counts: Record<string, number>; blockers: string[] }
+  & ({ allowed: true; confirmation: string } | { allowed: false })

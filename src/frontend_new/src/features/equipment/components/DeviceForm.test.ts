@@ -1,24 +1,21 @@
 import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
-import { createApiClient } from '@/api/client'
 import { confirmKey } from '@/host/types'
 import { createFrontendI18n } from '@/i18n'
+import { connect } from '../../../../tests/support/equipmentFixtures'
+import { kinds } from '../model/equipmentFields'
 import DeviceForm from './DeviceForm.vue'
 
-it.each([
-  { kind: 'camera', fields: ['Sensor model', 'Sensor type', 'Pixel size', 'Horizontal resolution'] },
-  { kind: 'primary_optics', fields: ['Aperture', 'Focal length'] },
-  { kind: 'optical_accessory', fields: ['Accessory type', 'Magnification', 'Back focus'] },
-  { kind: 'filter', fields: ['Filter type', 'Central wavelength', 'Bandwidth', 'Filter size'] },
-  { kind: 'other', fields: [] },
-] as const)('renders the technical fields for $kind', ({ kind, fields }) => {
+it.each(kinds)('shows only management fields for %s', async initialKind => {
+  const { owner, sync, target } = await connect(vi.fn())
   const wrapper = mount(DeviceForm, {
-    props: { client: createApiClient(vi.fn()), initialKind: kind },
+    props: { owner, sync, target, initialKind },
     global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: vi.fn() } },
   })
-  const labels = wrapper.findAll('label[for^="ap-device-"]').map(label => label.text())
-  for (const field of fields) expect(labels).toContain(field)
-  if (kind === 'other') expect(labels).toEqual(['Equipment type'])
-  if (kind !== 'camera') expect(labels).not.toContain('Pixel size')
+  expect(wrapper.find('#ap-cfa').exists()).toBe(initialKind === 'camera')
+  expect(wrapper.findAll('input[type=number]')).toHaveLength(0)
+  expect(wrapper.get('#ap-product_name')).toBeTruthy()
+  expect(wrapper.get('#ap-name')).toBeTruthy()
   wrapper.unmount()
+  sync.dispose()
 })

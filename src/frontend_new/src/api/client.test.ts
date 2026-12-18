@@ -3,19 +3,19 @@ import { createApiClient } from './client'
 import type { Transport } from './types'
 
 describe('createApiClient', () => {
-  it('sends a local GET with explicit cache and task options and infers the parsed result', async () => {
+  it('sends a local GET with an explicit cache policy and infers the parsed result', async () => {
     const transport = vi.fn<Transport>().mockResolvedValue(Response.json(5))
     const client = createApiClient(transport)
-    const result = await client.json('/storage/operations?page=2', {
-      cache: 'no-store', background: 'tasks', parse: value => Number(value),
+    const result = await client.json('/status', {
+      cache: 'no-store', parse: value => Number(value),
     })
     expectTypeOf(result).toEqualTypeOf<number>()
     expect(result).toBe(5)
     const [path, init] = transport.mock.calls[0]
-    expect(path).toBe('/astrophoto/v1/storage/operations?page=2')
+    expect(path).toBe('/astrophoto/v1/status')
     expect(init).toMatchObject({ method: 'GET', cache: 'no-store', redirect: 'error' })
     expect(Object.fromEntries(new Headers(init.headers))).toEqual({
-      'x-astrophoto-local': '1', 'x-astrophoto-background': 'tasks',
+      'x-astrophoto-local': '1',
     })
     expect(init.body).toBeUndefined()
   })
@@ -23,22 +23,20 @@ describe('createApiClient', () => {
   it('sends a DELETE body and accepts an empty 204', async () => {
     const method = 'DELETE'
     const transport = vi.fn<Transport>().mockResolvedValue(new Response(null, { status: 204 }))
-    const result = await createApiClient(transport).json('/equipment/1', { method, body: { token: 'abc' } })
+    const result = await createApiClient(transport).json('/equipment/12', { method, body: { expected_version: 1, confirmation: 'abc' } })
     expectTypeOf(result).toBeUnknown()
     expect(result).toBeNull()
     const init = transport.mock.calls[0][1]
-    expect(init).toMatchObject({ method, body: '{"token":"abc"}' })
+    expect(init).toMatchObject({ method, body: '{"expected_version":1,"confirmation":"abc"}' })
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
   })
 
   it('keeps serialization errors separate from network failures', async () => {
     const transport = vi.fn<Transport>()
-    const report = vi.fn()
-    await expect(createApiClient(transport, report).json('/equipment', {
+    await expect(createApiClient(transport).json('/equipment', {
       method: 'POST', body: { id: 1n },
     })).rejects.toThrow(TypeError)
     expect(transport).not.toHaveBeenCalled()
-    expect(report).not.toHaveBeenCalled()
   })
 
   it('does not replay a write after a connection failure', async () => {
@@ -83,7 +81,7 @@ describe('createApiClient', () => {
 
   it('returns a blob and its download metadata', async () => {
     const response = new Response('log', { headers: { 'Content-Disposition': 'attachment' } })
-    const { blob, headers } = await createApiClient(async () => response).binary('/diagnostics/session-log')
+    const { blob, headers } = await createApiClient(async () => response).binary('/download')
     expect(await blob.text()).toBe('log')
     expect(headers.get('Content-Disposition')).toBe('attachment')
   })

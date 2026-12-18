@@ -33,6 +33,7 @@ def test_uncertain_commit_and_internal_failure_are_not_replayed(caplog, capsys):
             error = await failure(client, "call_tool", {"name": "write"}, "WRITE_UNCONFIRMED")
             assert error["details"] == {"record_id": 7, "operation_id": "op-1"}
             assert error["stage"] == "commit_database" and error["reason_code"] == "commit_outcome_unknown"
+            assert "Outcome unknown" in error["message"] and "Do not replay" in error["message"]
             await failure(client, "call_tool", {"name": "broken"}, "INTERNAL_ERROR")
 
     asyncio.run(exercise())
@@ -81,6 +82,7 @@ def test_output_failure_after_acknowledged_write(failure_mode):
                 error = await failure(client, "call_tool", {"name": "action"}, "WRITE_UNCONFIRMED")
                 assert error["details"] == {"record_id": 7}
                 assert (error["stage"], error["reason_code"]) == ("serialize_response", "receipt_invalid")
+                assert "committed" in error["message"] and "Do not replay" in error["message"]
 
     asyncio.run(exercise())
     assert calls == [1]

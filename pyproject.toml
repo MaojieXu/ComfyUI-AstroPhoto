@@ -1,6 +1,6 @@
 [project]
 name = "ComfyUI_AstroPhoto"
-version = "0.0.2"
+version = "0.0.1"
 description = "Organize astrophotography assets, equipment and projects in ComfyUI. Preview FITS images, select and collect files with workflow nodes, and use the built-in MCP server to manage workflows."
 authors = [
   {name = "MaojieXu", email = "maojiexu16@gmail.com"}

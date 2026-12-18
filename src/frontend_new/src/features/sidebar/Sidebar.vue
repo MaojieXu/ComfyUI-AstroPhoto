@@ -17,18 +17,14 @@ import SidebarLayout from './SidebarLayout.vue'
 
 defineOptions({ name: 'AstroPhotoSidebar' })
 const props = defineProps<{ client: ApiClient; events?: HostEvents }>()
-const connection = useRuntimeStatus(props.client.transport, [], props.client.report)
-const sync = props.events && useRuntimeSync(props.events, connection)
-const { state: runtime } = connection
-function refreshStatus() {
-  if (sync) sync.checkIdentity()
-  else void connection.refresh().catch(() => { /* The owner exposes the failure to the view. */ })
-}
-refreshStatus()
-onUnmounted(() => {
-  if (sync) sync.dispose()
-  else connection.dispose()
-})
+const storageRoutes = ['/equipment', '/equipment-setups'].flatMap(base => [
+  'GET ' + base, 'POST ' + base, 'GET ' + base + '/:id', 'PATCH ' + base + '/:id',
+  'DELETE ' + base + '/:id', 'GET ' + base + '/:id/usage', 'GET ' + base + '/:id/deletion-impact',
+])
+const connection = useRuntimeStatus(props.client.transport, storageRoutes)
+const sync = useRuntimeSync(props.events, connection)
+sync.checkIdentity()
+onUnmounted(sync.dispose)
 const { t } = useI18n()
 const tabs = ['nodes', 'projects', 'assets', 'devices'] as const
 type TabId = typeof tabs[number]
@@ -105,12 +101,12 @@ function scrollToTop() {
           <ProjectsPage v-else-if="!settings && active === key && key === 'projects'" />
           <AssetsPage v-else-if="!settings && active === key && key === 'assets'" />
           <EquipmentPage v-else-if="!settings && active === key && key === 'devices'"
-            ref="equipment" :client :runtime :offline="connection.offline.value" @refresh="refreshStatus" @top="scrollToTop"
+            ref="equipment" :owner="connection" :sync @top="scrollToTop"
           />
         </KeepAlive>
       </div>
       <SettingsPage v-if="settings" :key="settings" :software="settings === 'software'" @back="back()" @open-software="settings = 'software'" />
-      <template #footer><TaskBar :client :enabled="runtime.phase === 'ready' && runtime.snapshot.capabilities.tasks?.available === true" /></template>
+      <template #footer><TaskBar /></template>
     </SidebarLayout>
   </TooltipProvider>
 </template>

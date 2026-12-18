@@ -3,7 +3,7 @@
 import asyncio
 import errno
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextvars import Context
 from typing import TYPE_CHECKING
 
@@ -11,7 +11,7 @@ from ..core.concurrency import run_blocking
 from ..core.config.mcp import MCP_HOST, load_mcp_config
 from ..core.errors import ConfigurationError
 from ..core.logging import fallback
-from ..schemas.status import ListenerError, McpDetails, McpStatus
+from ..schemas.status import ListenerConfigField, ListenerError, McpDetails, McpStatus
 
 if TYPE_CHECKING:
     from .discovery import Catalog
@@ -32,10 +32,15 @@ class Listener:
         self._catalog_factory = catalog_factory
         self._trusted = trusted_local
         self._reserved_port = reserved_port
+        self._invalid_fields: list[ListenerConfigField] = []
         try:
             self._settings = load_mcp_config()
-        except ConfigurationError:
+        except ConfigurationError as exc:
             self._settings = None
+            fields = (exc.details or {}).get("fields")
+            if isinstance(fields, Mapping):
+                allowed: tuple[ListenerConfigField, ...] = ("port", "graceful_shutdown_seconds")
+                self._invalid_fields = [name for name in allowed if name in fields]
         self._task: asyncio.Task[None] | None = None
         self._server: EmbeddedServer | None = None
         self._closing = False
@@ -50,10 +55,11 @@ class Listener:
         server = self._server
         config = self._settings
         error = None
-        if state.reason_code:
-            error = (
-                ListenerError(code=state.reason_code.upper(), port=config.port) if config else ListenerError(code=state.reason_code.upper())
-            )
+        if state.reason_code == "invalid_config" and self._invalid_fields:
+            error = ListenerError(code="INVALID_CONFIG", fields=self._invalid_fields)
+        elif state.reason_code:
+            code = state.reason_code.upper()
+            error = ListenerError(code=code, port=config.port) if config else ListenerError(code=code)
         return McpDetails(
             status=state.status,
             transport="streamable_http",

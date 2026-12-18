@@ -7,6 +7,7 @@ from enum import StrEnum
 from pydantic import ValidationError
 
 from ..core.error_catalog import ErrorCode
+from ..core.error_details import validation_failure
 from ..core.errors import AstroPhotoError
 from ..core.receipts import Committed
 from ..schemas.common import InputModel, OutputModel
@@ -68,6 +69,10 @@ class Catalog:
             raise AstroPhotoError(ErrorCode.UNKNOWN_CATEGORY)
         return {"category": category, "tools": tools}
 
+    def parameter_fields(self, name: str) -> frozenset[str]:
+        op = self._operations.get(name)
+        return frozenset(op.parameters.model_fields) if op is not None else frozenset()
+
     def call(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
         op = self._operations.get(name)
         if op is None or not op.visible():
@@ -90,9 +95,4 @@ def validate[T: InputModel](model: type[T], data: dict[str, object]) -> T:
     try:
         return model.model_validate(data)
     except ValidationError as exc:
-        issue = exc.errors(include_input=False, include_context=False, include_url=False)[0]
-        key = issue["loc"][0] if issue["loc"] else None
-        details = {"validation_type": issue["type"]}
-        if isinstance(key, str) and key in model.model_fields:
-            details["field"] = key
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details=details) from exc
+        raise validation_failure(model, exc) from exc

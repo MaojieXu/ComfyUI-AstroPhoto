@@ -13,7 +13,7 @@ from astrophoto_new.host.events import publish_change
 def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
     events = []
     send = partial(publish_change, lambda name, data: events.append((name, data)))
-    settings = AppSettings(extension_id="test", version="1", data_home=tmp_path)
+    settings = AppSettings(data_home=tmp_path)
     app = Application(settings, trusted_local=True, services=Probe, publish_change=send)
 
     def rollback():

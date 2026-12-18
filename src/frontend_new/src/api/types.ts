@@ -14,7 +14,6 @@ export interface RequestOptions {
   signal?: AbortSignal
   timeoutMs?: number | null
   cache?: RequestCache
-  background?: 'tasks'
 }
 
 export type JsonOptions = RequestOptions & (

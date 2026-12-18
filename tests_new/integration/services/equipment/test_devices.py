@@ -1,0 +1,127 @@
+import pytest
+
+from astrophoto_new.core.error_catalog import ErrorCode
+from astrophoto_new.core.errors import AstroPhotoError
+from astrophoto_new.core.receipts import Committed
+from astrophoto_new.database import ChangeScope
+from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
+
+
+@pytest.mark.parametrize("kind", ["camera", "primary_optics", "optical_accessory", "filter", "other"])
+def test_create_minimal_device_returns_committed_defaults(devices, notifications, kind):
+    receipt = devices.create(EquipmentCreate(equipment_type=kind, name="Phone", product_name="Mobile"))
+    assert isinstance(receipt, Committed)
+    item = receipt.result
+    assert type(item.id) is int and item.id > 0
+    assert receipt.reference == {"resource_id": item.id}
+    assert (item.status, item.row_version, item.equipment_type) == ("active", 1, kind)
+    assert item.created_at_utc == item.updated_at_utc
+    assert item.type_change_allowed and not item.has_capture_references
+    assert item.specifications.model_dump() == {} and item.usage_summary == []
+    assert devices.get(item.id) == item
+    assert notifications == [ChangeScope.EQUIPMENT]
+
+
+def test_inactive_name_stays_reserved_across_types_and_rename_rolls_back(devices, camera, notifications):
+    other = devices.create(EquipmentCreate(name="Straße", product_name=camera.product_name, equipment_type="camera")).result
+    assert other.id != camera.id
+    devices.update(other.id, EquipmentPatch(expected_version=1, status="inactive"))
+    notifications.clear()
+    with pytest.raises(AstroPhotoError) as creating:
+        devices.create(EquipmentCreate(name="  STRASSE ", product_name="Other", equipment_type="filter"))
+    with pytest.raises(AstroPhotoError) as renaming:
+        devices.update(camera.id, EquipmentPatch(expected_version=1, name="strasse", notes="must roll back"))
+    for error in (creating, renaming):
+        assert error.value.code is ErrorCode.EQUIPMENT_CONFLICT
+        assert error.value.details == {"reason": "name_taken"}
+    assert devices.get(camera.id) == camera
+    assert devices.list(EquipmentListInput(status="all")).total == 2
+    assert not notifications
+
+
+def test_display_case_and_multiple_fields_each_commit_once(devices, camera, notifications):
+    case = devices.update(camera.id, EquipmentPatch(expected_version=1, name="MAIN"))
+    assert case.result.name == "MAIN" and case.result.row_version == 2
+    updated = devices.update(
+        camera.id, EquipmentPatch(expected_version=2, name="New", product_name="Model", notes="Site", specifications={})
+    )
+    assert updated.reference == {"resource_id": camera.id}
+    assert updated.result == devices.get(camera.id)
+    assert updated.result.row_version == 3 and updated.result.created_at_utc == camera.created_at_utc
+    assert updated.result.specifications == camera.specifications and updated.result.notes == "Site"
+    assert devices.list(EquipmentListInput(q="main")).total == 0
+    assert devices.list(EquipmentListInput(q="new")).total == 1
+    assert notifications == [ChangeScope.EQUIPMENT] * 2
+
+
+def test_equal_update_is_not_a_commit_and_stale_equal_update_is_rejected(devices, camera, notifications):
+    patch = EquipmentPatch(expected_version=1, name=" Main ", notes=None, status="active", specifications={"cfa_pattern": "Mono"})
+    assert devices.update(camera.id, patch) == camera
+    assert devices.get(camera.id) == camera and not notifications
+    saved = devices.update(camera.id, EquipmentPatch(expected_version=1, notes="Site")).result
+    with pytest.raises(AstroPhotoError) as caught:
+        devices.update(camera.id, EquipmentPatch(expected_version=1, notes="Site"))
+    assert caught.value.code is ErrorCode.REVISION_CONFLICT
+    assert devices.get(camera.id) == saved
+    assert notifications == [ChangeScope.EQUIPMENT]
+
+
+def test_specifications_survive_new_sessions_and_clear_independently(devices, camera):
+    devices.update(camera.id, EquipmentPatch(expected_version=1, notes="Site", specifications={"cfa_pattern": "RGGB"}))
+    assert devices.get(camera.id).specifications.cfa_pattern == "RGGB"
+    devices.update(camera.id, EquipmentPatch(expected_version=2, notes=None))
+    assert devices.get(camera.id).notes is None
+    assert devices.get(camera.id).specifications.cfa_pattern == "RGGB"
+    devices.update(camera.id, EquipmentPatch(expected_version=3, specifications={"cfa_pattern": None}))
+    assert devices.get(camera.id).specifications.model_dump() == {}
+
+
+@pytest.mark.parametrize("inactive", [False, True])
+def test_type_correction_preserves_identity_and_removes_old_specs(devices, camera, inactive):
+    if inactive:
+        camera = devices.update(camera.id, EquipmentPatch(expected_version=1, status="inactive")).result
+    changed = devices.update(camera.id, EquipmentPatch(expected_version=camera.row_version, equipment_type="filter")).result
+    assert changed.id == camera.id and changed.created_at_utc == camera.created_at_utc
+    assert changed.status == camera.status and changed.row_version == camera.row_version + 1
+    assert changed.specifications.model_dump() == {}
+    assert devices.list(EquipmentListInput(type="filter", status="all")).items[0].id == changed.id
+    with pytest.raises(AstroPhotoError) as caught:
+        devices.update(
+            camera.id, EquipmentPatch(expected_version=changed.row_version, name="Rejected", specifications={"cfa_pattern": "Mono"})
+        )
+    assert caught.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert devices.get(camera.id) == changed
+    devices.update(
+        camera.id, EquipmentPatch(expected_version=changed.row_version, equipment_type="camera", specifications={"cfa_pattern": "BGGR"})
+    )
+    assert devices.get(camera.id).specifications.cfa_pattern == "BGGR"
+
+
+@pytest.mark.parametrize("protection", ["active", "inactive", "history"])
+def test_correction_is_locked_but_same_type_can_be_edited(devices, camera, protection, attach_setup, mark_used, notifications):
+    if protection == "history":
+        mark_used(camera.id)
+    else:
+        attach_setup(camera.id, status=protection)
+    before = devices.get(camera.id)
+    assert not before.type_change_allowed
+    with pytest.raises(AstroPhotoError) as caught:
+        devices.update(camera.id, EquipmentPatch(expected_version=1, equipment_type="other", name="Rejected"))
+    assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT and caught.value.details == {"reason": "type_locked"}
+    assert devices.get(camera.id) == before and not notifications
+    saved = devices.update(camera.id, EquipmentPatch(expected_version=1, equipment_type="camera", name="Edited"))
+    assert saved.result.name == "Edited" and not saved.result.type_change_allowed
+    assert saved.result.usage_summary == before.usage_summary
+
+
+def test_status_changes_keep_inactive_setup_and_membership(setups, devices, camera, attach_setup, notifications):
+    setup_id = attach_setup(camera.id, status="inactive")
+    before = setups.get(setup_id)
+    for version, status in enumerate(("inactive", "active"), 1):
+        changed = devices.update(camera.id, EquipmentPatch(expected_version=version, status=status)).result
+        assert changed.status == status and changed.row_version == version + 1
+        assert devices.get(camera.id) == changed
+        group = setups.get(setup_id)
+        assert (group.status, group.row_version) == ("inactive", before.row_version)
+        assert group.components[0].equipment.status == status
+    assert notifications == [ChangeScope.EQUIPMENT] * 2

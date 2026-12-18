@@ -7,16 +7,14 @@ from pydantic import BaseModel, ValidationError
 
 from ..core.config.http import READ_CHUNK_BYTES
 from ..core.error_catalog import ErrorCode
+from ..core.error_details import validation_failure
 from ..core.errors import AstroPhotoError, FailureEvidence
 from ..core.json_codec import JsonObjectRequired, decode_json_object
 from ..schemas.common import InputModel, QueryModel
-from .errors import field_reason
 
 
-def invalid(location: str, reason: str, field: str | None = None) -> AstroPhotoError:
+def invalid(location: str, reason: str) -> AstroPhotoError:
     details = {"location": location, "validation_type": reason}
-    if field is not None:
-        details["field"] = field
     return AstroPhotoError(ErrorCode.INVALID_REQUEST, details=details, diagnostic=FailureEvidence("validate_input", reason))
 
 
@@ -71,7 +69,6 @@ def _validate[T: BaseModel](
     value: dict[str, object] | dict[str, str],
     location: str,
     context: dict[str, object],
-    field_error: ErrorCode | None,
 ) -> T | None:
     if model is None:
         if value:
@@ -80,23 +77,7 @@ def _validate[T: BaseModel](
     try:
         return model.model_validate(value, context=context)
     except ValidationError as exc:
-        issues = exc.errors(include_input=False, include_context=False, include_url=False)
-        if field_error is not None:
-            if location == "query" and any(issue["type"] == "extra_forbidden" for issue in issues):
-                raise invalid(location, "unknown_field") from exc
-            fields = {}
-            for issue in issues:
-                key = issue["loc"][0] if issue["loc"] else None
-                if isinstance(key, str) and key in model.model_fields:
-                    fields.setdefault(key, field_reason(issue["type"]))
-            raise AstroPhotoError(
-                field_error, details={"fields": fields}, diagnostic=FailureEvidence("validate_input", "invalid_fields")
-            ) from exc
-        issue = issues[0]
-        key = issue["loc"][0] if issue["loc"] else None
-        # Unknown input keys may be arbitrary user text.
-        field = key if isinstance(key, str) and key in model.model_fields else None
-        raise invalid(location, issue["type"], field) from exc
+        raise validation_failure(model, exc, location=location) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,15 +101,14 @@ class RequestData:
         body_model: type[InputModel] | None,
         required: bool,
         agent: bool,
-        field_error: ErrorCode | None = None,
     ) -> JsonInput:
         context: dict[str, object] = {"agent": agent}
-        path = _validate(path_model, self.path, "path", context, field_error)
+        path = _validate(path_model, self.path, "path", context)
         context["path"] = path
         query_data = dict(self.query)
         if len(query_data) != len(self.query):
             raise invalid("query", "duplicate")
-        query = _validate(query_model, query_data, "query", context, field_error)
+        query = _validate(query_model, query_data, "query", context)
         context["query"] = query
-        body = _validate(body_model, decode_body(self.body, required=required), "body", context, field_error)
+        body = _validate(body_model, decode_body(self.body, required=required), "body", context)
         return JsonInput(path, query, body)

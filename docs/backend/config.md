@@ -1,13 +1,12 @@
 # 后端配置管理
 
-[后端导航](../backend_new.md) · [配置包](../../src/astrophoto_new/core/config/) · [开发实例](../development.md#开发实例)
+[后端导航](README.md) · [配置包](../../src/astrophoto_new/core/config/) · [开发实例](../development.md#开发实例)
 
 ## 加载与优先级
 
 | 入口 | 来源与结果 |
 | --- | --- |
-| `ProjectMetadata` | 校验项目根 `pyproject.toml` 的 `[project]` 名称与版本，去除首尾空白后不能为空 |
-| `load_config()` → `AppSettings` | 显式传入项目身份，环境变量不能覆盖它。数据根读取 `ASTROPHOTO_DATA_HOME`，缺省或空串使用 `~/.astrophoto` |
+| `load_config()` → `AppSettings` | 数据根读取 `ASTROPHOTO_DATA_HOME`，缺省或空串使用 `~/.astrophoto` |
 | `load_mcp_config()` → `McpSettings` | 独立读取监听端口及关闭超时。`ASTROPHOTO_MCP_PORT` 缺省或空串使用 8765，端口接受 1–65535 的 ASCII 十进制数字，`url` 由环回地址、端口和 `/mcp` 派生 |
 
 ```python
@@ -26,17 +25,17 @@ mcp_url = mcp_settings.url
 - 配置对象不可变，由运行实例持有并传递。避免模块导入时加载配置或建立全局配置缓存。
 - 数据根展开用户目录，检查绝对路径并拒绝空字节。加载配置不会创建目录、打开数据库或探测卷。正式使用前仍需检查目标路径和业务准入条件。
 - 启动设置与可动态更新的用户偏好分开。缓存额度、预览参数和软件启停不进入启动配置。
-- 测试用 `metadata_path` 指定临时元数据文件，用 pytest 的 `monkeypatch` 隔离环境变量。不要新增仅供测试使用的环境解析路径。
+- 测试用 pytest 的 `monkeypatch` 隔离环境变量。不要新增仅供测试使用的环境解析路径。
 
 - 启动脚本显式 `-McpPort` 优先，其次为环境变量，最后取 Python 默认值。脚本和监听器共享 `ListenerPort` 校验。脚本预检失败时不会创建子进程。直接启动宿主时，在尝试绑定前保留宿主的本机 HTTP 端口，冲突仅令 MCP 失败。
 - `ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS` 为正整数，默认 5 秒。它只影响 Uvicorn 的关闭等待。重试沿用当前监听器的配置，环境变更需重启。
-- `load_config()` 只从环境读取数据根，项目身份来自元数据。显式构造 `AppSettings` 不读取环境。数据库和日志模型通过构造参数注入，未开放 JSON 环境覆盖。没有额外的 .env、YAML 或热更新入口。
+- `load_config()` 只从环境读取数据根，启动不读取发行元数据。显式构造 `AppSettings` 不读取环境。数据库和日志模型通过构造参数注入，未开放 JSON 环境覆盖。没有额外的 .env、YAML 或热更新入口。
 
 ## 定义位置与消费者
 
 | 模块 | 管理内容 | 消费路径 |
 | --- | --- | --- |
-| [app.py](../../src/astrophoto_new/core/config/app.py) | 项目元数据、最终数据根、不可变的应用设置 | Host → Application → StorageRuntime、日志装配和应用 Runtime |
+| [app.py](../../src/astrophoto_new/core/config/app.py) | 最终数据根、不可变的应用设置 | Host → Application → StorageRuntime、日志装配和应用 Runtime |
 | [database.py](../../src/astrophoto_new/core/config/database.py) | 连接等锁 3 秒，备份连续繁忙 3 秒，每步 256 页。WAL、外键及 FULL 同步固定 | 建库、只读校验、读写会话、备份源与目标 |
 | [logging.py](../../src/astrophoto_new/core/config/logging.py) | 保留 10 个已结束会话，后台轮询慢请求阈值 2000 毫秒 | SessionLog 清理及 RequestLog 过滤。失败与拒绝仍记录 |
 | [http.py](../../src/astrophoto_new/core/config/http.py) | 默认 JSON 预算 64 KiB，读取块上限 8192 字节 | JsonRoute → read_json_body。显式 0 禁止请求体，路由可单独指定预算 |
@@ -47,7 +46,7 @@ mcp_url = mcp_settings.url
 
 1. 先查同领域的配置及实际调用方。按语义命名并写明单位。数值恰好相同的两种超时保留独立字段。
 2. 部署设置使用 Pydantic Settings，内部可注入参数使用冻结模型，固定运行策略使用模块常量。只在确认外部需求后开放环境变量。
-3. 错误码、协议字段、Schema 修订、目录布局与系统错误语义留在各自领域。监听仅限数字环回地址，不能通过环境变量关闭来源校验、改写宿主日志或改变数据库一致性策略。
+3. 错误码、协议字段、数据库约束、目录布局与系统错误语义留在各自领域。监听仅限数字环回地址，不能通过环境变量关闭来源校验、改写宿主日志或改变数据库一致性策略。
 4. 通过构造函数或明确的参数传递设置。测试在配置加载边界隔离环境，其余测试直接注入，检查真实消费者和失败隔离。不要修改生产模块的私有常量来模拟配置。
 
 ```python

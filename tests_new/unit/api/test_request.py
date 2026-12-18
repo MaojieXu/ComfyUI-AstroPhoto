@@ -27,10 +27,10 @@ def test_empty_body_is_distinct_from_an_explicit_object():
 
 
 def test_path_and_query_conversion_do_not_relax_json_types():
-    key = "12345678-1234-1234-1234-123456789abc"
+    key = "12"
     data = RequestData({"id": key}, (("limit", "3"),), b'{"value":2}')
     parsed = data.parse(path_model=IdPath, query_model=Query, body_model=Body, required=True, agent=False)
-    assert (parsed.path.id, parsed.query.limit, parsed.body.value) == (key, 3, 2)
+    assert (parsed.path.id, parsed.query.limit, parsed.body.value) == (12, 3, 2)
     with pytest.raises(AstroPhotoError) as caught:
         RequestData(data.path, data.query, b'{"value":true}').parse(
             path_model=IdPath, query_model=Query, body_model=Body, required=True, agent=False

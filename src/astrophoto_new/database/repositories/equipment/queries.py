@@ -1,0 +1,51 @@
+"""Shared predicates and keyset pagination for device and setup profiles."""
+
+from dataclasses import dataclass
+
+from sqlalchemy import ColumnElement, Select, func, or_, tuple_
+from sqlalchemy.orm import Session
+
+from ....domain.equipment import EquipmentSort, ProfileStatus
+from ...models import Equipment, EquipmentSetup
+
+type PageKey = tuple[str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class PageResult[T, K]:
+    items: list[T]
+    total: int
+    next_key: K | None
+
+
+def device_matches(folded: str) -> ColumnElement[bool]:
+    return or_(
+        func.instr(Equipment.name_key, folded) > 0,
+        func.instr(func.astrophoto_casefold(Equipment.product_name), folded) > 0,
+    )
+
+
+def profile_page[T: (Equipment, EquipmentSetup)](
+    session: Session,
+    model: type[T],
+    statement: Select[tuple[T]],
+    *,
+    status: ProfileStatus | None,
+    sort: EquipmentSort,
+    after: PageKey | None,
+    limit: int,
+) -> PageResult[T, PageKey]:
+    if status is not None:
+        statement = statement.where(model.status == status)
+    # Count the same filtered parents before applying the continuation key.
+    total = session.execute(statement.with_only_columns(func.count(), maintain_column_froms=True)).scalar_one()
+    key = model.created_at_utc if sort == "original" else model.name_key
+    if after is not None:
+        statement = statement.where(tuple_(key, model.id) > tuple_(*after))
+    items = list(session.scalars(statement.order_by(key, model.id).limit(limit + 1)))
+    next_key = None
+    if len(items) > limit:
+        items.pop()
+        last = items[-1]
+        next_key = (last.created_at_utc if sort == "original" else last.name_key, last.id)
+    return PageResult(items, total, next_key)
