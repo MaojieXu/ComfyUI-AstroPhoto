@@ -11,7 +11,10 @@ export default defineConfig({
   resolve: { alias },
   optimizeDeps: {
     entries: ['src/shared/ui/index.ts', 'src/**/*.browser.test.ts'],
-    include: ['reka-ui'],
+    include: [
+      'reka-ui', '@comfyorg/design-system/lib/tree/treeStyles', '@comfyorg/design-system/message/Message',
+      '@comfyorg/design-system/popover/PopoverContent',
+    ],
   },
   test: {
     projects: [

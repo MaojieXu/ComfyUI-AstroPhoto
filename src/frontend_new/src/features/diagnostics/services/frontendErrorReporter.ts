@@ -11,7 +11,9 @@ export function createFailureReporter(transport: Transport) {
   const lastSent = new Map<string, number>()
   return async (path: string, error: ApiError, timeoutMs: number | null) => {
     const route = path.split('?', 1)[0]
-    const operation = operations.has(route) ? route : undefined
+    // Only the collection name is accepted by the host. Never send record IDs.
+    const deviceRoute = /^\/equipment\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:\/deletion-impact)?$/
+    const operation = deviceRoute.test(route) ? '/equipment' : operations.has(route) ? route : undefined
     const kind = error.kind === 'network' || error.kind === 'timeout' ? 'network_error' : 'response_decode_error'
     const key = `${error.kind}:${error.code}:${operation ?? ''}`
     const now = Date.now()

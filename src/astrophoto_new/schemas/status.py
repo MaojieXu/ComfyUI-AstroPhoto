@@ -1,0 +1,51 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import Field
+
+from .common import OutputModel
+
+type ListenerState = Literal["stopped", "starting", "running", "failed", "stopping"]
+
+
+class StorageStatus(OutputModel):
+    status: Literal["opening", "ready", "unavailable", "closing", "closed"]
+    instance_id: str | None
+    reason_code: str | None = None
+
+
+class McpStatus(OutputModel):
+    status: ListenerState
+    reason_code: str | None = None
+
+
+class Capability(OutputModel):
+    available: bool
+    reason_code: str | None = None
+
+
+class Status(OutputModel):
+    status: Literal["starting", "ready", "degraded", "stopping"]
+    runtime_id: str
+    storage: StorageStatus
+    mcp: McpStatus
+    capabilities: dict[str, Capability]
+
+
+class ClientActivity(OutputModel):
+    name: str | None
+    last_seen: datetime
+    active: bool
+
+
+class ListenerError(OutputModel):
+    code: str = Field(pattern="^[A-Z][A-Z0-9_]*$")
+    port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class McpDetails(OutputModel):
+    status: ListenerState
+    transport: Literal["streamable_http"]
+    url: str | None
+    recent_clients: list[ClientActivity]
+    error: ListenerError | None

@@ -4,7 +4,7 @@ defineProps<{ title: string }>()
 
 <template>
   <section class="ap-setting-group">
-    <h3>{{ title }}</h3>
+    <h3 class="ap-heading">{{ title }}</h3>
     <div class="items"><slot /></div>
   </section>
 </template>

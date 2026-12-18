@@ -1,0 +1,16 @@
+"""Publish invalidation hints through ComfyUI's thread-safe event queue."""
+
+from collections.abc import Callable
+
+from ..database.session import ChangeScope
+
+MCP_ACTIVITY = "astrophoto.mcp.activity"
+RESOURCE_CHANGED = "astrophoto.resources.changed"
+
+
+def publish_change(send: Callable[[str, dict[str, str]], None], runtime_id: str, instance_id: str, scope: ChangeScope) -> None:
+    send(RESOURCE_CHANGED, {"runtime_id": runtime_id, "instance_id": instance_id, "scope": scope.value})
+
+
+def publish_activity(send: Callable[[str, dict[str, str]], None], runtime_id: str) -> None:
+    send(MCP_ACTIVITY, {"runtime_id": runtime_id})

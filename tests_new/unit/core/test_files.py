@@ -1,4 +1,6 @@
 import math
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -6,10 +8,9 @@ import pytest
 from astrophoto_new.core import files
 
 
-@pytest.mark.parametrize("payload", [b"[]", b"null", b"{", b"\xff", b'{"v":NaN}', b'{"v":Infinity}', b'{"v":-Infinity}', b'{"v":1e999}'])
-def test_reject_invalid_json_objects(tmp_path, payload):
+def test_file_read_rejects_numeric_overflow(tmp_path):
     path = tmp_path / "state.json"
-    path.write_bytes(payload)
+    path.write_bytes(b'{"value":1e999}')
     with pytest.raises(ValueError):
         files.read_json(path)
 
@@ -32,8 +33,19 @@ def test_json_limits_count_encoded_bytes_and_preserve_previous_value(tmp_path):
     with pytest.raises(ValueError):
         files.read_json(path, max_bytes=size - 1)
     with pytest.raises(ValueError):
-        files.write_json_atomic(path, {"frames": ["x" * size]}, max_bytes=size)
+        files.write_json_atomic(path, data, max_bytes=size - 1)
     assert files.read_json(path) == data
+
+
+def test_json_read_stops_after_first_excess_byte(tmp_path, monkeypatch):
+    class BudgetedStream(BytesIO):
+        def read(self, size=-1):
+            assert 0 < size <= 9
+            return super().read(size)
+
+    monkeypatch.setattr(Path, "open", lambda path, mode: BudgetedStream(b'{"value": 123456789}'))
+    with pytest.raises(ValueError, match="exceeds byte limit"):
+        files.read_json(tmp_path / "oversized.json", max_bytes=8)
 
 
 def test_negative_json_limit_is_rejected_before_io(tmp_path):

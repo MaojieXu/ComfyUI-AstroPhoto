@@ -11,10 +11,44 @@
   overflow-wrap: anywhere;
 }
 
-.astrophoto-ui :where(h2, h3) {
+.astrophoto-ui .ap-heading {
   margin: 0;
   font-size: var(--text-base, 1rem);
   line-height: 1.5rem;
+}
+
+.astrophoto-ui .ap-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 1rem 1rem;
+  scroll-padding-block: 4rem;
+}
+.astrophoto-ui :where(.ap-tools, .ap-line) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.astrophoto-ui .ap-line {
+  justify-content: space-between;
+  color: var(--muted-foreground);
+}
+.astrophoto-ui .ap-line :where(.ap-heading, output) { color: var(--foreground); }
+.astrophoto-ui .ap-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.astrophoto-ui :where(.ap-toolbar, .ap-sticky-heading) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-block: 0.75rem;
+  background: var(--background);
+}
+@container (height < 30rem) {
+  .astrophoto-ui :where(.ap-toolbar, .ap-sticky-heading) { position: static; }
 }
 
 /* The host ships the foreground utility, while the package expects primary. */

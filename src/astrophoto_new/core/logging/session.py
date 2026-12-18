@@ -9,15 +9,15 @@ from pathlib import Path
 from typing import BinaryIO
 from uuid import UUID
 
+from ..config.logging import DEFAULT_LOGGING, LoggingSettings
 from ..paths import checked_path
 from .processors import fallback, render_event
 
 _STAMP = "%Y%m%dT%H%M%SZ"
 _FILE = re.compile(r"astrophoto-(\d{8}T\d{6}Z)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl")
-_KEEP = 10
 
 
-def _prune(directory: Path, current: Path) -> None:
+def _prune(directory: Path, current: Path, keep: int) -> None:
     """Only count regular, closed session files. Windows rejects exclusive opens of active writers."""
     closed = []
     failures = 0
@@ -39,7 +39,7 @@ def _prune(directory: Path, current: Path) -> None:
         except OSError as exc:
             if getattr(exc, "winerror", None) not in (32, 33):
                 failures += 1
-    for _, _, path in sorted(closed, reverse=True)[_KEEP:]:
+    for _, _, path in sorted(closed, reverse=True)[keep:]:
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -51,13 +51,17 @@ def _prune(directory: Path, current: Path) -> None:
 class SessionLog(logging.Handler):
     """Serialize writes, snapshots and shutdown using the handler's reentrant lock."""
 
-    def __init__(self, directory: Path, runtime_id: str, *, owner: logging.Logger | None = None) -> None:
+    def __init__(
+        self, directory: Path, runtime_id: str, *, settings: LoggingSettings = DEFAULT_LOGGING, owner: logging.Logger | None = None
+    ) -> None:
         self.runtime_id = str(UUID(runtime_id))
+        self._settings = settings
         super().__init__()
         self._owner = owner
         stamp = datetime.now(UTC).strftime(_STAMP)
         self.path = directory / f"astrophoto-{stamp}-{self.runtime_id}.jsonl"
         self._stream: BinaryIO | None = None
+        self._pending_close: BinaryIO | None = None
         try:
             checked_path(directory).mkdir(parents=True, exist_ok=True)
             # A buffered close can retry an incomplete write after an I/O failure.
@@ -73,7 +77,7 @@ class SessionLog(logging.Handler):
         if not self.available:
             return
         try:
-            _prune(self.path.parent, self.path)
+            _prune(self.path.parent, self.path, self._settings.retained_sessions)
         except OSError as exc:
             fallback(f"stage=prune_sessions exception={type(exc).__name__}")
 
@@ -109,11 +113,15 @@ class SessionLog(logging.Handler):
         return False
 
     def _close_stream(self) -> None:
-        stream, self._stream = self._stream, None
+        stream = self._stream if self._stream is not None else self._pending_close
+        self._stream = self._pending_close = None
         if stream is not None:
             try:
                 stream.close()
             except OSError as exc:
+                # Retire the writer immediately, but keep an open handle for shutdown retry.
+                if not stream.closed:
+                    self._pending_close = stream
                 fallback(f"stage=close_session exception={type(exc).__name__}")
 
     def snapshot(self) -> tuple[str, bytes]:
@@ -127,4 +135,6 @@ class SessionLog(logging.Handler):
             self._owner.removeHandler(self)
         with self.lock:
             self._close_stream()
+            if self._pending_close is not None:
+                raise OSError("Session stream still open")
         super().close()

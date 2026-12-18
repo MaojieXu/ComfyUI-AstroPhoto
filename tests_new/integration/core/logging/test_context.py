@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
 import pytest
+from structlog.contextvars import bound_contextvars, get_contextvars
 
 from astrophoto_new.core.logging import SessionLog, get_logger, log_context
 
@@ -52,3 +53,14 @@ def test_explicit_context_copy_is_scoped_to_one_worker_call(session):
     first, last = attributes(session)
     assert first["operation_id"] == "first"
     assert "operation_id" not in last
+
+
+def test_foreign_structlog_context_cannot_supply_project_ids(session):
+    logger = get_logger("test.worker")
+    with bound_contextvars(operation_id="foreign", request_id="host"):
+        with log_context(request_id="ours"):
+            asyncio.run(asyncio.to_thread(logger.info, "project.started"))
+        assert get_contextvars()["request_id"] == "host"
+    [row] = attributes(session)
+    assert row["request_id"] == "ours"
+    assert "operation_id" not in row

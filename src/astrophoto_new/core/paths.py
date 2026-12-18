@@ -1,5 +1,6 @@
 """Validate Windows drive paths. Storage owns volume eligibility checks."""
 
+import re
 import stat
 import sys
 from pathlib import Path
@@ -30,9 +31,8 @@ def validate_path(value: str | Path) -> Path:
     """Reject device namespaces, UNC paths and roots without probing mapped drives."""
     if not isinstance(value, (str, Path)):
         raise ValueError("Expected a local path")
-    raw = str(value)
     path = Path(value)
-    if not path.is_absolute() or path == path.parent or raw.startswith(("//", "\\\\")) or path.drive.startswith("\\\\"):
+    if not re.fullmatch(r"[A-Za-z]:", path.drive) or not path.is_absolute() or path == path.parent:
         raise ValueError("Expected an absolute local path below a volume root")
     for part in path.parts[1:]:
         validate_filename(part)

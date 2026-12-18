@@ -21,6 +21,11 @@ export async function send<T>(
   const route = routeFor(path)
   const headers = new Headers(init.headers)
   headers.set('X-AstroPhoto-Local', '1')
+  if (options.target) {
+    headers.set('X-AstroPhoto-Runtime-ID', options.target.runtimeId)
+    if (options.target.scope === 'storage')
+      headers.set('X-AstroPhoto-Instance-ID', options.target.instanceId)
+  }
   if (background) headers.set('X-AstroPhoto-Background', background)
   const controller = new AbortController()
   const cancel = () => controller.abort()

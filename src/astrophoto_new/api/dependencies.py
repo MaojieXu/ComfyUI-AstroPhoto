@@ -1,0 +1,40 @@
+"""Resolve the live storage inside the worker that owns the operation."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from enum import StrEnum
+
+from ..core.error_catalog import ErrorCode
+from ..core.errors import AstroPhotoError, FailureEvidence
+from ..runtime import Runtime
+from ..storage.runtime import StorageBinding
+from .middleware.security import Caller
+
+
+class Scope(StrEnum):
+    RUNTIME = "runtime"
+    OPTIONAL = "optional"
+    STORAGE = "storage"
+
+
+@dataclass(frozen=True, slots=True)
+class RequestContext:
+    request_id: str
+    caller: Caller
+    storage: StorageBinding[object] | None
+
+
+@contextmanager
+def bind(runtime: Runtime, scope: Scope, caller: Caller, request_id: str) -> Iterator[RequestContext]:
+    if scope == Scope.RUNTIME:
+        yield RequestContext(request_id, caller, None)
+        return
+    with runtime.storage_request() as storage:
+        if storage is None and scope == Scope.STORAGE:
+            raise AstroPhotoError(ErrorCode.STORAGE_NOT_OPEN, diagnostic=FailureEvidence("bind_storage", "not_ready"))
+        if caller.expected_instance is not None and (storage is None or storage.instance_id != caller.expected_instance):
+            raise AstroPhotoError(
+                ErrorCode.TARGET_INSTANCE_MISMATCH, diagnostic=FailureEvidence("check_instance", "workspace_identity_mismatch")
+            )
+        yield RequestContext(request_id, caller, storage)

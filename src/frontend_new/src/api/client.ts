@@ -1,6 +1,6 @@
 import { ApiError, evidence } from './errors'
 import { defaultTimeoutMs, send } from './transport'
-import type { JsonOptions, Parser, RequestOptions, Transport } from './types'
+import type { JsonOptions, Parser, RequestGuard, RequestOptions, Transport } from './types'
 
 type ReportFailure = (path: string, error: ApiError, timeoutMs: number | null) => void | Promise<void>
 
@@ -39,15 +39,26 @@ async function parseJson<T>(
   }
 }
 
-export function createApiClient(transport: Transport, report?: ReportFailure) {
+export function createApiClient(transport: Transport, report?: ReportFailure, guard?: RequestGuard) {
   async function request<T>(
     path: string,
     options: RequestOptions,
-    execute: () => Promise<T>,
+    method: string,
+    execute: (check: () => void) => Promise<T>,
   ) {
+    const { target } = options
+    if (target && !guard) throw new TypeError('Target requires a guarded client')
+    const check = () => guard?.check(method, path, target)
+    check()
     try {
-      return await execute()
+      const result = await execute(check)
+      check()
+      return result
     } catch (error) {
+      // A late rejection from another target must never invalidate the current one.
+      check()
+      if (target && error instanceof ApiError && error.kind === 'http')
+        guard?.rejected(target, error.code)
       if (report && error instanceof ApiError && error.kind !== 'http' && !path.startsWith('/diagnostics/')) {
         const { timeoutMs = defaultTimeoutMs } = options
         void Promise.resolve().then(() => report(path, error, timeoutMs))
@@ -60,8 +71,9 @@ export function createApiClient(transport: Transport, report?: ReportFailure) {
   }
 
   function requestJson<T>(path: string, init: RequestInit, options: RequestOptions, parse: Parser<T>) {
-    return request(path, options, async () => {
+    return request(path, options, init.method ?? 'GET', async check => {
       const body = await send(transport, path, init, options, readJson)
+      check()
       return parseJson(body, parse, options.signal)
     })
   }
@@ -85,7 +97,7 @@ export function createApiClient(transport: Transport, report?: ReportFailure) {
   }
 
   function binary(path: string, options: RequestOptions = {}) {
-    return request(path, options, () => send(transport, path, { method: 'GET' }, options, async response => {
+    return request(path, options, 'GET', () => send(transport, path, { method: 'GET' }, options, async response => {
       try {
         return { blob: await response.blob(), headers: response.headers }
       } catch (cause) {
@@ -94,7 +106,7 @@ export function createApiClient(transport: Transport, report?: ReportFailure) {
     }))
   }
 
-  return { json, upload, binary }
+  return { json, upload, binary, transport, report }
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>

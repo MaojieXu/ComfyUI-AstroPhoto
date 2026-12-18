@@ -1,15 +1,23 @@
+import type { ApiClient } from '@/api/client'
 import type { Host } from '@/host/types'
+import { catalogSource, nodeCatalog } from '@/host/nodeCatalog'
 import { sidebarLabel } from '@/i18n'
 import { mountSidebar } from '@/features/sidebar/mountSidebar'
 
 const id = 'astrophoto.sidebar'
 
-export function registerExtension(host: Host) {
+export function registerExtension(host: Host, client: ApiClient) {
+  const catalog = catalogSource(nodeCatalog(client.transport))
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
+    beforeRegisterVueAppNodeDefs(defs) {
+      catalog.publish(defs)
+    },
     setup() {
       const manager = host.extensionManager
       if (manager.getSidebarTabs().some(tab => tab.id === id)) return
+      // The extension outlives the sidebar, including reconnects while it is closed.
+      host.api.addEventListener('reconnected', catalog.invalidate)
       const getLocale = () => manager.setting.get('Comfy.Locale') || navigator.language
       const title = sidebarLabel(getLocale())
       let mounted: { container: HTMLElement; unmount: () => void } | undefined
@@ -22,7 +30,19 @@ export function registerExtension(host: Host) {
         render(container) {
           if (container === mounted?.container) return
           mounted?.unmount()
-          mounted = { container, unmount: mountSidebar(container, host.ui.settings, getLocale) }
+          const unmount = mountSidebar(container, {
+            onUnmount: () => {
+              if (mounted?.unmount === unmount) mounted = undefined
+            },
+            settings: host.ui.settings, getLocale, client,
+            confirm: (title, message) => manager.dialog.confirm({
+              key: 'astrophoto.confirm.' + crypto.randomUUID(), title, message, type: 'default',
+            }),
+            catalog,
+            setting: manager.setting,
+            events: host.api,
+          })
+          mounted = { container, unmount }
         },
         destroy() {
           mounted?.unmount()

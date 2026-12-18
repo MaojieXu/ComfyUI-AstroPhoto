@@ -1,0 +1,13 @@
+.resource-browser { margin-inline: -1rem; }
+.resource-browser .notice {
+  padding: 0.5rem 1rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs, 0.75rem);
+}
+.resource-browser .quantity {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs, 0.75rem);
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: auto;
+  flex: none;
+}

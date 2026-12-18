@@ -7,11 +7,12 @@
 | 路径 | 用途 |
 | --- | --- |
 | [__init__.py](../__init__.py)、[host/](../src/astrophoto/host/) | ComfyUI 扩展入口、节点装配、服务启动与关闭 |
-| [src/astrophoto/](../src/astrophoto/) | Core 节点、工作流、存储、业务服务、HTTP 与 MCP |
+| [src/astrophoto/](../src/astrophoto/) | 旧版 Core 节点、工作流、存储、业务服务、HTTP 与 MCP |
 | [src/astrophoto_software/](../src/astrophoto_software/) | 各 Software 的实现和独立测试 |
-| [src/frontend/](../src/frontend/) | Vue 与 TypeScript 源码、前端工具和测试 |
-| [js/](../js/)、[locales/](../locales/) | 宿主直接加载的前端产物与翻译资源 |
-| [src/astrophoto_new/](../src/astrophoto_new/)、[tests_new/](../tests_new/) | Windows 新后端和唯一默认公共 Python 测试套件，独立于当前宿主 |
+| [src/frontend/](../src/frontend/) | 旧版 Vue 与 TypeScript 源码、前端工具和测试 |
+| [js/](../js/)、[locales/](../locales/) | 旧版前端产物与项目翻译资源 |
+| [src/astrophoto_new/](../src/astrophoto_new/)、[tests_new/](../tests_new/) | 8188 新版后端及默认公共 Python 测试套件 |
+| [src/frontend_new/](../src/frontend_new/) | 新版工作台、前端测试及构建配置，常规产物写入 `js_new/` |
 | [benchmark/](../benchmark/README.md) | 按需性能评估 |
 | [scripts/](../scripts/) | [工程脚本](#工程脚本) |
 | [docs/](README.md)、[.github/workflows/](../.github/workflows/) | 开发文档、持续集成与发布流程 |
@@ -31,11 +32,11 @@
 
 ## 环境初始化
 
-项目使用 uv 管理独立的 `.venv`。[.python-version](../.python-version) 指定默认解释器，[pyproject.toml](../pyproject.toml) 的 `requires-python` 定义支持范围，[uv.lock](../uv.lock) 锁定开发依赖。前端工具和命令见 [package.json](../src/frontend/package.json)。
+项目使用 uv 管理独立的 `.venv`。[.python-version](../.python-version) 指定默认解释器，[pyproject.toml](../pyproject.toml) 的 `requires-python` 定义支持范围，[uv.lock](../uv.lock) 锁定开发依赖。前端工具版本见 [package.json](../src/frontend_new/package.json)，操作命令及排障见[前端工程手册](../src/frontend_new/README.md)。
 
 ```powershell
 uv sync
-pnpm -C src/frontend install --frozen-lockfile
+pnpm -C src/frontend_new install --frozen-lockfile
 ```
 
 前端依赖变更时同步 pnpm 锁文件。
@@ -46,7 +47,18 @@ ComfyUI 使用自己的 Python 环境和计算设备配置。扩展放在宿主�
 uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 ```
 
-宿主解释器在其他位置时替换 `--python` 后的路径。只向宿主安装扩展的运行依赖，开发工具留在项目环境中。
+宿主解释器在其他位置时替换 `--python` 后的路径。只向宿主安装扩展的运行依赖，开发工具留在项目环境中。隔离测试也复用原 ComfyUI 的 `.venv`，隔离的是数据和测试扩展。不要复制运行依赖到临时 deps/，也不要将项目开发环境的 site-packages 注入宿主。
+
+## 开发实例
+
+| 用途 | HTTP / MCP | 后端 | 前端 | 数据 |
+|---|---|---|---|---|
+| 新版正式开发、展示与联调 | [8188](http://127.0.0.1:8188/) / 8765 | src/astrophoto_new | src/frontend_new → js_new | .artifact/dev-home/.astrophoto |
+| 自动化验证 | 显式选择空闲测试端口 | 按需注入夹具 | 对应测试构建 | .artifact/tests/e2e/ 下各次独立目录 |
+
+原 ComfyUI 从 custom_nodes 加载[扩展根入口](../__init__.py)。入口调用 astrophoto_new.host.extension.load_extension，WEB_DIRECTORY 固定为 ./js_new。无需 ASTROPHOTO_FRONTEND 或额外扩展副本。未迁移的节点和业务暂不可用。Probe 仅供隔离测试。
+
+[启动脚本](../scripts/start_astrophoto_dev_host.ps1)直接运行原宿主 main.py，沿用宿主自身的工作目录、用户配置及模型路径。脚本只为子进程设置扩展数据根和 MCP 端口，不建立第二个宿主、复制 Python 包或生成额外的宿主重定向日志。
 
 ## 日常开发启动
 
@@ -55,31 +67,33 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 如果当前工作树已有 `watch` 进程，直接复用。否则在扩展仓库根目录运行以下命令。
 
 ```powershell
-pnpm -C src/frontend watch
+pnpm -C src/frontend_new watch
 ```
 
-等待首次构建成功，保持终端运行。Vite 会持续将前端变更写入 `js/`，页面由 ComfyUI 宿主提供。
+等待首次构建成功，保持终端运行。Vite 会持续将前端变更写入 `js_new/`，页面由 ComfyUI 宿主提供。
 
 ### 2. 终端二启动 ComfyUI 宿主
 
-另开终端，进入同一扩展仓库根目录。若本项目开发宿主已在运行，核对实例后直接复用。否则运行[启动脚本](../scripts/start_astrophoto_dev_host.ps1)。
+已有对应实例时直接复用。首次启动或依赖变化时按[环境初始化](#环境初始化)将 requirements.txt 装入宿主解释器。
+
+从仓库根目录启动新版。以下按当前 CPU 环境演示，具备合适 GPU 环境时可以省略 -Cpu。
 
 ```powershell
-.\scripts\start_astrophoto_dev_host.ps1
+.\scripts\start_astrophoto_dev_host.ps1 -Cpu
 ```
 
-仅在宿主需要 CPU 模式时追加 `-Cpu`。
+脚本默认使用宿主 `.venv`，设置子进程的数据根与 MCP 端口。显式 `-McpPort` 优先，其次是已有 `ASTROPHOTO_MCP_PORT`，最后使用 [Python 配置](backend/config.md)的默认值。仅在用户指定其他端口时传入 `-Port` 或 `-McpPort`。脚本仍在启动前拒绝端口冲突，启动后发生的 MCP 绑定失败由监听器独立处理。
 
 ### 3. 打开开发页面
 
-等待宿主启动后，打开 [ComfyUI](http://127.0.0.1:8188/)，进入 AstroPhoto 侧栏。页面未加载或素材库未就绪时，按[本机前端预览](#本机前端预览)核对实例和存储状态。
+打开 [8188](http://127.0.0.1:8188/)，进入 AstroPhoto 侧栏，按[本机前端预览](#本机前端预览)核对。未迁移能力显示不可用，不通过旧后端补齐。
 
 ### 4. 修改后如何生效
 
 | 修改内容 | 生效方式 |
 | --- | --- |
-| Vue、TypeScript、CSS | 等待 `watch` 构建成功后刷新页面，无需重复运行 `build` |
-| Python 后端或节点注册 | 重启宿主后刷新页面 |
+| Vue、TypeScript、CSS、前端界面翻译 | 复用当前工作树的 `watch`，构建成功后刷新浏览器，不重启 ComfyUI |
+| 后端运行时代码、节点注册或宿主启动配置 | 需要重新加载才能生效时，重启对应宿主并刷新页面 |
 | 节点或分组翻译 | 运行 `uv run python -m scripts.node_locales`，重启宿主后刷新页面 |
 | 宿主运行依赖 | 在宿主环境安装更新后重启宿主 |
 
@@ -91,12 +105,8 @@ pnpm -C src/frontend watch
 | Python 静态检查 | `uv run ruff check src tests_new scripts __init__.py` |
 | 公共 Python 测试 | `uv run pytest` |
 | 单个 Software 测试 | `uv run pytest src/astrophoto_software/basic_nodes/tests` |
-| 前端类型检查 | `pnpm -C src/frontend typecheck` |
-| 前端代码检查 | `pnpm -C src/frontend lint` |
-| 首次准备浏览器测试 | `pnpm -C src/frontend exec playwright install chromium` |
-| 前端构建与组件测试 | `pnpm -C src/frontend test` |
-| 仅构建前端 | `pnpm -C src/frontend build` |
-| 持续构建前端 | `pnpm -C src/frontend watch` |
+| 前端监听与单次构建 | `pnpm -C src/frontend_new watch` 或 `pnpm -C src/frontend_new build` |
+| 前端检查与测试 | 见[新版验证环境](testing.md#新版前端测试环境)及[工程命令速查](../src/frontend_new/README.md#4-命令速查) |
 
 ### 测试分层与验证责任
 
@@ -106,15 +116,15 @@ pnpm -C src/frontend watch
 
 ### 本机前端预览
 
-按[日常开发启动](#日常开发启动)启动服务。脚本默认使用上两级目录中的 ComfyUI 和宿主 `.venv`，监听 `127.0.0.1:8188`。用 `-HostRoot` 或 `-Python` 指定其他宿主路径或解释器。端口被占用时先核对实例，不自动切换端口。
+核对 8188 进程实际加载 `astrophoto_new` 及常规 `js_new/` 产物，比较宿主返回的 JS、CSS 与本次构建。仅端口、页面标题或连接弹窗正常均不足以证明接入。
 
-通过[扩展状态](http://127.0.0.1:8188/astrophoto/v1/status) 核对扩展 ID、实际数据根和存储状态。访问素材前确认 `storage.status` 为 `ready`。Agent 自动重启的范围见[操作授权](../AGENTS.md#开发环境与操作授权)。
+在同源工作台通过宿主 API 读取 `/astrophoto/v1/status`，携带 `X-AstroPhoto-Local: 1`。核对 `runtime_id`、存储状态、就绪时的 `storage.instance_id` 与独立根身份。按[接口契约](api/README.md)携带当前运行时身份读取 MCP 详情，核对运行时实际地址。根路径由启动环境核实，不要求状态响应公开本地路径。
 
-日常预览无需运行浏览器回归。需要自动化验证时，按[真实宿主验证](testing.md#真实宿主验证)选择隔离环境。
+日常预览无需运行浏览器回归。需要自动化验证时，按[真实宿主验证](testing.md#真实宿主验证)选择隔离环境。 启动、排空和原生退出限制见[运行时指南](backend/runtime.md)；仅要求重启时遵守[重启规则](../AGENTS.md#开发环境与操作授权)。
 
 ### 数据根
 
-默认数据根为 `~/.astrophoto/`。[路径解析](../src/astrophoto/core/paths.py) 优先采用 `ASTROPHOTO_DATA_HOME` 指向的具体目录。启动脚本仅为宿主子进程指定 `.artifact/dev-home/.astrophoto/`，保留用户原有的 `HOME` 和 `USERPROFILE`。
+新版 [AppSettings](../src/astrophoto_new/core/config/app.py) 默认使用 `~/.astrophoto/`。`ASTROPHOTO_DATA_HOME` 直接指定最终根，不重复追加 `.astrophoto`。隔离测试不得复用开发根。
 
 ## 开发产物管理
 
@@ -122,7 +132,7 @@ pnpm -C src/frontend watch
 
 | 相对路径 | 内容 | 清理时机 |
 | --- | --- | --- |
-| `dev-home/` | 日常开发宿主的配置、数据库、受管素材与缓存 | 主动重置时先停用对应宿主 |
+| `dev-home/` | 仅存放扩展数据根 `.astrophoto/` 和同级 `.astrophoto.lock` | 主动重置时先停用对应宿主 |
 | `tests/integration/<运行编号>/`、`tests/e2e/<运行编号>/` | 跨进程使用的隔离数据根、输入与输出 | 测试结束后释放资源，只清理本轮目录 |
 | `benchmark/datasets/`、`benchmark/reports/` | 合成数据集和[产品性能实验](../benchmark/README.md)结果 | 实验结束后按需清理 |
 | `reports/coverage/`、`reports/performance/` | 覆盖率及需要留存的测试套件耗时报告 | 按需覆盖或删除 |
@@ -133,12 +143,33 @@ pnpm -C src/frontend watch
 
 ## 新增或修改功能
 
+### 交付流程
+
+按用户能完成的操作组织工作。小范围修改可合并步骤，以下状态用于说明实际进度，无需新增状态系统。各阶段均遵守[操作授权](../AGENTS.md#沟通与协作)，设计完成不自动授权实施。
+
+| 阶段 | 完成条件 |
+|---|---|
+| 设计就绪（Design Ready） | 按[产品原则](product.md)明确场景、范围、关键选择和可观察结果，说明哪些行为必须保持 |
+| 可开始实施（Implementation Ready） | 明确依赖、目标工程、负责人和验证入口。涉及跨端时已对齐[公共契约](contracts.md)，标出尚未接入的依赖 |
+| 已实现（Implemented） | 授权范围内的业务逻辑、消费者和相关测试已完成，已清理被替换的路径，列明尚未运行的检查 |
+| 已接入 | 目标消费者实际使用本次实现，用户可见功能已进入 8188 完整工作台。注明尚未提供的能力 |
+| 已验证（Verified） | 已在声明的环境中验证目标行为，说明用例范围和未覆盖部分 |
+| 已联调 | 在同一真实实例上核对调用链与最终结果，记录身份、操作和证据。单端模拟结果只作为局部证据 |
+| 已验收（Accepted） | 需要用户判断的视觉、交互与实际操作已由用户确认，其他验收条件有对应证据 |
+| 已接受限制 | 记录未覆盖场景、实际影响、用户决定与需要重新评估的条件。该结论不等于对应技术能力已经实现 |
+
+前后端可依据同一组样例并行开发。某端使用模拟依赖时，只记录已验证的局部结果。依赖可用后按[跨阶段验收](testing.md#跨阶段验收)补测。生效的规则和接口同步至所属文档，当前 Feature 保留选择、证据与延期项。归档按用户指令执行。
+
+### 按范围查阅
+
+新工程优先查阅[新版前端](frontend_new.md)和[新版后端](backend_new.md)。下表用于定位旧版宿主行为和公共模块。
+
 | 变更 | 先查阅 |
 | --- | --- |
 | 模块职责与依赖方向 | [架构总览](architecture.md) |
 | Software、算法和控件 | [Software 开发指南](modules/software.md) |
 | 节点连线、预览、正式执行 | [工作流](modules/workflow.md) |
-| 前端交互与界面 | [前端模块](modules/frontend.md) |
+| 前端交互与界面 | [新版前端开发指南](frontend_new.md) · [视觉与交互](frontend/design.md) · [组件选型](frontend/components.md) |
 | HTTP 或 MCP 契约 | [接口参考](api/README.md)与 [MCP 模块](modules/mcp.md) |
 | 数据、错误与日志 | [存储](modules/storage.md)与[诊断](modules/diagnostics.md) |
 

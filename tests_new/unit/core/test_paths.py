@@ -16,7 +16,19 @@ def test_reject_invalid_components(name):
         validate_filename(name)
 
 
-@pytest.mark.parametrize("value", ["local/frame", "//server/share/file", r"\\?\C:\image", r"\\server\share\file"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "local/frame",
+        "//server/share/file",
+        r"\\?\C:\image",
+        r"\\server\share\file",
+        r"1:\frame.fit",
+        r"?:\frame.fit",
+        r"Å:\frame.fit",
+        r"C:frame.fit",
+    ],
+)
 def test_reject_nonlocal_or_relative_paths(value):
     with pytest.raises(ValueError):
         validate_path(value)

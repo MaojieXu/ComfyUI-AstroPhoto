@@ -50,7 +50,7 @@ def configure_logging(settings: AppSettings, runtime_id: str) -> SessionLog:
         previous = _active()
         if previous and previous.runtime_id == runtime_id and previous.path.parent == directory:
             return previous
-        session = SessionLog(directory, runtime_id, owner=_logger)
+        session = SessionLog(directory, runtime_id, settings=settings.logging, owner=_logger)
         if previous and previous.available and not session.available:
             session.close()
             raise OSError("Cannot replace the active session log")

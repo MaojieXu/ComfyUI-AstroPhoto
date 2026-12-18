@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 import structlog
 
+from astrophoto_new.core.config import LoggingSettings
 from astrophoto_new.core.logging import SessionLog, configure_logging, get_logger, setup
 
 
@@ -223,7 +224,8 @@ def test_retention_reports_unexpected_failures_once(settings, monkeypatch, capsy
         log.close()
 
 
-def test_retention_keeps_ten_closed_files_and_skips_active_and_foreign_entries(tmp_path):
+@pytest.mark.parametrize("keep", [10, 2, 0])
+def test_retention_skips_active_and_foreign_entries(tmp_path, keep):
     directory = tmp_path / "logs"
     directory.mkdir()
     active = SessionLog(directory, str(uuid4()))
@@ -238,11 +240,12 @@ def test_retention_keeps_ten_closed_files_and_skips_active_and_foreign_entries(t
         path = directory / f"astrophoto-20010101T0000{index:02}Z-{uuid4()}.jsonl"
         path.write_bytes(b"{}\n")
         closed.insert(0, path)
-    current = SessionLog(directory, str(uuid4()))
+    policy = LoggingSettings(retained_sessions=keep) if keep != 10 else LoggingSettings()
+    current = SessionLog(directory, str(uuid4()), settings=policy)
     try:
         assert current.available and current.path.exists()
         assert active.record("host.startup") and active.path.exists()
-        assert [path for path in closed if path.exists()] == closed[-10:]
+        assert [path for path in closed if path.exists()] == closed[len(closed) - keep :]
         assert other.read_bytes() == link.read_bytes() == b"private"
         assert subdir.is_dir()
     finally:

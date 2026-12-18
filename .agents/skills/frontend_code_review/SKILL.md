@@ -72,7 +72,7 @@ Main Agent 在委派前填写以下事实，必要时区分已核实、用户确
 
 ### 2.2 技术依据
 
-优先查阅[前端开发指南](../../../docs/frontend_new.md)、[工程操作手册](../../../src/frontend_new/README.md)、[架构总览](../../../docs/architecture.md)、[测试规范](../../../docs/testing.md)。涉及具体 Software 或诊断时分别查阅 [Software 开发](../../../docs/modules/software.md)和[错误与日志](../../../docs/modules/diagnostics.md)。
+优先查阅[前端开发指南](../../../docs/frontend_new.md)，按任务核对[分层](../../../docs/frontend/architecture.md)、[请求](../../../docs/frontend/http.md)、[状态](../../../docs/frontend/runtime.md)及[组件复用](../../../docs/frontend/components.md)。另见[工程操作手册](../../../src/frontend_new/README.md)、[架构总览](../../../docs/architecture.md)、[测试规范](../../../docs/testing.md)。涉及具体 Software 或诊断时分别查阅 [Software 开发](../../../docs/modules/software.md)和[错误与日志](../../../docs/modules/diagnostics.md)。
 
 - Vue 3、TypeScript Strict、Composition API、Vue SFC 与 `<script setup lang="ts">` 为新工程方向。
 - pnpm 管理依赖，Vite Library Mode 输出宿主扩展。检查实际构建配置，不能套用独立 SPA 的部署假设。
@@ -93,7 +93,7 @@ Main Agent 在委派前填写以下事实，必要时区分已核实、用户确
 | `src/astrophoto_software/<软件名>/frontend/` | 软件专属界面、翻译和公共集成边界 |
 | `src/astrophoto_software/<软件名>/tests/` | 具体软件的全部测试、夹具和样本，包括跨模块、宿主及发行验证 |
 
-检查新旧运行时能否独立安装、构建与加载。允许过渡期明确批准的前端选择开关，正式切换时检查旧入口及专属配置是否清理。未纳入当前交付范围的工作列为接入条件。
+核对 8188 从根入口加载 astrophoto_new 和 js_new。旧版仅供对照，不要求兼容开关。未纳入当前交付范围的工作列为接入条件。
 
 ## 3. Dynamic Review Mode — 动态评审模式
 
@@ -265,6 +265,10 @@ Main Agent 在委派前填写以下事实，必要时区分已核实、用户确
 
 ### 5.5 Architecture & Abstraction — 架构与抽象
 
+- 对照[前端目录规则](../../../src/frontend_new/AGENTS.md)逐项核实新增文件归属。完整工作树评审包括未跟踪文件，限定 diff 时单列范围外依赖。迁移后检查旧路径、相邻测试与 Vitest 收集环境。
+- 检查 runtime 对业务模块的反向依赖、页面组合以外的跨模块访问、preview 依赖扩散、绕过 shared/ui 的重复控件以及对旧版或 reference 的直接导入。核对相对路径和别名，单列 lint 未覆盖的动态依赖。
+- model 只承担定义和纯计算，schemas 不发请求。允许简单解析留在 Service、简单状态留在组件，不要求每个模块补齐所有目录。
+
 - Page 是否负责组织页面，Component 是否主要承担展示、输入和事件，复杂请求与状态编排是否有明确所有者。
 - Composable 是否确实复用了交互或管理响应式资源。Service 是否封装业务请求和结果，是否意外依赖 Vue 页面、Toast 或弹窗。
 - Parser、Schema 是否承担了不相关业务操作。Types 是否与校验结果重复声明。Utils 是否混入可变状态或隐藏副作用。
@@ -360,7 +364,7 @@ Main Agent 在委派前填写以下事实，必要时区分已核实、用户确
 
 #### 视觉与主题
 
-- 对照[视觉基准](../../../docs/frontend_new.md#6-默认视觉规范)、用户已确认的实际界面和当前宿主同类功能。区分宿主设置弹窗、侧栏、画布 Widget 的可用空间。
+- 对照[视觉基准](../../../docs/frontend/design.md#默认视觉规范)、用户已确认的实际界面和当前宿主同类功能。区分宿主设置弹窗、侧栏、画布 Widget 的可用空间。
 - 核对字体族、字号、字重、行高、主次文字颜色、标题层级、边距、信息密度、字段间距和控件列对齐。
 - 核对按钮大小、圆角、图标、文字、悬停、焦点、选中与禁用状态。检查分隔线有无重复绘制和第一组多余边框。
 - 核对深浅主题、缩放、窄侧栏、滚动区域、固定区域、长路径、长设备名、中英文长度与折行。检查关键操作是否被裁切、遮挡或重复滚动。

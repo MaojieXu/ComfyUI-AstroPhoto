@@ -1,74 +1,48 @@
 # MCP
 
-本文负责 MCP 服务、连接及宿主部署边界；业务工具及结果见[MCP 契约](../api/mcp/contracts.md)，领域规则见[领域文档](../README.md)。客户端兼容、Manager 安装与真实宿主界面验收仍开放，见下方验证边界。
+原 ComfyUI 宿主加载 [AstroPhoto 根入口](../../__init__.py)，在同一进程内提供 MCP。开发环境和运行依赖见[开发实例](../development.md#开发实例)。面向客户端的当前工具集以真实发现结果为准。
 
 ## 部署与生命周期
 
-MCP 是 Extension 的内置组件：源码随单包交付，共用宿主 Python 和 Extension 版本，FastMCP、HTTPX、Uvicorn 等运行依赖与其他 Extension 依赖一起声明安装。没有独立 MCP 包、独立 CLI 或由客户端启动的 MCP 进程，Agent 客户端只配置本机 HTTP 地址。打包与版本见[Extension 发行](../development.md)。
-
-Extension `on_load` 在宿主进程内启动 HTTP 监听，默认地址为 `http://127.0.0.1:8765/mcp`；设置 `ASTROPHOTO_MCP_PORT` 可指定当前宿主的监听端口。监听器独占所选端口，重复启动复用现有监听，因此同一端口一次只有一个宿主实例提供 MCP。服务绑定启动它的宿主，不提供跨实例发现或切换。宿主应用清理时关闭监听器，之后不再接受请求。
-
-启动失败只记录状态，不阻止其他 Extension 功能加载；错误码区分 `HOST_NOT_LOCAL`（宿主不是受支持的本机直连配置）、`DEPENDENCY_MISSING`、`CODE_MISSING`、`PORT_IN_USE`、`START_FAILED` 和 `SERVER_STOPPED`。`GET /astrophoto/v1/mcp` 报告状态，`POST /astrophoto/v1/mcp/retry` 重试。侧栏“连接 AI”提供客户端配置复制和已登记名称；故障通过宿主通知提供详情与重试。真实宿主界面仍待用户验收，客户端配置兼容性仍待实测。
-
-监听只接受直接本机请求：对端地址与 `Host` 主机名必须是回环地址，`Host` 带用户信息或路径即拒绝；跨源 `Origin`、`Forwarded`、`X-Forwarded-*` 以及非 `same-origin` 的 `Sec-Fetch-Site` 被拒绝（同源 `Origin` 接受）。实现见 [security.py](../../src/astrophoto/api/security.py)。
-
-Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或卸载后重启宿主生效。MCP 服务状态与素材库就绪状态分别展示，不互相代替。
-
-数据目录由用户打开 AstroPhoto 面板时初始化，MCP 不负责启动数据目录。服务可连接与数据目录就绪是两个状态。
+- [宿主装配](../../src/astrophoto_new/host/extension.py)启动应用并注入服务。[监听控制器](../../src/astrophoto_new/mcp/lifecycle.py)使用 Streamable HTTP，默认地址为 `http://127.0.0.1:8765/mcp`。宿主 HTTP 端口 8188 用于工作台和扩展 API。
+- 可在启动前通过 `ASTROPHOTO_MCP_PORT` 显式指定端口。冲突时不自动换端口，不把其他进程的监听当作本实例服务。MCP 失败时仍可使用独立可用的 HTTP 功能。存储与监听各自报告状态。
+- 仅允许可信本机部署。校验回环来源、Host 和 Origin，拒绝转发头。客户端名称和实例标识不授予权限。身份与可用性在实际操作入口复核。
+- 受控关闭时拒绝新操作、排空在途工作并释放资源。宿主原生中断可能跳过扩展清理，进程结束后能重开数据库不能证明执行了应用级排空。
 
 ## 工具面
 
-初始工具列表只提供 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。设备与设备组合统一在 `equipment` 分类发现。分类和工具声明见[发现入口](../../src/astrophoto/mcp/discovery.py)和[工具源码](../../src/astrophoto/mcp/tools/)。工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
+| 公开入口 | 职责 |
+|---|---|
+| `usage_guide` | 读取使用指南和当前可用模块 |
+| `list_tool_categories` | 列出可见分类，空列表表示当前无可用业务分类 |
+| `list_category_tools` | 按分类查询工具名称、参数和约束 |
+| `call_tool` | 按名称和参数调用获准的业务操作 |
 
-诊断搜索与详情 MCP 工具已移除，错误详情提供当前宿主会话日志。
-
-`tools/` 声明工具，`operations/` 组织业务调用，`api/` 处理协议投影和回执，`protocol/` 负责分页、会话、确认和错误码。`server.py` 装配工具，`tests/packaging/test_mcp_service_boundary.py` 检查依赖和迁移清单。
-
-## 第一阶段结果
-
-宿主在 `host/extension.py` 装配 MCP，注入 `HostServices`。单用户、单 Agent、单宿主下，工具直接使用当前服务。设备和组合的读写由 `HostServices.equipment` 调用领域服务，工作线程在存储租约内完成操作，关库或重置等待租约释放。
-
-业务工具均经注入服务调用，保留就绪、租约、确认与错误语义。MCP 不再向扩展发起内部 HTTP 请求，也不进行运行实例或存储实例身份校验。浏览器使用公开 HTTP 路由，ComfyUI 原生诊断、队列和产物访问保留各自的网络通道。
-
-设备域 12 个。设备与组合各提供列表、详情、创建、更新、删除影响、删除。`equipment_update` 和 `equipment_group_update` 仅修改显式字段。组合详情说明是否已有拍摄引用，已用组合更换核心成员须另存。
-
-素材域 16 个：`library_list`、`library_get`、`library_update`、`library_deletion_impact`、`library_remove`、`library_remove_subframe`、`library_list_subframes`、`library_inspect_folder`、`library_find_calibration`、`library_find_import_calibration`、`library_bind_calibration`、`library_unbind_calibration`、`library_batch_calibration`、`library_import`、`library_add_subframes`、`library_import_status`。素材域经 `HostServices.library` 调用 `catalog.service.list_resources`（列表与校准候选）、`library.resolution.resolve`、`library.named`（更新、子帧、删除影响、删除）、`catalog.service.inspect_folder`、`catalog.service.import_calibration_candidates`、`catalog.service.named_binding` 与 `catalog.service.batch_bindings`；列表类固定走 `catalog` 的资源投影而不是文件记录列表，两个校准候选查询分别对应已绑定候选与导入前置候选。导入、追加与任务回查经 `HostServices.imports` 调用 `storage.imports` 的 `import_catalog`、`append_named_subframes` 与 `catalog_status`；返回的 `task` 是完整操作 UUID，查询当前库的任务记录。
-
-项目域 10 个工具（列表、读取、创建、更新、删除、批量建目录、添加引用、节点改名或移动、节点删除、删除影响）经 `HostServices.projects` 调用 `assets.projects.service` 的 `read_projects`、`read_project`、`save_project`、`add_folders`、`add_references`、`save_node` 与 `remove`，沿用后端事务、乐观并发、影响令牌与逻辑树规则；项目节点按目标 ID 操作，返回事务中取得的实际路径，删除缺少确认句柄时返回 `CONFIRMATION_REQUIRED`。
-
-画布分类 6 个、节点观测 2 个与 20 个工作流页面工具共用 `HostServices.canvas`、页面 WebSocket 和命令票据。服务检查可信部署与注册状态。`workflow_status`、`workflow_cancel`、`artifact_get` 经 `HostServices.workflow` 访问 ComfyUI 原生队列及产物。原生任务和图片可独立于开库状态查询，登记输出需打开素材库。缺少注入返回 `HOST_NOT_BOUND`。
+[目录](../../src/astrophoto_new/mcp/discovery.py)与[调用入口](../../src/astrophoto_new/mcp/entrypoints.py)共用业务声明。分类只负责发现。禁止通过直接工具名、递归调用或过期的可见性结果绕过权限。工具通过公开业务服务访问数据。Probe 只由测试装配注入。
 
 ## 连接与会话
 
-支持 Streamable HTTP 的客户端连接上述地址；各客户端的具体配置语法需按实际版本验证。服务说明要求 Agent 首次业务调用前调用 `usage_guide` 获取模块清单、发现路径和操作规则；不调用不影响普通业务调用。模块清单只列当前实际注册的类别，与 `list_tool_categories` 同源。服务不提供身份登记，只记录可可靠识别的协议会话及其活跃操作，不按地址猜测归属。
+在侧栏打开「连接 AI」，查看当前实例的地址，复制地址或当前语言的提示词。复制成功仅说明剪贴板写入完成。
 
-成功改变画布的 `workflow_patch`、`workflow_replace`、`node_update` 和 `node_decide` 的参数恢复 会记录当前页面目标的最近变更；记录只供当前页面和画布目标使用，页面刷新或切换目标后不复用；同一页面会话只保留最近目标，画布页面 WebSocket 断开时清除该页面记录。侧栏不展示画布变更归属。连接 AI 面板按界面语言生成包含所选客户端参考配置和重启指引的提示词，并要求 Agent 先调用 `usage_guide`。
-
-当前实现对 2026-07-28 及更新的协议请求不关联会话；续页和删除确认使用随机能力句柄，并绑定目标、操作对象及有效期；持有句柄即可使用，不能据此识别或归属连接。实际客户端的会话协议和断开行为须分别验证。
+- 工作台读取 `GET /astrophoto/v1/status` 获取摘要和运行时身份。浮层按当前身份读取 `GET /astrophoto/v1/mcp`，仅在监听正常且地址有效时允许复制。
+- 最近活动来自[工具调用中间件](../../src/astrophoto_new/mcp/activity.py)。短调用完成后仍可看到最近使用时间，真正有在途调用时显示「调用中」。同名记录合并仅用于展示，不推断设备、用户或持续在线状态。
+- [最近活动接口](../api/README.md#新版-mcp-最近活动)定义 `recent_clients`、30 分钟保留期、数量上限与 WebSocket 事件。浮层仅在打开时订阅 `astrophoto.mcp.activity`，按运行时核对并重读。可手动刷新。无历史记录不代表客户端配置失败。
 
 ## 诊断与验证边界
 
-内置服务由宿主注入事件回调。工具回执的状态与逐项状态用于记录结果。当前会话 JSONL 通过错误详情查看和下载。
-
-若 MCP 不可用，检查 Extension、宿主直连配置、依赖及固定端口，再使用现有重试接口。面板的面向用户故障指引尚未验收。
-
-构件清单、从解压构件导入及部分回环 HTTP 会话行为已通过自动化测试；它们不能替代真实 ComfyUI 宿主、Manager 安装或用户预览。Codex、Pi、DeepSeek Harness、OpenCode 和腾讯 WorkBuddy 的各自 HTTP 配置、连接、断开和角色兼容尚需逐项实测。
-
-服务端实现以 `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/mcp/server.py` 和 `runtime/connections.py` 为准。
+详情读取失败时重新查询。监听失败时先排查端口、依赖、部署和指南，再从同源工作台调用 `POST /astrophoto/v1/mcp/retry`。按返回的监听状态及最新详情判断恢复结果。断线或目标改变时撤销旧地址，不自动重放业务写入。验收范围见[测试责任边界](../testing.md#测试责任边界)。
 
 ## 产品 Skills
 
-管理 Skill `astrophoto-management` 随包交付，描述查询、导入与回查、校准绑定、设备与组合管理、项目组织；FastMCP 从包内 `skills/` 目录加载并提供 `skill://astrophoto-management/SKILL.md`，支持 Skills 扩展的客户端可通过 `skills/list` 发现。仓库 `.agents/skills/` 与用户目录不参加扫描；包内 Skill 内容无效时启动失败。
-
-候选目录（均加 `astrophoto-` 前缀，共 32 项）：系统与设备 3、资产管理 6、工作流管理 5、天文图像处理 12、知识与记忆 3、自动调参 3。优先 `import-session`、`match-calibration`、`plan-workflow`、`compose-workflow`，随后 `register-stack`、`optimize-node`、`knowledge-guide`、`personalize-processing`。只在相应工具与能力就绪后才发布可执行 Skill；仅能从磁盘读取 Skill 的客户端安装方式尚未交付。
+[产品指南](../../src/astrophoto_new/mcp/skills/astrophoto-management/SKILL.md)由服务工厂显式加载。支持 Skills 的客户端可以发现并读取该资源，普通客户端可以调用 `usage_guide`。不扫描用户或开发仓库中的其他 Skill。指南缺失或损坏时报告 `GUIDE_INVALID`。
 
 ## 代码与测试入口
 
 | 范围 | 入口 |
-| --- | --- |
-| 业务模块 | `src/astrophoto/mcp/{server.py,protocol/,api/,operations/,tools/,runtime/}` |
-| 运行时装配 | `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/api/security.py` |
-| 测试 | `tests/mcp/`、`tests/packaging/test_library_architecture.py`、`tests/packaging/test_contents.py` |
-| 接口契约 | [MCP 契约](../api/mcp/contracts.md) |
+|---|---|
+| 服务和运行边界 | [服务工厂](../../src/astrophoto_new/mcp/server.py) · [应用装配](../../src/astrophoto_new/app.py) |
+| 状态与连接 | [HTTP 路由](../../src/astrophoto_new/api/routes/status.py) · [响应模型](../../src/astrophoto_new/schemas/status.py) |
+| 前端 | [连接浮层](../../src/frontend_new/src/features/mcp/components/McpConnectionPopover.vue) · [详情请求](../../src/frontend_new/src/features/mcp/composables/useMcpDetails.ts) |
+| 测试 | [MCP 集成](../../tests_new/integration/mcp/) · [HTTP 契约](../../tests_new/contract/http/test_status.py) · [前端集成](../../src/frontend_new/tests/integration/mcpConnection.test.ts) |
 
-MCP 测试与其他扩展测试共用根 pytest 配置和同一个开发环境，从仓库根执行 `uv run pytest tests/mcp` 运行回归；真实宿主与具体 Agent 客户端仍需单独验证，见[开发指南](../development.md)。
+旧版设备、素材、项目与画布工具见[旧版契约](../api/mcp/contracts.md)，仅供迁移对照。

@@ -2,13 +2,21 @@
 
 本页负责系统组成、模块职责、依赖方向、生命周期、主要数据流和所有权边界；业务规则见 `modules/`，接口行为见 [接口参考](api/README.md)，工程入口见 [开发指南](development.md)。组成、依赖或核心数据流变化时更新本页及受影响的模块页。
 
+## 开发宿主边界
+
+[原 ComfyUI 宿主](development.md#开发实例)通过扩展根 `__init__.py` 加载 `src/astrophoto_new/` 和 `src/frontend_new/` 构建的 `js_new/`。HTTP 8188，内置 MCP 8765。当前 `get_node_list()` 返回空列表，未迁移的节点和业务能力不从旧包补入。测试另用隔离实例。
+
+当前请求从[宿主适配](backend/runtime.md)进入。工作台通过[HTTP](backend/http.md)读取运行状态和连接信息，助手通过[内置 MCP](backend/mcp.md)发现能力。存储服务通过[操作绑定](backend/storage.md)取得数据库使用权，事务确认提交后才由宿主事件提示消费者重读。正式业务覆盖范围以[已注册接口](backend/http.md#已注册接口)为准。
+
+以下模块图和调用链描述旧工程，供迁移对照。开发接入、自动化测试和发行切换分别验证。
+
 ## 组成与技术栈
 
 AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。ComfyUI 持有工作流、画布、节点注册与执行、队列、用户设置和模型路径。扩展在宿主 PromptServer 上注册 aiohttp 路由，业务后端按领域组织。AstroPhoto 前端通过 HTTP 调用扩展业务服务。内置 MCP 的设备、素材、项目、画布、节点观测和工作流工具经宿主注入的公开业务服务直连。
 
 | 组成 | 实际入口与作用 |
 | --- | --- |
-| Extension 与 Nodes | `__init__.py`、`src/astrophoto/nodes/`：ComfyExtension V3 入口和 Core 节点 |
+| 旧版节点 | `src/astrophoto/nodes/` 中保留原版 Core 节点，供对照 |
 | 宿主运行时 | `src/astrophoto/host/`：V3 扩展装配、节点注册、宿主事件和画布/工作流文件适配 |
 | 业务后端 | `src/astrophoto/api/` 提供统一注册、授权和分发。业务声明随 `system/`、`storage/`、`assets/`、`equipment/`、`workflow/` 组织，采用 Pydantic v2 实现结构化 HTTP 契约；业务数据由 SQLAlchemy 写入 SQLite |
 | 基础节点 | `src/astrophoto_software/basic_nodes/` 通过 `SoftwareBundle` 注册 FITS 运算和天文处理节点 |
@@ -89,7 +97,7 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 
 统一诊断由宿主 `src/astrophoto/system/` 持有诊断 SQLite 和独立的诊断线程，事件登记、存储、查询投影与 ZIP 导出分层实现。诊断可用性、业务库就绪及调用方反馈各有所有者，浏览器和 MCP 只经宿主 API 读取。关闭宿主时先结束生产者，再写结束事件和排空诊断。 [诊断模块](modules/diagnostics.md#结构化日志)
 
-`src/frontend/frontend-entry.ts` 装配公共 Vue 前端与声明式节点控件，宿主以 `WEB_DIRECTORY` 加载构建产物。浏览器使用宿主公开的侧栏注册、Widget 和 API，不修改宿主源码；Widget 移除时释放扩展资源并保留宿主清理。Vite 将 `comfy:app`、`comfy:api` 映射到宿主相对路径，保持反向代理前缀，见[前端模块](modules/frontend.md)。
+`src/frontend/frontend-entry.ts` 装配公共 Vue 前端与声明式节点控件，宿主以 `WEB_DIRECTORY` 加载构建产物。浏览器使用宿主公开的侧栏注册、Widget 和 API，不修改宿主源码；Widget 移除时释放扩展资源并保留宿主清理。Vite 将 `comfy:app`、`comfy:api` 映射到宿主相对路径，保持反向代理前缀，见[旧版前端源码](../src/frontend/src/)。
 
 扩展业务 API 与宿主共享 Web 服务；外部 MCP 只能调用公开 API，不能访问宿主内部实现或扩展业务数据库。宿主回归需使用隔离数据根并区分真实宿主、浏览器替身和模拟 HTTP，操作方法见[开发指南](development.md#宿主验证)。
 

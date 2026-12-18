@@ -116,6 +116,8 @@ def test_reject_junction_to_sibling(tmp_path):
     _winapi.CreateJunction(str(outside), str(link))
     try:
         with pytest.raises(ValueError):
+            checked_path(link)
+        with pytest.raises(ValueError):
             safe_join(root, "junction/frame.fit")
     finally:
         link.rmdir()

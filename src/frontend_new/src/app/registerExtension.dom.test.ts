@@ -1,6 +1,9 @@
+import { createApiClient } from '@/api/client'
 import { describe, expect, it, vi } from 'vitest'
 import type { Host } from '@/host/types'
 import { registerExtension } from './registerExtension'
+import * as sidebar from '@/features/sidebar/mountSidebar'
+import { RuntimeEventApi } from '../../tests/support/runtimeFixtures'
 
 function setupHost() {
   const settings = new EventTarget()
@@ -11,22 +14,86 @@ function setupHost() {
     render: (container: HTMLElement) => void
     destroy: () => void
   }[] = []
+  const api = new RuntimeEventApi()
+  const confirm = vi.fn().mockResolvedValue(false)
   const host = {
+    api,
     ui: { settings },
     registerExtension: vi.fn(),
     extensionManager: {
+      dialog: { confirm },
       getSidebarTabs: () => tabs,
       registerSidebarTab: (tab: typeof tabs[number]) => tabs.push(tab),
       setting: { get: () => 'zh-CN' },
     },
   }
-  registerExtension(host as unknown as Host)
+  const transport = vi.fn(async () => Response.json({}))
+  registerExtension(host as unknown as Host, createApiClient(transport))
   const [extension] = host.registerExtension.mock.calls[0]
   extension.setup()
-  return { settings, tabs, extension }
+  return { settings, tabs, extension, api, confirm, transport }
 }
 
 describe('registerExtension', () => {
+  it('forwards confirmations and releases the original event subscription', async () => {
+    const { tabs: [tab], api, confirm } = setupHost()
+    const mount = vi.spyOn(sidebar, 'mountSidebar')
+    const add = vi.spyOn(api, 'addCustomEventListener')
+    const remove = vi.spyOn(api, 'removeCustomEventListener')
+    try {
+      tab.render(document.createElement('aside'))
+      const options = mount.mock.calls[0][1]
+      expect(await options.confirm('Discard', 'Leave?')).toBe(false)
+      await options.confirm('Discard', 'Leave?')
+      expect(confirm.mock.calls[0][0]).toMatchObject({ title: 'Discard', message: 'Leave?', type: 'default' })
+      expect(confirm.mock.calls[1][0].key).not.toBe(confirm.mock.calls[0][0].key)
+      const subscription = add.mock.calls.find(([type]) => type === 'astrophoto.resources.changed')!
+      expect(subscription).toBeDefined()
+      tab.destroy()
+      expect(remove).toHaveBeenCalledWith(...subscription)
+    } finally {
+      tab.destroy()
+      mount.mockRestore()
+    }
+  })
+
+  it.each(['replace slot', 'reuse container'])('releases a custom panel without destroy: %s', async mode => {
+    const { tabs: [tab], api, transport } = setupHost()
+    const slot = document.createElement('section')
+    const container = document.createElement('aside')
+    document.body.append(slot)
+    slot.append(container)
+    const remove = vi.spyOn(api, 'removeCustomEventListener')
+    try {
+      tab.render(container)
+      slot.remove()
+      document.body.append(slot)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(remove).not.toHaveBeenCalled()
+      const other = document.createElement('section')
+      if (mode === 'replace slot') slot.replaceChildren(other)
+      else container.replaceChildren(other)
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce())
+      expect(other.isConnected).toBe(true)
+      api.dispatchEvent(new Event('reconnecting'))
+      api.dispatchEvent(new Event('reconnected'))
+      expect(transport).toHaveBeenCalledOnce()
+      slot.replaceChildren(container)
+      tab.render(container)
+      expect(container.querySelectorAll('.astrophoto-ui')).toHaveLength(1)
+      expect(transport).toHaveBeenCalledTimes(2)
+      api.dispatchEvent(new Event('reconnecting'))
+      api.dispatchEvent(new Event('reconnected'))
+      expect(transport).toHaveBeenCalledTimes(3)
+      tab.destroy()
+      tab.destroy()
+      expect(remove).toHaveBeenCalledTimes(2)
+    } finally {
+      tab.destroy()
+      slot.remove()
+    }
+  })
+
   it('registers one tab and updates its label even when the panel is closed', () => {
     const { settings, tabs, extension } = setupHost()
     extension.setup()

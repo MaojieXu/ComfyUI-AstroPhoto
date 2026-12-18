@@ -12,8 +12,8 @@
 
 - 平台仅 Windows。解释器与依赖约束见 [pyproject.toml](../../../../../pyproject.toml)，默认开发版本见 [.python-version](../../../../../.python-version)。Pydantic Settings 与 structlog 均为直接运行依赖，已同步 [uv.lock](../../../../../uv.lock) 和 [requirements.txt](../../../../../requirements.txt)。
 - 默认 `uv run pytest` 和 [CI](../../../../../.github/workflows/ci.yml) 的公共后端作业仅收集 `tests_new/`。旧 `tests/`、旧 HTTP 覆盖插件与通用打包测试不在本次公共矩阵内。Software 逐目录独立运行，前端独立验证。
-- 新包与测试目录不进入当前发行包。宿主和 Registry 仍使用原后端。成功运行新 Core 测试不能证明当前产品回归、宿主集成或发行验收已完成。
-- [Phase 1 本地验收摘要](log.md#phase-1-完成摘要)记录实际结果。以下命令用于复核，执行遵循 [AGENTS.md](../../../../../AGENTS.md#沟通与协作)。
+- 开发与发行分开。8188 由原宿主加载新版根入口，配置见[开发实例](../../../../../docs/development.md#开发实例)。现有发行过滤仍排除新包和 js_new，发布前须对齐打包规则。开发宿主验证不能代替发行验收。
+- [Phase 1 本地验收摘要](verification.md#phase-1-完成摘要)记录实际结果。以下命令用于复核，执行遵循 [AGENTS.md](../../../../../AGENTS.md#沟通与协作)。
 
 ```powershell
 uv run --frozen pytest tests_new
@@ -23,7 +23,7 @@ uv run --frozen ruff format --check src/astrophoto_new tests_new
 
 ### 备份和正式切换
 
-- 备份前核对共享工作树中的前后端修改、未跟踪源码、测试、两份评审 Skill、文档、三份后端 Feature 记录及工程配置。仅推送已有提交不会包含工作树改动。Git 备份范围与 Registry 过滤范围分别核对。
+- 备份前核对共享工作树中的前后端修改、未跟踪源码、测试、两份评审 Skill、文档、后端 Feature 记录及工程配置。仅推送已有提交不会包含工作树改动。Git 备份范围与 Registry 过滤范围分别核对。
 - `js_new/` 由 Git 忽略，须保留可重建它的前端工程。不得把 .artifact、虚拟环境、测试数据或本地日志加入备份。实际完成后再将分支和经远端核对的提交号记入 log.md。
 - 推送普通备份分支本身不匹配当前 main 的 push 条件。检查 PR 或手动触发的记录后才能报告远端 CI 结果。备份不包含打标签或发布授权。
 - 阶段 11 同步正式包名、pytest 收集、Ruff 范围、CI 路径、发行过滤和文档导航。按新实现核对 HTTP/MCP 契约与示例，移除已被替代的技术说明，不合并新旧测试。

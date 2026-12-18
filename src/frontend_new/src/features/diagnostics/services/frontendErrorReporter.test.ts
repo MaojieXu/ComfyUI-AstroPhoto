@@ -4,6 +4,27 @@ import type { Transport } from '@/api/types'
 import { createFailureReporter } from './frontendErrorReporter'
 
 describe('createFailureReporter', () => {
+  it.each([
+    ['/equipment/00000000-0000-4000-8000-000000000001/deletion-impact', '/equipment'],
+    ['/equipment/00000000-0000-4000-8000-000000000001/private', undefined],
+    ['/equipment/private', undefined],
+  ])('only reports recognized collection paths for %s', async (path, operation) => {
+    const transport = vi.fn<Transport>(async () => new Response(null, { status: 204 }))
+    await createFailureReporter(transport)(path, new ApiError({ kind: 'network', code: 'network' }), null)
+    expect(JSON.parse(String(transport.mock.calls[0][1].body)).operation).toBe(operation)
+  })
+
+  it('reports the equipment collection without the device ID or private query', async () => {
+    const transport = vi.fn<Transport>(async () => new Response(null, { status: 204 }))
+    const report = createFailureReporter(transport)
+    await report('/equipment/00000000-0000-4000-8000-000000000001?q=private', new ApiError({
+      kind: 'schema', code: 'schema',
+    }), null)
+    expect(JSON.parse(String(transport.mock.calls[0][1].body))).toEqual({
+      area: 'app', operation: '/equipment', kind: 'response_decode_error', failure_detail: 'invalid_schema',
+    })
+  })
+
   it('omits an unlisted path and a non-UUID request ID from the first report', async () => {
     const transport = vi.fn<Transport>(async () => new Response(null, { status: 204 }))
     const report = createFailureReporter(transport)

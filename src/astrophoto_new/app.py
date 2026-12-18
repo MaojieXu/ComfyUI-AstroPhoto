@@ -1,0 +1,145 @@
+"""One application per host lifetime. Admission and shutdown run on the host loop."""
+
+import asyncio
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from functools import partial
+from uuid import uuid4
+
+from .core.concurrency import run_blocking
+from .core.config import AppSettings
+from .core.logging import SessionLog, configure_logging, fallback
+from .database.session import ChangeScope, Database
+from .mcp.lifecycle import Listener
+from .runtime import Runtime
+from .storage.runtime import StorageRuntime
+
+
+class Application[T]:
+    def __init__(
+        self,
+        settings: AppSettings,
+        *,
+        trusted_local: bool,
+        services: Callable[[Database], T] | None = None,
+        listener: Listener | None = None,
+        publish_change: Callable[[str, str, ChangeScope], None] | None = None,
+    ) -> None:
+        self.settings = settings
+        self.listener = listener
+        runtime_id = str(uuid4())
+        self.storage = StorageRuntime(
+            settings.data_home,
+            services if services is not None else lambda _: None,
+            database_settings=settings.database,
+            on_change=partial(publish_change, runtime_id) if publish_change else None,
+        )
+        self.runtime = Runtime(
+            runtime_id, trusted_local, storage_request=self.storage.request, operation=self.operation, logging=settings.logging
+        )
+        self._log: SessionLog | None = None
+        self._started = False
+        self._lifecycle = asyncio.Lock()
+        self._stopping = False
+        self._active = 0
+        self._idle = asyncio.Event()
+        self._idle.set()
+
+    @property
+    def stopping(self) -> bool:
+        return self._stopping
+
+    async def start(self) -> None:
+        async with self._lifecycle:
+            if self._stopping:
+                raise RuntimeError("Cannot restart a stopped application")
+            if self._started:
+                return
+            try:
+                await run_blocking(self._open, source="app")
+                self._started = True
+                if self._stopping:
+                    self.storage.stop_accepting()
+                elif self.listener:
+                    self.listener.start()
+            except BaseException:
+                self._started = True
+                self.stop_accepting()
+                await self._finish_close()
+                raise
+
+    def _open(self) -> None:
+        self.storage.open()
+        if self.storage.status != "ready":
+            return
+        try:
+            session = configure_logging(self.settings, self.runtime.runtime_id)
+        except OSError:
+            fallback("stage=open_session reason=unavailable")
+            return
+        # SessionLog still emits filtered stderr events if the file could not open.
+        self._log = session
+
+    @contextmanager
+    def operation(self) -> Iterator[bool]:
+        if self._stopping or not self._started:
+            yield False
+            return
+        self._active += 1
+        self._idle.clear()
+        try:
+            yield True
+        finally:
+            self._active -= 1
+            if not self._active:
+                self._idle.set()
+
+    def stop_accepting(self) -> None:
+        self._stopping = True
+        if self.listener:
+            self.listener.stop_accepting()
+        if self._started:
+            self.storage.stop_accepting()
+
+    async def close(self) -> None:
+        async with self._lifecycle:
+            self.stop_accepting()
+            if not self._started:
+                return
+            await self._finish_close()
+
+    async def _finish_close(self) -> None:
+        cancelled = False
+        while True:
+            try:
+                if self.listener:
+                    await self.listener.close()
+                await self._idle.wait()
+                await self.storage.drain()
+                break
+            except asyncio.CancelledError:
+                cancelled = True
+        cleanup = asyncio.get_running_loop().run_in_executor(None, self._release)
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+        cleanup.result()
+        self._started = False
+        if cancelled:
+            raise asyncio.CancelledError
+
+    def _release(self) -> None:
+        stage = "close_database"
+        try:
+            self.storage.close_database()
+            if self._log is not None:
+                stage = "close_session"
+                self._log.close()
+                self._log = None
+            stage = "release_root"
+            self.storage.release_lock()
+        except Exception as exc:
+            fallback(f"stage={stage} runtime_id={self.runtime.runtime_id} exception={type(exc).__name__}")
+            raise

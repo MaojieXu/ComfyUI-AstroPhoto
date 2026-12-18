@@ -20,6 +20,8 @@ def test_project_identity_comes_only_from_metadata(monkeypatch, pytestconfig):
     monkeypatch.delenv("ASTROPHOTO_DATA_HOME", raising=False)
     with (pytestconfig.rootpath / "pyproject.toml").open("rb") as stream:
         project = tomllib.load(stream)["project"]
+    monkeypatch.setenv("ASTROPHOTO_DATABASE", "not-json")
+    monkeypatch.setenv("ASTROPHOTO_LOGGING", "not-json")
     settings = load_config()
     assert (settings.extension_id, settings.version) == (project["name"], project["version"])
 
@@ -87,7 +89,12 @@ def test_reject_invalid_data_home(metadata, monkeypatch, path):
 @pytest.mark.parametrize("port", [1, 65535])
 def test_port_boundaries(monkeypatch, port):
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(port))
-    assert load_mcp_config().port == port
+    monkeypatch.setenv("ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS", "8")
+    settings = load_mcp_config()
+    assert settings.port == port
+    assert settings.graceful_shutdown_seconds == 8
+    assert settings.origin == f"http://127.0.0.1:{port}"
+    assert settings.url == settings.origin + "/mcp"
 
 
 @pytest.mark.parametrize("port", ["0", "-1", "65536", "secret", "3.14", " ", "1_000", "1.0", "１２"])
@@ -99,8 +106,9 @@ def test_reject_invalid_ports_without_echoing_input(monkeypatch, port):
     assert caught.value.details["fields"]["port"] in {"greater_than_equal", "less_than_equal", "value_error"}
 
 
-def test_invalid_mcp_port_does_not_block_application_settings(metadata, monkeypatch):
-    monkeypatch.setenv("ASTROPHOTO_MCP_PORT", "invalid")
+@pytest.mark.parametrize("key", ["ASTROPHOTO_MCP_PORT", "ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS"])
+def test_invalid_listener_does_not_block_application_settings(metadata, monkeypatch, key):
+    monkeypatch.setenv(key, "invalid")
     monkeypatch.delenv("ASTROPHOTO_DATA_HOME", raising=False)
     assert load_config(metadata_path=metadata).extension_id == "Example"
     with pytest.raises(ConfigurationError):

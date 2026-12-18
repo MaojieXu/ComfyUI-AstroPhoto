@@ -61,7 +61,7 @@ includes = ["js", "locales"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests_new"]
-addopts = "--import-mode=importlib --confcutdir=tests_new -p mcp"
+addopts = "--import-mode=importlib --confcutdir=tests_new"
 pythonpath = ["src", "."]
 norecursedirs = ["reference", "frontend", ".venv", "dist"]
 

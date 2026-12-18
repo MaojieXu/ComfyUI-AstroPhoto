@@ -1,17 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '@/api/client'
 import { createFailureReporter } from '@/features/diagnostics/services/frontendErrorReporter'
-import { fetchStatus } from '@/features/status/services/statusService'
+import { fetchRuntimeStatus } from '@/runtime/services/runtimeStatus'
 import { comfyTransport } from '@/host/comfyApi'
 import type { Transport } from '@/api/types'
 
-describe('fetchStatus', () => {
+describe('fetchRuntimeStatus', () => {
   it('uses host routing and leaves the request deadline to the client', async () => {
     const fetchApi = vi.fn(async () => Response.json({
-      extension: { id: 'ComfyUI_AstroPhoto' }, api_version: 'v1', status: 'degraded',
+      runtime_id: 'runtime', mcp: { status: 'running' }, status: 'degraded',
+      storage: { status: 'ready', instance_id: 'library' },
+      capabilities: { equipment: { available: true }, equipment_setups: { available: false } },
     }))
     const client = createApiClient(comfyTransport({ fetchApi }))
-    expect(await fetchStatus(client)).toBe('degraded')
+    expect(await fetchRuntimeStatus(client)).toMatchObject({
+      status: 'degraded', storage: { status: 'ready' },
+      capabilities: { equipment: { available: true }, equipment_setups: { available: false } },
+    })
     expect(fetchApi).toHaveBeenCalledWith('/astrophoto/v1/status', expect.objectContaining({
       cache: 'no-store', timeoutMs: null, skipStatusRetry: true,
     }))
@@ -26,7 +31,7 @@ describe('fetchStatus', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const client = createApiClient(transport, createFailureReporter(transport))
-      await expect(fetchStatus(client)).rejects.toMatchObject({ kind: 'schema', requestId: id })
+      await expect(fetchRuntimeStatus(client)).rejects.toMatchObject({ kind: 'schema', requestId: id })
       await vi.waitFor(() => expect(log).toHaveBeenCalledOnce())
       const reports = transport.mock.calls.filter(([route]) => route.endsWith('/diagnostics/frontend-errors'))
       expect(reports).toHaveLength(1)

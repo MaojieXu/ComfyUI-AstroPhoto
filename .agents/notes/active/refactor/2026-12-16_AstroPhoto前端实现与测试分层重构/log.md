@@ -1,38 +1,70 @@
 # AstroPhoto 前端实现与测试分层重构
 
-## 上下文恢复指南
-
-1. **阅读顺序**。先读 [AGENTS.md](../../../../../AGENTS.md)，再读本记录的当前状态、决策和验收场景，随后查阅[前端开发指南](../../../../../docs/frontend_new.md)、[工程操作手册](../../../../../src/frontend_new/README.md)和本次涉及的新旧源码与测试。
-2. **Git 快照**。交接时分支为 `main`，HEAD 为 `c2d60bd8`。本记录和根 `__init__.py` 已修改但未提交，`src/frontend_new/`、`docs/frontend_new.md` 和 `.agents/skills/frontend_code_review/` 尚未跟踪。恢复时重新核对仓库根、分支、暂存区、工作树和未跟踪文件，不能只读 Git Diff。
-3. **协作边界**。本会话负责前端。后端 Agent 在同一工作树并行开发，分工见[隔离联调](#共享工作树与隔离联调)。保留对方改动，涉及共享文件、接口变更、切换分支或重启共享实例时先协调。
-4. **实际接入**。交接时[扩展入口](../../../../../__init__.py#L11)仍从 `astrophoto.host.extension` 导入后端。8188 原版和 8189 新版使用同一套 `src/astrophoto/` 实现，各自运行、数据隔离。`ASTROPHOTO_FRONTEND` 只选择静态资源。不要假定 `src/astrophoto_new/` 已接入，联调前复核实际入口。
-5. **视觉基准**。以用户认可的[参数面板](../../../../../src/frontend_new/src/features/sidebar/ProcessingPreview.vue)和[侧栏布局](../../../../../src/frontend_new/src/features/sidebar/SidebarLayout.vue)为对照。复用 [SettingGroup](../../../../../src/frontend_new/src/shared/components/SettingGroup.vue)、[FormItem](../../../../../src/frontend_new/src/shared/components/FormItem.vue)、[InputSlider](../../../../../src/frontend_new/src/shared/components/InputSlider.vue)及[宿主样式适配](../../../../../src/frontend_new/src/styles/index.css)。保留展示页供对照，不恢复旧版自定义风格，不自行重新设计。
-6. **下一步**。阶段 4 从[设备业务探查](#阶段-4-设备业务探查)开始。先给用户方案，尚未授权实施。此前测试、构建等单次授权不延续到新任务。
-7. **代码评审**。用户要求评审时按 [frontend_code_review](../../../../../.agents/skills/frontend_code_review/SKILL.md) 组织。先对照[两轮代码评审](#两轮代码评审)核实已修复项，不能将旧发现直接当作当前缺陷。
-8. **未决事项**。阶段 4 核对选择器能力和设备接口，阶段 5 复验 Software 跨目录依赖解析，正式切换前完成新版 CI、真实业务 E2E 和发行验证。详见[验收场景](#验收场景)。此前 49/49 仅为当时新版前端的本地结果。
-
 ## 当前状态
 
-阶段 1～3 已实现，两轮代码评审的当前批次优化已完成。用户已确认参数侧栏的视觉基准。下一步为 **阶段 4 设备管理**，尚未开始正式业务迁移。本记录不授予后续实施或脚本执行权限。
+**本 Feature 仍在进行。** [跨端 Phase 0](../../../completed/refactor/2026-12-18_AstroPhoto应用运行时与公共基础设施建设/log.md) 已于 2026-12-18 归档。前端工程已接入 8188，设备等业务迁移与发行验收仍有独立待办。跨端阶段编号与本次前端重构的六阶段分开使用。
 
 | 阶段 | 状态 | 交付边界 |
 | --- | --- | --- |
 | 1 工程基础 | 已完成 | 独立安装、构建、宿主加载和三种 Vitest 环境 |
-| 2 公共 HTTP | 已完成 | 请求、解析、诊断和只读状态联调 |
-| 3 公共视觉与组件 | 已完成 | 公共控件与临时展示，视觉基准已确认，完整业务交互尚未验收 |
-| 4 设备管理 | 待实施 | 第一条正式业务链路及代码阅读示范 |
-| 5 其他模块 | 待实施 | 按业务逐项接入，包含 Software、节点与画布桥 |
-| 6 整体清理与验收 | 待实施 | 完成 S1–S8、切换正式入口与发行验证 |
+| 2 公共 HTTP 与 Runtime | 已接入并联调 | 共享状态、请求目标、事件重读和重连保护已有实测。Probe 证明公共链路，具体业务仍需分别验证。 |
+| 3 公共视觉与组件 | 已验收所列范围 | 4.3.3 布局、连接 AI 浮层及 Phase 0 工作台交互已确认。 |
+| 4 设备管理 | 前端布局已恢复 | 组合与五种设备目录常显。能力缺失时数量为 `—`，禁用依赖数据的操作。旧接口下的增改查结果仅作参考。新版接口、删除、组合详情与写入、业务草稿恢复留待资源 Phase 1。 |
+| 5 其他模块 | 部分已实现 | 项目、素材、拍摄会话、校准库仍为示例。节点目录读取实际注册，Software、执行与画布桥待迁移。 |
+| 6 整体清理与验收 | 待实施 | 复核 S1～S8、CI、发行与产物。开发入口已使用新版。 |
 
-最近一次新版全量与冷缓存复测均为 **13 个文件，49/49 通过**。详见[验证记录](#验证记录)。原工程测试、Software 测试及远端 CI 不计入该结果。
+## 前端文件架构治理（Batch 1～6）
+
+用户要求无历史上下文时也能按统一结构开发，保留已验收 UI 和交互。下列批次仅指目录治理，原专项评审第四批业务待办仍未实施。
+
+1. 在根规则链接[前端 AGENTS.md](../../../../../src/frontend_new/AGENTS.md)。目录选择、简单逻辑保留条件和依赖例外见[架构与文件归属](../../../../../docs/frontend/architecture.md)。
+2. 原 features/status 迁至 src/runtime，Sidebar 仍持有状态，事件适配复用 HostEvents。未保留转发入口。
+3. 设备和节点的纯计算与类型进入各自 model。设备共享解析进入 schemas/equipmentSchema.ts，请求构造与删除操作进入 services/equipmentRequests.ts。AssetLibrary 归入 assets/components。临时示例和诊断接入边界见指南。
+4. 同步迁移相邻测试并核对收集。源码旁 43 个测试文件保留，原 8 个集成文件保留，新增 architecture.test.ts，独立宿主入口保持分离。
+5. ESLint 检查相对路径和 @/ 别名，限制基础层反向依赖、跨业务内部访问、旧版、参考源码、测试夹具及绕开共享 UI 入口。现有视图组合与四处预览消费保留。非字面量动态路径和业务语义仍需评审。
+6. 同步 frontend_code_review 评审项。pnpm typecheck、typecheck:test、build 通过。pnpm test 常规 52 文件 329/329 通过，含 Chromium。lint 首次发现配置缺少 URL 导入，修复后 pnpm lint 无错误警告，pnpm test -- architecture.test 复测 11/11。8188 状态就绪，库身份与开发根一致，本机宿主返回的 JS、CSS 哈希与 js_new 一致。未重启宿主，未重跑隔离 E2E 或新增人工视觉验收。
+
+## 前端专项评审后续
+
+用户批准前三批实施，第四批只记录，随对应业务接入。编号仅用于本轮评审。
+
+- 01～04 已完成。草稿守卫和设备编辑共用写入拒绝判断。409 `WRITE_UNCONFIRMED` 保留提交快照，核对前禁止重提，版本冲突仍独立处理。Runtime 继承调用方配置的诊断回调。新版后端没有注册 `/diagnostics/frontend-errors`，正式入口不向旧接口发送报告，真实诊断投递待跨端确认。
+- 05～09 已完成。侧栏使用具名依赖并复用宿主 transport，素材面板和资源目录样式归属组件，清理五组闲置翻译，设备错误只显示本地化的合法请求编号，整理测试命名与释放。
+- 10～14 已完成。覆盖提示词失效和迟到复制、宿主确认及事件解绑、短高度与设备回顶、节点目录取消与超时及手动重试、设备列表暂停恢复和重复游标。
+- 验证为 23 个文件 131 项。首轮 130 项通过，MCP 用例误以为重连后折叠，改为核对保持展开时的新正文，单项复测通过。源码与测试类型检查、ESLint、Vite 构建通过。未做新一轮 8188 人工验收。
+
+### 第四批待办（尚未实施）
+
+1. **15 / P1** 设备、设备组合与任务访问存储时接入共享身份守卫，按最终路由覆盖列表、动态详情和写入。验证双身份头、目标失效时拒发与迟到响应隔离。
+2. **16 / P1** 设备接入公共草稿保护。临时断线保留输入和未知回执，同库重连核对版本，异库同 ID 禁止沿用旧确认或提交。区分永久无能力和短暂不可用。
+3. **17 / P1** 业务列表与详情消费资源变更通知，复用 RuntimeSync。验证隐藏暂停、恢复补查、并发通知合并及换库清除旧数据。
+4. **18 / P2** 任务栏区分无能力、首次失败与刷新失败。同目标刷新失败可保留旧列表并标记过期、提供重试，换库后不得展示旧任务。
+5. **19 / P2** 节点迁移时将翻译生成入口改接新版注册来源，保留宿主与前端共享的根 locales，验证中英文目录与节点名，无需复制第二份资源。
+
+## 开发文档分层
+
+已将[前端指南](../../../../../docs/frontend_new.md)整理为任务导航、工程概览、数据流、测试与交付流程。新增模块看[架构](../../../../../docs/frontend/architecture.md)和[开发](../../../../../docs/frontend/development.md)，排查请求与恢复看[HTTP](../../../../../docs/frontend/http.md)和[运行时](../../../../../docs/frontend/runtime.md)，实现界面看[组件](../../../../../docs/frontend/components.md)和[设计](../../../../../docs/frontend/design.md)。本次仅迁移文档与引用，不改变实现或扩大验收范围。
+
+## 第三批目录性能治理
+
+用户确认 3.1 使用宿主节点定义、3.2 使用自适应真实视口、3.3 完成性能回归并在 8188 展示。保留原工作台布局与交互。实现和自动验证完成，待用户视觉验收。
+
+- 节点数据按[目录来源与失效](../../../../../docs/frontend/runtime.md#节点目录的来源与失效)管理。真实 8188 独立 Chromium 中，宿主启动请求一次 `/api/object_info`，首次打开扩展及节点与项目往返 10 次均未增加请求。此前测试装配的 10 次返回额外下载 27.31 MiB。新版正式节点注册仍为空，非空目录和竞争时序由模拟定义覆盖。
+- [共享树](../../../../../docs/frontend/components.md#共享目录的滚动视口)保留单一页面滚动区。独立 Chromium 159，380 × 600 面板，100、1,000、10,000 行合成节点，包含一个文件夹。原来分别挂载 100、1,000、10,000 行，改后首屏和到底均 25 行。相同基础样式、点击到六帧后采样约 101、99、101 ms，原先为 118、417、17,551 ms。单次窗口含等待，非纯渲染耗时。加载宿主完整样式复核实际行高 36px，End 焦点在对应末行且完整可见。
+- 首轮快速 Home/End 暴露旧窗口焦点问题，已改为等逻辑行挂载。独立组件仅引入初始样式时行高与宿主有差异，定位另以完整宿主样式核对。覆盖双树、取消与迟到响应、空快照、断线后校准、设备详情返回和窄栏。相关 Vitest 13 个文件 73/73，pnpm typecheck、typecheck:test、lint、build 通过。
+- 8188 资源哈希与 js_new 一致。独立浏览器仅拦截测试会话主题设置，深浅色下 312px 侧栏素材视图未横向溢出。未改宿主设置、未重启。验收路径为地球图标 → 节点 / 项目 / 素材 / 设备。大规模目录用测试数据，正式入口不注入示例节点。
+
+## 上下文恢复指南
+
+1. 读取 [AGENTS.md](../../../../../AGENTS.md)、上表和[验收场景](#验收场景)。按任务查阅[前端开发指南](../../../../../docs/frontend_new.md)、[工程手册](../../../../../src/frontend_new/README.md)及实际源码与测试。用户要求评审时再用 [frontend_code_review](../../../../../.agents/skills/frontend_code_review/SKILL.md)，按当轮要求选模型。
+2. 核对当前分支、暂存区、未暂存和未跟踪文件。历史验证基线为 `backend-frontend-backup` 的 `4fa5acc7` 加工作树修改，远端快照不含全部成果。不能只看 HEAD 或复用旧 PID。
+3. 用户直接安排任务。前端维护 `src/frontend_new/`、对应测试、`js_new/` 和本日志。保留并行改动，跨端契约分歧交用户决定。未经明确授权不跨会话发消息、不提交或切分支。自动压缩后按最新指令恢复，没有集中审批、自动派发或容量暂停流程。
+4. 用户已验收 4.3.3 第一层布局、紧凑连接浮层和 Phase 0 的 8188 交互。保持四个页签、素材三视图、官方 V2 树、两级目录和[控件尺寸](../../../../../docs/frontend/design.md#默认视觉规范)。后续设备布局修复和最近活动变更单列，不扩大原验收范围。
+5. 下一业务依据[资源领域 Feature](../2026-12-17_AstroPhoto资源领域模型与素材管理重构/log.md)和[跨端契约](../../../../../docs/contracts.md)。先核实现行设备与组合接口，再看[阶段 4.4 接手清单](#阶段-44-接手清单)。旧 API、示例和下列建议不构成实施授权。第四批性能优化继续暂缓。
 
 ## 需求背景
 
-用户尚未接触 Vue，希望能读懂 Agent 的实现并审查改动。看到“保存设备”时，应能从文件名和调用关系找到界面、事件处理、请求、校验、状态更新及对应测试。
-
-原工程 `src/frontend/` 同时使用 Vue SFC 和 TSX。素材、存储以 SFC 为主，设备、侧栏和节点控件大量采用 TSX。设备页面同时处理表单、搜索、草稿恢复和离开确认，设备 API 文件混合类型、差异计算、响应校验和请求。节点目录与画布搜索分别请求 `/object_info`。同类选择器来自官方组件和本地 Vendor。
-
-参考本地 `reference/ComfyUI_frontend/src/workbench/extensions/manager/` 的模块内分层。保留扩展自身的工程规模与宿主边界。
+用户希望能从“保存设备”读懂 Vue 的实现并审查测试。旧工程混用 SFC、TSX 和不同来源的选择器，设备页面同时维护表单、搜索、草稿和离开确认，API 文件混合差异计算、校验与请求，节点目录和画布搜索各自读取 `/object_info`。参考 ComfyUI 的 `src/workbench/extensions/manager/`，按业务定位、按职责分层。
 
 ## 当前需求与决定
 
@@ -43,7 +75,6 @@
 5. **R5 公共前端测试。** 用户已选混合存放。局部测试就近维护，跨业务集成、真实宿主端到端和共享辅助集中管理。
 6. **R6 Software 独立。** 软件专属实现和测试留在各自的软件目录。具体 Software 的测试不适用公共前端就近放置规则。
 7. **R7 简化。** 只在职责真实存在时建文件。避免一对一转发、重复校验、空目录、旧路径兼容层和无独立价值的测试。
-
 8. **R8 测试环境。** 分别判断业务归属、测试层级和运行环境。按验证所需能力选择 Node.js、模拟 DOM、真实浏览器或隔离宿主。
 9. **R9 开发与审查。** 先设计用户操作、验收条件与测试，再同步实现和验证。读者能从操作入口追踪到业务结果及对应测试。
 
@@ -51,155 +82,74 @@
 
 ### 独立重建与复用边界
 
-前后端共用 Git 工作树，开发宿主和数据根分别隔离。重建期间冻结 `src/frontend/` 与 `js/`，作为可运行的业务和视觉对照。禁止修改、删除、移动基线文件或覆盖旧产物。新公共前端及测试写入 `src/frontend_new/`，产物写入 `js_new/`。不得通过 import、别名、软链接或构建配置依赖旧工程。
-- 工程配置可复制 package.json、pnpm-lock.yaml、Vite、TypeScript 和 ESLint 配置作为起点，精简依赖与命令，调整入口、输出和别名。Vitest 按新环境分层重建。
-- 复用有效翻译、视觉变量、图标和静态资源。宿主适配、HTTP Client、纯函数与 Vue 组件先核对行为再选择性复制。TSX 按行为重写为 Vue SFC，重新设计状态归属，按风险组织测试。
-- 未经用户确认不改变布局、字体、字号、颜色、间距、控件交互或操作顺序。发现旧行为与新需求冲突时记录差异，不擅自取舍。
+- 2026-12-16 确认模块优先、局部测试就近、跨业务集中。12-17 撤销原地替换方案，选择在同一工作树的 `src/frontend_new/` 独立重建，降低改动旧页面时的错位风险。冻结旧 `src/frontend/`、`js/` 供迁移对照，禁止通过导入、别名、链接或构建配置依赖旧工程。
+- 允许以旧工程配置、锁文件、翻译、视觉变量和静态资源为起点。适配器、纯函数与 Vue 组件逐项核对后复用，TSX 按行为重写为 SFC。保留原有中英文、布局和交互，产品变化由用户确认。
+- 先搭建工程、通信与视觉基础，再以设备示范可读性和测试组织。采用宿主适配注入发送函数的方案 B，统一组件导出、宿主主题变量及 Scoped CSS。保留独立 Vue 挂载和清理，尚未证明宿主 Vue 注册可等价保留运行时与国际化。暂不引入 Vue Router、Axios 或完整 Tailwind 工具链，Pinia、Zod 需要实际共享状态或解析需求支撑。
 
 ### 共享工作树与隔离联调
 
-下表记录本次联调实例，不限制后续端口选择。启动方式见[工程操作手册](../../../../../src/frontend_new/README.md#隔离预览)。
-
-| 实例 | HTTP / MCP | 前端产物 | 仓库内数据根 |
-| --- | --- | --- | --- |
-| 原版对照 | 8188 / 8765 | `js/` | `.artifact/dev-home/.astrophoto/` |
-| 新版预览 | 8189 / 18289 | `js_new/` | `.artifact/tests/frontend-new/.astrophoto/` |
-
-同时运行时还要隔离宿主用户、输入、输出和临时目录。端口只标识实例，前端由启动环境选择。后端以实际加载的扩展入口为准，不能凭工作树中存在新目录推断其已接入。
-
-
-| 范围 | 负责人及协作方式 |
-| --- | --- |
-| `src/frontend_new/`、新公共前端测试、`js_new/`、前端 Feature | 前端 Agent 维护，产物只由 Vite 生成。后端提交排除这些改动。 |
-| `src/astrophoto_new/`、`tests_new/`、原后端与后端 Feature | 后端 Agent 维护。前端只读追踪接口与写入路径，提交排除后端改动。 |
-| `src/astrophoto_software/`、公共文档、共享配置及双方都要修改的文件 | 动手前确认具体文件、负责人和修改顺序。Software 专属测试仍全部留在各自的 `tests/`。 |
-
-1. 开始和提交前核对分支、工作树、暂存区及目标文件最新差异。保留对方的修改，不覆盖、回撤或代为暂存。切换分支前先协调。仅在用户授权后按模块提交，逐项核对提交内容。
-2. 默认保持对外契约稳定。涉及 HTTP 方法与路径、请求参数、响应字段、错误语义或 WebSocket 事件时，先对齐成功与失败样例、修改顺序及联调场景，再同步提供方和消费方。避免长期保留两套接口。
-3. 获准后使用 `pnpm -C src/frontend_new watch`，确认仅写入 `js_new/`。与后端协调根 `__init__.py` 和启动配置。临时约定启动时 `ASTROPHOTO_FRONTEND=new` 选择 `WEB_DIRECTORY = "./js_new"`，默认仍为 `./js`。每次只加载一套扩展前端，切换需重启。新前端未覆盖的功能切回旧版对照，不混加载。
-4. 重启前确认目标实例。涉及共享宿主时与后端协调时点和执行人，核对进程、端口和数据根。由一方按项目规则重启，确认服务恢复及新代码已加载。普通重启保留开发数据，隔离测试不得清空共享数据根。
-5. 构建完成后由用户刷新目标实例（当前为 [8189](http://127.0.0.1:8189/)） 并按指定路线预览。沿界面操作、宿主 `fetchApi`、后端处理、实际写入、响应与界面刷新核对结果。涉及事件时再核对订阅与重连。分别记录模拟测试、真实联调和用户确认。
+- [日常开发](../../../../../docs/development.md#开发实例)使用原 ComfyUI [8188](http://127.0.0.1:8188/)、MCP 8765 和 `.artifact/dev-home/.astrophoto/`。根入口固定加载 `astrophoto_new` 及 `js_new/`。早期按进程选产物的方案已退出，8189 / 18289 已退役。纯前端修改复用 watch，构建成功后刷新浏览器。
+- 仅自动化写入、Probe 和故障注入使用专用实例与数据根，隔离用户、输入、输出及临时目录。按[真实宿主验证](../../../../../docs/testing.md#真实宿主验证)核实身份与资源，测试入口不进入正式构建。后端维护 `src/astrophoto_new/` 和 `tests_new/`。涉及共享文件先核对归属，按实际请求、响应、事件及最终回读对齐契约。
 
 ### 单个模块的迁移流程
 
-阶段 1–3 先完成工程、通信和视觉基础。阶段 4–5 一次迁移一个业务模块，按完整用户行为交付。
+1. 核对旧页面、源码、API、特殊交互、双语和有效测试，列出保留、重写、删除及待确认项。每次迁移一个完整用户行为。
+2. 按 model → schemas → services → composables → Vue 组件 → Page 的依赖顺序按需拆分，同步迁移调用方和测试。工程细节见[分层与数据流](../../../../../docs/frontend_new.md#4-分层与数据流)和[测试设计](../../../../../docs/frontend_new.md#5-测试设计)。
+3. 接入 8188，演示成功、失败及边界路径。按“用户操作 → 文件与函数 → 数据变化 → 对应测试”讲解一个实际改动，说明取舍与缺口。设备示范经用户确认后推广，阶段 5 用另一业务复核阅读方法。
 
-1. 从原源码与界面整理页面结构、操作、API、数据结构、状态变化、错误处理、双语、特殊交互及有效用例，标明每项复用或重写方式和验收依据。
-2. 按依赖顺序处理 Types → Schemas → Utils → Services → Composables → Vue 组件 → Page。只提取有独立职责的部分，逐层同步测试。讲解时从页面操作反向追踪到数据和测试。
-3. 只在新工程接通调用方，对照原版验证成功、失败和边界行为。保留有独立价值的测试。单个模块通过后仍保留完整旧工程，统一替换留到阶段 6。
-4. 在核实后的新版隔离实例联调，讲解代码和测试，记录用户反馈与未覆盖项。设备管理示范确认后再推广。每个模块形成可单独审查的变更。
+### 工作台导航与软件管理（4.3.1～4.3.3 与阶段 5 接入边界）
 
-### 重构路径与实施依据
+1. 确认方案 C。一级入口为节点、项目、素材、设备，默认打开节点。标题栏提供连接 AI 和全局设置，底部保留可折叠的导入任务区。项目树管理素材引用，素材库负责全局检索与导入。设备管理摄影器材和光学组合。
+2. 「设置 → 软件管理」是统一管理入口。节点页沿用官方 V2 搜索、来源筛选、排序和收藏，移除重复标题、软件快捷按钮及常驻刷新。公用节点和基础节点是两个独立的一级文件夹，默认折叠，排序时保持层级。
+3. 软件列表按内置软件、外部软件、自定义扩展分组，只列实际接入项。卡片显示名称、状态和可用节点数量，点击主体进入详情，右侧开关独立操作。详情按实际能力提供环境检测、安装路径、依赖、通信配置、连接测试、版本及节点分组。未来软件示例不作为本阶段接入要求。
+4. 阶段 5 的迁移目标是由 `src/astrophoto_new/` 统一负责注册、运行时启停、状态和执行保护。基础节点默认启用。使用中拒绝停用，保持开启并提示原因。启动中等待注册完成，未配置或启动失败时在管理页说明原因和可用操作，不展示不可用节点。
+5. 节点页按软件和注册分组展示可用节点。停用成功后从扩展目录、ComfyUI 原生节点库及搜索、MCP 发现入口隐藏该软件全部节点，重新启用后同步恢复。Core 始终独立可用，无开关。保留已有画布，混合工作流遵循宿主原生执行机制。
+6. `settings/` 提供入口，`software/` 负责公共列表、详情挂载和请求，`nodes/` 消费可用目录。第 3～5 条为迁移目标，当前仅显示实际可用能力。Basic Nodes 的设置与摘要计划从 `BasicNodesSettings.tsx` 拆到软件自身 `frontend/` 的 Vue 组件，目标为 `BasicNodesSettings.vue`、`BasicNodesSummary.vue`，按职责评估将 `api.ts` 拆为 `service.ts` 与 `types.ts`，保留 `index.ts` 和 `locales/{zh,en}.json`。测试归自身 `tests/frontend/`、`integration/`、`host/`，可复用公共工具链，不强拆有效组合测试。
 
-通用规范见[前端开发指南](../../../../../docs/frontend_new.md)。每个模块依照[开发流程](../../../../../docs/frontend_new.md#10-标准开发流程)同步迁移调用方与测试。新工程只按实际职责建目录，设备模块下方的路径为目标示例。
+### 4.3.2 Nodes 分层与上游来源
 
-| 迁移对象 | 新工程落点 |
-| --- | --- |
-| 扩展与侧栏 | `frontend-entry.ts` → `src/main.ts` → `src/app/registerExtension.ts` → `src/features/sidebar/mountSidebar.ts` |
-| 公共通信 | `src/api/` 与 `src/host/comfyApi.ts`，具体请求与解析移入对应业务 |
-| 公共组件 | `src/shared/ui/index.ts`、`src/shared/components/`，侧栏布局由 `src/features/sidebar/` 持有 |
-| 旧集中测试 | 按验证目标分配到源码旁、`tests/integration/` 或独立宿主验证入口，Software 始终在自身目录 |
+- 用户要求保持已认可的 UI 和交互，按[官方源码复用与适配](../../../../../docs/frontend/components.md#官方源码复用与适配)采用模块内方案 C。[官方组件目录](../../../../../src/frontend_new/src/features/nodes/components/comfyui/)取自 [ComfyUI_frontend c62d747](https://github.com/Comfy-Org/ComfyUI_frontend/tree/c62d747f378e0fa277cbb5137bffaf282598c64c/src/components)（GPL-3.0）。项目预览接入后，`sidebar/tabs/SidebarTopArea.vue` 及树组件提升到[公共目录](../../../../../src/frontend_new/src/shared/components/comfyui/)，保留官方缩进与行交互。树样式已改用官方包公开导出。适配 `common/` 下的 FilterDropdown、TreeExplorerV2、TreeExplorerV2Node 和 `sidebar/tabs/nodeLibrary/AllNodesPanel.vue`，工具栏参照 NodeLibrarySidebarTabV2。替换私有依赖，未引入蓝图编辑、预览卡片和画布拖放。
+按[Nodes 分层示例](../../../../../docs/frontend/components.md#nodes-分层示例)拆除 `nodeLibrary.ts`。搜索沿 NodesPage → useNodeCatalog → nodeTree → AllNodesPanel 阅读，收藏沿 NodeTree 操作插槽 → useNodeBookmarks → host/nodeBookmarks 阅读。保留宿主书签路径、注册顺序与翻译分离，画布搜索复用留阶段 5 核对。
 
-### 阶段 4 设备业务探查
+### 4.3.3 第一层资源布局
 
-先只读核对原工程。新版 `EquipmentPreview.vue` 仅展示控件，不作为业务需求来源。
+- A～C 按[资源浏览框架](../../../../../docs/frontend/design.md#资源浏览框架)复用工具栏与树。组合和五种实体设备平级，组合只读。设备新增菜单和目录快捷操作复用 DeviceForm。
+- D～G 素材下分素材库、拍摄会话、校准库，项目通过逻辑文件夹展示复用的示例素材。Image、Sequence、Video 对应独立视图分类。导入、真实项目及校准操作、会话编辑和新接口均未实施。
+- H 完成布局验证。随后恢复不可用时的设备目录，保留搜索、筛选、排序和新增入口。能力缺失时不请求相应列表、不伪造数量，均不可用时只提示一次。展示与数据接入分开验收。
 
-1. 从原版 [EquipmentPage.tsx](../../../../../src/frontend/src/features/equipment/pages/EquipmentPage.tsx) 追踪列表、表单、详情和素材导入入口，列出创建、编辑、删除、离开确认及草稿恢复的操作顺序。
-2. 对照 [deviceSpecifications.ts](../../../../../src/frontend/src/features/equipment/components/deviceSpecifications.ts) 和同目录的 `equipmentFields.tsx`，核对相机、望远镜、滤镜等设备的字段、单位、默认值、校验及联动。
-3. 结合 `OpticalTrainEditor.tsx`、`OpticalTrainDetails.tsx` 和 [api.ts](../../../../../src/frontend/src/features/equipment/api.ts)，区分单个设备与光学组合的职责。追踪关联引用、修订冲突、删除影响和失败后的状态。与后端 Agent 对齐现行契约及后续变化。
-4. 对照原组件用例和[真实宿主验证入口](../../../../../src/frontend/tests/host/equipment-host.mjs)，按独立业务风险列出保留、改写、合并、删除及补测建议。区分设备模块自身验收和依赖素材模块的后续联调。
-5. 交付业务清单、可简化的旧实现、可复用组件、页面布局、请求与状态流、文件映射、测试计划及需用户决定的问题。经明确授权后再实施。
+## 归档后的连接 AI 调整
 
-### 设备模块的阅读路径
+- [连接 AI](../../../../../src/frontend_new/src/features/mcp/components/McpConnectionPopover.vue) 采用非模态官方 Popover，替代居中 Dialog。地址和中英文提示词只使用本次校验通过的 URL。默认折叠正文，剪贴板拒绝时展开供手动选择。点击外部或 Esc 收起。关闭、切换语言或目标后忽略旧复制反馈。
 
-```text
-src/frontend_new/src/features/equipment/
-├── EquipmentPage.vue
-├── EquipmentPage.test.ts
-├── components/
-│   ├── EquipmentForm.vue
-│   ├── EquipmentForm.test.ts
-│   ├── EquipmentList.vue
-│   ├── EquipmentDetails.vue
-│   └── OpticalTrainEditor.vue
-├── composables/
-│   ├── useEquipmentForm.ts
-│   ├── useEquipmentForm.test.ts
-│   ├── useEquipmentList.ts
-│   └── useEquipmentDelete.ts
-├── services/
-│   ├── equipmentService.ts
-│   ├── equipmentService.test.ts
-│   └── opticalTrainService.ts
-├── stores/equipmentStore.ts
-├── schemas/equipmentSchema.ts
-├── types/equipment.ts
-└── utils/equipmentFormat.ts
-```
+- 沿用紧凑 Popover，两个操作按钮使用官方 sm 并排显示。底部改为「最近活动」，按[最近活动契约](../../../../../docs/api/README.md#新版-mcp-最近活动)展示最近 3 个名称、调用中或相对时间。隐藏版本号，未提供名称显示「未知客户端」。
+- 打开时订阅当前运行时的活动通知，合并刷新，关闭后解绑。前端已完成类型检查、专项测试和构建。实机只读调用结束后确认后端仍返回 codex-mcp-client。此前活动列表即时清空的验收记录仅描述旧行为。
 
-先读 Vue 文件的 `<template>` 找操作入口，再读 `<script setup lang="ts">` 中的事件与状态，最后看 `<style scoped>`。组件通过 props 接收数据、emit 通知上层。文件名直接表达业务用途。按[代码语言规范](../../../../../docs/development.md#代码语言规范)和[测试语言规范](../../../../../docs/testing.md#测试语言规范)使用英文注释和用例描述。复杂流程的中文讲解保留在开发文档和 Feature 中。
+## 设备模块的阅读路径
+
+从 [EquipmentPage.vue](../../../../../src/frontend_new/src/features/equipment/EquipmentPage.vue) 的模板、事件处理和局部样式开始，追踪 props、emit、v-model 与状态所有权。以下是现有前端示例，具体接口须按资源 Phase 1 再核对。
 
 ```text
-设备管理 → EquipmentPage.vue → EquipmentForm.vue 点击保存
-  → useEquipmentForm.ts 校验输入、管理提交状态
+设备管理 → EquipmentPage.vue → DeviceForm.vue 点击保存
+  → useEquipmentEditor.ts 校验输入、管理提交状态
   → equipmentService.ts 组装创建设备请求
   → api/client.ts → 宿主 fetchApi → POST /astrophoto/v1/equipment
-  → equipmentSchema.ts 校验返回记录
-  → 更新列表或共享 Store → EquipmentList.vue 显示结果
+  → equipmentService.ts 校验返回记录
+  → DeviceDetails.vue 展示保存结果 → 返回时刷新 EquipmentTree.vue
 ```
 
-- 表单失败时保留输入和字段提示。等待响应时阻止重复提交。区分请求失败、响应格式异常与写入结果未确认，不能直接重发可能已成功的创建操作。
-- 由交互层决定通知、弹窗和离开确认。Service 不操作 UI。TypeScript 描述编译期数据结构，Schema 校验外部数据。可从 Schema 推导的类型避免重复声明。
-- 局部状态用 ref、reactive，派生值用 computed，监听副作用用 watch。跨组件交互可提取 Composable。只在多个页面需要共同读写时引入 Store，避免重复维护宿主画布和后端权威数据。
-- 请求失效、切页、重连和卸载时按所有权处理取消、旧响应、订阅及计时器。退出页面不能误停已有后台任务。
+- [设备目录](../../../../../src/frontend_new/src/features/equipment/) 中，`useEquipmentList.ts` 和 `equipmentTree.ts` 负责查询与建树，`DeviceSpecifications.vue` 负责参数。对照旧 [EquipmentPage.tsx](../../../../../src/frontend/src/features/equipment/pages/EquipmentPage.tsx)、[字段定义](../../../../../src/frontend/src/features/equipment/components/deviceSpecifications.ts)、`equipmentFields.tsx`、`OpticalTrainEditor.tsx`、`OpticalTrainDetails.tsx` 和 [api.ts](../../../../../src/frontend/src/features/equipment/api.ts) 核对单位、默认值、联动及组合引用。[旧宿主用例](../../../../../src/frontend/tests/host/equipment-host.mjs) 仅作风险清单。
+- 对比官方 SingleSelect 与旧 ComfySingleSelect 的搜索、空值、单项禁用、异步改名、键盘与焦点。字段提示用组件验证，重复提交和迟到响应用 Composable，差异计算及响应校验用 Service 或 Schema，导入中快速创建设备用跨业务集成。页面仅验证组合风险。
 
-### 设备接入的前置判断
+### 阶段 4.4 接手清单
 
-- 对比官方 SingleSelect 与原版 ComfySingleSelect 的搜索、空值、单项禁用、异步改名、键盘和焦点。整体禁用不能代替单项禁用。验证必要差异后再决定是否适配。
-- 暂不引入 Vue Router、Axios 或完整 Tailwind 构建工具链。Pinia、Zod 仍需由真实跨页面状态或重复解析需求证明价值。
-- 测试环境与命名按[测试设计](../../../../../docs/frontend_new.md#9-测试设计)执行。优先文件级并行，先隔离共享状态、计时器与宿主资源，无法隔离时串行。CI 分片和整体调度留到重构后统一优化。
+原 4.4 删除和 4.5 组合详情与编辑转入资源 Phase 1。以下是待核实的设计与验收建议，不是当前已接通的后端契约。
 
-### 设备保存的测试取舍
-
-| 独立风险 | 首选验证位置 |
-| --- | --- |
-| 名称无效时提示是否可见，失败后输入是否保留 | 表单组件 |
-| 重复提交、切页后旧响应覆盖新状态 | 持有异步流程的 Composable |
-| 请求差异计算、响应字段或错误语义变化 | 实际负责转换或校验的 Service、Schema |
-| 从素材导入进入设备创建后丢失已选文件 | 跨业务集成 |
-
-仅当页面组合存在独立风险时增加页面测试。纯类型交给 TypeScript 检查。避免在页面、组件、Composable 和 Service 重复断言同一句错误提示。
-
-### Software 例外
-
-```text
-src/astrophoto_software/basic_nodes/
-├── frontend/
-│   ├── BasicNodesSettings.vue
-│   ├── BasicNodesSummary.vue
-│   ├── service.ts
-│   ├── types.ts
-│   ├── index.ts
-│   └── locales/{zh,en}.json
-├── nodes/
-├── tests/
-│   ├── frontend/
-│   │   ├── BasicNodesSettings.test.ts
-│   │   └── BasicNodesSummary.test.ts
-│   ├── integration/
-│   └── host/
-├── bundle.py
-├── environment.py
-└── registry.py
-```
-
-公共软件管理页负责挂载。卡片主体进入详情，右侧开关独立操作。请求成功后同步目录、原生搜索和 MCP。忙碌时保持开启并提示原因。所有依赖具体 Software 的场景、样本和夹具均留在对应 Software 的 tests 内，包括跨模块、真实宿主及发行验证。已有组合测试可继续保留，不为示例文件名强行拆分。
-
-Software 复用公共前端工具链和环境分层，专属前端用例仍在自身 `tests/frontend/`，公共前端就近存放规则不改变这一边界。
+1. **删除影响**。从 [DeviceDetails.vue](../../../../../src/frontend_new/src/features/equipment/components/DeviceDetails.vue) 和 [equipmentService.ts](../../../../../src/frontend_new/src/features/equipment/services/equipmentService.ts) 开始。当前已有 `impact`、`delete` 和 204 解析。对照 [impact.py](../../../../../src/astrophoto/equipment/impact.py) 核实组合、素材、素材属性三类引用。建议按“读取影响 → 宿主确认 → 携带此次 token 删除 → 回读目录”走查。取消不写入，确认后引用变化需重新预检，不重放旧 token。删除结果未知时先按 ID 核对，不能因网络失败直接再删。
+2. **草稿所有权**。沿 [registerExtension.ts](../../../../../src/frontend_new/src/app/registerExtension.ts) → [mountSidebar.ts](../../../../../src/frontend_new/src/features/sidebar/mountSidebar.ts) → Sidebar → EquipmentPage → DeviceForm 追踪。切内部页签、进入设置、宿主销毁整个侧栏、重新挂载和重启进程分别验证。KeepAlive 只覆盖同一 Vue 应用。若恢复未完成编辑，一并考虑原始修订、手动命名标记与未确认提交，恢复时不得自动写入。未确认跨重启持久化需求。
+3. **外部修改**。复用 `astrophoto.resources.changed`、双身份和重读机制。旧 `astrophoto.equipment_changed` 只作对照。覆盖 MCP 修改、删除当前对象、漏事件及重挂。浏览页刷新，编辑页保留输入，不用新版本号绕过冲突。
+4. **联调**。按新契约核对引用、删除影响和确认语义，仅清理当轮授权的临时记录。历史示例数量不作固定夹具，不按名称批量清理。
 
 ### 阅读与学习顺序
-
-学习以能读懂代码、判断改动影响和审查测试为目标，无需独立手写实现。工程先搭建基础设施，学习从可见的“保存设备”操作开始。下表的阶段标明可对照的交付物。
 
 | 顺序 | 学习内容 | 对照阶段 | 读完应能回答的问题 |
 | --- | --- | --- | --- |
@@ -214,57 +164,37 @@ Software 复用公共前端工具链和环境分层，专属前端用例仍在�
 | 9 | Vitest 与 Playwright | 1、4、5 | 哪条用例能证明保存失败后输入仍在？哪些结论需要真实宿主？ |
 | 10 | Vite、pnpm 与 CI | 1、6 | 测试在哪里收集？类型检查、构建和发行检查各能发现什么问题？ |
 
-每阶段交付时选一个实际改动，按“用户行为 → 文件与函数 → 数据变化 → 对应测试”讲解，说明拆分理由和未覆盖风险。阶段 4 对照保存成功与失败两条路径，阶段 5 用另一业务检查这套阅读方法是否仍然适用。
-
 ## 影响文件与实施顺序
 
-以下六阶段已确认。每批同步维护调用方、测试和相关说明。设备管理示范经用户确认可读性、交互和测试组织后，再推广到其余模块。
+阶段 1～4 的入口与交付条件对应[当前状态](#当前状态)和下方 S1～S8。阶段 5～6 是原重构计划，实际开工顺序由用户按资源业务安排。
 
-| 阶段 | 主要文件与改动 | 完成条件 |
-| --- | --- | --- |
-| 1 工程基础设施 | `src/frontend_new/{vitest.config.mts,tsconfig.json,eslint.config.mjs,vite.config.mts,package.json}`、测试 setup、路径别名 | 记录构建入口、现有失败和用例清单。验证新旧位置过渡期无漏收或重复收集，生产包排除测试。跨目录依赖的剩余验证见下方。 |
-| 2 公共通信层 | 选择方案 B，`src/frontend_new/src/api/` 分离 Client、Transport、错误与类型。由 `src/host/comfyApi.ts` 注入宿主请求，接入状态查询与诊断 | 验证 JSON、上传、下载、取消、超时、错误和请求编号。宿主节点定义获取在阶段 5 的 Nodes 批次统一，画布桥随 Workflow 迁移。 |
-| 3 公共视觉与组件 | `src/frontend_new/src/{shared,styles,features/sidebar}/` | 核对选择器行为，统一字体、字号、颜色、间距以及按钮、输入框和弹窗的使用方式。复用宿主组件，验证等价后移除重复实现。 |
-| 4 设备管理示范 | 对照 `src/frontend/src/features/equipment/pages/EquipmentPage.tsx`，在 `src/frontend_new/src/features/equipment/` 实现 `EquipmentPage.vue` 及配套模块 | 贯通增删改查、表单状态、校验、错误、离开确认、草稿恢复与双语。结合就近测试、跨模块集成和真实宿主验证 S1–S4、S8。 |
-| 5 其他业务推广 | `src/frontend_new/src/features/`、`node_components/`、宿主适配层及各 Software 自有目录 | 按下方顺序逐项迁移 TSX 和相关测试，保留动态挂载、拖拽、参数、预览和宿主交互。验证 S3–S5。 |
-| 6 整体清理与验收 | 对照旧用例清单补齐有效场景，更新前端、测试、Software 文档与测试 README | 完成 S1–S8、新旧界面对照与用户验收后再替换。确认无 TSX 消费方后移除 JSX 插件。 |
+| 迁移对象 | 新工程落点 |
+| --- | --- |
+| 扩展与侧栏 | `frontend-entry.ts` → `src/main.ts` → `src/app/registerExtension.ts` → `src/features/sidebar/mountSidebar.ts` |
+| 公共通信 | `src/api/` 与 `src/host/comfyApi.ts`，具体请求与解析移入对应业务 |
+| 公共组件 | `src/shared/ui/index.ts`、`src/shared/components/`，侧栏布局由 `src/features/sidebar/` 持有 |
+| 旧集中测试 | 按验证目标分配到源码旁、`tests/integration/` 或独立宿主验证入口，Software 始终在自身目录 |
 
-最终替换前核对双方未提交改动。获准实施且全部模块验收通过后，移除旧 `src/frontend/` 与 `js/`，将 `src/frontend_new/` 和 `js_new/` 分别恢复为正式目录名。删除临时开关，恢复固定 `WEB_DIRECTORY = "./js"`。同步构建路径、锁文件、CI、发行范围与文档，重新构建并复核 S4、S6、S7，确保仅交付一套前端。
-
-**尚未闭环的工程验证**
-
-已用 Node 按导入文件位置解析 `@vue/test-utils`。新旧前端各自的 `tests/setup.ts` 能找到自身依赖，Basic Nodes 的 `tests/frontend/software.test.ts` 返回 `MODULE_NOT_FOUND`。这能证明跨目录解析差异，尚不能确认[原 CI 失败](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/49819737658)的完整根因。阶段 5 接入 Software 时独立复验，阶段 6 核对新版 CI 与发行范围。
-
-**阶段 5 的推广顺序**
-
-Settings（配置与状态）→ Storage（文件与数据）→ Assets（素材筛选与导入）→ Nodes（注册与交互）→ Preview（图像与资源释放）→ Software（扩展启停）→ Workflow（画布与宿主集成）。按业务能力划分批次，沿用实际模块归属。
-
-Software 批次将 `src/astrophoto_software/basic_nodes/frontend/BasicNodesSettings.tsx` 拆为同目录的设置与摘要 Vue 组件，评估拆分 `api.ts`。保留注册、启停与双语，专属前端测试留在 `src/astrophoto_software/basic_nodes/tests/frontend/`。
+- **阶段 5**。Settings（配置与状态）→ Storage（文件与数据）→ Assets（素材筛选与导入）→ Projects（项目树与素材引用）→ Nodes（注册与交互）→ Preview（图像与资源释放）→ Software（扩展启停）→ Workflow（画布与宿主集成）。按业务能力划分批次，沿用实际模块归属。保留动态挂载、拖拽、参数、预览及事件清理。涉及具体软件的样例、跨模块与发行测试均在各软件目录独立运行。
+- **跨目录风险**。已用 Node 按导入文件位置解析 `@vue/test-utils`。新旧前端各自的 `tests/setup.ts` 能找到自身依赖，Basic Nodes 的 `tests/frontend/software.test.ts` 返回 `MODULE_NOT_FOUND`。这能证明跨目录解析差异，尚不能确认[原 CI 失败](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/49819737658)的完整根因。阶段 5 接入 Software 时独立复验，阶段 6 核对新版 CI 与发行范围。
+- **阶段 6**。核对新旧测试清单、独立与并行执行、真实业务 E2E、代理、CI、打包及文档。CI 分片和整体调度留到重构后优化。确认无 TSX 消费方后才移除 JSX 插件。早期方案拟删除旧工程、将新版目录改回 `src/frontend/`、`js/` 并调整 `WEB_DIRECTORY`。此操作仍需单独确认，执行前检查共享改动，同步锁文件、构建、CI、发行范围和文档，复核 S4、S6、S7。
 
 ## 验收场景
 
-以下保留完整验收目标。部分通过仅代表已验证的子场景，不能替代阶段 6 的整体复核。
+阶段 4 重点看 S1～S4、S8，阶段 5 看 S3～S5。局部通过只覆盖对应风险，不替代阶段 6 整体验收。
 
 | 场景 | 输入与操作 | 预期结果 | 当前证据 |
 | --- | --- | --- | --- |
 | S1 可读性，R1、R2 | 从设备保存按钮开始阅读 | 可沿事件定位交互、请求、响应校验、状态与测试，无多余转发。 | 待阶段 4 代码走读 |
-| S2 设备管理，R2 | 模拟成功、重名、失败、慢请求和切页 | 列表正确更新，草稿不丢失，旧响应不覆盖新数据。 | 待阶段 4 业务验证 |
+| S2 设备管理，R2 | 模拟成功、重名、失败、慢请求和切页 | 列表正确更新，草稿不丢失，旧响应不覆盖新数据。 | 创建、编辑、冲突、结果核对和切页已有模拟及组件验证。公共重连、换库保护已由 Probe 实测。设备接口、跨挂载与外部修改仍需业务联调 |
 | S3 跨模块，R2、R5 | 素材导入中创建相机和设备组合 | 原文件选择保留，正确关联新设备，失败后可继续编辑。 | 待设备与素材联调 |
-| S4 宿主与样式，R3、R4 | 在真实宿主切换语言、搜索、拖拽、选择空值、预览和重连 | 控件可操作，样式一致，无重复事件或过期视图。由用户确认界面。 | 部分通过。视觉基准已确认，完整交互、画布与重连待验证 |
-| S5 软件，R3、R6 | 在独立 Software 测试中启停基础节点，覆盖忙碌拒绝 | 卡片、目录、MCP 与后端状态一致，已有画布与 Core 行为保留。 | 待阶段 5 独立验证 |
+| S4 宿主与样式，R3、R4 | 在真实宿主切换语言、搜索、拖拽、选择空值、预览和重连 | 控件可操作，样式一致，无重复事件或过期视图。由用户确认界面。 | 部分通过。4.3.3 布局、Phase 0 工作台人工验收及真实重连已通过。画布拖放和业务预览仍待验证 |
+| S5 软件，R3、R6 | 从设置进入软件管理，在独立 Software 测试中验证启停、忙碌拒绝和启动失败 | 卡片、扩展目录、原生节点库与搜索、MCP 和后端状态一致。停用隐藏、重启用恢复，忙碌拒绝不改变状态，画布与 Core 不受影响。 | 待阶段 5 独立验证 |
 | S6 工程，R5–R7 | 比较收集清单，运行类型、静态、组件、构建、代理与打包检查 | 迁移无漏测，删除用例有理由，生产包无测试依赖。区分模拟与实机结论。 | 部分通过。新版本地检查通过，最终代理、CI 与发行切换待验证 |
 | S7 环境与收集，R5、R6、R8 | 干净安装后分别用冷、热缓存运行公共前端和 Software 用例 | 无依赖扫描失败或意外重载。每个目标用例在预期环境收集一次，Software 用例可独立执行。 | 部分通过。公共前端冷、热运行通过，Software 和完整迁移清单待核对 |
 | S8 隔离与审查，R8、R9 | 比较独立运行和并行运行，并从设备保存按钮回查实现与测试 | 结果一致，无残留状态、计时器或订阅。能说明每个断言覆盖的风险及其所属层。 | 部分通过。挂载释放与独立控件已有测试，完整并行对照及设备走读待完成 |
 
 ## 已交付的设计与评审结论
-
-### 阶段 1～3
-
-- 阶段 1 建立独立前端工程。根 `__init__.py` 按进程选择资源，`.gitignore` 排除新产物，`.comfyignore` 排除新工程和新产物。未改变共享启动脚本。Vitest 已按 Node.js、happy-dom、Chromium 分项目收集。
-- 阶段 2 采用方案 B。由宿主适配注入发送函数，业务 Service 负责数据契约。详见[通信入口与数据流](../../../../../docs/frontend_new.md#4-分层与数据流)。启动状态查询保留到正式状态消费者接入时再评估。
-- 阶段 3 采用统一组件导出、宿主主题变量与 Scoped CSS。侧栏保留独立 Vue 挂载及清理，尚未证明直接改为宿主 Vue 注册能保留相同的运行时与国际化行为。
-- 用户认可新版参数侧栏的标题、页签、分组、字段对齐、间距、开关和滑块联动。后续模块沿用[视觉规范](../../../../../docs/frontend_new.md#6-默认视觉规范)和[组件选型](../../../../../docs/frontend_new.md#7-组件选择速查)，不把演示参数当成正式需求。
-- `SidebarPreview.vue` 及参数、素材、设备、任务和星点对比示例只用于控件展示。保留到对应正式界面可对照验收后，再清理演示状态、翻译、无消费者的导出及专属测试。保留独立公共控件测试，不将隐藏页同时挂载作为正式业务默认策略。
 
 ### 两轮代码评审
 
@@ -276,16 +206,65 @@ Software 批次将 `src/astrophoto_software/basic_nodes/frontend/BasicNodesSetti
 | 第二轮空值裁决 | Chromium 实测清空后按 Enter、Tab 或失焦均恢复合法值，后续步进正常。保留回归用例，不增加重复的生产恢复分支。 |
 | 第二轮第二批 | 网络计时止于正文读取，解析期间可取消等待。竞争测试复现先超时再取消时的误分类，已改为保留首因并验证迟到响应。移除无消费者的 `comfy:api` 构建映射。 |
 
+### 全量评审与三批优化
+
+2026-12-17，用户确认第一层布局后，按 Comprehensive 模式评审整个 `src/frontend_new/`。4 名 GPT-6.3 Astra xhigh Reviewer 独立核对，主审裁决 0 项 P0、4 项 P1、8 项 P2。评审本身只读，用户另行授权实施前三批，保留已验收布局。
+
+1. **业务可靠性**。设备写入超时、断线或回执损坏时冻结提交快照，新增按原名、编辑按 ID 只读核对，比较类型、字段与适用修订。核对失败保留草稿，不自动重发。放弃冲突或未确认编辑后不复用旧详情。收藏识别宿主正常返回的 `refused`、`indeterminate`，回读内存不等于落盘。任务区识别直传 `binding_error` 及保留检查点的错误，避免误报完成或持续高频轮询。详见[宿主写入回执](../../../../../docs/frontend/runtime.md#宿主写入回执)。
+2. **边界与测试**。Chromium 复现单独输入负号后原值丢失。设备数字框以 `null` 保持受控，区分主动清空和不完整数字。设备页原有独立能力查询已由工作台共享状态替代。补强分页失败、不同类型筛选、旧响应、组合成员换序、收藏回读及键盘焦点测试。
+3. **简化**。FilterDropdown 每次派发新对象。官方树行样式由 `shared/ui/index.ts` 从 Design System 公开路径导出，Vitest 预构建同步调整。删除本地样式副本、无效节点分区和点击转发，公共树点击仍由设备使用。
+4. P2-06、P2-07 已完成[第三批专项验证与实现](#第三批目录性能治理)，本轮人工验收另记。
+
+### 已验证的排查经验
+
+- 进入设置后丢失搜索词时检查 `KeepAlive` 是否直接缓存业务组件及其 key，分别核对展开、滚动和搜索。虚拟行焦点按设备 ID 等待 `EquipmentTree.vue` 的 `focusMounted`，在动画帧恢复，筛掉目标后才回退搜索框。Reka 虚拟器 `textContent` 接收条目，插槽使用 `item.value`。
+- 素材视图切换曾触发只读属性错误，`AssetsPage.vue` 仅局部关闭 ToggleGroup 的 `rovingFocus`，保留单选和禁止空选。升级后复测三视图与键盘。
+- 参考仓 1.59.6、类型包 1.59.1 与实机前端 1.61.21 是当时排查线索，不是版本限制。真实回执和主题以目标安装包为准。Vite 首次重载及浮层层级排查见[常见问题](../../../../../src/frontend_new/README.md#7-常见问题)和[样式所有权](../../../../../docs/frontend/design.md#样式所有权)。实测布局用相对面板左边界比较，临时 CSS 不留在工程。
+
 ## 验证记录
 
-以下为此前执行的阶段性证据，不代表后续工作树或远端 CI 的结果。运行命令见[工程操作手册](../../../../../src/frontend_new/README.md#5-测试与验证)。
+以下按当时的工作树记录。专项包含在相应全量内，各轮数字不累加，也不代表今天的测试总数。历史 `.artifact/` 路径为复现线索，文件清理后可能不存在。前端本地结果不包括独立 Software 或远端 CI。
 
-- 阶段 1 冻结安装、类型检查、ESLint 和构建通过。两个实例的 JS 分别与对应目录一致。Registry 构建与复核通过，当时的 303 个文件只包含原版前端，未发布。
-- 阶段 2 使用 Node 加载新 Client 与状态 Service，注入本地 GET 发送器。状态请求返回 200，额外查询参数被忽略。无效设备 ID 返回 422 和 `EQUIPMENT_VALIDATION_FAILED`，错误对象与响应头请求编号一致。上传、下载、超时与诊断失败使用模拟验证。
-- 第一轮优化后 13 个文件、39 个用例通过。第二轮两批完成后，源码与测试类型检查、ESLint、Vite 构建通过，常规与冷缓存全量运行均为 13 个文件、49/49 通过。隔离实例重启后状态接口的数据根正确，JS 和 CSS 哈希与新版产物一致。
-- 已有界面确认只覆盖用户实际查看的视觉基准。真实业务 E2E、Software 独立接入、新版远端 CI 与最终发行验收仍未完成。
+### 工程基础与工作台
 
-## 关键变化
+| 时点 | 结果及边界 |
+| --- | --- |
+| 阶段 1 | 冻结安装、类型、ESLint、构建通过，两个实例 JS 分别匹配。原入口按进程选择资源，Git 忽略新产物，发行排除新工程与产物。当时 Registry 构建与复核通过，303 个文件，仅含旧前端，未发布。 |
+| 阶段 2 | Node 经本地 GET 得到状态 200，额外参数被忽略。无效设备 ID 返回 422 和 `EQUIPMENT_VALIDATION_FAILED`，请求编号一致。上传、下载、超时与诊断失败使用模拟响应。 |
+| 阶段 3 及两轮优化 | 用户确认参数侧栏标题、页签、分组、字段对齐、间距、开关及滑块联动。首轮 13 文件 39/39，第二轮常规及冷缓存均为 13 文件 49/49，类型、lint、构建、数据根及 JS/CSS 核对通过。演示参数不作为业务需求。 |
+| 4.3.1 | 移除参数、星点对比与任务演示，保留独立控件测试。81 项通过，中英文覆盖 220、320、480px。任务区按能力只读展示导入回执。 |
+| 4.3.2 | 类型、lint、构建及常规和冷缓存均通过，27 文件 92/92。8189 实际样式复核悬停和收藏排版，核对 JS/CSS 及 50 个节点。收藏写入使用模拟设置，真实持久化异常仍未验证。 |
+| 4.3.3-H | 32 文件 101/101，类型、lint、构建通过。实际 CSS 与模拟接口复测中英文三种宽度，用户确认第一层布局。设备组合有数据的情况使用模拟记录。 |
+| 全量评审后三批 | 常规及 `--no-cache` 均为 33 文件 114/114，类型、lint、构建通过。实际 CSS 加测 10 个 Chromium 用例。本批与 4.3.3-H 各自核对 8189 的 JS/CSS 哈希，历史实例均只读查到 5 台设备、0 个组合、50 个节点。未写真实收藏、设备或画布。 |
+| 设备布局恢复 | 工具栏及六个目录不可用时仍可见，专项 21/21，类型、lint、构建通过。未证明新版设备服务已接入。 |
 
-- 2026-12-16，确认业务优先、模块内分层、局部测试就近、跨业务测试集中。以读懂实现和审查交付为学习目标。
-- 2026-12-17，将通信与视觉基础提前到设备示范之前，Software 并入阶段 5。保留共享工作树，撤销原地替换，改为独立目录重建与隔离实例对照。测试随业务迁移，最终统一切换。
+### Phase 0 实施交接
+
+[归档结论](../../../completed/refactor/2026-12-18_AstroPhoto应用运行时与公共基础设施建设/log.md)与[验收明细](../../../completed/refactor/2026-12-18_AstroPhoto应用运行时与公共基础设施建设/05_Acceptance/acceptance.md)为跨端依据。34 项结案，32 项通过（含 A21）。A03 接受映射盘与权限拒绝的模拟覆盖。A04 接受原生 KeyboardInterrupt 未调用清理钩子的已知限制，显式排空验证通过。下表保留前端独立证据，不重复维护全局验收矩阵。
+
+| 前端环节 | 当轮验证与修复 |
+| --- | --- |
+| A 状态契约 | EX01～04、08～09，专项 28/28、Node 93/93。保留能力缺失、不可用与可用三态。 |
+| B 请求保护 | 专项 54/54、Node 119/119、组件 29/29。测试夹具改用 ES2022 可用的延迟 Promise。查询代次与目标身份分离，旧操作不换绑。 |
+| C 宿主订阅 | 首轮 8/9，销毁后应返回 InvalidTargetError，另直接检查 AbortSignal。复测 9/9、Node 128/128、组件 29/29，含安装失败回滚与解绑。 |
+| D 同步 | 专项 11/11、Node 139/139、组件 29/29。合并连续通知、保留尾部补查，异库清空旧展示，同目标刷新失败可标记旧数据。 |
+| E 草稿 | 专项 24/24、Node 163/163、组件 29/29。模拟双库、旧确认和丢回执。稳定修订对象仅在新读成功后替换，核对值一致不能证明本次写入成功。 |
+| F 反馈 | 6 文件首轮 25 项通过、2 项 Chromium 失败。Message 加入预构建后 2/2 通过。区分离线和身份过期，覆盖窄栏、键盘、请求编号与未知回执。 |
+| G1～G5 | 严格校验本机 URL（保留显式 :80），409 只复查一次，区分重新查询与重试启动。中英文提示词只注入当前地址。常规 51 文件 297/297，类型、lint、常规及隔离构建均通过。 |
+| 浮层与过渡入口 | 18188 中英文紧凑方案 A 实测 320 × 195px，按钮各 143 × 32px，专项 12/12，用户认可。迁至 8189 后首轮 77/78，补齐测试环境宿主层级样式并修复刷新焦点，失败项通过。原匿名会话处理仅属该过渡阶段。 |
+
+A～F 各轮相关类型检查与 lint 已通过。B 的局部证据对应 A02、A05～08、A16～18、A20，C/D 对应 A14～18，E 对应 A07、A08、A16～18。重现测试见[工程命令](../../../../../src/frontend_new/README.md#5-测试与验证)。现行规则见[同步与草稿](../../../../../docs/frontend/runtime.md#资源变更与草稿恢复)及[状态契约](../../../completed/refactor/2026-12-18_AstroPhoto应用运行时与公共基础设施建设/02_Contracts/status.md)。
+
+### Batch 2 真实 Probe 联合验收
+
+- Batch 1 窗口 `window-7ad88b9bd8` 已关闭。10 项离线校验和 1 项真实 Node GET 通过，双身份一致，存储 ready、MCP stopped、能力为空。
+- Batch 2 仅在 `tests/e2e/mcp-entry.ts` 注册 GET、PATCH `/test/probe`。ProbePanel 复用 B～E，作用域 equipment。复现见[Probe 双向联调](../../../../../docs/testing.md#probe-双向联调)。测试类型及受影响文件 ESLint、隔离构建通过。[probe.spec.ts](../../../../../src/frontend_new/tests/e2e/probe.spec.ts) 真实 Chromium 联合用例 1/1 通过。窗口 `joint-297c2059b4`，证据位于 `.artifact/tests/e2e/joint-297c2059b4/` 的 ready.json、frontend.json、discover-0ac0416148.json、set-6599928d5b.json、get-44af056c9e.json、joint.json。临时证据随开发产物清理。
+- A14 通过。四入口、指南、分类、Probe 操作及 Skill 发现后，浏览器读取 before / 1，MCP 提交 from-mcp / 2，WebSocket 触发重读并保留 unsaved 输入。以最新版本 2 在页面 PATCH from-http，第二次通知触发 GET，页面、MCP 和 SQLite 均为 from-http / 3。四个浏览器请求均 200，两个通知仅含本轮双身份和 scope。未靠轮询或 PATCH 回执更新页面。A15 正常提交分支有实证，回滚、竞争、投递异常沿用后端专项。窗口关闭，启动器退出 0，18188、8766 与根锁释放，未影响 8188、8765。
+
+### 运行时收敛与真实恢复验收
+
+- Sidebar.vue 持有唯一状态，设备页消费快照并将重查交还侧栏，移除 statusService.ts 和页面级重复请求。更新前端指南和回归断言。基线 4fa5acc7 加工作树，专项 EquipmentPage、Sidebar、status.test.ts 共 8 文件 59/59，类型、相关 lint、常规与测试构建通过。
+- 专用 18189 / 18766，复用后端测试装配及宿主 Python 环境。在 fe-recovery-1797585803928-a 中真实占用端口，界面显示 18766 占用且无地址，释放后一次 POST、重查摘要和详情恢复。用测试门控延长两个真实 FastMCP usage_guide 请求，刷新活动列表从 First、Second（2.7）到 Second，再为空。未伪造活动数据。对应 A12、A24、A33～36 的历史界面分支，当前已改为最近活动。
+- 同一 Chromium 页面经历真实断开和同库重启，运行身份改变，草稿保留，延迟确认失效。首次回切误读上次就绪文件，改为等待目标库新的 runtime_id。复测发现 Probe 页未作废悬挂确认，补充修订变化及输入时的失效处理。A08、A17 相关 A→B→A 验证见 `.artifact/tests/e2e/fe-recovery-1797585978610-a/recovery.json`。异库同 ID 不显示旧草稿，回切仍禁止旧提交，显式恢复后仅一次 PATCH。SQLite 原库 saved-after-restore / 2，另库 before / 1。专用宿主已关闭。
+- 8188 通过原启动脚本重启，数据根身份未变，实际 JS/CSS 与 js_new 一致。独立 Chromium 中文四页签、素材三视图、设备和任务不可用、软件设置往返、节点搜索保持、连接 AI 地址与提示词为 8765、刷新与 Esc 焦点返回通过。只读 HTTP 观察为一次 /status、两次 /mcp，均 200，无页面异常。未操作用户画布，未接入 Equipment 新业务，A21 后续已由用户确认通过。
+- 隔离连接窗口 `mcp-visual-p79dohf8` 使用独立构建 `frontend-mcp` 和唯一 isolated 扩展，无 Probe。状态与详情 200，JS/CSS 字节一致，提示词和地址均为 8766。FastMCP 发现四入口，指南可读、分类为空。此轮未验证个人客户端配置或系统剪贴板，专用窗口已关闭。
