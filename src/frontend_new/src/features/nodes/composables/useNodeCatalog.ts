@@ -13,7 +13,7 @@ const sortKey = 'AstroPhoto.NodeLibrary.SortBy'
 const source = (node: CatalogNode) => node.categories[0] ?? 'AstroPhoto'
 
 export function useNodeCatalog() {
-  const { t, locale } = useI18n()
+  const { locale } = useI18n()
   const catalog = inject(catalogKey)!
   const nodes = shallowRef<CatalogNode[]>([])
   const loading = ref(false)
@@ -23,12 +23,12 @@ export function useNodeCatalog() {
   const expanded = ref<string[]>([])
   const matches = ref<string[]>([])
   const nodeFilters = ref<Record<string, boolean>>({})
-  const sortOrder = ref(localStorage.getItem(sortKey) === 'alphabetical' ? 'alphabetical' : 'original')
-  watch(sortOrder, value => localStorage.setItem(sortKey, value))
-  const sortingOptions = computed(() => [
-    { value: 'original', label: t('originalOrder') },
-    { value: 'alphabetical', label: t('alphabetical') },
-  ])
+  const sortOrder = ref<'original' | 'name'>(localStorage.getItem(sortKey) === 'name' ? 'name' : 'original')
+  const direction = ref<'asc' | 'desc'>(localStorage.getItem(sortKey + '.direction') === 'desc' ? 'desc' : 'asc')
+  watch([sortOrder, direction], ([field, order]) => {
+    localStorage.setItem(sortKey, field)
+    localStorage.setItem(sortKey + '.direction', order)
+  })
   let current: AbortController | undefined
   let active = false
 
@@ -76,7 +76,7 @@ export function useNodeCatalog() {
     })
   })
   const root = computed(() =>
-    buildTree(visible.value, 'all', sortOrder.value === 'alphabetical', categoryLabel),
+    buildTree(visible.value, 'all', sortOrder.value === 'name' ? direction.value : undefined, categoryLabel),
   )
   watch(root, tree => { matches.value = collectFolderKeys(tree) })
   const expandedKeys = computed({
@@ -108,6 +108,6 @@ export function useNodeCatalog() {
 
   return {
     initialLoad, failed, refresh, searchQuery, nodeFilters, nodeFilterLabels,
-    sortOrder, sortingOptions, visible, root, expandedKeys,
+    sortOrder, direction, visible, root, expandedKeys,
   }
 }

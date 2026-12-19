@@ -14,6 +14,7 @@ from ..core.config.mcp import MCP_HOST
 from ..database.session import Database
 from ..mcp.discovery import Catalog
 from ..mcp.lifecycle import Listener
+from ..storage.layout import StorageLayout
 from .events import publish_activity, publish_change
 
 _APPLICATION = web.AppKey("astrophoto.application", Application)
@@ -55,7 +56,7 @@ def _production_catalog(app: Application) -> Catalog:
 
 def load_extension(
     *,
-    services: Callable[[Database], object] | None = None,
+    services: Callable[[Database, StorageLayout], object] | None = None,
     listener_factory: Callable[..., Listener] | None = Listener,
     routes: Sequence[Route] = (),
     catalog: Callable[[Application], Catalog] = _production_catalog,

@@ -37,17 +37,9 @@
 
 上例是 100 张独立 Image 的逐项回执。序列按一份整体发布，文件进度与正式登记数量分开。
 
-## 单份与批量素材填写
+## 素材资料与校准资格
 
-用户在表单填写，Agent 使用自己的文件访问能力或外部知识取得明确值。项目没有供 Agent 提取原始文件头的接口。已知型号不能证明单次实拍值。缺少资料不要求自动补救。
-
-单份沿用 PATCH /assets/{id} 和 asset_update。批量建议 POST /assets/batch-update 与 asset_batch_update。只接受明确的 Asset ID、各自版本和要改的业务字段。省略保持，null 清空可选字段，不重写文件。会话归属使用独立的 assignments。示例只改选中的两项，不扫描其他素材。
-
-```json
-{"items":[{"asset_id":"image-a","expected_version":3},{"asset_id":"image-b","expected_version":1}],"changes":{"capture_fields":{"gain":100}}}
-```
-
-同批去重并核实每项当前版本，非法输入或过期提交整批拒绝。成功返回实际修改的 ID 及最新版本。已填值只读展示，校准关系不随编辑改变。
+资料使用单份 PATCH /assets/{id} 和 asset_update，多份按用户指定的目标逐项处理。会话 assignments 独立。角色改变时允许调整校正建议，依最终差量核对输入关系，需解除时必须先确认。只有明确未校正的合格目标能绑定。四类 Master Image 自动归类，共用素材版本，启停不改处理历史。
 
 ## 素材交接
 

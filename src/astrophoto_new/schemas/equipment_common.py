@@ -7,7 +7,7 @@ from pydantic_core import PydanticCustomError
 
 from ..core.config.equipment import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from ..domain.equipment import EquipmentSort, ProfileStatus
-from .common import ResourceId, InputModel, OutputModel
+from .common import InputModel, OutputModel, ResourceId, SortDirection
 
 
 def _single_line(value: str) -> str:
@@ -26,8 +26,8 @@ OpaqueToken = Annotated[str, Field(pattern=r"\S")]
 UtcTimestamp = Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$")]
 RowVersion = PositiveInt
 Relation = Literal["equipment_setup"]
-UsageCounts = dict[Relation, NonNegativeInt]
-DeletionBlocker = Literal["equipment_setup", "capture_history"]
+UsageCounts = dict[Literal["equipment_setup", "asset"], NonNegativeInt]
+DeletionBlocker = Literal["equipment_setup", "asset"]
 
 
 class PageInput(InputModel):
@@ -39,7 +39,8 @@ class ListInput(PageInput):
     q: SearchText = ""
     exact_name: ProfileName | MISSING = MISSING
     status: ProfileStatus | Literal["all"] = "active"
-    sort: EquipmentSort = "original"
+    sort: EquipmentSort = "created"
+    direction: SortDirection = "desc"
 
     @model_validator(mode="after")
     def exclusive_search(self) -> Self:
@@ -75,8 +76,10 @@ class ProfileDetails(OutputModel):
     has_capture_references: bool
 
 
-class UsageItem(NamedProfile):
-    relation: Relation
+class UsageItem(OutputModel):
+    id: ResourceId
+    name: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+    relation: Literal["equipment_setup", "asset"]
 
 
 class UsagePage(OutputModel):

@@ -28,6 +28,8 @@ def tool_error(exc: AstroPhotoError, public_fields: frozenset[str], operation: s
             lookup = "equipment_setup_get" if operation.startswith("equipment_setup_") else "equipment_get"
             check = f"Use {lookup} with resource_id as id"
         error["message"] = f"{outcome} {check} on the original instance. Do not replay the write."
+    elif exc.code == ErrorCode.ASSET_FILE_UNAVAILABLE:
+        error["message"] = "Read asset_files to check the affected file. Do not infer a path or attempt repair without approval."
     elif exc.code == ErrorCode.REVISION_CONFLICT:
         error["message"] = "Read the latest version and reconcile the user's edits before writing."
 

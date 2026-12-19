@@ -8,11 +8,11 @@
 
 | 单件工具 | 组合工具 | 参数和结果 |
 |---|---|---|
-| equipment_list | equipment_setup_list | 可选 q 或 exact_name、status、sort、after、limit，设备另支持 type。返回摘要页和总数 |
+| equipment_list | equipment_setup_list | 可选 q 或 exact_name、status、sort、direction、after、limit，设备另支持 type。返回摘要页和总数 |
 | equipment_get | equipment_setup_get | id 或 name → 详情和当前版本 |
 | equipment_create | equipment_setup_create | 设备传 equipment_type、name、product_name，可选 notes、specifications。组合传 name 及 camera 或 camera_id，可选主镜、附件、滤镜、其他设备和备注。返回新详情 |
 | equipment_update | equipment_setup_update | id、expected_version 与差量字段 → 最新详情，含启停 |
-| equipment_usage | equipment_setup_usage | 两者均为 id 或 name。仅单件支持 relation 筛选。组合当前无上游使用位置，返回空页 |
+| equipment_usage | equipment_setup_usage | 两者均为 id 或 name。仅单件支持 relation 筛选。单件默认先列组合再列素材；组合列关联素材 |
 | equipment_deletion_impact | equipment_setup_deletion_impact | id 或 name → 影响、阻止项、可删时的确认凭据 |
 | equipment_delete | equipment_setup_delete | id、expected_version、confirmation → 报告已删除的目标 ID，HTTP 204 无正文 |
 
@@ -30,12 +30,12 @@
 
 | 操作后缀 | arguments | output | readOnlyHint |
 |---|---|---|---|
-| list | q? 或 exact_name?（仅档案全名）、status?、sort?、after?、limit?，单件另有 type?。可省略为 {} | Page<EquipmentSummary> / Page<SetupSummary> | true |
+| list | q? 或 exact_name?（仅档案全名）、status?、sort?、direction?、after?、limit?，单件另有 type?。可省略为 {} | Page<EquipmentSummary> / Page<SetupSummary> | true |
 | get | id 或 name | EquipmentDetail / SetupDetail | true |
 | create | EquipmentCreate / SetupCreateSelection | EquipmentDetail / SetupDetail | false |
 | update | id 加 EquipmentPatch / SetupPatchSelection 的字段，必须含 expected_version | EquipmentDetail / SetupDetail | false |
 | equipment_usage | id 或 name、relation?（仅 equipment_setup）、after?、limit? | UsagePage | true |
-| equipment_setup_usage | id 或 name、limit?。必须省略 relation。当前无后页，省略 after，传入非空游标返回 EQUIPMENT_VALIDATION_FAILED（after 为 invalid_cursor） | UsagePage，counts 为 {}、items 为 []、next_cursor 为 null | true |
+| equipment_setup_usage | id 或 name、after?、limit?。省略 relation，以 next_cursor 续页 | UsagePage，按素材 ID 升序，无引用时为空页 | true |
 | deletion_impact | id 或 name | Impact | true |
 | delete | id 加 DeleteInput 的两个必填字段 | {id:ResourceId} | false |
 
@@ -62,6 +62,8 @@ openWorldHint 均为 false。成功读 structured_content 的业务对象，不�
 ~~~
 
 隔离验证覆盖名称及 ID 混用、角色互斥、版本冲突、未匹配名称、停用保留和附件顺序。参见 [MCP 契约测试](../../../../../../tests_new/contract/mcp/test_setup_selectors.py) 和 [事务测试](../../../../../../tests_new/integration/services/equipment/test_setup_selectors.py)。
+
+列表按 created 或 name 排序，方向 desc 或 asc，默认 created + desc。续页保留相同筛选、排序依据和方向。修改方向时省略 after，从首页读取。设备与组合遵循同一[查询契约](http.md#查询与分页)。
 
 ## 调用样例
 
@@ -114,4 +116,4 @@ openWorldHint 均为 false。成功读 structured_content 的业务对象，不�
 
 先查影响。阻止时说明依赖和可选停用操作。允许时展示目标、影响和保留内容，取得针对本次范围的明确确认后才提交。令牌不能替代用户意图。删除完成按 ID 核实目标消失，组合删除后成员仍可查。
 
-参数错误定位字段；重名返回可供消歧的检索建议。过期版本先读最新内容并报告差异，不换版本强制覆盖。确认失效重新预检，影响变化重新确认。写入结果不明按 HTTP 恢复规则核对。保留关联编号，不将未确认操作报告为成功。
+参数错误定位字段；重名返回可供消歧的检索建议。过期版本先读最新内容并报告差异，不换版本强制覆盖。确认失效重新预检，影响变化重新确认。写入结果不明按 HTTP 恢复规则核对。保留关联编号，不将未确认操作报告为成功。 删除资格以本次影响查询为准。仅有历史使用时不拒绝删除，也不允许自行放行。类型修改和核心另存继续遵循历史保护。

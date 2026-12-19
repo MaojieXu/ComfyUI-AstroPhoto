@@ -2,28 +2,37 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui'
+import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
+import type { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import CalibrationPage from '../calibration/CalibrationPage.vue'
 import CaptureSessionsPage from '../captureSessions/CaptureSessionsPage.vue'
 import AssetLibrary from './components/AssetLibrary.vue'
 
 const { t } = useI18n()
-const views = { assetLibrary: AssetLibrary, sessions: CaptureSessionsPage, calibration: CalibrationPage }
-const active = ref<keyof typeof views>('assetLibrary')
+const emit = defineEmits<{ operationAccepted: [operationId: number] }>()
+defineProps<{
+  owner: ReturnType<typeof useRuntimeStatus>
+  sync: ReturnType<typeof useRuntimeSync>
+}>()
+const views = ['assetLibrary', 'sessions', 'calibration'] as const
+const active = ref<typeof views[number]>('assetLibrary')
 </script>
 
 <template>
   <section class="assets">
     <ToggleGroup v-model="active" type="single" :roving-focus="false" :allow-empty="false" class="views" :aria-label="t('assets')">
-      <ToggleGroupItem v-for="(_, key) in views" :key="key" :value="key">
+      <ToggleGroupItem v-for="key in views" :key="key" :value="key">
         {{ t(key) }}
       </ToggleGroupItem>
     </ToggleGroup>
     <div
-      v-for="(view, key) in views" v-show="key === active" :key="key"
+      v-for="key in views" v-show="key === active" :key="key"
       class="asset-view" data-tree-scroll role="region" :aria-label="t(key)"
     >
       <KeepAlive>
-        <component :is="view" v-if="key === active" />
+          <AssetLibrary v-if="key === 'assetLibrary' && key === active" :owner :sync @operation-accepted="emit('operationAccepted', $event)" />
+          <CaptureSessionsPage v-else-if="key === 'sessions' && key === active" />
+          <CalibrationPage v-else-if="key === 'calibration' && key === active" />
       </KeepAlive>
     </div>
   </section>

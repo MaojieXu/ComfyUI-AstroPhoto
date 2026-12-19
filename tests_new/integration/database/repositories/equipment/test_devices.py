@@ -10,7 +10,7 @@ from astrophoto_new.domain.equipment import name_key
     [
         ("camera", ["Main"]),
         ("primary_optics", ["镜筒"]),
-        ("optical_accessory", ["A", "B"]),
+        ("optical_accessory", ["B", "A"]),
         ("filter", ["Ha"]),
         ("other", ["Focus"]),
     ],
@@ -25,7 +25,7 @@ def test_active_type_filter(database, catalog, kind, names):
 def test_same_model_has_independent_ids_and_status(database, catalog):
     with database.read() as session:
         result = list_devices(session, keyword="asi2600", equipment_type="camera", status=None)
-        assert [device.id for device in result.items] == [catalog["Main"], catalog["Backup"]]
+        assert [device.id for device in result.items] == [catalog["Backup"], catalog["Main"]]
         inactive = list_devices(session, equipment_type="camera", status="inactive")
         assert [device.name for device in inactive.items] == ["Backup"]
 

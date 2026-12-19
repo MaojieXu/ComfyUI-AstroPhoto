@@ -10,6 +10,7 @@
 | 查看 Agent 连接信息 | 加当前运行时身份调用 `GET /mcp`，读取实际监听 URL 和最近活动 |
 | 重试监听 | 同源浏览器携运行时身份向 `POST /mcp/retry` 提交 `{}`。检查返回状态中的 `mcp.status`，成功后重读详情 |
 | 管理[设备与组合](../modules/equipment.md) | 带本机标记及当前运行时、存储双身份访问 `/equipment` 和 `/equipment-setups`。见[方法与参数](../backend/http.md#设备与组合) |
+| 管理素材及查看任务 | 从 [HTTP 组和来源](../backend/http.md#已注册接口)或 [MCP 素材操作](../backend/mcp.md#素材操作)进入。先查运行时能力或可见目录，回执未知按[原动作核账](../contracts.md#长任务核账) |
 
 ## MCP 调用方式
 

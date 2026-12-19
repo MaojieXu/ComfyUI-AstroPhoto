@@ -95,14 +95,22 @@ it('searches and filters a narrow device library, opens details and restores foc
     const optics = { ...camera, id: 2, name: 'ASI optics', equipment_type: 'primary_optics' }
     return Response.json(pageOf(route.includes('type=camera') ? camera : optics))
   })
+  const { innerWidth, innerHeight } = window
+  await page.viewport(960, 720)
   try {
     expect(requests.some(route => route.includes('/equipment'))).toBe(false)
     await page.getByRole('tab', { name: '设备' }).click()
     await page.getByPlaceholder('搜索设备…').fill('ASI')
     await expect.poll(() => requests.at(-1)).toContain('q=ASI')
     await expect.element(page.getByText('ASI optics')).toBeVisible()
-    await page.getByRole('button', { name: '设备类型' }).click()
-    await page.getByRole('menu').getByText('相机', { exact: true }).click()
+    await page.getByRole('button', { name: '筛选设备' }).click()
+    const trigger = page.getByRole('button', { name: '筛选设备' }).element()
+    const option = page.getByRole('menuitem', { name: '设备类型' })
+    await expect.element(option).toBeVisible()
+    expect(trigger.getBoundingClientRect().width).toBe(32)
+    await option.click()
+    await page.getByRole('menuitemcheckbox', { name: '相机' }).click()
+    await userEvent.keyboard('{Escape}')
     await userEvent.keyboard('{Escape}')
     await expect.poll(() => page.getByText('ASI optics').elements().length).toBe(0)
     const row = page.getByRole('treeitem', { name: /Deep sky camera/ })
@@ -118,6 +126,7 @@ it('searches and filters a narrow device library, opens details and restores foc
     await expect.element(page.getByText('RGGB')).toBeVisible()
   } finally {
     destroy()
+    await page.viewport(innerWidth, innerHeight)
   }
 })
 
@@ -134,7 +143,7 @@ it('confirms clearing the native array and protects a draft when changing tabs',
   try {
     await page.getByRole('tab', { name: '设备' }).click()
     await page.getByRole('button', { name: '新增', exact: true }).click()
-    await page.getByRole('menu').getByText('相机', { exact: true }).click()
+    await page.getByRole('menu').getByText('新增相机', { exact: true }).click()
     await page.getByRole('textbox', { name: /产品型号/ }).fill('Ha')
     const pattern = page.getByRole('combobox', { name: '原生阵列' })
     await pattern.click()
@@ -171,6 +180,8 @@ it('opens the correct simplified form from an empty folder', async () => {
 })
 
 it('separates group expansion from detail navigation and opens the referenced device', async () => {
+  const { innerWidth, innerHeight } = window
+  await page.viewport(960, 720)
   const camera = { ...fixture, product_name: 'ASI2600MM' }
   const calls: string[] = []
   const { panel, destroy } = render(320, 560, 'en', async (route, init) => {
@@ -185,12 +196,23 @@ it('separates group expansion from detail navigation and opens the referenced de
     await page.getByText('Equipment groups', { exact: true }).click()
     const folder = page.getByRole('treeitem', { name: /SHO/ })
     await expect.element(folder).toHaveAttribute('aria-expanded', 'false')
+    const beforeHover = calls.length
+    await folder.hover()
+    const tip = page.getByRole('tooltip')
+    await expect.element(tip.getByText('Main', { exact: true })).toBeVisible()
+    expect(calls).toHaveLength(beforeHover)
+    await userEvent.keyboard('{Escape}')
+    await expect.poll(() => tip.elements().length).toBe(0)
     const arrow = folder.element().querySelector<HTMLElement>('i')!
     arrow.style.cssText = 'display:inline-block;width:16px;height:16px'
     await page.elementLocator(arrow).click()
     await expect.element(folder).toHaveAttribute('aria-expanded', 'true')
     const leaf = page.getByRole('treeitem', { name: /Main/ })
     await expect.element(leaf).toHaveAttribute('aria-level', '3')
+    const beforeFocus = calls.length
+    ;(leaf.element() as HTMLElement).focus()
+    await expect.element(tip.getByText('ASI', { exact: true })).toBeVisible()
+    expect(calls).toHaveLength(beforeFocus)
     expect(calls.filter(route => route.endsWith('/' + group.id))).toHaveLength(1)
     await leaf.click()
     await expect.element(page.getByText('ASI2600MM')).toBeVisible()
@@ -209,6 +231,7 @@ it('separates group expansion from detail navigation and opens the referenced de
     expect(calls.filter(route => route.endsWith('/' + group.id))).toHaveLength(1)
   } finally {
     destroy()
+    await page.viewport(innerWidth, innerHeight)
   }
 })
 
@@ -223,6 +246,8 @@ it('loads one page at a time and resets the cursor on status changes', async () 
     })
     return Response.json({ ...pageOf(fixture), next_cursor: 'second', total: 2 })
   })
+  const { innerWidth, innerHeight } = window
+  await page.viewport(960, 720)
   try {
     await page.getByRole('tab', { name: 'Gear' }).click()
     await page.getByText('Camera', { exact: true }).click()
@@ -231,15 +256,26 @@ it('loads one page at a time and resets the cursor on status changes', async () 
     await page.getByText('Load more').click()
     await expect.element(page.getByText('Backup')).toBeVisible()
     expect(requests[1]).toContain('after=second')
-    await page.getByRole('button', { name: 'Equipment type' }).click()
-    await page.getByRole('menu').getByText('Inactive', { exact: true }).click()
+    await page.getByRole('button', { name: 'Filter equipment' }).click()
+    await page.getByRole('menuitem', { name: 'Status' }).click()
+    await page.getByRole('menuitemradio', { name: 'Inactive' }).click()
+    await userEvent.keyboard('{Escape}')
     await userEvent.keyboard('{Escape}')
     await expect.element(page.getByText('No matching equipment', { exact: false })).toBeVisible()
-    await expect.element(page.getByRole('button', { name: 'Clear filters' })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: 'Remove filter: Inactive' })).toBeVisible()
     expect(requests[2]).toContain('status=inactive')
     expect(requests[2]).not.toContain('after=')
+    await page.getByRole('button', { name: 'Remove filter: Inactive' }).click()
+    await expect.poll(() => requests.at(-1)).toContain('status=active')
+    expect(requests.at(-1)).toContain('direction=desc')
+    await page.getByRole('button', { name: 'Sort' }).click()
+    await page.getByRole('menuitemradio', { name: 'Name' }).click()
+    await expect.poll(() => requests.at(-1)).toContain('sort=name')
+    expect(requests.at(-1)).toContain('direction=asc')
+    expect(requests.at(-1)).not.toContain('after=')
   } finally {
     destroy()
+    await page.viewport(innerWidth, innerHeight)
   }
 })
 

@@ -67,7 +67,8 @@ export interface ListQuery {
   exact_name?: string
   after?: string
   limit?: number
-  sort?: 'original' | 'alphabetical'
+  sort?: 'created' | 'name'
+  direction?: 'asc' | 'desc'
   status?: Status | 'all'
 }
 export interface Page<T> {

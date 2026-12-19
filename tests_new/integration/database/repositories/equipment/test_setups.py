@@ -11,7 +11,7 @@ from astrophoto_new.domain.equipment import name_key
     [
         ("zULu", ["Zulu"]),
         ("main", ["Zulu"]),
-        ("ASI2600", ["Zulu", "Gamma"]),
+        ("ASI2600", ["Gamma", "Zulu"]),
         ("RETired", ["Zulu"]),
         ("Backup", ["Gamma"]),
         ("STRASSE_%", ["Zulu"]),
@@ -27,13 +27,13 @@ def test_search_counts_parents_and_includes_inactive_members(database, catalog, 
 
 def test_filtered_page_keeps_unmatched_members_in_role_order(database, catalog):
     with database.read() as session:
-        page = list_setups(session, keyword="ASI2600", limit=1)
+        page = list_setups(session, keyword="ASI2600", direction="asc", limit=1)
         assert page.total == 2 and page.items[0].name == "Zulu"
         members = load_setup_members(session, [page.items[0].id])[catalog["Zulu"]]
         assert [m.name for m in members] == ["Main", "镜筒", "B", "A", "Ha", "SII", "Focus"]
         assert [m.position for m in members] == [0, 0, 0, 1, 0, 1, 0]
         assert members[5].status == "inactive"
-        second = list_setups(session, keyword="ASI2600", after=page.next_key, limit=1)
+        second = list_setups(session, keyword="ASI2600", direction="asc", after=page.next_key, limit=1)
         assert second.total == 2 and second.items[0].name == "Gamma" and second.next_key is None
         assert list_setups(session, keyword="Main", status="inactive").items[0].name == "Alpha"
 

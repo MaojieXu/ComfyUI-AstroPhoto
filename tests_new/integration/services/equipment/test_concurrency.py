@@ -15,7 +15,8 @@ from astrophoto_new.database.models import EquipmentSetup
 from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto_new.schemas.equipment_common import DeleteInput
 from astrophoto_new.schemas.equipment_setup import SetupCreate, SetupListInput, SetupPatch
-from astrophoto_new.services import build_services
+from astrophoto_new.services.equipment.devices import EquipmentService
+from astrophoto_new.services.equipment.tokens import EquipmentTokens
 from astrophoto_new.services.equipment import setups as setup_service
 
 
@@ -219,15 +220,21 @@ def test_first_use_marker_is_checked_under_write_lock(database, setups, kit, mar
         assert current.has_capture_references and current.summary.accessories == ["B", "A"]
         denied = attempt(lambda: setups.update(group.id, SetupPatch(expected_version=2, optical_accessory_ids=[])))
         assert notifications == [ChangeScope.EQUIPMENT]
+    elif first == "history_before_delete":
+        marked, deleted = ordered(database, mark, change)
+        assert marked is None
+        assert isinstance(deleted, Committed) and deleted.result.id == group.id
+        assert notifications == [ChangeScope.EQUIPMENT]
+        with pytest.raises(AstroPhotoError) as missing:
+            setups.get(group.id)
+        assert missing.value.code is ErrorCode.RESOURCE_NOT_FOUND
+        return
     else:
         _, denied = ordered(database, mark, change)
         current = setups.get(group.id)
         assert current.has_capture_references and current.components == group.components and current.row_version == 1
         assert not notifications
-    if first == "history_before_delete":
-        assert denied.code is ErrorCode.EQUIPMENT_CONFLICT and denied.details == {"reason": "in_use"}
-    else:
-        assert denied.code is ErrorCode.REVISION_CONFLICT and denied.details == {"reason": "save_as_required"}
+    assert denied.code is ErrorCode.REVISION_CONFLICT and denied.details == {"reason": "save_as_required"}
 
 
 def test_setup_list_keeps_parent_and_member_snapshot(setups, kit, monkeypatch):
@@ -260,7 +267,7 @@ def test_busy_is_distinct_from_a_revision_conflict_and_releases_connection(datab
         database_path, instance_id="first", settings=DatabaseSettings(busy_timeout_seconds=0.025), on_change=notifications.append
     )
     try:
-        devices = build_services(impatient, runtime_id="busy").equipment
+        devices = EquipmentService(impatient, EquipmentTokens("busy", impatient.instance_id))
         patch = EquipmentPatch(expected_version=1, notes="Retry explicitly")
         with database.write(), pytest.raises(AstroPhotoError) as caught:
             devices.update(camera.id, patch)

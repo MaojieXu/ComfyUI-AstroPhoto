@@ -7,7 +7,8 @@ import { purposes, samples } from '../preview/resources'
 import { byName, folder, reference } from '../preview/resourceTree'
 
 const { t, locale } = useI18n()
-const order = ref('original')
+const order = ref<'original' | 'name' | 'captured'>('original')
+const direction = ref<'asc' | 'desc'>('asc')
 const calibration = samples.filter(item => item.calibration)
 const cameras = ref<Record<string, boolean>>(Object.fromEntries(
   calibration.flatMap(item => item.camera ? [[item.camera, true]] : []),
@@ -21,7 +22,7 @@ const items = computed(() => purposes.flatMap(purpose => {
       ...reference(key, item), label: item.name + ' · ' + item.camera,
     }))
     return children.length ? [folder(key, t(media === 'image' ? 'masters' : 'rawFrames'),
-      byName(children, order.value, locale.value), children.length)] : []
+      byName(children, order.value, locale.value, direction.value), children.length)] : []
   })
   return [folder(purpose, t(purpose), groups, rows.length)]
 }))
@@ -29,7 +30,7 @@ const items = computed(() => purposes.flatMap(purpose => {
 
 <template>
   <PreviewDirectory
-    v-model:order="order" :title="t('calibration')" :placeholder="t('findCalibration')"
+    v-model:order="order" v-model:direction="direction" :title="t('calibration')" :placeholder="t('findCalibration')"
     :items="items" :initial="['Dark', 'Dark/image']"
   >
     <template #filter>

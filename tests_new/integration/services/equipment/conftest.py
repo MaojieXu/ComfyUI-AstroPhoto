@@ -1,14 +1,19 @@
+from types import SimpleNamespace
+
 import pytest
 
 from astrophoto_new.database.models import Equipment
 from astrophoto_new.schemas.equipment import EquipmentCreate
 from astrophoto_new.schemas.equipment_setup import SetupCreate, SetupPatch
-from astrophoto_new.services import build_services
+from astrophoto_new.services.equipment.devices import EquipmentService
+from astrophoto_new.services.equipment.setups import EquipmentSetupService
+from astrophoto_new.services.equipment.tokens import EquipmentTokens
 
 
 @pytest.fixture
 def services(database):
-    return build_services(database, runtime_id="test-runtime")
+    tokens = EquipmentTokens("test-runtime", database.instance_id)
+    return SimpleNamespace(equipment=EquipmentService(database, tokens), equipment_setups=EquipmentSetupService(database, tokens))
 
 
 @pytest.fixture

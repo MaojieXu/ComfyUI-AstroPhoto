@@ -22,6 +22,7 @@ _MESSAGES = {
     ErrorCode.UNAUTHORIZED_CANVAS_OPERATION: "Access to this canvas operation was denied.",
     ErrorCode.TARGET_INSTANCE_MISMATCH: "The target instance has changed. Refresh before continuing.",
     ErrorCode.STORAGE_NOT_OPEN: "Storage is not open.",
+    ErrorCode.ASSET_FILE_UNAVAILABLE: "A registered asset file is missing, unreadable or changed.",
     ErrorCode.REVISION_CONFLICT: "The record has changed. Review the current version before saving.",
     ErrorCode.RESOURCE_NOT_FOUND: "The requested resource was not found.",
     ErrorCode.CONFIGURATION_ERROR: "Check the AstroPhoto configuration.",
@@ -84,6 +85,10 @@ _EQUIPMENT_REASONS = frozenset({"name_taken", "type_locked", "inactive_member", 
 def _public_details(exc: AstroPhotoError, public_fields: frozenset[str]) -> dict[str, object]:
     details = exc.details or {}
     reason = details.get("reason")
+    if exc.code == ErrorCode.ASSET_FILE_UNAVAILABLE and reason in ("missing", "unavailable", "changed"):
+        file_id = details.get("file_id")
+        if type(file_id) is int and file_id > 0:
+            return {"reason": reason, "file_id": file_id}
     if exc.code == ErrorCode.EQUIPMENT_CONFLICT and isinstance(reason, str) and reason in _EQUIPMENT_REASONS:
         return {"reason": reason}
     if exc.code == ErrorCode.REVISION_CONFLICT and reason == "save_as_required":

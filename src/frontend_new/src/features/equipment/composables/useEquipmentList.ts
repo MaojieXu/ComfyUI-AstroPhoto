@@ -11,7 +11,8 @@ const allGroups = () => Object.fromEntries(groups.map(group => [group, true]))
 export function useEquipmentList(owner: Owner, sync: Sync, visible: Ref<boolean>, covered?: Ref<boolean>) {
   const query = ref('')
   const status = ref<NonNullable<ListQuery['status']>>('active')
-  const order = ref('original')
+  const sort = ref<'created' | 'name'>('created')
+  const direction = ref<'asc' | 'desc'>('desc')
   const filters = ref(allGroups())
   const manual = ref<string[]>([])
   const matches = ref<string[]>([])
@@ -23,11 +24,18 @@ export function useEquipmentList(owner: Owner, sync: Sync, visible: Ref<boolean>
     query.value = text.trim()
     if (query.value) matches.value = [...groups]
   }
-  function reset() {
-    find('')
-    status.value = 'active'
-    filters.value = allGroups()
-  }
+  let instance = owner.state.value.snapshot?.storage.instance_id
+  watch(() => owner.state.value.snapshot?.storage.instance_id, id => {
+    if (!id || instance === id) return
+    if (instance) {
+      find('')
+      status.value = 'active'
+      filters.value = allGroups()
+      manual.value = []
+      matches.value = []
+    }
+    instance = id
+  })
 
   function collection(group: Group) {
     let append: Rows | undefined
@@ -36,7 +44,7 @@ export function useEquipmentList(owner: Owner, sync: Sync, visible: Ref<boolean>
       const previous = append
       append = undefined
       const params: ListQuery = { q: query.value, status: status.value,
-        sort: order.value === 'alphabetical' ? 'alphabetical' : 'original' }
+        sort: sort.value, direction: direction.value }
       const load = (after?: string): Promise<Rows> => group === 'combinations'
         ? equipmentSetupService(owner.client, target).list({ ...params, after }, signal)
         : equipmentService(owner.client, target).list({ ...params, after, type: group }, signal)
@@ -73,9 +81,9 @@ export function useEquipmentList(owner: Owner, sync: Sync, visible: Ref<boolean>
         failedAppend = false
       }
     }, { flush: 'sync' })
-    watch([query, status, order, visible, () => filters.value[group], () => covered?.value], (next, before) => {
-      const same = before.length > 0 && next.slice(0, 5).every((value, i) => value === before[i])
-      if (next.slice(0, 3).some((value, i) => value !== before[i])) changed.value = true
+    watch([query, status, sort, direction, visible, () => filters.value[group], () => covered?.value], (next, before) => {
+      const same = before.length > 0 && next.slice(0, 6).every((value, i) => value === before[i])
+      if (next.slice(0, 4).some((value, i) => value !== before[i])) changed.value = true
       append = undefined
       failedAppend = false
       observer.setVisible(false)
@@ -100,7 +108,7 @@ export function useEquipmentList(owner: Owner, sync: Sync, visible: Ref<boolean>
   function refresh() {
     for (const c of collections) c.refresh()
   }
-  return { sections, query, filters, status, order, expanded, find, reset, load, refresh }
+  return { sections, query, filters, status, sort, direction, expanded, find, load, refresh }
 }
 
 export function useSetupDetails(owner: Owner, sync: Sync, ids: Ref<number[]>, visible: Ref<boolean>, foreground: Ref<number | null | undefined>) {

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ..errors import ConfigurationError, FailureEvidence
+from .media import MediaSettings
 from .database import DatabaseSettings
 from .logging import LoggingSettings
 
@@ -25,6 +26,7 @@ class AppSettings(BaseModel):
 
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
+    media: MediaSettings = Field(default_factory=MediaSettings)
     data_home: Path = Field(default_factory=_default_home)
 
     @field_validator("data_home")

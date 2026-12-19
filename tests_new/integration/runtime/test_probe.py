@@ -14,6 +14,7 @@ from astrophoto_new.api.router import BASE
 from astrophoto_new.database import Database
 from astrophoto_new.database.schema import create_database
 from astrophoto_new.host.events import MCP_ACTIVITY, RESOURCE_CHANGED
+from astrophoto_new.storage.layout import StorageLayout
 
 PATH = BASE + "/test/probe"
 
@@ -137,7 +138,7 @@ def test_default_host_does_not_offer_probe(tmp_path, monkeypatch):
             assert (await http.get(PATH, headers=headers)).status == 404
             assert (await http.patch(PATH, headers=headers, json={})).status == 404
             categories = (await mcp.call_tool("list_tool_categories", {})).structured_content["categories"]
-            assert [item["name"] for item in categories] == ["equipment"]
+            assert {item["name"] for item in categories} == {"equipment", "assets"}
             result = await write(mcp, {"value": "hidden", "expected_version": 1})
             assert result.is_error and json.loads(result.content[0].text)["error"]["code"] == "UNKNOWN_TOOL"
 
@@ -183,12 +184,12 @@ def test_activity_during_write_is_not_a_commit(tmp_path, monkeypatch):
 
 
 def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch):
-    replacement = tmp_path / "replacement"
-    replacement.mkdir()
-    path = replacement / "astrophoto.sqlite3"
+    replacement = StorageLayout(tmp_path / "replacement")
+    path = replacement.database
+    path.parent.mkdir(parents=True)
     create_database(path, "other")
     with closing(Database(path, instance_id="other")) as db:
-        Probe(db)
+        Probe(db, replacement)
     changes = []
 
     def send(name, data):
@@ -200,7 +201,7 @@ def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch
         async with opened(root, monkeypatch, send, isolated=True) as (http, mcp, headers):
             assert await read(http, headers) == {"value": "before", "row_version": 1}
             (root / "database").rename(tmp_path / "original")
-            replacement.rename(root / "database")
+            path.parent.rename(root / "database")
             update = {"value": "must-not-write", "expected_version": 1}
             for response in (await http.get(PATH, headers=headers), await http.patch(PATH, headers=headers, json=update)):
                 assert response.status == 503

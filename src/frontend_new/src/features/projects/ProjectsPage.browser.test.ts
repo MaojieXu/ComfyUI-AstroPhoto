@@ -22,7 +22,7 @@ it('keeps sample projects separate from node actions and preserves expansion acr
     await search.fill('')
     await expect.element(page.getByText('NGC 7000 Ha')).toBeVisible()
     await page.getByRole('button', { name: 'Sort' }).click()
-    await page.getByText('Alphabetical').click()
+    await page.getByText('Name', { exact: true }).click()
     await userEvent.keyboard('{Escape}')
     await expect.poll(() => wrapper.find('[role="treeitem"]').text()).toBe('M 31')
     await expect.element(page.getByText('NGC 7000 Ha')).toBeVisible()

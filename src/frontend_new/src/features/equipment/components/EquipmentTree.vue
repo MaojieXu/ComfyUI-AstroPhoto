@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { computed, onDeactivated, ref, useTemplateRef } from 'vue'
+import { computed, onDeactivated, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RequestReference from '@/runtime/components/RequestReference.vue'
 import { Button, Menu, type MenuItem } from '@/shared/ui'
 import EquipmentFilterMenu from './EquipmentFilterMenu.vue'
 import TreeExplorerV2 from '@/shared/components/comfyui/TreeExplorerV2.vue'
+import ResourcePreview from '@/shared/components/comfyui/ResourcePreview.vue'
+import EquipmentPreviewCard from './EquipmentPreviewCard.vue'
+import type { Device, EquipmentSetup } from '../model/types'
+import ResourceSortMenu from '@/shared/components/ResourceSortMenu.vue'
+import ResourceFilterTags from '@/shared/components/ResourceFilterTags.vue'
 import ResourceToolbar from '@/shared/components/ResourceToolbar.vue'
 import { kinds, type DeviceKind } from '../model/equipmentFields'
 import { equipmentTree, type EquipmentEntry } from '../model/equipmentTree'
@@ -23,9 +28,12 @@ const emit = defineEmits<{
   create: [kind: DeviceKind, button: HTMLElement]
 }>()
 const { t } = useI18n()
-const { query, filters, order, status, expanded, sections, find, reset, load } = props.list
+const { query, filters, sort, direction, status, expanded, sections, find, load } = props.list
 const disabled = computed(() => !props.devicesAvailable && !props.setupsAvailable)
 const search = ref('')
+watch(query, value => { if (!value && search.value.trim()) search.value = '' })
+const filterOpen = ref(false)
+const filterMenu = useTemplateRef<InstanceType<typeof EquipmentFilterMenu>>('filterMenu')
 const toolbar = useTemplateRef('toolbar')
 let pendingFocus: string | undefined
 const add = useTemplateRef<InstanceType<typeof Button>>('add')
@@ -46,11 +54,29 @@ const createItems = computed<MenuItem[]>(() => [
     { separator: true as const },
   ] : []),
   ...kinds.map(kind => ({
-    label: t(kind), command: () => { if (add.value) emit('create', kind, add.value.$el) },
+    label: t('addKind', { kind: t(kind) }), command: () => { if (add.value) emit('create', kind, add.value.$el) },
   })),
 ])
 
+const preview = shallowRef<{ anchor: HTMLElement; panel?: HTMLElement; item: Device | EquipmentSetup }>()
+function clearPreview() { preview.value = undefined }
+
+function showPreview(node: EquipmentEntry | undefined, anchor: EventTarget | null) {
+  if (!node && anchor !== preview.value?.anchor) return
+  const item = node?.data?.profile
+  if (filterOpen.value || !node || !item || !(anchor instanceof HTMLElement)) return clearPreview()
+  const parentId = node.data?.parentSetupId
+  const source = sections.value.find(section => section.group === (parentId ? 'combinations' : node.data?.group))
+  if (!source || source.loading || source.error || (source.group === 'combinations' ? !props.setupsAvailable : !props.devicesAvailable))
+    return clearPreview()
+  if (parentId && !props.details.ready(parentId)) return clearPreview()
+  preview.value = { anchor, panel: anchor.closest<HTMLElement>('.ap-panel') ?? undefined, item }
+}
+
+watch([root, expanded, search, filterOpen, () => props.devicesAvailable, () => props.setupsAvailable], clearPreview)
+
 function open(node: EquipmentEntry, event: MouseEvent) {
+  clearPreview()
   if (node.data?.more) return load(node.data.group, true)
   if (node.data?.retrySetup) return props.details.retry(node.data.retrySetup)
   if (props.devicesAvailable && node.data?.deviceId && event.currentTarget instanceof HTMLElement) {
@@ -58,7 +84,7 @@ function open(node: EquipmentEntry, event: MouseEvent) {
   }
 }
 
-onDeactivated(() => { pendingFocus = undefined })
+onDeactivated(() => { clearPreview(); pendingFocus = undefined })
 function restoreFocus(key?: string) {
   function contains(rows: EquipmentEntry[]): boolean {
     return rows.some(row => row.key === key || (expanded.value.includes(row.key) && contains(row.children ?? [])))
@@ -95,9 +121,12 @@ defineExpose({ restoreFocus, restoreScroll, scrollOffset })
 
 <template>
   <section ref="directory" class="resource-browser">
-    <ResourceToolbar ref="toolbar" v-model:query="search" v-model:order="order" :disabled :placeholder="t('deviceSearch')" @search="find">
+    <ResourceToolbar ref="toolbar" v-model:query="search" :disabled :placeholder="t('deviceSearch')" @search="find">
       <template #filter>
-        <EquipmentFilterMenu v-model:filters="filters" v-model:status="status" :disabled />
+        <EquipmentFilterMenu ref="filterMenu" v-model:open="filterOpen" v-model:filters="filters" v-model:status="status" :disabled />
+      </template>
+      <template #sort>
+        <ResourceSortMenu v-model:sort="sort" v-model:direction="direction" :fields="['created','name'] as const" :disabled />
       </template>
       <template #add>
         <Menu :items="createItems">
@@ -107,6 +136,7 @@ defineExpose({ restoreFocus, restoreScroll, scrollOffset })
         </Menu>
       </template>
     </ResourceToolbar>
+    <ResourceFilterTags class="mx-4" :tags="filterMenu?.tags ?? []" />
     <div v-for="item in messages" :key="item.group" class="notice ap-line" role="alert">
       <span>{{ t(item.group) }} · {{ t('failedList') }} <template v-if="item.page">{{ t('staleData') }}</template> <RequestReference :error="item.error" /></span>
       <Button size="md" variant="secondary" @click="load(item.group)">{{ t('retry') }}</Button>
@@ -114,9 +144,8 @@ defineExpose({ restoreFocus, restoreScroll, scrollOffset })
     <p v-if="waiting" class="notice" role="status">{{ t('deviceLoading') }}</p>
     <div v-else-if="empty" class="notice" role="status">
       {{ t(filtered ? 'noResults' : 'noDevices') }}
-      <Button v-if="filtered" size="md" variant="secondary" @click="search = ''; reset()">{{ t('clearFilters') }}</Button>
     </div>
-    <TreeExplorerV2 v-model:expanded-keys="expanded" :root :aria-label="t('devices')" @node-click="open">
+    <TreeExplorerV2 v-model:expanded-keys="expanded" :root :aria-label="t('devices')" @node-click="open" @preview="showPreview">
       <template #icon="{ node }">
         <span v-if="node.type === 'folder' && !node.children?.length" aria-hidden="true" class="arrow-space size-4 shrink-0" />
         <i :class="node.icon" class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -126,7 +155,7 @@ defineExpose({ restoreFocus, restoreScroll, scrollOffset })
           v-if="node.data?.setupId" :data-entry="node.key" :ref="el => focusMounted(el, node.key)"
           type="button" class="setup-name"
           @keydown.stop
-          @click.stop="emit('setup', node.data.setupId, $event.currentTarget as HTMLElement, node.key)"
+          @click.stop="clearPreview(); emit('setup', node.data.setupId, $event.currentTarget as HTMLElement, node.key)"
         >{{ node.label }}</button>
         <span v-else :role="node.data?.retrySetup ? 'alert' : undefined" :data-entry="node.key" :ref="el => focusMounted(el, node.key)">{{ node.label }}</span>
       </template>
@@ -147,6 +176,9 @@ defineExpose({ restoreFocus, restoreScroll, scrollOffset })
         </template>
       </template>
     </TreeExplorerV2>
+    <ResourcePreview v-if="preview" :anchor="preview.anchor" :panel="preview.panel" @close="clearPreview">
+      <EquipmentPreviewCard :item="preview.item" />
+    </ResourcePreview>
     <div v-if="!devicesAvailable" class="notice"><slot /></div>
     <p v-else-if="!setupsAvailable && filters.combinations" class="notice" role="status">{{ t('setupsUnavailable') }}</p>
   </section>

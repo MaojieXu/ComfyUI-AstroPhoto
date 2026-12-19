@@ -63,7 +63,7 @@ function counts(data: unknown): data is Record<string, number> {
 
 export function parseUsage(data: unknown): Usage {
   if (!isRecord(data) || !counts(data.counts) || !cursor(data.next_cursor)
-    || !Array.isArray(data.items) || !data.items.every(item => named(item) && item.relation === 'equipment_setup'))
+    || !Array.isArray(data.items) || !data.items.every(item => named(item) && (item.relation === 'equipment_setup' || item.relation === 'asset')))
     throw new TypeError('Invalid usage')
   return { counts: data.counts, next_cursor: data.next_cursor, items: data.items }
 }

@@ -34,6 +34,7 @@ from .discovery import Catalog
 from .entrypoints import register_entrypoints
 
 GUIDE = Path(__file__).parent / "skills/astrophoto-management/SKILL.md"
+ASSET_GUIDE = Path(__file__).parent / "skills/assets/SKILL.md"
 
 
 class GuideInvalid(Exception):
@@ -133,11 +134,13 @@ class EmbeddedServer(uvicorn.Server):
 def create_server(catalog: Catalog | None = None) -> FastMCP:
     try:
         text = checked_path(GUIDE).read_text(encoding="utf-8")
+        asset_text = checked_path(ASSET_GUIDE).read_text(encoding="utf-8")
         skill = Skill.from_files({"SKILL.md": text})
+        asset_skill = Skill.from_files({"SKILL.md": asset_text})
         body = text.partition("\n---\n")[2].strip()
-        if skill.name != "astrophoto-management" or not body:
+        if skill.name != "astrophoto-management" or asset_skill.name != "astrophoto-assets" or not body:
             raise ValueError("Invalid management guide")
-        provider = SkillCatalogProvider([skill])
+        provider = SkillCatalogProvider([skill, asset_skill])
     except (OSError, ValueError) as exc:
         raise GuideInvalid from exc
     server = FastMCP("AstroPhoto", auth=None, on_duplicate="error", mask_error_details=True)

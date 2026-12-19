@@ -4,7 +4,10 @@ defineProps<{ title: string }>()
 
 <template>
   <section class="ap-setting-group">
-    <h3 class="ap-heading">{{ title }}</h3>
+    <div class="group-heading">
+      <h3 class="ap-heading">{{ title }}</h3>
+      <slot name="actions" />
+    </div>
     <div class="items"><slot /></div>
   </section>
 </template>
@@ -18,6 +21,7 @@ defineProps<{ title: string }>()
   border-top: 1px solid var(--border);
   padding-top: 2rem;
 }
+.group-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
 h3 {
   font-weight: inherit;
 }

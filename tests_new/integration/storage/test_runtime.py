@@ -21,7 +21,7 @@ from astrophoto_new.storage.layout import StorageLayout
 
 
 def app(root):
-    return Application(AppSettings(data_home=root), trusted_local=True, services=lambda db: db)
+    return Application(AppSettings(data_home=root), trusted_local=True, services=lambda db, layout: db)
 
 
 def snapshot(root):

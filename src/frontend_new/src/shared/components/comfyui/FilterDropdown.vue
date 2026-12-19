@@ -44,12 +44,12 @@ function toggleCategory(category: string) {
 }
 </script>
 <template>
-  <Menu :items>
+  <Menu v-if="Object.keys(filters).length > 1" :items>
     <template #trigger>
       <Button
         size="icon"
         :disabled
-        variant="secondary"
+        :variant="allSelected ? 'secondary' : 'primary'"
         :aria-label="label ?? t('nodeFilter')"
         :title="label ?? t('nodeFilter')"
         icon="icon-[lucide--list-filter]"

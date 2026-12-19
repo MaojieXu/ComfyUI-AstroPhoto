@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import Connection, Engine, Inspector, Table, UniqueConstraint, inspect, select
+from sqlalchemy import CheckConstraint, Connection, Engine, Inspector, Table, UniqueConstraint, inspect, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.types import NullType
 
@@ -23,7 +23,26 @@ class DatabaseHealth:
     foreign_keys: bool
 
 
-def _check_constraints(inspector: Inspector, table: Table, stage: str) -> None:
+def _normalized_sql(value: str) -> str:
+    normalized = re.sub(r"\s+", "", value).replace('"', "").replace("`", "").lower()
+    while normalized.startswith("(") and normalized.endswith(")"):
+        depth = 0
+        wraps_expression = True
+        for index, character in enumerate(normalized):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0 and index != len(normalized) - 1:
+                    wraps_expression = False
+                    break
+        if not wraps_expression:
+            break
+        normalized = normalized[1:-1]
+    return normalized
+
+
+def _check_constraints(inspector: Inspector, table: Table, stage: str, dialect) -> None:
     unique = {tuple(c.columns.keys()) for c in table.constraints if isinstance(c, UniqueConstraint)}
     if unique and not unique.issubset(tuple(c["column_names"]) for c in inspector.get_unique_constraints(table.name)):
         raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "unique_constraint_missing"))
@@ -39,6 +58,20 @@ def _check_constraints(inspector: Inspector, table: Table, stage: str) -> None:
     }
     if actual != expected:
         raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "foreign_key_mismatch"))
+
+    expected_checks = {
+        _normalized_sql(str(check.sqltext.compile(dialect=dialect, compile_kwargs={"literal_binds": True})))
+        for check in table.constraints
+        if isinstance(check, CheckConstraint)
+    }
+    actual_checks = {_normalized_sql(check["sqltext"]) for check in inspector.get_check_constraints(table.name)}
+    if not expected_checks.issubset(actual_checks):
+        raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "check_constraint_missing"))
+
+    expected_indexes = {(tuple(index.columns.keys()), bool(index.unique)) for index in table.indexes}
+    actual_indexes = {(tuple(index["column_names"]), bool(index["unique"])) for index in inspector.get_indexes(table.name)}
+    if not expected_indexes.issubset(actual_indexes):
+        raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "index_missing"))
 
 
 def _check_structure(connection: Connection, stage: str) -> None:
@@ -65,7 +98,7 @@ def _check_structure(connection: Connection, stage: str) -> None:
             ddl = connection.exec_driver_sql("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table.name,)).scalar_one()
             if not re.search(r"\bAUTOINCREMENT\b", ddl, re.IGNORECASE):
                 raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "autoincrement_missing"))
-        _check_constraints(inspector, table, stage)
+        _check_constraints(inspector, table, stage, connection.dialect)
 
     checks = inspector.get_check_constraints(StorageIdentity.__tablename__)
     if not any("".join(check["sqltext"].lower().split()) == "id=1" for check in checks):

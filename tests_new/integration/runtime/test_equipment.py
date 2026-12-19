@@ -34,8 +34,8 @@ def test_bidirectional_visibility_scopes_and_confirmations(tmp_path, monkeypatch
             assert await request(http, h, "GET", "/equipment/" + str(key)) == updated
             assert events == [expected] * 2
             await call(mcp, "create", name="Backup", product_name="Model", equipment_type="camera")
-            page = await request(http, h, "GET", "/equipment?limit=1&sort=alphabetical")
-            last = await call(mcp, "list", after=page["next_cursor"], sort="alphabetical")
+            page = await request(http, h, "GET", "/equipment?limit=1&sort=name&direction=asc")
+            last = await call(mcp, "list", after=page["next_cursor"], sort="name", direction="asc")
             assert last["items"][0]["id"] == key and last["next_cursor"] is None
             group = await call(mcp, "setup_create", name="Night", camera_id=key)
             path = "/equipment-setups/" + str(group["id"])

@@ -18,7 +18,7 @@ from ...database.repositories.equipment.queries import PageKey
 from ...domain.equipment import name_key
 from ...schemas.common import ResourceId
 from ...schemas.equipment import EquipmentListInput
-from ...schemas.equipment_common import EquipmentUsageInput, ListInput
+from ...schemas.equipment_common import EquipmentUsageInput, ListInput, PageInput
 
 
 class DeletionScope(NamedTuple):
@@ -32,7 +32,7 @@ class DeletionScope(NamedTuple):
 
 
 _PAGE = TypeAdapter(tuple[str, ResourceId])
-_USAGE = TypeAdapter(ResourceId)
+_USAGE = TypeAdapter(ResourceId | tuple[Literal["asset"], ResourceId])
 
 
 def _list_scope(query: ListInput) -> tuple[str, ...]:
@@ -41,10 +41,20 @@ def _list_scope(query: ListInput) -> tuple[str, ...]:
         kind = "" if query.type is MISSING else query.type
     else:
         resource, kind = "equipment_setups", ""
-    return resource, kind, name_key(query.q), "" if query.exact_name is MISSING else name_key(query.exact_name), query.status, query.sort
+    return (
+        resource,
+        kind,
+        name_key(query.q),
+        "" if query.exact_name is MISSING else name_key(query.exact_name),
+        query.status,
+        query.sort,
+        query.direction,
+    )
 
 
-def _usage_scope(target_id: int, query: EquipmentUsageInput) -> tuple[int, str]:
+def _usage_scope(target_id: int, query: PageInput) -> tuple[int, str]:
+    if not isinstance(query, EquipmentUsageInput):
+        return target_id, "setup_assets"
     return target_id, "" if query.relation is MISSING else query.relation
 
 
@@ -92,10 +102,10 @@ class EquipmentTokens:
             return None
         return self._read_cursor("list", _list_scope(query), query.after, _PAGE)
 
-    def usage_cursor(self, target_id: int, query: EquipmentUsageInput, key: int | None) -> str | None:
+    def usage_cursor(self, target_id: int, query: PageInput, key: int | tuple[Literal["asset"], int] | None) -> str | None:
         return self._cursor("usage", _usage_scope(target_id, query), key)
 
-    def usage_key(self, target_id: int, query: EquipmentUsageInput) -> int | None:
+    def usage_key(self, target_id: int, query: PageInput) -> int | tuple[Literal["asset"], int] | None:
         if query.after is MISSING:
             return None
         return self._read_cursor("usage", _usage_scope(target_id, query), query.after, _USAGE)

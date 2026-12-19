@@ -14,12 +14,14 @@
 | GET /mcp | Local、Runtime | 同一控制器的监听状态、transport、url、recent_clients、error，不要求开库 |
 | POST /mcp/retry | Local、Runtime、同源浏览器，正文 `{}` | 返回完整状态。200 表示取得尝试结果，检查 mcp.status，重读详情后才能使用 URL |
 | 已声明的存储读写 | Local、Runtime、Instance | 在取得实际租约时核对库身份。当前 Probe 只在[隔离测试](../testing.md#真实宿主验证)注册 |
+| [素材和媒体路由组](../../src/astrophoto_new/api/registry.py) | 可信回环、同源浏览器、Local、Runtime、Instance；上传使用原始字节流 | 按正式分组及状态能力调用；长任务按[原操作核账](../contracts.md#长任务核账) |
 
 Local 为 `X-AstroPhoto-Local: 1`，Runtime 和 Instance 分别为 `X-AstroPhoto-Runtime-ID` 和 `X-AstroPhoto-Instance-ID`。不要把这些头附加到宿主原生请求。浏览器目标用 BrowserTarget 显式声明。MCP 协议调用不模拟这些头。
 
 1. 先检查可信部署、回环、来源、调用者及 Local。无权限返回 403，不泄漏目标。
 2. 缺失必需身份头返回 422 INVALID_REQUEST。重复、空值、运行时或库不匹配返回 409 TARGET_INSTANCE_MISMATCH。必需存储未打开返回 503 STORAGE_NOT_OPEN。
 3. 写操作使用发起时的身份，不能把旧草稿重新绑定到另一个库。重连先读状态，同库也要重新核对记录版本。结果未知先在原目标回读。
+4. 按业务路径传入父子身份、调用范围及允许的任务种类。导入取消不得命中导出任务。用真实路由提交请求并核对状态变化，仅检查路径集合无法发现漏参。
 
 只有 storage.status 为 ready 时才提供非空 instance_id。GET /status 和 POST /mcp/retry 从同一组已安装路由生成 capabilities。缺失的键表示未装配。存储不可用或关闭中时，已装配能力返回 available=false 和 storage_in_use 或 storage_unavailable。单独的 MCP 监听失败不禁用设备 HTTP。响应禁用缓存，JSON 的 request_id 与 X-Request-ID 对应。
 
@@ -33,7 +35,7 @@ Local 为 `X-AstroPhoto-Local: 1`，Runtime 和 Instance 分别为 `X-AstroPhoto
 | POST R | [创建模型](schemas.md#设备与组合的共享契约)。201 返回新详情，组合另存也走创建 |
 | GET R/{id} | 200 返回详情。停用后仍可按 ID 读取 |
 | PATCH R/{id} | expected_version 与变更字段。200 返回最新详情，启停修改 status |
-| GET R/{id}/usage | 200 返回 counts、items、next_cursor。单件可按 equipment_setup 筛选 relation。组合暂无上游，省略 relation、after |
+| GET R/{id}/usage | 200 返回 counts、items、next_cursor。单件可按 equipment_setup 筛选 relation。组合省略 relation，按 after 翻阅关联素材；单件默认先列组合再列素材 |
 | GET R/{id}/deletion-impact | 200 返回版本、计数和阻止项，仅允许删除时返回 confirmation |
 | DELETE R/{id} | JSON 正文提交 expected_version 和 confirmation，204 无正文，保留 X-Request-ID |
 

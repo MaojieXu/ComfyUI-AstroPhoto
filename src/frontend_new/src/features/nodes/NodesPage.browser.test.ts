@@ -18,9 +18,11 @@ afterEach(() => {
   dispose = undefined
 })
 
-function setup(extra = 0) {
+function setup(extra = 0, items = catalog) {
+  const oldDirection = localStorage.getItem(sortKey + '.direction')
   const oldOrder = localStorage.getItem(sortKey)
   localStorage.removeItem(sortKey)
+  localStorage.removeItem(sortKey + '.direction')
   const panel = document.createElement('aside')
   // Model the host utility layer without bundling ComfyUI's stylesheet.
   const typography = document.createElement('style')
@@ -41,11 +43,13 @@ function setup(extra = 0) {
   const client = createApiClient(async () => Response.json({ operations: [] }))
   const destroy = mountSidebar(panel, {
     settings: events, getLocale: () => 'en', client, confirm: async () => false,
-    catalog: catalogSource(async () => [...catalog, ...extraRows]), setting: { get: <T,>() => paths as T, set },
+    catalog: catalogSource(async () => [...items, ...extraRows]), setting: { get: <T,>() => paths as T, set },
   })
   dispose = () => {
     destroy()
     panel.remove()
+    if (oldDirection === null) localStorage.removeItem(sortKey + '.direction')
+    else localStorage.setItem(sortKey + '.direction', oldDirection)
     if (oldOrder === null) localStorage.removeItem(sortKey)
     else localStorage.setItem(sortKey, oldOrder)
   }
@@ -112,7 +116,7 @@ it('opens the source and order menus and updates the expanded tree', async () =>
   await expect.poll(labels).toEqual(['Core', 'Zulu', 'Alpha'])
   await userEvent.keyboard('{Escape}')
   await button('Sort').click()
-  await page.getByText('Alphabetical').click()
+  await page.getByText('Name', { exact: true }).click()
   await expect.poll(labels).toEqual(['Core', 'Alpha', 'Zulu'])
   await userEvent.keyboard('{Escape}')
   await button('Sort').click()
@@ -140,4 +144,10 @@ it('shares one page scroll between large favorites and catalog windows', async (
   expect(body.scrollTop).toBeGreaterThan(30000)
   body.scrollTop = 0
   await expect.element(saved.getByText('Extra 0', { exact: true })).toBeVisible()
+})
+
+it('omits the source menu when only one category is registered', async () => {
+  setup(0, catalog.slice(0, 2))
+  await expect.element(page.getByText('Core', { exact: true })).toBeVisible()
+  expect(page.getByRole('button', { name: 'Filter' }).query()).toBeNull()
 })

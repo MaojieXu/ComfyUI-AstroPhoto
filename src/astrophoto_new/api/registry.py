@@ -4,10 +4,24 @@ from collections.abc import Sequence
 
 from ..app import Application
 from .router import Route
-from .routes import equipment, equipment_setups
+from .routes import assets, equipment, equipment_setups, media, media_management
 from .routes.status import runtime_routes
 
-_GROUPS = {"equipment": equipment.routes, "equipment_setups": equipment_setups.routes}
+_GROUPS = {
+    "equipment": equipment.routes,
+    "equipment_setups": equipment_setups.routes,
+    "assets": assets.query_routes,
+    "asset_edit": assets.edit_routes,
+    "asset_frame_exclusion": assets.frame_exclusion_routes,
+    "asset_relations": assets.relation_routes,
+    "asset_import": media.import_routes,
+    "tasks": media.task_routes,
+    "asset_open_folder": media_management.open_folder_routes,
+    "asset_delete": media_management.asset_delete_routes,
+    "asset_frame_delete": media_management.frame_delete_routes,
+    "asset_repair": media_management.repair_routes,
+    "asset_export": media_management.export_routes,
+}
 
 
 def build_routes(app: Application, *, extra: Sequence[Route] = (), groups: Sequence[str] | None = None) -> list[Route]:
@@ -16,4 +30,7 @@ def build_routes(app: Application, *, extra: Sequence[Route] = (), groups: Seque
     if not app.production_services:
         selected = ()
     business = [route for key in selected for route in _GROUPS[key]()]
-    return [*runtime_routes(app, selected), *business, *extra]
+    capabilities = selected
+    if {"assets", "asset_import", "tasks"}.issubset(selected):
+        capabilities += ("asset_append", "asset_library_copy")
+    return [*runtime_routes(app, capabilities), *business, *extra]

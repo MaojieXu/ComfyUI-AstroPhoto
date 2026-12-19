@@ -7,14 +7,15 @@ import { resolveSamples, samples, sessions } from '../preview/resources'
 import { folder, reference, type PreviewEntry } from '../preview/resourceTree'
 
 const { t, locale } = useI18n()
-const order = ref('original')
+const order = ref<'original' | 'name' | 'captured'>('captured')
+const direction = ref<'asc' | 'desc'>('desc')
 const dates = ref<Record<string, boolean>>(Object.fromEntries([
   ...sessions.map(session => [session.date, true]), ['unassigned', true],
 ]))
 const unused = samples.filter(item => !sessions.some(session => session.assets.includes(item.id)))
 const items = computed(() => {
   const months = new Map<string, PreviewEntry[]>()
-  const ordered = order.value === 'oldest' ? [...sessions].reverse() : sessions
+  const ordered = direction.value === 'asc' ? [...sessions].reverse() : sessions
   for (const session of ordered) {
     if (!dates.value[session.date]) continue
     const month = session.date.slice(0, 7)
@@ -34,7 +35,7 @@ const items = computed(() => {
 
 <template>
   <PreviewDirectory
-    v-model:order="order" date-order :title="t('sessions')" :placeholder="t('findSession')"
+    v-model:order="order" v-model:direction="direction" date-order :title="t('sessions')" :placeholder="t('findSession')"
     :items="items" :initial="['2026-10', '2026-09', 'night3']"
   >
     <template #filter>

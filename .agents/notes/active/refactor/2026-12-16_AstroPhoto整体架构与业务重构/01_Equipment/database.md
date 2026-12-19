@@ -16,7 +16,7 @@ equipment 1 ─── N equipment_setup_members N ─── 1 equipment_setups
 | status | TEXT，active 或 inactive，初始 active |
 | row_version | INTEGER 正数，初始 1 |
 | created_at_utc、updated_at_utc | UTC 时间，创建时相同 |
-| first_used_at_utc | 后续素材首次正式使用时写入的可空保护标记，外部不可写；Phase 2 引用接入时落实 |
+| first_used_at_utc | 后续素材首次正式使用时写入的可空身份保护标记，不作为删除阻止项，外部不可写；Phase 2 引用接入时落实 |
 
 equipment 另含非空 equipment_type、非空 product_name 及 specifications JSON 对象，默认空对象。类型仅按 D05 纠错，阵列按[设备](equipment.md)，无其他规格列。组合表不存计算可用性或成员副本。两表均不存草稿、分页或预检记录。
 
@@ -54,4 +54,4 @@ equipment 另含非空 equipment_type、非空 product_name 及 specifications J
 
 ## 跨阶段约束
 
-正式素材关联和首次使用保护同事务建立，记录组合、实际使用的硬件与明确选择的滤镜。可选滤镜未使用不产生拍摄历史。仅保存必要身份和当时资料到素材快照。删除素材、解除会话或改名不清首次使用保护。历史标记不能给出已不存在的素材位置，使用摘要应区分历史保护与当前可访问位置。详见[素材](../02_Asset/asset.md)和[并发](../06_CrossDomain/consistency.md)。
+正式素材关联和首次使用保护同事务建立，记录组合、实际使用的硬件与明确选择的滤镜。可选滤镜未使用不产生拍摄历史。仅保存必要身份和当时资料到素材快照。删除素材、解除会话或改名不清首次使用保护。历史标记不能给出已不存在的素材位置，使用摘要应区分历史保护与当前可访问位置。详见[素材](../02_Asset/asset.md)和[并发](../06_CrossDomain/consistency.md)。 历史标记不产生永久删除锁，按[实际引用](equipment.md#删除资格与历史身份)裁决。

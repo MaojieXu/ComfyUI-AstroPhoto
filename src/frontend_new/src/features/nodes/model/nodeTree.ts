@@ -3,7 +3,7 @@ import type { NodeLibraryItem, TreeNode } from './types'
 export function buildTree(
   nodes: NodeLibraryItem[],
   prefix: string,
-  alphabetical = false,
+  direction?: 'asc' | 'desc',
   categoryLabel: (key: string) => string = key => key,
 ) {
   const root: TreeNode = { key: prefix, type: 'folder', label: '', icon: '', children: [] }
@@ -24,9 +24,9 @@ export function buildTree(
       key: parent.key + '/' + node.id, type: 'node', label: node.label, icon: 'icon-[comfy--node]', data: node,
     })
   }
-  if (alphabetical) {
+  if (direction) {
     for (const folder of [root, ...folders.values()]) {
-      folder.children!.sort((a, b) => a.type === b.type ? a.label.localeCompare(b.label) : a.type === 'folder' ? -1 : 1)
+      folder.children!.sort((a, b) => a.type === b.type ? a.label.localeCompare(b.label) * (direction === 'asc' ? 1 : -1) : a.type === 'folder' ? -1 : 1)
     }
   }
   return root

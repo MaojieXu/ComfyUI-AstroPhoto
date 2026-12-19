@@ -3,6 +3,7 @@ from sqlalchemy import event
 
 from astrophoto_new.core.error_catalog import ErrorCode
 from astrophoto_new.core.errors import AstroPhotoError
+from astrophoto_new.database.models.assets import Asset
 from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto_new.schemas.equipment_common import EquipmentUsageInput
 from astrophoto_new.schemas.equipment_setup import SetupCreate, SetupListInput, SetupUsageInput
@@ -15,7 +16,7 @@ def test_signed_device_pages_keep_filter_and_status_scope(devices, camera, notif
     notifications.clear()
     assert devices.list(EquipmentListInput()).total == 2
     assert devices.list(EquipmentListInput(status="inactive")).items[0].id == other.id
-    query = EquipmentListInput(q="ASI2600", type="camera", status="all", limit=1, sort="alphabetical")
+    query = EquipmentListInput(q="ASI2600", type="camera", status="all", limit=1, sort="name", direction="asc")
     first = devices.list(query)
     assert first.total == 2 and first.items[0].id == other.id
     assert first.next_cursor
@@ -39,7 +40,8 @@ def test_usage_cursor_is_bound_to_target_and_counts_inactive_setups(devices, cam
     assert first.items[0].id == first_id and first.next_cursor
     query = EquipmentUsageInput(limit=1, relation="equipment_setup", after=first.next_cursor)
     last = devices.usage(camera.name, query)
-    assert first.counts == last.counts == devices.deletion_impact(camera.id).counts == {"equipment_setup": 2}
+    assert first.counts == last.counts == {"equipment_setup": 2}
+    assert devices.deletion_impact(camera.id).counts == {"equipment_setup": 2, "asset": 0}
     assert last.items[0].id == second_id and last.next_cursor is None
     with pytest.raises(AstroPhotoError) as caught:
         devices.usage(other.name, query)
@@ -64,13 +66,13 @@ def test_setup_pages_search_inactive_members_once_and_keep_all_components(device
     zulu = setups.create(kit.model_copy(update={"name": "Zulu"})).result
     alpha = setups.create(kit.model_copy(update={"name": "Alpha"})).result
     devices.update(kit.camera_id, EquipmentPatch(expected_version=1, status="inactive", name="Retired"))
-    query = SetupListInput(q="ASI2600", limit=1, sort="alphabetical")
+    query = SetupListInput(q="ASI2600", limit=1, sort="name", direction="asc")
     first = setups.list(query)
     assert first.total == 2 and first.items[0].id == alpha.id
     assert first.items[0].summary.camera == "Retired"
     assert first.items[0].summary.filters == ["Ha", "SII"]
     assert not first.items[0].availability.available
-    last = setups.list(SetupListInput(q="ASI2600", limit=1, sort="alphabetical", after=first.next_cursor))
+    last = setups.list(SetupListInput(q="ASI2600", limit=1, sort="name", direction="asc", after=first.next_cursor))
     assert last.total == 2 and last.items[0].id == zulu.id and last.next_cursor is None
     assert setups.list(SetupListInput(q="retired")).total == 2
     assert setups.list(SetupListInput(q="Main")).total == 0
@@ -81,7 +83,7 @@ def test_setup_pages_search_inactive_members_once_and_keep_all_components(device
     assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
 
 
-def test_setup_usage_has_no_upstream_cursor(setups, camera, attach_setup):
+def test_empty_setup_usage_rejects_unknown_cursor(setups, camera, attach_setup):
     key = attach_setup(camera.id, status="inactive")
     assert setups.usage(key, SetupUsageInput()).model_dump() == {"counts": {}, "items": [], "next_cursor": None}
     assert setups.list(SetupListInput()).total == 0
@@ -127,3 +129,20 @@ def test_exact_name_uses_only_the_profile_key(devices, setups, camera):
     assert devices.list(EquipmentListInput(exact_name="Main", status="all")).total == 1
     assert setups.list(SetupListInput(exact_name="Main")).total == 0
     assert setups.list(SetupListInput(exact_name="STRASSE")).items[0].id == group.id
+
+
+def test_usage_crosses_setup_and_asset_pages_without_skipping_or_repeating(database, devices, camera, attach_setup):
+    attach_setup(camera.id, name="Kit")
+    with database.write() as tx:
+        for name in ("A", "B"):
+            tx.session.add(
+                Asset(media_type="image", origin="imported", name=name, name_key=name.lower(), role="capture", camera_id=camera.id)
+            )
+    page = devices.usage(camera.id, EquipmentUsageInput(limit=1))
+    assert page.counts == {"equipment_setup": 1, "asset": 2}
+    assert page.items[0].relation == "equipment_setup"
+    for name in ("A", "B"):
+        assert page.next_cursor
+        page = devices.usage(camera.id, EquipmentUsageInput(limit=1, after=page.next_cursor))
+        assert [(row.relation, row.name) for row in page.items] == [("asset", name)]
+    assert page.next_cursor is None

@@ -94,7 +94,7 @@ def operations(
         ),
         op(
             "equipment_usage",
-            "Use either id or name (exact). List referencing setups, including inactive ones. Use after for the next page.",
+            "Use either id or name (exact). List referencing setups (including inactive ones) and assets. Use relation=equipment_setup for setups only. Pass next_cursor as after.",
             EquipmentUsageArguments,
             UsagePage,
             lambda services, data: services.equipment.usage(data.target, data),
@@ -152,7 +152,7 @@ def operations(
         ),
         op(
             "equipment_setup_usage",
-            "Use either id or name (exact). Read current setup usage. There are no upstream pages yet. Omit relation and after.",
+            "Use either id or name (exact). List referencing assets. Omit relation. Pass next_cursor as after for the next page.",
             SetupUsageArguments,
             UsagePage,
             lambda services, data: services.equipment_setups.usage(data.target, data),

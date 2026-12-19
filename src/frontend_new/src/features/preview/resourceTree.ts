@@ -28,9 +28,9 @@ export function reference(parent: string, resource: Sample, members = false): Pr
   return entry
 }
 
-export function byName(items: PreviewEntry[], order: string, locale: string) {
-  if (order !== 'alphabetical') return items
-  return [...items].sort((a, b) => a.label.localeCompare(b.label, locale, { numeric: true }))
+export function byName(items: PreviewEntry[], order: string, locale: string, direction: 'asc' | 'desc') {
+  if (order !== 'name') return items
+  return [...items].sort((a, b) => a.label.localeCompare(b.label, locale, { numeric: true }) * (direction === 'asc' ? 1 : -1))
 }
 
 // Preserve ancestors of matching entries without expanding every member of a matching sequence.

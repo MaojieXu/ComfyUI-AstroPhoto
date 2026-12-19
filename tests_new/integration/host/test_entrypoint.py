@@ -88,11 +88,9 @@ def test_project_entry_reserves_host_port_before_site_start(tmp_path, monkeypatc
                 headers.update({"X-AstroPhoto-Runtime-ID": status["runtime_id"], "Sec-Fetch-Site": "same-origin"})
                 retry = await (await session.post(base + "/mcp/retry", json={}, headers=headers)).json()
                 assert retry["mcp"] == status["mcp"]
-                assert (
-                    retry["capabilities"]
-                    == status["capabilities"]
-                    == {"equipment": {"available": True}, "equipment_setups": {"available": True}}
-                )
+                assert retry["capabilities"] == status["capabilities"]
+                for key in ("equipment", "equipment_setups", "assets", "asset_import", "tasks"):
+                    assert status["capabilities"][key] == {"available": True}
                 details = await (await session.get(base + "/mcp", headers=headers)).json()
                 assert details["error"] == {"code": "PORT_IN_USE", "port": args.port}
                 assert details["url"] is None

@@ -41,6 +41,8 @@ def test_required_nulls_and_empty_specifications_survive_both_encoders():
 
 
 def test_blocked_deletion_omits_confirmation_in_both_protocols():
-    common = {"id": ID, "row_version": 1, "counts": {"equipment_setup": 0}}
-    assert_projection(DeletionImpact, {**common, "allowed": False, "blockers": ["capture_history"]})
+    common = {"id": ID, "row_version": 1, "counts": {"equipment_setup": 0, "asset": 0}}
+    assert_projection(
+        DeletionImpact, {**common, "counts": {"equipment_setup": 0, "asset": 1}, "allowed": False, "blockers": ["asset"]}
+    )
     assert_projection(DeletionImpact, {**common, "allowed": True, "blockers": [], "confirmation": "opaque"})

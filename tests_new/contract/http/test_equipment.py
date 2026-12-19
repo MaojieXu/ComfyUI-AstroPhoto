@@ -12,12 +12,19 @@ def test_device_crud_and_usage(tmp_path):
             assert first["row_version"] == 1 and first["notes"] is None
             assert await request(http, headers, "GET", path) == first
             await request(http, headers, "POST", "/equipment", 201, json={**CAMERA, "name": "Backup"})
+            newest = await request(http, headers, "GET", "/equipment?limit=1")
+            assert newest["items"][0]["name"] == "Backup"
+            await request(http, headers, "GET", "/equipment?direction=wrong", 422)
             exact = await request(http, headers, "GET", "/equipment?exact_name=BACKUP&status=all")
             assert [row["name"] for row in exact["items"]] == ["Backup"]
-            page = await request(http, headers, "GET", "/equipment?type=camera&limit=1&sort=alphabetical")
+            page = await request(http, headers, "GET", "/equipment?type=camera&limit=1&sort=name&direction=asc")
             assert page["total"] == 2 and page["items"][0]["name"] == "Backup" and "notes" not in page["items"][0]
             last = await request(
-                http, headers, "GET", "/equipment", params={"type": "camera", "sort": "alphabetical", "after": page["next_cursor"]}
+                http,
+                headers,
+                "GET",
+                "/equipment",
+                params={"type": "camera", "sort": "name", "direction": "asc", "after": page["next_cursor"]},
             )
             assert last["next_cursor"] is None and last["items"][0]["id"] == first["id"]
             updated = await request(http, headers, "PATCH", path, json={"expected_version": 1, "specifications": {"cfa_pattern": None}})
@@ -99,10 +106,23 @@ def test_unavailable_storage_keeps_declared_capabilities(tmp_path):
     async def exercise():
         async with http_app(tmp_path) as (http, headers):
             status = await request(http, LOCAL, "GET", "/status")
-            assert status["capabilities"] == {
-                key: {"available": False, "reason_code": "storage_unavailable"} for key in ("equipment", "equipment_setups")
-            }
+            capabilities = status["capabilities"]
+            assert {
+                "equipment",
+                "equipment_setups",
+                "assets",
+                "asset_edit",
+                "asset_frame_exclusion",
+                "asset_relations",
+                "asset_import",
+                "tasks",
+                "asset_append",
+                "asset_library_copy",
+            } <= capabilities.keys()
+            assert all(value == {"available": False, "reason_code": "storage_unavailable"} for value in capabilities.values())
             for path in ("/equipment", "/equipment-setups"):
                 assert (await request(http, headers, "GET", path, 503))["code"] == "STORAGE_NOT_OPEN"
+            browser = {**headers, "Sec-Fetch-Site": "same-origin"}
+            assert (await request(http, browser, "GET", "/assets", 503))["code"] == "STORAGE_NOT_OPEN"
 
     asyncio.run(exercise())

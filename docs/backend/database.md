@@ -15,7 +15,7 @@
 - 调用方提供已授权的本地绝对路径及预期实例 ID。在自有暂存目录调用 `schema.create_database(path, instance_id)`。目标主文件或任一旁文件存在时拒绝创建。建表与写入身份共用一个写事务。失败后由调用方清理暂存目录。
 - 已有库先用 `engine.create_database_engine(path, read_only=True)` 和 `schema.validate_database(engine, instance_id)` 验证。调用方在 finally 中执行 `engine.dispose()`。普通连接不会创建缺失文件、补表、迁移数据或改写日志模式。
 - `schema.check_health(engine, instance_id)` 检查身份、WAL 和外键开关。完整验证还核对必需结构、`quick_check` 与 `foreign_key_check`。外键定义错误对应 `DATABASE_SCHEMA_MISMATCH`，存量数据违反外键对应 `DATABASE_INVALID`。
-- 当前库包含单行 `storage_identity` 和[设备三表](../../src/astrophoto_new/database/models/equipment.py)。完整校验还核对声明的唯一约束、外键列、目标及删除动作。可修改的档案继承 `TimestampMixin`，两个时间字段初值相同，按 UTC 文本存储，固定六位小数及 Z 后缀。仅修改成员行不会触发父表的更新时间。
+- 当前库包含单行 `storage_identity` 、[设备三表](../../src/astrophoto_new/database/models/equipment.py)、[素材三表](../../src/astrophoto_new/database/models/assets.py)及[任务与单元](../../src/astrophoto_new/database/models/media_operations.py)。完整校验还核对声明的唯一约束、外键列、目标及删除动作。可修改的档案继承 `TimestampMixin`，两个时间字段初值相同，按 UTC 文本存储，固定六位小数及 Z 后缀。仅修改成员行不会触发父表的更新时间。
 
 打开库和校验备份源时直接检查真实结构和身份，不依赖结构版本号。正常启动拒绝不合格的根，不自动删库。只有核实归属的开发根才按[开发产物管理](../development.md#开发产物管理)重建。
 
@@ -58,11 +58,12 @@ def read_instance_id(db: Database) -> str:
 | [queries.py](../../src/astrophoto_new/database/repositories/equipment/queries.py) | 组合与单件共用字面子串条件和键集分页。内部 PageResult 提供 items、total、next_key，公开模型和游标留给业务层 |
 | [setups.py](../../src/astrophoto_new/database/repositories/equipment/setups.py) | list_setups 以 EXISTS 筛选父记录，load_setup_members 批量读取当页完整成员。replace_setup_members 在写事务内只替换指定角色 |
 | [usage.py](../../src/astrophoto_new/database/repositories/equipment/usage.py) | count_setup_references 统计当前引用，含停用组合。list_setup_references 按名称键、ID 返回详情摘要。list_equipment_usage 按组合 ID 翻页，当前关系只有 equipment_setup。既往拍摄标记不产生当前位置，查询失败向上传播 |
+| [素材反查](../../src/astrophoto_new/database/repositories/assets/equipment.py) | 删除影响和执行复核使用同一实际关联条件；已有快照、当前成员和用户选用的滤镜分别核实 |
 
 **搜索与分页**　[领域类型](../../src/astrophoto_new/domain/equipment.py)中的 name_key 去首尾空白再 casefold，保留内部间距。设备及组合用 exact_name 精确匹配本表唯一名称键，不匹配型号或成员。q 执行子串匹配，名称直接查已保存的键，型号经 astrophoto_casefold 折叠，再用 SQLite instr 匹配，百分号和下划线按字面处理。该函数在引擎每次新建物理连接时注册，读写连接均有效。任意子串仍可能扫描记录。
 
 1. 将公开查询中的 all 和省略的类型分别转换成内部的 None。默认只查启用档案。组合筛选只看组合自身状态，停用成员仍可命中。不要在成员 JOIN 行上分页。
-2. 同一读事务先按完整筛选计数，再按创建时间或名称键、ID 升序取 limit + 1 项。下一页从最后一条实际返回记录之后继续。每页独立读快照。服务负责将库身份、查询条件和资源范围与排序键绑定，校验后再向 Repository 传内部键。
+2. 同一读事务先按完整筛选计数，再按创建时间或名称键与同向 ID 取 limit + 1 项，默认创建时间降序。下一页从最后一条实际返回记录之后继续。每页独立读快照。服务负责将库身份、查询条件、资源范围、排序字段和方向与末项键绑定，校验后再向 Repository 传内部键。
 3. 在同一 Session 内按当页组合 ID 批取成员。遵循领域角色顺序及各角色的 position。按父记录页序组装，离开 Session 前构造公开结果。不要逐组读取或只返回匹配搜索词的成员。
 
 **写入边界**　先读取、合并及核对版本和依赖，再修改 ORM，避免查询触发提前 flush。JSON 规格整体赋值，原位修改字典可能无法触发 ORM 更新。重名最终由各表 name_key 唯一约束保证，停用仍占名。
@@ -81,3 +82,27 @@ def read_instance_id(db: Database) -> str:
 ## 提交与事件的边界
 
 [Database.write](../../src/astrophoto_new/database/session.py) 只接收范围回调，宿主发送由[事件适配器](../../src/astrophoto_new/host/events.py)负责。详见[变更通知](runtime.md#提交后变更通知)。创建与恢复的目录、锁及正式发布归[存储运行时](storage.md)。
+
+## 会话内投影
+
+排序先确定未知值放置规则，构造比较式之前处理空游标值。拍摄时间未知始终排在已知记录之后，空值段按同方向 ID 继续。用同值、空值跨多页和中途改方向验证无漏读、无重复，避免只对已加载的页面重排。查询与统计复用过滤条件。
+
+[Database.read](../../src/astrophoto_new/database/session.py) 正常离开时提交并关闭会话。ORM 属性可能过期。Repository 只借用当前 Session，Service 在作用域内构造公开对象或提取必要值。后台任务、恢复和夹具同样适用。
+
+```python
+# Incorrect: the read transaction has already ended.
+with database.read() as session:
+    row = session.get(Asset, asset_id)
+return row.name
+```
+
+```python
+# Correct: resolve the missing record and copy values inside the transaction.
+with database.read() as session:
+    row = session.get(Asset, asset_id)
+    if row is None:
+        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+    return row.id, row.name, row.row_version
+```
+
+需要跨事务继续写入时，使用身份和版本重新加载并复核目标，快照只代表当时观察到的事实。双线程竞争用独立会话和正常写等待预算，确认一个提交、一个版本冲突。另用零等待验证数据库繁忙。

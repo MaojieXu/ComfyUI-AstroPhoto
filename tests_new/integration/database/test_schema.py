@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -48,6 +49,35 @@ def test_missing_business_table_is_rejected_without_repair(engine):
     assert caught.value.code is ErrorCode.DATABASE_SCHEMA_MISMATCH
     assert caught.value.diagnostic.reason_code == "table_missing"
     assert not inspect(engine).has_table("equipment_setup_members")
+
+
+def test_missing_asset_index_is_rejected_without_repair(engine):
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP INDEX ix_assets_name")
+    with pytest.raises(AstroPhotoError) as caught:
+        validate_database(engine, "first")
+    assert caught.value.code is ErrorCode.DATABASE_SCHEMA_MISMATCH
+    assert caught.value.diagnostic.reason_code == "index_missing"
+    assert not inspect(engine).has_index("assets", "ix_assets_name")
+
+
+def test_missing_asset_check_constraint_is_rejected_without_repair(engine):
+    with engine.begin() as connection:
+        ddl = connection.exec_driver_sql("SELECT sql FROM sqlite_schema WHERE type='table' AND name='assets'").scalar_one()
+        weakened = re.sub(
+            r",\s*CONSTRAINT ck_assets_safe_id CHECK \(id BETWEEN 1 AND 9007199254740991\)",
+            "",
+            ddl,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        assert weakened != ddl
+        connection.exec_driver_sql("DROP TABLE assets")
+        connection.exec_driver_sql(weakened)
+    with pytest.raises(AstroPhotoError) as caught:
+        validate_database(engine, "first")
+    assert caught.value.code is ErrorCode.DATABASE_SCHEMA_MISMATCH
+    assert caught.value.diagnostic.reason_code == "check_constraint_missing"
 
 
 @pytest.mark.parametrize(

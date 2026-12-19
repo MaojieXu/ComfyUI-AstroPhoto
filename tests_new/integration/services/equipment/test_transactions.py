@@ -12,7 +12,8 @@ from astrophoto_new.database import ChangeScope, Database
 from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto_new.schemas.equipment_common import DeleteInput
 from astrophoto_new.schemas.equipment_setup import SetupListInput, SetupPatch
-from astrophoto_new.services import build_services
+from astrophoto_new.services.equipment.setups import EquipmentSetupService
+from astrophoto_new.services.equipment.tokens import EquipmentTokens
 
 
 @contextmanager
@@ -119,7 +120,7 @@ def test_failed_delivery_keeps_real_setup_receipt_and_visible_commit(database_pa
 
     database = Database(database_path, instance_id="first", on_change=fail)
     try:
-        writer = build_services(database, runtime_id="test").equipment_setups
+        writer = EquipmentSetupService(database, EquipmentTokens("test", database.instance_id))
         result = writer.update(before.id, SetupPatch(expected_version=1, filter_ids=[]))
         assert isinstance(result, Committed)
         assert result.reference == {"resource_id": before.id}

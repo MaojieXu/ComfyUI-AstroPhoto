@@ -4,6 +4,8 @@
 
 ## 从用户操作定位代码
 
+按[公共层导航](../../docs/backend/README.md)先查当前请求的注册、共享 Schema、Service、Repository 和正式返回。已有模型已经标准化的时间与数值不重复转换。跨端先核对[边界反例](../../docs/contracts.md#边界反例)，再决定是否需要新增能力。
+
 新增或修改 MCP 操作前，先读 [MCP Tool 设计规范](../../docs/backend/mcp.md#mcp-tool-设计规范)，用一条真实用户请求走查参数、消歧、结果与失败恢复，再按[领域操作接入](../../docs/backend/mcp.md#领域操作接入)实施。
 
 1. 首次接手先看[架构与所有权](../../docs/backend/architecture.md)和[业务接入流程](../../docs/backend/development.md)。从 HTTP 路由、MCP 操作或节点入口追到实际读写和返回结果。连续实施按[增量探查](../../AGENTS.md#代码质量)补查差异。
@@ -11,11 +13,17 @@
 3. 业务判断和事务编排归 `services/`，查询与关系写入归 `database/repositories/`，表和约束归 `database/models/`。按[职责边界](../../docs/backend/services.md#3-分层边界)复用现有会话、回执和通知机制。配置先查 `core/config/`。
 4. 替换设计时沿调用链同步处理受影响的入口、测试和文档，遵守[历史兼容与设计替换](../../AGENTS.md#历史兼容与设计替换)。保留其他 Agent 的改动。
 
+优先对照[正式素材模型](database/models/assets.py)、[共享 Schema](schemas/assets.py)、[查询与统计](database/repositories/assets/queries.py)和[资料服务](services/assets/service.py)。复用注册、过滤和事务方式，帧位置、校正默认值和设备快照只适用于对应领域。Repository 可在调用者会话内返回 ORM 行；跨会话或线程前先投影，见[数据库示例](../../docs/backend/database.md#会话内投影)。
+
 ## 公共能力与职责归属
 
+- 按[源码规模与职责](../../docs/development.md#源码规模与职责)对照同类 Service、Repository 和 Schema。区分业务裁决、数据访问与文件生命周期，保留明确的事务和清理负责人。媒体目录与工厂参数见[后端接入流程](../../docs/backend/development.md#后端职责划分)。
 - HTTP、MCP 和节点适配各自协议，共享业务服务。公共执行机制不依赖具体协议。复用已有的取消排空、事务回执、提交后通知和资源释放机制。
+- 按[防御性编程原则](../../AGENTS.md#避免过度防御性编程)区分输入形状和可变事实。HTTP、MCP 或节点入口用共享 Pydantic 模型验证输入，Service 不再解析同一模型，Repository 不重复裁决业务资格。Python 类型注解本身不验证外部数据。
+- SQLAlchemy 映射和数据库约束保护落库结果。预检后可能变化的记录版本、当前引用和文件身份仍须在事务或实际操作前核对。区分可重试失败与提交结果未知，后者先核账，禁止各层自行重放。
+- 写入有多个入口或允许重试时，先按[长任务核账](../../docs/contracts.md#长任务核账)划清原动作、目标、版本、重新授权范围和已提交单元。沿公开入口核对省略、显式空值、实际存储和回读。短事务只检查适用分支。
 - 正式 HTTP 路由在 [api/registry.py](api/registry.py) 组合，ORM 映射在 [database/models/__init__.py](database/models/__init__.py) 显式导入。新增持久化领域要验证干净根上的正式装配、读写与重开，避免测试导入或手动建表掩盖遗漏。
-- 按[模型规范](../../docs/backend/schemas.md)复用同语义的 HTTP/MCP 模型，分开协议差异与持久化约束。复用 Core 的严格 JSON 解码，文件与请求各自管理预算。路径、文件和清理逻辑按实际所有权放置。
+- 按[模型规范](../../docs/backend/schemas.md)复用同语义的 HTTP/MCP 模型，分开协议差异与持久化约束。复用 Core 的严格 JSON 解码，文件与请求各自管理预算。路径、文件和清理逻辑按实际所有权放置。 涉及转换时先核对[媒体保真](../../docs/backend/media.md)，涉及删除和补偿时先核对[所有权](../../docs/backend/storage.md#文件所有权)。
 - 按[异常与错误码](../../docs/backend/core.md#6-异常与错误码)和[结构化日志](../../docs/backend/core.md#8-结构化日志)处理失败。主动区分业务拒绝、提交未知和提交后通知失败。
 
 ### MCP 渐进式工具发现

@@ -51,14 +51,15 @@ def test_http_limit_is_a_decimal_string(query):
 
 
 def test_list_and_usage_filters_are_distinct():
-    assert EquipmentListInput().model_dump() == {"limit": 50, "q": "", "sort": "original", "status": "active"}
-    assert SetupListInput(q="  %_  ", status="all", sort="alphabetical").q == "%_"
+    assert EquipmentListInput().model_dump() == {"limit": 50, "q": "", "sort": "created", "direction": "desc", "status": "active"}
+    assert SetupListInput(q="  %_  ", status="all", sort="name", direction="asc").q == "%_"
     assert EquipmentUsageInput(relation="equipment_setup").relation == "equipment_setup"
     for model, data in (
         (EquipmentListInput, {"q": "cam", "exact_name": "Main"}),
         (EquipmentListInput, {"status": "archived"}),
         (EquipmentListInput, {"type": "camera,other"}),
-        (EquipmentListInput, {"sort": "name"}),
+        (EquipmentListInput, {"sort": "original"}),
+        (SetupListInput, {"direction": "newest"}),
         (EquipmentListInput, {"q": "x" * 257}),
         (SetupListInput, {"type": "filter"}),
         (SetupUsageInput, {"relation": "equipment_setup"}),
@@ -78,9 +79,10 @@ def test_native_page_input_is_strict(data):
 
 def test_empty_pages_still_require_counts_and_cursor():
     assert UsagePage(counts={}, items=[], next_cursor=None).model_dump() == {"counts": {}, "items": [], "next_cursor": None}
+    assert UsagePage(counts={"asset": 0}, items=[], next_cursor=None).counts == {"asset": 0}
     for model, data in (
         (UsagePage, {"counts": {"equipment_setup": -1}, "items": [], "next_cursor": None}),
-        (UsagePage, {"counts": {"asset": 0}, "items": [], "next_cursor": None}),
+        (UsagePage, {"counts": {"unknown": 0}, "items": [], "next_cursor": None}),
         (EquipmentPage, {"items": [], "next_cursor": None}),
         (EquipmentPage, {"items": [], "total": 0}),
         (EquipmentPage, {"items": [], "total": -1, "next_cursor": None}),

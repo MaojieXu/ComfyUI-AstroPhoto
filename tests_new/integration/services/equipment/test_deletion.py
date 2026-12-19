@@ -6,6 +6,7 @@ from astrophoto_new.core.errors import AstroPhotoError
 from astrophoto_new.core.receipts import Committed
 from astrophoto_new.database import ChangeScope
 from astrophoto_new.database.models import EquipmentSetup
+from astrophoto_new.database.models.assets import Asset
 from astrophoto_new.database.repositories.equipment.setups import replace_setup_members
 from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto_new.schemas.equipment_common import DeletedResource, DeleteInput, EquipmentUsageInput
@@ -15,7 +16,7 @@ from astrophoto_new.schemas.equipment_setup import SetupCreate, SetupPatch, Setu
 def confirmed(devices, item):
     impact = devices.deletion_impact(item.id)
     assert impact.id == item.id and impact.row_version == item.row_version
-    assert impact.allowed and impact.counts == {"equipment_setup": 0} and impact.blockers == []
+    assert impact.allowed and impact.counts == {"equipment_setup": 0, "asset": 0} and impact.blockers == []
     return DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation)
 
 
@@ -38,26 +39,20 @@ def test_delete_releases_name_and_repeated_delete_finds_no_target(devices, camer
 
 
 @pytest.mark.parametrize(
-    ("group", "history", "expected"),
+    ("group", "expected"),
     [
-        ("active", False, ["equipment_setup"]),
-        ("inactive", False, ["equipment_setup"]),
-        (None, True, ["capture_history"]),
-        ("inactive", True, ["equipment_setup", "capture_history"]),
+        ("active", ["equipment_setup"]),
+        ("inactive", ["equipment_setup"]),
     ],
 )
-def test_new_dependency_after_preflight_blocks_old_confirmation(
-    devices, camera, notifications, attach_setup, mark_used, group, history, expected
-):
+def test_new_dependency_after_preflight_blocks_old_confirmation(devices, camera, notifications, attach_setup, group, expected):
     original = confirmed(devices, camera)
     if group:
         attach_setup(camera.id, status=group)
-    if history:
-        mark_used(camera.id)
     before = devices.get(camera.id)
     impact = devices.deletion_impact(camera.id)
     assert not impact.allowed and impact.blockers == expected
-    assert impact.counts == {"equipment_setup": int(group is not None)}
+    assert impact.counts == {"equipment_setup": int(group is not None), "asset": 0}
     assert impact.confirmation is MISSING and "confirmation" not in impact.model_dump()
     for token in (original.confirmation, "invalid"):
         with pytest.raises(AstroPhotoError) as caught:
@@ -109,7 +104,7 @@ def test_missing_target_precedes_version_cursor_and_token(devices, notifications
 
 def setup_confirmation(setups, key):
     impact = setups.deletion_impact(key)
-    assert impact.allowed and not impact.blockers and impact.counts == {}
+    assert impact.allowed and not impact.blockers and impact.counts == {"equipment_setup": 0, "asset": 0}
     return DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation)
 
 
@@ -140,18 +135,67 @@ def test_deleting_setup_preserves_shared_devices_even_after_member_status_change
     assert setups.create(kit).result.id != original.id
 
 
-def test_setup_history_after_confirmation_blocks_deletion_without_inventing_locations(setups, kit, mark_used, notifications):
+def test_setup_history_alone_does_not_block_deletion(setups, kit, mark_used, notifications):
     original = setups.create(kit).result
     data = setup_confirmation(setups, original.id)
     mark_used(original.id, model=EquipmentSetup)
     notifications.clear()
     impact = setups.deletion_impact(original.id)
-    assert impact.blockers == ["capture_history"] and impact.confirmation is MISSING
+    assert impact.blockers == [] and impact.allowed and impact.confirmation is not MISSING
     assert setups.usage(original.id, SetupUsageInput()).counts == {}
+    assert setups.delete(original.id, data)
+    assert notifications
+
+
+def test_device_history_alone_does_not_block_deletion(devices, camera, mark_used, notifications):
+    mark_used(camera.id)
+    notifications.clear()
+    impact = devices.deletion_impact(camera.id)
+    assert impact.allowed and impact.blockers == []
+    assert impact.counts == {"equipment_setup": 0, "asset": 0}
+    assert devices.delete(camera.id, confirmed(devices, camera))
+    assert notifications
+
+
+def test_asset_reference_blocks_equipment_deletion(devices, camera, database, notifications):
+    with database.write() as tx:
+        tx.session.add(
+            Asset(media_type="image", origin="imported", name="Observed", name_key="observed", role="capture", camera_id=camera.id)
+        )
+    notifications.clear()
+    impact = devices.deletion_impact(camera.id)
+    assert devices.usage(camera.id, EquipmentUsageInput()).items[0].name == "Observed"
+    assert not impact.allowed and impact.blockers == ["asset"]
+    assert impact.counts == {"equipment_setup": 0, "asset": 1}
+    assert impact.confirmation is MISSING
     with pytest.raises(AstroPhotoError) as caught:
-        setups.delete(original.id, data)
-    assert caught.value.details == {"reason": "in_use"}
-    assert setups.get(original.id).components == original.components
+        devices.delete(camera.id, DeleteInput(expected_version=camera.row_version, confirmation="invalid"))
+    assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT
+    assert not notifications
+
+
+def test_asset_reference_blocks_setup_deletion(setups, camera, database, notifications):
+    setup = setups.create(SetupCreate(name="Asset target", camera_id=camera.id)).result
+    with database.write() as tx:
+        tx.session.add(
+            Asset(
+                media_type="image",
+                origin="imported",
+                name="Observed setup",
+                name_key="observed setup",
+                role="capture",
+                equipment_setup_id=setup.id,
+            )
+        )
+    notifications.clear()
+    impact = setups.deletion_impact(setup.id)
+    assert setups.usage(setup.id, SetupUsageInput()).items[0].name == "Observed setup"
+    assert not impact.allowed and impact.blockers == ["asset"]
+    assert impact.counts == {"equipment_setup": 0, "asset": 1}
+    assert impact.confirmation is MISSING
+    with pytest.raises(AstroPhotoError) as caught:
+        setups.delete(setup.id, DeleteInput(expected_version=setup.row_version, confirmation="invalid"))
+    assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT
     assert not notifications
 
 

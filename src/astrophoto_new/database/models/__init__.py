@@ -3,8 +3,22 @@
 Registration must not depend on HTTP, MCP or a later repository import.
 """
 
+from .assets import Asset, AssetSource, ManagedFile
 from .base import Base, TimestampMixin
 from .equipment import Equipment, EquipmentSetup, EquipmentSetupMember
 from .identity import StorageIdentity
+from .media_operations import AssetOperation, AssetOperationItem
 
-__all__ = ["Base", "Equipment", "EquipmentSetup", "EquipmentSetupMember", "StorageIdentity", "TimestampMixin"]
+__all__ = [
+    "Asset",
+    "AssetOperation",
+    "AssetOperationItem",
+    "AssetSource",
+    "Base",
+    "Equipment",
+    "EquipmentSetup",
+    "EquipmentSetupMember",
+    "ManagedFile",
+    "StorageIdentity",
+    "TimestampMixin",
+]

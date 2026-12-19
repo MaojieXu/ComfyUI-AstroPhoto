@@ -9,6 +9,7 @@ from astrophoto_new.core.error_catalog import ErrorCode
 from astrophoto_new.core.errors import AstroPhotoError
 from astrophoto_new.database.session import ChangeScope, Database
 from astrophoto_new.schemas.common import InputModel, OutputModel
+from astrophoto_new.storage.layout import StorageLayout
 
 
 class ProbeUpdate(InputModel):
@@ -22,7 +23,7 @@ class Record(OutputModel):
 
 
 class Probe:
-    def __init__(self, database: Database):
+    def __init__(self, database: Database, layout: StorageLayout):
         self.database = database
         with database.write() as tx:
             tx.session.execute(text("CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY, value TEXT, row_version INTEGER)"))

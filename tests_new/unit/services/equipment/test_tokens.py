@@ -22,13 +22,13 @@ def tokens():
 
 
 def test_normalized_filter_and_position_are_bound_but_page_size_can_change(tokens):
-    query = EquipmentListInput(q="Straße", type="camera", sort="alphabetical")
+    query = EquipmentListInput(q="Straße", type="camera", sort="name", direction="asc")
     assert tokens.list_key(query) is None
     assert tokens.list_cursor(query, None) is None
     cursor = tokens.list_cursor(query, KEY)
-    same = EquipmentListInput(q=" STRASSE ", type="camera", sort="alphabetical", limit=1, after=cursor)
+    same = EquipmentListInput(q=" STRASSE ", type="camera", sort="name", direction="asc", limit=1, after=cursor)
     assert tokens.list_key(same) == KEY
-    for change in ({"type": "filter"}, {"status": "all"}, {"sort": "original"}, {"q": "x"}):
+    for change in ({"type": "filter"}, {"status": "all"}, {"sort": "created"}, {"direction": "desc"}, {"q": "x"}):
         with pytest.raises(AstroPhotoError) as caught:
             tokens.list_key(same.model_copy(update=change))
         assert caught.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED

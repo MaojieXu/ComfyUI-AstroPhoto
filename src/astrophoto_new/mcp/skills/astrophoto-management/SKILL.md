@@ -13,6 +13,8 @@ description: Discover available AstroPhoto operations and safely inspect their r
 
 Refresh discovery after a permission, capability or connection change.
 
+For asset-specific workflows, load the separate `astrophoto-assets` Skill when it is available. This management Skill only provides navigation.
+
 ## Equipment
 
 Equipment and setup IDs are positive JSON integers, scoped to the resource type. For get, usage or deletion_impact, provide exactly one of id or name. Names match the full current display name, including inactive records, never a model or substring. Use list with q to disambiguate. Keep the resolved id for subsequent operations. For updates and deletions use id and expected_version. On update name is the new display name.

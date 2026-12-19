@@ -1,23 +1,23 @@
 # 公共媒体导入与 FITS 标准化
 
-> [产品决策](../decisions.md) · [设计总览](../overview.md)。产品选择已确认，技术细节为设计基线。
+> [产品决策](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/decisions.md) · [设计总览](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/overview.md)。产品选择已确认，技术细节为设计基线。
 
-[总体进度](../overview.md) · [消费级设备](../01_Equipment/equipment.md) · [导入](import.md) · [存储](storage.md) · [接口](contracts.md) · [校准](../04_Calibration/selection.md)
+[总体进度](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/overview.md) · [消费级设备](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/01_Equipment/equipment.md) · [导入](import.md) · [存储](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/storage.md) · [接口](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/contracts.md) · [校准](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/04_Calibration/selection.md)
 
-**2026-12-17，设计记录，未实施、未验证任何格式。** 关联 R1、R5、R7～R9。本文定义公共媒体入口，不新增第四种 Asset。下列格式优先级、数据结构与返回示例为工程方案，依赖选型及真实格式覆盖须另行验证。
+本文保留 R1、R5、R7～R9 的目标与验收设计。当前格式按[实现能力矩阵](../../../../../docs/backend/media.md#当前格式边界)和本次预检判断。新增 RAW、HEIF 或视频解码依赖与交互预览范围尚待单独确认。
 
 ## 原设计基线
 
-此表 D02～D04 为早期媒体编号，独立于[Phase 2 复核](../decisions.md#phase-2-素材库产品复核)。以本轮 D11 为准，本期只做导入所需的探测、解码、保真校验和正式文件交付。交互式查看、视频定位和播放均后置。来源目录按[单层规则](import.md#来源范围与清单)展开，不按格式或设备重组。
+此表 D02～D04 为早期媒体编号，独立于[Phase 2 复核](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/decisions.md#phase-2-素材库产品复核)。以本轮 D11 为准，探测、解码、保真校验和正式文件交付由本 Feature 负责。交互式查看、视频定位和播放均后置。来源目录按[单层规则](import.md#来源范围与清单)展开，不按格式或设备重组。未来 FITS Header、EXIF 的有限候选须由用户主动选择，见[资料边界](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/contracts.md#摄影资料的输入边界)。
 
 | 编号 | 规则 | 影响 |
 |---|---|---|
 | 存储方案 A | 图像库只保存正式 FITS。已支持的 FITS 原样复制，其他图像可靠解码后生成 FITS | 外部原件始终由用户保管。内部不永久保留第二份非 FITS 原片，也不建立按需转换缓存。重新解码需要原件 |
 | D02 | 能直接获取原始感光阵列的 RAW 保留阵列 | 正式去马赛克由节点执行。已经是 RGB 或计算摄影结果不能伪造 CFA |
-| D03 | 视频走同一入口，原样复制为受管 Video | 不统一转码，不自动逐帧入库。原样导出保留视频封装 |
+| D03 | 视频走同一入口，原样复制为受管 Video | 不统一转码，素材端不截帧或拆帧，每段独立登记。原样导出保留视频封装 |
 | D04 | 仅可靠保留所选媒体语义的内容才可登记 | 多图层、歧义多图像、颜色或精度无法可靠保留时，在预检或完整校验明确报出原因，不能静默压平、丢通道或导入显示截图 |
 
-手机等设备直接按 [Camera](../01_Equipment/equipment.md) 手工关联。外部原件始终不动。
+手机等设备直接按 [Camera](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/01_Equipment/equipment.md) 手工关联。外部原件始终不动。
 
 ## 公共入口与能力矩阵
 
@@ -69,6 +69,7 @@
 - DNG 是容器线索。ProRAW、夜景模式及多摄合成不自动声明为线性原始曝光。JPEG、HEIF、TIFF 等应保留实际解码后的精度、颜色、压缩及处理依据。既有有损来源可以可靠保存解码结果，但转换无法恢复采集时已丢失的信息。
 - 没有拍摄参数不阻止导入。实际像素无法可靠解码或保存必要语义时，按 D04 明确告知技术限制。
 - 受管 FITS 和来源记录共同维护像素表示、类型、有效位深、线性、颜色、传递函数、阵列、黑白电平及处理证据。不能只凭设备类型判断文件。
+- 库内组合和序列帧另存复用已经核验的正式 FITS 字节，复制后比对正式摘要，不重新转换或改写 Header。追加的外部图像仍走正常媒体检查。技术解码通过不等于符合序列的共同拍摄配置。 核对[序列结构](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/sequence.md#资料与校准)时以实际图像为准，不用设备档案替代文件事实。
 
 ### Image 和 Video 的有效阵列
 
@@ -89,10 +90,11 @@
 ```
 
 - 复用已有来源登记、managed_files 和导入回执。逻辑来源字段为 source_filename、source_format、source_size_bytes、conversion_method、decoder_name、decoder_version、conversion_parameters、converted_at_utc。正式文件保存 internal_format、size_bytes、content_sha256、位置及状态指纹。原样复制标明 copy，无解码步骤的字段留空。
-- 幂等键只用于重试同一提交。source_sha256 可用于验证本次传输，content_sha256 用于正式文件完整性。它们不决定新导入是否允许，也不建立外部路径引用。
+- 入库写入过程中计算正式文件 content_sha256。原样复制只存一份摘要；转换另存 source_sha256、来源大小和必要的解码器、版本、转换参数。不额外存完整 EXIF、FITS Header 或外部路径。摘要用于完整性，不用于去重或生成提交键。
+- 启动和浏览不全量计算摘要。日常按需快速检查文件身份、大小与修改时间，异常时完整核验。修复与导出核对正式摘要。
 - 新请求始终独立发布，文件以各自 ID 隔离。选择 Sequence 时逐帧生成受管 FITS，只登记一份序列。
-- 已有 FITS 完整时，外部原件移动或丢失不影响正常使用。重新解码必须重新提供原件。内部缺失时可提供原样正式备份，或用核实的原件和原转换依据重建。只有与原 content_sha256 一致时允许原位修复。输出不同则保留异常状态，供复核或另存，不自动替换历史输入。
-- 预检估算解码内存、转换后文件、临时上传和暂存所需峰值空间。压缩来源大小不能代表 FITS 大小。取消、空间不足、解码异常、回读不符、来源变化和进程中断按 [存储恢复](storage.md) 协调。已成功登记项不因其他文件失败被删除。非 FITS 来源仅可临时暂存，成功、取消或恢复完成后清理，清理未完成明确回执。禁止清理用户原件。
+- 入库后原件离线不影响读取。原位修复只接受与登记正式摘要完全一致的备份，例如 RAW 入库后需提供同一份正式 FITS。首期不从 RAW 重新解码修复，内容不同可另行导入。
+- 预检估算解码内存、转换后文件、临时上传和暂存所需峰值空间。压缩来源大小不能代表 FITS 大小。取消、空间不足、解码异常、回读不符、来源变化和进程中断按 [存储恢复](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/storage.md) 协调。已成功登记项不因其他文件失败被删除。非 FITS 来源仅可临时暂存，成功、取消或恢复完成后清理，清理未完成明确回执。禁止清理用户原件。
 - 视频原样复制，保留可核实的编码、容器、位深、帧数和时间信息。可变帧率不推断固定曝光。收到外部正式提帧结果时按可得依据记录视频 ID、帧索引和时间戳，不强制执行 ID。
 
 ## 前端、HTTP 与 MCP
@@ -108,32 +110,32 @@
 ```
 
 - 先指定一种素材类型，核实整份清单，再确认发布。混入不符类型时退回修正，不分拆。说明复制、转换及阻止原因，明确外部原件不受管理。
-- 复用 [Asset 接口](contracts.md) 的权限、任务、重试和取消。只读 GET /astrophoto/v1/media/capabilities 与 media_capabilities 按当前环境返回每类媒体 probe、import、允许表示和已知限制。格式级能力仍需单文件预检。示意响应节选如下。
+- 复用 [Asset 接口](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/contracts.md) 的权限、任务、重试和取消。只读 GET /api/astrophoto/v1/media/capabilities 与 media_capabilities 按当前环境返回每类媒体 probe、import、允许表示和已知限制。格式级能力仍需单文件预检。示意响应节选如下。
 
 ```json
 {"items":[{"source_format":"arw","media_type":"image","probe":true,"import":"conditional","internal_format":"fits","representations":["cfa"],"limitations":["camera_and_compression_dependent"]}]}
 ```
 
-- POST /astrophoto/v1/asset-imports/preview 和 asset_import_preview 接收 media_type 与明确的来源清单，返回转换依据、容量及文件级技术问题。以下为 JPEG 示例。
+- POST /api/astrophoto/v1/asset-imports/preview 和 asset_import_preview 接收 media_type 与明确的来源清单，返回转换依据、容量及文件级技术问题。以下为 JPEG 示例。
 
 ```json
-{"preview_id":"preview-001","items":[{"source_index":0,"action":"import","source_format":"jpeg","conversion_method":"to_fits","internal_format":"fits","pixel_representation":"rgb","source_bit_depth":8,"linearity":"nonlinear","processing_evidence":["processed"],"estimated_output_bytes":36002880,"warnings":[],"blockers":[]}]}
+{"preview_id":"preview-001","items":[{"source_index":0,"action":"to_fits","source_format":"jpeg","conversion_method":"to_fits","internal_format":"fits","pixel_representation":"rgb","source_bit_depth":8,"linearity":"nonlinear","processing_evidence":["processed"],"estimated_output_bytes":36002880,"warnings":[],"blockers":[]}]}
 ```
 
-- POST /astrophoto/v1/asset-imports 与 asset_import_commit 提交 preview_id、idempotency_key、已确认项目及相应版本，返回 operation_id。服务复核实际文件、解码能力、转换计划和决策。客户端不能指定任意解码命令、输出路径或强制绕过阻止项。
-- GET /astrophoto/v1/asset-imports/{id} 与 asset_import_status 回读文件进度、正式素材 ID、受管校验及状态。序列区分输入文件数和登记序列数，整组校验成功才可读取。
+- POST /api/astrophoto/v1/asset-imports 提交 preview_id、idempotency_key。MCP 的 asset_import_commit 只传 preview_id，服务端取得提交标识。两端返回 operation_id。项目追加归 Phase 5。服务复核实际文件、解码能力、转换计划和决策。客户端不能指定任意解码命令、输出路径或强制绕过阻止项。
+- GET /api/astrophoto/v1/asset-imports/{id} 与 asset_operation_get 回读文件进度、正式素材 ID、受管校验及状态。序列区分输入文件数和登记序列数，整组校验成功才可读取。
 - 预检含受阻项仍正常返回。输入无效或要求不支持的转换按 422，来源或计划变化按 409。异步失败按项携带阶段、原因及关联编号，例如 decode、normalize、validate、publish。能力变更后重新预检。失败恢复不重复处理已提交项。
 - Agent 渐进发现 → 检查运行能力 → 文件预检 → 解释受阻项、来源保留边界和实际影响 → 按用户授权提交 → 查询回执 → 读取正式素材及表示。查询不产生写入，不能把转换成功等同于校准成功。
 
-**并发与容量。** 遵循 [跨领域 恢复](../06_CrossDomain/recovery.md)。估计暂存、解码、输出和已预留空间的实际峰值。容量不足不能静默释放仍可保存的最新结果。发布回执未知先核对原任务、受管文件与登记，再决定是否重试。
+**并发与容量。** 遵循 [跨领域 恢复](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/06_CrossDomain/recovery.md)。估计暂存、解码、输出和已预留空间的实际峰值。容量不足不能静默释放仍可保存的最新结果。发布回执未知先核对原任务、受管文件与登记，再决定是否重试。
 
 ## 素材交接
 
-[素材访问](access.md)提供受管内容和像素语义。RAW 转换后导出受管 FITS，重新解码仍需原件。
+[素材访问](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/access.md)提供受管内容和像素语义。RAW 转换后导出受管 FITS，重新解码仍需原件。
 
 ## 验收计划
 
-均未执行。真实媒体样本按机型、编码与像素表示分列已通过、被拒绝、未覆盖。分别核验文件系统、回读数值、数据库、HTTP、真实 MCP 和界面。涉及具体 Software 的测试归所属软件。
+下表为验收要求。真实样本按机型、编码与像素表示分列已通过、被拒绝、未覆盖。实际结果归[素材验收页](../../refactor/2026-12-16_AstroPhoto整体架构与业务重构/02_Asset/acceptance.md)，具体 Software 的测试归所属软件。
 
 | 编号 | 操作与预期 |
 |---|---|
@@ -151,3 +153,11 @@
 | MC12 | HTTP、MCP 和前端看到相同能力、阻止原因、回执及转换证据。未经授权不自动提交 |
 | MC13 | 未去马赛克 SER 与单色录像分别记录实际表示，不自动提帧或生成单图 |
 | MC14 | Bayer 偏移与 X-Trans 矩阵不混淆，已解 RGB 不再重复去马赛克，未知有明确提示 |
+
+## 保真反例与验证顺序
+
+先依据独立样本确认输入的真实位深、通道、颜色解释和轴序，再比对解码值与正式 FITS 回读。映射与技术边界见[媒体开发规范](../../../../../docs/backend/media.md#容易混淆的技术事实)。
+
+- RGB16、RGBA16 准备只差低八位的两个像素，验证保留差异或预检明确拒绝。调色板 TIFF 检查真实颜色，不能将索引值当亮度。
+- 非方形 FITS、无通道声明的三维数据、CFA 和带偏移的无符号样本分别检查。截断负载、异常尺寸和解码超预算均不得登记成功。
+- SER 按原字节、帧数与负载核实；导出后仍是一份文件。报告区分通过结构探测和真实解码。

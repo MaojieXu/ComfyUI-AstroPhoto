@@ -20,6 +20,11 @@
           :text-content="entry => entry.label"
         >
           <TreeExplorerV2Node
+            :style="{ height: rowHeight + 'px', boxSizing: 'border-box' }"
+            @pointerenter="preview(item.value as TreeEntry<T>, $event)"
+            @focusin="preview(item.value as TreeEntry<T>, $event)"
+            @pointerleave="emit('preview', undefined, $event.currentTarget)"
+            @focusout="emit('preview', undefined, $event.currentTarget)"
             @vue:mounted="focusMounted"
             :item="item as FlattenedItem<TreeEntry<T>>"
             @node-click="(node, event) => emit('nodeClick', node, event)"
@@ -55,7 +60,13 @@ const expandedKeys = defineModel<string[]>('expandedKeys', { required: true })
 const emit = defineEmits<{
   nodeClick: [node: TreeEntry<T>, event: MouseEvent]
   context: [node: TreeEntry<T>]
+  preview: [node: TreeEntry<T> | undefined, anchor: EventTarget | null]
 }>()
+
+function preview(node: TreeEntry<T>, event: FocusEvent | PointerEvent) {
+  if ('pointerType' in event && event.pointerType === 'touch') return
+  emit('preview', node, event.currentTarget)
+}
 
 // Reka observes its immediate parent. Keep that window bounded while the page
 // owns a single scrollbar shared by the toolbar, favorites and catalog.

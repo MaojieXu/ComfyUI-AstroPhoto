@@ -20,7 +20,7 @@ pnpm --version
 pnpm install --frozen-lockfile
 ```
 
-首次运行浏览器测试时，若缺少 Chromium，执行 `pnpm exec playwright install chromium`。
+确认缺少 Chromium 且安装获授权时，执行 `pnpm exec playwright install chromium`。
 
 新增运行依赖用 `pnpm add <包名>`，开发工具用 `pnpm add -D <包名>`。变更依赖时同步检查并提交 [package.json](package.json) 和 [pnpm-lock.yaml](pnpm-lock.yaml)。
 
@@ -95,6 +95,10 @@ pnpm build
 测试宿主必须使用独立端口与数据根。测试专属构建只用于自动化和 Probe 联调，不能覆盖常规 js_new 产物。核对目标脚本和真实服务地址后再执行，见[宿主验证](../../docs/testing.md#真实宿主验证)。
 
 ## 7. 常见问题
+
+浏览器专项先分清启动、挂载、交互和布局失败。核对当前执行用户、Playwright 版本对应的浏览器、PLAYWRIGHT_BROWSERS_PATH 及当前用户 LocalAppData 下的 ms-playwright 缓存。隔离环境不可见时先在获准的宿主环境核对，勿硬编码用户路径或自动重装。确实缺失时另获安装授权。已启动但点击失败时检查定位范围、视口、遮挡和实际计算样式。
+
+生产类型与测试类型的范围分别见 [tsconfig.json](tsconfig.json) 和 [tsconfig.test.json](tsconfig.test.json)。只改测试时优先检查测试配置。两边都受影响时集中核对，避免在依赖尚未接通时反复启动。
 
 | 现象 | 优先检查 |
 | --- | --- |

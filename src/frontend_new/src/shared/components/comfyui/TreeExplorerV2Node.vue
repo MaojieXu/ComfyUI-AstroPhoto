@@ -4,6 +4,7 @@
     v-slot="{ isExpanded, handleToggle, handleSelect }"
     :value="item.value"
     :level="item.level"
+    @toggle="event => { if (item.value.type === 'node' && event.detail.originalEvent.type === 'click') event.preventDefault() }"
     as-child
   >
     <div
@@ -15,8 +16,12 @@
       @contextmenu="emit('context', item.value)"
       @pointerdown="emit('context', item.value)"
     >
+      <button v-if="item.hasChildren && item.value.type === 'node'" type="button" class="flex size-5 shrink-0 items-center justify-center"
+        :aria-label="item.value.label" :aria-expanded="isExpanded" @click.stop="handleToggle()">
+        <i class="icon-[lucide--chevron-down] size-4 text-muted-foreground transition-transform" :class="{ '-rotate-90': !isExpanded }" />
+      </button>
       <i
-        v-if="item.hasChildren"
+        v-else-if="item.hasChildren"
         class="icon-[lucide--chevron-down] size-4 shrink-0 text-muted-foreground transition-transform"
         :class="{ '-rotate-90': !isExpanded }"
       />
@@ -42,12 +47,12 @@ const emit = defineEmits<{
 }>()
 
 function activateLeaf(event: KeyboardEvent) {
-  if (!item.hasChildren && !event.repeat && event.currentTarget instanceof HTMLElement) event.currentTarget.click()
+  if ((!item.hasChildren || item.value.type === 'node') && !event.repeat && event.currentTarget instanceof HTMLElement) event.currentTarget.click()
 }
 
 function handleClick(event: MouseEvent, toggle: () => void, select: () => void) {
   select()
-  if (item.hasChildren) toggle()
+  if (item.hasChildren && item.value.type === 'folder') toggle()
   emit('nodeClick', item.value, event)
 }
 </script>

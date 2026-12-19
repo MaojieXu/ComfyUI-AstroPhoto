@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import TreeExplorerV2 from '@/shared/components/comfyui/TreeExplorerV2.vue'
+import ResourceSortMenu from '@/shared/components/ResourceSortMenu.vue'
 import ResourceToolbar from '@/shared/components/ResourceToolbar.vue'
 import { folder, searchTree, type PreviewEntry } from './resourceTree'
 
@@ -12,7 +13,8 @@ const props = defineProps<{
   initial?: string[]
   dateOrder?: boolean
 }>()
-const order = defineModel<string>('order', { required: true })
+const order = defineModel<'original' | 'name' | 'captured'>('order', { required: true })
+const direction = defineModel<'asc' | 'desc'>('direction', { required: true })
 const { t } = useI18n()
 const query = ref('')
 const manual = ref(props.initial ?? [])
@@ -28,8 +30,11 @@ const expanded = computed({
 
 <template>
   <section class="resource-browser">
-    <ResourceToolbar v-model:query="query" v-model:order="order" :placeholder :date-order>
+    <ResourceToolbar v-model:query="query" :placeholder>
       <template v-if="$slots.filter" #filter><slot name="filter" /></template>
+      <template #sort>
+        <ResourceSortMenu v-model:sort="order" v-model:direction="direction" :fields="dateOrder ? ['captured'] as const : ['original','name'] as const" />
+      </template>
     </ResourceToolbar>
     <div class="notice text-xs text-muted-foreground">{{ t('demo') }}</div>
     <TreeExplorerV2 v-if="result.children.length" v-model:expanded-keys="expanded" :root :aria-label="title">

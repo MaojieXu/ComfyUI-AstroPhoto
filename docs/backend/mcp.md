@@ -44,7 +44,7 @@
 正式包只公开[四个入口](../../src/astrophoto_new/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
 
 1. 调用 `usage_guide`，参数为 `{}`。核对使用说明和当前分类。
-2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment 分类。替代装配或无可见操作时允许空目录，不据此判断设备数量。
+2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment 和 assets 分类。替代装配或无可见操作时允许空目录，不据此判断设备数量。
 3. 有业务需求和实际分类时，向 `list_category_tools` 传入 category，检查输入输出 Schema 和副作用。
 4. 通过 `call_tool` 传入 name 和 arguments。省略 arguments 等于空对象，显式 null 非法。
 
@@ -115,7 +115,7 @@
 
 使用 `list_category_tools({"category":"equipment"})` 获取[设备领域](../../src/astrophoto_new/mcp/operations/equipment.py)可见操作。两个前缀 equipment_ 和 equipment_setup_ 分别提供 list、get、usage、deletion_impact 四个只读操作及 create、update、delete 三个写操作。所有调用通过 call_tool，直接调用领域名返回 UNKNOWN_TOOL。
 
-例如向 call_tool 传入 `{"name":"equipment_list","arguments":{"type":"camera","limit":20}}`。参数平铺，limit 是 JSON 整数。目标 ID 与版本来自当前实例的实际读取。组合 usage 暂无上游，省略 relation 和 after。删除先读影响并核对用户确认，成功返回目标 ID。
+例如向 call_tool 传入 `{"name":"equipment_list","arguments":{"type":"camera","limit":20}}`。参数平铺，limit 是 JSON 整数。目标 ID 与版本来自当前实例的实际读取。组合 usage 省略 relation，按 next_cursor 传 after 读取后续素材；单件省略 relation 时包含组合和素材。删除先读影响并核对用户确认，成功返回目标 ID。
 
 可见性决定发现和按名调用。已知但无执行权限返回 UNAUTHORIZED_STORAGE_OPERATION。可信本机默认允许读写，操作分别检查读写策略。开库失败返回 STORAGE_NOT_OPEN。工具失败检查 is_error、request_id 和[受控业务详情](../api/README.md#新后端-http-错误契约)，不能自动重放。
 
@@ -169,6 +169,14 @@ Operation(
 
 ## 指南与活动
 
-只加载[随包 SKILL.md](../../src/astrophoto_new/mcp/skills/astrophoto-management/SKILL.md)。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和 `skill://astrophoto-management/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
+[服务端](../../src/astrophoto_new/mcp/server.py)加载[管理指南](../../src/astrophoto_new/mcp/skills/astrophoto-management/SKILL.md)与[素材指南](../../src/astrophoto_new/mcp/skills/assets/SKILL.md)。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和两个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
 
 [ClientActivities](../../src/astrophoto_new/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
+
+## 素材操作
+
+正式验证从 usage_guide 和实际协商的 Skill 进入，先核对分类可见性，再检查实际调用与返回。定位文件仅用于明确授权的本机读取；单帧按所属素材与文件 ID 校验，整组异常不能返回部分路径。ASSET_FILE_UNAVAILABLE 仅提供安全文件 ID 和原因，指引先查 asset_files，不自动修复。
+
+按管理指南进入素材 Skill，按需读取 assets 分类中的[素材](../../src/astrophoto_new/mcp/operations/assets.py)和[媒体](../../src/astrophoto_new/mcp/operations/media.py)声明。先用已知字段定位，精确名称出现多个候选时让用户选定。更新、导出或永久删除使用已确认的整数 ID，必要的版本或影响凭据来自正式读取。检查结果 Schema 时解析引用和联合分支，验证实际序列化结果。
+
+导入预检给出来源、类型及已知资料，确认范围未变化后用 preview_id 提交。受理响应丢失先用 asset_operation_lookup 查原预检，再用 asset_operation_get 查进度。按当前目录确认可用参数，避免把浏览器的重试核账字段直接发给 MCP。跨端只读共享与写权限见[长任务核账](../contracts.md#长任务核账)。

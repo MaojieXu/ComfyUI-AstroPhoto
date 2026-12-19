@@ -22,7 +22,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 | --- | --- | --- |
 | 新增 HTTP 功能 | [api/registry.py](../../src/astrophoto_new/api/registry.py) | 领域路由显式组合，router 负责批次预检，Host 负责安装 |
 | 定义业务数据 | [Schema](schemas.md) · [ORM 注册](database.md#建库和打开) | 区分公开字段和持久化约束。不能靠调用方偶然导入模型 |
-| 装配设备与组合服务 | [build_services](../../src/astrophoto_new/services/__init__.py) · [事务编排](services.md) | 同一绑定共享 Database 和签名上下文，每次操作独立取得 Session |
+| 装配设备、组合、素材与媒体服务 | [build_services](../../src/astrophoto_new/services/__init__.py) · [事务编排](services.md) | 同一绑定共享 Database，各领域绑定签名上下文，每次操作独立取得 Session |
 | 将能力接入原宿主 | [host/extension.py](../../src/astrophoto_new/host/extension.py) | 取得 PromptServer，装配应用、路由和 MCP 目录。不要让业务代码读取宿主单例 |
 | 启动和关闭 | [app.py](../../src/astrophoto_new/app.py) | Application 管理准入、排空、日志、存储和可选 Listener。运行身份与数据库身份有不同生命周期 |
 | 取得运行上下文 | [runtime.py](../../src/astrophoto_new/runtime.py) | Runtime 是冻结的依赖视图，提供运行身份、部署可信性、操作和存储作用域入口及日志策略，不负责开库或关闭 |
@@ -57,7 +57,10 @@ ComfyUI → 节点入口 ────────────┘           └�
 | [core/logging/processors.py](../../src/astrophoto_new/core/logging/processors.py) | 上下文、字段筛选、异常转换、UTC 时间和 JSON 序列化 | 选择本次业务确实需要的事实 |
 | [core/logging/session.py](../../src/astrophoto_new/core/logging/session.py) | 会话写入、历史清理、快照、关闭 | 下载鉴权、业务数据根重置 |
 | [database/engine.py](../../src/astrophoto_new/database/engine.py) | 物理连接、文件安全、WAL 与事务模式 | 卷准入、数据根锁、正式发布 |
-| [database/models/](../../src/astrophoto_new/database/models/) | 存储身份、设备、组合和成员映射及约束 | 当前引用和历史保护规则 |
+| [database/models/](../../src/astrophoto_new/database/models/) | 存储身份、设备、组合和成员、素材、文件、来源及操作记录的映射与约束 | 当前引用和历史保护规则 |
+| [services/assets/](../../src/astrophoto_new/services/assets/) | 资料、投影、设备依据、改名与占用 | 媒体任务执行 |
+| [services/media/](../../src/astrophoto_new/services/media/) | 导入、导出、删除、修复、解码与恢复编排，见[操作入口](media.md#媒体操作归属) | 文件原语、浏览器事件和外部协议 |
+| [storage/media/](../../src/astrophoto_new/storage/media/) | 文件身份、暂存、受控发布、清理 | 业务提交和任务裁决 |
 | [database/repositories/equipment/](../../src/astrophoto_new/database/repositories/equipment/) | 组合与单件分页、引用查询及关系替换 | 事务提交和对外回执 |
 | [services/equipment/](../../src/astrophoto_new/services/equipment/) | 单件与组合各七项操作、变更登记和结果投影 | 协议适配、权限和界面恢复 |
 | [database/schema.py](../../src/astrophoto_new/database/schema.py) | 独占建库、结构与身份验证、健康检查 | 数据根实例 ID 的来源 |

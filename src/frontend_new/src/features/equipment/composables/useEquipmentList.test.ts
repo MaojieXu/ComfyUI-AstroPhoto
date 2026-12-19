@@ -29,7 +29,8 @@ it('cancels stale queries and hidden reads, then resumes only selected groups', 
   expect(transport.mock.calls.every(([, init]) => init.signal?.aborted)).toBe(true)
   list.filters.value = { camera: true }
   list.status.value = 'inactive'
-  list.order.value = 'alphabetical'
+  list.sort.value = 'name'
+  list.direction.value = 'asc'
   list.find('latest')
   await nextTick()
   expect(transport).toHaveBeenCalledTimes(6)
@@ -37,7 +38,7 @@ it('cancels stale queries and hidden reads, then resumes only selected groups', 
   await vi.waitFor(() => expect(section().page?.total).toBe(1))
   expect(transport).toHaveBeenCalledTimes(7)
   const url = new URL(transport.mock.calls[6][0], 'http://localhost')
-  expect(Object.fromEntries(url.searchParams)).toEqual({ type: 'camera', q: 'latest', sort: 'alphabetical', status: 'inactive' })
+  expect(Object.fromEntries(url.searchParams)).toEqual({ type: 'camera', q: 'latest', sort: 'name', direction: 'asc', status: 'inactive' })
   first.resolve(Response.json(pageOf()))
   await nextTick()
   expect(section().page?.items[0].id).toBe(camera.id)

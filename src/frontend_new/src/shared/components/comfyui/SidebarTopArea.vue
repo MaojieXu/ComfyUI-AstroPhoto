@@ -19,4 +19,6 @@
 }
 .sidebar-top-area > :first-child { flex: 1; min-width: 0; }
 .sidebar-top-area > :nth-child(2) { display: flex; flex: none; gap: 0.5rem; }
+.sidebar-top-area > :nth-child(2) :deep(> button) { width: 32px; height: 32px; flex: none; }
+.sidebar-top-area > :first-child :deep(input) { min-width: 0; max-width: 100%; box-sizing: border-box; }
 </style>

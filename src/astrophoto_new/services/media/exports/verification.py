@@ -1,0 +1,249 @@
+"""Exports verification for managed media."""
+
+from __future__ import annotations
+
+from ....core.error_catalog import ErrorCode
+from ....core.errors import AstroPhotoError
+from ....database.repositories.assets import get_operation, update_operation, update_operation_item
+from ....domain.operations import OperationCallerScope
+from ....schemas.media import AcceptedOperation, ExportVerifyInput
+from ....storage.media import FileIdentity
+from ....storage.media import reading as media_reading
+from ..exports.export import _assert_export_target, _get_export_target
+from ..operations import _all_items, _finish_management_operation
+from ..recovery.snapshots import _operation_item_snapshot
+from ..runner import OperationControl, OperationQueueFull, OperationRunnerStopped
+from ..runtime import MediaRuntime
+
+
+def verify_export(
+    runtime: MediaRuntime,
+    operation_id: int,
+    data: ExportVerifyInput,
+    *,
+    caller_scope: OperationCallerScope = "workbench",
+) -> AcceptedOperation:
+    target = _get_export_target(runtime, data.destination, caller_scope)
+    with runtime.database.write() as tx:
+        operation = get_operation(tx.session, operation_id)
+        if operation is None or operation.kind != "export" or operation.caller_scope != caller_scope:
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        if operation.status == "completed":
+            return AcceptedOperation(operation_id=operation.id, kind="export", status="completed")
+        if operation.status in ("queued", "running"):
+            if operation.phase == "verifying":
+                return AcceptedOperation(operation_id=operation.id, kind="export", status=operation.status)
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "export_still_running"})
+        if operation.status != "unconfirmed":
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "export_not_verifiable"})
+        update_operation(
+            tx.session,
+            operation_id,
+            {"status": "queued", "phase": "verifying", "cancel_requested": False, "error": None},
+        )
+    with runtime._plans_lock:
+        runtime._export_jobs[operation_id] = target
+    try:
+        runtime.runner.submit(
+            operation_id,
+            lambda control: _run_export_verification(runtime, operation_id, caller_scope, control),
+        )
+    except (OperationQueueFull, OperationRunnerStopped, ValueError):
+        with runtime._plans_lock:
+            runtime._export_jobs.pop(operation_id, None)
+        _finish_management_operation(
+            runtime,
+            operation_id,
+            status="unconfirmed",
+            result=None,
+            error={
+                "code": "export_verification_unavailable",
+                "stage": "verification_queue",
+                "reason_code": "verification_queue_unavailable",
+                "request_id": None,
+            },
+        )
+        return AcceptedOperation(operation_id=operation_id, kind="export", status="unconfirmed")
+    else:
+        with runtime._plans_lock:
+            runtime._export_targets.pop(data.destination, None)
+    return AcceptedOperation(operation_id=operation_id, kind="export", status="queued")
+
+
+def _run_export_verification(
+    runtime: MediaRuntime,
+    operation_id: int,
+    caller_scope: OperationCallerScope,
+    control: OperationControl,
+) -> None:
+    try:
+        with runtime.runner.acquire_storage() as binding:
+            if binding.instance_id != runtime.database.instance_id:
+                _finish_management_operation(
+                    runtime,
+                    operation_id,
+                    status="unconfirmed",
+                    result=None,
+                    error={
+                        "code": "export_verification_unavailable",
+                        "stage": "verification",
+                        "reason_code": "storage_instance_changed",
+                        "request_id": None,
+                    },
+                )
+                return
+            with runtime.database.write() as tx:
+                update_operation(tx.session, operation_id, {"status": "running", "phase": "verifying"})
+            with runtime.database.read() as session:
+                operation = get_operation(session, operation_id)
+                if operation is None or operation.kind != "export" or operation.caller_scope != caller_scope:
+                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                items = [_operation_item_snapshot(item) for item in _all_items(runtime, session, operation_id)]
+                receipt = dict(operation.receipt or {})
+                asset_name = receipt.get("output_name")
+                target_asset_id = operation.target_asset_id
+                expected_count = operation.total
+                with runtime._plans_lock:
+                    target = runtime._export_jobs.get(operation_id)
+            if target is None or target.caller_scope != caller_scope:
+                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            if not isinstance(asset_name, str) or expected_count is None or len(items) != expected_count:
+                _finish_management_operation(
+                    runtime,
+                    operation_id,
+                    status="unconfirmed",
+                    result=None,
+                    error={
+                        "code": "export_manifest_unavailable",
+                        "stage": "verification",
+                        "reason_code": "operation_manifest_incomplete",
+                        "request_id": None,
+                    },
+                )
+                return
+            expected_entries: dict[str, FileIdentity] = {}
+            for item in items:
+                intent = item.intent or {}
+                name = intent.get("stored_filename")
+                identity = intent.get("file_identity")
+                if not isinstance(name, str) or not isinstance(identity, dict):
+                    _finish_management_operation(
+                        runtime,
+                        operation_id,
+                        status="unconfirmed",
+                        result=None,
+                        error={
+                            "code": "export_manifest_unavailable",
+                            "stage": "verification",
+                            "reason_code": "operation_manifest_incomplete",
+                            "request_id": None,
+                        },
+                    )
+                    return
+                expected_entries[name] = FileIdentity(**identity)
+            if control.stopping:
+                _finish_management_operation(
+                    runtime,
+                    operation_id,
+                    status="unconfirmed",
+                    result=None,
+                    error={
+                        "code": "export_verification_cancelled",
+                        "stage": "verification",
+                        "reason_code": "verification_cancelled",
+                        "request_id": None,
+                    },
+                )
+                return
+            _assert_export_target(runtime, target)
+            verified_bytes = media_reading.verify_export_directory(runtime.files, target.directory, asset_name, expected_entries)
+            _assert_export_target(runtime, target)
+            if control.stopping:
+                _finish_management_operation(
+                    runtime,
+                    operation_id,
+                    status="unconfirmed",
+                    result=None,
+                    error={
+                        "code": "export_verification_cancelled",
+                        "stage": "verification",
+                        "reason_code": "verification_cancelled",
+                        "request_id": None,
+                    },
+                )
+                return
+            if verified_bytes is None:
+                _finish_management_operation(
+                    runtime,
+                    operation_id,
+                    status="unconfirmed",
+                    result=None,
+                    error={
+                        "code": "export_output_not_verified",
+                        "stage": "verification",
+                        "reason_code": "export_manifest_mismatch",
+                        "request_id": None,
+                    },
+                )
+                return
+            result = {
+                "asset_id": target_asset_id or int(receipt.get("asset_id", 0)),
+                "file_count": len(expected_entries),
+                "copied_count": len(expected_entries),
+                "verified_bytes": verified_bytes,
+                "output_name": asset_name,
+            }
+            with runtime.database.write() as tx:
+                current = get_operation(tx.session, operation_id)
+                if current is None or current.status != "running" or current.phase != "verifying":
+                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "export_verification_state_changed"})
+                for item in items:
+                    identity = FileIdentity(**(item.intent or {})["file_identity"])
+                    item_result = {
+                        **(item.result or {}),
+                        "verified_after_restart": True,
+                        "sha256": identity.sha256,
+                        "size_bytes": identity.size_bytes,
+                    }
+                    update_operation_item(tx.session, operation_id, item.item_index, {"stage": "committed", "result": item_result})
+                update_operation(
+                    tx.session,
+                    operation_id,
+                    {
+                        "status": "completed",
+                        "phase": "finished",
+                        "processed": len(items),
+                        "receipt": {**(current.receipt or {}), **result},
+                        "cleanup_pending": False,
+                        "error": None,
+                    },
+                )
+    except AstroPhotoError as exc:
+        _finish_management_operation(
+            runtime,
+            operation_id,
+            status="unconfirmed",
+            result=None,
+            error={
+                "code": exc.code.value,
+                "stage": "verification",
+                "reason_code": str((exc.details or {}).get("reason", "export_verification_failed")),
+                "request_id": None,
+            },
+        )
+    except Exception as exc:
+        _finish_management_operation(
+            runtime,
+            operation_id,
+            status="unconfirmed",
+            result=None,
+            error={
+                "code": "export_verification_failed",
+                "stage": "verification",
+                "reason_code": type(exc).__name__,
+                "request_id": None,
+            },
+        )
+    finally:
+        with runtime._plans_lock:
+            runtime._export_jobs.pop(operation_id, None)

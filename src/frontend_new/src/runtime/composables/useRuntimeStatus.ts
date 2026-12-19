@@ -14,6 +14,36 @@ export class InvalidTargetError extends Error {
   }
 }
 
+function matchesStorageRoute(route: string, template: string): boolean {
+  const split = (value: string) => {
+    const index = value.indexOf(' ')
+    return index < 0 ? undefined : { method: value.slice(0, index), path: value.slice(index + 1) }
+  }
+  const actual = split(route)
+  const expected = split(template)
+  if (!actual || !expected || actual.method !== expected.method) return false
+  const actualParts = actual.path.split('/')
+  const expectedParts = expected.path.split('/')
+  if (actualParts.length !== expectedParts.length) return false
+  return expectedParts.every((part, index) => {
+    const value = actualParts[index]
+    if (!part.startsWith(':')) return part === value
+    if (!value || value === '.' || value === '..') return false
+    switch (part) {
+      case ':id':
+      case ':operation_id':
+        return /^[1-9][0-9]*$/.test(value)
+      case ':upload_uuid':
+        return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+      case ':preview_id':
+      case ':destination_id':
+        return /^[A-Za-z0-9_-]{1,128}$/.test(value)
+      default:
+        return false
+    }
+  })
+}
+
 export function useRuntimeStatus(
   transport: Transport,
   storageRoutes: readonly string[] = [],
@@ -43,9 +73,8 @@ export function useRuntimeStatus(
       if (!target) throw new InvalidTargetError()
       if (route === 'GET /mcp' || route === 'POST /mcp/retry') {
         if (target === runtime) return
-      } else if (target === storage && !route.includes(':id')) {
-        const pattern = route.replace(/\/[1-9][0-9]*(?=\/|$)/, '/:id')
-        if (storageRoutes.includes(route) || storageRoutes.includes(pattern)) return
+      } else if (target === storage) {
+        if (storageRoutes.some(template => matchesStorageRoute(route, template))) return
       }
       throw new InvalidTargetError()
     },

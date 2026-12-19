@@ -1,0 +1,31 @@
+<script setup lang="ts">
+defineProps<{ count?: number }>()
+</script>
+
+<template>
+  <summary>
+    <i class="icon-[lucide--chevron-down] text-muted-foreground" aria-hidden="true" />
+    <span><slot /></span>
+    <small v-if="count != null" class="text-muted-foreground">{{ count }}</small>
+  </summary>
+</template>
+
+<style scoped>
+summary {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .5rem .25rem;
+  min-height: 36px;
+  border-radius: .375rem;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 500;
+}
+summary::-webkit-details-marker { display: none; }
+summary:hover, summary:focus-visible { background: var(--secondary); }
+i { flex: none; width: 16px; height: 16px; transform: rotate(-90deg); }
+details[open] > summary > i { transform: rotate(0); }
+small { margin-inline-start: auto; font-variant-numeric: tabular-nums; font-weight: 400; }
+@media (prefers-reduced-motion: no-preference) { i { transition: transform .15s ease; } }
+</style>

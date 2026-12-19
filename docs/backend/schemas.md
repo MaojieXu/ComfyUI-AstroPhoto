@@ -29,6 +29,8 @@
 
 ## 从请求到结果
 
+显式区分省略、清空、零与未知。start_position 接受十进制字符串 0，拒绝 00；身份、版本和页长要求正数。HTTP 负责文本解析，MCP 依声明提交类型，业务模型统一裁决。确认规范化后的实际 Python 类型；UTC 字符串不要再调用 datetime 方法。至少用一份带时区、微秒和未修改字段的输入核对写入与回读。
+
 1. [HTTP 读取](http.md)先处理来源、预算、UTF-8 和 JSON 对象形状。空正文、显式空对象和字段值 null 含义各自声明。查询参数从字符串进入 QueryModel，重复键由请求层拒绝。
 2. InputModel 严格校验 Python 值并拒绝额外字段。HTTP 与 MCP 共享契约时，对照两端实际传入值，尤其是布尔值、整数、日期和 UUID。严格模式下 `model_validate_json` 与 `model_validate` 的转换结果可能不同。需要字符串格式时显式声明并测试该格式。
 3. 优先使用 Pydantic V2 的 Field、Annotated、Literal 和校验器。部分更新用 [MISSING](https://pydantic.dev/docs/validation/latest/concepts/types/#missing-sentinel) 表达省略，model_fields_set 核对调用者提交的字段。模型检查输入结构与局部字段关系。入口授权、服务核对与数据库约束按[校验职责](services.md#校验职责)分工。
@@ -61,3 +63,7 @@
 [设备模型单测](../../tests_new/unit/schemas/)覆盖字段边界与差量语义。[序列化测试](../../tests_new/contract/mcp/test_equipment_schemas.py)对比条件字段。[跨协议集成](../../tests_new/integration/runtime/test_equipment.py)通过实际路由和 Streamable HTTP MCP 核对同一记录。实机验证见[设备验收](../testing.md#设备宿主验收)。
 
 公共解析机制在 [Core 单元测试](../../tests_new/unit/core/test_json_codec.py) 验证。入口测试只覆盖调用方差异，例如 [HTTP 参数与错误](../../tests_new/unit/api/test_request.py) 和 [MCP 发现与权限](../../tests_new/contract/mcp/test_discovery.py)。引入新业务时核对字段缺省、别名、清空、非法输入和真实消费方，不维护手写 JSON Schema 副本。
+
+## 对照输入与回执
+
+以[素材模型](../../src/astrophoto_new/schemas/assets.py)的 PATCH 为例，分别传省略、null、false、0、空字符串，核对字段集、业务变化与最终 JSON。明确每个字段可否清空，避免真值判断吞掉合法输入。公开字段别名如媒体能力的 import，须核对内部构造、嵌套模型重验和按别名序列化。用实际生成的联合 Schema 解析引用，检查各回执都能按其分支消费。

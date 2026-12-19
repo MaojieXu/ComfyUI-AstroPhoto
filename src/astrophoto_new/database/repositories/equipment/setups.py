@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ....core.config.equipment import DEFAULT_PAGE_SIZE
 from ....domain.equipment import EQUIPMENT_TYPES, EquipmentSort, EquipmentType, ProfileStatus, name_key
+from ....schemas.common import SortDirection
 from ...models import Equipment, EquipmentSetup, EquipmentSetupMember
 from .queries import PageKey, PageResult, device_matches, profile_page
 
@@ -30,7 +31,8 @@ def list_setups(
     keyword: str = "",
     exact_name: str | None = None,
     status: ProfileStatus | None = "active",
-    sort: EquipmentSort = "original",
+    sort: EquipmentSort = "created",
+    direction: SortDirection = "desc",
     after: PageKey | None = None,
     limit: int = DEFAULT_PAGE_SIZE,
 ) -> PageResult[EquipmentSetup, PageKey]:
@@ -46,7 +48,7 @@ def list_setups(
             .exists()
         )
         statement = statement.where(or_(func.instr(EquipmentSetup.name_key, folded) > 0, matching_member))
-    return profile_page(session, EquipmentSetup, statement, status=status, sort=sort, after=after, limit=limit)
+    return profile_page(session, EquipmentSetup, statement, status=status, sort=sort, direction=direction, after=after, limit=limit)
 
 
 def load_setup_members(session: Session, setup_ids: Collection[int]) -> dict[int, list[Member]]:

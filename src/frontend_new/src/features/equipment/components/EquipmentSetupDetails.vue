@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ResourceDetailHeader from '@/shared/components/ResourceDetailHeader.vue'
+import ResourceDetailFields from '@/shared/components/ResourceDetailFields.vue'
 import EquipmentActions from './EquipmentActions.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
 import { Button } from '@/shared/ui'
@@ -13,24 +15,25 @@ const { t } = useI18n()
 function memberName(id: number | null) {
   return props.setup.components.find(item => item.equipment.id === id)?.equipment.name ?? ''
 }
-const heading = useTemplateRef('heading')
 const buttons = useTemplateRef('buttons')
 onMounted(() => {
   const origin = buttons.value?.find(button => button.dataset.id === String(props.focusId))
-  ;(origin ?? heading.value)?.focus({ preventScroll: true })
+  origin?.focus({ preventScroll: true })
 })
 </script>
 
 <template>
   <section>
-    <header ref="heading" class="ap-sticky-heading ap-line" tabindex="-1">
-      <Button variant="muted-textonly" size="icon" icon="icon-[lucide--arrow-left]" :aria-label="t('back')" @click="$emit('back')" />
-      <h3 class="ap-heading">{{ setup.name }}</h3>
+    <ResourceDetailHeader :title="setup.name" @back="$emit('back')">
+      <template #actions>
       <Button size="md" variant="secondary" :disabled="!ready" @click="$emit('edit', setup)">{{ t('edit') }}</Button>
       <EquipmentActions :owner :record="setup" :ready :allow-copy="devicesAvailable" setups-available
         @copy="$emit('copy', setup)" @changed="$emit('changed', $event)" />
-    </header>
-    <div class="ap-line"><span>{{ t('deviceStatus') }}</span>{{ t(setup.status) }}</div>
+      </template>
+    </ResourceDetailHeader>
+    <SettingGroup :title="t('basicInfo')">
+      <ResourceDetailFields :items="[{ label: t('deviceStatus'), value: t(setup.status) }]" />
+    </SettingGroup>
     <div v-for="reason in setup.availability.blockers" :key="reason.code + reason.equipment_id" role="alert">
       {{ t(reason.equipment_id ? 'blockedBy' : 'setupInactive', { name: memberName(reason.equipment_id) }) }}
     </div>
@@ -54,10 +57,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
-h3 { flex: 1; min-width: 4rem; }
 [role="alert"] { color: var(--destructive); }
 [role="status"] { color: var(--muted-foreground); }
-header { flex-wrap: wrap; justify-content: flex-start; margin-bottom: 0.75rem; }
 .member {
   width: 100%;
   padding: 0.5rem;

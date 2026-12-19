@@ -21,9 +21,11 @@ export { default as TooltipProvider } from '@comfyorg/design-system/tooltip/Tool
 export { default as Menu } from '@comfyorg/design-system/menu/Menu'
 export { default as MenuItems } from '@comfyorg/design-system/menu/MenuItems'
 export { default as MenuRadioGroup } from '@comfyorg/design-system/menu/MenuRadioGroup'
-export { menuContentClass } from '@comfyorg/design-system/lib/menu/menuStyles'
+export { menuContentClass, menuItemClass } from '@comfyorg/design-system/lib/menu/menuStyles'
 export type { MenuItem } from '@comfyorg/design-system/lib/menu/types'
 export {
+  DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuSeparator,
   ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger, ContextMenuContent,
   TreeRoot, TreeItem as TreeItemPrimitive, TreeVirtualizer,
 } from 'reka-ui'

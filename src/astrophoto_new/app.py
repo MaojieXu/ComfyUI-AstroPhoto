@@ -13,6 +13,9 @@ from .database.session import ChangeScope, Database
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
 from .services import build_services
+from .services.media.recovery.startup import recover_startup
+from .services.media.runner import AssetOperationRunner
+from .storage.layout import StorageLayout
 from .storage.runtime import StorageRuntime
 
 
@@ -22,7 +25,7 @@ class Application[T]:
         settings: AppSettings,
         *,
         trusted_local: bool,
-        services: Callable[[Database], T] | None = None,
+        services: Callable[[Database, StorageLayout], T] | None = None,
         listener: Listener | None = None,
         publish_change: Callable[[str, str, ChangeScope], None] | None = None,
     ) -> None:
@@ -30,12 +33,14 @@ class Application[T]:
         self.listener = listener
         self.production_services = services is None
         runtime_id = str(uuid4())
+        self.media_operations = AssetOperationRunner(settings.media)
         self.storage = StorageRuntime(
             settings.data_home,
-            services if services is not None else partial(build_services, runtime_id=runtime_id),
+            services if services is not None else partial(build_services, runtime_id=runtime_id, operation_runner=self.media_operations),
             database_settings=settings.database,
             on_change=partial(publish_change, runtime_id) if publish_change else None,
         )
+        self.media_operations.bind_storage(self.storage)
         self.runtime = Runtime(
             runtime_id, trusted_local, storage_request=self.storage.request, operation=self.operation, logging=settings.logging
         )
@@ -74,6 +79,9 @@ class Application[T]:
         self.storage.open()
         if self.storage.status != "ready":
             return
+        if self.production_services:
+            with self.storage.acquire() as binding:
+                recover_startup(binding.services.media)
         try:
             session = configure_logging(self.settings, self.runtime.runtime_id)
         except OSError:
@@ -98,6 +106,7 @@ class Application[T]:
 
     def stop_accepting(self) -> None:
         self._stopping = True
+        self.media_operations.stop_accepting()
         if self.listener:
             self.listener.stop_accepting()
         if self._started:
@@ -117,6 +126,7 @@ class Application[T]:
                 if self.listener:
                     await self.listener.close()
                 await self._idle.wait()
+                await self.media_operations.drain()
                 await self.storage.drain()
                 break
             except asyncio.CancelledError:

@@ -4,13 +4,25 @@
 
 ## 组件复用顺序
 
-1. 找到宿主同类操作，先看能否直接使用公开功能。例如一般偏好可注册到宿主设置，任务结果和设备档案仍交由业务服务管理。
-2. 查看[统一导出入口](../../src/frontend_new/src/shared/ui/index.ts)和[公共组合组件](../../src/frontend_new/src/shared/components/)，已有实现满足需求时直接使用。
+1. 先从下表选用户认可的正式页面。复用其公共控件与交互，明确不能照搬的业务差异。用户要求官方一致时以指定基准为准。
+2. 缺口先核对 ComfyUI 同类源码、实际布局和公开能力，再查看[统一导出](../../src/frontend_new/src/shared/ui/index.ts)与[组合组件](../../src/frontend_new/src/shared/components/)。避免把预览页的示例数据带入正式模块。
 3. 缺少控件时核对 Design System 包的公开导出、属性、事件和插槽。需要时从 `@/shared/ui` 统一导出，避免为每个基础控件增加一层转发组件。
 4. 宿主只有内部实现且需要一致的界面与交互时，按下方规范直接复用相应源码，解除私有 Store、路由和内部别名依赖。不得在运行或构建时导入本地参考仓库。
 5. 官方组件的公开参数和插槽无法满足可访问性、键盘操作或业务要求时，可用已有 Reka UI 原语做最小组合。保留宿主交互与视觉，不通过修改第三方私有 DOM 补属性。只有业务差异明确时才自行实现，并说明要保留的行为和验证方式。
 
 核对参考仓同类实现、当前安装包的公开导出及类型声明，再以目标宿主实际行为验证。版本差异只作为排查线索。选型时同时核对键盘操作、焦点、禁用、空值、异步更新和中英文显示。例如单选框支持整体禁用，不代表可以禁用某个选项。不要用仅改变外观的样式代替行为限制。
+
+## 标准实现索引
+
+| 用户动作 | 先看哪条正式路径 | 复用边界 |
+|---|---|---|
+| 浏览与排序 | [设备目录](../../src/frontend_new/src/features/equipment/components/EquipmentTree.vue)、[素材入口](../../src/frontend_new/src/features/assets/components/AssetLibrary.vue) | ResourceToolbar、ResourceSortMenu、TreeExplorerV2。业务负责数据、顺序与能力 |
+| 多条件筛选 | [素材筛选](../../src/frontend_new/src/features/assets/components/AssetFilterMenu.vue)、[设备筛选](../../src/frontend_new/src/features/equipment/components/EquipmentFilterMenu.vue) | ResourceFilterMenu、ResourceFilterTags；日期与设备搜索放业务插槽 |
+| 悬停与键盘摘要 | [设备卡](../../src/frontend_new/src/features/equipment/components/EquipmentPreviewCard.vue)、[素材卡](../../src/frontend_new/src/features/assets/components/AssetPreviewCard.vue) | ResourcePreview 管定位，卡片消费已加载数据 |
+| 读详情、查看关联 | [设备详情](../../src/frontend_new/src/features/equipment/components/DeviceDetails.vue)、[素材详情](../../src/frontend_new/src/features/assets/components/AssetDetails.vue) | 公共标题、字段、分组。导航历史归页面 |
+| 编辑与冲突 | [素材状态](../../src/frontend_new/src/features/assets/composables/useAssetLibrary.ts) | useDraftGuard、useRuntimeSync；保留起点身份和版本 |
+| 导入与任务 | [导入弹窗](../../src/frontend_new/src/features/assets/components/AssetImportDialog.vue)、[任务栏](../../src/frontend_new/src/features/tasks/TaskBar.vue) | 复用检查和回读流程，复制与追加的业务条件分开 |
+| 单帧与未知结果 | [文件清单](../../src/frontend_new/src/features/assets/components/AssetFileList.vue)、[文件回执](../../src/frontend_new/src/features/assets/composables/useAssetFileReceipts.ts) | 区分行、父资源、文件身份与操作键 |
 
 ## 官方源码复用与适配
 
@@ -18,6 +30,24 @@
 2. **可追溯。** 记录上游仓库、提交、原始路径、许可证和本地修改范围。保留原有许可声明。官方包已公开导出等价实现时，优先从统一入口复用，例如树行样式及缩进。原样文件可集中记录来源，适配文件注明修改日期与用途。升级时对照记录的提交查看差异，保留必要的本地改动。
 3. **最小适配。** 保留官方模板、图标、缩进、焦点和事件语义。公共控件通过 `@/shared/ui` 导入，宿主 API 通过 `host/` 接入。移除与当前业务无关的宿主专属分支，不模拟私有 Store，不为迁就上游签名保留空回调或同义类型。
 4. **验证结果。** 对照原界面核对默认、悬停、聚焦、展开、空状态和中英文窄栏表现。区分宿主模板复用、实际宿主 CSS 验证与真实数据写入验证。检查依赖预构建是否引发浏览器测试重载。
+
+## 资源详情
+
+[ResourceDetailHeader](../../src/frontend_new/src/shared/components/ResourceDetailHeader.vue) 负责标题、返回、吸顶和初始焦点，actions 插槽接收业务编辑与更多操作。[SettingGroup](../../src/frontend_new/src/shared/components/SettingGroup.vue) 提供分组与可选标题动作。[ResourceDetailFields](../../src/frontend_new/src/shared/components/ResourceDetailFields.vue) 渲染标签和值，省略缺失字段，保留 0。业务页负责翻译、单位、快照、授权和删除确认。
+
+## 资源工具栏
+
+[ResourceToolbar](../../src/frontend_new/src/shared/components/ResourceToolbar.vue) 组合 SidebarTopArea、SearchInput 与 filter、sort、add 三个插槽。保留搜索框的 focus 和 search 事件。多操作新增用官方 Menu，单操作直接触发。未交付的业务不提供虚假操作。
+
+- [ResourceSortMenu](../../src/frontend_new/src/shared/components/ResourceSortMenu.vue) 接收可选字段 fields、当前 sort 与 direction。原始顺序无方向，名称默认 A → Z，时间默认最新在前。
+- 单维度用 [FilterDropdown](../../src/frontend_new/src/shared/components/comfyui/FilterDropdown.vue)，少于两个选项时隐藏。多维度使用 [ResourceFilterMenu](../../src/frontend_new/src/shared/components/ResourceFilterMenu.vue)，传入分组、选项、勾选和清除动作。业务通过默认插槽处理设备搜索与日期输入。
+- [ResourceFilterTags](../../src/frontend_new/src/shared/components/ResourceFilterTags.vue) 接收 key、label、remove。前两项常显，余项按需展开。仅多维筛选使用。
+
+## 资源悬停卡片
+
+[TreeExplorerV2](../../src/frontend_new/src/shared/components/comfyui/TreeExplorerV2.vue) 提供树项与当前行元素。业务页选择可预览的叶子并持有临时目标。[ResourcePreview](../../src/frontend_new/src/shared/components/comfyui/ResourcePreview.vue) 负责挂载、定位和清理，内容通过默认插槽交给业务组件。设备和组合字段归 [EquipmentPreviewCard](../../src/frontend_new/src/features/equipment/components/EquipmentPreviewCard.vue)，使用已有列表或已展开的成员数据，定位依赖当前行元素。素材字段归 [AssetPreviewCard](../../src/frontend_new/src/features/assets/components/AssetPreviewCard.vue)。
+
+参考 Comfy-Org/ComfyUI_frontend c62d747（GPL-3.0）的 TreeExplorerV2Node.vue 与 useNodePreviewAndDrag.ts。保留行中心定位、左右避让与指针穿透。按实际面板边界定位，增加键盘支持和尺寸观察，不依赖节点 Store 或画布拖拽。
 
 ## Nodes 分层示例
 
@@ -57,6 +87,16 @@
 | 全局反馈 | 宿主通知能力 | 跨页面结果或需要全局关注的事件，避免重复提示 |
 | 加载与进度 | `Spinner`、`Skeleton`、原生 `progress` | 有真实进度才显示确定比例 |
 | 图像缩放与对比 | `ZoomPane`、`SplitterGroup` | 核对分栏最小宽度、窄屏布局、拖动捕获、缩放与侧栏滚动的事件边界 |
+
+## 素材与任务的状态归属
+
+- AssetLibrary 协调导航和弹窗。useAssetBrowse 维护查询、展开与续页，useAssetDetail 管理详情回读，useAssetEdit 与 useAssetEquipmentEdit 管理草稿，useAssetSelection 管理选择及建序列。折叠组保留首屏计数，不在后台逐页加载。搜索结束恢复手动展开状态。
+- AssetImportDialog 协调预检、清单和资料步骤。useAssetImportPlan 维护清单，useAssetImportDetails 维护资料，useAssetImportReceipt 保留同库未确认提交的原键和来源动作。关闭界面不等于取消已提交任务。
+- TaskBar 通过 useTaskList、useTaskDetail、useImportRetry 分别管理轮询、回执分页与重试。按调用方能力开放操作，切库后不得使用新目标核对旧请求。重启选源使用原任务的失败单元，不能重放成功单元。
+
+编辑遇到冲突或保存结果未知时，保留草稿并允许按原库、原 ID 查看最新资料。用户明确继续后以新版本为依据，只保留本地改过的字段，另行保存。返回或取消时确认是否放弃未保存修改。组合仍然选中时省略独立相机与主镜字段。
+
+任务列表的续页与任务详情的单元续页分别使用各自的游标。打开历史任务时重新读取详情。重新选择追加来源时锁定原序列 ID 和原版本，禁止降为新建。
 
 ## 共享目录的滚动视口
 

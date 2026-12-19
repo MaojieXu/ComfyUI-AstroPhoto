@@ -1,8 +1,10 @@
 """Protocol-independent input and public result models."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+SortDirection = Literal["asc", "desc"]
 
 
 class InputModel(BaseModel):

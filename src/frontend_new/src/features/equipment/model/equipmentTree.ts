@@ -14,6 +14,8 @@ const icons = {
 
 export type EquipmentEntry = TreeEntry<{
   group: Group
+  profile?: Device | EquipmentSetup
+  parentSetupId?: number
   deviceId?: number
   setupId?: number
   count?: number
@@ -28,10 +30,10 @@ export interface Section {
   error?: unknown
 }
 
-function deviceEntry(parent: string, device: Device): EquipmentEntry {
+function deviceEntry(parent: string, device: Device, parentSetupId?: number): EquipmentEntry {
   const { id, name, equipment_type } = device
   return { key: parent + '/' + id, label: name, type: 'node', icon: icons[equipment_type],
-    data: { group: equipment_type, deviceId: id } }
+    data: { group: equipment_type, deviceId: id, profile: device, parentSetupId } }
 }
 
 export function equipmentTree(
@@ -46,11 +48,11 @@ export function equipmentTree(
     const failed = detail === 'failed'
     // A setup always has a camera. Keep its disclosure arrow while the ID-bearing detail is deferred.
     const children: EquipmentEntry[] = detail && !failed
-      ? detail.components.map(member => deviceEntry(key, member.equipment))
+      ? detail.components.map(member => deviceEntry(key, member.equipment, setup.id))
       : [{ key: key + '/pending', type: 'node', icon: '', label: label(failed ? 'retry' : 'loading'),
           data: { group: 'combinations', retrySetup: failed ? setup.id : undefined } }]
     return { key, label: setup.name, type: 'folder', icon: 'icon-[lucide--folder]', children,
-      data: { group: 'combinations', setupId: setup.id, count } }
+      data: { group: 'combinations', setupId: setup.id, profile: setup, count } }
   }
 
   const children = sections.map(({ group, page, loading }): EquipmentEntry => {

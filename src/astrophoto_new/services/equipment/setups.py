@@ -10,6 +10,7 @@ from ...core.error_catalog import ErrorCode
 from ...core.errors import AstroPhotoError
 from ...core.receipts import Committed
 from ...database.models import Equipment, EquipmentSetup
+from ...database.repositories.assets.equipment import equipment_usage
 from ...database.repositories.equipment.devices import get_devices_by_ids, get_devices_by_name_keys
 from ...database.repositories.equipment.setups import (
     Member,
@@ -20,7 +21,7 @@ from ...database.repositories.equipment.setups import (
 )
 from ...database.session import ChangeScope, Database
 from ...domain.equipment import name_key
-from ...schemas.equipment_common import DeletedResource, DeleteInput, DeletionImpact, UsagePage
+from ...schemas.equipment_common import DeletedResource, DeleteInput, DeletionImpact, UsageItem, UsagePage
 from ...schemas.equipment_setup import (
     SetupCreate,
     SetupCreateSelection,
@@ -80,6 +81,7 @@ class EquipmentSetupService:
                 exact_name=None if query.exact_name is MISSING else query.exact_name,
                 status=None if query.status == "all" else query.status,
                 sort=query.sort,
+                direction=query.direction,
                 after=after,
                 limit=query.limit,
             )
@@ -140,29 +142,35 @@ class EquipmentSetupService:
 
     def usage(self, setup_id: int | str, query: SetupUsageInput) -> UsagePage:
         with self.database.read() as session:
-            require_profile(session, EquipmentSetup, setup_id)
-            # No upstream domain can issue a setup usage cursor yet.
-            if query.after is not MISSING:
-                raise AstroPhotoError(ErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"after": "invalid_cursor"}})
-            return UsagePage(counts={}, items=[], next_cursor=None)
+            setup = require_profile(session, EquipmentSetup, setup_id)
+            after = self.tokens.usage_key(setup.id, query)
+            assets = equipment_usage(
+                session, "equipment_setup", setup.id, after=after if isinstance(after, int) else None, limit=query.limit
+            )
+            return UsagePage(
+                counts={"asset": assets.total} if assets.total else {},
+                items=[UsageItem(relation="asset", id=row.id, name=row.name) for row in assets.items],
+                next_cursor=self.tokens.usage_cursor(setup.id, query, assets.next_key),
+            )
 
     def deletion_impact(self, setup_id: int | str) -> DeletionImpact:
         with self.database.read() as session:
             setup = require_profile(session, EquipmentSetup, setup_id)
-            protected = setup.first_used_at_utc is not None
+            asset_count = equipment_usage(session, "equipment_setup", setup.id).total
+            blockers = ["asset"] if asset_count else []
             return DeletionImpact(
                 id=setup.id,
                 row_version=setup.row_version,
-                allowed=not protected,
-                blockers=["capture_history"] if protected else [],
-                counts={},
-                confirmation=MISSING if protected else self.tokens.confirmation(_deletion_scope(session, setup)),
+                allowed=not blockers,
+                blockers=blockers,
+                counts={"equipment_setup": 0, "asset": asset_count},
+                confirmation=MISSING if blockers else self.tokens.confirmation(_deletion_scope(session, setup)),
             )
 
     def delete(self, setup_id: int, data: DeleteInput) -> Committed:
         with self.database.write() as tx:
             setup = require_profile(tx.session, EquipmentSetup, setup_id, expected_version=data.expected_version)
-            if setup.first_used_at_utc is not None:
+            if equipment_usage(tx.session, "equipment_setup", setup.id).total:
                 raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
             self.tokens.verify_confirmation(_deletion_scope(tx.session, setup), data.confirmation)
             tx.session.delete(setup)

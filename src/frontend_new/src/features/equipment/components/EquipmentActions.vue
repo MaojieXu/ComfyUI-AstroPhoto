@@ -36,6 +36,7 @@ const items = computed<MenuItem[]>(() => [
     </div>
     <div v-if="blockers.length" role="alert">
       <div v-if="blockers.includes('equipment_setup')">{{ t('linkedBlock') }}</div>
+      <div v-if="blockers.includes('asset')">{{ t('assetBlocksRemoval') }}</div>
       <div v-if="blockers.includes('capture_history')">{{ t('historyBlock') }}</div>
       <Button v-if="!usage" size="sm" variant="secondary" :disabled="busy" @click="showUsage()">{{ t('usageLocations') }}</Button>
     </div>
@@ -43,8 +44,11 @@ const items = computed<MenuItem[]>(() => [
       <strong>{{ t('usageLocations') }}</strong>
       <span v-if="usage.counts.equipment_setup !== undefined"> · {{ t('linkedSetups') }} {{ usage.counts.equipment_setup }}</span>
       <p v-if="!usage.items.length" role="status">{{ t(record.has_capture_references ? 'onlyHistory' : 'noUsage') }}</p>
-      <Button v-for="item in usage.items" :key="item.id" size="md" variant="muted-textonly"
+      <template v-for="item in usage.items" :key="item.relation + item.id">
+        <p v-if="item.relation === 'asset'">{{ t('assetLibrary') }} · {{ item.name }} #{{ item.id }}</p>
+        <Button v-else size="md" variant="muted-textonly"
         :disabled="!setupsAvailable" @click="emit('setup', item.id)">{{ item.name }}</Button>
+      </template>
       <Button v-if="usage.next_cursor" size="sm" variant="secondary" :disabled="busy" @click="showUsage(usage.next_cursor)">{{ t('loadMore') }}</Button>
       <Button size="sm" variant="muted-textonly" @click="usage = undefined">{{ t('closeUsage') }}</Button>
     </div>

@@ -1,7 +1,10 @@
 import asyncio
+import os
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from filelock import FileLock, Timeout
@@ -14,6 +17,7 @@ from astrophoto_new.api.router import BASE, JsonRoute
 from astrophoto_new.core.concurrency import run_blocking
 from astrophoto_new.core.logging import SessionLog
 from astrophoto_new.database.session import Database
+from astrophoto_new.storage.media import uploads as media_uploads
 
 
 def test_http_uses_bound_service_and_rejects_wrong_target(make_app):
@@ -122,16 +126,72 @@ def test_cancellation_waits_for_committed_operation(make_app):
 
 
 def test_failed_service_construction_releases_root(make_app):
-    def fail(db):
-        raise ValueError("invalid service")
-
     async def exercise():
+        def fail(db, layout):
+            assert isinstance(db, Database)
+            assert layout is app.storage.layout
+            raise ValueError("invalid service")
+
         app = make_app(services=fail)
         with pytest.raises(ValueError, match="invalid service"):
             await app.start()
         assert app.storage.instance_id is None
         with FileLock(app.storage.layout.lock, timeout=0):
             assert app.storage.status == "closed"
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("failure", ["changed", "busy"])
+def test_startup_continues_after_one_expired_upload_cannot_be_removed(make_app, monkeypatch, failure):
+    async def exercise():
+        first = make_app()
+        await first.start()
+        try:
+            with first.storage.acquire() as binding:
+                media = binding.services.media
+                assert media.runner is first.media_operations
+                assert media.files.layout is first.storage.layout
+                skipped, expired = (media_uploads.upload_path(media.files, str(uuid4())) for _ in range(2))
+                for path in (skipped, expired):
+                    path.write_bytes(b"old")
+                    os.utime(path, (1, 1))
+        finally:
+            await first.close()
+
+        iterdir = Path.iterdir
+        unlink = Path.unlink
+        regular_file = media_uploads.regular_file
+        attempts = []
+
+        def ordered(directory):
+            return iter((skipped, expired)) if directory == skipped.parent else iterdir(directory)
+
+        def inspect(path, *, single_link=False):
+            info = regular_file(path, single_link=single_link)
+            if path == skipped and failure == "changed" and not attempts:
+                attempts.append(path)
+                path.write_bytes(b"replacement")
+            return info
+
+        def remove(path, *args, **kwargs):
+            if path == skipped and failure == "busy":
+                attempts.append(path)
+                raise PermissionError("busy")
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "iterdir", ordered)
+        monkeypatch.setattr(Path, "unlink", remove)
+        monkeypatch.setattr(media_uploads, "regular_file", inspect)
+        reopened = make_app()
+        await reopened.start()
+        try:
+            assert reopened.storage.status == "ready"
+            assert attempts == [skipped]
+            assert skipped.read_bytes() == (b"replacement" if failure == "changed" else b"old")
+            assert not expired.exists()
+        finally:
+            await reopened.close()
 
     asyncio.run(exercise())
 

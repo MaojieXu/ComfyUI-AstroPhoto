@@ -21,6 +21,39 @@ const storageRoutes = ['/equipment', '/equipment-setups'].flatMap(base => [
   'GET ' + base, 'POST ' + base, 'GET ' + base + '/:id', 'PATCH ' + base + '/:id',
   'DELETE ' + base + '/:id', 'GET ' + base + '/:id/usage', 'GET ' + base + '/:id/deletion-impact',
 ])
+storageRoutes.push(
+  'GET /assets',
+  'GET /assets/:id',
+  'GET /assets/:id/files',
+  'PATCH /assets/:id',
+  'PATCH /assets/:id/files/:id',
+  'GET /assets/:id/references',
+  'GET /assets/:id/provenance',
+  'GET /media/capabilities',
+  'PUT /asset-uploads/:upload_uuid',
+  'DELETE /asset-uploads/:upload_uuid',
+  'POST /asset-imports/preview',
+  'GET /asset-imports/preview/:preview_id',
+  'DELETE /asset-imports/preview/:preview_id',
+  'POST /asset-imports',
+  'GET /asset-imports/:operation_id',
+  'POST /asset-imports/:operation_id/retry',
+  'POST /asset-imports/:operation_id/cancel',
+  'POST /asset-export-destinations',
+  'POST /assets/:id/exports',
+  'GET /asset-exports/:operation_id',
+  'POST /asset-exports/:operation_id/cancel',
+  'POST /asset-exports/:operation_id/verify',
+  'GET /storage/operations',
+  'GET /storage/operations/:operation_id',
+  'POST /storage/operations/lookup',
+  'POST /assets/:id/open-folder',
+  'GET /assets/:id/files/:id/deletion-impact',
+  'DELETE /assets/:id/files/:id',
+  'GET /assets/:id/deletion-impact',
+  'DELETE /assets/:id',
+  'POST /assets/:id/files/:id/repairs',
+)
 const connection = useRuntimeStatus(props.client.transport, storageRoutes)
 const sync = useRuntimeSync(props.events, connection)
 sync.checkIdentity()
@@ -29,6 +62,7 @@ const { t } = useI18n()
 const tabs = ['nodes', 'projects', 'assets', 'devices'] as const
 type TabId = typeof tabs[number]
 const active = ref<TabId>('nodes')
+const taskRefreshKey = ref(0)
 const settings = ref<'settings' | 'software' | null>(null)
 const equipment = useTemplateRef('equipment')
 const panels = useTemplateRef('panels')
@@ -66,6 +100,10 @@ function scrollToTop() {
   const panel = panels.value?.find(el => el.id === 'tabpanel-devices')
   if (panel) panel.scrollTop = 0
 }
+
+function operationAccepted() {
+  taskRefreshKey.value++
+}
 </script>
 
 <template>
@@ -99,14 +137,14 @@ function scrollToTop() {
         <KeepAlive>
           <NodesPage v-if="!settings && active === key && key === 'nodes'" />
           <ProjectsPage v-else-if="!settings && active === key && key === 'projects'" />
-          <AssetsPage v-else-if="!settings && active === key && key === 'assets'" />
+          <AssetsPage v-else-if="!settings && active === key && key === 'assets'" :owner="connection" :sync @operation-accepted="operationAccepted" />
           <EquipmentPage v-else-if="!settings && active === key && key === 'devices'"
             ref="equipment" :owner="connection" :sync @top="scrollToTop"
           />
         </KeepAlive>
       </div>
       <SettingsPage v-if="settings" :key="settings" :software="settings === 'software'" @back="back()" @open-software="settings = 'software'" />
-      <template #footer><TaskBar /></template>
+      <template #footer><TaskBar :owner="connection" :sync :refresh-key="taskRefreshKey" /></template>
     </SidebarLayout>
   </TooltipProvider>
 </template>

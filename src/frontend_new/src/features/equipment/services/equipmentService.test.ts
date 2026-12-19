@@ -10,7 +10,7 @@ it('round trips escaped queries, opaque cursors and both identities without requ
     id: camera.id, name: 'A', product_name: 'ASI', status: 'active', row_version: 1, equipment_type: 'camera',
   }), total: 3, next_cursor: 'b==' }))
   const { owner, target } = await connect(transport)
-  const query = { type: 'camera', q: 'A&B', after: 'c+/=', status: 'all', sort: 'alphabetical' } as const
+  const query = { type: 'camera', q: 'A&B', after: 'c+/=', status: 'all', sort: 'name', direction: 'asc' } as const
   expect(await equipmentService(owner.client, target).list(query)).toMatchObject({ next_cursor: 'b==', total: 3 })
   const [route, init] = transport.mock.calls[0]
   expect(Object.fromEntries(new URL(route, 'http://localhost').searchParams)).toEqual(query)

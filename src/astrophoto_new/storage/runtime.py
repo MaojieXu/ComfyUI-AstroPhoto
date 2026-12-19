@@ -29,7 +29,7 @@ class StorageRuntime[T]:
     def __init__(
         self,
         root: Path,
-        services: Callable[[Database], T],
+        services: Callable[[Database, StorageLayout], T],
         *,
         database_settings: DatabaseSettings = DEFAULT_DATABASE,
         on_change: Callable[[str, ChangeScope], None] | None = None,
@@ -95,7 +95,7 @@ class StorageRuntime[T]:
             self.release_lock()
             raise
         else:
-            binding = StorageBinding(identity, self._services(self._db))
+            binding = StorageBinding(identity, self._services(self._db, self.layout))
             with self._guard:
                 self._binding = binding
                 self.status = "ready"

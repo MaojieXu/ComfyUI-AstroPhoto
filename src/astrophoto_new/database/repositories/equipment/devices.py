@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ....core.config.equipment import DEFAULT_PAGE_SIZE
 from ....domain.equipment import EquipmentSort, EquipmentType, ProfileStatus, name_key
+from ....schemas.common import SortDirection
 from ...models import Equipment
 from .queries import PageKey, PageResult, device_matches, profile_page
 
@@ -18,7 +19,8 @@ def list_devices(
     exact_name: str | None = None,
     equipment_type: EquipmentType | None = None,
     status: ProfileStatus | None = "active",
-    sort: EquipmentSort = "original",
+    sort: EquipmentSort = "created",
+    direction: SortDirection = "desc",
     after: PageKey | None = None,
     limit: int = DEFAULT_PAGE_SIZE,
 ) -> PageResult[Equipment, PageKey]:
@@ -29,7 +31,7 @@ def list_devices(
         statement = statement.where(Equipment.name_key == name_key(exact_name))
     elif folded := name_key(keyword):
         statement = statement.where(device_matches(folded))
-    return profile_page(session, Equipment, statement, status=status, sort=sort, after=after, limit=limit)
+    return profile_page(session, Equipment, statement, status=status, sort=sort, direction=direction, after=after, limit=limit)
 
 
 def get_devices_by_ids(session: Session, equipment_ids: Collection[int]) -> dict[int, Equipment]:

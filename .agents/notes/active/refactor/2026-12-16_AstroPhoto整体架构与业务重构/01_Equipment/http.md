@@ -8,7 +8,7 @@
 
 | 操作 | 请求 | 成功结果 |
 |---|---|---|
-| 查询 | GET /equipment，q、type、status、sort、after 为可选字符串，limit 为正整数 | 200，items 为摘要数组，next_cursor 为字符串或 null。默认 active、原始顺序，以 ID 打破同值。切换筛选重置游标。 |
+| 查询 | GET /equipment，q、type、status、sort、direction、after 为可选字符串，limit 为正整数 | 200，items 为摘要数组，next_cursor 为字符串或 null。默认 active、最新创建在前，同值按 ID 同向排列。切换筛选重置游标。 |
 | 新增 | POST /equipment，必填类型、名称、型号 | 201，设备详情 |
 | 详情 | GET /equipment/{id}，允许按 ID 读取停用设备 | 200，公共字段、类型对应规格、状态、版本、时间及 usage_summary 组合摘要 |
 | 编辑或启停 | PATCH /equipment/{id}，必填 expected_version 和至少一项变更 | 200，最新详情 |
@@ -31,11 +31,11 @@
 
 | 方法与路径 | 输入 | 成功响应 |
 |---|---|---|
-| GET /equipment-setups | 可选 q、status、sort、after 字符串，limit 正整数 | 200，items 摘要和可空 next_cursor。默认 active，原始顺序按创建时间再按 ID 稳定排序。可用性与 status 分列 |
+| GET /equipment-setups | 可选 q、status、sort、direction、after 字符串，limit 正整数 | 200，items 摘要和可空 next_cursor。默认 active，默认按创建时间、ID 降序。可用性与 status 分列 |
 | POST /equipment-setups | 完整新配置，另存为使用同一入口 | 201，新详情 |
 | GET /equipment-setups/{id} | 稳定 ID，可查停用组合 | 200，详情含成员摘要、历史保护与可用性 |
 | PATCH /equipment-setups/{id} | expected_version 正整数及至少一个变更字段 | 200，最新详情 |
-| GET /equipment-setups/{id}/usage | 可选关系类型、after、limit | 200，各类去重计数、引用 ID 和名称、分页游标 |
+| GET /equipment-setups/{id}/usage | 可选 after、limit | 200，各类去重计数、引用 ID 和名称、分页游标 |
 | GET /equipment-setups/{id}/deletion-impact | 组合 ID | 200，id、row_version、allowed、blockers、counts，仅可删除时返回 confirmation |
 | DELETE /equipment-setups/{id} | JSON 传 expected_version 与 confirmation | 204，无正文，只删组合及自有关系 |
 
@@ -60,10 +60,11 @@ name 与 camera_id 必填，其余关系按表。数组整体替换，省略不�
 | q | 可省略，去首尾空白后 0～256 字符，空等于没有条件；按名称键相同规则做字面子串匹配，% 与 _ 不作通配。单件搜名称或型号，组合搜组合名或当前成员名称、型号，含停用成员 |
 | type | 仅单件，可选一个 equipment_type。省略含五类。页面多分类筛选按分组发起，不拼接字符串 |
 | status | active（默认）、inactive、all。只看目标自身 |
-| sort | original（默认，created_at_utc 升序）或 alphabetical（name_key 升序），再按 id 升序 |
+| sort | created（默认，创建时间）或 name（规范化名称） |
+| direction | desc（默认）或 asc。ID 同向兜底，切换依据或方向不沿用旧游标 |
 | limit | 列表与使用位置共用，默认 50，1～200。HTTP 仅正十进制数字串，MCP 为 JSON 整数 |
 | after | 省略取首页。非空不透明字符串，绑定库、资源种类、查询条件、排序及末项键；usage 另含目标 ID。变更条件重新从第一页开始 |
-| relation | 仅 usage。Phase 1 单件可选 equipment_setup；组合无已接入上游，只允许省略。未支持值拒绝，不伪造后续域统计 |
+| relation | 仅 usage。Phase 1 单件可选 equipment_setup；单件省略时还包括素材；组合只返回关联素材，不传 relation。未支持值拒绝，不伪造后续域统计 |
 
 重复键或跨查询游标返回 422。每页独立读快照，下一页从末键之后开始，不承诺跨页冻结。提交事件后重新查询，不继续拼接失效页。计数使用同一过滤条件，忽略 after 和 limit。查询策略在 core/config/ 维护，协议字段约束由共享 Schema 声明。
 
@@ -94,8 +95,8 @@ expected_version 是正整数，指读取时的 row_version。省略不改，not
 | Detail 公共增量 | notes、created_at_utc、updated_at_utc、has_capture_references |
 | EquipmentDetail | EquipmentSummary 加公共增量、specifications、type_change_allowed:boolean、usage_summary:所属组合 {id,name} 数组，按名称键、ID 排序 |
 | SetupDetail | SetupSummary 加公共增量、components:按角色及 position 排列的 {role,position,equipment} 数组。equipment 为 EquipmentSummary。以其 ID 还原编辑字段，禁止按摘要名称反查 |
-| UsagePage | counts:各已接入关系的非负整数总数、items:{relation,id,name} 数组、next_cursor。按 relation、id 升序去重，counts 不受分页影响。当前无上游的组合返回 {}、[]、null |
-| Impact | id、row_version、allowed:boolean、blockers:原因字符串数组、counts:同 usage 全量计数。允许时另含 confirmation:string，阻止时省略 |
+| UsagePage | counts:各已接入关系的非负整数总数、items:{relation,id,name} 数组、next_cursor。单件先组合再素材，各关系内按 ID 升序，counts 不受分页影响。组合无素材引用时返回 {}、[]、null |
+| Impact | id、row_version、allowed:boolean、blockers:原因字符串数组、counts:equipment_setup 与 asset 的实际数量（含零）。允许时另含 confirmation:string，阻止时省略 |
 
 availability 结构、排列与原因见[可用性投影](equipment_setup.md#可用性投影)。组合改名或成员更名后读取实时值。摘要不用于编辑提交。
 
@@ -126,15 +127,15 @@ GET /equipment/1/usage 和删除预检分别返回
 ~~~
 
 ~~~json
-{"id":1,"row_version":1,"allowed":false,"blockers":["equipment_setup"],"counts":{"equipment_setup":1}}
+{"id":1,"row_version":1,"allowed":false,"blockers":["equipment_setup"],"counts":{"equipment_setup":1,"asset":0}}
 ~~~
 
 ## 删除确认
 
-1. GET deletion-impact 不改变记录。任何组合引用产生 equipment_setup，已有拍摄保护产生 capture_history。原因可并存。启用中的依赖读取失败返回错误，不能视作零。历史标记独立于现存位置。组合拥有的成员不计为阻止项。
-2. 无阻止时返回 `{"id":7,"row_version":1,"allowed":true,"blockers":[],"counts":{},"confirmation":"<token>"}`。令牌为非空不透明字符串，使用运行时私有密钥签名，绑定运行时、库、资源种类、ID、版本和组合成员 ID 范围，有效期 5 分钟。当前引用及历史保护在预检和删除事务中分别核实，不把空依赖写入签名。期限属于内部策略。令牌不得写入日志、持久化草稿或充当授权。
+1. GET deletion-impact 只读，按当前引用和占用返回实际阻止原因，例如单件仍属组合返回 equipment_setup。历史使用单独展示，不生成删除 blocker。依赖读取失败不能视作零。组合自有成员不算外部引用。
+2. 无阻止时返回 `{"id":7,"row_version":1,"allowed":true,"blockers":[],"counts":{"equipment_setup":0,"asset":0},"confirmation":"<token>"}`。令牌为非空不透明字符串，使用运行时私有密钥签名，绑定运行时、库、资源种类、ID、版本和组合成员 ID 范围，有效期 5 分钟。当前引用与占用在预检和删除事务中分别核实，不把空依赖写入签名。期限属于内部策略。令牌不得写入日志、持久化草稿或充当授权。
 3. 用户确认后 DELETE /equipment-setups/7 发送 `{"expected_version":1,"confirmation":"<token>"}`。事务内核对版本、当前引用、令牌与范围。删除成功 204，GET 7 为 404，1 仍可读取。再次删除返回 404，不自动重试。
-4. 成员单独停用不改变删除组合的范围，删除组合不会删除成员。新增外部引用、首次拍摄保护、目标修订变化必须阻止旧删除。失效后重新预检及确认。
+4. 成员单独停用不改变删除组合的范围，删除组合不会删除成员。新增外部引用、目标修订变化必须阻止旧删除。失效后重新预检及确认。
 
 ## 错误和恢复
 

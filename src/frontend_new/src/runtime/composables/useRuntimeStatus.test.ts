@@ -93,3 +93,24 @@ it('revokes prior targets when stopping', async () => {
   expect(owner.runtimeTarget).toThrow(InvalidTargetError)
   expect(owner.storageTarget).toThrow(InvalidTargetError)
 })
+
+it('matches explicit storage route templates for numeric, upload, preview and operation IDs', async () => {
+  const transport = vi.fn(async () => Response.json({ ok: true }))
+  const owner = useRuntimeStatus(transport, [
+    'GET /assets/:id/files/:id',
+    'PUT /asset-uploads/:upload_uuid',
+    'GET /asset-imports/preview/:preview_id',
+    'POST /storage/operations/:operation_id/cancel',
+  ])
+  await owner.refresh()
+  const target = owner.storageTarget()
+  await owner.client.json('/assets/12/files/6', { target })
+  await owner.client.upload('/asset-uploads/123e4567-e89b-42d3-a456-426614174000', new File(['x'], 'a.fit'), { target, parse: value => value })
+  await owner.client.json('/asset-imports/preview/p-1', { target })
+  await owner.client.json('/storage/operations/19/cancel', { target, method: 'POST', body: {} })
+  await expect(owner.client.json('/asset-imports/preview/p%2F1', { target })).rejects.toThrow(InvalidTargetError)
+  await expect(owner.client.upload('/asset-uploads/not-a-uuid', new File(['x'], 'a.fit'), { target, parse: value => value }))
+    .rejects.toThrow(InvalidTargetError)
+  await expect(owner.client.json('/assets/12/files/../6', { target })).rejects.toThrow(InvalidTargetError)
+  expect(transport).toHaveBeenCalledTimes(5)
+})

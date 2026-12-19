@@ -4,6 +4,7 @@
 
 | 开发任务 | 阅读入口 |
 | --- | --- |
+| 按用户操作寻找已确认范例 | [标准实现索引](components.md#标准实现索引) · [控件与操作](design.md#控件与操作) |
 | 接手模块、判断新文件归属 | [目录总览](architecture.md#目录与职责) · [架构与依赖](architecture.md) |
 | 新增功能、读懂一次保存、编写 Vue | [数据流](architecture.md#分层与数据流) · [功能接入](development.md) |
 | 发请求、解析响应、区分写入错误 | [HTTP 通信](http.md) · [跨端契约](../contracts.md) |
