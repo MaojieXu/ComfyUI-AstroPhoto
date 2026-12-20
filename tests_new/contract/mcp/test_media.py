@@ -37,6 +37,7 @@ def test_media_operations_share_assets_category_and_service(tmp_path):
             assert tools["asset_export_destination"]["annotations"]["readOnlyHint"] is False
             assert tools["asset_export"]["annotations"]["readOnlyHint"] is False
             preview_fields = tools["asset_import_preview"]["inputSchema"]["properties"]
+            assert "project_target" in preview_fields
             assert {"media_type", "paths", "directory", "images", "sequence_frame", "preview_id", "indices"} <= preview_fields.keys()
             assert not {"source", "uploads"} & preview_fields.keys()
             commit_schema = tools["asset_import_commit"]["inputSchema"]
@@ -95,6 +96,59 @@ def test_flat_import_input_requires_one_source_and_exclusive_equipment_selector(
         pass
     else:
         raise AssertionError("Equipment name and ID selectors are exclusive")
+
+
+def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
+    from sqlalchemy import event
+
+    from astrophoto_new.database.repositories.assets import OperationCreate, OperationItemCreate, create_operation
+
+    async def exercise():
+        async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
+            with app.storage.acquire() as binding:
+                database = binding.services.media.database
+                with database.write() as tx:
+                    ids = {}
+                    for kind in ("import", "export", "delete"):
+                        ids[kind] = create_operation(
+                            tx.session,
+                            OperationCreate(
+                                kind=kind,
+                                caller_scope="agent",
+                                status="failed",
+                                phase="finished",
+                                target_asset_id=5,
+                                idempotency_key=kind,
+                                request_digest="a" * 64,
+                                receipt={"path": "private"},
+                            ),
+                            (OperationItemCreate(item_index=0, unit_index=0, stage="queued"),) if kind == "import" else (),
+                        ).id
+            queries = []
+
+            def record(connection, cursor, statement, parameters, context, executemany):
+                if statement.startswith("SELECT") and "asset_operation" in statement:
+                    queries.append(statement)
+
+            event.listen(database._reader, "before_cursor_execute", record)
+            try:
+                for kind, operation_id in ids.items():
+                    queries.clear()
+                    args = {"name": "asset_operation_get", "arguments": {"operation_id": operation_id}}
+                    result = (await client.call_tool("call_tool", args)).structured_content
+                    assert result["kind"] == kind
+                    assert "private" not in str(result)
+                    assert len(queries) == (2 if kind == "import" else 1)
+                    if kind == "import":
+                        assert result["remaining"] == result["retryable_units"] == [0]
+                    elif kind == "export":
+                        assert result["asset_id"] == 5 and result["verified_bytes"] == 0
+                    else:
+                        assert result["resource_id"] == 5 and result["result"] == {}
+            finally:
+                event.remove(database._reader, "before_cursor_execute", record)
+
+    asyncio.run(exercise())
 
 
 def test_mcp_operation_result_preserves_pending_append_receipt_without_claiming_success():

@@ -1,0 +1,105 @@
+"""Temporary production application, HTTP and MCP setup for opt-in benchmarks."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import socket
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from astrophoto_new.api.middleware.security import INSTANCE_HEADER, RUNTIME_HEADER
+from astrophoto_new.api.registry import build_routes
+from astrophoto_new.api.router import register_routes
+from astrophoto_new.app import Application
+from astrophoto_new.core.config import AppSettings
+from astrophoto_new.mcp.lifecycle import Listener
+from astrophoto_new.mcp.registry import build_catalog
+from astrophoto_new.storage.runtime import StorageBinding
+
+
+def available_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _listener_with_port(port: int, holder: dict[str, Application[Any]]) -> Listener:
+    keys = ("ASTROPHOTO_MCP_PORT", "ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS")
+    saved = {key: os.environ.get(key) for key in keys}
+    os.environ["ASTROPHOTO_MCP_PORT"] = str(port)
+    os.environ.pop("ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS", None)
+    try:
+        return Listener(
+            trusted_local=True,
+            catalog_factory=lambda: build_catalog(holder["app"]),
+        )
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+@asynccontextmanager
+async def application(root: Path, *, listener: bool = False, settings: AppSettings | None = None):
+    root = root.expanduser().resolve()
+    settings = settings or AppSettings(data_home=root)
+    settings.data_home.mkdir(parents=True, exist_ok=True)
+    holder: dict[str, Application[Any]] = {}
+    listener_obj = _listener_with_port(available_port(), holder) if listener else None
+    app = Application(settings, trusted_local=True, listener=listener_obj)
+    holder["app"] = app
+    await app.start()
+    try:
+        if listener_obj is not None:
+            async with asyncio.timeout(15):
+                while listener_obj.summary().status == "starting":
+                    await asyncio.sleep(0.02)
+            if listener_obj.summary().status != "running":
+                raise RuntimeError(f"MCP listener did not start: {listener_obj.summary()}")
+        yield app
+    finally:
+        await app.close()
+
+
+def auth_headers(app: Application[Any]) -> dict[str, str]:
+    return {
+        "X-AstroPhoto-Local": "1",
+        RUNTIME_HEADER: app.runtime.runtime_id,
+        INSTANCE_HEADER: app.storage.instance_id or "unavailable",
+    }
+
+
+@asynccontextmanager
+async def http_client(app: Application[Any], groups: tuple[str, ...] | None = None):
+    host = web.Application()
+    table = web.RouteTableDef()
+    register_routes(table, app.runtime, build_routes(app, groups=groups))
+    host.add_routes(table)
+    async with TestClient(TestServer(host)) as client:
+        yield client, auth_headers(app)
+
+
+class InlineRunner:
+    """Synchronous operation trigger used by isolated service benchmarks."""
+
+    def __init__(self, database, settings) -> None:
+        self.settings = settings
+        self.database = database
+        self.jobs = {}
+
+    @contextmanager
+    def acquire_storage(self):
+        yield StorageBinding(self.database.instance_id, object())
+
+    def submit(self, operation_id, work) -> None:
+        self.jobs[operation_id] = work
+
+    def request_cancel(self, _operation_id) -> bool:
+        return True

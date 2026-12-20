@@ -17,7 +17,7 @@
 - `schema.check_health(engine, instance_id)` 检查身份、WAL 和外键开关。完整验证还核对必需结构、`quick_check` 与 `foreign_key_check`。外键定义错误对应 `DATABASE_SCHEMA_MISMATCH`，存量数据违反外键对应 `DATABASE_INVALID`。
 - 当前库包含单行 `storage_identity` 、[设备三表](../../src/astrophoto_new/database/models/equipment.py)、[素材三表](../../src/astrophoto_new/database/models/assets.py)及[任务与单元](../../src/astrophoto_new/database/models/media_operations.py)。完整校验还核对声明的唯一约束、外键列、目标及删除动作。可修改的档案继承 `TimestampMixin`，两个时间字段初值相同，按 UTC 文本存储，固定六位小数及 Z 后缀。仅修改成员行不会触发父表的更新时间。
 
-打开库和校验备份源时直接检查真实结构和身份，不依赖结构版本号。正常启动拒绝不合格的根，不自动删库。只有核实归属的开发根才按[开发产物管理](../development.md#开发产物管理)重建。
+打开库和校验备份源时直接检查真实结构和身份，不依赖结构版本号。项目通过 project_assets 引用素材，校准素材沿用 assets 的帧类型和角色，无独立登记表。正常启动拒绝不合格的根，不自动删库。只有核实归属的开发根才按[开发产物管理](../development.md#开发产物管理)重建。
 
 ### 事务和通知
 
@@ -80,6 +80,8 @@ def read_instance_id(db: Database) -> str:
 仅在副本启用 WAL。复制连接关闭后重新打开副本完整验证，并拒绝带残留旁文件的结果。调用方负责清理暂存目录、校验工作区绑定及禁止覆盖的正式发布。SQLite 快照不含外部 FITS、TIFF 或其他素材文件。
 
 ## 提交与事件的边界
+
+媒体文件沿用整数 ID。managed_files.size_bytes 用于聚合，registered_fingerprint 保存四元物理身份。文件行、转换记录、来源快照与任务意图均不保存媒体内容摘要。请求幂等摘要独立。首版开发库按现行结构重新初始化。
 
 [Database.write](../../src/astrophoto_new/database/session.py) 只接收范围回调，宿主发送由[事件适配器](../../src/astrophoto_new/host/events.py)负责。详见[变更通知](runtime.md#提交后变更通知)。创建与恢复的目录、锁及正式发布归[存储运行时](storage.md)。
 

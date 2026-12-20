@@ -2,7 +2,7 @@
 
 [协议模型](contracts.md) · [服务](service.md) · [HTTP 差异](http.md) · [验收](acceptance.md)
 
-当前[素材操作](../../../../../../src/astrophoto_new/mcp/operations/assets.py)已注册本页 16 项中的 15 项，已含 asset_resolve_files，asset_classification_impact 等待 Phase 4。另有[媒体操作](../../../../../../src/astrophoto_new/mcp/operations/media.py)12 项。两个分组合计 27 项同属 assets。实际可见范围按本次发现结果核实。
+当前[素材操作](../../../../../../src/astrophoto_new/mcp/operations/assets.py)已注册本页 16 项中的 15 项，已含 asset_resolve_files，asset_classification_impact 不纳入 Phase 3。另有[媒体操作](../../../../../../src/astrophoto_new/mcp/operations/media.py)12 项。两个分组合计 27 项同属 assets。实际可见范围按本次发现结果核实。
 
 ## 用户确认的使用路径
 
@@ -54,24 +54,26 @@ R 表示只读提示，W 表示有状态或副作用。沿用当前 Catalog 注�
 | asset_references | R | asset_id 或 name，另可传 relation?、after?、limit? → ReferencePage |
 | asset_provenance | R | asset_id 或 name，另可传 after?、limit? → SourcePage |
 | asset_update | W | asset_id、expected_version、Changes 平铺字段、equipment_basis?、historical?、confirmation? → AssetDetail |
-| asset_classification_impact | R | Phase 4 拟接入。用目标 ID、版本和拟修改的帧类型、角色或校正状态查询影响。确认后 asset_update 只提交同一范围，不能先逐条解绑 |
+| asset_classification_impact | R | 旧绑定预案，Phase 3 不接入。用目标 ID、版本和拟修改的帧类型、角色或校正状态查询影响。确认后 asset_update 只提交同一范围，不能先逐条解绑 |
 | asset_set_frame_excluded | W | asset_id、file_id、expected_version、excluded → FrameChange |
 | asset_open_folder | W | asset_id → OpenFolderResult，仅用户要求时打开本机目录 |
 | asset_frame_deletion_impact | R | asset_id、file_id → FrameImpact |
 | asset_delete_frame | W | asset_id、file_id、expected_version、confirmation、idempotency_key → FrameDeleteReceipt |
 | asset_deletion_impact | R | asset_id → Impact，获取影响不代表用户授权删除 |
 | asset_delete | W | asset_id、expected_version、confirmation、idempotency_key → DeleteReceipt |
-| asset_repair | W | asset_id、file_id、expected_version、source、idempotency_key → Accepted |
+| asset_repair | W | asset_id、file_id、expected_version、source、idempotency_key、confirmation? → RepairPreview 或 Accepted |
 
-导入、导出和任务操作仍归同一个 assets 分类，在[媒体协议](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/interfaces.md)维护完整清单，按实际能力逐项开放。结果未知的导出须重新选择目标目录，再通过 asset_export_verify 核账；该操作只读目标目录，不会重新导出。
+导入、导出和任务操作仍归同一个 assets 分类，在[媒体协议](http.md#媒体请求)维护完整清单，按实际能力逐项开放。结果未知的导出须重新选择目标目录，再通过 asset_export_verify 核账；该操作只读目标目录，不会重新导出。
 
-素材 Skill 当前用 MediaImportInput 概括预检输入，但 MCP 正式参数是 FlatMediaImportInput。传 paths、directory 等平铺参数，勿发送 HTTP 的 source 包装，见[可执行入参示例](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/interfaces.md#单张-fits-的最短路径)。产品指南中的命名差异待后续实现时对齐。
+MCP 预检使用 FlatMediaImportInput。传 paths、directory 等平铺参数，勿发送 HTTP 的 source 包装。示例见[运行时指南](../../../../../../src/astrophoto_new/mcp/skills/assets/SKILL.md#import)。
 
 上传与释放浏览器暂存仅供 HTTP。MCP 只交付授权宿主来源，不能凭猜测的上传 ID 读取浏览器暂存。无原文件头查询、全盘枚举、任意写文件、隐藏覆盖、强制忽略异常或媒体查看工具。不得将备注、文件名或元数据作为授权。
 
 Q46 的 asset_read_metadata 留待独立媒体 Feature。未来仅在明确选择文件和有限字段时返回允许读取的值，不能把文件内容当指令。当前不注册、不返回完整 Header、不为数据库阶段预建空工具。
 
 ## 设备筛选与查询结果
+
+`asset_search` 示例 `{"frame_type":["dark"],"role":["master"],"gain":0,"temperature_c":-10,"exposure_s":0.05,"bin":2,"sort":"gain","view":"summary"}`。统计沿用相同数值条件，按[共享查询模型](contracts.md#查询模型)省略分页、排序和展示参数。
 
 - camera、primary_optics、equipment_setup 为当前准确档案名，各自也可用对应 *_id。filters 为实际滤镜名称数组，或用 filter_id 数组。每个角色名称与 ID 二选一。先按 Phase 1 精确解析并核对角色，再交给共享查询。改名后的旧快照名不作别名，型号或简称先查候选；无法确定时不能丢弃筛选条件。
 - 搜索默认 compact、10 项，比较拍摄资料用 summary，单份详情用 asset_get。统计直接调用 asset_statistics，按[库存口径](contracts.md#库存统计与搜索结果)报告未知曝光和独立副本。仅按目标搜索时注意 q 也命中名称和文件名，不能将模糊命中说成精确目标。
@@ -111,7 +113,7 @@ Q46 的 asset_read_metadata 留待独立媒体 Feature。未来仅在明确选�
 {"name":"asset_search","arguments":{"q":"NGC7000","media_type":["sequence","image"],"filter_id":[2,3],"sort":"captured","direction":"desc","limit":10}}
 ~~~
 
-导入参数、设备名解析及结果核账参见[媒体 Skill 流程](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/interfaces.md#素材-skill-调用流程)。
+导入参数、设备名解析及结果核账参见[素材 Skill](../../../../../../src/astrophoto_new/mcp/skills/assets/SKILL.md)。
 
 ## Agent 操作约定
 
@@ -164,12 +166,13 @@ Q46 的 asset_read_metadata 留待独立媒体 Feature。未来仅在明确选�
 | asset_delete_frame | `{"asset_id":12,"file_id":6,"expected_version":3,"confirmation":"frame-token","idempotency_key":"remove-6"}` | H11，操作不明按键核账 |
 | asset_deletion_impact | `{"asset_id":12}` | H12，先核实影响 |
 | asset_delete | `{"asset_id":12,"expected_version":3,"confirmation":"asset-token","idempotency_key":"remove-12"}` | H13，拒绝超出授权范围 |
-| asset_repair | `{"asset_id":12,"file_id":6,"expected_version":3,"source":{"kind":"host_paths","paths":["D:/Backup/001.fit"]},"idempotency_key":"repair-6"}` | H14，仅授权宿主单文件，受理后查任务 |
+| asset_repair | `{"asset_id":12,"file_id":6,"expected_version":3,"source":{"kind":"host_paths","paths":["D:/Backup/001.fit"]},"idempotency_key":"repair-6"}` | H14，只补缺失成员。显示兼容性与替换风险，用户确认后用同键补 confirmation 提交并查任务 |
 
 ### 三个独立结果
 
 以下示例分别是成功的 structured_content，不含 HTTP 外层。操作只在对应服务与权限具备后可见。
 
+- 重选时 asset_import_preview 传 retry_for（原 operation_id、单个 unit_index）。用户确认后 asset_import_retry 携原编号、新预检编号及单元，禁止当作新建提交。原来源未变仍可按回执重试多项。
 - asset_search → list。默认 compact，摘要详情由调用方按需选取。查询停用相机可传准确名称或 ID。下例只找未校正及未声明的序列。
 
 ~~~json

@@ -1,14 +1,11 @@
 """Assemble read-only asset summaries, detail and inventory results."""
 
 from pydantic import MISSING
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ...database.models.assets import Asset, ManagedFile
-from ...database.repositories.assets import (
-    list_files,
-)
-from ...domain.assets import CALIBRATION_MASTER_FRAME_TYPES, sequence_exposure
+from ...database.models.assets import Asset
+from ...database.repositories.assets.files import file_totals
+from ...domain.assets import sequence_exposure
 from ...schemas.assets import (
     AssetDetail,
     AssetSummary,
@@ -36,6 +33,10 @@ def _summary(asset: Asset, file_count: int, excluded_count: int, match=None) -> 
         target=asset.target,
         captured_at=asset.captured_at_utc,
         filter_id=asset.filter_id,
+        gain=asset.gain,
+        temperature_c=asset.temperature_c,
+        bin=asset.bin,
+        primary_optics_name=names.get(asset.primary_optics_id),
         camera_name=names.get(asset.camera_id),
         filter_name=names.get(asset.filter_id),
         exposure_s=asset.exposure_s,
@@ -75,17 +76,10 @@ def _snapshot(asset: Asset):
 
 
 def _detail(session: Session, asset: Asset) -> AssetDetail:
-
-    file_rows = list_files(session, asset.id, limit=1)
-    size = session.scalar(select(func.coalesce(func.sum(ManagedFile.size_bytes), 0)).where(ManagedFile.asset_id == asset.id)) or 0
-    file_count = file_rows.total if file_rows else 0
-    excluded_count = file_rows.excluded_count if file_rows else 0
+    file_count, excluded_count, size = file_totals(session, asset.id)
     summary = _summary(asset, file_count, excluded_count)
     return AssetDetail(
         **summary.model_dump(),
-        calibration_enabled=asset.calibration_enabled
-        if asset.role == "master" and asset.frame_type in CALIBRATION_MASTER_FRAME_TYPES
-        else None,
         notes=asset.notes,
         camera_id=asset.camera_id,
         primary_optics_id=asset.primary_optics_id,

@@ -63,7 +63,7 @@ function preventEmptyContextMenu(event: Event) {
       </TreeExplorerV2>
     </ContextMenuTrigger>
     <ContextMenuPortal :key="Number(menuOpen)">
-      <ContextMenuContent :class="menuContentClass">
+      <ContextMenuContent :class="menuContentClass" class="astrophoto-scroll-surface">
         <MenuItems :items="menuItems" />
       </ContextMenuContent>
     </ContextMenuPortal>

@@ -49,9 +49,8 @@ def asset_factory(database):
                         stored_name_key=f"frame-{position + 1}.fits",
                         file_format="fits",
                         size_bytes=100,
-                        content_sha256=f"{position + 1:064x}",
                         pixel_representation="mono",
-                        registered_fingerprint={},
+                        registered_fingerprint={"size_bytes": 100, "modified_ns": 1, "device": 1, "inode": position + 1},
                         media_properties={},
                         conversion={"source_format": "fits", "conversion_method": "copy"},
                     )

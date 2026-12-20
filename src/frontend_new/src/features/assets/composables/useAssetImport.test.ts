@@ -12,7 +12,7 @@ const { api } = vi.hoisted(() => ({
     cancelPreview: vi.fn(),
     commit: vi.fn(),
     lookup: vi.fn(),
-    releaseUpload: vi.fn(),
+    releaseUploads: vi.fn(),
   },
 }))
 
@@ -56,7 +56,39 @@ describe('useAssetImport library prefill', () => {
     api.lookup.mockRejectedValue(new Error('not found'))
     api.cancelPreview.mockResolvedValue(undefined)
     api.upload.mockImplementation(async (_file: File, _signal: AbortSignal, id: string) => ({ upload_id: id }))
-    api.releaseUpload.mockResolvedValue(undefined)
+    api.releaseUploads.mockResolvedValue(undefined)
+  })
+
+  it('rechecks once without committing a stale plan after an error or target change', async () => {
+    const { owner, sync, current } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn(), undefined, source)
+    await flow.inspect()
+    flow.editPlanDetails()
+    flow.notes.value = 'keep this draft'
+    api.preview.mockRejectedValueOnce(new Error('offline'))
+    await flow.confirmImport()
+    expect(flow.notes.value).toBe('keep this draft')
+    expect(flow.canCommit.value).toBe(false)
+    api.preview.mockImplementationOnce(async () => {
+      current.value = { ...target, instanceId: 'other' }
+      return plan('late')
+    })
+    await flow.confirmImport()
+    expect(api.commit).not.toHaveBeenCalled()
+  })
+
+  it('keeps stable source indices when sorting and moving multiple places', async () => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn(), undefined, source)
+    const items = [12, 5, 8, 3].map(source_index => ({ ...item, source_index, name: 'frame' + source_index }))
+    api.preview.mockResolvedValueOnce({ ...plan('order'), items })
+    await flow.inspect()
+    flow.removeItem(8)
+    flow.sortItems('ascending')
+    expect(flow.activeItems.value.map(i => i.source_index)).toEqual([3, 5, 12])
+    flow.moveItem(12, -2)
+    await flow.rerecheck()
+    expect(api.preview.mock.calls[1][0].source.indices).toEqual([12, 3, 5])
   })
 
   it('uses server-projected values, requires a recheck after editing, and keeps user edits', async () => {
@@ -175,10 +207,10 @@ describe('useAssetImport library prefill', () => {
     await flow.rerecheck()
     expect(flow.canCommit.value).toBe(false)
     expect(flow.error.value).toBeInstanceOf(Error)
-    expect(api.releaseUpload).not.toHaveBeenCalled()
+    expect(api.releaseUploads).not.toHaveBeenCalled()
     await flow.cancel()
     expect(api.cancelPreview).toHaveBeenCalledExactlyOnceWith('replacement', undefined)
-    expect(api.releaseUpload).toHaveBeenCalledTimes(1)
+    expect(api.releaseUploads).toHaveBeenCalledTimes(1)
   })
 
   it('clears a rejected submission without looking up a receipt or losing draft ownership', async () => {
@@ -275,7 +307,7 @@ describe('useAssetImport library prefill', () => {
     await flow.cancel()
     expect(api.upload).toHaveBeenCalledTimes(1)
     expect(api.preview).not.toHaveBeenCalled()
-    expect(api.releaseUpload).not.toHaveBeenCalled()
+    expect(api.releaseUploads).not.toHaveBeenCalled()
   })
 
   it('invalidates a ready plan when the library changes and does not resume it on return', async () => {
@@ -341,11 +373,11 @@ describe('useAssetImport library prefill', () => {
     const cancelling = flow.cancel()
     await flow.cancel()
     expect(api.cancelPreview).toHaveBeenCalledExactlyOnceWith('rechecked', undefined)
-    expect(api.releaseUpload).not.toHaveBeenCalled()
+    expect(api.releaseUploads).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
     revoked()
     await cancelling
-    expect(api.releaseUpload).toHaveBeenCalledExactlyOnceWith(api.upload.mock.calls[0][2], undefined)
+    expect(api.releaseUploads).toHaveBeenCalledExactlyOnceWith([api.upload.mock.calls[0][2]], undefined)
     expect(close).toHaveBeenCalledTimes(1)
   })
 
@@ -357,7 +389,7 @@ describe('useAssetImport library prefill', () => {
     await flow.inspect()
     flow.editPlanDetails()
     expect(flow.canCommit.value).toBe(true)
-    api.releaseUpload.mockRejectedValueOnce(new Error('Offline'))
+    api.releaseUploads.mockRejectedValueOnce(new Error('Offline'))
     await flow.cancel()
     expect(close).not.toHaveBeenCalled()
     expect(flow.phase.value).toBe('selecting')
@@ -368,8 +400,8 @@ describe('useAssetImport library prefill', () => {
     expect(api.commit).not.toHaveBeenCalled()
     await flow.cancel()
     expect(api.cancelPreview).toHaveBeenCalledTimes(1)
-    expect(api.releaseUpload).toHaveBeenCalledTimes(3)
-    expect(api.releaseUpload).toHaveBeenLastCalledWith(api.upload.mock.calls[0][2], undefined)
+    expect(api.releaseUploads).toHaveBeenCalledTimes(2)
+    expect(api.releaseUploads).toHaveBeenLastCalledWith(api.upload.mock.calls.map(call => call[2]), undefined)
     expect(close).toHaveBeenCalledTimes(1)
   })
 
@@ -382,12 +414,53 @@ describe('useAssetImport library prefill', () => {
     api.cancelPreview.mockRejectedValueOnce(new Error('Offline'))
     await flow.cancel()
     expect(flow.busy.value).toBe(false)
-    expect(api.releaseUpload).not.toHaveBeenCalled()
+    expect(api.releaseUploads).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
     await flow.cancel()
     expect(api.cancelPreview).toHaveBeenCalledTimes(2)
-    expect(api.releaseUpload).toHaveBeenCalledTimes(1)
+    expect(api.releaseUploads).toHaveBeenCalledTimes(1)
     expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a second draft intact while only the submitting dialog reconciles an uncertain import', async () => {
+    const { owner, sync } = dependencies()
+    const acceptedDraft = vi.fn()
+    const acceptedOther = vi.fn()
+    const draft = useAssetImport(owner, sync, vi.fn(), acceptedDraft)
+    const other = useAssetImport(owner, sync, vi.fn(), acceptedOther, undefined, source)
+    draft.files.value = [new File(['1'], 'Lights.fit')]
+    api.preview.mockResolvedValueOnce(plan('lights')).mockResolvedValueOnce(plan('other', { role: 'capture' }))
+    await draft.inspect()
+    draft.editPlanDetails()
+    await other.inspect()
+    other.editPlanDetails()
+    expect(draft.canCommit.value).toBe(true)
+
+    api.commit.mockRejectedValueOnce(new Error('Disconnected'))
+    await other.commit()
+    expect(other.pendingCommit.value).toBe(true)
+    expect(draft.otherImportPending.value).toBe(true)
+    expect(draft.pendingCommit.value).toBe(false)
+    expect(draft.canCommit.value).toBe(false)
+    await draft.commit()
+    await draft.verifyCommit()
+    const third = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    expect(third.otherImportPending.value).toBe(true)
+    expect(third.canVerify.value).toBe(false)
+    expect(api.commit).toHaveBeenCalledTimes(1)
+    expect(api.lookup).toHaveBeenCalledTimes(1)
+
+    api.lookup.mockResolvedValueOnce({ operation_id: 19, kind: 'import' })
+    await other.verifyCommit()
+    expect(acceptedOther).toHaveBeenCalledExactlyOnceWith(19)
+    expect(acceptedDraft).not.toHaveBeenCalled()
+    expect(draft.phase.value).toBe('details')
+    expect(draft.otherImportPending.value).toBe(false)
+    expect(draft.canCommit.value).toBe(true)
+    await draft.commit()
+    expect(api.commit).toHaveBeenLastCalledWith('lights', expect.any(String), expect.any(AbortSignal))
+    expect(acceptedDraft).toHaveBeenCalledExactlyOnceWith(7)
+    expect(api.upload).toHaveBeenCalledTimes(1)
   })
 
   it.each(['close', 'dispose'])('keeps only the original import key across %s and a same-library restart', async mode => {
@@ -403,7 +476,7 @@ describe('useAssetImport library prefill', () => {
     await submitted
     const [, key, signal] = api.commit.mock.calls[0]
     expect(signal.aborted).toBe(true)
-    expect(api.releaseUpload).not.toHaveBeenCalled()
+    expect(api.releaseUploads).not.toHaveBeenCalled()
     expect(api.cancelPreview).not.toHaveBeenCalled()
     current.value = { ...target, instanceId: 'other' }
     expect(useAssetImport(owner, sync, vi.fn(), vi.fn()).pendingCommit.value).toBe(false)
@@ -446,7 +519,7 @@ describe('useAssetImport library prefill', () => {
     expect(close).toHaveBeenCalledTimes(1)
     expect(api.commit).toHaveBeenCalledTimes(1)
     expect(api.cancelPreview).not.toHaveBeenCalled()
-    expect(api.releaseUpload).not.toHaveBeenCalled()
+    expect(api.releaseUploads).not.toHaveBeenCalled()
     expect(useAssetImport(owner, sync, vi.fn(), vi.fn()).pendingCommit.value).toBe(false)
   })
 

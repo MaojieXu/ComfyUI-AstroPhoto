@@ -24,23 +24,22 @@
 ```text
 物理设备 → 可复用组合 → 不可变拍摄配置
                                   ↑
-观测会话 ← 可选归属 ← Image / Sequence / Video → 各自资料与受管文件
+项目目录 → 素材引用 → Image / Sequence / Video → 各自资料与受管文件
 校准主帧（正式单图）← 单图或整组的独立选择
 项目目录 → 素材引用、宿主工作流链接
 外部结果与已知输入 → 正式登记 → 素材来源摘要
 ```
 
-每个正式文件只属于一份素材。项目与校准绑定直接引用素材，主帧按资格自动归类。设备、组合和会话是可选关联。
+每个正式文件只属于一份素材。项目引用整份素材，设备、组合为可选关联。
 
 | 身份与权威来源 | 稳定语义 |
 |---|---|
 | [Equipment](../01_Equipment/equipment.md) | equipment_id 标识实物，所有相机使用同一登记方式 |
 | [组合](../01_Equipment/equipment_setup.md) | setup_id 标识可复用清单，选定设备信息可留在素材侧 |
-| [会话](../03_CaptureSession/capture_session.md) | capture_session_id 标识活动，原始素材以 asset_id 独立归属及计数 |
 | [Asset](../02_Asset/asset.md) | asset_id 对应一份单图、序列或视频，按 asset_id + 文件位置读取自有文件 |
 | [Storage](../02_Asset/storage.md) | file_id 定位受管文件，摘要核验内容，不因相同字节合并不同导入 |
-| [Calibration](../04_Calibration/calibration.md) | master_asset_id 复用图像身份，binding_id 表示具体选择。启停与分类变化推进素材版本，旧确认不得复活 |
-| [Project](../05_Project/project.md) | project_id 表示组织，reference_id 是节点位置。工作流定位与引用、画布实例各自独立 |
+| [Calibration](../03_AssetOrganization/plan.md) | master_asset_id 复用图像身份，binding_id 表示具体选择。启停与分类变化推进素材版本，旧确认不得复活 |
+| [Project](../03_AssetOrganization/plan.md) | project_id 表示组织，reference_id 是节点位置。工作流定位与引用、画布实例各自独立 |
 | [正式结果](../02_Asset/access.md) | 外部处理编号可选。保存回执、Asset ID 和可靠的直接来源独立于处理历史 |
 | 操作与诊断 | operation_id 标识导入、发布等可回读操作，request_id 仅追踪一次请求。实例切换后旧令牌及运行时凭据失效 |
 

@@ -34,6 +34,11 @@ function render(width: number, locale: string, capabilities: Record<string, { av
       runtime_id: 'runtime', mcp: { status: 'running' }, status: 'ready',
       storage: { status: 'ready', instance_id: 'library' }, capabilities,
     })
+    if (route.split('?')[0].endsWith('/projects')) return Response.json({
+      items: [{ id: 1, name: 'M31', notes: null, row_version: 1, asset_count: 0,
+        created_at_utc: '2026-12-19T00:00:00.000000Z', updated_at_utc: '2026-12-19T00:00:00.000000Z' }],
+      total: 1, next_cursor: null,
+    })
     return Response.json({ items: [], total: 0, next_cursor: null })
   })
   const load = vi.fn(async () => Array.from({ length: 50 }, (_, i) => ({
@@ -53,6 +58,7 @@ it('keeps missing storage capabilities idle and binds MCP to the runtime only', 
   await page.getByRole('button', { name: 'Connect AI' }).click()
   const address = page.getByText('http://127.0.0.1:8765/mcp')
   await expect.element(address).toBeVisible()
+  expect(getComputedStyle(document.querySelector('.astrophoto-mcp-popover')!).scrollbarWidth).toBe('thin')
   expect(requests).toEqual(['/astrophoto/v1/status', '/astrophoto/v1/mcp'])
   expect(headers[1].get('X-AstroPhoto-Runtime-ID')).toBe('runtime')
   expect(headers[1].has('X-AstroPhoto-Instance-ID')).toBe(false)
@@ -67,7 +73,10 @@ it('keeps missing storage capabilities idle and binds MCP to the runtime only', 
 
 it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at %ipx', async width => {
   for (const locale of ['zh', 'en']) {
-    const { panel, requests, load } = render(width, locale)
+    const { panel, requests, load } = render(width, locale, {
+      equipment: { available: true }, projects: { available: true }, assets: { available: true },
+      asset_statistics: { available: true },
+    })
     const tabs = panel.querySelectorAll<HTMLButtonElement>('[role="tab"]')
     expect(tabs).toHaveLength(4)
     await expect.poll(() => panel.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
@@ -76,6 +85,8 @@ it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at 
     expect(load).toHaveBeenCalledOnce()
     expect(requests.filter(route => route.endsWith('/status'))).toHaveLength(1)
     const nodePanel = panel.querySelector<HTMLElement>('#tabpanel-nodes')!
+    expect(getComputedStyle(nodePanel).scrollbarWidth).toBe('thin')
+    expect(getComputedStyle(document.body).scrollbarWidth).toBe('auto')
     const header = panel.querySelector('h2')!
     const footer = panel.querySelector('footer')!
     const sidebar = panel.querySelector<HTMLElement>('.ap-sidebar')!
@@ -110,17 +121,11 @@ it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at 
       }
       if (target.id === 'tabpanel-assets' || target.id === 'tabpanel-devices') {
         if (target.id === 'tabpanel-assets') {
-          const buttons = target.querySelectorAll<HTMLButtonElement>('.views button')
-          expect(buttons).toHaveLength(3)
-          for (const button of buttons) {
-            await page.elementLocator(button).click()
-            const view = [...target.querySelectorAll<HTMLElement>('.asset-view')].find(el => el.checkVisibility())!
-            expect(view.scrollWidth).toBe(view.clientWidth)
-            expect(view.querySelector('.ap-toolbar input')).not.toBeNull()
-          }
+          expect(target.querySelector('.views')).toBeNull()
+          expect(target.querySelector('.ap-toolbar input')).not.toBeNull()
         }
         const controls = [...target.querySelectorAll('.ap-toolbar button, .ap-toolbar input')].filter(el => el.checkVisibility())
-        expect(controls.length).toBe(target.id === 'tabpanel-assets' ? 3 : 4)
+        expect(controls.length).toBe(4)
         for (const control of controls) {
           const surface = control.tagName === 'INPUT' ? control.parentElement! : control
           expect(surface.getBoundingClientRect().height, surface.outerHTML.slice(0, 150)).toBe(32)

@@ -4,7 +4,7 @@
 
 > 下表保留目标契约和样例。Q23 仅保留[资料衔接](contracts.md#摄影资料的输入边界)，不向请求体添加原始 Header 或候选对象。
 
-[正式注册](../../../../../../src/astrophoto_new/api/registry.py)覆盖 H01～H05、H07～H14，共 13/14。H06 等待 Phase 4。另有[媒体协议](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/interfaces.md)的预检、上传、任务和导出路由。注册、状态投影与真实验收分别核对。
+[正式注册](../../../../../../src/astrophoto_new/api/registry.py)覆盖 H01～H05、H07～H14，共 13/14。H06 为旧预案，不纳入 Phase 3。另有[媒体协议](#媒体请求)的预检、上传、任务和导出路由。注册、状态投影与真实验收分别核对。
 
 ## 入口
 
@@ -46,6 +46,8 @@ Sec-Fetch-Site: same-origin
 
 ## 素材
 
+校准参数沿用[共享查询模型](contracts.md#查询模型)。例如 `GET /assets?frame_type=dark&role=master&exposure_s=0.05&gain=0&temperature_c=-10&bin=2&sort=gain`。统计复用同一筛选条件，去掉排序、方向和分页，增加 `group_by=frame_type_role`。
+
 表中模型见 [contracts](contracts.md)。花括号为路径参数；不再在请求体重复目标。未指定的查询或正文不接受额外业务参数。
 
 | 方法与路径 | 输入 | 成功 |
@@ -55,7 +57,7 @@ Sec-Fetch-Site: same-origin
 | GET /assets/{id}/files | expected_version 必填、after?、limit?、start_position? | 200 FilePage，全组含已排除帧 |
 | PATCH /assets/{id}/files/{file_id} | expected_version、excluded | 200 FrameChange |
 | PATCH /assets/{id} | expected_version、平铺的非空 Changes、必要的 equipment_basis、historical 与 confirmation | 200 AssetDetail |
-| POST /assets/{id}/classification-impact | Phase 4 接入时拟提供。expected_version、拟变更的 frame_type、role 或 is_calibrated | 200，保留项、失效项、阻止项与确认依据。实际写入仍走单份 PATCH，见[跨域变更](../04_Calibration/contracts.md#帧类型变更) |
+| POST /assets/{id}/classification-impact | 旧预案，不纳入 Phase 3。expected_version、拟变更的 frame_type、role 或 is_calibrated | 200，保留项、失效项、阻止项与确认依据。实际写入仍走单份 PATCH，见[分类确认](contracts.md#分类确认与资料差量) |
 | GET /assets/{id}/references | relation?、after?、limit? | 200 ReferencePage |
 | GET /assets/{id}/provenance | after?、limit? | 200 SourcePage |
 | POST /assets/{id}/open-folder | {}，仅本机显式操作 | 200 OpenFolderResult |
@@ -63,11 +65,20 @@ Sec-Fetch-Site: same-origin
 | DELETE /assets/{id}/files/{file_id} | expected_version、confirmation、idempotency_key | 200 FrameDeleteReceipt |
 | GET /assets/{id}/deletion-impact | 无 | 200 Impact，阻止时仍返回影响 |
 | DELETE /assets/{id} | expected_version、confirmation、idempotency_key | 200 DeleteReceipt，业务删除和清理分别报告 |
-| POST /assets/{id}/files/{file_id}/repairs | expected_version、source 为单个授权来源、idempotency_key | 202 Accepted，仅恢复一致内容 |
+| POST /assets/{id}/files/{file_id}/repairs | expected_version、source（一个已授权路径）、idempotency_key、可选 confirmation | 200 RepairPreview；携同键及确认凭据提交后 202 AcceptedOperation |
 
 ## 媒体请求
 
-[上传、导入、导出与操作查询](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/interfaces.md)由媒体 Feature 维护。下列列表请求仍由素材库处理。
+[导入与任务](../../../../../../src/astrophoto_new/api/routes/media.py)和[导出与管理](../../../../../../src/astrophoto_new/api/routes/media_management.py)复用同一素材库。导入及追加直接读取 `GET /asset-imports/{id}`，导出读取 `GET /asset-exports/{id}`。状态和可用操作取自同一回执，其他种类仍读通用详情。
+
+重选向 POST /asset-imports/preview 传入新来源及 `"retry_for":{"operation_id":7,"unit_index":2}`。预检仅覆盖一个未完成单元。核对顺序和文件数，用户确认后对原操作 POST /asset-imports/7/retry，正文为 `{"unit_indices":[2],"preview_id":"返回的计划编号","idempotency_key":"retry-7-2"}`。不能当作新建计划提交。
+
+### 批量释放上传
+
+单文件上传保留 `PUT /asset-uploads/{id}`。取消草稿先撤销预检，再向 `POST /asset-uploads/release` 提交 `{"upload_ids":["123e4567-e89b-42d3-a456-426614174000"]}`。该入口替代逐文件释放。工作台每批最多 1000 个，服务端按清单上限和正文预算验证。未创建计划的失败上传也可释放。
+同批先检查调用范围，跨调用者拒绝。已释放或仍受保护的文件跳过，其余释放，成功返回 204。中途失败可重送未确认批次，不恢复已撤销计划。
+
+### 列表与资料
 
 列表请求示例为 `GET /assets?q=NGC7000&media_type=sequence,image&filter_id=2,3&sort=captured&direction=desc&limit=50`。下一页加 after，其他条件不变。筛选及曝光返回见 [AssetQuery](contracts.md#查询模型)。资料修改只接受 PATCH /assets/{id}，不增加多目标写入路由。
 - 已有处理结果通过受信任生产者内部交接，普通外部成品仍走导入。首期不开放客户端伪造 workflow 来源、指定正式路径或读取源文件 Header 的公共路由。
@@ -94,7 +105,7 @@ Sec-Fetch-Site: same-origin
 |---|---|
 | source_changed、plan_not_ready、plan_consumed | 校准清单，已有受理先查询 |
 | equipment_changed、inactive_equipment、history_required | 更新候选，历史补录由用户明示 |
-| file_missing、file_changed、content_mismatch | 查询文件状态，只有缺失的相同内容可修复 |
+| 文件缺失或变化 | 只允许为确认缺失的成员选择兼容候选。现有文件变化不能覆盖 |
 | in_use、protected、impact_changed、confirmation_invalid | 查看占用或重新预检确认，不能跳过保护 |
 | destination_changed、destination_exists | 核实导出范围，禁止覆盖 |
 | key_reused、not_retryable、invalid_state | 查原操作，不自动创建替代任务 |
@@ -119,19 +130,19 @@ H01～H05、H07～H08 在 api/routes/assets.py，H09～H14 在 api/routes/media_
 | H03 | GET files → FileQuery → files | 409 重读父版本；422 禁止同时传 after 和 start_position |
 | H04 | PATCH 素材 → AssetPatch → update | 409 保留草稿、重查版本或影响；422 定位具体字段。缺文件改名能力时拒绝 name 变化 |
 | H05 | PATCH 帧 → FramePatch → set_frame_excluded | 404 错父，409 父版本冲突，422 非序列 |
-| H06 | POST classification-impact → ClassificationInput → classification_impact | 仅 Phase 4 注册，独立能力 asset_classification_impact。200 可含阻止项，409 需重新预检 |
+| H06 | POST classification-impact → ClassificationInput → classification_impact | 随校准选择能力按需注册，独立能力 asset_classification_impact。200 可含阻止项，409 需重新预检 |
 | H07 | GET references → RelationQuery → references | 422 关系未开放；查询失败不能显示零 |
 | H08 | GET provenance → SourceQuery → provenance | 404 结果不存在；历史来源失效仍返回 200 |
 | H09 | POST open-folder → Empty → open_folder | 409 目录不可核实，不能据此新建目录 |
 | H10、H12 | GET 单帧或整份影响 → 对应路径模型 → frame_deletion_impact 或 deletion_impact | 404 目标错误。200 阻止时无 confirmation。依赖不可用不放行 |
 | H11、H13 | DELETE 对应目标 → DeleteInput → delete_frame 或 delete | 200 也可能仅受理，deleted=false 时用原操作号查询；409 已变化、占用或确认过期。未确认写入按原动作核账 |
-| H14 | POST repairs → RepairInput → repair_file | 202 读任务；409 文件仍存在或状态变化，410 凭据过期，507 空间不足 |
+| H14 | POST repairs → RepairInput → repair_file | 200 展示候选检查，202 追踪任务；目标或候选变化需重新检查 |
 
-目标契约允许查询已停用档案；档案不存在时拟返回 422 ASSET_VALIDATION_FAILED，details.fields 对应字段为 missing_equipment。有效设备无命中为 200 空页。状态列表以单键逗号分隔，字符串 null、重复参数和未知枚举均拒绝。无独立统计面板，不新增 HTTP 统计路由或路径解析路由。
+目标契约允许查询已停用档案；档案不存在时拟返回 422 ASSET_VALIDATION_FAILED，details.fields 对应字段为 missing_equipment。有效设备无命中为 200 空页。状态列表以单键逗号分隔，字符串 null、重复参数和未知枚举均拒绝。Phase 2 未增加统计或路径解析路由。Phase 3 Q12 已接入[统计查询](../03_AssetOrganization/design.md#共享查询)。
 
 ## 请求与响应示例
 
-下列均为设计样例，使用上文公共请求头及相对路径。每条写入从版本 3 独立开始，影响与对应提交为一对；修复另假设文件已缺失。每组第一行为请求（有正文时放在下一行），空行后为返回体。均为 200，H14 为 202。实际确认凭据、游标和请求号来自当次响应，不复用示例值。
+下列均为设计样例，使用上文公共请求头及相对路径。每条写入从版本 3 独立开始，影响与对应提交为一对；修复另假设文件已缺失。每组第一行为请求（有正文时放在下一行），空行后为返回体。均为 200，H14 确认后为 202。实际确认凭据、游标和请求号来自当次响应，不复用示例值。
 
 H01
 
@@ -146,7 +157,7 @@ H02
 ~~~text
 GET /assets/12
 
-{"id":12,"name":"Ha 第一晚","media_type":"sequence","role":"capture","is_calibrated":false,"frame_type":"light","origin":"imported","row_version":3,"file_count":2,"excluded_count":0,"created_at_utc":"2026-12-18T01:00:00.000000Z","updated_at_utc":"2026-12-18T01:00:00.000000Z","target":"NGC7000","captured_at":null,"filter_id":null,"camera_name":null,"filter_name":null,"exposure_s":300,"total_exposure_s":600,"unexcluded_exposure_s":600,"match":null,"calibration_enabled":null,"notes":null,"camera_id":null,"primary_optics_id":null,"equipment_setup_id":null,"capture_fields":{"target":"NGC7000","exposure_s":300},"equipment_snapshot":null,"read_state":"unchecked","size_bytes":16000000,"request_id":"a2000000-0000-4000-8000-000000000002"}
+{"id":12,"name":"Ha 第一晚","media_type":"sequence","role":"capture","is_calibrated":false,"frame_type":"light","origin":"imported","row_version":3,"file_count":2,"excluded_count":0,"created_at_utc":"2026-12-18T01:00:00.000000Z","updated_at_utc":"2026-12-18T01:00:00.000000Z","target":"NGC7000","captured_at":null,"filter_id":null,"camera_name":null,"filter_name":null,"exposure_s":300,"total_exposure_s":600,"unexcluded_exposure_s":600,"match":null,"notes":null,"camera_id":null,"primary_optics_id":null,"equipment_setup_id":null,"capture_fields":{"target":"NGC7000","exposure_s":300},"equipment_snapshot":null,"read_state":"unchecked","size_bytes":16000000,"request_id":"a2000000-0000-4000-8000-000000000002"}
 ~~~
 
 H03
@@ -154,7 +165,7 @@ H03
 ~~~text
 GET /assets/12/files?expected_version=3&limit=1
 
-{"asset_id":12,"row_version":3,"total":2,"excluded_count":0,"items":[{"file_id":6,"position":0,"name":"001.fit","stored_filename":"001.fit","file_format":"fits","size_bytes":8000000,"read_state":"unchecked","media_properties":{"width":1920,"height":1080,"channels":1,"bit_depth":16,"pixel_representation":"mono","cfa_pattern":null,"sample_type":"uint16"},"conversion":{"source_format":"fits","conversion_method":"copy"},"excluded":false}],"next_cursor":"opaque-page","request_id":"a2000000-0000-4000-8000-000000000003"}
+{"asset_id":12,"row_version":3,"total":2,"excluded_count":0,"items":[{"file_id":6,"position":0,"name":"001.fit","stored_filename":"001.fit","file_format":"fits","size_bytes":8000000,"read_state":"unchecked","media_properties":{"width":1920,"height":1080,"channels":1,"bit_depth":16,"pixel_representation":"mono","sample_type":"uint16"},"conversion":{"source_format":"fits","conversion_method":"copy"},"excluded":false}],"next_cursor":"opaque-page","request_id":"a2000000-0000-4000-8000-000000000003"}
 ~~~
 
 H04
@@ -163,7 +174,7 @@ H04
 PATCH /assets/12
 {"expected_version":3,"notes":"第一晚"}
 
-{"id":12,"name":"Ha 第一晚","media_type":"sequence","role":"capture","is_calibrated":false,"frame_type":"light","origin":"imported","row_version":4,"file_count":2,"excluded_count":0,"created_at_utc":"2026-12-18T01:00:00.000000Z","updated_at_utc":"2026-12-18T01:03:00.000000Z","target":"NGC7000","captured_at":null,"filter_id":null,"camera_name":null,"filter_name":null,"exposure_s":300,"total_exposure_s":600,"unexcluded_exposure_s":600,"match":null,"calibration_enabled":null,"notes":"第一晚","camera_id":null,"primary_optics_id":null,"equipment_setup_id":null,"capture_fields":{"target":"NGC7000","exposure_s":300},"equipment_snapshot":null,"read_state":"unchecked","size_bytes":16000000,"request_id":"a2000000-0000-4000-8000-000000000004"}
+{"id":12,"name":"Ha 第一晚","media_type":"sequence","role":"capture","is_calibrated":false,"frame_type":"light","origin":"imported","row_version":4,"file_count":2,"excluded_count":0,"created_at_utc":"2026-12-18T01:00:00.000000Z","updated_at_utc":"2026-12-18T01:03:00.000000Z","target":"NGC7000","captured_at":null,"filter_id":null,"camera_name":null,"filter_name":null,"exposure_s":300,"total_exposure_s":600,"unexcluded_exposure_s":600,"match":null,"notes":"第一晚","camera_id":null,"primary_optics_id":null,"equipment_setup_id":null,"capture_fields":{"target":"NGC7000","exposure_s":300},"equipment_snapshot":null,"read_state":"unchecked","size_bytes":16000000,"request_id":"a2000000-0000-4000-8000-000000000004"}
 ~~~
 
 H05
@@ -248,6 +259,11 @@ H14
 ~~~text
 POST /assets/12/files/6/repairs
 {"expected_version":3,"source":{"kind":"host_paths","paths":["D:/Backup/001.fit"]},"idempotency_key":"repair-6"}
+
+{"asset_id":12,"file_id":6,"expected_version":3,"filename":"001.fit","width":1920,"height":1080,"channels":1,"bit_depth":16,"sample_type":"uint16","confirmation":"returned-token","request_id":"a2000000-0000-4000-8000-000000000013"}
+
+POST /assets/12/files/6/repairs
+{"expected_version":3,"source":{"kind":"host_paths","paths":["D:/Backup/001.fit"]},"idempotency_key":"repair-6","confirmation":"returned-token"}
 
 {"operation_id":20,"kind":"repair","status":"queued","request_id":"a2000000-0000-4000-8000-000000000014"}
 ~~~

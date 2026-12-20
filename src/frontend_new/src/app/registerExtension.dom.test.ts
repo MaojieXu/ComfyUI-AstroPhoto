@@ -16,12 +16,13 @@ function setupHost() {
   }[] = []
   const api = new RuntimeEventApi()
   const confirm = vi.fn().mockResolvedValue(false)
+  const toast = { info: vi.fn(), error: vi.fn() }
   const host = {
     api,
     ui: { settings },
     registerExtension: vi.fn(),
     extensionManager: {
-      dialog: { confirm },
+      toast, dialog: { confirm },
       getSidebarTabs: () => tabs,
       registerSidebarTab: (tab: typeof tabs[number]) => tabs.push(tab),
       setting: { get: () => 'zh-CN' },
@@ -31,10 +32,30 @@ function setupHost() {
   registerExtension(host as unknown as Host, createApiClient(transport))
   const [extension] = host.registerExtension.mock.calls[0]
   extension.setup()
-  return { settings, tabs, extension, api, confirm, transport }
+  return { settings, tabs, extension, api, confirm, transport, toast }
 }
 
 describe('registerExtension', () => {
+  it('delegates to the host without repeating a write if presentation fails', () => {
+    const { tabs: [tab], toast } = setupHost()
+    const mount = vi.spyOn(sidebar, 'mountSidebar')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      tab.render(document.createElement('aside'))
+      const { notify } = mount.mock.calls[0][1]
+      notify!('info', 'Skipped one')
+      expect(toast.info).toHaveBeenCalledExactlyOnceWith('Skipped one')
+      toast.error.mockImplementation(() => { throw new Error('private host details') })
+      expect(() => notify!('error', 'Folder unavailable')).not.toThrow()
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Folder unavailable')
+      expect(warning).toHaveBeenCalledExactlyOnceWith('AstroPhoto: host notification unavailable')
+    } finally {
+      tab.destroy()
+      warning.mockRestore()
+      mount.mockRestore()
+    }
+  })
+
   it('forwards confirmations and releases the original event subscription', async () => {
     const { tabs: [tab], api, confirm } = setupHost()
     const mount = vi.spyOn(sidebar, 'mountSidebar')

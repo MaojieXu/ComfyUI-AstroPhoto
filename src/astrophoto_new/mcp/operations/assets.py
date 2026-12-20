@@ -1,20 +1,18 @@
 """Progressive discovery for currently available Asset operations."""
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
-from pydantic import MISSING, Field, model_validator
+from pydantic import MISSING, RootModel, field_validator, model_validator
 
-from ...core.config.equipment import MAX_PAGE_SIZE
 from ...core.receipts import Committed
+from ...domain.equipment import name_key
 from ...schemas.assets import (
     AssetDeletionImpact,
     AssetDetail,
-    AssetFilters,
     AssetMatch,
+    AssetQuery,
     AssetSearchQuery,
-    AssetSearchView,
-    AssetSort,
     AssetStatistics,
     AssetStatisticsQuery,
     AssetSummary,
@@ -27,17 +25,17 @@ from ...schemas.assets import (
     ReferencePage,
     ResolvedFiles,
     SourcePage,
-    StatisticsGroup,
 )
-from ...schemas.common import InputModel, OutputModel, ResourceId, SortDirection
-from ...schemas.equipment_common import OpaqueToken, ProfileName
-from ...schemas.media import AcceptedOperation
+from ...schemas.common import InputModel, OutputModel, ResourceId
+from ...schemas.equipment_common import ProfileName
+from ...schemas.media import AcceptedOperation, RepairPreview
 from ...services import Services
+from ...services.assets.equipment import resolve_equipment_names
 from ...services.media.access import open_folder, resolve_files
 from ...services.media.deletion import delete, deletion_impact
 from ...services.media.frame_deletion import delete_frame, frame_deletion_impact
 from ...services.media.repair import repair_file
-from ..discovery import Operation
+from ..discovery import Operation, validate
 from .assets_inputs import (
     AssetDeleteArguments,
     AssetFilesArguments,
@@ -51,7 +49,7 @@ from .assets_inputs import (
     AssetRepairArguments,
     AssetUpdateArguments,
 )
-from .media import _resolve_name, _resolve_setup, media_operations
+from .media import media_operations
 
 if TYPE_CHECKING:
     from ...app import Application
@@ -60,11 +58,22 @@ CATEGORY = "assets"
 DESCRIPTION = "Find and manage registered astronomical images, sequences and videos."
 
 
-class NamedFilters(AssetFilters):
+class RepairResult(RootModel[RepairPreview | AcceptedOperation]):
+    pass
+
+
+class NamedFilters(InputModel):
     camera: ProfileName | MISSING = MISSING
     primary_optics: ProfileName | MISSING = MISSING
     equipment_setup: ProfileName | MISSING = MISSING
     filters: list[ProfileName] | MISSING = MISSING
+
+    @field_validator("filters")
+    @classmethod
+    def unique_filters(cls, values: list[str]) -> list[str]:
+        if not values or len({name_key(value) for value in values}) != len(values):
+            raise ValueError("Choose one or more distinct filters")
+        return values
 
     @model_validator(mode="after")
     def exclusive_names(self):
@@ -72,33 +81,28 @@ class NamedFilters(AssetFilters):
             key = "filter_id" if name == "filters" else name + "_id"
             if name in self.model_fields_set and key in self.model_fields_set:
                 raise ValueError(f"Provide {name} or {key}, not both")
-        if self.filters is not MISSING and not self.filters:
-            raise ValueError("Choose at least one filter")
         return self
 
-    def resolved(self, services: Services):
-        fields = self.model_dump(exclude_unset=True, exclude={"camera", "primary_optics", "equipment_setup", "filters"})
-        for role in ("camera", "primary_optics"):
-            name = getattr(self, role)
-            if name is not MISSING:
-                fields[role + "_id"] = _resolve_name(services, name, equipment_type=role)
-        if self.equipment_setup is not MISSING:
-            fields["equipment_setup_id"] = _resolve_setup(services, self.equipment_setup)
-        if self.filters is not MISSING:
-            fields["filter_id"] = [_resolve_name(services, name, equipment_type="filter") for name in self.filters]
-        return fields
+    def resolved(self, services: Services, query_model: type[AssetQuery] | type[AssetStatisticsQuery]):
+        ids = resolve_equipment_names(
+            services.assets.database,
+            camera=self.camera,
+            primary_optics=self.primary_optics,
+            equipment_setup=self.equipment_setup,
+            filters=self.filters,
+        )
+        if not ids:
+            return self
+        fields = self.model_dump(include=set(query_model.model_fields))
+        return validate(query_model, {**fields, **ids})
 
 
-class SearchArguments(NamedFilters):
-    sort: AssetSort = "created"
-    direction: SortDirection = "desc"
-    view: AssetSearchView = "compact"
-    after: OpaqueToken | MISSING = MISSING
-    limit: int = Field(default=10, ge=1, le=MAX_PAGE_SIZE)
+class SearchArguments(NamedFilters, AssetSearchQuery):
+    pass
 
 
-class StatisticsArguments(NamedFilters):
-    group_by: StatisticsGroup | MISSING = MISSING
+class StatisticsArguments(NamedFilters, AssetStatisticsQuery):
+    pass
 
 
 class ResolveFilesInput(InputModel):
@@ -155,11 +159,9 @@ def operations(
         )
 
     def search(services: Services, data: SearchArguments) -> OutputModel:
-        fields = data.resolved(services)
-        fields["limit"] = data.limit
-        page = services.assets.list(AssetSearchQuery.model_validate(fields))
+        page = services.assets.list(data.resolved(services, AssetQuery))
         if data.view == "summary":
-            return AssetSearchPage.model_validate(page.model_dump(mode="python"))
+            return AssetSearchPage(items=page.items, total=page.total, next_cursor=page.next_cursor)
         return AssetSearchPage(
             items=[
                 CompactAsset(
@@ -190,7 +192,7 @@ def operations(
             "Count all assets matching the supplied filters. This is not paginated.",
             StatisticsArguments,
             AssetStatistics,
-            lambda services, data: services.assets.statistics(AssetStatisticsQuery.model_validate(data.resolved(services))),
+            lambda services, data: services.assets.statistics(data.resolved(services, AssetStatisticsQuery)),
             read_only=True,
         ),
         op(
@@ -211,7 +213,7 @@ def operations(
         ),
         op(
             "asset_references",
-            "List direct result references for an asset. Omit relation unless the caller knows the supported relationship.",
+            "Use asset_id or exact name. Set relation to project for folder locations, or omit it for derived results.",
             AssetReferencesArguments,
             ReferencePage,
             lambda services, data: services.assets.references(data.target, data),
@@ -291,9 +293,9 @@ def operations(
         ),
         op(
             "asset_repair",
-            "Restore one confirmed missing file from the exact backup file the user supplied. Never search for a backup or include source paths in the response.",
+            "Check a user-selected replacement for a missing file. After explicit approval, repeat with the returned confirmation and same key. Matching layout does not prove identical content.",
             AssetRepairArguments,
-            AcceptedOperation,
+            cast(type[OutputModel], RepairResult),
             lambda services, data: repair_file(services.media, data.asset_id, data.file_id, data, caller_scope="agent"),
             read_only=False,
         ),

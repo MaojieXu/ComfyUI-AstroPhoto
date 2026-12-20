@@ -1,7 +1,7 @@
 """Safe file operations for asset-owned media and their operation staging."""
 
 from .deletions import StagedAssetRemoval, StagedDeletion
-from .identity import DirectoryIdentity, FileIdentity, FileManifest, SourceFingerprint
+from .identity import DirectoryIdentity, FileIdentity, FileManifest
 from .paths import ManagedMediaFiles
 from .publication import AssetDirectoryStage, PublishedAssetDirectory, PublishedFile
 from .reading import CopiedOutFile
@@ -17,7 +17,6 @@ __all__ = [
     "ManagedMediaFiles",
     "PublishedAssetDirectory",
     "PublishedFile",
-    "SourceFingerprint",
     "StagedAssetRemoval",
     "StagedDeletion",
     "StagedFile",

@@ -18,14 +18,43 @@ export function reference(error: unknown) {
 
 // Never turn a missing write receipt into permission to repeat the operation.
 export function storageFailure(error: unknown, outcome: 'read' | 'rejected' | 'unknown') {
-  if (!(error instanceof ApiError)) return
+  const code = error instanceof ApiError ? error.code : error
   const uncertain = outcome === 'unknown'
-  switch (error.code) {
+  switch (code) {
     case 'DATABASE_BUSY': return uncertain ? undefined : 'databaseBusy'
     case 'DATABASE_READ_ONLY': return uncertain ? 'readOnlyUnknown' : 'databaseReadOnly'
     case 'DATABASE_UNAVAILABLE': return uncertain ? 'databaseUnknown' : 'databaseUnavailable'
     case 'INSUFFICIENT_DISK_SPACE': return uncertain ? 'diskFullUnknown' : 'diskFull'
   }
+}
+
+export function mediaReason(code: string, exists: (key: string) => boolean) {
+  const key = 'mediaReason_' + code
+  return exists(key) ? key : 'mediaReviewNeeded'
+}
+
+export function deletionBlocker(reason: string) {
+  switch (reason) {
+    case 'asset_operation_in_progress': return 'assetBusy'
+    case 'storage_unavailable': return 'storeUnavailable'
+    case 'managed_file_changed':
+    case 'unregistered_file': return 'assetChangedOnDisk'
+    default: return 'deletionUnavailable'
+  }
+}
+
+export function operationMessage(value: unknown, fallback: keyof typeof en = 'assetRequestFailed'): keyof typeof en {
+  const code = value instanceof ApiError ? value.code : value
+  switch (code) {
+    case 'RESOURCE_NOT_FOUND': return 'recordGone'
+    case 'REVISION_CONFLICT': return 'resourceChanged'
+    case 'ASSET_FILE_UNAVAILABLE': return 'fileUnavailable'
+    case 'INVALID_REQUEST': return 'badRequest'
+    case 'WRITE_UNCONFIRMED': return 'operationResultUnknown'
+  }
+  if (!(value instanceof ApiError)) return storageFailure(value, 'read') ?? fallback
+  const key = errorFeedback(value, 'read')?.message
+  return !key || key === 'readFailed' ? fallback : key
 }
 
 function errorFeedback(error: unknown, operation: 'status' | 'read' | 'write'): Feedback | undefined {

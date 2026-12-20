@@ -16,15 +16,15 @@
       @contextmenu="emit('context', item.value)"
       @pointerdown="emit('context', item.value)"
     >
-      <button v-if="item.hasChildren && item.value.type === 'node'" type="button" class="flex size-5 shrink-0 items-center justify-center"
-        :aria-label="item.value.label" :aria-expanded="isExpanded" @click.stop="handleToggle()">
-        <i class="icon-[lucide--chevron-down] size-4 text-muted-foreground transition-transform" :class="{ '-rotate-90': !isExpanded }" />
-      </button>
-      <i
-        v-else-if="item.hasChildren"
-        class="icon-[lucide--chevron-down] size-4 shrink-0 text-muted-foreground transition-transform"
-        :class="{ '-rotate-90': !isExpanded }"
-      />
+      <span class="tree-expander" :aria-hidden="!item.hasChildren || item.value.type === 'folder' ? true : undefined">
+        <button v-if="item.hasChildren && item.value.type === 'node'" type="button"
+          :aria-label="item.value.label" :aria-expanded="isExpanded" @click.stop="handleToggle()">
+          <i class="icon-[lucide--chevron-down] text-muted-foreground transition-transform" :class="{ '-rotate-90': !isExpanded }" />
+        </button>
+        <i v-else-if="item.hasChildren"
+          class="icon-[lucide--chevron-down] text-muted-foreground transition-transform"
+          :class="{ '-rotate-90': !isExpanded }" />
+      </span>
       <slot name="icon" :node="item.value" />
       <span class="min-w-0 flex-1 truncate" :title="item.value.label">
         <slot name="label" :node="item.value" />
@@ -56,3 +56,16 @@ function handleClick(event: MouseEvent, toggle: () => void, select: () => void) 
   emit('nodeClick', item.value, event)
 }
 </script>
+
+<style scoped>
+.tree-expander, .tree-expander > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.tree-expander > button { padding: 0; }
+.tree-expander i { width: 16px; height: 16px; }
+</style>

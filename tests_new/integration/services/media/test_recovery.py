@@ -1,6 +1,9 @@
 from threading import Event
+from unittest.mock import patch
 
+import numpy as np
 import pytest
+from astropy.io import fits
 from sqlalchemy import select
 from tests_new.integration.services.media.helpers import create_asset_file, create_two_frame_sequence, mark_unconfirmed
 
@@ -135,46 +138,23 @@ def test_startup_recovery_finishes_asset_delete_cleanup_after_database_commit(ma
 
 @pytest.mark.parametrize("unconfirmed", [False, True])
 def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(make_media, database, tmp_path, unconfirmed):
-    service, _runner = make_media()
+    service, runner = make_media()
     asset_id, file_id, version = create_asset_file(database, service.files)
-    (service.files.asset_directory("image", "Source") / "source.fit").unlink()
+    target = service.files.asset_directory("image", "Source") / "source.fit"
+    target.unlink()
     backup = tmp_path / "repair-restart.fit"
-    backup.write_bytes(b"FITS-CONTENT")
-    accepted = repair_file(
-        service,
-        asset_id,
-        file_id,
-        RepairInput(
-            expected_version=version,
-            source=HostPathsSource(kind="host_paths", paths=[str(backup)]),
-            idempotency_key="repair-interruption",
-        ),
+    pixels = np.arange(4, dtype=np.int16).reshape(2, 2)
+    fits.writeto(backup, pixels)
+    request = RepairInput(
+        expected_version=version,
+        source=HostPathsSource(kind="host_paths", paths=[str(backup)]),
+        idempotency_key="repair-interruption",
     )
-    stage_key = service.files.new_operation_stage_key(accepted.operation_id, 0)
-    _update_item(service, accepted.operation_id, 0, stage="staging", intent={"stage_key": stage_key})
-    staged = media_staging.stage_copy(service.files, backup, stage_key=stage_key, max_bytes=service.settings.max_upload_bytes)
-    _update_item(
-        service,
-        accepted.operation_id,
-        0,
-        stage="staged",
-        intent={"staged_fingerprint": staged.fingerprint},
-        result={"sha256": staged.sha256, "size_bytes": staged.size_bytes, "staged_fingerprint": staged.fingerprint},
-    )
-    published = media_publication.publish(
-        service.files,
-        staged,
-        media_type="image",
-        asset_name="Source",
-        stored_filename="source.fit",
-    )
-    _update_item(
-        service,
-        accepted.operation_id,
-        0,
-        stage="published",
-        intent={"relative_key": published.relative_key, "published_fingerprint": published.fingerprint},
-    )
+    plan = repair_file(service, asset_id, file_id, request)
+    accepted = repair_file(service, asset_id, file_id, request.model_copy(update={"confirmation": plan.confirmation}))
+    with patch("astrophoto_new.services.media.repair._commit_repair", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+        runner.jobs.pop(accepted.operation_id)(OperationControl(Event(), Event()))
+    published = media_reading.inspect(service.files, service.files.relative_key(target))
     if unconfirmed:
         mark_unconfirmed(service, accepted.operation_id)
 
@@ -186,7 +166,8 @@ def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(m
         row_version = asset.row_version
         registered_fingerprint = dict(media_file.registered_fingerprint)
     assert row_version == version + 1
-    assert registered_fingerprint == published.fingerprint
+    assert registered_fingerprint == published.as_json()
+    assert np.array_equal(fits.getdata(target), pixels)
     assert operation_detail(service, accepted.operation_id).status == "completed"
 
 
@@ -223,7 +204,7 @@ def test_startup_recovery_removes_an_uncommitted_published_sequence_append(make_
         item.source_index,
         stage="staged",
         intent={"stage_key": stage_key, "stored_filename": stored_filename},
-        result={"size_bytes": staged.size_bytes, "sha256": staged.sha256, "fingerprint": staged.fingerprint},
+        result={"fingerprint": staged.fingerprint},
     )
     published = media_publication.publish(
         service.files,
@@ -311,7 +292,7 @@ def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
             item.source_index,
             stage="staging",
             intent={"stored_filename": item.stored_filename},
-            result={"size_bytes": staged.size_bytes, "sha256": staged.sha256, "fingerprint": staged.fingerprint},
+            result={"fingerprint": staged.fingerprint},
         )
         stage = media_publication.add_staged_file(service.files, stage, staged, item.stored_filename)
         _update_item(service, accepted.operation_id, item.source_index, stage="staged")

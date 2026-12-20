@@ -34,10 +34,13 @@ def _create(session, *, key="import-1", scope="workbench", preview="preview-1", 
 
 def test_operation_identity_preview_and_items_are_durable(database):
     with database.write() as tx:
-        operation = _create(tx.session, items=(
-            OperationItemCreate(item_index=0, unit_index=0, stage="queued", intent={"root_key": "temp/op/0"}),
-            OperationItemCreate(item_index=1, unit_index=0, stage="queued", file_id=9),
-        ))
+        operation = _create(
+            tx.session,
+            items=(
+                OperationItemCreate(item_index=0, unit_index=0, stage="queued", intent={"root_key": "temp/op/0"}),
+                OperationItemCreate(item_index=1, unit_index=0, stage="queued", file_id=9),
+            ),
+        )
         operation_id = operation.id
         assert operation.created_at_utc == operation.updated_at_utc
 
@@ -46,10 +49,11 @@ def test_operation_identity_preview_and_items_are_durable(database):
         assert find_operation(session, "import", "workbench", "import-1").id == operation_id
         assert find_operation_by_preview(session, "workbench", "preview-1").id == operation_id
         page = list_operation_items(session, operation_id, limit=1)
-        assert page.total == 2 and page.next_key == 0
+        assert len(page.items) == 1 and page.next_key == 0
         assert page.items[0].intent == {"root_key": "temp/op/0"}
         next_page = list_operation_items(session, operation_id, after=page.next_key)
         assert [item.item_index for item in next_page.items] == [1]
+        assert next_page.next_key is None
 
 
 def test_idempotency_is_scoped_by_kind_and_caller(database):
@@ -91,9 +95,7 @@ def test_operation_updates_and_cancel_request_use_callers_transaction(database):
         assert request_cancel(tx.session, operation_id).cancel_requested
     with database.read() as session:
         operation = get_operation(session, operation_id)
-        assert (operation.status, operation.phase, operation.processed, operation.cancel_requested) == (
-            "running", "copying", 1, True
-        )
+        assert (operation.status, operation.phase, operation.processed, operation.cancel_requested) == ("running", "copying", 1, True)
         assert list_operation_items(session, operation_id).items[0].stage == "copying"
 
 
@@ -121,7 +123,9 @@ def test_operation_item_foreign_key_cascades_and_asset_identity_is_not_a_foreign
     with database.write() as tx:
         operation = create_operation(
             tx.session,
-            OperationCreate(kind="delete", caller_scope="workbench", idempotency_key="delete-1", request_digest="c" * 64, target_asset_id=123),
+            OperationCreate(
+                kind="delete", caller_scope="workbench", idempotency_key="delete-1", request_digest="c" * 64, target_asset_id=123
+            ),
             (OperationItemCreate(item_index=0, unit_index=0, stage="queued", asset_id=123, file_id=456),),
         )
         operation_id = operation.id

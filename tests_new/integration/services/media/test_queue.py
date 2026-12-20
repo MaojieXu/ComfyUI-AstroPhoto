@@ -2,7 +2,9 @@ import asyncio
 from contextlib import nullcontext
 from threading import Event
 
+import numpy as np
 import pytest
+from astropy.io import fits
 from tests_new.integration.services.media.helpers import create_asset_file
 
 from astrophoto_new.core.config.media import MediaSettings
@@ -55,12 +57,15 @@ def test_full_queue_replays_original_operation_once(database, media_queue, tmp_p
         data = export_request(service, destination, version)
     else:
         backup = tmp_path / "backup.fit"
-        managed.rename(backup)
+        managed.unlink()
+        fits.writeto(backup, np.arange(4, dtype=np.int16).reshape(2, 2))
         data = RepairInput(
             expected_version=version,
             source=HostPathsSource(kind="host_paths", paths=[str(backup)]),
             idempotency_key="queue-repair",
         )
+        check = repair_file(service, asset_id, file_id, data)
+        data = data.model_copy(update={"confirmation": check.confirmation})
 
     def accept(request):
         if kind == "export":
@@ -106,7 +111,7 @@ def test_full_queue_replays_original_operation_once(database, media_queue, tmp_p
         output = destination / f"Source ({blocked.operation_id})" / "source.fit"
         assert output.read_bytes() == managed.read_bytes()
     else:
-        assert managed.read_bytes() == backup.read_bytes()
+        np.testing.assert_array_equal(fits.getdata(managed), fits.getdata(backup))
         assert service.assets.get(asset_id).row_version == version + 1
 
 

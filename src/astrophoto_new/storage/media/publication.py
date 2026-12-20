@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
-from ...core.files import rename_noreplace, retry_file_operation
 from ...core.paths import checked_path, validate_filename
 from ...domain.assets import AssetMediaType
 from .directories import rename_directory_verified
@@ -14,9 +13,8 @@ from .identity import (
     FileIdentity,
     FileManifest,
     assert_directory_identity,
-    assert_identity,
     directory_identity,
-    file_identity,
+    move_owned_file,
     list_directory_entries,
     regular_file,
     unlink_owned_file,
@@ -31,8 +29,7 @@ class PublishedFile:
     relative_key: str
     stored_filename: str
     size_bytes: int
-    sha256: str
-    fingerprint: dict[str, int | str]
+    fingerprint: dict[str, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,18 +70,14 @@ def publish(
     if destination.exists():
         regular_file(destination, single_link=True)
         raise FileExistsError(destination.name)
-    source_identity = file_identity(source, single_link=True)
-    if source_identity.size_bytes != staged.size_bytes or source_identity.sha256 != staged.sha256:
-        raise ValueError("Staged content changed before publication")
-    retry_file_operation(lambda: rename_noreplace(source, destination))
-    final_identity = file_identity(destination, single_link=True)
-    if final_identity.size_bytes != staged.size_bytes or final_identity.sha256 != staged.sha256:
-        raise OSError("Published file differs from staged content")
+    final_identity = FileIdentity(**staged.fingerprint)
+    if final_identity.size_bytes != staged.size_bytes:
+        raise ValueError("Staged size changed before publication")
+    move_owned_file(source, destination, final_identity)
     return PublishedFile(
         paths.relative_key(destination),
         destination.name,
         final_identity.size_bytes,
-        final_identity.sha256,
         final_identity.as_json(),
     )
 
@@ -128,18 +121,15 @@ def add_staged_file(
     assert_directory_identity(directory, stage.directory_identity)
     # The complete directory manifest is checked before atomic publication.
     source = paths.staging_path(staged.relative_key)
-    assert_identity(source, FileIdentity(**staged.fingerprint))
+    identity = FileIdentity(**staged.fingerprint)
     target = checked_path(directory / validate_filename(stored_filename))
     if target.exists():
         regular_file(target, single_link=True)
         raise FileExistsError(target.name)
-    retry_file_operation(lambda: rename_noreplace(source, target))
-    identity = file_identity(target, single_link=True)
     entries = dict(stage.entries)
     if any(name.casefold() == target.name.casefold() for name in entries):
-        # Restore into the original operation stage if the newly chosen name raced.
-        retry_file_operation(lambda: rename_noreplace(target, source))
         raise FileExistsError(target.name)
+    move_owned_file(source, target, identity)
     entries[target.name] = identity
     return AssetDirectoryStage(
         stage.stage_key, stage.media_type, stage.asset_name, tuple(sorted(entries.items())), stage.directory_identity
@@ -165,21 +155,22 @@ def publish_asset_stage(
     stage: AssetDirectoryStage,
     expected_entries: Mapping[str, FileIdentity],
 ) -> PublishedAssetDirectory:
-    verified = verify_asset_stage(paths, stage, expected_entries)
-    source = paths.asset_stage_path(verified.stage_key)
-    destination = paths.asset_directory(verified.media_type, verified.asset_name)
+    source = paths.asset_stage_path(stage.stage_key)
+    if dict(stage.entries) != expected_entries:
+        raise ValueError("Asset stage manifest changed")
+    destination = paths.asset_directory(stage.media_type, stage.asset_name)
     paths.ensure_directory(destination.parent)
     if destination.exists():
         check_directory(destination)
         raise FileExistsError(destination.name)
-    rename_directory_verified(source, destination, verified.directory_identity, expected_entries)
+    rename_directory_verified(source, destination, stage.directory_identity, expected_entries)
     return PublishedAssetDirectory(
         paths.relative_key(destination),
-        verified.stage_key,
-        verified.media_type,
-        verified.asset_name,
-        verified.entries,
-        verified.directory_identity,
+        stage.stage_key,
+        stage.media_type,
+        stage.asset_name,
+        stage.entries,
+        stage.directory_identity,
     )
 
 
@@ -195,9 +186,8 @@ def discard_asset_stage(
     total = 0
     for name, identity in expected_entries.items():
         path = checked_path(directory / validate_filename(name))
-        assert_identity(path, identity)
         total += identity.size_bytes
-        unlink_owned_file(path)
+        unlink_owned_file(path, identity)
     directory.rmdir()
     paths.remove_empty_operation_directories(directory.parent)
     return total
@@ -227,9 +217,8 @@ def discard_interrupted_asset_stage(
     total = 0
     for name, identity in actual.items():
         path = checked_path(directory / validate_filename(name))
-        assert_identity(path, identity)
         total += identity.size_bytes
-        unlink_owned_file(path)
+        unlink_owned_file(path, identity)
     directory.rmdir()
     paths.remove_empty_operation_directories(directory.parent)
     return total
@@ -237,8 +226,6 @@ def discard_interrupted_asset_stage(
 
 def restore_published_asset(paths: ManagedMediaFiles, published: PublishedAssetDirectory) -> None:
     source = paths.asset_directory(published.media_type, published.asset_name)
-    assert_directory_identity(source, published.directory_identity)
-    verify_manifest(source, dict(published.entries))
     destination = paths.asset_stage_path(published.stage_key)
     if destination.exists():
         check_directory(destination)

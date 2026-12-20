@@ -13,13 +13,13 @@ from ....core.error_catalog import ErrorCode
 from ....core.errors import AstroPhotoError
 from ....core.paths import checked_path
 from ....database.models.assets import Asset, ManagedFile
-from ....database.repositories.assets import get_asset, get_file
+from ....database.repositories.assets import get_asset
 from ....domain.assets import AssetMediaType
 from ....schemas.assets import CaptureFieldsInput, CaptureFieldsOutput
-from ....schemas.media import HostDirectorySource, HostPathsSource, ImportDefaults, ImportPrefillSource, MediaImportInput, UploadSource
-from ....storage.media import ManagedMediaFiles, SourceFingerprint
+from ....schemas.media import HostDirectorySource, HostPathsSource, ImportDefaults, ImportPrefillSource, MediaImportInput
+from ....storage.media import FileIdentity, ManagedMediaFiles
 from ....storage.media import reading as media_reading
-from ....storage.media import uploads as media_uploads
+from ..decoding import MediaFacts, ProbeResult
 from ..imports.models import _Entry, _Source
 from ..operations import _file_identity
 from ..runtime import MediaRuntime
@@ -33,35 +33,24 @@ _FITS_SUFFIX = ".fits"
 def _external_path(runtime: MediaRuntime, value: str | Path) -> Path:
     try:
         path = checked_path(Path(value))
-        if path.is_relative_to(checked_path(runtime.files.layout.root)):
+        if path.is_relative_to(runtime.files.layout.root):
             raise ValueError("Managed source")
         return path
     except (ValueError, OSError) as exc:
         raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "invalid_external_source"}) from exc
 
 
-def _resolve_sources(runtime: MediaRuntime, source) -> tuple[list[_Source], int]:
-    if isinstance(source, UploadSource):
-        return [_Source(media_uploads.upload_path(runtime.files, item.upload_id), item.name, item.upload_id) for item in source.items], 0
+def _resolve_sources(runtime: MediaRuntime, source: HostPathsSource | HostDirectorySource) -> list[_Source]:
     if isinstance(source, HostPathsSource):
-        return [_Source(_external_path(runtime, value), Path(value).name, None) for value in source.paths], 0
-    if isinstance(source, HostDirectorySource):
-        directory = _external_path(runtime, source.directory)
-        if not directory.is_dir() or directory.is_symlink():
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "source_directory_unavailable"})
-        sources: list[_Source] = []
-        for item in directory.iterdir():
-            if item.is_symlink() or not item.is_file():
-                continue
-            sources.append(_Source(_external_path(runtime, item), item.name, None))
-        return sources, 0
-    raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "unsupported_media_source"})
+        return [_Source(_external_path(runtime, value), Path(value).name, None) for value in source.paths]
+    directory = _external_path(runtime, source.directory)
+    if not directory.is_dir():
+        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "source_directory_unavailable"})
+    return [_Source(item, item.name, None) for item in directory.iterdir() if not item.is_symlink() and item.is_file()]
 
 
-def _asset_names(runtime: MediaRuntime, data: MediaImportInput, sources: list[_Source], *, append_name: str | None = None) -> list[str]:
+def _asset_names(data: MediaImportInput, sources: list[_Source], *, append_name: str | None = None) -> list[str]:
     if data.media_type == "sequence":
-        if data.append_to is not None and append_name is not None:
-            return [append_name for _ in sources]
         if append_name is not None:
             requested = append_name
         elif data.name is not None:
@@ -76,7 +65,7 @@ def _asset_names(runtime: MediaRuntime, data: MediaImportInput, sources: list[_S
     if data.name is not None:
         if len(sources) != 1:
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "single_name_requires_one_asset"})
-        overrides[0] = data.name
+        return [data.name]
     return [
         overrides.get(
             source.source_index if source.source_index is not None else index,
@@ -108,10 +97,7 @@ def _append_target(runtime: MediaRuntime, data: MediaImportInput):
             "asset_id": asset.id,
             "asset_name": asset.name,
             "row_version": asset.row_version,
-            "files": [
-                (row.width, row.height, row.channels, row.pixel_representation, row.cfa_pattern, row.bit_depth, row.sample_type)
-                for row in files
-            ],
+            "structures": {(row.width, row.height, row.channels) for row in files},
             "is_calibrated": asset.is_calibrated,
             "configuration": _asset_configuration(asset),
             "manifest": actual_manifest,
@@ -124,20 +110,43 @@ def _occupied_names(runtime: MediaRuntime, media_type: AssetMediaType) -> set[st
         return {name.casefold() for name in session.scalars(select(Asset.name).where(Asset.media_type == media_type))}
 
 
-def _verify_library_source(runtime: MediaRuntime, entry: _Entry) -> None:
-    if entry.source_asset_id is None or entry.source_file_id is None or entry.source_row_version is None:
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+def _library_checks(runtime: MediaRuntime, entries: tuple[_Entry, ...]) -> dict[int, tuple[str, dict]]:
+    """Read one checkpoint's source records without holding a transaction during file I/O."""
+    ids = {entry.source_file_id for entry in entries if entry.source_asset_id is not None}
+    if not ids:
+        return {}
+    statement = (
+        select(
+            ManagedFile.id,
+            ManagedFile.asset_id,
+            Asset.row_version,
+            Asset.media_type,
+            Asset.name,
+            ManagedFile.stored_filename,
+            ManagedFile.registered_fingerprint,
+        )
+        .join(Asset, Asset.id == ManagedFile.asset_id)
+        .where(ManagedFile.id.in_(ids))
+    )
     with runtime.database.read() as session:
-        asset = get_asset(session, entry.source_asset_id)
-        media_file = get_file(session, entry.source_asset_id, entry.source_file_id)
-        if asset is None or media_file is None or asset.row_version != entry.source_row_version:
+        rows = {row.id: row for row in session.execute(statement)}
+    checks = {}
+    for entry in entries:
+        if entry.source_asset_id is None:
+            continue
+        row = rows.get(entry.source_file_id)
+        if row is None or row.asset_id != entry.source_asset_id or row.row_version != entry.source_row_version:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
-        relative_key = runtime.files.asset_relative_key(asset.media_type, asset.name, media_file.stored_filename)
-        current_identity = media_reading.inspect(runtime.files, relative_key)
-        if current_identity.as_json() != media_file.registered_fingerprint:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
-        if entry.fingerprint is not None and media_reading.source_fingerprint(entry.path) != entry.fingerprint:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
+        relative = runtime.files.asset_relative_key(row.media_type, row.name, row.stored_filename)
+        checks[entry.item_index] = (relative, row.registered_fingerprint)
+    return checks
+
+
+def _verify_library_source(runtime: MediaRuntime, entry: _Entry, checks: dict[int, tuple[str, dict]]) -> None:
+    relative, expected = checks[entry.item_index]
+    current = media_reading.inspect(runtime.files, relative)
+    if current != entry.fingerprint or current.as_json() != expected:
+        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
 
 
 def _library_source(files: ManagedMediaFiles, asset: Asset, media_file: ManagedFile) -> _Source:
@@ -155,7 +164,6 @@ def _library_source(files: ManagedMediaFiles, asset: Asset, media_file: ManagedF
         "stored_filename": media_file.stored_filename,
         "file_format": media_file.file_format,
         "size_bytes": media_file.size_bytes,
-        "content_sha256": media_file.content_sha256,
         "registered_fingerprint": media_file.registered_fingerprint,
         "frame_type": asset.frame_type,
         "role": asset.role,
@@ -178,6 +186,17 @@ def _library_source(files: ManagedMediaFiles, asset: Asset, media_file: ManagedF
             "f_number": asset.f_number,
         },
     }
+    facts = MediaFacts(
+        media_file.file_format,
+        media_file.size_bytes,
+        media_file.width,
+        media_file.height,
+        media_file.channels,
+        media_file.pixel_representation,
+        media_file.bit_depth,
+        media_file.sample_type,
+        media_file.media_properties,
+    )
     return _Source(
         path=path,
         name=media_file.original_filename,
@@ -186,10 +205,24 @@ def _library_source(files: ManagedMediaFiles, asset: Asset, media_file: ManagedF
         source_file_id=media_file.id,
         source_row_version=asset.row_version,
         source_summary=source_summary,
+        fingerprint=current,
+        probe=ProbeResult(
+            "copy",
+            facts.file_format,
+            facts.file_format,
+            facts.pixel_representation,
+            facts.bit_depth,
+            "unknown",
+            facts.media_properties,
+            current.size_bytes,
+            (),
+            (),
+            facts,
+        ),
     )
 
 
-def _source_identity_key(source: _Source, fingerprint: SourceFingerprint | None) -> tuple[object, ...]:
+def _source_identity_key(source: _Source, fingerprint: FileIdentity | None) -> tuple[object, ...]:
     if fingerprint is not None:
         return "file", fingerprint.device, fingerprint.inode
     if source.upload_id is not None:
@@ -250,21 +283,7 @@ def _asset_configuration(asset: Asset) -> tuple[object, ...]:
     )
 
 
-def _compatible_file_structure(facts, existing: list[tuple[object, ...]]) -> bool:
-    if not existing:
-        return False
-    incoming = (
-        facts.width,
-        facts.height,
-        facts.channels,
-        facts.pixel_representation,
-        facts.cfa_pattern,
-    )
-    return all(value[:5] == incoming for value in existing)
-
-
 def _common_initial_values(summaries: list[dict[str, object]]) -> ImportDefaults | None:
-    summaries = [summary for summary in summaries if summary is not None]
     if not summaries:
         return None
     values: dict[str, object] = {}
@@ -311,12 +330,12 @@ def _natural_key(name: str) -> tuple[object, ...]:
     return tuple(int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", name))
 
 
-def _is_known_nonmedia(name: str, source_format: str) -> bool:
+def _is_known_nonmedia(name: str) -> bool:
     suffix = Path(name).suffix.casefold()
     if suffix in _EXPLICIT_NONMEDIA_SUFFIXES:
         return True
     guessed, _encoding = mimetypes.guess_type(name)
-    return guessed is not None and not guessed.startswith(("image/", "video/")) and source_format == "unknown"
+    return guessed is not None and not guessed.startswith(("image/", "video/"))
 
 
 def _capture_value(capture: CaptureFieldsInput | None, field: str):

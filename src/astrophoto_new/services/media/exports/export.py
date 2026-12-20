@@ -38,8 +38,8 @@ from ..operations import (
     _queue_blocked,
     _queue_management_blocked,
     _request_digest,
+    _set_item,
     _update_item,
-    _update_operation_receipt,
     _update_state,
     _utc,
 )
@@ -112,13 +112,13 @@ def export_asset(
                     "missing_file_ids": list(state.missing_file_ids),
                 },
             )
-        files = list(
-            session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset.id).order_by(ManagedFile.position, ManagedFile.id))
-        )
         asset_name = asset.name
         media_type = asset.media_type
         asset_version = asset.row_version
-        expected_rows = [(row.id, row.position, row.stored_filename, FileIdentity(**row.registered_fingerprint)) for row in files]
+        expected_rows = []
+        for row in state.files:
+            assert row.expected is not None  # Invalid registered identities are manifest blockers.
+            expected_rows.append((row.file_id, row.position, row.stored_filename, row.expected))
     target = _get_export_target(runtime, data.destination, caller_scope)
 
     should_schedule = False
@@ -132,7 +132,7 @@ def export_asset(
         asset = get_asset(tx.session, asset_id)
         if asset is None or asset.row_version != data.expected_version:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
-        # The worker verifies each original identity again before copying. Keep full reads out of BEGIN IMMEDIATE.
+        # The worker verifies each original identity again before copying. Keep filesystem checks out of BEGIN IMMEDIATE.
         current_rows = tx.session.execute(
             select(ManagedFile.id, ManagedFile.position, ManagedFile.stored_filename, ManagedFile.registered_fingerprint)
             .where(ManagedFile.asset_id == asset_id)
@@ -309,27 +309,29 @@ def _run_export(
                     identity,
                 )
                 staged_files[copied_file.filename] = copied_file.identity
+                with runtime.database.write() as tx:
+                    operation = get_operation(tx.session, operation_id)
+                    if operation is None:
+                        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    _set_item(
+                        tx.session,
+                        operation_id,
+                        item_index,
+                        stage="committed",
+                        result={
+                            "output_name": copied_file.filename,
+                            "size_bytes": copied_file.size_bytes,
+                            "output_identity": copied_file.identity.as_json(),
+                        },
+                    )
+                    receipt = {
+                        **(operation.receipt or {}),
+                        "copied_count": copied + 1,
+                        "verified_bytes": verified_bytes + copied_file.size_bytes,
+                    }
+                    update_operation(tx.session, operation_id, {"processed": copied + 1, "receipt": receipt})
                 copied += 1
                 verified_bytes += copied_file.size_bytes
-                _update_item(
-                    runtime,
-                    operation_id,
-                    item_index,
-                    stage="committed",
-                    result={"output_name": copied_file.filename, "size_bytes": copied_file.size_bytes, "sha256": copied_file.sha256},
-                )
-                _update_operation_receipt(
-                    runtime,
-                    operation_id,
-                    {
-                        "asset_id": asset_id,
-                        "file_count": len(expected_rows),
-                        "copied_count": copied,
-                        "verified_bytes": verified_bytes,
-                        "output_name": output_name,
-                    },
-                    processed=copied,
-                )
             _assert_export_target(runtime, target)
             media_identity.assert_directory_identity(export_directory, stage_identity)
             media_identity.verify_manifest(export_directory, staged_files)

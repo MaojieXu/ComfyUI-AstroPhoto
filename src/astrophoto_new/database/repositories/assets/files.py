@@ -11,34 +11,31 @@ def get_file(session: Session, asset_id: int, file_id: int) -> ManagedFile | Non
     return session.scalar(select(ManagedFile).where(ManagedFile.asset_id == asset_id, ManagedFile.id == file_id))
 
 
+def _file_counts(asset_id: int):
+    return select(func.count(), func.count().filter(ManagedFile.excluded.is_(True))).where(ManagedFile.asset_id == asset_id)
+
+
+def file_totals(session: Session, asset_id: int) -> tuple[int, int, int]:
+    statement = _file_counts(asset_id).add_columns(func.coalesce(func.sum(ManagedFile.size_bytes), 0))
+    total, excluded, size = session.execute(statement).one()
+    return total, excluded, size
+
+
 def list_files(
     session: Session,
-    asset_id: int,
+    asset: Asset,
     *,
     after: int | None = None,
     start_position: int | None = None,
     limit: int = 50,
-) -> AssetFilesPage | None:
+) -> AssetFilesPage:
     """Return one owner's file page and version from the same read snapshot.
 
     `start_position` supports searching into a sparse sequence. It is inclusive,
     and intentionally leaves the full file count and exclusion count unchanged.
     """
-    if after is not None and start_position is not None:
-        raise ValueError("after and start_position are mutually exclusive")
-
-    row_version = session.scalar(select(Asset.row_version).where(Asset.id == asset_id))
-    if row_version is None:
-        return None
-
-    base = select(ManagedFile).where(ManagedFile.asset_id == asset_id)
-    total = session.scalar(select(func.count()).select_from(ManagedFile).where(ManagedFile.asset_id == asset_id)) or 0
-    excluded_count = (
-        session.scalar(
-            select(func.count()).select_from(ManagedFile).where(ManagedFile.asset_id == asset_id, ManagedFile.excluded.is_(True))
-        )
-        or 0
-    )
+    base = select(ManagedFile).where(ManagedFile.asset_id == asset.id)
+    total, excluded_count = session.execute(_file_counts(asset.id)).one()
     if after is not None:
         base = base.where(ManagedFile.position > after)
     elif start_position is not None:
@@ -49,4 +46,4 @@ def list_files(
     if len(items) > limit:
         items.pop()
         next_key = items[-1].position
-    return AssetFilesPage(asset_id, row_version, items, total, excluded_count, next_key)
+    return AssetFilesPage(asset.id, asset.row_version, items, total, excluded_count, next_key)

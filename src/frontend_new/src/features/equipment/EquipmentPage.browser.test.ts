@@ -1,3 +1,4 @@
+import { checkFormWidths } from '../../../tests/support/formLayout'
 import { catalogSource } from '@/host/nodeCatalog'
 import { expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
@@ -167,12 +168,13 @@ it('confirms clearing the native array and protects a draft when changing tabs',
 })
 
 it('opens the correct simplified form from an empty folder', async () => {
-  const { destroy } = render(380, 650, 'zh', async () => Response.json(pageOf()))
+  const { panel, destroy } = render(380, 650, 'zh', async () => Response.json(pageOf()))
   try {
     await page.getByRole('tab', { name: '设备' }).click()
     await page.getByText('滤镜', { exact: true }).hover()
     await page.getByRole('button', { name: '新增滤镜' }).click()
     await expect.element(page.getByRole('combobox', { name: '设备类型' })).toHaveTextContent('滤镜')
+    checkFormWidths(panel)
     expect(page.getByRole('spinbutton').elements()).toHaveLength(0)
   } finally {
     destroy()
@@ -297,6 +299,7 @@ it('creates a group in a narrow panel and opens a member picker without overflow
     await page.getByRole('button', { name: 'Choose Camera', exact: true }).click()
     const body = panel.querySelector<HTMLElement>('#tabpanel-devices')!
     await expect.element(page.getByRole('button', { name: /Main.*ASI/ })).toBeVisible()
+    checkFormWidths(panel)
     expect(body.scrollWidth).toBe(body.clientWidth)
     await page.getByRole('button', { name: /Main.*ASI/ }).click()
     await page.getByRole('button', { name: 'Save', exact: true }).click()

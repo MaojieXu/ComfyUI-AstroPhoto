@@ -1,5 +1,3 @@
-from hashlib import sha256
-
 import pytest
 
 from astrophoto_new.storage.media import deletions, directories, publication, reading, staging
@@ -11,13 +9,13 @@ def test_stage_and_publish_are_exclusive_and_preserve_identity(media_files, tmp_
     stage_key = media_files.new_operation_stage_key(12, 0)
     staged = staging.stage_copy(media_files, source, stage_key=stage_key, max_bytes=100)
     assert staged.relative_key == stage_key
-    assert staged.sha256 == sha256(b"fits-payload").hexdigest()
+    assert staged.fingerprint == reading.source_fingerprint(media_files.layout.root / stage_key).as_json()
 
     directories.create_asset_directory(media_files, "image", "M42")
     published = publication.publish(media_files, staged, media_type="image", asset_name="M42", stored_filename="M42.fits")
     assert published.relative_key == "storage/images/M42/M42.fits"
     assert published.size_bytes == len(b"fits-payload")
-    assert reading.inspect(media_files, published.relative_key).sha256 == staged.sha256
+    assert reading.inspect(media_files, published.relative_key).as_json() == staged.fingerprint == published.fingerprint
     with reading.open_read(media_files, published.relative_key) as stream:
         assert stream.read() == b"fits-payload"
     with pytest.raises(FileExistsError):

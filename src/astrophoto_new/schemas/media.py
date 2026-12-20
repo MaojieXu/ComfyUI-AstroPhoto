@@ -11,7 +11,7 @@ from pydantic_core import PydanticCustomError
 from ..core.config.media import MAX_MEDIA_PLAN_ITEMS
 from ..domain.assets import AssetMediaType, AssetRole, FrameType, PixelRepresentation
 from ..domain.operations import MediaOperationKind, OperationPhase, OperationStatus
-from .assets import CaptureFieldsInput, CaptureFieldsOutput, Notes
+from .assets import CaptureFieldsInput, CaptureFieldsOutput, Confirmation, Notes
 from .common import InputModel, OutputModel, QueryModel, ResourceId
 
 SourceFilename = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
@@ -95,7 +95,19 @@ class AppendTarget(InputModel):
     expected_version: Annotated[int, Field(strict=True, gt=0)]
 
 
+class RetryTarget(InputModel):
+    operation_id: ResourceId
+    unit_index: NonNegativeInt
+
+
+class ProjectTarget(InputModel):
+    project_id: ResourceId
+    folder_id: ResourceId
+
+
 class MediaImportInput(InputModel):
+    project_target: ProjectTarget | None = None
+    retry_for: RetryTarget | None = None
     media_type: AssetMediaType
     source: MediaSource
     name: DisplayName | None = None
@@ -122,6 +134,8 @@ class MediaImportInput(InputModel):
         if self.name is not None and self.names is not None:
             raise PydanticCustomError("name_exclusive", "Use name or names, not both", {"related_fields": ("name", "names")})
         if self.append_to is not None:
+            if self.project_target is not None:
+                raise ValueError("Append cannot change project membership")
             if self.media_type != "sequence" or self.name is not None or self.names is not None or self.directory_name is not None:
                 raise PydanticCustomError("append_target_shape", "Append is only for an existing sequence and cannot rename it")
             if (
@@ -184,7 +198,7 @@ class ImportPlanItem(OutputModel):
     stored_filename: SourceFilename | None
     duplicate_of: NonNegativeInt | None
     source_format: str | None
-    action: Literal["checking", "copy", "to_fits", "blocked"]
+    action: Literal["checking", "copy", "to_fits", "to_ser", "blocked"]
     internal_format: str | None
     estimated_output_bytes: NonNegativeInt | None
     warnings: list[str]
@@ -215,6 +229,7 @@ class ImportPrefillSource(OutputModel):
 
 
 class ImportPlan(OutputModel):
+    project_target: ProjectTarget | None = None
     preview_id: PreviewId
     state: Literal["checking", "ready", "blocked"]
     media_type: AssetMediaType
@@ -299,6 +314,7 @@ class ImportUnitResult(OutputModel):
 
 
 class ImportReceipt(OperationSummary):
+    project_skipped_count: NonNegativeInt = 0
     retryable_units: list[NonNegativeInt] = Field(default_factory=list)
     planned_asset_count: NonNegativeInt
     created_count: NonNegativeInt
@@ -379,7 +395,22 @@ class ExportVerifyInput(InputModel):
     destination: Annotated[str, StringConstraints(min_length=1, max_length=2048)]
 
 
+class RepairPreview(OutputModel):
+    asset_id: ResourceId
+    file_id: ResourceId
+    expected_version: ResourceId
+    filename: SourceFilename
+    width: ResourceId
+    height: ResourceId
+    channels: ResourceId
+    bit_depth: ResourceId
+    sample_type: str
+    frame_count: ResourceId | None = None
+    confirmation: Confirmation
+
+
 class RepairInput(InputModel):
+    confirmation: Confirmation | None = None
     expected_version: Annotated[int, Field(strict=True, gt=0)]
     source: HostPathsSource
     idempotency_key: IdempotencyKey

@@ -74,7 +74,6 @@ class OperationPage:
 @dataclass(frozen=True, slots=True)
 class OperationItemsPage:
     items: list[AssetOperationItem]
-    total: int
     next_key: int | None
 
 
@@ -218,9 +217,8 @@ def list_operation_items(
     statement = select(AssetOperationItem).where(AssetOperationItem.operation_id == operation_id)
     if unit_indices is not None:
         if not unit_indices:
-            return OperationItemsPage([], 0, None)
+            return OperationItemsPage([], None)
         statement = statement.where(AssetOperationItem.unit_index.in_(unit_indices))
-    total = session.scalar(select(func.count()).select_from(statement.order_by(None).subquery())) or 0
     if after is not None:
         statement = statement.where(AssetOperationItem.item_index > after)
     items = list(session.scalars(statement.order_by(AssetOperationItem.item_index).limit(limit + 1)))
@@ -228,7 +226,7 @@ def list_operation_items(
     if len(items) > limit:
         items.pop()
         next_key = items[-1].item_index
-    return OperationItemsPage(items, total, next_key)
+    return OperationItemsPage(items, next_key)
 
 
 def update_operation(session: Session, operation_id: int, changes: Mapping[str, object]) -> AssetOperation | None:

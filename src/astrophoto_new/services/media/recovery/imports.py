@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from ....database.models.assets import Asset
+from ....database.models.assets import Asset, ManagedFile
 from ....database.repositories.assets import get_operation, list_operation_items, update_operation
 from ....domain.equipment import name_key
 from ....domain.operations import OperationStatus
@@ -37,20 +37,22 @@ def _recover_import_operation(runtime: MediaRuntime, operation_id: int) -> None:
             if cursor is None:
                 break
         receipt = dict(operation.receipt or {})
+        append_result = receipt.get("append_result")
+        committed = isinstance(append_result, dict) and isinstance(append_result.get("added_count"), int)
+        registered: set[str] = set()
+        if receipt.get("append") and not committed:
+            if operation.target_asset_id is None or any(item.asset_id is not None for item in items):
+                raise ValueError("Inconsistent append registration")
+            registered = set(session.scalars(select(ManagedFile.stored_name_key).where(ManagedFile.asset_id == operation.target_asset_id)))
 
     if bool(receipt.get("append")):
-        append_result = receipt.get("append_result")
-        if isinstance(append_result, dict) and isinstance(append_result.get("added_count"), int):
+        if committed:
             status: OperationStatus = "completed"
         else:
-            _recover_append_files(runtime, operation_id, items)
+            _recover_append_files(runtime, operation_id, registered, items)
             status = "blocked"
     else:
-        created_units = {
-            int(result["unit_index"])
-            for result in receipt.get("created", [])
-            if isinstance(result, dict) and isinstance(result.get("unit_index"), int)
-        }
+        created_units = {item.unit_index for item in items if item.stage == "committed" and item.asset_id is not None}
         by_unit: dict[int, list[_OperationItemSnapshot]] = {}
         for item in items:
             by_unit.setdefault(item.unit_index, []).append(item)
@@ -60,11 +62,9 @@ def _recover_import_operation(runtime: MediaRuntime, operation_id: int) -> None:
             if any(item.asset_id is not None for item in unit_items):
                 raise ValueError("Uncommitted import unit already has registered asset IDs")
             _recover_import_unit(runtime, operation_id, unit_items)
-        created_count = len(receipt.get("created", []))
-        failed_count = len(receipt.get("failed", []))
-        planned_count = int(receipt.get("planned_asset_count", 0))
-        remaining = receipt.get("remaining", [])
-        if created_count >= planned_count and not failed_count and not remaining:
+        created_count = len(created_units)
+        failed_count = len({item.unit_index for item in items if item.error})
+        if created_count and created_count == len(by_unit) and not failed_count:
             status = "completed"
         elif created_count:
             status = "partial"
@@ -214,75 +214,51 @@ def _discard_import_stage_file(runtime: MediaRuntime, item: _OperationItemSnapsh
     fingerprint = (item.result or {}).get("fingerprint")
     if isinstance(fingerprint, dict):
         identity = FileIdentity(**fingerprint)
-        media_staging.discard_staged(runtime.files, StagedFile(stage_key, identity.size_bytes, identity.sha256, identity.as_json()))
+        media_staging.discard_staged(runtime.files, StagedFile(stage_key, identity.size_bytes, identity.as_json()))
     else:
         raise ValueError("Interrupted upload has no persisted file identity")
 
 
-def _recover_append_files(runtime: MediaRuntime, operation_id: int, items: list[_OperationItemSnapshot]) -> None:
+def _recover_append_files(runtime: MediaRuntime, operation_id: int, registered: set[str], items: list[_OperationItemSnapshot]) -> None:
+    conflict = None
     for item in items:
         intent = item.intent or {}
         result = item.result or {}
-        relative_key = result.get("relative_key")
-        fingerprint = result.get("fingerprint")
         stage_key = intent.get("stage_key")
-        cleanup_key = intent.get("cleanup_stage_key")
-        identity = FileIdentity(**fingerprint) if isinstance(fingerprint, dict) else None
-
-        if isinstance(cleanup_key, str) and media_deletions.staged_file_exists(runtime.files, cleanup_key):
-            if not isinstance(relative_key, str) or identity is None:
-                raise ValueError("Append cleanup stage has no registered file identity")
-            media_deletions.recover_file_deletion(runtime.files, cleanup_key, relative_key, identity, restore=False)
-            continue
-
-        if isinstance(relative_key, str) and identity is not None:
-            try:
-                actual = media_reading.inspect(runtime.files, relative_key)
-            except FileNotFoundError:
-                actual = None
-            if actual is not None:
-                if actual != identity:
-                    raise ValueError("Uncommitted append file identity changed")
-                if not isinstance(stage_key, str):
-                    stage_key = runtime.files.new_operation_stage_key(operation_id, item.item_index)
-                _update_item(
-                    runtime,
-                    operation_id,
-                    item.item_index,
-                    stage="recovering",
-                    intent={"cleanup_stage_key": stage_key},
-                )
-                media_deletions.stage_delete(runtime.files, relative_key, operation_id, identity, staged_key=stage_key)
-                media_deletions.recover_file_deletion(runtime.files, stage_key, relative_key, identity, restore=False)
+        target = result.get("relative_key")
+        fingerprint = result.get("fingerprint")
+        name = intent.get("asset_name")
+        filename = intent.get("stored_filename")
+        try:
+            if not isinstance(fingerprint, dict):
+                if target is not None:
+                    raise ValueError("Append target has no persisted identity")
+                _discard_import_stage_file(runtime, item)
                 continue
+            if (
+                not isinstance(stage_key, str)
+                or not isinstance(name, str)
+                or not isinstance(filename, str)
+                or filename.casefold() in registered
+                or target != runtime.files.asset_relative_key("sequence", name, filename)
+            ):
+                raise ValueError("Append target is unknown or already registered")
+            identity = FileIdentity(**fingerprint)
+            discard_append_file(runtime, operation_id, StagedFile(stage_key, identity.size_bytes, identity.as_json()), target)
+        except (OSError, ValueError, TypeError) as exc:
+            # A replacement protects that file, but does not invalidate other frames' evidence.
+            conflict = conflict or exc
+    if conflict is not None:
+        raise conflict
 
-        if (
-            not isinstance(relative_key, str)
-            and identity is not None
-            and isinstance(intent.get("asset_name"), str)
-            and intent.get("media_type") in ("image", "sequence", "video")
-            and isinstance(intent.get("stored_filename"), str)
-        ):
-            relative_key = runtime.files.asset_relative_key(intent["media_type"], intent["asset_name"], intent["stored_filename"])
-            try:
-                actual = media_reading.inspect(runtime.files, relative_key)
-            except FileNotFoundError:
-                actual = None
-            if actual is not None:
-                if actual != identity:
-                    raise ValueError("Uncommitted append file identity changed")
-                cleanup_key = (
-                    str(stage_key) if isinstance(stage_key, str) else runtime.files.new_operation_stage_key(operation_id, item.item_index)
-                )
-                _update_item(
-                    runtime,
-                    operation_id,
-                    item.item_index,
-                    stage="recovering",
-                    intent={"cleanup_stage_key": cleanup_key},
-                )
-                media_deletions.stage_delete(runtime.files, relative_key, operation_id, identity, staged_key=cleanup_key)
-                media_deletions.recover_file_deletion(runtime.files, cleanup_key, relative_key, identity, restore=False)
-                continue
 
-        _discard_import_stage_file(runtime, item)
+def discard_append_file(runtime: MediaRuntime, operation_id: int, staged: StagedFile, target: str) -> None:
+    """Reuse the recorded stage name so rollback itself is restartable without another checkpoint."""
+    if not media_deletions.staged_file_exists(runtime.files, staged.relative_key):
+        try:
+            media_deletions.stage_delete(
+                runtime.files, target, operation_id, FileIdentity(**staged.fingerprint), staged_key=staged.relative_key
+            )
+        except FileNotFoundError:
+            return
+    media_staging.discard_staged(runtime.files, staged)

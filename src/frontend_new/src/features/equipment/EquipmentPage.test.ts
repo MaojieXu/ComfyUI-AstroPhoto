@@ -52,6 +52,7 @@ it('keeps drafts on name conflict and only publishes the confirmed creation', as
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(wrapper.get('#ap-name').attributes('aria-invalid')).toBe('true')
+  await wrapper.get('.diagnostic button').trigger('click')
   expect(wrapper.text()).toContain('11ca2cd5-31bc-4388-a4ad-5c3316b9d85c')
   expect(wrapper.get<HTMLInputElement>('#ap-product_name').element.value).toBe('ASI')
   await wrapper.get('#ap-name').setValue('Main')
@@ -130,7 +131,7 @@ it('keeps an uncertain edit through disconnect and only compares a fresh read', 
   owner.setOffline(false)
   await owner.refresh()
   await flushPromises()
-  await wrapper.get('form [role=alert] button').trigger('click')
+  await wrapper.get('form [role=alert] > button').trigger('click')
   await flushPromises()
   expect(wrapper.get('form').text()).toContain('differs')
   await wrapper.get('form').trigger('submit')
@@ -167,8 +168,13 @@ it.each(['00000000-0000-4000-8000-000000000001', 'private-text'])('shows only sa
   await flushPromises()
   const message = wrapper.get('[role=alert]').text()
   expect(message).not.toContain('PRIVATE_CODE')
-  if (id !== 'private-text') expect(message).toContain(id)
-  else expect(message).not.toContain(id)
+  expect(message).not.toContain(id)
+  const toggle = wrapper.find('[role=alert] .diagnostic button')
+  if (id === 'private-text') expect(toggle.exists()).toBe(false)
+  else {
+    await toggle.trigger('click')
+    expect(wrapper.get('.diagnostic').text()).toContain(id)
+  }
 })
 
 it.each([true, false])('requires explicit recovery and never submits to another library (same=%s)', async same => {

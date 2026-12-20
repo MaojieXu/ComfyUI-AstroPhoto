@@ -1,3 +1,4 @@
+import { checkFormWidths } from '../../../../tests/support/formLayout'
 import { expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { createApiClient } from '@/api/client'
@@ -10,9 +11,9 @@ it('skips retired cameras by keyboard and sends the edited title and camera toge
   const asset: AssetDetail = {
     id: 37, name: 'M42', media_type: 'sequence', role: 'capture', is_calibrated: false, frame_type: 'light', origin: 'imported',
     row_version: 8, file_count: 1, excluded_count: 0, created_at_utc: '2026-01-01', updated_at_utc: '2026-01-01',
-    target: null, captured_at: null, filter_id: null, camera_name: null, filter_name: null, exposure_s: null,
-    total_exposure_s: null, unexcluded_exposure_s: null, match: null, calibration_enabled: null, notes: null,
-    camera_id: null, primary_optics_id: null, equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null,
+    target: null, captured_at: null, filter_id: null, gain: null, temperature_c: null, bin: null, primary_optics_name: null, camera_name: null, filter_name: null, exposure_s: null,
+    total_exposure_s: null, unexcluded_exposure_s: null, match: null, notes: null,
+    camera_id: null, primary_optics_id: null, equipment_setup_id: null, capture_fields: { offset: 20 }, equipment_snapshot: null,
     read_state: 'unchecked', size_bytes: 100,
   }
   const cameras = [
@@ -56,7 +57,17 @@ it('skips retired cameras by keyboard and sends the edited title and camera toge
     await name.fill('Orion')
     await page.getByRole('region', { name: '素材库' }).getByText('设备', { exact: true }).click()
     const camera = page.getByRole('combobox', { name: '相机', exact: true })
+    await expect.poll(() => panel.querySelector('option[value="7"]')?.textContent).toContain('Current')
     await expect.element(camera).toBeEnabled()
+    await page.getByText('更多拍摄参数', { exact: true }).click()
+    checkFormWidths(panel)
+    expect(panel.querySelectorAll('.calibration button')).toHaveLength(3)
+    const gain = page.getByRole('spinbutton', { name: 'Gain', exact: true })
+    await gain.fill('12.5')
+    await userEvent.keyboard('{Tab}')
+    const offset = page.getByRole('spinbutton', { name: 'Offset', exact: true })
+    await offset.fill('')
+    await userEvent.keyboard('{Tab}')
     const control = camera.element()
     for (const token of ['h-10', 'rounded-lg', 'border-none']) {
       expect(name.element().classList.contains(token)).toBe(true)
@@ -69,7 +80,7 @@ it('skips retired cameras by keyboard and sends the edited title and camera toge
     await expect.element(camera).toHaveValue('7')
     await page.getByRole('button', { name: '保存', exact: true }).click()
     await expect.element(page.getByRole('heading', { name: 'Orion' })).toBeVisible()
-    expect(writes).toEqual([{ name: 'Orion', expected_version: 8, camera_id: 7, equipment_basis: { devices: [{ id: 7, row_version: 6 }] } }])
+    expect(writes).toEqual([{ name: 'Orion', expected_version: 8, capture_fields: { gain: 12.5, offset: null }, camera_id: 7, equipment_basis: { devices: [{ id: 7, row_version: 6 }] } }])
   } finally {
     unmount()
     panel.remove()

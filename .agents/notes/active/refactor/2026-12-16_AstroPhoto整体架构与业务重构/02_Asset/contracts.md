@@ -37,17 +37,18 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 | camera_id、primary_optics_id、equipment_setup_id | 各为可选单个正整数，按实际关联 ID 筛选。MCP 额外支持[准确设备名](mcp.md#设备筛选与查询结果) |
 | filter_id | 正整数多选，匹配实际使用的滤镜，不查组合候选 |
 | captured_from、captured_before | 带偏移时刻，左闭右开，起点早于终点。指定范围时不包含未知时间 |
-| sort、direction | sort 为 name、captured、created（默认，导入或建档时间）、updated。direction 为 asc 或 desc（默认）。拍摄开始未知始终放末尾，同值按同向 ID 排序 |
-| after、limit | 按公共分页。project_id、capture_session_id 留待对应域接入，不提前开放 |
+| exposure_s、gain、temperature_c、bin | 精确匹配每帧曝光秒数（正数）、增益和设定温度（有限数）、Bin（正整数）。缺失值不匹配指定数值，统计与列表同条件 |
+| sort、direction | sort 为 name、captured、created（默认，导入或建档时间）、updated、exposure_s、gain、temperature_c。direction 为 asc 或 desc（默认）。未知拍摄时间及未知数值始终放末尾，同值按同向 ID 排序 |
+| after、limit | 按公共分页。project_id、project_folder_id 按素材组织范围筛选 |
 
 | 输出 | 必返字段与结构 |
 |---|---|
-| AssetSummary | id、name、media_type、role、is_calibrated?、frame_type?、origin、row_version、file_count、excluded_count、created_at_utc、updated_at_utc、target?、captured_at?、filter_id?、camera_name?、filter_name?、exposure_s?、total_exposure_s?、unexcluded_exposure_s?、match?。摘要名称取登记快照。命中文件时 match 为首个匹配的 {file_id,position,name,stored_filename}，仅命中素材名或目标时为 null |
+| AssetSummary | id、name、media_type、role、is_calibrated?、frame_type?、origin、row_version、file_count、excluded_count、created_at_utc、updated_at_utc、target?、captured_at?、filter_id?、camera_name?、filter_name?、primary_optics_name?、gain?、temperature_c?、bin?、exposure_s?、total_exposure_s?、unexcluded_exposure_s?、match?。摘要名称取登记快照。命中文件时 match 为首个匹配的 {file_id,position,name,stored_filename}，仅命中素材名或目标时为 null |
 | AssetPage | Page 的 items 为 AssetSummary。多帧命中只计一份素材 |
-| AssetDetail | AssetSummary 加 calibration_enabled?（合格主帧为布尔，其余 null）、notes?、camera_id?、primary_optics_id?、equipment_setup_id?、capture_fields、equipment_snapshot?、read_state、size_bytes。target 和 captured_at 同源投影。read_state 为 unchecked、readable、partial、missing、unavailable、changed。未实查不能报可读，size_bytes 为登记字节总和 |
-| FilePage | Page 加 asset_id、row_version、excluded_count。items 为 {file_id,position,name,stored_filename,file_format,size_bytes,read_state,media_properties,conversion}，序列另返 excluded。name 取原文件名；技术信息按[媒体契约](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/media_conversion.md)返回确知项，转换只公开来源格式、方法、可用解码依据，不给路径或原始 Header |
+| AssetDetail | AssetSummary 加 notes?、camera_id?、primary_optics_id?、equipment_setup_id?、capture_fields、equipment_snapshot?、read_state、size_bytes。target 和 captured_at 同源投影。read_state 为 unchecked、readable、partial、missing、unavailable、changed。未实查不能报可读，size_bytes 为登记字节总和 |
+| FilePage | Page 加 asset_id、row_version、excluded_count。items 为 {file_id,position,name,stored_filename,file_format,size_bytes,read_state,media_properties,conversion}，序列另返 excluded。name 取原文件名；技术信息按[媒体契约](../../../../../../docs/backend/media.md#当前格式边界)返回确知项，转换只公开来源格式、方法、可用解码依据，不给路径或原始 Header |
 | FrameChange | asset_id、file_id、row_version、excluded、excluded_count。相同状态不增版本。非序列拒绝 |
-| ReferencePage | Page 加 asset_id、row_version、counts，items 为 {relation,id,name}。首期 relation 为 derived_result，查直接下游，按 ID 去重。后续项目按 reference_id 列位置、会话按 session_id、绑定按 binding_id。未开放关系省略，不伪报零 |
+| ReferencePage | Page 加 asset_id、row_version、counts，items 为 {relation,id,name}。首期 relation 为 derived_result，查直接下游，按 ID 去重。后续项目按 reference_id 列位置、绑定按 binding_id。未开放关系省略，不伪报零 |
 | SourcePage | Page 加 asset_id，items 为 {position,source_asset_id,name,media_type,row_version,source_deleted,source_file_id?,frame_index?,time_offset_s?,workflow_ref?,external_reference?}，按输入位置。无可靠依据为空，不读源文件 |
 
 文件清单按 position，引用按 relation、id，来源按 position 升序。文件页定位搜索命中时可额外提供 start_position（非负、不可与 after 同传），从不小于该原始位置的首项起读（允许空号），total 仍为整组数量。单图和视频 excluded_count 为 0。文件清单翻页必须持有父版本，版本变化重新定位。
@@ -57,7 +58,7 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 ### 库存统计与搜索结果
 
 - asset_search 默认 view=compact，返回 id、name、media_type、file_count、row_version 和 match（无文件命中为 null）。view=summary 使用 AssetSummary。两种均默认 10 项，显式 limit 按公共范围。工作台 GET /assets 仍默认每页 50 项完整摘要。
-- asset_statistics 复用筛选条件，不接受分页、排序或 view。统计所有匹配素材。工程建议首期支持不分组和 group_by=filter，按实际滤镜 ID 分组，未指定单列，不能按显示名合并。返回 totals 和 groups，未分组时 groups 为空数组。
+- asset_statistics 复用筛选条件，不接受分页、排序或 view。统计所有匹配素材。支持不分组、[校准用途与角色分组](../03_AssetOrganization/design.md#共享查询)和 group_by=filter，按实际滤镜 ID 分组，未指定单列，不能按显示名合并。返回 totals 和 groups，未分组时 groups 为空数组。
 - 每组和总体均含 asset_count、file_count、excluded_count、size_bytes、total_exposure_s、unexcluded_exposure_s、unknown_exposure_count。大小按登记字节汇总。单图按一帧、序列按当前帧数、视频只计库存不折算曝光。未知曝光按缺值的图像帧数单列，没有已知值时两种曝光为 null，部分已知时注明仅合计已知项。
 - 重复导入、独立复制和结果分别计库存，项目引用不增加库存。不得把合计称为去重后的拍摄时长，真实拍摄统计由 Capture Session 另算。 已知库内复制、帧另存和处理派生不新增实际拍摄曝光。来源不明不凭同名或字节一致合并。
 
@@ -66,10 +67,10 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 ## 写入资料
 
 - Changes 为 name、notes、frame_type、role、is_calibrated、capture_fields、camera_id、primary_optics_id、equipment_setup_id、filter_id 的非空差量。省略保留，清除可空值传 null。禁止写 media_type、origin、文件清单、身份、版本、派生统计、快照和来源。资料修改不改正式像素。
-- 创建时省略 frame_type 得到 null。编辑时省略保留，显式 null 清空，unknown 是明确声明。合并本次差量后统一判断帧类型、角色和校正状态，若会失去已有选择，按[跨域变更](../04_Calibration/contracts.md#帧类型变更)预检和提交，禁止普通更新静默解绑。
+- 创建时省略 frame_type 得到 null。编辑时省略保留，显式 null 清空，unknown 是明确声明。合并本次差量后统一判断帧类型、角色和校正状态，若会失去已有选择，按[分类确认](#分类确认与资料差量)预检和提交，禁止普通更新静默解绑。
 - is_calibrated 使用 JSON true、false、null，分别表示已校正、未校正、未声明。禁止字符串和 0/1 替代。完整摘要和详情必须返回该字段，不能把 false 或 null 省略。精简搜索未返回时应读取详情，不能猜测。
 - 新建省略状态用角色默认。角色编辑时由前端或 Agent 提出建议值，操作者可调整。显式 is_calibrated 按最终值保存，未传保留原值，显式 null 表示未声明。Master 仅适用于 Image，可为 false。启停经校准入口独立处理。非 Master 目标须明确为 false 才能新选输入。
-- 校正标记只反映整体状态。绑定或解除、主帧归类或启停不反写该字段。若变更将解除已有输入，使用[影响确认](../04_Calibration/contracts.md#帧类型变更)，不能拆成多次先解绑后保存。
+- 校正标记只反映整体状态。绑定或解除、主帧归类或启停不反写该字段。若变更将解除已有输入，使用[分类确认](#分类确认与资料差量)，不能拆成多次先解绑后保存。
 - capture_fields 为协议对象，持久化时逐字段映射到独立列，公开键 target、captured_at、exposure_s、gain、offset、iso、temperature_c、bin、focal_length_mm、f_number。类型和单位按[字段表](asset.md#拍摄资料)。输出只含已填键，缺失为 {}。更新按子键合并，单项 null 清除，禁止把空对象当作清空全部。Bin 是一个正整数，0 与负数无效，gain、offset 可为 0。
 - captured_at 只表示拍摄开始，temperature_c 只表示设定温度。滤镜字段只有 filter_id，MCP 的准确档案名最终解析成该 ID。不得提交独立滤镜文本、实测温度统计或用设备标称值覆盖已填资料。
 - 关联变更携带 equipment_basis:{setup_version?,devices:[{id,row_version}]}，覆盖本次明确选择的组合及实际设备。独立选择不传 setup_version。解除所有关联时 devices 为空。历史补录另传 historical=true，默认 false，仅作用于这次明确选择。上述控制字段不单独构成变化，不作为摄影参数持久化。导入可由预检生成依据并展示，确认后按计划复核。
@@ -96,13 +97,13 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 
 ## 媒体协议边界
 
-[来源、计划、提交、任务和回执样例](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/models.md)由媒体 Feature 维护。素材侧只保留正式资料、读取、删除影响和结果契约。需要文件协调的写入待对应任务能力接入。
+[来源、计划、提交、任务和回执样例](../../../../../../src/astrophoto_new/schemas/media.py)由共享模型维护。素材侧只保留正式资料、读取、删除影响和结果契约。需要文件协调的写入按已接入操作回读。
 
 ## 删除与目录操作
 
 | 模型 | 返回 |
 |---|---|
-| Impact | asset_id、row_version、allowed、managed_file_count、estimated_bytes、blockers、affected_results、references、confirmation（仅允许时）。后续阶段增补 project_references、binding_count、会话与归档影响 |
+| Impact | asset_id、row_version、allowed、managed_file_count、estimated_bytes、blockers、affected_results、references、confirmation（仅允许时）。后续阶段增补 project_references、binding_count、归档影响 |
 | FrameImpact | asset_id、file_id、row_version、remaining_count、requires_asset_delete、missing、allowed、blockers、confirmation（仅允许时）。最后一帧不签发，转整份影响预检 |
 | FrameDeleteReceipt | operation_id、asset_id、file_id、row_version、file_count、excluded_count、cleanup_pending、released_bytes?。回执中的父版本和计数均为删除后值 |
 | OpenFolderResult | asset_id、opened。表示宿主已接受打开请求，不返回路径，不证明用户已查看 |
@@ -132,7 +133,7 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 
 ## 本轮产品验收
 
-原 AS 系列连同 AS46～AS57 已统一保留在[验收矩阵](acceptance.md#本轮产品验收)。导入与修复另核对 [MC 系列](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/media_conversion.md#验收计划)。
+原 AS 系列连同 AS46～AS57 已统一保留在[验收矩阵](acceptance.md#本轮产品验收)。导入与修复另核对 [MC 系列](../../../../../../docs/backend/media.md#当前格式边界)。
 
 ## 协议模型与类型
 
@@ -151,17 +152,17 @@ AssetQuery 各字段可省略，省略不筛选。多选条件内取并集，字
 | ClassificationImpact | asset_id、row_version、kept、removed、blockers、confirmation（条件返回）。关系项为 {purpose,master_asset_id,row_version}，版本指绑定修订；签名另绑定主帧版本 |
 | FramePatch | expected_version 和严格布尔 excluded，不提供 toggle |
 | DeleteInput | expected_version、非空 confirmation、idempotency_key。整份与单帧共用输入，签名范围不可互换 |
-| RepairInput | expected_version、source、idempotency_key。只允许单份相同正式备份，提交返回媒体 Accepted |
+| RepairInput | expected_version、单一 host_paths 来源、idempotency_key、confirmation?。省略或 null 为检查，返回目标与兼容布局及凭据；携凭据确认后返回 AcceptedOperation |
 | ReadState | 使用 AssetDetail 的六种值；单文件没有 partial。只核实登记时为 unchecked |
 | Statistics | totals 为库存统计对象，groups 为同结构加 filter_id? 和 filter_name? 的数组。分组按实际 ID 升序，空组最后 |
 
-输出 ID、版本和数量为 JSON 整数，数量与位置非负；时间为 UTC 字符串，曝光和秒数为有限数。统计对象见[库存统计](#库存统计与搜索结果)。设备名称来自快照，当前档案详情按 ID 另查。FilePage 的 media_properties 将列中的 width、height、channels、bit_depth、pixel_representation、cfa_pattern、sample_type 与格式专属已知项合并，未知核心值返回 null，禁止透出 registered_fingerprint。SourcePage 中 row_version 取输入快照版本，非当前来源版本。
+输出 ID、版本和数量为 JSON 整数，数量与位置非负；时间为 UTC 字符串，曝光和秒数为有限数。统计对象见[库存统计](#库存统计与搜索结果)。设备名称来自快照，当前档案详情按 ID 另查。FilePage 的 media_properties 将列中的 width、height、channels、bit_depth、pixel_representation、sample_type 与格式专属已知项合并，未知核心值返回 null，禁止透出 registered_fingerprint。SourcePage 中 row_version 取输入快照版本，非当前来源版本。
 
 ### 分类确认与资料差量
 
-1. 编辑普通字段不带 confirmation。Phase 4 预检出现 removed 且没有阻止项时才签发确认。确认绑定当前库、运行身份、目标 ID、版本、最终分类差量及实际关系集合。不得提交自选解绑 ID。
+1. 编辑普通字段不带 confirmation。以下绑定预案不纳入 Phase 3。预检出现 removed 且没有阻止项时才签发确认。确认绑定当前库、运行身份、目标 ID、版本、最终分类差量及实际关系集合。不得提交自选解绑 ID。
 2. 需要确认但凭据缺失、过期或不匹配，返回 ASSET_CONFLICT，重新读取影响。存在主帧被使用等阻止项时不签发。提交成功沿用 AssetDetail，实际关系通过重读绑定确认。
-3. 校准域接入前只按本期角色、状态与字段规则校验，不要求确认，拒绝无用途的确认字段。没有变化保留版本和时间。
+3. 正式素材编辑只按角色、状态与字段规则校验，不要求确认，拒绝无用途的确认字段。没有变化保留版本和时间。
 
 ### 输出组合与文件交接
 

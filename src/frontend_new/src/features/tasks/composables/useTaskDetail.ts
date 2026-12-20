@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { mediaService } from '@/api/media/mediaService'
-import type { OperationDetail, OperationSummary } from '@/api/media/mediaTypes'
+import type { ExportReceipt, OperationDetail, OperationSummary } from '@/api/media/mediaTypes'
 import { isImportReceipt, type StorageTarget, type TaskBarProps, type TaskReceipt } from '../model/task'
 import type { useTaskList } from './useTaskList'
 
@@ -8,7 +8,7 @@ export function useTaskDetail(props: TaskBarProps, list: ReturnType<typeof useTa
   const { target, busy, open, readPage } = list
   const exportTarget = computed(() => props.owner.availableStorageTarget('asset_export'))
   const exportVerificationPath = ref('')
-  const selected = shallowRef<OperationDetail>()
+  const selected = shallowRef<OperationDetail | ExportReceipt>()
   const receipt = shallowRef<TaskReceipt>()
   const reselect = ref(false)
   const error = shallowRef<unknown>()
@@ -41,12 +41,20 @@ export function useTaskDetail(props: TaskBarProps, list: ReturnType<typeof useTa
     error.value = undefined
     try {
       const api = mediaService(props.owner.client, current)
-      const detail = await api.operation(item.operation_id)
+      let detail: OperationDetail | ExportReceipt
+      let result: TaskReceipt
+      if (item.kind === 'import') {
+        result = await api.importReceipt(item.operation_id)
+        detail = result
+      } else if (item.kind === 'export') {
+        result = await api.exportOperation(item.operation_id)
+        detail = result
+      } else {
+        detail = await api.operation(item.operation_id)
+        result = detail.result ?? undefined
+      }
       if (generation !== detailGeneration || current !== target.value) return
       if (detail.kind !== item.kind || detail.operation_id !== item.operation_id) throw new TypeError('Unexpected operation')
-      const result = detail.kind === 'import' ? await api.importReceipt(item.operation_id)
-        : detail.kind === 'export' ? await api.exportOperation(item.operation_id) : detail.result ?? undefined
-      if (generation !== detailGeneration || current !== target.value) return
       if (!detail.can_verify_export) exportVerificationPath.value = ''
       selected.value = detail
       receipt.value = result
@@ -90,14 +98,15 @@ export function useTaskDetail(props: TaskBarProps, list: ReturnType<typeof useTa
     try {
       const next = await mediaService(props.owner.client, current).importReceipt(operation.operation_id, existing.next_cursor)
       if (target.value !== current || selected.value !== operation) return
-      if (isImportReceipt(next)) {
-        receipt.value = {
-          ...next,
-          created: [...existing.created, ...next.created],
-          failed: [...existing.failed, ...next.failed],
-          remaining: [...existing.remaining, ...next.remaining],
-        }
-      } else receipt.value = next
+      if (next.kind !== operation.kind || next.operation_id !== operation.operation_id || !isImportReceipt(next))
+        throw new TypeError('Unexpected import page')
+      selected.value = next
+      receipt.value = {
+        ...next,
+        created: [...existing.created, ...next.created],
+        failed: [...existing.failed, ...next.failed],
+        remaining: [...existing.remaining, ...next.remaining],
+      }
     } catch (cause) {
       if (target.value === current && selected.value === operation) error.value = cause
     } finally {

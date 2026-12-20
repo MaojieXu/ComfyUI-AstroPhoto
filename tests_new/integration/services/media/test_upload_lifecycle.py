@@ -9,7 +9,7 @@ from astrophoto_new.core.errors import AstroPhotoError
 from astrophoto_new.schemas.media import MediaImportInput, UploadSource, UploadSourceItem
 from astrophoto_new.services.media.imports.commit import commit
 from astrophoto_new.services.media.imports.preview import preview, revoke_plan
-from astrophoto_new.services.media.imports.uploads import begin_upload, finish_upload, release_upload
+from astrophoto_new.services.media.imports.uploads import begin_upload, finish_upload, _cleanup_expired_uploads, release_uploads
 from astrophoto_new.services.media.receipts import import_receipt, lookup_operation, operation_detail
 from astrophoto_new.services.media.recovery.startup import recover_startup
 from astrophoto_new.services.media.runner import OperationControl
@@ -48,16 +48,16 @@ def test_completed_upload_release_queries(make_media, database, monkeypatch, cou
 
     release = commit_module._release_operation_uploads
 
-    def measured(runtime, operation_id):
+    def measured(runtime, operation_id, upload_ids):
         event.listen(database._reader, "before_cursor_execute", observe)
         try:
-            release(runtime, operation_id)
+            release(runtime, operation_id, upload_ids)
         finally:
             event.remove(database._reader, "before_cursor_execute", observe)
 
     monkeypatch.setattr(commit_module, "_release_operation_uploads", measured)
     runner.jobs[op](OperationControl(Event(), Event()))
-    assert len(statements) <= 4
+    assert len(statements) == 1
     assert import_receipt(service, op).created_count == count
     assert not service._uploads
     assert plan.preview_id not in service._plans
@@ -77,10 +77,33 @@ def test_cancel_previews_preserves_shared_upload(make_media, tmp_path, fits_prob
     revoke_plan(service, first.preview_id, caller_scope="workbench")
     with pytest.raises(AstroPhotoError):
         commit(service, first.preview_id, "revoked")
-    with pytest.raises(AstroPhotoError):
-        release_upload(service, uid)
+    release_uploads(service, {uid}, caller_scope="workbench")
+    assert uid in service._uploads
     revoke_plan(service, second.preview_id, caller_scope="workbench")
-    release_upload(service, uid)
+    release_uploads(service, {uid}, caller_scope="workbench")
+    assert not list(tmp_path.rglob("*.upload"))
+
+
+def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(make_media, database, tmp_path):
+    service, _ = make_media()
+    data = uploaded(service, 8)
+    ids = {item.upload_id for item in data.source.items}
+    with pytest.raises(AstroPhotoError):
+        release_uploads(service, ids, caller_scope="agent")
+    assert set(service._uploads) == ids
+    reads = []
+
+    def observe(connection):
+        reads.append(connection)
+
+    event.listen(database._reader, "begin", observe)
+    try:
+        release_uploads(service, set(sorted(ids)[:4]), caller_scope="workbench")
+        assert len(reads) == 1 and len(service._uploads) == 4
+        _cleanup_expired_uploads(service, datetime.now(UTC) + timedelta(days=1))
+        assert len(reads) == 2 and not service._uploads
+    finally:
+        event.remove(database._reader, "begin", observe)
     assert not list(tmp_path.rglob("*.upload"))
 
 

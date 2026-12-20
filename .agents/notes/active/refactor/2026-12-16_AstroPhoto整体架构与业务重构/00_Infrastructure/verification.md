@@ -224,3 +224,33 @@ Phase 0 归档后，BE-0.5.3 的在途快照已由[最近活动契约](../../../
 3. 测试入口为 `tests_new/{unit/api,integration/api,contract/http,support/http.py}`。当时验证命令为 `uv run --no-sync pytest -q tests_new --tb=short -rs -W error`、`uv run --no-sync ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto_new tests_new`、`uv run --no-sync ruff format --check src/astrophoto_new tests_new`。当时 Windows Python 3.13.15 的 311 项通过（Core 125、Database 106、HTTP 80），静态检查覆盖 59 个文件。P2-07 在后续宿主阶段验证并修复。首个正式业务的回执与事务证据见[设备验收](../01_Equipment/acceptance.md#分批实现与验证依据)。当前范围见[交接点](../log.md#接续开发)。
 
 2026-12-17：Core 评审 P1-01 至 P1-03、P2-01 至 P2-02 已处理。日志选择会话后直接调用该 Handler，旧流已关闭时仅回退一次，替换成功并关闭前一会话后再清理历史。新增并发交错和历史计数测试，补充故障当条日志、文件发布胜者及退避断言。快照性能和 Windows 独占接口的后续验证见[工程路线图](../roadmap.md#存储图像与诊断)。
+
+## 前端开发效率
+
+2026-12-19，分支 backend-frontend-backup，HEAD a05de25 加当前未提交前端工作树。范围仅为开发工具与交付流程。没有调整业务实现、工程配置、测试源码或依赖。
+
+| 批次 | 交付与反例 |
+| --- | --- |
+| A 01～07 | 自动选择 Fast、Standard、Shared。图标局部调整不必做完整设计，步骤状态变化升到单页，修改 FormItem 升到公共。用户明确验收与操作边界优先。 |
+| B 08～15 | [页面复用矩阵](../../../../../../docs/frontend/components.md#页面复用矩阵)覆盖八项。先查真实消费者和业务例外，保留导入默认状态并检查清空已有值的提交。 |
+| C 16～23 | 复用未变基线，按差异补读。PowerShell 区分检索无匹配、路径失效和命令错误。 |
+| D 24～36 | 先确认变动的公共依赖，再做最小反例和定向复测。类型与 lint 按最终输入合并，复用 watch 产物。 |
+| E 37～46 | 根和前端规则、设计与实施专题、评审测试依据和指南共用同一验证矩阵。没有新增独立 Skill。 |
+
+### 工具基线与取舍
+
+从 src/frontend_new 运行已有 pnpm 工具，串行计时含进程启动，单位为秒。每种常规与热缓存各三次取中位数，首次建缓存单列。测量时未修改源码，独立临时缓存，不代表改动后的失效成本。
+
+| 项目 | 常规 | 首次建缓存 | 热缓存 | 决定 |
+| --- | ---: | ---: | ---: | --- |
+| 48 vue-tsc 生产 | 4.70 | 4.67 | 2.78 | 暂不改默认配置 |
+| 48 vue-tsc 测试 | 7.10 | 7.29 | 3.79 | 两套增量信息分开 |
+| 49 ESLint 全工程 | 5.88 | 6.20 | 3.63 | 先用定向 lint，暂不默认缓存 |
+
+- 47：vue-tsc --listFilesOnly 排除 node_modules 后，生产 161、测试 254、交集 160。生产独有 frontend-entry.ts，测试独有 94 个文件，Node 类型与 TS 扩展名规则也不同。保留两种检查，只合并同输入的重复执行。
+- 48～49：vue-tsc --noEmit 分别指定 tsconfig.json 和 tsconfig.test.json，增量组加 --incremental --tsBuildInfoFile。eslint . --max-warnings 0 对比 --cache --cache-strategy content --cache-location。先跑常规与首次建缓存，再交替两轮常规和热缓存，最后补一次热缓存。若考虑启用，先验证修改单页、公共类型、配置和依赖后的错误集合与耗时。
+- 50：独立 Chromium 三轮均通过。AssetImportPage 单文件 12 项，中位 4.95 秒；加 FormItem、AssetEquipmentFields、EquipmentPage、CaptureSessionsPage、ProjectsPage 共 6 文件 46 项，中位 7.28 秒。Vitest 内部报告分别为 3.86、6.15 秒。共享变动合并运行，避免逐文件反复启动。
+- 51：仅为验证快速退出，对 EquipmentPage.test.ts 的 component 项目临时指定 --testTimeout 1。三轮默认每轮 15 项超时，中位 4.14 秒。三轮 --bail 1 每轮报告 1 项失败，其余 14 项未执行，中位 3.79 秒。恢复正常参数后 15 项全过。保留诊断选项，不设为默认。不外推到浏览器模块加载失败。
+- 52：22 个浏览器测试文件中 13 个直接使用 attachTo，4 个直接调用 mountSidebar，16 个显式引入公共 CSS。三类可重叠。仅核对挂载入口和复用空间，未测重写夹具后的速度。保留现有辅助，样式相关用例检查作用域。
+- 53：src 下 35 个测试文件有 43 行引用 tests/support，其中 30 行上溯至少四级。已有相对路径可用，先校验导入，不为此改多套解析配置。
+- 54：历史公共表单统一回合约 6 分 35 秒，含设计核对、修改、修复和验证。上表仅是工具对照。后续按同路径、同消费者及同验证范围比较回合时长、首次可用结果、重复运行与失败原因，尚无流程整体提速比例。用户要求常驻监听后，本工作树 pnpm watch 首次构建 670 ms，已核对进程和 JS、CSS。未操作页面或重启宿主。

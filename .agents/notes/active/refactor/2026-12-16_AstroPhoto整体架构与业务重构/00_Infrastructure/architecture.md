@@ -78,7 +78,7 @@ Agent → MCP 工具 → 协议校验 → 宿主公开服务适配 ────�
 按[Nodes 分层示例](../../../../../../docs/frontend/components.md#nodes-分层示例)拆除 `nodeLibrary.ts`。搜索沿 NodesPage → useNodeCatalog → nodeTree → AllNodesPanel 阅读，收藏沿 NodeTree 操作插槽 → useNodeBookmarks → host/nodeBookmarks 阅读。保留宿主书签路径、注册顺序与翻译分离，画布搜索复用留阶段 5 核对。
 
 - A～C 按[资源浏览框架](../../../../../../docs/frontend/design.md#资源浏览框架)复用工具栏与树。组合和五种实体设备平级，设备阶段已接入组合编辑。设备新增菜单和目录快捷操作复用 DeviceForm。
-- D～G 素材下分素材库、拍摄会话、校准库，项目通过逻辑文件夹展示复用的示例素材。Image、Sequence、Video 对应独立视图分类。导入、真实项目及校准操作、会话编辑和新接口均未实施。
+- 素材直接展示图像序列、单张图像和视频。校准分类复用筛选，项目通过虚拟目录引用真实素材。
 - H 完成布局验证。随后恢复不可用时的设备目录，保留搜索、筛选、排序和新增入口。能力缺失时不请求相应列表、不伪造数量，均不可用时只提示一次。展示与数据接入分开验收。
 
 - [连接 AI](../../../../../../src/frontend_new/src/features/mcp/components/McpConnectionPopover.vue) 采用非模态官方 Popover，替代居中 Dialog。地址和中英文提示词只使用本次校验通过的 URL。默认折叠正文，剪贴板拒绝时展开供手动选择。点击外部或 Esc 收起。关闭、切换语言或目标后忽略旧复制反馈。

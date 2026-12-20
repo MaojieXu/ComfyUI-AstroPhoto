@@ -5,12 +5,32 @@
 ## 组件复用顺序
 
 1. 先从下表选用户认可的正式页面。复用其公共控件与交互，明确不能照搬的业务差异。用户要求官方一致时以指定基准为准。
+   - **控件与组合**：核对按钮、输入、选择器、表单组、文件行、操作菜单及公共状态的消费者。可直接使用时不包一层同义组件。
+   - **页面布局**：核对标题、主次区域、唯一正文滚动、操作栏、密度与窄栏换行。同一按钮库不能证明页面已对齐。
+   - **操作路径**：从进入到完成、失败、返回，逐个对照默认动作、焦点、草稿、复核和确认。设备表单可作为资料编辑参照，导入仍须保留清单、部分失败及原键核账。例外按[产品原则](../product.md#默认展示与确认)说明原因。
 2. 缺口先核对 ComfyUI 同类源码、实际布局和公开能力，再查看[统一导出](../../src/frontend_new/src/shared/ui/index.ts)与[组合组件](../../src/frontend_new/src/shared/components/)。避免把预览页的示例数据带入正式模块。
 3. 缺少控件时核对 Design System 包的公开导出、属性、事件和插槽。需要时从 `@/shared/ui` 统一导出，避免为每个基础控件增加一层转发组件。
 4. 宿主只有内部实现且需要一致的界面与交互时，按下方规范直接复用相应源码，解除私有 Store、路由和内部别名依赖。不得在运行或构建时导入本地参考仓库。
 5. 官方组件的公开参数和插槽无法满足可访问性、键盘操作或业务要求时，可用已有 Reka UI 原语做最小组合。保留宿主交互与视觉，不通过修改第三方私有 DOM 补属性。只有业务差异明确时才自行实现，并说明要保留的行为和验证方式。
 
 核对参考仓同类实现、当前安装包的公开导出及类型声明，再以目标宿主实际行为验证。版本差异只作为排查线索。选型时同时核对键盘操作、焦点、禁用、空值、异步更新和中英文显示。例如单选框支持整体禁用，不代表可以禁用某个选项。不要用仅改变外观的样式代替行为限制。
+
+## 页面复用矩阵
+
+统一多个页面时，在现有方案里按消费者对照以下维度。只列有差异的结论、实际入口及最小反例，不为每个页面复制本表。局部改动只核对受影响项。
+
+| 维度 | 先查什么 | 不能遗漏的差异 |
+| --- | --- | --- |
+| 容器 | FormLayout、正文宽度和滚动归属 | 内嵌快速创建保留父草稿与滚动位置 |
+| 标题 | ResourceDetailHeader、返回、初始焦点 | 忙碌时是否允许离开 |
+| 分组 | SettingGroup、分隔与折叠标题 | 只读详情与可编辑表单的分列条件 |
+| 字段 | FormItem、控件和输入事件 | 清空、0、禁用、标签与错误关联 |
+| 操作栏 | FormActions、主次动作与吸底 | 向导返回、取消和原生提交分别验证 |
+| 响应式 | [分组宽度](design.md#侧栏响应式表单)、换行、长文本 | 窄栏与宽栏都看实际边界和焦点 |
+| 业务控件 | 同一业务已有数值、校正或设备选择器 | 仅导入有默认态，历史设备可能需逐项禁用 |
+| 操作反馈 | [反馈渠道](feedback.md)、失败恢复、保存后回读 | 请求未确认不得直接重发 |
+
+共同缺口先在最小共享范围解决，再迁移实际消费者。仅素材使用的控件留在素材模块。业务动作与数据归属各自保留。没有当前消费者或已有组合足够时不增加公共接口。
 
 ## 标准实现索引
 
@@ -21,7 +41,7 @@
 | 悬停与键盘摘要 | [设备卡](../../src/frontend_new/src/features/equipment/components/EquipmentPreviewCard.vue)、[素材卡](../../src/frontend_new/src/features/assets/components/AssetPreviewCard.vue) | ResourcePreview 管定位，卡片消费已加载数据 |
 | 读详情、查看关联 | [设备详情](../../src/frontend_new/src/features/equipment/components/DeviceDetails.vue)、[素材详情](../../src/frontend_new/src/features/assets/components/AssetDetails.vue) | 公共标题、字段、分组。导航历史归页面 |
 | 编辑与冲突 | [素材状态](../../src/frontend_new/src/features/assets/composables/useAssetLibrary.ts) | useDraftGuard、useRuntimeSync；保留起点身份和版本 |
-| 导入与任务 | [导入弹窗](../../src/frontend_new/src/features/assets/components/AssetImportDialog.vue)、[任务栏](../../src/frontend_new/src/features/tasks/TaskBar.vue) | 复用检查和回读流程，复制与追加的业务条件分开 |
+| 导入与任务 | [导入页面](../../src/frontend_new/src/features/assets/components/AssetImportPage.vue)、[任务栏](../../src/frontend_new/src/features/tasks/TaskBar.vue) | 复用检查和回读流程，复制与追加的业务条件分开 |
 | 单帧与未知结果 | [文件清单](../../src/frontend_new/src/features/assets/components/AssetFileList.vue)、[文件回执](../../src/frontend_new/src/features/assets/composables/useAssetFileReceipts.ts) | 区分行、父资源、文件身份与操作键 |
 
 ## 官方源码复用与适配
@@ -39,9 +59,11 @@
 
 [ResourceToolbar](../../src/frontend_new/src/shared/components/ResourceToolbar.vue) 组合 SidebarTopArea、SearchInput 与 filter、sort、add 三个插槽。保留搜索框的 focus 和 search 事件。多操作新增用官方 Menu，单操作直接触发。未交付的业务不提供虚假操作。
 
-- [ResourceSortMenu](../../src/frontend_new/src/shared/components/ResourceSortMenu.vue) 接收可选字段 fields、当前 sort 与 direction。原始顺序无方向，名称默认 A → Z，时间默认最新在前。
+- [ResourceSortMenu](../../src/frontend_new/src/shared/components/ResourceSortMenu.vue) 接收可选字段 fields、当前 sort 与 direction。原始顺序无方向，名称默认 A → Z，时间默认最新在前。 项目素材数量默认从多到少。曝光、增益和温度用数值方向，默认从大到小，未知值双向置后。数值筛选复用 AssetCaptureNumber，空值清除，0 是有效的增益和温度。分页列表由查询端按排序值和 ID 排序，切换条件丢弃旧游标。
 - 单维度用 [FilterDropdown](../../src/frontend_new/src/shared/components/comfyui/FilterDropdown.vue)，少于两个选项时隐藏。多维度使用 [ResourceFilterMenu](../../src/frontend_new/src/shared/components/ResourceFilterMenu.vue)，传入分组、选项、勾选和清除动作。业务通过默认插槽处理设备搜索与日期输入。
 - [ResourceFilterTags](../../src/frontend_new/src/shared/components/ResourceFilterTags.vue) 接收 key、label、remove。前两项常显，余项按需展开。仅多维筛选使用。
+
+素材库加号提供导入、从单图组合序列、批量修改资料。按能力开放操作。项目通过 groupActions 提供目录操作，AssetImportContext 只传项目目标。空目录可新增但不显示展开箭头。悬停参数来自列表摘要和设备快照，避免逐行读取详情。
 
 ## 资源悬停卡片
 
@@ -54,7 +76,7 @@
 | 从哪里读 | 职责与边界 |
 | --- | --- |
 | [NodesPage.vue](../../src/frontend_new/src/features/nodes/NodesPage.vue) | 组合工具栏、收藏区与节点树，呈现加载、失败和空状态。 |
-| [shared/components/comfyui/](../../src/frontend_new/src/shared/components/comfyui/) | 节点页与[项目预览](../../src/frontend_new/src/features/projects/ProjectsPage.vue)共用工具栏、树、缩进、虚拟滚动与键盘交互。通过图标、标签和操作插槽接收业务内容，不导入业务模块。 |
+| [shared/components/comfyui/](../../src/frontend_new/src/shared/components/comfyui/) | 节点页与[项目目录](../../src/frontend_new/src/features/assets/projects/ProjectsPage.vue)共用工具栏、树、缩进、虚拟滚动与键盘交互。通过图标、标签和操作插槽接收业务内容，不导入业务模块。 |
 | [节点专属组件](../../src/frontend_new/src/features/nodes/components/comfyui/) 与 [NodeTree.vue](../../src/frontend_new/src/features/nodes/components/NodeTree.vue) | 节点来源筛选使用共享 FilterDropdown。NodeTree 提供书签按钮和右键菜单，其他目录不读取或修改节点收藏。 |
 | [useNodeCatalog.ts](../../src/frontend_new/src/features/nodes/composables/useNodeCatalog.ts) | 管理请求取消、搜索、来源筛选、排序偏好和展开状态。搜索临时展开匹配路径，清空后恢复手动展开状态。 |
 | [nodeTree.ts](../../src/frontend_new/src/features/nodes/model/nodeTree.ts) 与 [types.ts](../../src/frontend_new/src/features/nodes/model/types.ts) | 纯函数建树和同级排序。用原始分类路径标识目录，翻译只影响显示。保留来源一级文件夹和注册顺序。 |
@@ -68,6 +90,7 @@
 | 场景 | 默认选择 | 使用条件 |
 | --- | --- | --- |
 | 侧栏 | [SidebarLayout](../../src/frontend_new/src/features/sidebar/SidebarLayout.vue) | 标题与操作、导航、滚动正文、可选底部 |
+| 表单内容、操作栏 | [FormLayout](../../src/frontend_new/src/shared/components/FormLayout.vue)、[FormActions](../../src/frontend_new/src/shared/components/FormActions.vue) | [响应式表单](design.md#侧栏响应式表单)统一宽度、间距、吸底、取消键和窄栏换行，页面保留提交及滚动归属 |
 | 设置分组、字段 | `SettingGroup`、`FormItem` | 将插槽的 `control` 绑定到实际可交互控件 |
 | 操作按钮 | `Button` | 按主要、次要、危险操作选变体，图标按钮提供可访问名称 |
 | 单行、多行文本 | `Input`、`Textarea` | 名称、路径、备注等文本 |
@@ -84,23 +107,34 @@
 | 按钮旁的辅助操作 | 官方 `PopoverContent` 配合 Reka UI 触发器 | 参考连接 AI，按需折叠正文，点击外部或 Esc 收起，保留画布交互 |
 | 确认与编辑 | 宿主 Confirm、Design System Dialog 或页内详情 | 高影响操作说明后果。独立复杂操作可用 Dialog，持续编辑优先留在业务页 |
 | 局部反馈 | `InlineFeedback`、`Message` | 持续错误放在受影响区域，避免打断其他功能 |
-| 全局反馈 | 宿主通知能力 | 跨页面结果或需要全局关注的事件，避免重复提示 |
+| 全局临时反馈 | [宿主 Toast](../../src/frontend_new/src/host/notifications.ts) · [宿主 Dialog](../../src/frontend_new/src/app/registerExtension.ts) | [操作反馈](feedback.md)区分短暂消息、确认与持续恢复 |
 | 加载与进度 | `Spinner`、`Skeleton`、原生 `progress` | 有真实进度才显示确定比例 |
 | 图像缩放与对比 | `ZoomPane`、`SplitterGroup` | 核对分栏最小宽度、窄屏布局、拖动捕获、缩放与侧栏滚动的事件边界 |
 
 ## 素材与任务的状态归属
 
-- AssetLibrary 协调导航和弹窗。useAssetBrowse 维护查询、展开与续页，useAssetDetail 管理详情回读，useAssetEdit 与 useAssetEquipmentEdit 管理草稿，useAssetSelection 管理选择及建序列。折叠组保留首屏计数，不在后台逐页加载。搜索结束恢复手动展开状态。
-- AssetImportDialog 协调预检、清单和资料步骤。useAssetImportPlan 维护清单，useAssetImportDetails 维护资料，useAssetImportReceipt 保留同库未确认提交的原键和来源动作。关闭界面不等于取消已提交任务。
+- AssetLibrary 协调列表、详情与导入页，切换时保留来源视图。useAssetBrowse 维护查询、展开与续页，useAssetDetail 管理详情回读，useAssetEdit 与 useAssetEquipmentEdit 管理草稿，useAssetSelection 管理选择及建序列。折叠组保留首屏计数，不在后台逐页加载。搜索结束恢复手动展开状态。
+- AssetImportPage 复用 ResourceDetailHeader，在同一侧栏内显示步骤、正文和操作区。AssetImportSource 只处理来源选择与进度；AssetImportReview 展示影响和异常；AssetImportFiles 在选择和整理两步复用 TreeExplorerV2、ResourceToolbar 和 Menu；AssetImportDetails 与 AssetEditForm 共用 [AssetCalibrationField](../../src/frontend_new/src/features/assets/components/AssetCalibrationField.vue) 和 [AssetCaptureNumber](../../src/frontend_new/src/features/assets/components/AssetCaptureNumber.vue)。仅导入提供“默认”，编辑保留三态。数值清空需核对实际提交，区分 0、未填和清除原值。设备选择需要逐项禁用时保留原生 select。详见[导入页](design.md#侧栏导入页)。
+- useAssetImportPlan 维护清单，useAssetImportDetails 维护资料，useAssetImportReceipt 保留同库未确认提交的原键和来源动作。关闭界面不等于取消已提交任务。
 - TaskBar 通过 useTaskList、useTaskDetail、useImportRetry 分别管理轮询、回执分页与重试。按调用方能力开放操作，切库后不得使用新目标核对旧请求。重启选源使用原任务的失败单元，不能重放成功单元。
 
 编辑遇到冲突或保存结果未知时，保留草稿并允许按原库、原 ID 查看最新资料。用户明确继续后以新版本为依据，只保留本地改过的字段，另行保存。返回或取消时确认是否放弃未保存修改。组合仍然选中时省略独立相机与主镜字段。
 
 任务列表的续页与任务详情的单元续页分别使用各自的游标。打开历史任务时重新读取详情。重新选择追加来源时锁定原序列 ID 和原版本，禁止降为新建。
 
+## 资源树行对齐
+
+[TreeExplorerV2Node](../../src/frontend_new/src/shared/components/comfyui/TreeExplorerV2Node.vue) 统一提供固定 20px 展开区，内置 16px Lucide Chevron。沿用 treeItemIndent 的 24px 层级缩进及 36px 虚拟行高。无子项时保留空白区，不绘制箭头、不增加焦点和按钮，不挤动图标、名称与尾部操作。
+
+- 目录行按原有交互切换。序列箭头仅展开帧，名称仍开详情。备注、添加和移除等独立操作不得连带折叠。
+- 由实际子项决定展开能力。已知直属成员为零时跳过该成员查询，仍保留子目录和可用操作。项目的去重总数与根目录直属数分别使用。未知成员允许按需读取，失败时保留重试。不要为对齐伪造业务行。
+- [公共几何测试](../../src/frontend_new/src/shared/components/comfyui/TreeExplorerV2.browser.test.ts)对比同级坐标、空与非空转换、键盘和行高。[组织树测试](../../src/frontend_new/src/features/assets/components/OrganizationTree.browser.test.ts)核对请求次数、子目录和重试。业务页只补各自语义。
+
 ## 共享目录的滚动视口
 
-[TreeExplorerV2](../../src/frontend_new/src/shared/components/comfyui/TreeExplorerV2.vue) 继续使用 Reka TreeVirtualizer。它测量直接父元素，若父元素随整棵树增长，虚拟器会把全部展开行当作可见内容。实际页面在页签面板或素材子视图标记 `data-tree-scroll`，沿用该容器作为唯一用户滚动区。收藏和全部节点分别保留树语义，共用页面滚动条。
+[TreeExplorerV2](../../src/frontend_new/src/shared/components/comfyui/TreeExplorerV2.vue) 继续使用 Reka TreeVirtualizer。它测量直接父元素，若父元素随整棵树增长，虚拟器会把全部展开行当作可见内容。节点与设备页在页签面板、素材及组织页在实际列表容器标记 `data-tree-scroll`，沿用该容器作为唯一用户滚动区。收藏和全部节点分别保留树语义，共用页面滚动条。
+
+素材页的 .asset-view 只分配可用高度。详情由 .detail-view 滚动，目录由实际树视口滚动。不要为调整外观再包一层滚动节点。样式和间距见[公共滚动区域](design.md#公共滚动区域)。
 
 - 外层按展开行数占位，内部粘性窗口按面板可用高度限制渲染。页面滚动按每棵树自己的起点换算偏移，键盘导航也能反向带动面板。变更行样式时核对真实行高与当前 36px 估值，不以独立测试页的缺省样式代替宿主。
 - Home、End 在目标行实际挂载后聚焦，避免焦点停在旧窗口边缘。页面停用时解除滚动与尺寸监听，恢复后重新测量。详情返回同时核对来源位置和焦点。

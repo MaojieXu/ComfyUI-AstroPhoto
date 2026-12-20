@@ -19,7 +19,7 @@ import type { useAssetLibrary } from '../composables/useAssetLibrary'
 const props = defineProps<{
   owner: Owner; sync: Sync; library: ReturnType<typeof useAssetLibrary>; active: boolean; importOpen: boolean
 }>()
-const emit = defineEmits<{ startImport: []; combineImages: [] }>()
+const emit = defineEmits<{ batchEdit: []; startImport: []; combineImages: [] }>()
 const { t } = useI18n()
 const { active, importOpen } = toRefs(props)
 const { library } = props
@@ -33,11 +33,13 @@ const filtersOpen = ref(false)
 const filterMenu = useTemplateRef<InstanceType<typeof AssetFilterMenu>>('filterMenu')
 const tags = computed(() => filterMenu.value?.tags ?? [])
 const filtered = computed(() => tags.value.length > 0)
+const canEdit = computed(() => !!props.owner.availableStorageTarget('asset_edit') && supported.value)
 const canImport = computed(() => !!props.owner.availableStorageTarget('asset_import') && !!props.owner.availableStorageTarget('tasks'))
 const emptyImages = computed(() => !filtered.value && !library.query.value.trim() && library.data('image')?.total === 0)
 const createItems = computed<MenuItem[]>(() => [
   { label: t('importAssets'), disabled: !canImport.value, command: () => emit('startImport') },
   { label: t(emptyImages.value ? 'assetNoImages' : 'selectImagesToCombine'), disabled: !canCopy.value || emptyImages.value, command: beginSelection },
+  { label: t('batchEdit'), disabled: !canEdit.value, command: () => emit('batchEdit') },
 ])
 
 const types: Record<MediaType, string> = {
@@ -193,10 +195,10 @@ onScopeDispose(disconnectSentinels)
         <ResourceSortMenu :fields="['created', 'captured', 'updated', 'name'] as const" v-model:sort="library.sort.value" v-model:direction="library.direction.value" :disabled="!supported" />
       </template>
       <template v-if="!selectingImages" #add>
-        <Button v-if="canImport && !canCopy" size="icon" variant="secondary" icon="icon-[lucide--plus]" :title="t('importAssets')" :aria-label="t('importAssets')" @click="emit('startImport')" />
+        <Button v-if="canImport && !canCopy && !canEdit" size="icon" variant="secondary" icon="icon-[lucide--plus]" :title="t('importAssets')" :aria-label="t('importAssets')" @click="emit('startImport')" />
         <Menu v-else :items="createItems">
           <template #trigger>
-            <Button size="icon" variant="secondary" icon="icon-[lucide--plus]" :title="t('assetAdd')" :aria-label="t('assetAdd')" :disabled="!canImport && !canCopy" />
+            <Button size="icon" variant="secondary" icon="icon-[lucide--plus]" :title="t('assetAdd')" :aria-label="t('assetAdd')" :disabled="!canImport && !canCopy && !canEdit" />
           </template>
         </Menu>
       </template>
@@ -229,7 +231,7 @@ onScopeDispose(disconnectSentinels)
         </template>
       </TreeExplorerV2>
       <ResourcePreview v-if="preview" :anchor="preview.anchor" :panel="preview.panel" @close="preview = undefined">
-        <AssetPreviewCard :asset="preview.asset" :frame="preview.frame" />
+        <AssetPreviewCard :owner :asset="preview.asset" :frame="preview.frame" />
       </ResourcePreview>
       <div v-for="kind in shownTypes" :key="kind" class="asset-state">
         <div v-if="library.expanded.value.includes(kind) && library.data(kind)?.next_cursor"

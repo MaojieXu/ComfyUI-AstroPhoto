@@ -107,7 +107,27 @@ def _run_export_verification(
                     target = runtime._export_jobs.get(operation_id)
             if target is None or target.caller_scope != caller_scope:
                 raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-            if not isinstance(asset_name, str) or expected_count is None or len(items) != expected_count:
+            expected_entries: dict[str, FileIdentity] = {}
+            for item in items:
+                # Publication renames the staged directory. Only the copied files' identities survive that move.
+                output = item.result or {}
+                name = output.get("output_name")
+                identity = output.get("output_identity")
+                if (
+                    item.stage != "committed"
+                    or not isinstance(name, str)
+                    or name != (item.intent or {}).get("stored_filename")
+                    or not isinstance(identity, dict)
+                    or output.get("size_bytes") != identity.get("size_bytes")
+                ):
+                    break
+                expected_entries[name] = FileIdentity(**identity)
+            if (
+                not isinstance(asset_name, str)
+                or not expected_count
+                or len(items) != expected_count
+                or len(expected_entries) != expected_count
+            ):
                 _finish_management_operation(
                     runtime,
                     operation_id,
@@ -121,26 +141,6 @@ def _run_export_verification(
                     },
                 )
                 return
-            expected_entries: dict[str, FileIdentity] = {}
-            for item in items:
-                intent = item.intent or {}
-                name = intent.get("stored_filename")
-                identity = intent.get("file_identity")
-                if not isinstance(name, str) or not isinstance(identity, dict):
-                    _finish_management_operation(
-                        runtime,
-                        operation_id,
-                        status="unconfirmed",
-                        result=None,
-                        error={
-                            "code": "export_manifest_unavailable",
-                            "stage": "verification",
-                            "reason_code": "operation_manifest_incomplete",
-                            "request_id": None,
-                        },
-                    )
-                    return
-                expected_entries[name] = FileIdentity(**identity)
             if control.stopping:
                 _finish_management_operation(
                     runtime,
@@ -198,13 +198,7 @@ def _run_export_verification(
                 if current is None or current.status != "running" or current.phase != "verifying":
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "export_verification_state_changed"})
                 for item in items:
-                    identity = FileIdentity(**(item.intent or {})["file_identity"])
-                    item_result = {
-                        **(item.result or {}),
-                        "verified_after_restart": True,
-                        "sha256": identity.sha256,
-                        "size_bytes": identity.size_bytes,
-                    }
+                    item_result = {**(item.result or {}), "verified_after_restart": True}
                     update_operation_item(tx.session, operation_id, item.item_index, {"stage": "committed", "result": item_result})
                 update_operation(
                     tx.session,

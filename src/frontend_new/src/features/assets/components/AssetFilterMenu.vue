@@ -2,6 +2,7 @@
 import { computed, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Input, menuItemClass, DropdownMenuItem } from '@/shared/ui'
+import AssetCaptureNumber from './AssetCaptureNumber.vue'
 import ResourceFilterMenu from '@/shared/components/ResourceFilterMenu.vue'
 import type { useAssetLibrary } from '../composables/useAssetLibrary'
 import { useAssetEquipmentOptions } from '../composables/useAssetEquipmentOptions'
@@ -54,7 +55,21 @@ const groups = computed(() => [
       toggle: () => { library.origin.value = library.origin.value === value ? undefined : value },
     })) },
 ])
-const keys = ['mediaType','frameType','calibrationState','assetRole','assetDeviceFilter','filter','assetDateFilter','assetOrigin']
+const numeric = { exposure: 'exposure_s', gain: 'gain', temperature: 'temperature_c', bin: 'bin' } as const
+type Parameter = keyof typeof numeric
+const parameterKeys = Object.keys(numeric) as Parameter[]
+const draft = ref({ exposure: '', gain: '', temperature: '', bin: '' })
+function applyParameters(clear = false) {
+  const values: typeof library.parameters.value = {}
+  if (!clear) {
+    for (const key of parameterKeys) {
+      if (draft.value[key] !== '') values[numeric[key]] = Number(draft.value[key])
+    }
+  }
+  library.parameters.value = values
+  open.value = false
+}
+const keys = ['mediaType','frameType','calibrationState','assetRole','assetDeviceFilter','filter','assetDateFilter','captureParameters','assetOrigin']
 const sections = computed(() => keys.filter(key => !props.selecting || key !== 'mediaType').map(key => ({
   key, label: t(key), separator: key === 'assetDeviceFilter', single: key === 'assetOrigin',
   ...groups.value.find(group => group.key === key),
@@ -91,6 +106,12 @@ const tags = computed(() => {
       result.push({ key: group.key === 'filter' ? 'filter' : 'assetDeviceFilter',
         label: t(group.key) + ' · ' + label, remove: () => toggleDevice(group, id) })
     }
+  }
+  for (const key of parameterKeys) {
+    const field = numeric[key]
+    const value = library.parameters.value[field]
+    if (value != null) result.push({ key: 'captureParameters', label: t(key) + ' · ' + value,
+      remove: () => { library.parameters.value = { ...library.parameters.value, [field]: undefined } } })
   }
   if (hasDate.value) result.push({ key: 'assetDateFilter',
     label: formatTime(library.capturedFrom.value) + ' – ' + formatTime(library.capturedBefore.value), remove: clearDates })
@@ -131,6 +152,7 @@ function stopInputKeys(event: KeyboardEvent) {
 }
 function switchSection(key: string) {
   section.value = key
+  for (const field of parameterKeys) draft.value[field] = String(library.parameters.value[numeric[field]] ?? '')
   search.value = ''
   custom.value = false
   dateFrom.value = local(library.capturedFrom.value)
@@ -142,7 +164,14 @@ defineExpose({ tags })
 <template>
   <ResourceFilterMenu v-model:open="open" :disabled :sections :tags :label="t('filterAssets')" @section="switchSection" @reset="reset">
     <template #default="{ sectionKey: key }">
-    <template v-if="key === 'assetDateFilter'">
+    <form v-if="key === 'captureParameters'" class="time-fields" @submit.prevent="applyParameters()" @keydown="stopInputKeys">
+      <AssetCaptureNumber v-for="field in parameterKeys" :key="field" v-model="draft[field]" :field />
+      <div class="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="secondary" @click="applyParameters(true)">{{ t('clear') }}</Button>
+        <Button type="submit" size="sm" :disabled="draft.exposure !== '' && Number(draft.exposure) <= 0">{{ t('assetApply') }}</Button>
+      </div>
+    </form>
+    <template v-else-if="key === 'assetDateFilter'">
       <DropdownMenuItem :class="menuItemClass" @select="clearDates">{{ t('assetAny') }}<i v-if="!hasDate" class="check icon-[lucide--check]" /></DropdownMenuItem>
       <DropdownMenuItem v-for="days in [1, 7, 30]" :key="days" :class="menuItemClass" @select="recent(days)">
         {{ t(days === 1 ? 'assetToday' : 'assetLast' + days) }}

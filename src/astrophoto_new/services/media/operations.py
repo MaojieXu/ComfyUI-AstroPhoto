@@ -6,13 +6,14 @@ import hashlib
 import json
 from datetime import UTC, datetime
 
+from ...core.config.media import MAX_MEDIA_PLAN_ITEMS
 from ...core.error_catalog import ErrorCode
 from ...core.errors import AstroPhotoError
 from ...database.models.media_operations import AssetOperation, AssetOperationItem
 from ...database.repositories.assets import get_operation, list_operation_items, request_cancel, update_operation, update_operation_item
 from ...domain.operations import MediaOperationKind, OperationCallerScope, OperationPhase, OperationStatus
 from ...schemas.media import CancelReceipt
-from ...storage.media import FileIdentity, SourceFingerprint
+from ...storage.media import FileIdentity
 from .runtime import MediaRuntime
 
 
@@ -48,14 +49,6 @@ def cancel(
         status = operation.status
     runtime.runner.request_cancel(operation_id)
     return CancelReceipt(operation_id=operation_id, status=status, cancel_requested=True)
-
-
-def _update_operation_receipt(runtime: MediaRuntime, operation_id: int, result: dict[str, object], *, processed: int) -> None:
-    with runtime.database.write() as tx:
-        operation = get_operation(tx.session, operation_id)
-        if operation is None:
-            return
-        update_operation(tx.session, operation_id, {"processed": processed, "receipt": {**(operation.receipt or {}), **result}})
 
 
 def _all_items(runtime: MediaRuntime, session, operation_id: int):
@@ -123,15 +116,19 @@ def _update_state(runtime: MediaRuntime, operation_id: int, *, status: Operation
 
 def _update_item(runtime: MediaRuntime, operation_id: int, item_index: int, *, stage: str, intent=None, result=None) -> None:
     with runtime.database.write() as tx:
-        row = tx.session.get(AssetOperationItem, (operation_id, item_index))
-        if row is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        changes = {"stage": stage}
-        if intent is not None:
-            changes["intent"] = intent
-        if result is not None:
-            changes["result"] = {**(row.result or {}), **result}
-        update_operation_item(tx.session, operation_id, item_index, changes)
+        _set_item(tx.session, operation_id, item_index, stage=stage, intent=intent, result=result)
+
+
+def _set_item(session, operation_id: int, item_index: int, *, stage: str, intent=None, result=None) -> None:
+    row = session.get(AssetOperationItem, (operation_id, item_index))
+    if row is None:
+        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+    changes = {"stage": stage}
+    if intent is not None:
+        changes["intent"] = intent
+    if result is not None:
+        changes["result"] = {**(row.result or {}), **result}
+    update_operation_item(session, operation_id, item_index, changes)
 
 
 class _OperationCancelled(Exception):
@@ -147,24 +144,12 @@ def _request_digest(values: dict[str, object]) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _fingerprint_json(value: SourceFingerprint | None) -> dict[str, int] | None:
-    if value is None:
-        return None
-    return {"size_bytes": value.size_bytes, "modified_ns": value.modified_ns, "device": value.device, "inode": value.inode}
+def _fingerprint_json(value: FileIdentity | None) -> dict[str, int] | None:
+    return value.as_json() if value is not None else None
 
 
-def _manifest_json(entries: dict[str, FileIdentity]) -> dict[str, dict[str, int | str]]:
-    return {name: identity.as_json() for name, identity in sorted(entries.items())}
-
-
-def _file_identity(value: dict[str, object]) -> FileIdentity:
-    return FileIdentity(
-        size_bytes=int(value["size_bytes"]),
-        sha256=str(value["sha256"]),
-        modified_ns=int(value["modified_ns"]),
-        device=int(value["device"]),
-        inode=int(value["inode"]),
-    )
+def _file_identity(value: dict[str, int]) -> FileIdentity:
+    return FileIdentity(**value)
 
 
 def _queue_blocked(operation: AssetOperation) -> bool:
@@ -172,21 +157,25 @@ def _queue_blocked(operation: AssetOperation) -> bool:
     return operation.status == "blocked" and error.get("reason_code") == "operation_queue_unavailable"
 
 
-def _retryable_units(session, operation: AssetOperation, limit: int) -> list[int]:
-    if operation.kind != "import" or operation.status not in ("failed", "partial", "blocked", "cancelled"):
-        return []
-    page = list_operation_items(session, operation.id, limit=limit)
+def _can_retry_import(operation: AssetOperation) -> bool:
+    return operation.kind == "import" and operation.status in ("failed", "partial", "blocked", "cancelled")
+
+
+def _import_units(session, operation_id: int, unit_indices: list[int] | None = None) -> dict[int, list[AssetOperationItem]]:
+    # A persisted plan may predate a reduction of the runtime admission limit.
+    page = list_operation_items(session, operation_id, unit_indices=unit_indices, limit=MAX_MEDIA_PLAN_ITEMS)
     groups: dict[int, list[AssetOperationItem]] = {}
     for item in page.items:
         groups.setdefault(item.unit_index, []).append(item)
+    return groups
+
+
+def _retryable_units(operation: AssetOperation, groups: dict[int, list[AssetOperationItem]]) -> list[int]:
+    blocked = _queue_blocked(operation)
     retryable = []
     for unit_index, items in groups.items():
         if any(item.result and item.result.get("asset_id") for item in items):
             continue
-        if (
-            _queue_blocked(operation)
-            or any(item.error and item.error.get("retryable") for item in items)
-            or all(not item.result for item in items)
-        ):
+        if blocked or any(item.error and item.error.get("retryable") for item in items) or all(not item.result for item in items):
             retryable.append(unit_index)
     return sorted(retryable)

@@ -10,7 +10,7 @@ import type { HostEvents } from '@/host/types'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import NodesPage from '../nodes/NodesPage.vue'
-import ProjectsPage from '../projects/ProjectsPage.vue'
+import ProjectsPage from '../assets/projects/ProjectsPage.vue'
 import SettingsPage from '../settings/SettingsPage.vue'
 import TaskBar from '../tasks/TaskBar.vue'
 import SidebarLayout from './SidebarLayout.vue'
@@ -22,8 +22,12 @@ const storageRoutes = ['/equipment', '/equipment-setups'].flatMap(base => [
   'DELETE ' + base + '/:id', 'GET ' + base + '/:id/usage', 'GET ' + base + '/:id/deletion-impact',
 ])
 storageRoutes.push(
+  'GET /projects', 'POST /projects', 'GET /projects/:id', 'PATCH /projects/:id', 'DELETE /projects/:id',
+  'POST /projects/:id/folders', 'PATCH /projects/:id/folders/:id', 'DELETE /projects/:id/folders/:id',
+  'POST /projects/:id/folders/:id/assets', 'DELETE /projects/:id/folders/:id/assets/:id',
   'GET /assets',
   'GET /assets/:id',
+  'GET /assets/:id/preview',
   'GET /assets/:id/files',
   'PATCH /assets/:id',
   'PATCH /assets/:id/files/:id',
@@ -31,7 +35,7 @@ storageRoutes.push(
   'GET /assets/:id/provenance',
   'GET /media/capabilities',
   'PUT /asset-uploads/:upload_uuid',
-  'DELETE /asset-uploads/:upload_uuid',
+  'POST /asset-uploads/release',
   'POST /asset-imports/preview',
   'GET /asset-imports/preview/:preview_id',
   'DELETE /asset-imports/preview/:preview_id',
@@ -136,7 +140,7 @@ function operationAccepted() {
       >
         <KeepAlive>
           <NodesPage v-if="!settings && active === key && key === 'nodes'" />
-          <ProjectsPage v-else-if="!settings && active === key && key === 'projects'" />
+          <ProjectsPage v-else-if="!settings && active === key && key === 'projects'" :owner="connection" :sync @operation-accepted="operationAccepted" />
           <AssetsPage v-else-if="!settings && active === key && key === 'assets'" :owner="connection" :sync @operation-accepted="operationAccepted" />
           <EquipmentPage v-else-if="!settings && active === key && key === 'devices'"
             ref="equipment" :owner="connection" :sync @top="scrollToTop"

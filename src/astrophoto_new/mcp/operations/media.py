@@ -6,15 +6,11 @@ from uuid import uuid4
 
 from pydantic import MISSING, ConfigDict, NonNegativeInt, RootModel, model_validator
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
 from ...core.receipts import Committed
 from ...domain.assets import AssetMediaType, AssetRole, FrameType
 from ...schemas.assets import CaptureFieldsInput, Notes
 from ...schemas.common import Empty, InputModel, OutputModel, ResourceId
-from ...schemas.equipment import EquipmentListInput
 from ...schemas.equipment_common import ProfileName
-from ...schemas.equipment_setup import SetupListInput
 from ...schemas.media import (
     AcceptedOperation,
     AppendReceipt,
@@ -42,11 +38,14 @@ from ...schemas.media import (
     OperationPage,
     PlanSelectionSource,
     PreviewId,
+    ProjectTarget,
     RetryImportInput,
+    RetryTarget,
     SequenceFrameSource,
     SourcePath,
 )
 from ...services import Services
+from ...services.assets.equipment import resolve_equipment_names
 from ...services.media.access import capabilities
 from ...services.media.exports.export import export_asset, export_destination
 from ...services.media.exports.verification import verify_export
@@ -55,14 +54,12 @@ from ...services.media.imports.preview import preview, read_plan
 from ...services.media.imports.retry import retry_import
 from ...services.media.operations import cancel
 from ...services.media.receipts import (
-    export_receipt,
-    import_receipt,
     lookup_operation,
     lookup_operation_by_preview,
-    operation_detail,
     operation_page,
+    operation_receipt,
 )
-from ..discovery import Operation
+from ..discovery import Operation, validate
 from .assets_inputs import AssetExportArguments
 
 if TYPE_CHECKING:
@@ -115,37 +112,13 @@ class OperationResult(RootModel[ImportReceipt | AppendReceipt | ExportReceipt | 
     """Preserve the operation-specific receipt shape or return operation detail."""
 
 
-def _resolve_name(services: Services, name: str, *, equipment_type: str | None = None) -> int:
-    page = services.equipment.list(EquipmentListInput(exact_name=name, type=equipment_type, status="all", limit=2))
-    if len(page.items) != 1:
-        raise AstroPhotoError(
-            ErrorCode.INVALID_REQUEST,
-            details={
-                "reason": "equipment_name_not_unique" if page.items else "equipment_name_not_found",
-                "candidates": [{"id": item.id, "name": item.name} for item in page.items],
-            },
-        )
-    return page.items[0].id
-
-
-def _resolve_setup(services: Services, name: str) -> int:
-    page = services.equipment_setups.list(SetupListInput(exact_name=name, status="all", limit=2))
-    if len(page.items) != 1:
-        raise AstroPhotoError(
-            ErrorCode.INVALID_REQUEST,
-            details={
-                "reason": "setup_name_not_unique" if page.items else "setup_name_not_found",
-                "candidates": [{"id": item.id, "name": item.name} for item in page.items],
-            },
-        )
-    return page.items[0].id
-
-
 class FlatMediaImportInput(InputModel):
     """Flat MCP arguments translated to the shared HTTP-neutral import model."""
 
+    retry_for: RetryTarget | None = None
     media_type: AssetMediaType
     paths: list[SourcePath] | None = None
+    project_target: ProjectTarget | None = None
     directory: SourcePath | None = None
     images: list[LibraryAssetInput] | None = None
     sequence_frame: SequenceFrameSource | None = None
@@ -191,15 +164,15 @@ class FlatMediaImportInput(InputModel):
 
     def to_shared(self, services: Services) -> MediaImportInput:
         if self.paths is not None:
-            source = HostPathsSource(kind="host_paths", paths=self.paths)
+            source = validate(HostPathsSource, {"kind": "host_paths", "paths": self.paths})
         elif self.directory is not None:
-            source = HostDirectorySource(kind="host_directory", directory=self.directory)
+            source = validate(HostDirectorySource, {"kind": "host_directory", "directory": self.directory})
         elif self.images is not None:
-            source = LibraryImagesSource(kind="images", items=self.images)
+            source = validate(LibraryImagesSource, {"kind": "images", "items": self.images})
         elif self.sequence_frame is not None:
             source = self.sequence_frame
         else:
-            source = PlanSelectionSource(kind="plan", preview_id=self.preview_id, indices=self.indices)
+            source = validate(PlanSelectionSource, {"kind": "plan", "preview_id": self.preview_id, "indices": self.indices})
         fields = self.model_dump(
             mode="python",
             exclude={
@@ -216,14 +189,16 @@ class FlatMediaImportInput(InputModel):
             },
             exclude_unset=True,
         )
-        for field, kind in (("camera", "camera"), ("primary_optics", "primary_optics"), ("filter", "filter")):
-            value = getattr(self, field)
-            if value is not MISSING and value is not None:
-                fields[field + "_id"] = _resolve_name(services, value, equipment_type=kind)
-        if self.equipment_setup is not MISSING:
-            fields["equipment_setup_id"] = _resolve_setup(services, self.equipment_setup)
+        resolved = resolve_equipment_names(
+            services.assets.database,
+            camera=self.camera,
+            primary_optics=self.primary_optics,
+            equipment_setup=self.equipment_setup,
+            filters=self.filter,
+        )
+        fields.update(resolved)
         fields["source"] = source
-        return MediaImportInput.model_validate(fields)
+        return validate(MediaImportInput, fields)
 
 
 def media_operations(
@@ -252,12 +227,7 @@ def media_operations(
         )
 
     def get_operation(services: Services, data: OperationGetInput):
-        detail = operation_detail(services.media, data.operation_id, caller_scope="agent")
-        if detail.kind == "import":
-            return import_receipt(services.media, data.operation_id, after=data.after, limit=data.limit, caller_scope="agent")
-        if detail.kind == "export":
-            return export_receipt(services.media, data.operation_id, caller_scope="agent")
-        return detail
+        return operation_receipt(services.media, data.operation_id, after=data.after, limit=data.limit, caller_scope="agent")
 
     return [
         op(
@@ -270,7 +240,7 @@ def media_operations(
         ),
         op(
             "asset_import_preview",
-            "Check one explicitly selected host path, directory, or library source and return a plan.",
+            "Check selected sources. For replacement, bind retry_for to one failed operation_id and unit_index. Review ignored data and order before submitting.",
             FlatMediaImportInput,
             ImportPlan,
             lambda s, d: preview(s.media, d.to_shared(s), caller_scope="agent"),
@@ -294,7 +264,7 @@ def media_operations(
         ),
         op(
             "asset_import_retry",
-            "Retry selected recoverable import units, optionally using a fresh preview.",
+            "Retry unfinished units. For a changed source use a preview bound to one failed unit, after the user confirms the replacement.",
             RetryImportArguments,
             AcceptedOperation,
             lambda s, d: retry_import(s.media, d.operation_id, d, caller_scope="agent"),

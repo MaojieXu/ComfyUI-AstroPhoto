@@ -22,8 +22,8 @@ from ...database.repositories.assets import (
     list_sources,
 )
 from ...database.repositories.equipment.devices import get_devices_by_ids
+from ...database.repositories.projects import folder, positions
 from ...database.session import ChangeScope, Database
-from ...domain.assets import CALIBRATION_MASTER_FRAME_TYPES
 from ...domain.equipment import name_key
 from ...schemas.assets import (
     AssetDetail,
@@ -32,7 +32,6 @@ from ...schemas.assets import (
     AssetPatch,
     AssetQuery,
     AssetReference,
-    AssetSearchQuery,
     AssetSourceSummary,
     AssetStatistics,
     AssetStatisticsGroup,
@@ -44,6 +43,7 @@ from ...schemas.assets import (
     FileQuery,
     FrameChange,
     FramePatch,
+    FrameRoleStatistics,
     ManagedFileSummary,
     ReferencePage,
     RelationQuery,
@@ -89,24 +89,20 @@ class AssetService:
     tokens: AssetTokens
     managed_files: ManagedMediaFiles
 
-    def list(self, query: AssetQuery | AssetSearchQuery) -> AssetPage:
-        if isinstance(query, AssetQuery):
-            normalized = query
-        else:
-            data = query.model_dump(exclude={"view", "after", "limit"}, exclude_unset=True)
-            data["limit"] = query.limit
-            if query.after is not MISSING:
-                data["after"] = query.after
-            normalized = AssetQuery.model_validate(data)
-        after = self.tokens.list_key(normalized)
+    def list(self, query: AssetQuery) -> AssetPage:
+        after = self.tokens.list_key(query)
         with self.database.read() as session:
-            page = list_assets(
-                session, normalized, sort=normalized.sort, direction=normalized.direction, after=after, limit=normalized.limit
-            )
+            if query.project_id is not MISSING and query.project_folder_id is not MISSING:
+                folder(session, query.project_id, query.project_folder_id)
+            page = list_assets(session, query, sort=query.sort, direction=query.direction, after=after, limit=query.limit)
+            summaries = []
+            for item in page.items:
+                summary = _summary(item.asset, item.file_count, item.excluded_count, item.match)
+                summaries.append(summary)
             return AssetPage(
-                items=[_summary(item.asset, item.file_count, item.excluded_count, item.match) for item in page.items],
+                items=summaries,
                 total=page.total,
-                next_cursor=self.tokens.list_cursor(normalized, page.next_key),
+                next_cursor=self.tokens.list_cursor(query, page.next_key),
             )
 
     def get(self, selector: int | str) -> AssetDetail:
@@ -123,13 +119,11 @@ class AssetService:
             after = self.tokens.scoped_key("files", AssetFilters(), query.after, (asset_id, query.expected_version))
             page = list_files(
                 session,
-                asset_id,
+                asset,
                 after=after,
                 start_position=None if query.start_position is MISSING else query.start_position,
                 limit=query.limit,
             )
-            if page is None:
-                raise _not_found()
             return FilePage(
                 asset_id=asset_id,
                 row_version=page.row_version,
@@ -149,7 +143,6 @@ class AssetService:
                             height=row.height,
                             channels=row.channels,
                             pixel_representation=row.pixel_representation,
-                            cfa_pattern=row.cfa_pattern,
                             bit_depth=row.bit_depth,
                             sample_type=row.sample_type,
                         ),
@@ -171,6 +164,17 @@ class AssetService:
             asset = _asset(session, selector)
             relation = "derived_result" if query.relation is MISSING else query.relation
             after = self.tokens.scoped_key("references", AssetFilters(), query.after, (asset.id, relation))
+            if relation == "project":
+                refs, total = positions(session, asset.id, query.limit + 1, after)
+                key = refs[query.limit - 1].reference_id if len(refs) > query.limit else None
+                return ReferencePage(
+                    asset_id=asset.id,
+                    row_version=asset.row_version,
+                    counts={relation: total},
+                    items=refs[: query.limit],
+                    total=total,
+                    next_cursor=self.tokens.scoped_cursor("references", AssetFilters(), key, (asset.id, relation)),
+                )
             page = list_references(session, asset.id, relation, after=after, limit=query.limit)
             if page is None:
                 raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "relation_not_available"})
@@ -218,15 +222,18 @@ class AssetService:
             )
 
     def statistics(self, query: AssetStatisticsQuery) -> AssetStatistics:
-        filters = AssetFilters.model_validate(query.model_dump(exclude={"group_by"}, exclude_unset=True))
         with self.database.read() as session:
-            totals, groups = asset_statistics(session, filters, group_by=None if query.group_by is MISSING else query.group_by)
+            if query.project_id is not MISSING and query.project_folder_id is not MISSING:
+                folder(session, query.project_id, query.project_folder_id)
+            totals, groups = asset_statistics(session, query, group_by=None if query.group_by is MISSING else query.group_by)
             ids = [row.filter_id for row in groups if row.filter_id is not None]
             devices = get_devices_by_ids(session, ids)
             return AssetStatistics(
                 totals=AssetStatisticsTotal(**_statistics_values(totals)),
                 groups=[
-                    AssetStatisticsGroup(
+                    FrameRoleStatistics(**_statistics_values(row), frame_type=row.frame_type, role=row.role)
+                    if row.role is not None
+                    else AssetStatisticsGroup(
                         **_statistics_values(row),
                         filter_id=row.filter_id,
                         filter_name=devices[row.filter_id].name if row.filter_id in devices else None,
@@ -245,8 +252,10 @@ class AssetService:
                 if asset.row_version != data.expected_version:
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
                 tx.reference = {"resource_id": asset.id}
+                if data.role == "master" and asset.media_type != "image":
+                    raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "master_image_only"})
                 previous_equipment = (asset.camera_id, asset.primary_optics_id, asset.filter_id, asset.equipment_setup_id)
-                changed_fields = data.model_fields_set - {"expected_version", "equipment_basis", "historical", "confirmation"}
+                changed_fields = data.model_fields_set - {"expected_version", "equipment_basis", "historical"}
                 if data.name is not MISSING and data.name != asset.name:
                     duplicate_id = tx.session.scalar(
                         select(Asset.id)
@@ -267,8 +276,6 @@ class AssetService:
                     value = getattr(data, field)
                     if value is not MISSING:
                         setattr(asset, field, value)
-                if asset.role == "master" and asset.frame_type in CALIBRATION_MASTER_FRAME_TYPES and asset.calibration_enabled is None:
-                    asset.calibration_enabled = True
                 capture = data.capture_fields
                 if capture is not MISSING:
                     for target, source in (

@@ -8,11 +8,13 @@ from ..database.session import Database
 from ..storage.layout import StorageLayout
 from ..storage.media import ManagedMediaFiles
 from .assets import AssetService, AssetTokens
+from .assets.preview import AssetPreviewService
 from .equipment.devices import EquipmentService
 from .equipment.setups import EquipmentSetupService
 from .equipment.tokens import EquipmentTokens
 from .media import MediaRuntime
 from .media.runner import AssetOperationRunner
+from .projects import ProjectService
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +23,8 @@ class Services:
     equipment_setups: EquipmentSetupService
     assets: AssetService
     media: MediaRuntime
+    projects: ProjectService
+    preview: AssetPreviewService
 
 
 def build_services(
@@ -42,4 +46,11 @@ def build_services(
         settings=operation_runner.settings,
         runtime_id=runtime_id,
     )
-    return Services(EquipmentService(database, tokens), EquipmentSetupService(database, tokens), assets, media)
+    return Services(
+        EquipmentService(database, tokens),
+        EquipmentSetupService(database, tokens),
+        assets,
+        media,
+        ProjectService(database, assets.tokens),
+        AssetPreviewService(database, files),
+    )

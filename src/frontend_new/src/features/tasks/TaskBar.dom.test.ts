@@ -22,11 +22,11 @@ const operation = {
 it('reads accepted media tasks, displays detail and requests cancellation', async () => {
   const operations = vi.fn(async () => ({ items: [operation], total: 1, active_count: 1, next_cursor: null }))
   const cancelImport = vi.fn(async () => ({ operation_id: 7, status: 'cancelled', cancel_requested: true }))
-  const operationDetail = vi.fn(async () => ({ ...operation, status: 'cancelled', phase: 'finished', retryable_units: [], result: null }))
+  const operationDetail = vi.fn()
   const importReceipt = vi.fn(async () => ({
     ...operation, status: 'cancelled', phase: 'finished', planned_asset_count: 1, created_count: 1,
     failed_count: 0, remaining_count: 0, created: [{ unit_index: 0, asset_id: 9 }], failed: [], remaining: [],
-    next_cursor: null, total: 1,
+    next_cursor: null, total: 1, retryable_units: [],
   }))
   vi.mocked(mediaService).mockReturnValue({ operations, cancelImport, operation: operationDetail, importReceipt } as never)
   const owner = {
@@ -45,8 +45,8 @@ it('reads accepted media tasks, displays detail and requests cancellation', asyn
     expect(wrapper.text()).toContain('Queued')
     await wrapper.get('.task-open').trigger('click')
     await flushPromises()
-    expect(operationDetail).toHaveBeenCalledWith(7)
-    expect(importReceipt).toHaveBeenCalledWith(7)
+    expect(operationDetail).not.toHaveBeenCalled()
+    expect(importReceipt).toHaveBeenCalledExactlyOnceWith(7)
     expect(wrapper.get('dialog').element.open).toBe(true)
     expect(wrapper.get('.task-detail').text()).toContain('1 created, 0 failed, 0 remaining.')
     expect(wrapper.get('details').element.open).toBe(false)
@@ -66,14 +66,10 @@ it('looks up an uncertain import retry with the original key before allowing ano
   const original = { ...operation, retryable_units: [2], result: null }
   const retried = { ...operation, operation_id: 7, retryable_units: [], result: null }
   const operations = vi.fn(async () => ({ items: [operation], total: 1, active_count: 1, next_cursor: null }))
-  const operationDetail = vi.fn().mockResolvedValueOnce(original).mockResolvedValue(retried)
-  const importReceipt = vi.fn(async () => ({
-    ...operation, planned_asset_count: 1, created_count: 0, failed_count: 1, remaining_count: 0,
-    created: [], failed: [{ unit_index: 2 }], remaining: [], next_cursor: null, total: 1,
-  }))
+  const importReceipt = vi.fn().mockResolvedValueOnce(original).mockResolvedValue(retried)
   const retryImport = vi.fn().mockRejectedValue(new Error('response lost'))
   const lookup = vi.fn().mockRejectedValueOnce(new Error('not found')).mockResolvedValue(retried)
-  vi.mocked(mediaService).mockReturnValue({ operations, operation: operationDetail, importReceipt, retryImport, lookup } as never)
+  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt, retryImport, lookup } as never)
   const owner = {
     availableStorageTarget: () => target,
     state: computed(() => ({ phase: 'ready', snapshot: { runtime_id: 'runtime', storage: { instance_id: 'store' } } })),
@@ -113,14 +109,15 @@ it('keeps the retry status accessible when a running lookup returns while collap
   const original = { ...operation, status: 'partial', retryable_units: [2] }
   const completed = { ...operation, status: 'completed', retryable_units: [] }
   const operations = vi.fn().mockResolvedValue({ items: [original], total: 1, active_count: 0, next_cursor: null })
-  const operationDetail = vi.fn().mockResolvedValueOnce(original).mockResolvedValue(completed)
+  const operationDetail = vi.fn().mockResolvedValue(completed)
+  const importReceipt = vi.fn().mockResolvedValueOnce(original).mockResolvedValue(completed)
   const retryImport = vi.fn().mockRejectedValue(new Error('response lost'))
   let finishLookup!: () => void
   const lookup = vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(() => new Promise(resolve => {
     finishLookup = () => resolve({ ...operation, status: 'running' })
   }))
   vi.mocked(mediaService).mockReturnValue({
-    operations, operation: operationDetail, importReceipt: vi.fn().mockResolvedValue(original), retryImport, lookup,
+    operations, operation: operationDetail, importReceipt, retryImport, lookup,
   } as never)
   const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
   try {
@@ -137,7 +134,8 @@ it('keeps the retry status accessible when a running lookup returns while collap
     await wrapper.get('.toggle').trigger('click')
     finishLookup()
     await flushPromises()
-    expect(operationDetail).toHaveBeenCalledTimes(1)
+    expect(operationDetail).not.toHaveBeenCalled()
+    expect(importReceipt).toHaveBeenCalledTimes(1)
     await wrapper.get('.toggle').trigger('click')
     await flushPromises()
     expect(wrapper.get('dialog').element.open).toBe(false)
@@ -179,15 +177,11 @@ it('does not claim zero tasks on a failed initial read and retains the last reli
 
 it('removes the old retry action when the same operation ID is accepted but its detail cannot be read', async () => {
   const operations = vi.fn(async () => ({ items: [operation], total: 1, active_count: 1, next_cursor: null }))
-  const operationDetail = vi.fn().mockResolvedValueOnce({ ...operation, retryable_units: [2], result: null })
+  const importReceipt = vi.fn().mockResolvedValueOnce({ ...operation, retryable_units: [2] })
     .mockRejectedValueOnce(new Error('receipt unavailable'))
-    .mockResolvedValue({ ...operation, retryable_units: [], result: null })
-  const importReceipt = vi.fn(async () => ({
-    ...operation, planned_asset_count: 1, created_count: 0, failed_count: 1, remaining_count: 0,
-    created: [], failed: [{ unit_index: 2 }], remaining: [], next_cursor: null, total: 1,
-  }))
+    .mockResolvedValue({ ...operation, retryable_units: [] })
   const retryImport = vi.fn().mockResolvedValue({ operation_id: 7, kind: 'import', status: 'queued' })
-  vi.mocked(mediaService).mockReturnValue({ operations, operation: operationDetail, importReceipt, retryImport } as never)
+  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt, retryImport } as never)
   const owner = { availableStorageTarget: () => target, client: {} } as unknown as Owner
   const sync = { checkIdentity() {}, invalidateScope() {} } as unknown as Sync
   const wrapper = mount(TaskBar, { props: { owner, sync, refreshKey: 0 }, global: { plugins: [createFrontendI18n('en')] } })
@@ -200,12 +194,12 @@ it('removes the old retry action when the same operation ID is accepted but its 
     if (!retry) throw new Error('Expected a retry action')
     await retry.trigger('click')
     await flushPromises()
-    expect(operationDetail).toHaveBeenLastCalledWith(7)
+    expect(importReceipt).toHaveBeenLastCalledWith(7)
     expect(wrapper.find('.task-detail').exists()).toBe(false)
     expect(wrapper.get('[role="alert"]').text()).toContain('Could not read media tasks.')
     await wrapper.get('.task-open').trigger('click')
     await flushPromises()
-    expect(operationDetail).toHaveBeenCalledTimes(3)
+    expect(importReceipt).toHaveBeenCalledTimes(3)
     expect(wrapper.get('.task-detail').text()).toContain('Import #7')
     expect(wrapper.text()).not.toContain('Retry 1 failed item(s)')
     expect(retryImport).toHaveBeenCalledTimes(1)
@@ -218,12 +212,11 @@ it('verifies an unconfirmed export using a newly selected destination without ex
   const unconfirmed = { ...operation, operation_id: 15, kind: 'export' as const, status: 'unconfirmed' as const, cancellable: false, can_verify_export: true }
   const completed = { ...unconfirmed, status: 'completed' as const, phase: 'finished', can_verify_export: false }
   const operations = vi.fn(async () => ({ items: [unconfirmed], total: 1, active_count: 0, next_cursor: null }))
-  const operationDetail = vi.fn().mockResolvedValueOnce(unconfirmed).mockResolvedValue(completed)
+  const operationDetail = vi.fn()
   const exportDestination = vi.fn(async () => ({ destination: 'fresh-token', display_name: 'Export folder', expires_at_utc: '2026-12-18T10:05:00Z' }))
   const verifyExport = vi.fn(async () => ({ operation_id: 15, kind: 'export', status: 'queued' }))
-  const exportOperation = vi.fn(async () => ({
-    ...completed, asset_id: 9, file_count: 2, copied_count: 2, verified_bytes: 2048, output_name: 'M42',
-  }))
+  const files = { asset_id: 9, file_count: 2, copied_count: 2, verified_bytes: 2048, output_name: 'M42' }
+  const exportOperation = vi.fn().mockResolvedValueOnce({ ...unconfirmed, ...files }).mockResolvedValue({ ...completed, ...files })
   const exportAsset = vi.fn()
   vi.mocked(mediaService).mockReturnValue({ operations, operation: operationDetail, exportDestination, verifyExport, exportOperation, exportAsset } as never)
   const owner = {
@@ -245,13 +238,16 @@ it('verifies an unconfirmed export using a newly selected destination without ex
     await flushPromises()
     await wrapper.get('.task-open').trigger('click')
     await flushPromises()
+    expect(exportOperation).toHaveBeenCalledExactlyOnceWith(15)
+    expect(operationDetail).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Needs verification')
+    expect(wrapper.text()).toContain('does not compare contents')
     await wrapper.get('input').setValue('D:/Export')
     await button('Verify existing export').trigger('click')
     await flushPromises()
     expect(exportDestination).toHaveBeenCalledWith('D:/Export')
     expect(verifyExport).toHaveBeenCalledWith(15, 'fresh-token')
-    expect(exportOperation).toHaveBeenCalledWith(15)
+    expect(exportOperation).toHaveBeenCalledTimes(2)
     expect(exportAsset).not.toHaveBeenCalled()
     const detailText = wrapper.get('.task-detail').text()
     expect(detailText).toContain('Completed')
@@ -298,9 +294,9 @@ it('isolates lost retries by instance and recovers the original key after reconn
   const lookup = vi.fn().mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce({ ...original, operation_id: 99 })
     .mockResolvedValueOnce(original)
-  const operationDetail = vi.fn().mockResolvedValue(original)
+  const importReceipt = vi.fn().mockResolvedValue(original)
   vi.mocked(mediaService).mockReturnValue({
-    operations, operation: operationDetail, importReceipt: vi.fn().mockResolvedValue(original), retryImport, lookup,
+    operations, importReceipt, retryImport, lookup,
   } as never)
   let wrapper = mountTasks(owner)
   const retry = async () => {
@@ -335,7 +331,7 @@ it('isolates lost retries by instance and recovers the original key after reconn
     await wrapper.get('.retry-pending button').trigger('click')
     await flushPromises()
     expect(lookup).toHaveBeenLastCalledWith('import', key, 7)
-    expect(operationDetail).not.toHaveBeenCalledWith(99)
+    expect(importReceipt).not.toHaveBeenCalledWith(99)
     await wrapper.get('.retry-pending button').trigger('click')
     await flushPromises()
     expect(wrapper.find('.retry-pending').exists()).toBe(false)
@@ -349,7 +345,7 @@ it('isolates lost retries by instance and recovers the original key after reconn
 it('previews replacement files for one original unit and retries only with the latest checked plan', async () => {
   const original = { ...operation, status: 'blocked', cancellable: false, retryable_units: [2, 5] }
   const operations = vi.fn().mockResolvedValue({ items: [original], total: 1, active_count: 0, next_cursor: null })
-  const operationDetail = vi.fn().mockResolvedValueOnce(original).mockResolvedValue({ ...operation, retryable_units: [] })
+  const importReceipt = vi.fn().mockResolvedValueOnce(original).mockResolvedValue({ ...operation, retryable_units: [] })
   const retryImport = vi.fn().mockRejectedValueOnce(new ApiError({
     kind: 'http', code: 'INVALID_REQUEST', status: 422, details: { reason: 'retry_source_reselection_required' },
   })).mockResolvedValue({ operation_id: 7, kind: 'import', status: 'queued' })
@@ -361,7 +357,7 @@ it('previews replacement files for one original unit and retries only with the l
   const cancelPreview = vi.fn().mockResolvedValue(null)
   const commit = vi.fn()
   vi.mocked(mediaService).mockReturnValue({
-    operations, operation: operationDetail, importReceipt: vi.fn().mockResolvedValue(original),
+    operations, importReceipt,
     retryImport, preview, readPlan, cancelPreview, commit,
   } as never)
   const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
@@ -379,21 +375,24 @@ it('previews replacement files for one original unit and retries only with the l
     await click('Retry 2 failed')
     await wrapper.get('.retry-source textarea').setValue('D:/bad.fit')
     await click('Start check')
-    expect(wrapper.get('.retry-source').text()).toContain('unreadable')
+    expect(wrapper.get('.retry-source').text()).toContain('File cannot be read')
+    expect(wrapper.get('.retry-source').text()).not.toContain('unreadable')
     expect(wrapper.text()).not.toContain('Retry 1 failed')
     await wrapper.get('.retry-source textarea').setValue('D:/good.fit')
     expect(cancelPreview).toHaveBeenCalledWith('old')
     await click('Start check')
-    expect(preview.mock.calls[1][0]).toEqual({ media_type: 'image', source: { kind: 'host_paths', paths: ['D:/good.fit'] }, order: 'explicit' })
+    expect(preview.mock.calls[1][0]).toEqual({ media_type: 'image', source: { kind: 'host_paths', paths: ['D:/good.fit'] },
+      order: 'explicit', retry_for: { operation_id: 7, unit_index: 2 } })
     await click('Refresh check status')
     expect(readPlan.mock.calls[0][0]).toBe('replacement')
     expect(retryImport).toHaveBeenCalledTimes(1)
-    await click('Retry 1 failed')
+    expect(wrapper.get('.retry-source').text()).toContain('Use D:/good.fit in place of item #2 in import #7?')
+    await click('Confirm replacement and retry')
     expect(retryImport).toHaveBeenLastCalledWith(7, [2], expect.any(String), 'replacement')
     expect(retryImport.mock.calls[1][2]).not.toBe(retryImport.mock.calls[0][2])
     expect(cancelPreview).toHaveBeenCalledTimes(1)
     expect(commit).not.toHaveBeenCalled()
-    expect(operationDetail).toHaveBeenLastCalledWith(7)
+    expect(importReceipt).toHaveBeenLastCalledWith(7)
   } finally {
     wrapper.unmount()
   }
@@ -431,6 +430,50 @@ it('pauses polling while hidden and resumes at the current panel rate until unmo
   expect(operations).toHaveBeenCalledTimes(5)
 })
 
+it.each([{ operation_id: 8 }, { kind: 'export' }])('rejects a mismatched import receipt %j', async mismatch => {
+  const operations = vi.fn().mockResolvedValue({ items: [operation], total: 1, active_count: 1, next_cursor: null })
+  const importReceipt = vi.fn().mockResolvedValue({ ...operation, ...mismatch, retryable_units: [0] })
+  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt } as never)
+  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  try {
+    await wrapper.get('.toggle').trigger('click')
+    await flushPromises()
+    await wrapper.get('.task-open').trigger('click')
+    await flushPromises()
+    expect(importReceipt).toHaveBeenCalledExactlyOnceWith(7)
+    expect(wrapper.find('.task-detail').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Could not read media tasks.')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('merges import diagnostics and takes retry permission from the latest receipt page', async () => {
+  const row = { ...operation, status: 'partial', cancellable: false, processed: 2, total: 2 }
+  const operations = vi.fn().mockResolvedValue({ items: [row], total: 1, active_count: 0, next_cursor: null })
+  const summary = { ...row, planned_asset_count: 2, created_count: 1, failed_count: 1, remaining_count: 0, remaining: [] }
+  const importReceipt = vi.fn()
+    .mockResolvedValueOnce({ ...summary, created: [{ unit_index: 0, asset_id: 42 }], failed: [], retryable_units: [1], next_cursor: 'next' })
+    .mockResolvedValueOnce({ ...summary, created: [], failed: [{ unit_index: 1, code: 'FAILED' }], retryable_units: [], next_cursor: null })
+  vi.mocked(mediaService).mockReturnValue({ operations, importReceipt } as never)
+  const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
+  try {
+    await wrapper.get('.toggle').trigger('click')
+    await flushPromises()
+    await wrapper.get('.task-open').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Retry 1 failed')
+    await wrapper.findAll('.task-detail button').find(button => button.text() === 'Load more')!.trigger('click')
+    await flushPromises()
+    expect(importReceipt.mock.calls).toEqual([[7], [7, 'next']])
+    expect(wrapper.text()).not.toContain('Retry 1 failed')
+    expect(wrapper.get('details').text()).toContain('42')
+    expect(wrapper.get('details').text()).toContain('FAILED')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('ignores a late import receipt after switching to a library with the same operation ID', async () => {
   const current = shallowRef(target)
   const operations = vi.fn().mockResolvedValue({ items: [operation], total: 1, active_count: 1, next_cursor: null })
@@ -464,10 +507,10 @@ it('ignores a late import receipt after switching to a library with the same ope
 it('reaches an older operation using the server cursor and preserves loaded history on refresh', async () => {
   const items = Array.from({ length: 50 }, (_, i) => ({ ...operation, operation_id: 51 - i }))
   const operations = vi.fn(async ({ after }: { after?: string }) => ({
-    items: after ? [{ ...operation, operation_id: 1 }] : items,
+    items: after ? [{ ...operation, kind: 'repair', operation_id: 1 }] : items,
     total: 51, active_count: 1, next_cursor: after ? null : 'older',
   }))
-  const detail = vi.fn().mockResolvedValue({ ...operation, operation_id: 1, retryable_units: [] })
+  const detail = vi.fn().mockResolvedValue({ ...operation, kind: 'repair', operation_id: 1, retryable_units: [], result: { file_id: 8 } })
   vi.mocked(mediaService).mockReturnValue({ operations, operation: detail, importReceipt: vi.fn() } as never)
   const wrapper = mountTasks({ availableStorageTarget: () => target, client: {} } as unknown as Owner)
   try {
@@ -480,7 +523,9 @@ it('reaches an older operation using the server cursor and preserves loaded hist
     await flushPromises()
     expect(wrapper.findAll('.task-open')).toHaveLength(51)
     await wrapper.findAll('.task-open')[50]!.trigger('click')
-    expect(detail).toHaveBeenCalledWith(1)
+    await flushPromises()
+    expect(detail).toHaveBeenCalledExactlyOnceWith(1)
+    expect(wrapper.get('details').text()).toContain('file_id')
   } finally {
     wrapper.unmount()
   }
@@ -496,7 +541,6 @@ it('locks reselected append files to the original sequence and version', async (
   const retryImport = vi.fn().mockResolvedValue({ operation_id: 7, kind: 'import', status: 'queued' })
   vi.mocked(mediaService).mockReturnValue({
     operations: vi.fn().mockResolvedValue({ items: [row], total: 1, active_count: 0, next_cursor: null }),
-    operation: vi.fn().mockResolvedValue(row),
     importReceipt: vi.fn().mockResolvedValue({ ...row, ...append, added_count: null, file_count: null, row_version: null }),
     preview, retryImport, cancelPreview: vi.fn().mockResolvedValue(null),
   } as never)
@@ -510,7 +554,7 @@ it('locks reselected append files to the original sequence and version', async (
     await wrapper.get('.retry-source textarea').setValue('D:/frame.fit')
     await wrapper.findAll('.retry-source button').find(button => button.text().includes('Start check'))!.trigger('click')
     await flushPromises()
-    expect(preview.mock.calls[0][0]).toMatchObject({ media_type: 'sequence', append_to: append })
+    expect(preview.mock.calls[0][0]).toMatchObject({ media_type: 'sequence', append_to: append, retry_for: { operation_id: 7, unit_index: 0 } })
     await wrapper.findAll('.retry-source button').at(-1)!.trigger('click')
     await flushPromises()
     expect(retryImport).toHaveBeenCalledWith(7, [0], expect.any(String), 'new')

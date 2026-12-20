@@ -19,14 +19,9 @@ const forbidden = {
 const views = {
   'sidebar/Sidebar.vue': [
     'assets/AssetsPage.vue', 'equipment/EquipmentPage.vue', 'mcp/components/McpConnectionPopover.vue',
-    'nodes/NodesPage.vue', 'projects/ProjectsPage.vue', 'settings/SettingsPage.vue', 'tasks/TaskBar.vue',
+    'nodes/NodesPage.vue', 'assets/projects/ProjectsPage.vue', 'settings/SettingsPage.vue', 'tasks/TaskBar.vue',
   ],
-  'assets/AssetsPage.vue': ['calibration/CalibrationPage.vue', 'captureSessions/CaptureSessionsPage.vue'],
 }
-const previewConsumers = new Set([
-  'assets/components/AssetLibrary.vue', 'projects/ProjectsPage.vue',
-  'calibration/CalibrationPage.vue', 'captureSessions/CaptureSessionsPage.vue',
-])
 
 function violation(file, target) {
   if (/^(?:\.\.\/tests\/)|\.(?:test|spec)(?:\.ts)?$/.test(target))
@@ -40,7 +35,6 @@ function violation(file, target) {
   if (layer !== 'features' || dependency !== 'features' || feature === other) return
   const owner = file.slice('features/'.length)
   if (views[owner]?.includes(target.slice('features/'.length))) return
-  if (other === 'preview' && previewConsumers.has(owner)) return
   return 'Keep feature internals private. Compose views at their owning page or pass props and events.'
 }
 

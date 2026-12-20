@@ -25,7 +25,7 @@ def test_official_discovery_and_strict_arguments(tmp_path):
                 "call_tool",
             }
             categories = (await client.call_tool("list_tool_categories", {})).structured_content["categories"]
-            assert {item["name"] for item in categories} == {"equipment", "assets"}
+            assert {item["name"] for item in categories} == {"equipment", "assets", "projects"}
             assert all(set(item) == {"name", "description"} for item in categories)
             tools = (await client.call_tool("list_category_tools", {"category": "equipment"})).structured_content["tools"]
             assert len(tools) == 14 and "MISSING" not in json.dumps(tools)

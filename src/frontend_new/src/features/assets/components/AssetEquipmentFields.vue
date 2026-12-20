@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import AssetSummaryRow from './AssetSummaryRow.vue'
-import { computed, ref } from 'vue'
+import FormItem from '@/shared/components/FormItem.vue'
+import SettingGroup from '@/shared/components/SettingGroup.vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Input } from '@/shared/ui'
 import type { useAssetLibrary } from '../composables/useAssetLibrary'
 
+const prefix = useId()
 const props = defineProps<{ editor: ReturnType<typeof useAssetLibrary>['equipment']; disabled: boolean }>()
 const { t } = useI18n()
 const editor = computed(() => props.editor)
@@ -41,35 +44,37 @@ function load(event: Event) {
       <label class="history">
         <input v-model="editor.historical" type="checkbox">{{ t('assetHistoricalEquipment') }}
       </label>
-      <label>{{ t('equipmentSetup') }}
-        <select v-model="editor.selection.equipment_setup_id" :class="selectClass" :aria-label="t('equipmentSetup')"
-          :disabled="!editor.setups && !editor.selection.equipment_setup_id">
-          <option :value="null">{{ t('notSet') }}</option>
-          <option v-if="editor.selection.equipment_setup_id && !editor.setups?.some(item => item.id === editor.selection.equipment_setup_id)"
-            :value="editor.selection.equipment_setup_id" disabled>#{{ editor.selection.equipment_setup_id }}</option>
-          <option v-for="item in editor.setups?.filter(row => matches(row, editor.selection.equipment_setup_id))" :key="item.id" :value="item.id" :disabled="item.status === 'inactive' && !editor.historical">
-            {{ item.name }} · {{ item.summary.camera }}{{ item.status === 'inactive' ? ' · ' + t('inactive') : '' }}
-          </option>
-        </select>
-      </label>
-      <p v-if="editor.detached">{{ t('assetDetachSetup') }}</p>
-      <ul v-if="members.length">
-        <li v-for="member in members" :key="member.id">
-          {{ t(member.equipment_type) }} · {{ member.name }} · {{ member.product_name }}{{ member.status === 'inactive' ? ' · ' + t('inactive') : '' }}
-        </li>
-      </ul>
-      <label v-for="group in groups" :key="group.key">{{ t(group.label) }}
-        <select v-model="editor.selection[group.key]" :class="selectClass" :aria-label="t(group.label)" :disabled="!group.ready">
-          <option :value="null">{{ t('notSet') }}</option>
-          <option v-if="editor.selection[group.key] && !group.items.some(item => item.id === editor.selection[group.key])"
-            :value="editor.selection[group.key]" disabled>
-            {{ group.key === 'filter_id' ? outsideFilter?.name : '' }} #{{ editor.selection[group.key] }}
-          </option>
-          <option v-for="item in group.items.filter(row => matches(row, editor.selection[group.key]))" :key="item.id" :value="item.id" :disabled="item.status === 'inactive' && !editor.historical">
-            {{ item.name }} · {{ item.product_name }}{{ item.status === 'inactive' ? ' · ' + t('inactive') : '' }}
-          </option>
-        </select>
-      </label>
+      <SettingGroup responsive>
+        <FormItem :id="prefix + '-setup'" v-slot="{ control }" :label="t('equipmentSetup')">
+          <select v-bind="control" v-model="editor.selection.equipment_setup_id" :class="selectClass" :aria-label="t('equipmentSetup')"
+            :disabled="!editor.setups && !editor.selection.equipment_setup_id">
+            <option :value="null">{{ t('notSet') }}</option>
+            <option v-if="editor.selection.equipment_setup_id && !editor.setups?.some(item => item.id === editor.selection.equipment_setup_id)"
+              :value="editor.selection.equipment_setup_id" disabled>#{{ editor.selection.equipment_setup_id }}</option>
+            <option v-for="item in editor.setups?.filter(row => matches(row, editor.selection.equipment_setup_id))" :key="item.id" :value="item.id" :disabled="item.status === 'inactive' && !editor.historical">
+              {{ item.name }} · {{ item.summary.camera }}{{ item.status === 'inactive' ? ' · ' + t('inactive') : '' }}
+            </option>
+          </select>
+        </FormItem>
+        <p v-if="editor.detached">{{ t('assetDetachSetup') }}</p>
+        <ul v-if="members.length">
+          <li v-for="member in members" :key="member.id">
+            {{ t(member.equipment_type) }} · {{ member.name }} · {{ member.product_name }}{{ member.status === 'inactive' ? ' · ' + t('inactive') : '' }}
+          </li>
+        </ul>
+        <FormItem v-for="group in groups" :key="group.key" :id="prefix + group.key" v-slot="{ control }" :label="t(group.label)">
+          <select v-bind="control" v-model="editor.selection[group.key]" :class="selectClass" :aria-label="t(group.label)" :disabled="!group.ready">
+            <option :value="null">{{ t('notSet') }}</option>
+            <option v-if="editor.selection[group.key] && !group.items.some(item => item.id === editor.selection[group.key])"
+              :value="editor.selection[group.key]" disabled>
+              {{ group.key === 'filter_id' ? outsideFilter?.name : '' }} #{{ editor.selection[group.key] }}
+            </option>
+            <option v-for="item in group.items.filter(row => matches(row, editor.selection[group.key]))" :key="item.id" :value="item.id" :disabled="item.status === 'inactive' && !editor.historical">
+              {{ item.name }} · {{ item.product_name }}{{ item.status === 'inactive' ? ' · ' + t('inactive') : '' }}
+            </option>
+          </select>
+        </FormItem>
+      </SettingGroup>
       <p v-if="editor.loading" role="status">{{ t('deviceLoading') }}</p>
       <template v-else>
         <p v-if="!editor.devices" role="alert">{{ t('failedList') }}</p>
@@ -87,9 +92,7 @@ function load(event: Event) {
 
 <style scoped>
 .asset-equipment { min-width: 0; overflow-wrap: anywhere; }
-fieldset, label { display: grid; gap: .375rem; min-width: 0; }
-fieldset { border: none; padding: .5rem 0; }
+fieldset { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; gap: .375rem; min-width: 0; border: none; padding: .5rem 0; }
 .history { display: flex; align-items: center; }
-@container (min-width: 30rem) { fieldset { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .75rem; } fieldset > :not(label), .history { grid-column: 1 / -1; } }
 select { box-sizing: border-box; text-overflow: ellipsis; }
 </style>

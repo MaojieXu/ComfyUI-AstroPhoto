@@ -58,7 +58,7 @@ def make_media(database, asset_service, asset_files):
     return create
 
 
-def probe_fits(_path, _media_type, *, max_probe_units):
+def probe_fits(_path, _media_type, *, original_name=None):
     facts = decoding.MediaFacts(
         file_format="fits",
         size_bytes=12,
@@ -66,7 +66,6 @@ def probe_fits(_path, _media_type, *, max_probe_units):
         height=2,
         channels=1,
         pixel_representation="mono",
-        cfa_pattern=None,
         bit_depth=16,
         sample_type="int16",
         media_properties={"hdu_count": 1},

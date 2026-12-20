@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import FormLayout from '@/shared/components/FormLayout.vue'
+import FormActions from '@/shared/components/FormActions.vue'
+import ResourceDetailHeader from '@/shared/components/ResourceDetailHeader.vue'
 import { computed, inject, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError } from '@/api/errors'
@@ -88,93 +91,68 @@ onMounted(() => form.value?.querySelector<HTMLInputElement>('#ap-product_name')?
 
 <template>
   <form ref="form" novalidate :aria-busy="!!pending" @submit.prevent="submit" @keydown.stop>
-    <header class="ap-sticky-heading">
-      <Button type="button" variant="muted-textonly" size="icon" icon="icon-[lucide--arrow-left]" :disabled="busy" :aria-label="t('back')" @click="cancel" />
-      <h3 class="ap-heading">{{ title }}</h3>
-    </header>
-    <SettingGroup :title="t('basicInfo')">
-      <FormItem id="ap-device-type" v-slot="{ control }" :label="t('type')" :error="errors.equipment_type && t(errors.equipment_type)">
-        <SingleSelect v-bind="control" size="lg" :disabled="locked || fixedKind || !canChange" :accessible-label="t('type')" :model-value="draft.equipment_type" :options @update:model-value="changeType" />
-      </FormItem>
-      <small v-if="latest && current() && !canChange">
-        {{ t(latest.has_capture_references ? 'captureLock' : latest.usage_summary.length ? 'setupLock' : 'typeLocked') }}
-        {{ latest.usage_summary.map(item => item.name).join(', ') }}
-        <Button v-if="correctionBlocked" size="sm" type="button" variant="secondary"
-          @click="switchKind(latest.equipment_type)">{{ t('undoType') }}</Button>
-      </small>
-      <FormItem
-        v-for="key in (['product_name', 'name'] as const)"
-        :id="'ap-' + key"
-        :key="key"
-        v-slot="{ control }"
-        :label="t(key === 'name' ? 'name' : 'model')"
-        required
-        :error="errors[key] && t(errors[key], { limit: limits[key] })"
-      >
-        <Input
-          v-bind="control"
-          :model-value="draft[key]"
-          :disabled="locked"
-          autocomplete="off"
-          @update:model-value="update(key, String($event ?? ''))"
-        />
-      </FormItem>
-      <FormItem v-if="draft.equipment_type === 'camera'" id="ap-cfa" v-slot="{ control }" :label="t('cfa')" :error="errors.cfa_pattern && t(errors.cfa_pattern)">
-        <SingleSelect v-bind="control" size="lg" :disabled="locked" :accessible-label="t('cfa')" :options="arrays"
-          :model-value="draft.cfa_pattern ?? 'unspecified'" @update:model-value="update('cfa_pattern', patterns.find(p => p === $event) ?? null)" />
-      </FormItem>
-      <FormItem id="ap-notes" v-slot="{ control }" :label="t('notes')" :error="errors.notes && t(errors.notes, { limit: limits.notes })">
-        <Textarea
-          v-bind="control"
-          :model-value="draft.notes ?? ''"
-          :disabled="locked"
-          @update:model-value="update('notes', String($event ?? '') || null)"
-        />
-      </FormItem>
-    </SettingGroup>
-    <div v-if="message" role="alert" tabindex="-1">
-      <p>{{ t(message) }}</p>
-      <RequestReference :error="readFailure ?? failure" />
-      <Button v-if="unconfirmed && sameLibrary" size="md" type="button" variant="secondary" :disabled="busy" @click="verify">{{ t('verifySave') }}</Button>
-      <Button v-else-if="readFailure && sameLibrary" type="button" size="md" variant="secondary" @click="retry?.()">{{ t('retry') }}</Button>
-      <Button v-else-if="conflict && sameLibrary" size="md" type="button" variant="secondary" :disabled="busy" @click="refresh">{{ t('reload') }}</Button>
-      <Button v-else-if="sameLibrary && active !== authorized" size="md" type="button" variant="secondary" :disabled="busy" @click="resume">{{ t('continueDraft') }}</Button>
-    </div>
-    <RequestReference v-else-if="failure" :error="failure" />
-    <footer>
-      <Button size="md" type="button" variant="secondary" :disabled="busy" @click="cancel">{{ t('cancelEdit') }}</Button>
-      <Button size="md" type="submit" variant="primary" :disabled="locked || !dirty || !canSave">
-        {{ t(pending === 'save' ? 'saving' : 'save') }}
-      </Button>
-    </footer>
+    <ResourceDetailHeader :title :back-disabled="busy" @back="cancel" />
+    <FormLayout>
+      <SettingGroup responsive :title="t('basicInfo')">
+        <FormItem id="ap-device-type" v-slot="{ control }" :label="t('type')" :error="errors.equipment_type && t(errors.equipment_type)">
+          <SingleSelect v-bind="control" size="lg" :disabled="locked || fixedKind || !canChange" :accessible-label="t('type')" :model-value="draft.equipment_type" :options @update:model-value="changeType" />
+        </FormItem>
+        <small v-if="latest && current() && !canChange">
+          {{ t(latest.has_capture_references ? 'captureLock' : latest.usage_summary.length ? 'setupLock' : 'typeLocked') }}
+          {{ latest.usage_summary.map(item => item.name).join(', ') }}
+          <Button v-if="correctionBlocked" size="sm" type="button" variant="secondary"
+            @click="switchKind(latest.equipment_type)">{{ t('undoType') }}</Button>
+        </small>
+        <FormItem
+          size="text"
+          v-for="key in (['product_name', 'name'] as const)"
+          :id="'ap-' + key"
+          :key="key"
+          v-slot="{ control }"
+          :label="t(key === 'name' ? 'name' : 'model')"
+          required
+          :error="errors[key] && t(errors[key], { limit: limits[key] })"
+        >
+          <Input
+            v-bind="control"
+            :model-value="draft[key]"
+            :disabled="locked"
+            autocomplete="off"
+            @update:model-value="update(key, String($event ?? ''))"
+          />
+        </FormItem>
+        <FormItem v-if="draft.equipment_type === 'camera'" id="ap-cfa" v-slot="{ control }" :label="t('cfa')" :error="errors.cfa_pattern && t(errors.cfa_pattern)">
+          <SingleSelect v-bind="control" size="lg" :disabled="locked" :accessible-label="t('cfa')" :options="arrays"
+            :model-value="draft.cfa_pattern ?? 'unspecified'" @update:model-value="update('cfa_pattern', patterns.find(p => p === $event) ?? null)" />
+        </FormItem>
+        <FormItem size="notes" id="ap-notes" v-slot="{ control }" :label="t('notes')" :error="errors.notes && t(errors.notes, { limit: limits.notes })">
+          <Textarea
+            v-bind="control"
+            :model-value="draft.notes ?? ''"
+            :disabled="locked"
+            @update:model-value="update('notes', String($event ?? '') || null)"
+          />
+        </FormItem>
+      </SettingGroup>
+      <div v-if="message" role="alert" tabindex="-1">
+        <p>{{ t(message) }}</p>
+        <RequestReference :error="readFailure ?? failure" />
+        <Button v-if="unconfirmed && sameLibrary" size="md" type="button" variant="secondary" :disabled="busy" @click="verify">{{ t('verifySave') }}</Button>
+        <Button v-else-if="readFailure && sameLibrary" type="button" size="md" variant="secondary" @click="retry?.()">{{ t('retry') }}</Button>
+        <Button v-else-if="conflict && sameLibrary" size="md" type="button" variant="secondary" :disabled="busy" @click="refresh">{{ t('reload') }}</Button>
+        <Button v-else-if="sameLibrary && active !== authorized" size="md" type="button" variant="secondary" :disabled="busy" @click="resume">{{ t('continueDraft') }}</Button>
+      </div>
+      <RequestReference v-else-if="failure" :error="failure" />
+      <FormActions :cancel-label="t('cancelEdit')" :cancel-disabled="busy" @cancel="cancel">
+        <Button size="md" type="submit" variant="primary" :disabled="locked || !dirty || !canSave">
+          {{ t(pending === 'save' ? 'saving' : 'save') }}
+        </Button>
+      </FormActions>
+    </FormLayout>
   </form>
 </template>
 
 <style scoped>
-header, footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-header { margin-bottom: 0.75rem; }
-form :deep(.ap-setting-group + .ap-setting-group) {
-  margin-top: 1.5rem;
-  padding-top: 1.5rem;
-}
-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  justify-content: flex-end;
-  margin-top: 1.5rem;
-  border-top: 1px solid var(--border);
-  padding-block: 0.75rem;
-  background: var(--background);
-}
-form :deep(input), form :deep(textarea) {
-  scroll-margin-block: 2rem 6rem;
-}
 [role="alert"] {
   color: var(--destructive);
   margin-top: 1rem;

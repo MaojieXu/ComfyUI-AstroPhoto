@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed } from 'vue'
-import { ApiError } from '@/api/errors'
 import RequestReference from '@/runtime/components/RequestReference.vue'
 import ResourceDetailFields from '@/shared/components/ResourceDetailFields.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
@@ -41,10 +40,7 @@ const fields = computed(() => {
     <div v-if="failure" role="alert">
       {{ t('assetFileFailure') }}
       <Button variant="secondary" size="sm" @click="library.retryFiles()">{{ t('retry') }}</Button>
-      <details v-if="failure instanceof ApiError">
-        <summary>{{ t('assetDiagnostics') }}</summary>
-        <code>{{ failure.code }}</code> <RequestReference :error="failure" />
-      </details>
+      <RequestReference :error="failure" />
     </div>
     <p v-else-if="!page" role="status">{{ t('loadingAssets') }}</p>
     <ResourceDetailFields v-else-if="single" :items="fields" />

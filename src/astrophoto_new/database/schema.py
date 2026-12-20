@@ -68,8 +68,15 @@ def _check_constraints(inspector: Inspector, table: Table, stage: str, dialect) 
     if not expected_checks.issubset(actual_checks):
         raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "check_constraint_missing"))
 
-    expected_indexes = {(tuple(index.columns.keys()), bool(index.unique)) for index in table.indexes}
-    actual_indexes = {(tuple(index["column_names"]), bool(index["unique"])) for index in inspector.get_indexes(table.name)}
+    # A partial unique index enforces one root per project, not one folder per project.
+    expected_indexes = {
+        (tuple(index.columns.keys()), bool(index.unique), _normalized_sql(str(index.dialect_options["sqlite"]["where"])))
+        for index in table.indexes
+    }
+    actual_indexes = {
+        (tuple(index["column_names"]), bool(index["unique"]), _normalized_sql(str(index.get("dialect_options", {}).get("sqlite_where"))))
+        for index in inspector.get_indexes(table.name)
+    }
     if not expected_indexes.issubset(actual_indexes):
         raise AstroPhotoError(ErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=FailureEvidence(stage, "index_missing"))
 

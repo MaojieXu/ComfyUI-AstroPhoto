@@ -2,7 +2,7 @@ import type { ApiClient } from '@/api/client'
 import type { RequestTarget } from '@/api/types'
 type StorageTarget = Extract<RequestTarget, { scope: 'storage' }>
 import type { AcceptedOperation, AssetDeletionImpact, CancelReceipt, DeleteReceipt, ExportReceipt, FrameDeleteReceipt, FrameDeletionImpact, ImportInput, ImportOperationReceipt, ImportPlan, MediaCapabilities, OpenFolderResult, OperationDetail, OperationPage } from '@/api/media/mediaTypes'
-import { parseAcceptedOperation, parseAssetDeletionImpact, parseCancelReceipt, parseDeleteReceipt, parseExportReceipt, parseFrameDeleteReceipt, parseFrameDeletionImpact, parseImportOperationReceipt, parseImportPlan, parseMediaCapabilities, parseOpenFolderResult, parseOperationDetail, parseOperationPage } from '@/api/media/mediaSchema'
+import { parseAcceptedOperation, parseAssetDeletionImpact, parseCancelReceipt, parseDeleteReceipt, parseExportReceipt, parseFrameDeleteReceipt, parseFrameDeletionImpact, parseImportOperationReceipt, parseImportPlan, parseMediaCapabilities, parseOpenFolderResult, parseOperationDetail, parseOperationPage, parseRepairPreview } from '@/api/media/mediaSchema'
 
 const capabilitiesPath = '/media/capabilities'
 const uploadsPath = '/asset-uploads'
@@ -32,8 +32,8 @@ export function mediaService(client: ApiClient, target: StorageTarget) {
       })
     },
 
-    releaseUpload(uploadId: string, signal?: AbortSignal): Promise<unknown> {
-      return client.json(uploadsPath + '/' + encodeURIComponent(uploadId), { target, signal, method: 'DELETE' })
+    releaseUploads(uploadIds: string[], signal?: AbortSignal): Promise<unknown> {
+      return client.json(uploadsPath + '/release', { target, signal, method: 'POST', body: { upload_ids: uploadIds } })
     },
 
     preview(input: ImportInput, signal?: AbortSignal): Promise<ImportPlan> {
@@ -174,10 +174,18 @@ export function mediaService(client: ApiClient, target: StorageTarget) {
       })
     },
 
-    repairFile(assetId: number, fileId: number, expectedVersion: number, sourcePath: string, idempotencyKey: string, signal?: AbortSignal): Promise<AcceptedOperation> {
+    previewRepair(assetId: number, fileId: number, expectedVersion: number, sourcePath: string, idempotencyKey: string, signal?: AbortSignal) {
       return client.json(`/assets/${assetId}/files/${fileId}/repairs`, {
         target, signal, method: 'POST',
         body: { expected_version: expectedVersion, source: { kind: 'host_paths', paths: [sourcePath] }, idempotency_key: idempotencyKey },
+        parse: parseRepairPreview,
+      })
+    },
+
+    repairFile(assetId: number, fileId: number, expectedVersion: number, sourcePath: string, idempotencyKey: string, confirmation: string, signal?: AbortSignal): Promise<AcceptedOperation> {
+      return client.json(`/assets/${assetId}/files/${fileId}/repairs`, {
+        target, signal, method: 'POST',
+        body: { expected_version: expectedVersion, source: { kind: 'host_paths', paths: [sourcePath] }, idempotency_key: idempotencyKey, confirmation },
         parse: parseAcceptedOperation,
       })
     },

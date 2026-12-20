@@ -1,11 +1,10 @@
 import os
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 from uuid import uuid4
 
 import pytest
 
-from astrophoto_new.storage.media import uploads
+from astrophoto_new.storage.media import FileIdentity, reading, uploads
 
 
 def test_upload_paths_are_uuid_scoped_and_release_only_owned_regular_files(media_files):
@@ -13,7 +12,7 @@ def test_upload_paths_are_uuid_scoped_and_release_only_owned_regular_files(media
     path = uploads.upload_path(media_files, upload_id)
     assert path.parent.name == "uploads"
     path.write_bytes(b"upload")
-    uploads.release_upload(media_files, upload_id)
+    uploads.release_upload(media_files, upload_id, reading.source_fingerprint(path))
     assert not path.exists()
     with pytest.raises(ValueError):
         uploads.upload_path(media_files, "../outside")
@@ -27,9 +26,16 @@ def test_upload_writer_streams_and_verifies_content(media_files):
     result = writer.finish()
     assert result.upload_id == upload_id
     assert result.size_bytes == len(b"fits-upload")
-    assert result.sha256 == sha256(b"fits-upload").hexdigest()
+    identity = FileIdentity(**result.fingerprint)
+    assert identity == reading.source_fingerprint(uploads.upload_path(media_files, upload_id))
     assert uploads.upload_path(media_files, upload_id).read_bytes() == b"fits-upload"
-    uploads.release_upload(media_files, upload_id)
+    path = uploads.upload_path(media_files, upload_id)
+    replacement = path.with_suffix(".new")
+    replacement.write_bytes(b"fits-upload")
+    replacement.replace(path)
+    with pytest.raises(ValueError, match="identity changed"):
+        uploads.release_upload(media_files, upload_id, identity)
+    assert path.exists()
 
 
 def test_upload_over_budget_and_abort_removes_partial_upload(media_files):

@@ -1,0 +1,76 @@
+"""Generate members directly inside the private directory of a new asset."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from itertools import batched
+
+from ....core.paths import validate_filename
+from ....database.repositories.assets import update_operation
+from ....storage.media import AssetDirectoryStage, FileIdentity
+from ....storage.media.identity import assert_directory_identity
+from ..decoding import MediaFacts
+from ..operations import _OperationCancelled, _set_item
+from ..runner import OperationControl
+from ..runtime import MediaRuntime
+from .models import _Entry
+from .prepare import TakeConversion, conversion_slots, prepare_file
+from .sources import _library_checks, _verify_library_source
+
+
+def stage_members(
+    runtime: MediaRuntime,
+    operation_id: int,
+    entries: list[_Entry],
+    control: OperationControl,
+    take: TakeConversion,
+    stage: AssetDirectoryStage,
+    manifest: dict[str, FileIdentity],
+    converted: dict[int, tuple[MediaFacts, dict[str, object]]],
+) -> None:
+    directory = runtime.files.asset_stage_path(stage.stage_key)
+
+    def write(entry: _Entry):
+        if entry.source_asset_id is not None:
+            _verify_library_source(runtime, entry, checks)
+        filename = validate_filename(entry.stored_filename or entry.name)
+        assert_directory_identity(directory, stage.directory_identity)
+        staged, facts, conversion = prepare_file(runtime, entry, f"{stage.stage_key}/{filename}", take, control)
+        return FileIdentity(**staged.fingerprint), facts, conversion
+
+    slots = conversion_slots(runtime.settings, entries) if entries[0].probe.action == "to_fits" else 1
+    # Image units use the outer prefetch window. A sequence owns its workers until rollback or publication.
+    with ThreadPoolExecutor(max_workers=slots, thread_name_prefix="fits-stage") if slots > 1 else nullcontext() as pool:
+        for batch in batched(entries, runtime.settings.import_checkpoint_files):
+            if control.stopping:
+                raise _OperationCancelled
+            checks = _library_checks(runtime, batch)
+            for window in batched(batch, slots):
+                if control.stopping:
+                    raise _OperationCancelled
+                futures = [pool.submit(write, item) for item in window] if pool else []
+                error: BaseException | None = None
+                for index, item in enumerate(window):
+                    try:
+                        identity, facts, conversion = futures[index].result() if pool else write(item)
+                    except BaseException as exc:
+                        # Drain successful siblings so rollback knows their exact file identities.
+                        error = error or exc
+                        continue
+                    manifest[item.stored_filename or item.name] = identity
+                    converted[item.item_index] = (facts, conversion)
+                if error is not None:
+                    raise error
+            final = batch[-1] is entries[-1]
+            with runtime.database.write() as tx:
+                if final:
+                    update_operation(tx.session, operation_id, {"status": "running", "phase": "publishing"})
+                for item in batch:
+                    filename = item.stored_filename or item.name
+                    fingerprint = manifest[filename]
+                    _set_item(
+                        tx.session,
+                        operation_id,
+                        item.item_index,
+                        stage="publishing" if final else "staged",
+                        result={"fingerprint": fingerprint.as_json()},
+                    )

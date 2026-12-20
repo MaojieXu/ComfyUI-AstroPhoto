@@ -1,7 +1,9 @@
+import { notifyKey } from '@/host/notifications'
 import { mount } from '@vue/test-utils'
 import { shallowRef } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
+import { ApiError } from '@/api/errors'
 import { createFrontendI18n } from '@/i18n'
 import type { AssetDetail, AssetFile, Owner, StorageTarget, Sync } from '../model/types'
 import { useAssetFileReceipts } from '../composables/useAssetFileReceipts'
@@ -15,7 +17,7 @@ const { api, bind } = vi.hoisted(() => ({
     exportDestination: vi.fn(), exportAsset: vi.fn(),
     deletionImpact: vi.fn(), deleteAsset: vi.fn(),
     frameDeletionImpact: vi.fn(), deleteFrame: vi.fn(),
-    repairFile: vi.fn(), lookup: vi.fn(), operation: vi.fn(), openFolder: vi.fn(),
+    previewRepair: vi.fn(), repairFile: vi.fn(), lookup: vi.fn(), operation: vi.fn(), openFolder: vi.fn(),
   },
 }))
 
@@ -26,9 +28,9 @@ vi.mock('@/api/media/mediaService', () => ({
   },
 }))
 
-function operation(kind: 'export' | 'repair' | 'delete' | 'delete_frame', status: 'queued' | 'completed', operationId = 31) {
+function operation(kind: 'export' | 'repair' | 'delete' | 'delete_frame', status: 'unconfirmed' | 'completed', operationId = 31) {
   return {
-    operation_id: operationId, kind, status, phase: status === 'queued' ? 'queued' : 'finished',
+    operation_id: operationId, kind, status, phase: 'finished',
     processed: 0, total: 1, cancel_requested: false, cancellable: false, cleanup_pending: false,
     created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z',
     error: null, retryable_units: [], result: null,
@@ -38,7 +40,7 @@ function operation(kind: 'export' | 'repair' | 'delete' | 'delete_frame', status
 const asset = { id: 9, name: 'M42', media_type: 'image', row_version: 2 } as AssetDetail
 const missingFile = { file_id: 4, name: 'M42.fit', read_state: 'missing' } as AssetFile
 
-function mountActions() {
+function mountActions(notify = vi.fn()) {
   const target = { scope: 'storage' as const, runtimeId: 'runtime', instanceId: 'store' }
   const owner = {
     availableStorageTarget: () => target,
@@ -48,7 +50,7 @@ function mountActions() {
   return mount(AssetManagementActions, {
     attachTo: document.body,
     props: { asset, files: [missingFile], owner, sync },
-    global: { plugins: [createFrontendI18n('en')] },
+    global: { provide: { [notifyKey]: notify }, plugins: [createFrontendI18n('en')] },
   })
 }
 
@@ -62,11 +64,34 @@ async function chooseAction(name: string) {
   await expect.element(page.getByRole('dialog')).toBeVisible()
 }
 
+it('uses a single host error when opening a folder fails and stays silent on success', async () => {
+  resetApi()
+  const notify = vi.fn()
+  const wrapper = mountActions(notify)
+  try {
+    api.openFolder.mockResolvedValueOnce({ asset_id: 9, opened: true }).mockRejectedValueOnce(new Error('private'))
+    for (const expected of [0, 1]) {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await page.getByRole('menuitem', { name: 'Open containing folder' }).click()
+      await expect.poll(() => notify.mock.calls.length).toBe(expected)
+    }
+    expect(notify).toHaveBeenCalledWith('error', 'Could not open the folder. Check that it still exists.')
+    expect(wrapper.text()).not.toContain('Could not open')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('keeps low-frequency actions compact and discards cancelled and stale confirmations', async () => {
   resetApi()
   api.deletionImpact.mockResolvedValue({
     asset_id: 9, row_version: 2, allowed: true, managed_file_count: 1, estimated_bytes: 512,
-    blockers: [], affected_results: [], references: [{ relation: 'project', id: 1, name: 'Orion' }],
+    blockers: [], affected_results: [15],
+    references: [
+      { relation: 'project', reference_id: 1, project_id: 5, folder_id: 12, name: 'Orion', folder_path: ['Raw', 'Ha'] },
+      { relation: 'project', reference_id: 2, project_id: 5, folder_id: 13, name: 'Orion', folder_path: ['Alternate'] },
+      { relation: 'derived_result', id: 15, name: 'Stack' },
+    ],
     missing_file_ids: [], confirmation: 'delete-token',
   })
   const wrapper = mountActions()
@@ -79,10 +104,13 @@ it('keeps low-frequency actions compact and discards cancelled and stale confirm
     api.openFolder.mockResolvedValue({ asset_id: asset.id, opened: true })
     await page.getByRole('button', { name: 'More actions' }).click()
     await page.getByRole('menuitem', { name: 'Open containing folder' }).click()
-    expect(api.openFolder).toHaveBeenCalledWith(asset.id)
+    expect(api.openFolder).toHaveBeenCalledWith(asset.id, expect.any(AbortSignal))
+    expect(wrapper.text()).not.toContain('Opened the folder containing this asset.')
     expect(wrapper.find('dialog[open]').exists()).toBe(false)
     await chooseAction('Delete asset')
-    await expect.element(page.getByText('Orion')).toBeVisible()
+    await expect.element(page.getByText('Orion / Raw / Ha')).toBeVisible()
+    await expect.element(page.getByText('Orion / Alternate')).toBeVisible()
+    await expect.element(page.getByText('Stack · #15')).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect.element(page.getByRole('button', { name: 'More actions' })).toHaveFocus()
     await chooseAction('Delete asset')
@@ -95,11 +123,44 @@ it('keeps low-frequency actions compact and discards cancelled and stale confirm
   }
 })
 
+it('requires a new impact check when a project position changes after confirmation', async () => {
+  resetApi()
+  const impact = {
+    asset_id: 9, row_version: 2, allowed: true, managed_file_count: 1, estimated_bytes: 512, blockers: [],
+    affected_results: [], missing_file_ids: [], confirmation: 'first',
+  }
+  const project = { relation: 'project', project_id: 4, name: 'Orion' }
+  api.deletionImpact.mockResolvedValueOnce({
+    ...impact, references: [{ ...project, reference_id: 7, folder_id: 3, folder_path: ['Before'] }],
+  }).mockResolvedValueOnce({
+    ...impact, confirmation: 'second', references: [{ ...project, reference_id: 8, folder_id: 5, folder_path: ['After'] }],
+  })
+  api.deleteAsset.mockRejectedValue(new ApiError({ kind: 'http', status: 409, code: 'REVISION_CONFLICT', requestId: 'a1234567-0123-4567-89ab-1234567890ab' }))
+  const wrapper = mountActions()
+  try {
+    await chooseAction('Delete asset')
+    await expect.element(page.getByText('Orion / Before')).toBeVisible()
+    await page.getByRole('button', { name: 'Confirm permanent delete' }).click()
+    expect(page.getByRole('button', { name: 'Confirm permanent delete' }).query()).toBeNull()
+    await expect.element(page.getByText(/This record changed/)).toBeVisible()
+    expect(wrapper.text()).not.toContain('REVISION_CONFLICT')
+    expect(wrapper.text()).not.toContain('a1234567')
+    await page.getByRole('button', { name: 'Technical details' }).click()
+    expect(wrapper.text()).toContain('REVISION_CONFLICT')
+    expect(wrapper.text()).toContain('a1234567')
+    await page.getByRole('button', { name: 'Review whole-asset deletion' }).click()
+    await expect.element(page.getByText('Orion / After')).toBeVisible()
+    expect(api.deleteAsset).toHaveBeenCalledTimes(1)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('looks up an uncertain export with its original key and blocks a second submission', async () => {
   resetApi()
   api.exportDestination.mockResolvedValue({ destination: 'dest-token', display_name: 'Export folder', expires_at_utc: '2026-12-18T10:05:00Z' })
   api.exportAsset.mockRejectedValue(new Error('lost response'))
-  api.lookup.mockResolvedValue(operation('export', 'queued'))
+  api.lookup.mockResolvedValue(operation('export', 'unconfirmed'))
   api.operation.mockResolvedValue(operation('export', 'completed'))
   const wrapper = mountActions()
 
@@ -108,7 +169,7 @@ it('looks up an uncertain export with its original key and blocks a second submi
     await page.getByRole('textbox', { name: 'Save to folder' }).fill('D:/Export')
     await page.getByRole('button', { name: 'Check folder' }).click()
     await page.getByRole('button', { name: 'Start export' }).click()
-    await expect.element(page.getByText(/Operation #31 is Queued/)).toBeVisible()
+    await expect.element(page.getByRole('button', { name: 'Check operation status' })).toBeVisible()
     await expect.element(page.getByRole('button', { name: 'More actions' })).toBeDisabled()
     const key = api.exportAsset.mock.calls[0][3]
     expect(api.lookup).toHaveBeenCalledWith('export', key)
@@ -127,14 +188,14 @@ it('looks up an uncertain delete before allowing another confirmation', async ()
     blockers: [], affected_results: [], references: [], missing_file_ids: [], confirmation: 'delete-token',
   })
   api.deleteAsset.mockRejectedValue(new Error('lost response'))
-  api.lookup.mockResolvedValue(operation('delete', 'queued'))
+  api.lookup.mockResolvedValue(operation('delete', 'unconfirmed'))
   api.operation.mockResolvedValue(operation('delete', 'completed'))
   const wrapper = mountActions()
 
   try {
     await chooseAction('Delete asset')
     await page.getByRole('button', { name: 'Confirm permanent delete' }).click()
-    await expect.element(page.getByText(/Operation #31 is Queued/)).toBeVisible()
+    await expect.element(page.getByRole('button', { name: 'Check operation status' })).toBeVisible()
     await expect.element(page.getByRole('button', { name: 'More actions' })).toBeDisabled()
     const key = api.deleteAsset.mock.calls[0][3]
     expect(api.lookup).toHaveBeenCalledWith('delete', key)
@@ -145,18 +206,33 @@ it('looks up an uncertain delete before allowing another confirmation', async ()
   }
 })
 
+async function confirmRepair() {
+  api.previewRepair.mockResolvedValue({ asset_id: 9, file_id: 4, expected_version: 2, filename: 'M42.fit',
+    width: 640, height: 480, channels: 1, bit_depth: 16, sample_type: 'uint', confirmation: 'token' })
+  await chooseAction('Restore missing file')
+  const path = page.getByRole('textbox', { name: 'Repair missing file M42.fit' })
+  await path.fill('D:/Backup/M42.fit')
+  await page.getByRole('button', { name: 'Check replacement' }).click()
+  await expect.element(page.getByText(/640 × 480/)).toBeVisible()
+  await path.fill('D:/Backup/new.fit')
+  expect(page.getByRole('button', { name: 'Confirm restoration' }).query()).toBeNull()
+  await page.getByRole('button', { name: 'Check replacement' }).click()
+  await expect.element(page.getByText(/Use D:\/Backup\/new.fit to restore M42.fit/)).toBeVisible()
+  expect(api.repairFile).not.toHaveBeenCalled()
+  await page.getByRole('button', { name: 'Confirm restoration' }).click()
+  expect(api.repairFile).toHaveBeenCalledWith(9, 4, 2, 'D:/Backup/new.fit', api.previewRepair.mock.calls[1][4], 'token')
+}
+
 it('looks up an uncertain repair with the same operation key', async () => {
   resetApi()
   api.repairFile.mockRejectedValue(new Error('lost response'))
-  api.lookup.mockResolvedValue(operation('repair', 'queued'))
+  api.lookup.mockResolvedValue(operation('repair', 'unconfirmed'))
   api.operation.mockResolvedValue(operation('repair', 'completed'))
   const wrapper = mountActions()
 
   try {
-    await chooseAction('Repair file')
-    await page.getByRole('textbox', { name: 'Repair missing file M42.fit' }).fill('D:/Backup/M42.fit')
-    await page.getByRole('button', { name: 'Check and repair' }).click()
-    await expect.element(page.getByText(/Operation #31 is Queued/)).toBeVisible()
+    await confirmRepair()
+    await expect.element(page.getByRole('button', { name: 'Check operation status' })).toBeVisible()
     const key = api.repairFile.mock.calls[0][4]
     expect(api.lookup).toHaveBeenCalledWith('repair', key)
     await page.getByRole('button', { name: 'Check operation status' }).click()
@@ -181,9 +257,7 @@ it('retains the original key across detail remounts and only checks with a fresh
   api.lookup.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(operation('repair', 'completed'))
   let wrapper = mountDetail()
   try {
-    await chooseAction('Repair file')
-    await page.getByRole('textbox', { name: 'Repair missing file M42.fit' }).fill('D:/Backup/M42.fit')
-    await page.getByRole('button', { name: 'Check and repair' }).click()
+    await confirmRepair()
     await expect.element(page.getByRole('button', { name: 'Check operation status' })).toBeEnabled()
     const key = api.repairFile.mock.calls[0][4]
     wrapper.unmount()
@@ -214,7 +288,7 @@ it('looks up an uncertain frame deletion with the original request key', async (
     missing: false, allowed: true, blockers: [], confirmation: 'frame-token',
   })
   api.deleteFrame.mockRejectedValue(new Error('lost response'))
-  api.lookup.mockResolvedValue(operation('delete_frame', 'queued'))
+  api.lookup.mockResolvedValue(operation('delete_frame', 'unconfirmed'))
   api.operation.mockResolvedValue(operation('delete_frame', 'completed'))
   const target = { scope: 'storage' as const, runtimeId: 'runtime', instanceId: 'store' }
   const owner = { availableStorageTarget: () => target, client: {} } as unknown as Owner
@@ -230,7 +304,7 @@ it('looks up an uncertain frame deletion with the original request key', async (
     await page.getByRole('button', { name: 'More actions · M42.fit' }).click()
     await page.getByRole('menuitem', { name: 'Delete frame' }).click()
     await page.getByRole('button', { name: 'Confirm frame deletion' }).click()
-    await expect.element(page.getByText(/Operation #31 is Queued/)).toBeVisible()
+    await expect.element(page.getByRole('button', { name: 'Check operation status' })).toBeVisible()
     await expect.element(page.getByRole('button', { name: 'More actions · M42.fit' })).toBeDisabled()
     const key = api.deleteFrame.mock.calls[0][4]
     expect(api.lookup).toHaveBeenCalledWith('delete_frame', key)
@@ -255,7 +329,8 @@ it('keeps asset details open when delete receipt reports deletion is still pendi
   })
   api.deletionImpact.mockResolvedValue({
     asset_id: 9, row_version: 2, allowed: true, managed_file_count: 1, estimated_bytes: 512,
-    blockers: [], affected_results: [], references: [], missing_file_ids: [], confirmation: 'delete-token',
+    blockers: [], affected_results: [], missing_file_ids: [], confirmation: 'delete-token',
+    references: [{ relation: 'project', reference_id: 1, project_id: 5, folder_id: 12, name: 'Orion', folder_path: ['Raw'] }],
   })
   api.deleteAsset.mockResolvedValue({ operation_id: 31, id: 9, deleted: false, managed_file_count: 1, cleanup_pending: false })
   const target = { scope: 'storage' as const, runtimeId: 'runtime', instanceId: 'store' }
@@ -271,8 +346,10 @@ it('keeps asset details open when delete receipt reports deletion is still pendi
     await page.getByRole('button', { name: 'More actions · M42.fit' }).click()
     await page.getByRole('menuitem', { name: 'Delete frame' }).click()
     await page.getByRole('button', { name: 'Review whole-asset deletion' }).click()
+    await expect.element(page.getByText('Orion / Raw')).toBeVisible()
     await page.getByRole('button', { name: 'Confirm permanent delete' }).click()
-    await expect.element(page.getByText(/Operation #31 was accepted/)).toBeVisible()
+    expect(wrapper.text()).not.toContain('Operation #31 was accepted')
+    expect(wrapper.text()).not.toContain('Check operation status')
     expect(wrapper.emitted('deleted')).toBeUndefined()
     expect(wrapper.emitted('operationAccepted')?.at(-1)).toEqual([31])
     expect(sync.invalidateScope).not.toHaveBeenCalled()

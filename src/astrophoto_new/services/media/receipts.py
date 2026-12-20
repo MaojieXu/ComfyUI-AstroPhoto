@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import json
 
+from sqlalchemy.orm import Session
+
 from ...core.error_catalog import ErrorCode
 from ...core.errors import AstroPhotoError
 from ...database.models.media_operations import AssetOperation, AssetOperationItem
-from ...database.repositories.assets import find_operation, find_operation_by_preview, get_operation, list_operation_items, list_operations
+from ...database.repositories.assets import find_operation, find_operation_by_preview, get_operation, list_operations
 from ...domain.operations import MediaOperationKind, OperationCallerScope
 from ...schemas.media import (
     AppendReceipt,
@@ -21,8 +23,36 @@ from ...schemas.media import (
     OperationPage,
     OperationSummary,
 )
-from .operations import _retryable_units
+from .operations import _can_retry_import, _import_units, _retryable_units
 from .runtime import MediaRuntime
+
+
+def _retry_state(
+    session: Session,
+    operation: AssetOperation,
+    caller_scope: OperationCallerScope | None,
+    groups: dict[int, list[AssetOperationItem]] | None = None,
+):
+    summary = _summary(operation, caller_scope)
+    retryable = []
+    if _can_retry_import(operation):
+        if operation.caller_scope == caller_scope:
+            retryable = _retryable_units(operation, groups if groups is not None else _import_units(session, operation.id))
+    return summary.model_dump(mode="python"), retryable
+
+
+def operation_receipt(
+    runtime: MediaRuntime, operation_id: int, *, after: str | None, limit: int, caller_scope: OperationCallerScope
+) -> ImportReceipt | AppendReceipt | ExportReceipt | OperationDetail:
+    with runtime.database.read() as session:
+        operation = get_operation(session, operation_id)
+        if operation is None:
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        if operation.kind == "import":
+            return _import_receipt(session, operation, caller_scope, after, limit)
+        if operation.kind == "export":
+            return _export_receipt(operation, caller_scope)
+        return _detail(session, operation, caller_scope)
 
 
 def import_receipt(
@@ -37,85 +67,97 @@ def import_receipt(
         operation = get_operation(session, operation_id)
         if operation is None or operation.kind != "import":
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        retryable = _retryable_units(session, operation, runtime.settings.max_plan_items) if operation.caller_scope == caller_scope else []
-        if (operation.receipt or {}).get("append"):
-            result = (operation.receipt or {}).get("append_result") or {}
-            if not result:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-            return AppendReceipt(
-                retryable_units=retryable,
-                expected_version=((operation.receipt or {}).get("request_metadata") or {}).get("append_to", {}).get("expected_version"),
-                **_summary(operation, caller_scope).model_dump(mode="python"),
-                asset_id=int(result["asset_id"]),
-                added_count=result.get("added_count"),
-                file_count=result.get("file_count"),
-                row_version=result.get("row_version"),
-            )
-        page = list_operation_items(session, operation_id, limit=runtime.settings.max_plan_items)
-        by_unit: dict[int, list[AssetOperationItem]] = {}
-        for item in page.items:
-            by_unit.setdefault(item.unit_index, []).append(item)
-        created_all: list[ImportUnitResult] = []
-        failed_all: list[ImportUnitResult] = []
-        remaining_all: list[int] = []
-        for unit_index, items in sorted(by_unit.items()):
-            success = next((item for item in items if item.result and item.result.get("asset_id")), None)
-            failure = next((item for item in items if item.error), None)
-            if success is not None:
-                result = success.result or {}
-                created_all.append(
-                    ImportUnitResult(
-                        unit_index=unit_index,
-                        asset_id=int(result["asset_id"]),
-                        media_type=result.get("media_type"),
-                        file_count=result.get("file_count"),
-                        row_version=result.get("row_version"),
-                        source_index=success.intent.get("source_index") if success.intent else None,
-                        code=None,
-                        stage=None,
-                        reason_code=None,
-                        request_id=None,
-                        retryable=None,
-                    )
-                )
-            elif failure is not None:
-                error = failure.error or {}
-                failed_all.append(
-                    ImportUnitResult(
-                        unit_index=unit_index,
-                        asset_id=None,
-                        media_type=None,
-                        file_count=None,
-                        row_version=None,
-                        source_index=failure.intent.get("source_index") if failure.intent else None,
-                        code=str(error.get("code", "operation_failed")),
-                        stage=str(error.get("stage", failure.stage)),
-                        reason_code=str(error.get("reason_code", "operation_failed")),
-                        request_id=error.get("request_id"),
-                        retryable=bool(error.get("retryable", False)),
-                    )
-                )
-            else:
-                remaining_all.append(unit_index)
-        offset = _read_import_cursor(operation_id, after)
-        total_units = len(by_unit)
-        end = min(offset + limit, total_units)
-        unit_page = set(sorted(by_unit)[offset:end])
-        created = [item for item in created_all if item.unit_index in unit_page]
-        failed = [item for item in failed_all if item.unit_index in unit_page]
-        remaining = [item for item in remaining_all if item in unit_page]
-        return ImportReceipt(
+        return _import_receipt(session, operation, caller_scope, after, limit)
+
+
+def _import_receipt(
+    session: Session, operation: AssetOperation, caller_scope: OperationCallerScope, after: str | None, limit: int
+) -> ImportReceipt | AppendReceipt:
+    if (operation.receipt or {}).get("append"):
+        summary, retryable = _retry_state(session, operation, caller_scope)
+        result = (operation.receipt or {}).get("append_result") or {}
+        if not result:
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        return AppendReceipt(
             retryable_units=retryable,
-            **_summary(operation, caller_scope).model_dump(mode="python"),
-            planned_asset_count=int((operation.receipt or {}).get("planned_asset_count", len({item.unit_index for item in page.items}))),
-            created_count=len(created_all),
-            failed_count=len(failed_all),
-            remaining_count=len(remaining_all),
-            created=created,
-            failed=failed,
-            remaining=remaining,
-            next_cursor=_import_cursor(operation_id, end) if end < total_units else None,
+            expected_version=((operation.receipt or {}).get("request_metadata") or {}).get("append_to", {}).get("expected_version"),
+            **summary,
+            asset_id=int(result["asset_id"]),
+            added_count=result.get("added_count"),
+            file_count=result.get("file_count"),
+            row_version=result.get("row_version"),
         )
+    offset = _read_import_cursor(operation.id, after)
+    by_unit = _import_units(session, operation.id)
+    summary, retryable = _retry_state(session, operation, caller_scope, by_unit)
+    retryable_set = set(retryable)
+    created: list[ImportUnitResult] = []
+    failed: list[ImportUnitResult] = []
+    remaining: list[int] = []
+    created_count = failed_count = project_skipped_count = 0
+    total_units = len(by_unit)
+    end = min(offset + limit, total_units)
+    for position, unit_index in enumerate(sorted(by_unit)):
+        items = by_unit[unit_index]
+        on_page = offset <= position < end
+        success = next((item for item in items if item.result and item.result.get("asset_id")), None)
+        if success is not None:
+            created_count += 1
+            if (success.result or {}).get("project_skipped"):
+                project_skipped_count += 1
+            if not on_page:
+                continue
+            result = success.result or {}
+            created.append(
+                ImportUnitResult(
+                    unit_index=unit_index,
+                    asset_id=int(result["asset_id"]),
+                    media_type=result.get("media_type"),
+                    file_count=result.get("file_count"),
+                    row_version=result.get("row_version"),
+                    source_index=success.intent.get("source_index") if success.intent else None,
+                    code=None,
+                    stage=None,
+                    reason_code=None,
+                    request_id=None,
+                    retryable=None,
+                )
+            )
+        elif (failure := next((item for item in items if item.error), None)) is not None:
+            failed_count += 1
+            if not on_page:
+                continue
+            error = failure.error or {}
+            failed.append(
+                ImportUnitResult(
+                    unit_index=unit_index,
+                    asset_id=None,
+                    media_type=None,
+                    file_count=None,
+                    row_version=None,
+                    source_index=failure.intent.get("source_index") if failure.intent else None,
+                    code=str(error.get("code", "operation_failed")),
+                    stage=str(error.get("stage", failure.stage)),
+                    reason_code=str(error.get("reason_code", "operation_failed")),
+                    request_id=error.get("request_id"),
+                    retryable=unit_index in retryable_set and bool(error.get("retryable", False)),
+                )
+            )
+        elif on_page:
+            remaining.append(unit_index)
+    return ImportReceipt(
+        retryable_units=retryable,
+        **summary,
+        planned_asset_count=int((operation.receipt or {}).get("planned_asset_count", total_units)),
+        project_skipped_count=project_skipped_count,
+        created_count=created_count,
+        failed_count=failed_count,
+        remaining_count=total_units - created_count - failed_count,
+        created=created,
+        failed=failed,
+        remaining=remaining,
+        next_cursor=_import_cursor(operation.id, end) if end < total_units else None,
+    )
 
 
 def operation_page(
@@ -145,13 +187,7 @@ def operation_detail(
         operation = get_operation(session, operation_id)
         if operation is None:
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        retryable = _retryable_units(session, operation, runtime.settings.max_plan_items) if operation.caller_scope == caller_scope else []
-        return OperationDetail(
-            **_summary(operation, caller_scope).model_dump(mode="python"),
-            resource_id=operation.target_asset_id,
-            retryable_units=retryable,
-            result=_public_result(operation),
-        )
+        return _detail(session, operation, caller_scope)
 
 
 def lookup_operation(
@@ -173,13 +209,7 @@ def lookup_operation(
                 raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
         if operation is None:
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        retryable = _retryable_units(session, operation, runtime.settings.max_plan_items) if operation.caller_scope == caller_scope else []
-        return OperationDetail(
-            **_summary(operation, caller_scope).model_dump(mode="python"),
-            resource_id=operation.target_asset_id,
-            retryable_units=retryable,
-            result=_public_result(operation),
-        )
+        return _detail(session, operation, caller_scope)
 
 
 def lookup_operation_by_preview(
@@ -192,12 +222,17 @@ def lookup_operation_by_preview(
         operation = find_operation_by_preview(session, caller_scope, preview_id)
         if operation is None:
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        return OperationDetail(
-            **_summary(operation, caller_scope).model_dump(mode="python"),
-            resource_id=operation.target_asset_id,
-            retryable_units=_retryable_units(session, operation, runtime.settings.max_plan_items),
-            result=_public_result(operation),
-        )
+        return _detail(session, operation, caller_scope)
+
+
+def _detail(session: Session, operation: AssetOperation, caller_scope: OperationCallerScope | None) -> OperationDetail:
+    summary, retryable = _retry_state(session, operation, caller_scope)
+    return OperationDetail(
+        **summary,
+        resource_id=operation.target_asset_id,
+        retryable_units=retryable,
+        result=_public_result(operation),
+    )
 
 
 def export_receipt(runtime: MediaRuntime, operation_id: int, *, caller_scope: OperationCallerScope = "workbench") -> ExportReceipt:
@@ -205,15 +240,19 @@ def export_receipt(runtime: MediaRuntime, operation_id: int, *, caller_scope: Op
         operation = get_operation(session, operation_id)
         if operation is None or operation.kind != "export":
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        receipt = operation.receipt or {}
-        return ExportReceipt(
-            **_summary(operation, caller_scope).model_dump(mode="python"),
-            asset_id=operation.target_asset_id or int(receipt.get("asset_id", 0)),
-            file_count=int(receipt.get("file_count", operation.total or 0)),
-            copied_count=int(receipt.get("copied_count", operation.processed)),
-            verified_bytes=int(receipt.get("verified_bytes", 0)),
-            output_name=receipt.get("output_name"),
-        )
+        return _export_receipt(operation, caller_scope)
+
+
+def _export_receipt(operation: AssetOperation, caller_scope: OperationCallerScope) -> ExportReceipt:
+    receipt = operation.receipt or {}
+    return ExportReceipt(
+        **_summary(operation, caller_scope).model_dump(mode="python"),
+        asset_id=operation.target_asset_id or int(receipt.get("asset_id", 0)),
+        file_count=int(receipt.get("file_count", operation.total or 0)),
+        copied_count=int(receipt.get("copied_count", operation.processed)),
+        verified_bytes=int(receipt.get("verified_bytes", 0)),
+        output_name=receipt.get("output_name"),
+    )
 
 
 def _public_result(operation: AssetOperation) -> dict[str, object]:

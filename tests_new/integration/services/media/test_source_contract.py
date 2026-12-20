@@ -1,4 +1,3 @@
-import hashlib
 from threading import Event
 
 import numpy as np
@@ -19,13 +18,11 @@ from astrophoto_new.services.media.runner import OperationControl
 from astrophoto_new.storage.media import publication
 
 
-def test_conversion_retry_checks_source_bytes_instead_of_timestamped_output(make_media, database, tmp_path, monkeypatch):
-    from astropy.io.fits.hdu.base import _ValidHDU
-
+def test_conversion_retry_reselects_source_without_hashing(make_media, database, tmp_path, monkeypatch):
     runtime, runner = make_media()
     path = tmp_path / "M31.png"
     Image.fromarray(np.arange(16, dtype=np.uint16).reshape(4, 4)).save(path)
-    data = MediaImportInput(media_type="image", source={"kind": "host_paths", "paths": [str(path)]})
+    data = MediaImportInput(media_type="image", source={"kind": "host_paths", "paths": [str(path)]}, notes="original")
     original = preview(runtime, data)
     assert original.allowed
     op = commit(runtime, original.preview_id, "png").operation_id
@@ -35,11 +32,20 @@ def test_conversion_retry_checks_source_bytes_instead_of_timestamped_output(make
 
     with monkeypatch.context() as patch:
         patch.setattr(publication, "publish_asset_stage", interrupt)
-        patch.setattr(_ValidHDU, "_get_timestamp", lambda self: "2025-01-01T00:00:00")
         runner.jobs[op](OperationControl(Event(), Event()))
     assert import_receipt(runtime, op).status == "failed"
     runtime._plans.clear()
-    plan = preview(runtime, data)
+    replacement = MediaImportInput(media_type="image", source=data.source, retry_for={"operation_id": op, "unit_index": 0})
+    with pytest.raises(AstroPhotoError):
+        preview(runtime, replacement, caller_scope="agent")
+    plan = preview(runtime, replacement)
+    selection = {"kind": "plan", "preview_id": plan.preview_id, "indices": [0]}
+    with pytest.raises(AstroPhotoError) as exc:
+        preview(runtime, MediaImportInput(media_type="image", source=selection, retry_for={"operation_id": op, "unit_index": 1}))
+    assert exc.value.details["reason"] == "retry_target_changed"
+    plan = preview(runtime, MediaImportInput(media_type="image", source=selection, notes="edited"))
+    assert runtime._plans[plan.preview_id].request.retry_for == replacement.retry_for
+    assert runtime._plans[plan.preview_id].request.notes == "original"
     retry_import(
         runtime, op, RetryImportInput(unit_indices=[0], idempotency_key="second", preview_id=plan.preview_id), caller_scope="workbench"
     )
@@ -47,9 +53,8 @@ def test_conversion_retry_checks_source_bytes_instead_of_timestamped_output(make
     assert import_receipt(runtime, op).created_count == 1
     with database.read() as session:
         row = session.scalar(select(ManagedFile))
-        assert row.conversion["source_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
-        assert row.conversion["source_size_bytes"] == path.stat().st_size
-        assert row.content_sha256 != row.conversion["source_sha256"]
+        assert "source_sha256" not in row.conversion
+        assert set(row.registered_fingerprint) == {"size_bytes", "modified_ns", "device", "inode"}
 
 
 def test_library_plan_cannot_change_into_append_or_external_source(make_media, database, fits_probe):

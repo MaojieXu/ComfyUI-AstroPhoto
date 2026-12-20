@@ -5,10 +5,14 @@ import type { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 export type StorageTarget = Extract<RequestTarget, { scope: 'storage' }>
 export type Owner = ReturnType<typeof useRuntimeStatus>
 export type Sync = ReturnType<typeof useRuntimeSync>
-import type { MediaType, FrameType, Role } from '@/api/media/mediaTypes'
+import type { ProjectDestination, AssetReference, MediaType, FrameType, Role } from '@/api/media/mediaTypes'
 export type { MediaType, FrameType, Role } from '@/api/media/mediaTypes'
 export type CalibrationState = 'calibrated' | 'uncalibrated' | 'undeclared'
-export type AssetSort = 'name' | 'captured' | 'created' | 'updated'
+export type AssetSort = 'name' | 'captured' | 'created' | 'updated' | 'exposure_s' | 'gain' | 'temperature_c'
+
+export interface AssetImportContext {
+  project?: ProjectDestination
+}
 
 export interface AssetSummary {
   id: number
@@ -26,6 +30,10 @@ export interface AssetSummary {
   target: string | null
   captured_at: string | null
   filter_id: number | null
+  gain: number | null
+  temperature_c: number | null
+  bin: number | null
+  primary_optics_name: string | null
   camera_name: string | null
   filter_name: string | null
   exposure_s: number | null
@@ -54,7 +62,6 @@ export interface CaptureFields {
 }
 
 export interface AssetDetail extends AssetSummary {
-  calibration_enabled: boolean | null
   notes: string | null
   camera_id: number | null
   primary_optics_id: number | null
@@ -82,7 +89,6 @@ export interface AssetFile {
     channels: number | null
     bit_depth: number | null
     pixel_representation: string | null
-    cfa_pattern: string | null
     sample_type: string | null
   }
   conversion: { source_format: string; conversion_method: string; decoder_name: string | null; decoder_version: string | null }
@@ -99,6 +105,13 @@ export interface FilePage {
 }
 
 export interface AssetFilters {
+  exposure_s?: number
+  gain?: number
+  temperature_c?: number
+  bin?: number
+  asset_ids?: number[]
+  project_id?: number
+  project_folder_id?: number
   media_type?: MediaType[]
   frame_type?: FrameType[]
   role?: Role[]
@@ -117,11 +130,12 @@ export interface AssetFilters {
   limit?: number
 }
 
+export type AssetRelation = AssetReference['relation']
 export interface ReferencePage {
   asset_id: number
   row_version: number
-  counts: Record<string, number>
-  items: { relation: string; id: number; name: string }[]
+  counts: Partial<Record<AssetRelation, number>>
+  items: AssetReference[]
   total: number
   next_cursor: string | null
 }

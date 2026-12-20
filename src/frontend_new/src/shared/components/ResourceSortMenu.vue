@@ -1,4 +1,4 @@
-<script setup lang="ts" generic="S extends 'original' | 'created' | 'updated' | 'captured' | 'name'">
+<script setup lang="ts" generic="S extends 'original' | 'created' | 'updated' | 'captured' | 'name' | 'asset_count' | 'exposure_s' | 'gain' | 'temperature_c'">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Menu, MenuRadioGroup } from '@/shared/ui'
@@ -11,7 +11,11 @@ const fields = computed(() => props.fields
   .map(value => ({ value, label: t(value === 'original' ? 'originalOrder' : 'resourceSort_' + value) })))
 const directions = computed(() => sort.value === 'name'
   ? [{ value: 'asc', label: 'A → Z' }, { value: 'desc', label: 'Z → A' }]
-  : [{ value: 'desc', label: t('newest') }, { value: 'asc', label: t('oldest') }])
+  : ['exposure_s', 'gain', 'temperature_c'].includes(sort.value)
+    ? [{ value: 'desc', label: t('numericDesc') }, { value: 'asc', label: t('numericAsc') }]
+  : sort.value === 'asset_count'
+    ? [{ value: 'desc', label: t('mostAssets') }, { value: 'asc', label: t('fewestAssets') }]
+    : [{ value: 'desc', label: t('newest') }, { value: 'asc', label: t('oldest') }])
 
 function change(value: string) {
   const field = fields.value.find(item => item.value === value)

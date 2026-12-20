@@ -24,7 +24,7 @@ it('keeps multi-select open, loads equipment on demand and resets without losing
   const { innerWidth, innerHeight } = window
   await page.viewport(1000, 720)
   const library = {
-    query: ref('M31'), order: ref('original'), frameTypes: ref<string[]>([]), roles: ref([]), calibrationStates: ref([]),
+    parameters: ref({}), query: ref('M31'), order: ref('original'), frameTypes: ref<string[]>([]), roles: ref([]), calibrationStates: ref([]),
     origin: ref(), cameraId: ref(), primaryOpticsId: ref(), setupId: ref(), filterIds: ref([]),
     capturedFrom: ref(), capturedBefore: ref(),
     clearFilters() { library.frameTypes.value = []; library.cameraId.value = undefined },
@@ -39,6 +39,8 @@ it('keeps multi-select open, loads equipment on demand and resets without losing
     await button('Filter assets').click()
     expect(library.query.value).toBe('M31')
     await choose('Frame type')
+    await expect.poll(() => [...document.querySelectorAll('.resource-menu')].map(el => getComputedStyle(el).scrollbarWidth))
+      .toEqual(['thin', 'thin'])
     await choose('Light')
     await choose('Dark')
     expect(library.frameTypes.value).toEqual(['light', 'dark'])

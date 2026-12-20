@@ -20,6 +20,7 @@ from .identity import (
     directory_identity,
     file_identity,
     list_directory_entries,
+    move_owned_file,
     regular_file,
     unlink_owned_file,
     verify_manifest,
@@ -56,7 +57,6 @@ def stage_asset_removal(
 ) -> StagedAssetRemoval:
     validate_operation_id(operation_id)
     original = paths.asset_directory(media_type, asset_name)
-    verify_manifest(original, expected_entries)
     identity = directory_identity(original)
     if expected_directory_identity is not None and identity != expected_directory_identity:
         raise ValueError("Asset directory identity changed before removal")
@@ -89,9 +89,7 @@ def recover_asset_removal(
     """Restore or purge only a persisted removal stage with the exact recorded manifest."""
     staged = paths.asset_stage_path(staged_key)
     identity = directory_identity(staged)
-    if restore:
-        verify_manifest(staged, expected_entries)
-    else:
+    if not restore:
         remaining = dict(list_directory_entries(staged))
         if any(expected_entries.get(name) != value for name, value in remaining.items()):
             raise ValueError("Asset cleanup manifest changed")
@@ -108,9 +106,8 @@ def recover_asset_removal(
     total = 0
     for name, expected in expected_entries.items():
         path = checked_path(staged / validate_filename(name))
-        assert_identity(path, expected)
         total += expected.size_bytes
-        unlink_owned_file(path)
+        unlink_owned_file(path, expected)
     staged.rmdir()
     paths.remove_empty_operation_directories(staged.parent)
     return total
@@ -132,8 +129,6 @@ def asset_directory_stage_exists(paths: ManagedMediaFiles, staged_key: str) -> b
 
 def restore_asset_removal(paths: ManagedMediaFiles, removal: StagedAssetRemoval) -> None:
     staged = paths.asset_stage_path(removal.staged_key)
-    assert_directory_identity(staged, removal.directory_identity)
-    verify_manifest(staged, dict(removal.entries))
     original = paths.asset_directory(removal.media_type, removal.asset_name)
     if original.exists():
         check_directory(original)
@@ -149,9 +144,8 @@ def purge_asset_removal(paths: ManagedMediaFiles, removal: StagedAssetRemoval) -
     total = 0
     for name, identity in removal.entries:
         path = checked_path(staged / validate_filename(name))
-        assert_identity(path, identity)
         total += identity.size_bytes
-        unlink_owned_file(path)
+        unlink_owned_file(path, identity)
     staged.rmdir()
     paths.remove_empty_operation_directories(staged.parent)
     return total
@@ -198,16 +192,15 @@ def recover_file_deletion(
 ) -> int:
     """Restore or purge only a persisted deletion stage with the recorded file identity."""
     staged = paths.staging_path(staged_key)
-    assert_identity(staged, expected_identity)
     original = paths.managed_path(relative_key)
     if restore:
         if original.exists():
             regular_file(original, single_link=True)
             raise FileExistsError(original.name)
         paths.ensure_directory(original.parent)
-        retry_file_operation(lambda: rename_noreplace(staged, original))
+        move_owned_file(staged, original, expected_identity)
         return 0
-    unlink_owned_file(staged)
+    unlink_owned_file(staged, expected_identity)
     paths.remove_empty_asset_directories(original.parent)
     return expected_identity.size_bytes
 
@@ -224,19 +217,17 @@ def staged_file_exists(paths: ManagedMediaFiles, staged_key: str) -> bool:
 
 def restore_delete(paths: ManagedMediaFiles, deletion: StagedDeletion) -> None:
     staged = paths.staging_path(deletion.staged_key)
-    assert_identity(staged, deletion.identity)
     original = paths.managed_path(deletion.original_key)
     if original.exists():
         regular_file(original, single_link=True)
         raise FileExistsError(original.name)
     paths.ensure_directory(original.parent)
-    retry_file_operation(lambda: rename_noreplace(staged, original))
+    move_owned_file(staged, original, deletion.identity)
 
 
 def purge_delete(paths: ManagedMediaFiles, deletion: StagedDeletion) -> int:
     staged = paths.staging_path(deletion.staged_key)
-    assert_identity(staged, deletion.identity)
     size = deletion.identity.size_bytes
-    unlink_owned_file(staged)
+    unlink_owned_file(staged, deletion.identity)
     paths.remove_empty_asset_directories(paths.managed_path(deletion.original_key).parent)
     return size

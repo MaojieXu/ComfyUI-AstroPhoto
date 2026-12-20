@@ -25,6 +25,8 @@ it('copies the displayed URL and complete prompts, switches languages locally an
   expect(english).toContain(running.url)
   await button('Copy address').click()
   expect(write).toHaveBeenLastCalledWith(running.url)
+  await expect.element(button('Copy address')).toHaveAttribute('title', 'Address copied')
+  expect(page.getByText('Address copied').element().classList.contains('copy-status')).toBe(true)
   await button('Copy prompt').click()
   expect(write).toHaveBeenLastCalledWith(english)
   fixture.i18n.global.locale.value = 'zh'

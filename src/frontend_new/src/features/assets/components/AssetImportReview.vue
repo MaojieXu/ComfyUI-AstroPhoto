@@ -1,53 +1,76 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Button } from '@/shared/ui'
+import { Button, Switch } from '@/shared/ui'
+import AssetSummaryRow from './AssetSummaryRow.vue'
+import AssetImportFiles from './AssetImportFiles.vue'
 import type { AssetImportFlow } from '../composables/useAssetImport'
-import type { PlanItem } from '@/api/media/mediaTypes'
 
-const props = defineProps<{ flow: AssetImportFlow; combining: boolean; checking: boolean; reason: (code: string) => string }>()
+const props = defineProps<{
+  flow: AssetImportFlow
+  combining: boolean
+  reason: (code: string) => string
+  size: (bytes: number) => string
+}>()
+const { t } = useI18n()
 const flow = computed(() => props.flow)
-const { t } = useI18n({ useScope: 'global' })
-const { t: label } = useI18n({ useScope: 'parent' })
-
-function itemMessage(item: PlanItem) {
-  return [...item.blockers, ...item.warnings].map(props.reason).join(', ')
-}
+const affected = computed(() => flow.value.activeItems.filter(item => item.blockers.length))
+const duplicates = computed(() => !props.combining && (flow.value.keepDuplicates || flow.value.activeItems.some(item =>
+  item.duplicate_of != null || item.blockers.includes('duplicate_requires_selection'))))
+const calibration = computed(() => flow.value.plan?.blockers.find(code => ['confirm_calibrated', 'confirm_uncalibrated'].includes(code)))
+const warnings = computed(() => {
+  const values = new Set(flow.value.plan?.warnings)
+  for (const item of flow.value.activeItems) {
+    if (item.source_format === 'fits' && item.action === 'to_fits') values.add('primary')
+  }
+  return [...values].map(code => code === 'primary' ? t('importFitsNote') : props.reason(code))
+})
 </script>
 
 <template>
-  <label v-if="!combining" class="check-row">
-    <input v-model="flow.keepDuplicates" :disabled="flow.busy || checking" type="checkbox">
-    {{ t('keepDuplicates') }}
-  </label>
-  <ol class="asset-import-items">
-    <li v-for="(item, index) in flow.activeItems" :key="item.source_index">
-      <div class="item-main">
-        <strong>{{ index + 1 }}. {{ item.name }}</strong>
-        <span>{{ item.asset_name }} · {{ label(item.action) }}</span>
-        <span v-if="item.stored_filename">{{ item.stored_filename }}</span>
-        <span v-if="itemMessage(item)" :class="item.blockers.length ? 'error' : 'hint'">{{ itemMessage(item) }}</span>
-      </div>
-      <div class="item-actions">
-        <template v-if="flow.mediaType === 'sequence'">
-          <Button type="button" size="icon" variant="muted-textonly" :disabled="index === 0 || !flow.canReview"
-            :aria-label="t('moveUp', { name: item.name })" @click="flow.moveItem(item.source_index, -1)">↑</Button>
-          <Button type="button" size="icon" variant="muted-textonly" :disabled="index === flow.activeItems.length - 1 || !flow.canReview"
-            :aria-label="t('moveDown', { name: item.name })" @click="flow.moveItem(item.source_index, 1)">↓</Button>
-        </template>
-        <Button type="button" size="sm" variant="muted-textonly" :disabled="!flow.canReview || flow.activeItems.length === 1"
-          @click="flow.removeItem(item.source_index)">{{ t('removeFromPlan') }}</Button>
-      </div>
-    </li>
-  </ol>
+  <template v-if="flow.plan">
+    <div class="notices">
+      <p v-if="flow.plan.ignored_count">{{ t('importIgnored', { count: flow.plan.ignored_count }) }}</p>
+      <p v-if="flow.selectionEdited" role="status">{{ t('importReordering') }}</p>
+      <template v-else>
+        <div v-if="flow.changedPlan" role="status">
+          <strong>{{ t('importUpdated') }}</strong>
+          <p v-if="flow.mediaType === 'sequence'">{{ t('importFinalName', { name: flow.activeItems[0]?.asset_name }) }}</p>
+        </div>
+        <div v-if="!flow.plan.allowed" role="alert">
+          <strong v-if="affected.length">{{ t('importWarningCount', { count: affected.length }) }}</strong>
+          <p v-for="code in flow.plan.blockers" :key="code">{{ reason(code) }}</p>
+          <Button v-if="!flow.plan.append_to && !affected.length && flow.plan.blockers.some(code => code.includes('equipment'))"
+            size="sm" variant="secondary" :disabled="!flow.canReview" @click="flow.editPlanDetails()">{{ t('importFill') }}</Button>
+          <p v-if="flow.plan.blockers.includes('insufficient_space') && flow.plan.estimated_peak_bytes != null && flow.plan.available_bytes != null">
+            {{ t('importSpace', { need: size(flow.plan.estimated_peak_bytes), free: size(flow.plan.available_bytes) }) }}
+          </p>
+          <Button v-if="calibration" variant="secondary" size="sm" :disabled="!flow.canReview"
+            @click="flow.isCalibrated = calibration === 'confirm_calibrated'; flow.rerecheck()">
+            {{ t('confirmSharedCalibration') }}
+          </Button>
+        </div>
+        <p v-for="warning in warnings" :key="warning">{{ warning }}</p>
+      </template>
+      <label v-if="duplicates">
+        <Switch v-model="flow.keepDuplicates" :aria-label="t('keepDuplicates')" :disabled="flow.busy" />
+        {{ t('keepDuplicates') }}
+      </label>
+      <details v-if="combining && flow.plan.prefill_sources?.length" :open="flow.plan.prefill_sources.length <= 3">
+        <AssetSummaryRow>{{ t('copiedValuesFrom', { count: flow.plan.prefill_sources.length }) }}</AssetSummaryRow>
+        <span v-for="source in flow.plan.prefill_sources" :key="source.asset_id">
+          {{ source.name || t('assetNumber', { id: source.asset_id }) }} · {{ t('rowVersion', { version: source.row_version }) }}
+        </span>
+      </details>
+    </div>
+    <AssetImportFiles :flow review />
+  </template>
 </template>
 
 <style scoped>
-.check-row { display: flex !important; align-items: center; gap: 0.375rem; }
-.asset-import-items { display: grid; gap: 0.5rem; padding: 0; list-style: none; margin: 0; }
-.asset-import-items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding-block: 0.5rem; border-bottom: 1px solid var(--border); }
-.item-main { display: grid; min-width: 0; flex: 1 1 10rem; }
-.item-main span, .hint { color: var(--muted-foreground); font-size: var(--text-xs, 0.75rem); }
-.item-actions { display: flex; align-items: center; gap: 0.125rem; }
-.error, .item-main .error { color: var(--destructive); }
+.notices { display: grid; gap: .5rem; font-size: .875rem; color: var(--muted-foreground); }
+.notices:not(:empty) { margin-bottom: .75rem; }
+.notices span { display: block; }
+label { display: flex; align-items: center; gap: .5rem; color: var(--foreground); }
+[role=alert] { color: var(--destructive); }
 </style>

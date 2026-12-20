@@ -69,19 +69,17 @@ class ManagedMediaFiles:
         validate_filename(filename)
         return (Path("storage") / _MEDIA_DIRECTORIES[media_type] / validate_filename(name) / filename).as_posix()
 
-    def directory_name(
-        self,
-        media_type: AssetMediaType,
-        requested: str,
-        *,
-        occupied: set[str] | frozenset[str] = frozenset(),
-    ) -> str:
-        base = validate_filename(requested)
+    def directory_names(self, media_type: AssetMediaType) -> set[str]:
         parent = self.root_path("storage", _MEDIA_DIRECTORIES[media_type])
-        names = {name.casefold() for name in occupied}
-        if parent.exists():
-            check_directory(parent)
-            names.update(item.name.casefold() for item in parent.iterdir())
+        if not parent.exists():
+            return set()
+        check_directory(parent)
+        return {item.name.casefold() for item in parent.iterdir()}
+
+    @staticmethod
+    def directory_name(requested: str, *, occupied: set[str]) -> str:
+        base = validate_filename(requested)
+        names = occupied
         if base.casefold() not in names:
             return base
         suffix = 2
@@ -91,19 +89,14 @@ class ManagedMediaFiles:
                 return candidate
             suffix += 1
 
+    @staticmethod
     def stored_filename(
-        self,
-        directory: Path,
         original_filename: str,
         *,
         target_extension: str | None = None,
         occupied: set[str] | frozenset[str] = frozenset(),
     ) -> str:
         source_name = validate_filename(Path(original_filename).name)
-        directory = validate_path(directory)
-        if not within(directory, self.root):
-            raise ValueError("Managed file directory is outside storage")
-        checked_path(directory)
         if target_extension is not None:
             if not target_extension.startswith(".") or len(target_extension) < 2:
                 raise ValueError("Expected a file extension")
@@ -113,10 +106,7 @@ class ManagedMediaFiles:
         else:
             extension = Path(source_name).suffix
             stem = source_name[: -len(extension)] if extension else source_name
-        names = {name.casefold() for name in occupied}
-        if directory.exists():
-            check_directory(directory)
-            names.update(item.name.casefold() for item in directory.iterdir())
+        names = occupied
         candidate = validate_filename(stem + extension)
         if candidate.casefold() not in names:
             return candidate
@@ -128,13 +118,13 @@ class ManagedMediaFiles:
             suffix += 1
 
     def root_path(self, *parts: str) -> Path:
-        return checked_path(safe_join(self.root, "/".join(parts)))
+        return safe_join(self.root, "/".join(parts))
 
     def managed_path(self, relative_key: str) -> Path:
         parts = key_parts(relative_key)
         if len(parts) != 4 or parts[0] != "storage" or parts[1] not in _MEDIA_DIRECTORIES.values():
             raise ValueError("Expected a managed media file key")
-        return checked_path(safe_join(self.root, relative_key))
+        return safe_join(self.root, relative_key)
 
     def staging_path(self, relative_key: str) -> Path:
         parts = key_parts(relative_key)
@@ -146,7 +136,7 @@ class ManagedMediaFiles:
             raise ValueError("Operation staging key is not canonical")
         if len(parts) != 5:
             raise ValueError("Expected a staging file key")
-        return checked_path(safe_join(self.root, relative_key))
+        return safe_join(self.root, relative_key)
 
     def asset_stage_path(self, relative_key: str) -> Path:
         parts = key_parts(relative_key)
@@ -160,13 +150,16 @@ class ManagedMediaFiles:
         validate_operation_id(operation_id)
         if parts[3] != str(operation_id):
             raise ValueError("Operation staging key is not canonical")
-        return checked_path(safe_join(self.root, relative_key))
+        return safe_join(self.root, relative_key)
 
     def ensure_directory(self, path: Path) -> None:
         path = validate_path(path)
         if not within(path, self.root):
             raise ValueError("Directory is outside the storage root")
         relative = path.relative_to(self.root)
+        if path.is_dir():
+            check_directory(path)
+            return
         current = self.root
         checked_path(current)
         for part in relative.parts:

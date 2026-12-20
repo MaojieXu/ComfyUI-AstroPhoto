@@ -28,7 +28,7 @@ pnpm install --frozen-lockfile
 
 ### 终端一：持续构建
 
-执行 `pnpm watch`，等待首次构建成功并保持终端运行。已有同一工作树的监听进程时直接复用。此命令执行 `vite build --watch`，不会启动网页服务器或自动刷新浏览器。
+日常前端实施默认使用 `pnpm watch`。按[监听规则](AGENTS.md#测试与收尾)复用或启动同一工作树的监听，首次构建后保持运行。此命令执行 `vite build --watch`，持续更新 js_new，不启动网页服务器或自动刷新浏览器。最后一次构建成功后由用户刷新。
 
 ### 终端二：启动宿主
 
@@ -60,7 +60,7 @@ pnpm install --frozen-lockfile
 
 ## 5. 测试与验证
 
-按 [Vitest 配置](vitest.config.mts) 的项目名、目录、文件或用例名选择范围。下列命令按需单独运行。
+按[前端验证矩阵](../../docs/frontend/development.md#前端验证矩阵)选择范围，在本目录按 [Vitest 配置](vitest.config.mts) 选择环境、文件和用例。下列命令是示例，不是整组执行清单。全量另需授权。
 
 ```powershell
 pnpm exec vitest run --project node
@@ -68,6 +68,8 @@ pnpm exec vitest run --project component
 pnpm exec vitest run --project browser
 pnpm exec vitest run src/api
 pnpm exec vitest run src/api/client.test.ts
+pnpm exec vitest run --project browser AssetImportPage.browser.test.ts -t "uses the saved session"
+pnpm exec eslint src/features/assets/components/AssetImportPage.vue --max-warnings 0
 pnpm exec vitest run -t "createApiClient"
 pnpm test --reporter=verbose
 ```

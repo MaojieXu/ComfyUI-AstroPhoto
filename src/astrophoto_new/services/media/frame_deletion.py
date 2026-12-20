@@ -146,9 +146,6 @@ def delete_frame(
                 missing,
             )
             runtime.assets.tokens.verify_confirmation("asset_frame_delete", confirmation_scope, data.confirmation)
-            row = tx.session.get(ManagedFile, file_id)
-            if row is None or row.asset_id != asset_id:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
             operation = create_operation(
                 tx.session,
                 OperationCreate(
@@ -245,14 +242,15 @@ def _run_frame_delete(
             with runtime.database.read() as session:
                 operation = get_operation(session, operation_id)
                 asset = get_asset(session, asset_id)
-                row = get_file(session, asset_id, file_id)
-                if operation is None or operation.caller_scope != caller_scope or asset is None or row is None:
+                if operation is None or operation.caller_scope != caller_scope or asset is None:
                     raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
                 if asset.media_type != "sequence" or asset.row_version != expected_version:
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
                 state = _asset_deletion_state(runtime, session, asset, exclude_operation_id=operation_id)
                 target = next((item for item in state.files if item.file_id == file_id), None)
-                if target is None or len(state.files) <= 1 or state.blockers:
+                if target is None:
+                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                if len(state.files) <= 1 or state.blockers:
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "frame_delete_snapshot_changed"})
                 originally_missing = file_id in state.missing_file_ids
                 expected_identity = target.expected
@@ -261,7 +259,6 @@ def _run_frame_delete(
                 operation_item = item_page.items[0] if item_page.items else None
                 if operation_item is None:
                     raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-                originally_missing = file_id in state.missing_file_ids
                 if bool((operation_item.intent or {}).get("missing")) != originally_missing:
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "frame_presence_changed"})
                 originally_missing_ids = state.missing_file_ids

@@ -8,8 +8,9 @@ from sqlalchemy import select
 
 from ...database.models.assets import Asset, ManagedFile
 from ...database.repositories.assets import list_references
+from ...database.repositories.projects import positions
 from ...domain.assets import AssetMediaType
-from ...schemas.assets import AssetReference
+from ...schemas.assets import AssetReference, ProjectReference
 from ...storage.media import FileIdentity
 from ...storage.media import reading as media_reading
 from ..assets.occupancy import asset_has_active_operations
@@ -40,7 +41,7 @@ class _AssetDeletionState:
     missing_file_ids: tuple[int, ...]
     changed_file_ids: tuple[int, ...]
     unregistered_names: tuple[str, ...]
-    references: tuple[AssetReference, ...]
+    references: tuple[AssetReference | ProjectReference, ...]
     affected_results: tuple[int, ...]
     blockers: tuple[str, ...]
 
@@ -86,7 +87,8 @@ def _asset_deletion_state(runtime: MediaRuntime, session, asset: Asset, *, exclu
     affected = list_references(session, asset.id, "derived_result", limit=runtime.settings.max_plan_items)
     affected_results = tuple(item.id for item in affected.items)
     references = tuple(AssetReference(relation="derived_result", id=item.id, name=item.name) for item in affected.items)
-    if affected.next_key is not None:
+    project_rows, total = positions(session, asset.id, runtime.settings.max_plan_items)
+    if affected.next_key is not None or len(project_rows) < total:
         blockers.append("reference_limit_exceeded")
     if asset_has_active_operations(session, asset.id, exclude_operation_id=exclude_operation_id):
         blockers.append("asset_operation_in_progress")
@@ -103,7 +105,7 @@ def _asset_deletion_state(runtime: MediaRuntime, session, asset: Asset, *, exclu
         missing_ids,
         changed_ids,
         unregistered_names,
-        references,
+        (*references, *project_rows),
         affected_results,
         tuple(dict.fromkeys(blockers)),
     )
@@ -132,5 +134,6 @@ def _asset_deletion_scope(state: _AssetDeletionState) -> tuple[object, ...]:
         state.changed_file_ids,
         state.unregistered_names,
         state.affected_results,
+        [ref.model_dump() for ref in state.references],
         state.blockers,
     )

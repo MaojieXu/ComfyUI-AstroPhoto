@@ -5,19 +5,19 @@ from __future__ import annotations
 import base64
 import shutil
 import uuid
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from pydantic import MISSING
 from sqlalchemy import select
 
 from ....core.error_catalog import ErrorCode
 from ....core.errors import AstroPhotoError
-from ....database.models.assets import ManagedFile
-from ....database.repositories.assets import get_asset, get_file
+from ....database.models.assets import Asset, ManagedFile
+from ....database.repositories.assets import get_asset, get_file, get_operation
+from ....database.repositories.projects import folder as project_folder
 from ....domain.assets import AssetOrigin
 from ....domain.operations import OperationCallerScope
+from ....schemas.assets import EquipmentBasis
 from ....schemas.media import (
     ImportDefaults,
     ImportPlan,
@@ -32,15 +32,15 @@ from ....schemas.media import (
 from ....storage.media import reading as media_reading
 from ...assets.equipment import capture_equipment_basis
 from .. import decoding
-from ..decoding.formats import extension_warnings
+from ..decoding.models import blocked
 from ..imports.models import _Entry, _Plan, _Source
 from ..imports.sources import (
     _FITS_SUFFIX,
     _append_target,
     _asset_names,
     _common_initial_values,
-    _compatible_file_structure,
     _is_known_nonmedia,
+    _library_checks,
     _library_source,
     _natural_key,
     _occupied_names,
@@ -48,9 +48,10 @@ from ..imports.sources import (
     _resolve_sources,
     _source_configuration,
     _source_identity_key,
+    _verify_library_source,
 )
-from ..imports.uploads import _expire_plans, _release_unused_uploads, _validate_upload_sources
-from ..operations import _utc
+from ..imports.uploads import _expire_plans, _upload_sources, release_uploads
+from ..operations import _can_retry_import, _import_units, _retryable_units, _utc
 from ..runtime import MediaRuntime
 
 
@@ -61,16 +62,16 @@ def preview(
     caller_scope: OperationCallerScope = "workbench",
 ) -> ImportPlan:
 
-    if isinstance(data.source, UploadSource):
-        _validate_upload_sources(runtime, data.source, caller_scope)
+    ignored = 0
     plan_origin: AssetOrigin = "imported"
     plan_initial_values: ImportDefaults | None = None
     plan_prefill_sources: tuple[ImportPrefillSource, ...] = ()
-    replaced_preview_id: str | None = None
-    if isinstance(data.source, (LibraryImagesSource, SequenceFrameSource)):
-        sources = _library_sources(runtime, data)
+    previous = None
+    if isinstance(data.source, UploadSource):
+        sources = _upload_sources(runtime, data.source, caller_scope)
+    elif isinstance(data.source, (LibraryImagesSource, SequenceFrameSource)):
+        sources = _library_sources(runtime, data.source)
         plan_origin = "library_copy"
-        ignored = 0
         data = data.model_copy(update={"order": "explicit"})
     elif isinstance(data.source, PlanSelectionSource):
         previous = _get_plan(runtime, data.source.preview_id)
@@ -78,12 +79,24 @@ def preview(
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
         if previous.consumed_operation_id is not None:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
-        selected = set(data.source.indices)
+        if data.retry_for is not None and data.retry_for != previous.request.retry_for:
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+        if data.project_target is None:
+            data = data.model_copy(update={"project_target": previous.request.project_target})
+        if (
+            data.project_target != previous.request.project_target
+            or data.media_type != previous.request.media_type
+            or (previous.request.retry_for is None and data.append_to != previous.request.append_to)
+        ):
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_target_changed"})
         source_by_index = {entry.source_index: entry for entry in previous.entries}
-        if not selected.issubset(source_by_index):
+        if not set(data.source.indices).issubset(source_by_index):
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "plan_selection_out_of_range"})
-        selected_entries = [source_by_index[index] for index in data.source.indices]
-        replaced_preview_id = previous.preview_id
+        selected_entries = tuple(source_by_index[index] for index in data.source.indices)
+        if previous.origin == "library_copy":
+            checks = _library_checks(runtime, selected_entries)
+            for entry in selected_entries:
+                _verify_library_source(runtime, entry, checks)
         sources = [
             _Source(
                 entry.path,
@@ -94,20 +107,26 @@ def preview(
                 entry.source_row_version,
                 entry.source_summary,
                 entry.source_index,
+                entry.fingerprint,
+                entry.probe,
             )
             for entry in selected_entries
         ]
-        if data.media_type != previous.request.media_type or data.append_to != previous.request.append_to:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_target_changed"})
-        data = data.model_copy(update={"order": "explicit"})
+        data = data.model_copy(update={"order": "explicit", "retry_for": previous.request.retry_for})
         ignored = previous.ignored_count
         plan_origin = previous.origin
 
     else:
-        sources, ignored = _resolve_sources(runtime, data.source)
+        sources = _resolve_sources(runtime, data.source)
     if len(sources) > runtime.settings.max_plan_items:
         raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "media_plan_limit"})
 
+    if data.retry_for is not None:
+        data, equipment_basis, retry_count = _retry_request(runtime, data, caller_scope, plan_origin)
+    if data.project_target is not None:
+        with runtime.database.read() as db:
+            if data.project_target is not None and data.retry_for is None:
+                project_folder(db, data.project_target.project_id, data.project_target.folder_id)
     blockers: list[str] = []
     append_target = _append_target(runtime, data)
     if (
@@ -140,110 +159,83 @@ def preview(
 
     if data.order == "natural":
         sources.sort(key=lambda item: _natural_key(item.name))
-    names = _asset_names(runtime, data, sources, append_name=append_target["asset_name"] if append_target else None)
-    occupied_names = _occupied_names(runtime, data.media_type)
+    names = _asset_names(data, sources, append_name=append_target["asset_name"] if append_target else None)
+    if append_target is None:
+        occupied_names = _occupied_names(runtime, data.media_type)
+        occupied_names.update(runtime.files.directory_names(data.media_type))
     folder_names: dict[int, str] = {}
     file_names: dict[int, set[str]] = {}
     entries: list[_Entry] = []
     plan_items: list[ImportPlanItem] = []
     warnings: list[str] = []
     estimated = 0
+    unknown_video_size = False
     source_identities: dict[tuple[object, ...], int] = {}
-    try:
-        equipment_basis = capture_equipment_basis(runtime.database, data, warnings)
-    except AstroPhotoError as exc:
-        equipment_basis = None
-        blockers.append(exc.code.value.lower())
+    if data.retry_for is None:
+        try:
+            equipment_basis = capture_equipment_basis(runtime.database, data, warnings)
+        except AstroPhotoError as exc:
+            equipment_basis = None
+            blockers.append(exc.code.value.lower())
 
     for source_offset, (source, asset_name) in enumerate(zip(sources, names, strict=True)):
         source_index = source.source_index if source.source_index is not None else source_offset
-        try:
-            fingerprint = media_reading.source_fingerprint(source.path)
-            probe = decoding.probe(source.path, data.media_type, max_probe_units=runtime.settings.max_probe_units)
-            if source.upload_id and probe.supported:
-                warnings_for_name = tuple(code for code in probe.warnings if code != "extension_content_mismatch")
-                probe = replace(probe, warnings=(*warnings_for_name, *extension_warnings(Path(source.name), probe.source_format)))
-        except (OSError, ValueError, TypeError):
-            fingerprint = None
-            probe = decoding.ProbeResult(
-                "blocked",
-                Path(source.name).suffix.lstrip(".").casefold() or "unknown",
-                None,
-                None,
-                None,
-                None,
-                {},
-                None,
-                (),
-                ("unreadable",),
-                None,
-            )
-        is_nonmedia = _is_known_nonmedia(source.name, probe.source_format)
-        if is_nonmedia:
+        fingerprint, probe = _inspect_source(source, data)
+        if previous is None and probe.source_format == "unknown" and _is_known_nonmedia(source.name):
             ignored += 1
             continue
         identity_key = _source_identity_key(source, fingerprint)
         duplicate_of = source_identities.get(identity_key)
         source_identities.setdefault(identity_key, source_index)
-        unit_index = 0 if data.media_type == "sequence" or append_target is not None else len(entries)
+        unit_index = 0 if data.media_type == "sequence" else len(entries)
         unique_name = folder_names.get(unit_index)
         if unique_name is None:
             if append_target is not None:
                 unique_name = append_target["asset_name"]
             else:
-                unique_name = runtime.files.directory_name(data.media_type, asset_name, occupied=occupied_names)
-                occupied_names.add(unique_name)
+                unique_name = runtime.files.directory_name(asset_name, occupied=occupied_names)
+                occupied_names.add(unique_name.casefold())
             folder_names[unit_index] = unique_name
-            file_names[unit_index] = set()
+            file_names[unit_index] = {name.casefold() for name in append_target["manifest"]} if append_target is not None else set()
         item_blockers = list(probe.blockers)
+        if previous is not None and source.fingerprint != fingerprint:
+            item_blockers.append("source_changed")
+        if probe.action == "to_ser":
+            unknown_video_size |= probe.estimated_output_bytes is None
+            if probe.estimated_decoded_bytes is None or probe.estimated_decoded_bytes > runtime.settings.max_decoded_bytes:
+                item_blockers.append("decoded_memory_limit")
         if probe.action == "to_fits" and (
-            probe.estimated_decoded_bytes is None or probe.estimated_decoded_bytes > runtime.settings.max_decoded_bytes
+            probe.estimated_decoded_bytes is None
+            or probe.estimated_decoded_bytes > min(runtime.settings.max_decoded_bytes, runtime.settings.import_pixel_budget)
         ):
             item_blockers.append("decoded_memory_limit")
         if duplicate_of is not None and not data.keep_duplicates:
             item_blockers.append("duplicate_requires_selection")
-        if fingerprint is None and not item_blockers:
-            item_blockers.append("unreadable")
-        if data.media_type == "image" and data.name is not None and len(sources) > 1 and data.names is None:
-            item_blockers.append("multiple_image_names_required")
-        if data.media_type == "sequence" and probe.media_properties.get("frame_type"):
-            item_blockers.append("per_frame_metadata_not_supported")
-        if (
-            append_target is not None
-            and probe.facts is not None
-            and not _compatible_file_structure(
-                probe.facts,
-                append_target["files"],
-            )
-        ):
+        facts = probe.facts
+        if append_target is not None and facts is not None and append_target["structures"] != {(facts.width, facts.height, facts.channels)}:
             item_blockers.append("image_structure_conflict")
         blockers.extend(item_blockers)
         output_bytes = probe.estimated_output_bytes
         if output_bytes is not None:
-            # Raster conversion first writes a verified FITS temp and then copies
-            # that output into operation staging before directory publication.
-            estimated += output_bytes * (2 if probe.action == "to_fits" else 1)
-        target_extension = _FITS_SUFFIX if probe.action == "to_fits" else None
-        directory = runtime.files.asset_directory(data.media_type, unique_name)
+            estimated += output_bytes
+        target_extension = {"to_fits": _FITS_SUFFIX, "to_ser": ".ser"}.get(probe.action)
         try:
             stored_filename = runtime.files.stored_filename(
-                directory,
-                source.name,
+                source.path.name if source.source_asset_id is not None else source.name,
                 target_extension=target_extension,
                 occupied=file_names[unit_index],
             )
-            file_names[unit_index].add(stored_filename)
+            file_names[unit_index].add(stored_filename.casefold())
         except (OSError, ValueError):
             stored_filename = None
             item_blockers.append("invalid_filename")
             blockers.append("invalid_filename")
         source_item_index = len(entries)
-        plan_unit_index = 0 if data.media_type == "sequence" else source_item_index
         entries.append(
             _Entry(
                 source_index,
                 source_item_index,
-                plan_unit_index,
+                unit_index,
                 source.path,
                 source.name,
                 source.upload_id,
@@ -260,7 +252,7 @@ def preview(
         plan_items.append(
             ImportPlanItem(
                 source_index=source_index,
-                unit_index=plan_unit_index,
+                unit_index=unit_index,
                 name=source.name,
                 asset_name=unique_name,
                 stored_filename=stored_filename,
@@ -281,16 +273,14 @@ def preview(
 
     if (
         data.media_type == "sequence"
-        and len(
-            {
-                (f.width, f.height, f.channels, f.pixel_representation, f.cfa_pattern)
-                for entry in entries
-                if (f := entry.probe.facts) is not None
-            }
-        )
-        > 1
+        and len({(f.width, f.height, f.channels) for entry in entries if (f := entry.probe.facts) is not None}) > 1
     ):
         blockers.append("image_structure_conflict")
+    if data.retry_for is not None:
+        if len({entry.unit_index for entry in entries}) != 1:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_unit_count_mismatch"})
+        if len(entries) != retry_count:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_file_count_mismatch"})
     if not entries:
         blockers.append("no_importable_media")
     try:
@@ -311,7 +301,7 @@ def preview(
         plan_items=tuple(plan_items),
         blockers=tuple(dict.fromkeys(blockers)),
         warnings=tuple(dict.fromkeys(warnings)),
-        estimated_peak_bytes=estimated if estimated else None,
+        estimated_peak_bytes=estimated if estimated and not unknown_video_size else None,
         available_bytes=available,
         origin=plan_origin,
         equipment_basis=equipment_basis,
@@ -324,18 +314,64 @@ def preview(
     )
     with runtime._plans_lock:
         _expire_plans(runtime, now)
-        if replaced_preview_id is not None and (
-            runtime._plans.get(replaced_preview_id) is not previous or previous.consumed_operation_id is not None
-        ):
+        if previous is not None and runtime._plans.get(previous.preview_id) is not previous:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
         runtime._plans[preview_id] = plan
-        if replaced_preview_id is not None:
-            old = runtime._plans.pop(replaced_preview_id, None)
-            if old is not None:
-                old_uploads = {entry.upload_id for entry in old.entries if entry.upload_id}
-                new_uploads = {entry.upload_id for entry in plan.entries if entry.upload_id}
-                _release_unused_uploads(runtime, old_uploads - new_uploads)
+        if previous is not None:
+            del runtime._plans[previous.preview_id]
+            old_uploads = {entry.upload_id for entry in previous.entries if entry.upload_id}
+            new_uploads = {entry.upload_id for entry in plan.entries if entry.upload_id}
+            release_uploads(runtime, old_uploads - new_uploads)
     return _project_plan(runtime, plan)
+
+
+def _inspect_source(source: _Source, data: MediaImportInput):
+    if source.source_asset_id is not None:
+        # The library checkpoint already verified the registered file and version.
+        return source.fingerprint, source.probe
+    try:
+        fingerprint = media_reading.source_fingerprint(source.path)
+        if source.upload_id and source.fingerprint != fingerprint:
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "source_changed"})
+        if source.fingerprint == fingerprint and source.probe is not None:
+            return fingerprint, source.probe
+        return fingerprint, decoding.probe(source.path, data.media_type, original_name=source.name)
+    except (OSError, ValueError) as exc:
+        if source.upload_id:
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"}) from exc
+        return None, blocked("unknown", "unreadable")
+
+
+def _retry_request(runtime: MediaRuntime, data: MediaImportInput, caller_scope: OperationCallerScope, origin: AssetOrigin):
+    target = data.retry_for
+    with runtime.database.read() as session:
+        operation = get_operation(session, target.operation_id)
+        if operation is None or operation.caller_scope != caller_scope or operation.kind != "import":
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        groups = _import_units(session, operation.id, [target.unit_index])
+        if not _can_retry_import(operation) or operation.cleanup_pending or target.unit_index not in _retryable_units(operation, groups):
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
+        count = len(groups[target.unit_index])
+        receipt = operation.receipt
+        if origin != receipt["origin"] or data.media_type != receipt["request_metadata"]["media_type"]:
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+        request = MediaImportInput.model_validate(
+            {
+                **receipt["request_metadata"],
+                "source": data.source,
+                "retry_for": target,
+                "order": data.order,
+            }
+        )
+        if (
+            data.append_to is not None
+            and data.append_to != request.append_to
+            or data.project_target is not None
+            and data.project_target != request.project_target
+        ):
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+        basis = receipt["equipment_basis"]
+        return request, EquipmentBasis.model_validate(basis) if basis else None, count
 
 
 def read_plan(
@@ -383,6 +419,7 @@ def _project_plan(runtime: MediaRuntime, plan: _Plan, *, start: int = 0, end: in
         }
         planned_asset_count = 0
     return ImportPlan(
+        project_target=plan.request.project_target,
         preview_id=plan.preview_id,
         state=state,
         media_type=plan.request.media_type,
@@ -416,29 +453,29 @@ def _get_plan(runtime: MediaRuntime, preview_id: str) -> _Plan:
         return plan
 
 
-def _library_sources(runtime: MediaRuntime, data: MediaImportInput) -> list[_Source]:
-    source = data.source
+def _library_sources(runtime: MediaRuntime, source: LibraryImagesSource | SequenceFrameSource) -> list[_Source]:
     sources: list[_Source] = []
     with runtime.database.read() as session:
         if isinstance(source, LibraryImagesSource):
+            ids = {item.asset_id for item in source.items}
+            assets = {asset.id: asset for asset in session.scalars(select(Asset).where(Asset.id.in_(ids)))}
+            files: dict[int, list[ManagedFile]] = {}
+            for row in session.scalars(select(ManagedFile).where(ManagedFile.asset_id.in_(ids))):
+                files.setdefault(row.asset_id, []).append(row)
             for input_item in source.items:
-                asset = get_asset(session, input_item.asset_id)
+                asset = assets.get(input_item.asset_id)
                 if asset is None:
                     raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
                 if asset.media_type != "image":
                     raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "image_source_required"})
                 if asset.row_version != input_item.expected_version:
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
-                rows = list(
-                    session.scalars(
-                        select(ManagedFile).where(ManagedFile.asset_id == asset.id).order_by(ManagedFile.position, ManagedFile.id)
-                    )
-                )
+                rows = files.get(asset.id, [])
                 if len(rows) != 1:
                     raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "single_image_file_required"})
                 media_file = rows[0]
                 sources.append(_library_source(runtime.files, asset, media_file))
-        elif isinstance(source, SequenceFrameSource):
+        else:
             asset = get_asset(session, source.asset_id)
             if asset is None:
                 raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
@@ -450,8 +487,6 @@ def _library_sources(runtime: MediaRuntime, data: MediaImportInput) -> list[_Sou
             if media_file is None:
                 raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
             sources.append(_library_source(runtime.files, asset, media_file))
-        else:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "library_source_required"})
 
     return sources
 

@@ -19,8 +19,8 @@ async function edit(overrides: Partial<AssetDetail> = {}) {
   const asset: AssetDetail = {
     id: 37, name: 'M42', media_type: 'image', role: 'capture', is_calibrated: false, frame_type: 'light', origin: 'imported',
     row_version: 8, file_count: 1, excluded_count: 0, created_at_utc: '2026-01-01', updated_at_utc: '2026-01-01',
-    target: null, captured_at: null, filter_id: null, camera_name: null, filter_name: null, exposure_s: null,
-    total_exposure_s: null, unexcluded_exposure_s: null, match: null, calibration_enabled: null, notes: null,
+    target: null, captured_at: null, filter_id: null, gain: null, temperature_c: null, bin: null, primary_optics_name: null, camera_name: null, filter_name: null, exposure_s: null,
+    total_exposure_s: null, unexcluded_exposure_s: null, match: null, notes: null,
     camera_id: null, primary_optics_id: null, equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null,
     read_state: 'unchecked', size_bytes: 100, ...overrides,
   }

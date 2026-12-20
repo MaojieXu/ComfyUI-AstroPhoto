@@ -21,8 +21,8 @@ async function setup() {
   const asset: AssetDetail = {
     id: 31, name: 'Series', media_type: 'sequence', role: 'capture', is_calibrated: false, frame_type: 'light', origin: 'imported',
     row_version: 2, file_count: 180, excluded_count: 0, created_at_utc: '2026-01-01', updated_at_utc: '2026-01-01',
-    target: null, captured_at: null, filter_id: null, camera_name: null, filter_name: null, exposure_s: null,
-    total_exposure_s: null, unexcluded_exposure_s: null, match: null, calibration_enabled: null, notes: null,
+    target: null, captured_at: null, filter_id: null, gain: null, temperature_c: null, bin: null, primary_optics_name: null, camera_name: null, filter_name: null, exposure_s: null,
+    total_exposure_s: null, unexcluded_exposure_s: null, match: null, notes: null,
     camera_id: 3, primary_optics_id: null, equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null,
     read_state: 'unchecked', size_bytes: 100,
   }
@@ -35,7 +35,7 @@ async function setup() {
       operation_id: 27, kind: 'import', status: 'completed', phase: 'completed', processed: 1, total: 1,
       cancel_requested: false, cancellable: false, can_verify_export: false, cleanup_pending: false,
       created_at_utc: '2026-01-01', updated_at_utc: '2026-01-01',
-      planned_asset_count: 1, created_count: 1, failed_count: 0, remaining_count: 0,
+      planned_asset_count: 1, created_count: 1, failed_count: 0, remaining_count: 0, retryable_units: [],
       created: [{ unit_index: 0, media_type: 'sequence', asset_id: 45 }], failed: [], remaining: [], next_cursor: null,
     }),
     files: async (query: URLSearchParams) => Response.json({

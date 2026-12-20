@@ -13,7 +13,7 @@ description: Discover available AstroPhoto operations and safely inspect their r
 
 Refresh discovery after a permission, capability or connection change.
 
-For asset-specific workflows, load the separate `astrophoto-assets` Skill when it is available. This management Skill only provides navigation.
+For assets and calibration searches load `astrophoto-assets`. For folders and references load `astrophoto-projects` (category `projects`). Use only categories returned by discovery.
 
 ## Equipment
 

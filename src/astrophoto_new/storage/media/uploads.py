@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import uuid
 from dataclasses import dataclass
@@ -10,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
 
-from .identity import file_identity, regular_file, unlink_owned_file, verify_open_identity, verify_same_file
+from .identity import FileIdentity, regular_file, remove_partial, unlink_owned_file, verify_open_identity, written_identity
 from .paths import ManagedMediaFiles, check_directory
 
 
@@ -19,8 +18,7 @@ class UploadFile:
     upload_id: str
     relative_key: str
     size_bytes: int
-    sha256: str
-    fingerprint: dict[str, int | str]
+    fingerprint: dict[str, int]
 
 
 def _upload_location(paths: ManagedMediaFiles, upload_id: str) -> Path:
@@ -47,9 +45,9 @@ def begin_upload(store: ManagedMediaFiles, upload_id: str, *, max_bytes: int) ->
     return UploadWriter(store, upload_id.lower(), path, stream, opened, max_bytes)
 
 
-def release_upload(paths: ManagedMediaFiles, upload_id: str) -> None:
+def release_upload(paths: ManagedMediaFiles, upload_id: str, expected: FileIdentity) -> None:
     path = _upload_location(paths, upload_id)
-    unlink_owned_file(path, missing_ok=True)
+    unlink_owned_file(path, expected, missing_ok=True)
 
 
 def cleanup_expired_uploads(paths: ManagedMediaFiles, *, older_than: datetime) -> tuple[int, int]:
@@ -84,20 +82,6 @@ def cleanup_expired_uploads(paths: ManagedMediaFiles, *, older_than: datetime) -
     return removed_count, removed_bytes
 
 
-def verify_upload_owner(path: Path, opened) -> None:
-    current = regular_file(path, single_link=True)
-    verify_same_file(opened, current)
-
-
-def remove_upload_if_owned(path: Path, opened) -> None:
-    try:
-        current = regular_file(path, single_link=True)
-    except FileNotFoundError:
-        return
-    verify_same_file(opened, current)
-    path.unlink()
-
-
 class UploadWriter:
     """Exclusive bounded stream writer for one browser upload UUID."""
 
@@ -109,7 +93,6 @@ class UploadWriter:
         self._opened = opened
         self._max_bytes = max_bytes
         self._size_bytes = 0
-        self._digest = hashlib.sha256()
         self._finished = False
 
     def write(self, chunk: bytes) -> None:
@@ -119,10 +102,9 @@ class UploadWriter:
             raise TypeError("Upload chunks must be bytes")
         if self._size_bytes + len(chunk) > self._max_bytes:
             raise ValueError("Upload exceeds byte budget")
-        verify_upload_owner(self._path, self._opened)
-        self._stream.write(chunk)
+        if self._stream.write(chunk) != len(chunk):
+            raise OSError("Incomplete upload write")
         self._size_bytes += len(chunk)
-        self._digest.update(chunk)
 
     def finish(self) -> UploadFile:
         if self._finished or self._stream.closed:
@@ -131,22 +113,21 @@ class UploadWriter:
             self.abort()
             raise ValueError("Upload is empty")
         try:
-            verify_upload_owner(self._path, self._opened)
             self._stream.flush()
             os.fsync(self._stream.fileno())
             self._stream.close()
-            identity = file_identity(self._path, single_link=True)
-            if identity.size_bytes != self._size_bytes or identity.sha256 != self._digest.hexdigest():
-                raise ValueError("Upload verification failed")
-        except BaseException:
-            self.abort()
+        except BaseException as exc:
+            try:
+                self.abort()
+            except (OSError, ValueError) as cleanup_error:
+                exc.add_note(f"Upload cleanup failed: {type(cleanup_error).__name__}")
             raise
         self._finished = True
+        identity = written_identity(self._path, self._opened, self._size_bytes)
         return UploadFile(
             self.upload_id,
             self._paths.relative_key(self._path),
             identity.size_bytes,
-            identity.sha256,
             identity.as_json(),
         )
 
@@ -156,5 +137,5 @@ class UploadWriter:
         try:
             self._stream.close()
         finally:
-            remove_upload_if_owned(self._path, self._opened)
+            remove_partial(self._path, self._opened)
             self._finished = True

@@ -1,5 +1,3 @@
-from hashlib import sha256
-
 import pytest
 
 from astrophoto_new.storage.media import deletions, publication, staging
@@ -15,7 +13,8 @@ def test_discard_staged_removes_only_the_original_verified_candidate(media_files
 
     replacement = staging.stage_copy(media_files, source, stage_key=media_files.new_operation_stage_key(22, 1), max_bytes=100)
     staged_path = media_files.layout.root / replacement.relative_key
-    staged_path.write_bytes(b"different")
+    source.write_bytes(b"different")
+    source.replace(staged_path)
     with pytest.raises(ValueError, match="identity changed"):
         staging.discard_staged(media_files, replacement)
     assert staged_path.read_bytes() == b"different"
@@ -67,7 +66,7 @@ def test_converter_stage_writer_enforces_output_budget(media_files):
     key = media_files.new_operation_stage_key(14, 0)
     staged = staging.write_stage(media_files, key, lambda output: output.write(b"fits-output"), max_bytes=20)
     assert staged.size_bytes == len(b"fits-output")
-    assert staged.sha256 == sha256(b"fits-output").hexdigest()
+    assert (media_files.layout.root / key).read_bytes() == b"fits-output"
 
     other = media_files.new_operation_stage_key(14, 1)
 
@@ -78,3 +77,32 @@ def test_converter_stage_writer_enforces_output_budget(media_files):
     with pytest.raises(ValueError, match="budget"):
         staging.write_stage(media_files, other, too_large, max_bytes=5)
     assert not (media_files.layout.root / other).exists()
+
+
+def test_staging_rejects_truncated_output_and_removes_partial(media_files):
+    key = media_files.new_operation_stage_key(14, 0)
+
+    def truncated(output):
+        output.write(b"payload")
+        output.truncate(3)
+
+    with pytest.raises(OSError, match="Stage length"):
+        staging.write_stage(media_files, key, truncated, max_bytes=20)
+    assert not (media_files.layout.root / key).exists()
+
+
+def test_stage_copy_preserves_replacement_after_failed_write(media_files):
+    key = media_files.new_operation_stage_key(14, 0)
+    path = media_files.layout.root / key
+
+    def fail(output):
+        output.write(b"payload")
+        output.close()
+        other = path.with_suffix(".other")
+        other.write_bytes(b"replacement")
+        other.replace(path)
+        raise OSError("Conversion failed")
+
+    with pytest.raises(OSError, match="Conversion failed"):
+        staging.write_stage(media_files, key, fail, max_bytes=20)
+    assert path.read_bytes() == b"replacement"

@@ -98,6 +98,11 @@ const canRetry = computed(() => details.value?.status === 'failed'
 
 const copying = ref(false)
 const notice = ref<'copied' | 'mcpPromptCopied' | 'copyFailure' | 'mcpPromptCopyFailure'>()
+watch(notice, (value, _, cleanup) => {
+  if (value !== 'copied' && value !== 'mcpPromptCopied') return
+  const timeout = setTimeout(() => { notice.value = undefined }, 1600)
+  cleanup(() => clearTimeout(timeout))
+})
 let copyGeneration = 0
 watch([prompt, locale, open], () => {
   copyGeneration++
@@ -144,7 +149,7 @@ async function copy(kind: 'address' | 'prompt') {
       <Button type="button" size="md" variant="secondary"><span ref="triggerLabel">{{ t('connect') }}</span></Button>
     </PopoverTrigger>
     <PopoverContent
-      side="bottom" align="end" :collision-padding="8" class="astrophoto-mcp-popover"
+      side="bottom" align="end" :collision-padding="8" class="astrophoto-mcp-popover astrophoto-scroll-surface"
       :style="{ maxWidth: availableWidth }" :aria-label="t('connect')"
     >
       <div class="line">
@@ -158,8 +163,8 @@ async function copy(kind: 'address' | 'prompt') {
         <div class="line address">
           <code :aria-label="t('mcpAddress')">{{ details.url }}</code>
           <Button
-            type="button" size="icon" variant="muted-textonly" icon="pi pi-copy"
-            :title="t('copyAddress')" :aria-label="t('copyAddress')"
+            type="button" size="icon" variant="muted-textonly" :icon="notice === 'copied' ? 'icon-[lucide--check]' : 'pi pi-copy'"
+            :title="t(notice === 'copied' ? 'copied' : 'copyAddress')" :aria-label="t('copyAddress')"
             :disabled="busy || copying" @click="copy('address')"
           />
         </div>
@@ -171,10 +176,11 @@ async function copy(kind: 'address' | 'prompt') {
             {{ t(expanded ? 'mcpHidePrompt' : 'mcpShowPrompt') }}
           </Button>
           <Button type="button" variant="primary" size="sm" :disabled="busy || copying" @click="copy('prompt')">
+            <span v-if="notice === 'mcpPromptCopied'" class="icon-[lucide--check] size-4" aria-hidden="true" />
             {{ t('mcpCopyPrompt') }}
           </Button>
         </div>
-        <small v-if="notice" role="status">{{ t(notice) }}</small>
+        <small v-if="notice" :class="{ 'copy-status': notice === 'copied' || notice === 'mcpPromptCopied' }" role="status">{{ t(notice) }}</small>
         <Textarea v-if="expanded" class="prompt" readonly :aria-label="t('mcpPromptLabel')" :model-value="prompt" />
         <section>
           <div class="line">
@@ -213,6 +219,7 @@ async function copy(kind: 'address' | 'prompt') {
 </template>
 
 <style scoped>
+.copy-status { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 /* The Design System portal forwards the class to its content, outside the scoped root. */
 :global(.astrophoto-mcp-popover) {
   box-sizing: border-box;

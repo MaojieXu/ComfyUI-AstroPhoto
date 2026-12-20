@@ -53,7 +53,7 @@ onDeactivated(() => { open.value = false })
         :aria-label="label" :title="label" :disabled />
     </DropdownMenuTrigger>
     <DropdownMenuPortal>
-      <DropdownMenuContent ref="menu" :class="menuContentClass" class="resource-menu" align="start" :side-offset="4" :collision-padding="8">
+      <DropdownMenuContent ref="menu" :class="menuContentClass" class="resource-menu astrophoto-scroll-surface" align="start" :side-offset="4" :collision-padding="8">
         <template v-for="group in sections" :key="group.key">
           <DropdownMenuSeparator v-if="group.separator" class="separator" />
           <DropdownMenuSub :open="section === group.key" @update:open="switchSection(group.key, $event)">
@@ -64,7 +64,7 @@ onDeactivated(() => { open.value = false })
               <i class="icon-[lucide--chevron-right] size-4 text-muted-foreground" />
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
-              <DropdownMenuSubContent :class="menuContentClass" class="resource-menu" :side-offset="4" :collision-padding="8">
+              <DropdownMenuSubContent :class="menuContentClass" class="resource-menu astrophoto-scroll-surface" :side-offset="4" :collision-padding="8">
                 <template v-if="group.options">
                   <DropdownMenuItem v-if="group.clear" :class="menuItemClass" @select.prevent="group.clear()">
                     {{ t('resourceAny') }}<i v-if="!group.options.some(o => o.checked)" class="check icon-[lucide--check]" />
@@ -80,6 +80,7 @@ onDeactivated(() => { open.value = false })
             </DropdownMenuPortal>
           </DropdownMenuSub>
         </template>
+        <slot name="additional" />
         <DropdownMenuSeparator class="separator" />
         <DropdownMenuItem :class="menuItemClass" :disabled="!tags.length" @select="emit('reset')">{{ t('clearFilters') }}</DropdownMenuItem>
       </DropdownMenuContent>

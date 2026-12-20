@@ -4,7 +4,7 @@ This package only describes or converts bytes. It does not publish files, regist
 assets, retain source paths, or change process-wide decoder settings.
 """
 
-from .fits import convert_to_fits, inspect_fits
+from .fits import convert_to_fits
 from .models import (
     ConversionResult,
     DecoderCapability,
@@ -15,7 +15,6 @@ from .models import (
     ProbeResult,
 )
 from .probing import capabilities, probe
-from .video import probe_video
 
 __all__ = [
     "ConversionResult",
@@ -27,7 +26,5 @@ __all__ = [
     "ProbeResult",
     "capabilities",
     "convert_to_fits",
-    "inspect_fits",
     "probe",
-    "probe_video",
 ]

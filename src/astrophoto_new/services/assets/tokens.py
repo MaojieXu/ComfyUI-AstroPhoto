@@ -15,6 +15,7 @@ from ...core.error_catalog import ErrorCode
 from ...core.errors import AstroPhotoError
 from ...database.repositories.assets.types import AssetPageKey
 from ...schemas.assets import AssetFilters, AssetQuery, OpaqueToken
+from ...schemas.projects import ProjectQuery
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,8 +24,10 @@ class AssetTokens:
     instance_id: str
     _key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
 
-    def _scope(self, purpose: str, query: AssetFilters, extra: tuple[object, ...] = ()) -> tuple[object, ...]:
-        values = query.model_dump(mode="json", exclude={"after"}, exclude_unset=True)
+    def _scope(self, purpose: str, query: AssetFilters | ProjectQuery, extra: tuple[object, ...] = ()) -> tuple[object, ...]:
+        # Bind the effective query, excluding protocol-only name selectors and display options.
+        fields = AssetQuery.model_fields if isinstance(query, AssetFilters) else type(query).model_fields
+        values = query.model_dump(mode="json", include=set(fields), exclude={"after"})
         canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         return purpose, self.runtime_id, self.instance_id, digest, *extra
@@ -41,11 +44,11 @@ class AssetTokens:
             raise ValueError("invalid cursor")
         return base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
 
-    def list_key(self, query: AssetQuery) -> AssetPageKey | None:
+    def list_key(self, query: AssetQuery | ProjectQuery, *, purpose: str = "list") -> AssetPageKey | None:
         if query.after is MISSING:
             return None
         try:
-            values = json.loads(self._read(self._scope("list", query), query.after))
+            values = json.loads(self._read(self._scope(purpose, query), query.after))
             if not isinstance(values, list) or len(values) != 2:
                 raise ValueError("invalid cursor")
             sort_value, asset_id = values
@@ -57,11 +60,11 @@ class AssetTokens:
         except (ValueError, TypeError, json.JSONDecodeError):
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
 
-    def list_cursor(self, query: AssetQuery, key: AssetPageKey | None) -> str | None:
+    def list_cursor(self, query: AssetQuery | ProjectQuery, key: AssetPageKey | None, *, purpose: str = "list") -> str | None:
         if key is None:
             return None
         payload = json.dumps((key.sort_value, key.asset_id), separators=(",", ":")).encode("utf-8")
-        return self._sign(self._scope("list", query), payload)
+        return self._sign(self._scope(purpose, query), payload)
 
     def scoped_key(self, purpose: str, query: AssetFilters, after: OpaqueToken | object, extra: tuple[object, ...] = ()) -> int | None:
         if after is MISSING:

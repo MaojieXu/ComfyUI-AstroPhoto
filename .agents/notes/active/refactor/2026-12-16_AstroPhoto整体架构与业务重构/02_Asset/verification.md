@@ -4,6 +4,63 @@
 
 下列证据按各批次当时的实现与样本解释。后续改动优先看对应新记录；相同用例的多次执行不累计。命令和数值是历史记录，不自动触发重跑。
 
+## 素材导入侧栏重构
+
+Q01～Q10 采用 B，沿用现有 HTTP 与预检计划。不增加后端接口。复跑入口如下。
+
+~~~powershell
+pnpm -C src/frontend_new test -- useAssetImport.test.ts useAssetLibrary.test.ts mediaService.test.ts mediaSchema.test.ts
+pnpm -C src/frontend_new test -- AssetImportPage.browser.test.ts AssetLibrary.browser.test.ts AssetBatchEdit.browser.test.ts AssetsPage.browser.test.ts
+pnpm -C src/frontend_new typecheck
+pnpm -C src/frontend_new typecheck:test
+pnpm -C src/frontend_new lint
+pnpm -C src/frontend_new build
+~~~
+
+- 第一组 56 项、第二组独立无界面 Chromium 35 项通过。覆盖选择文件与拖放、上传取消、清单移动与排序、阻断项移除、自动复核、目标变化中止、名称调整重新确认、会话、提交核账及其他草稿保护。
+- 332px 宽、650px 高的五帧场景检查 36px 行高、相邻行不重叠、第五行在页脚上方。310px 宽、540px 高的千帧场景检查只挂载可见窗口、无横向溢出、滚动至末项和页脚可见。浏览器用例使用测试夹具，未操作日常宿主页面。
+- 两套类型检查、ESLint 和构建通过。测试工程继承 noEmit，允许读取基准配置已使用的 .mts 导入。用户对宿主主题、宽窄栏视觉和实际手感的验收另行记录。
+
+## 导入轻量化实测
+
+本轮 Q01～Q08 对应[实施计划](plan.md#导入轻量化-0164)。以当前未提交的正式工程为准。用户授权 GPT-6.3 Astra Medium 并行实施、重建开发库和实机验证，明确跳过第 63 项独立评审。下方历史批次中关于完整摘要、原内容重选和修复的旧结论已被本轮替代。
+
+- T01～T15：在重建前只读取暂存区五份 PixInsight FITS，均含 6652 × 5008 Float32 主图及 400 × 301 缩略图。按正式 probe 和 convert_to_fits 输出单 HDU，每份 133257600 字节，独立回读逐像素相等。测试另覆盖多图、损坏扩展、空主图、截断、数值类型、多页 TIFF、动画首帧和 SER。真实相机、所有编码及桌面软件互读未逐项重验。
+- T16～T36：文件归属、目标冲突、异常替换、无哈希登记与预检复用见存储和导入专项。追加采用分批持久化，覆盖发布后未写检查点、事务回滚、无身份现场保留。原地修改如果不改变四元身份将无法检测。见[性能对照](../../../../../../benchmark/storage/fits_batch.md#媒体轻量化实测)。
+- T37～T56：[跨协议替换](../../../../../../tests_new/integration/services/assets/test_media_replacement.py)通过正式路由及进程内 FastMCP 验证失败单元换源、禁止重新建项、缺失才可补、确认前不写、原 ID 及新版本回读。HTTP 和 MCP 参数形式不同，均使用同一业务服务。
+- 自动化结果涵盖后端专项 353 项、沙箱外单独通过的硬链接用例、另测的 2 项 MCP 入口，前端 70 项及无界面 Chromium 17 项。类型检查、测试类型检查、ESLint、构建、Ruff 与格式检查通过。未做全量回归或用户页面操作。
+- 最后一次仅为重载 MCP 素材指南而重启，保留新库。已从实际资源读回平铺入参和 retry_for 说明，核对 JS/CSS 并确认测试素材已清理。
+- 原宿主：确认端口、进程、开发库身份和根归属后重建，清除旧库三份演示素材及临时上传。8188、8765 由同一进程提供，正式 JS/CSS 字节匹配。HTTP 上传两份带缩略图的浮点 FITS，任务 1 生成双帧序列。受控移除本轮样本一帧，用 MCP 预检并确认另一份像素不同的候选，任务 2 保留成员 ID，版本递增。HTTP 导出任务 3、MCP 核账，逐帧像素一致。删除任务 4 完成，查询 404 且目录消失。保留任务历史。
+
+## 分层校验与事务精简
+
+基线 `a05de25b` 上的当前工作树，含未跟踪实现。复用同一专项的三名 GPT-6.3 Astra High 独立评审结论。用户授权五条实施分工使用 GPT-6.3 Astra Medium，主 Chat 负责批量处理、实测及整合。未提交。
+
+- 01～09：HTTP 互斥定位、非法关系及空游标返回 422，MCP 重复滤镜和空路径返回 INVALID_REQUEST。多设备名称解析一次读事务，纯 ID 复用查询对象，摘要视图翻页保留默认 10 条。
+- 10～17：工作台导入与导出各取一次专用回执。MCP 复用单次读取，普通导入统计与重试资格共用分组。读写两次重试裁决分别检查指定单元全部成员。测试覆盖原键重放、权限、场次删除与分页。任务项不消费总数，去掉该 COUNT，任务列表总数保留。
+- 18～32：检查导出明细和进度共同回滚、修复中断与身份替换。素材详情只取文件聚合，文件页仍限制父记录与版本。上传释放覆盖共享计划、异调用者、重复清理及请求失败后重试。[性能对照](../../../../../../benchmark/storage/fits_batch.md#事务专项对照)先测量再决定按检查点批量读取库内来源，保留逐文件身份与发布时的来源检查。
+- 33～40：后端素材、媒体、存储、数据库与 HTTP/MCP/Schema 专项 259 项，另测组织 21 项，均通过。前端任务栏、素材导入、回执及素材库专项 70 项，独立无界面 Chromium 导入对话框 8 项通过。Ruff、格式、两套前端类型检查、ESLint 和 Vite 构建通过。未执行全量回归。
+- 原宿主同一开发库集中重启一次，8188 和 8765 同进程，JS/CSS 与本批构建字节一致。真实 HTTP 校验 422、MCP 参数错误、上传及批量释放、两帧 FITS 序列导入、跨协议回读、导出和删除。首轮任务 18～20 已清理，验证脚本误以素材名拼接导出目录。按回执 output_name 重测任务 21～23，导出两帧逐像素比对通过。素材 11、12 均删除并复查 404，任务历史保留。未操作用户画布，不代表用户交互验收。
+
+## 合成演示素材
+
+用户要求在现有单图之外增加一份三帧 FITS 序列和一段 5 秒 SER，授权生成并保留合成数据。2026-12-19 经原宿主 MCP 查询格式支持，分两次预检和提交。两份计划均无阻止项，各生成一份素材。
+
+| 任务 | 素材 | 生成与验证 |
+|---|---|---|
+| 6 | 4 · 星系 · 3 帧 FITS 演示 | 768 × 512，16 位单色，Galaxy-01.fits 至 Galaxy-03.fits。生成时核对 FITS 校验和与像素，按顺序导入同一序列。 |
+| 7 | 5 · 木星 · 5 秒 SER 演示 | 320 × 240，8 位单色，125 帧。生成时验证文件长度和 40ms 时间戳间隔，按 25 fps 计 5 秒。宿主预检提示 codec_not_decoded。 |
+
+两项 asset_operation_get 均为 completed，各成功创建一份，失败清单为空。4 个受管文件与临时输入的 SHA-256 分别一致，临时脚本及输入已清理。没有改动原单图。该证据只证明合成样本生成、导入及原样保存，不证明视频播放或真实拍摄效果。
+
+## 异步删除与操作反馈
+
+2026-12-19，原宿主操作 3 已删除素材 1 的两个文件并释放 11520 字节。变更通知后的详情 GET 返回 RESOURCE_NOT_FOUND，先前只在点击核对后退出，造成截图中的错误状态。新实现由活动素材视图跟踪本库回执，删除完成退出匹配详情，清理待办保留。其他入口移除素材后，已确认不存在的详情返回列表，普通请求故障仍可重试。
+
+单帧删除和修复按任务终态刷新，最后一帧转整删。复核导入沿用原键查找，导出受理后由任务栏跟踪，不触发库存更新。未知、暂停或读取失败保留手动核对。MCP 复制成功在按钮短暂反馈，打开文件夹成功不插入正文。
+
+本批按用户选择跳过额外独立评审。Vitest 7 文件首轮 76 项通过。追加单帧、修复与导出断言后，相关 3 文件 25 项通过，包含重复用例。类型检查、ESLint 和构建通过。使用模拟响应与无头 Chromium，未在真实库再次删除，未操作用户页面。
+
 ## 完整评审后修复
 
 用户指定单人实施，沿用上一轮评审，不追加独立评审。本次不使用 Computer Use，不向开发库写测试素材。
@@ -47,7 +104,7 @@ pnpm -C src/frontend_new build
 
 ```powershell
 .venv\Scripts\python.exe -m pytest tests_new/integration/services/assets tests_new/integration/services/media tests_new/integration/storage/media tests_new/unit/services/media tests_new/contract/http/test_assets.py tests_new/contract/http/test_media_management.py tests_new/contract/mcp/test_media.py tests_new/integration/host/test_services.py tests_new/contract/mcp/test_assets.py tests_new/integration/host/test_entrypoint.py -q --tb=short
-pnpm -C src/frontend_new test src/features/tasks useAssetLibrary.test.ts AssetLibrary.browser.test.ts useAssetImport.test.ts AssetImportDialog.browser.test.ts
+pnpm -C src/frontend_new test src/features/tasks useAssetLibrary.test.ts AssetLibrary.browser.test.ts useAssetImport.test.ts AssetImportPage.browser.test.ts
 ```
 
 当时保留的设备名称与曝光合计偏差已在后续修复。真实多帧、视频和用户验收仍开放。
@@ -99,7 +156,7 @@ Q01、Q10 已接入。五份前端专项测试共 13 项通过，新增折叠时
 | E | 可信本机 asset_resolve_files 已注册。临时库两帧序列验证缺失时整组失败、指定健康帧成功、错父拒绝。带时区和小数秒的序列发布与单帧另存回读通过。 | 路径只在本次显式授权定位时交付；未向外部应用传文件。 |
 | F | 后端首批专项 103 项通过，另有媒体专项 27 项及协议、错误、分页补测。19 个 Python 文件 Ruff 检查与格式通过。前端受影响 ESLint、两套类型检查和构建通过。 | 复测限失败和受影响路径，未执行全量回归。 |
 
-原宿主 8188 沿用同一开发库，HTTP 状态 ready，asset_append 与 asset_library_copy 均可用。8765 的 assets 分类实际发现 27 项。工作台通过正式 HTTP 读取 Phase2-Acceptance-338e243a，与 MCP asset_get 的 ID 1 对应，单图、1 文件、未校正一致。实际主脚本和样式与 js_new 构建文件 SHA-256 一致。独立命令行详情请求被调用者策略拒绝，未放宽访问控制。实机检查了中文首页、筛选、三步导入入口和详情，英文与窄栏依赖 Chromium 测试。未验证所有业务写入、真实换库、真实多帧和视频体验，用户验收保持开放。M5 与 Phase 4 独立推进。
+原宿主 8188 沿用同一开发库，HTTP 状态 ready，asset_append 与 asset_library_copy 均可用。8765 的 assets 分类实际发现 27 项。工作台通过正式 HTTP 读取 Phase2-Acceptance-338e243a，与 MCP asset_get 的 ID 1 对应，单图、1 文件、未校正一致。实际主脚本和样式与 js_new 构建文件 SHA-256 一致。独立命令行详情请求被调用者策略拒绝，未放宽访问控制。实机检查了中文首页、筛选、三步导入入口和详情，英文与窄栏依赖 Chromium 测试。未验证所有业务写入、真实换库、真实多帧和视频体验，用户验收保持开放。M5 与校准功能独立推进。
 
 ## Batch A～C 修复与原宿主复验
 

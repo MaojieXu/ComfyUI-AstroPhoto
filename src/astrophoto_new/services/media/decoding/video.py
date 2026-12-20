@@ -1,139 +1,109 @@
-"""Validate video containers for copy-only import without decoding frames."""
+"""Probe video inputs and stream their decoded pixels into one SER file."""
 
 from __future__ import annotations
 
-import struct
+from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
-from ....core.paths import checked_path
-from ....domain.assets import PixelRepresentation
-from .formats import extension_warnings
-from .models import MediaDecodeError, MediaFacts, ProbeResult, blocked
+import av
+import numpy as np
+
+from .models import ConversionResult, MediaDecodeError, MediaFacts, ProbeResult, blocked
+from .ser import HEADER, Layout, iter_ser_frames, read_ser_header, write_ser
 
 
-def probe_video(path: Path, *, max_probe_units: int) -> ProbeResult:
-    """Validate a copy-only supported container without claiming decoding/playback."""
-    source = checked_path(path)
-    if not source.is_file() or source.stat().st_size < 12:
-        return blocked(source.suffix.lstrip(".").lower() or "unknown", "unreadable")
-    try:
-        source_format = _sniff_video_format(source)
-    except MediaDecodeError as exc:
-        return blocked(source.suffix.lstrip(".").lower() or "unknown", exc.code)
-    if source_format is None:
-        return blocked(source.suffix.lstrip(".").lower() or "unknown", "unsupported_video_container")
-    if source_format != "ser":
-        return blocked(source_format, "video_track_and_codec_not_verified")
-    if max_probe_units < 1:
-        return blocked(source_format, "container_probe_budget_exceeded")
-    size = source.stat().st_size
-    properties: dict[str, object] = {"container": source_format, "codec": "unknown", "decode_status": "not_decoded"}
-    try:
-        properties.update(_inspect_ser(source, max_probe_units=max_probe_units))
-    except MediaDecodeError as exc:
-        return blocked(source_format, exc.code)
-    facts = MediaFacts(
-        source_format,
-        size,
-        _optional_int(properties.get("width")),
-        _optional_int(properties.get("height")),
-        _optional_int(properties.get("channels")),
-        _video_representation(properties),
-        None,
-        _optional_int(properties.get("bit_depth")),
-        None,
-        properties,
+def _open(source: BinaryIO, fmt: str):
+    return av.open(source, format="avi" if fmt == "avi" else "mov", options={"protocol_whitelist": "file", "enable_drefs": "0"})
+
+
+def _track(container):
+    tracks = [s for s in container.streams.video if not av.stream.Disposition.attached_pic & s.disposition]
+    if len(tracks) != 1:
+        raise MediaDecodeError("video_track_and_codec_not_verified")
+    return tracks[0]
+
+
+def _layout(frame: av.VideoFrame, count: int) -> Layout:
+    fmt = frame.format
+    parts = fmt.components
+    if not parts or any(c.is_alpha for c in parts) or frame.is_corrupt:
+        raise MediaDecodeError("pixel_mode_not_supported")
+    bits = max(c.bits for c in parts)
+    if fmt.name.startswith("gray") and bits in (8, 16):
+        channels = 1
+    elif fmt.name.startswith(("rgb", "bgr", "gbrp", "yuv", "nv12", "nv21", "p010", "p016")) and len(parts) == 3 and 8 <= bits <= 16:
+        channels = 3
+    else:
+        raise MediaDecodeError("pixel_mode_not_supported")
+    return Layout(frame.width, frame.height, channels, 8 if bits == 8 else 16, count)
+
+
+def _facts(layout: Layout, count: int, timestamps: bool) -> MediaFacts:
+    return MediaFacts(
+        "ser",
+        HEADER.size + count * (layout.stride + 8 * timestamps),
+        layout.width,
+        layout.height,
+        layout.channels,
+        "mono" if layout.channels == 1 else "rgb",
+        layout.bits,
+        "uint8" if layout.bits <= 8 else "uint16",
+        {"container": "ser", "frame_count": count, "has_timestamps": timestamps},
     )
+
+
+def probe_video(source: Path, fmt: str, size: int, warnings: tuple[str, ...]) -> ProbeResult:
+    try:
+        with source.open("rb") as stream:
+            if fmt == "ser":
+                layout = read_ser_header(stream, size)
+            else:
+                with _open(stream, fmt) as container:
+                    track = _track(container)
+                    first = next(container.decode(track))
+                    layout = _layout(first, track.frames)
+    except MediaDecodeError as exc:
+        return blocked(fmt, exc.code)
+    except (av.FFmpegError, StopIteration, ValueError, OSError):
+        return blocked(fmt, "video_track_and_codec_not_verified")
+    facts = _facts(layout, layout.count, layout.timestamps)
     return ProbeResult(
-        "copy",
-        source_format,
-        source_format,
+        "to_ser",
+        fmt,
+        "ser",
         facts.pixel_representation,
-        facts.bit_depth,
+        layout.bits,
         "unknown",
-        properties,
-        size,
-        ("codec_not_decoded", *extension_warnings(source, source_format)),
+        facts.media_properties,
+        layout.size if layout.count else None,
+        warnings,
         (),
         facts,
     )
 
 
-def _sniff_video_format(path: Path) -> str | None:
-    with path.open("rb") as stream:
-        header = stream.read(32)
-    if header[:14] == b"LUCAM-RECORDER":
-        return "ser"
-    if header[:4] == b"RIFF" and header[8:12] == b"AVI ":
-        return "avi"
-    if header[4:8] == b"ftyp":
-        brand = header[8:12].decode("ascii", errors="ignore").strip().lower()
-        if brand in {"heic", "heix", "hevc", "hevx", "mif1", "msf1", "avif", "avis"}:
-            return None
-        fmt = "mov" if brand == "qt" else "mp4"
-        return fmt
-    return None
+def _frames(container, track, layout, check):
+    target = ("gray" if layout.bits == 8 else "gray16le") if layout.channels == 1 else ("rgb24" if layout.bits == 8 else "rgb48le")
+    for frame in container.decode(track):
+        check()
+        if _layout(frame, 0) != layout:
+            raise MediaDecodeError("video_frame_changed")
+        pixels = np.ascontiguousarray(frame.to_ndarray(format=target))
+        yield memoryview(pixels).cast("B")
 
 
-def _inspect_ser_header(path: Path, file_size: int, *, max_probe_units: int) -> dict[str, object]:
-    with path.open("rb") as stream:
-        data = stream.read(178)
-    if len(data) != 178 or data[:14] != b"LUCAM-RECORDER":
-        raise MediaDecodeError("invalid_ser_header")
-    color_id, endian, width, height, bit_depth, frame_count = struct.unpack_from("<6I", data, 18)
-    if not width or not height or not frame_count or not 1 <= bit_depth <= 16:
-        raise MediaDecodeError("invalid_ser_dimensions")
-    if frame_count > max_probe_units:
-        raise MediaDecodeError("frame_count_limit_exceeded")
-    if endian not in (0, 1):
-        raise MediaDecodeError("invalid_ser_endianness")
-    color = {
-        0: (1, "mono", None),
-        8: (1, "cfa", "RGGB"),
-        9: (1, "cfa", "GRBG"),
-        10: (1, "cfa", "GBRG"),
-        11: (1, "cfa", "BGGR"),
-        16: (1, "cfa", "CYYM"),
-        17: (1, "cfa", "YCMY"),
-        18: (1, "cfa", "YMCY"),
-        19: (1, "cfa", "MYYC"),
-        100: (3, "rgb", None),
-        101: (3, "rgb", None),
-    }.get(color_id)
-    if color is None:
-        raise MediaDecodeError("unknown_ser_color_id")
-    channels, representation, cfa = color
-    bytes_per_sample = 1 if bit_depth <= 8 else 2
-    frame_bytes = width * height * channels * bytes_per_sample
-    expected = 178 + frame_bytes * frame_count
-    has_timestamps = file_size == expected + frame_count * 8
-    if file_size < expected or (file_size > expected and not has_timestamps):
-        raise MediaDecodeError("invalid_ser_payload_size")
-    return {
-        "container": "ser",
-        "color_id": color_id,
-        "little_endian_flag": endian,
-        "width": width,
-        "height": height,
-        "channels": channels,
-        "bit_depth": bit_depth,
-        "frame_count": frame_count,
-        "has_timestamps": has_timestamps,
-        "cfa_pattern": cfa,
-        "pixel_representation": representation,
-    }
-
-
-def _inspect_ser(path: Path, *, max_probe_units: int) -> dict[str, object]:
-    return _inspect_ser_header(path, path.stat().st_size, max_probe_units=max_probe_units)
-
-
-def _video_representation(properties: dict[str, object]) -> PixelRepresentation:
-    value = properties.get("pixel_representation")
-    if value in {"mono", "cfa", "rgb", "other", "unknown"}:
-        return value
-    return "unknown"
-
-
-def _optional_int(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+def convert_to_ser(
+    source: BinaryIO, destination: BinaryIO, *, size: int, probe: ProbeResult, check: Callable[[], None]
+) -> ConversionResult:
+    check()
+    if probe.source_format == "ser":
+        layout = read_ser_header(source, size)
+        count, timestamps = write_ser(destination, layout, iter_ser_frames(source, layout), check, source if layout.timestamps else None)
+    else:
+        facts = probe.facts
+        layout = Layout(facts.width, facts.height, facts.channels, facts.bit_depth, 0)
+        with _open(source, probe.source_format) as container:
+            track = _track(container)
+            count, timestamps = write_ser(destination, layout, _frames(container, track, layout, check), check)
+    return ConversionResult(_facts(layout, count, timestamps), {"source_format": probe.source_format, "conversion_method": "to_ser"})

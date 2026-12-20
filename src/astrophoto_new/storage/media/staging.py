@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,16 +9,32 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...core.paths import checked_path
-from .identity import CHUNK_SIZE, FileIdentity, file_identity, regular_file, unlink_owned_file, verify_open_identity
-from .paths import ManagedMediaFiles
+from .identity import CHUNK_SIZE, FileIdentity, regular_file, remove_partial, unlink_owned_file, verify_open_identity, written_identity
+from .paths import ManagedMediaFiles, key_parts
 
 
 @dataclass(frozen=True, slots=True)
 class StagedFile:
     relative_key: str
     size_bytes: int
-    sha256: str
-    fingerprint: dict[str, int | str]
+    fingerprint: dict[str, int]
+
+
+def _output_path(paths: ManagedMediaFiles, key: str) -> Path:
+    # A fresh member is a single validated name under the already-created private stage.
+    parts = key_parts(key)
+    if len(parts) == 6 and parts[4].startswith("asset-"):
+        return paths.asset_stage_path("/".join(parts[:5])) / parts[5]
+    return paths.staging_path(key)
+
+
+def write_image_payload(paths: ManagedMediaFiles, key: str, payload: bytes) -> StagedFile:
+    """Write the immutable converter output directly into the private stage."""
+
+    def write(stream: BinaryIO) -> None:
+        stream.write(payload)
+
+    return write_stage(paths, key, write, max_bytes=len(payload))
 
 
 def write_stage(
@@ -32,27 +47,28 @@ def write_stage(
     """Let a trusted converter write directly to an exclusive budgeted stage file."""
     if max_bytes <= 0:
         raise ValueError("A positive byte budget is required")
-    destination = paths.staging_path(stage_key)
-    paths.ensure_directory(destination.parent)
-    created = False
+    destination = _output_path(paths, stage_key)
+    if len(key_parts(stage_key)) == 5:
+        paths.ensure_directory(destination.parent)
+    opened = None
     try:
         with destination.open("xb") as stream:
-            created = True
+            opened = os.fstat(stream.fileno())
             bounded = _BudgetedWriter(stream, max_bytes)
             writer(bounded)  # type: ignore[arg-type]
-            bounded.flush()
+            stream.flush()
             os.fsync(stream.fileno())
-        identity = file_identity(destination, single_link=True)
-        if identity.size_bytes > max_bytes:
-            raise ValueError("Stage exceeds byte budget")
-        return StagedFile(stage_key, identity.size_bytes, identity.sha256, identity.as_json())
+            if os.fstat(stream.fileno()).st_size != bounded.size:
+                raise OSError("Stage length differs from bytes written")
     except BaseException as exc:
-        if created:
+        if opened is not None:
             try:
-                unlink_owned_file(destination, missing_ok=True)
-            except OSError as cleanup_error:
+                remove_partial(destination, opened)
+            except (OSError, ValueError) as cleanup_error:
                 exc.add_note(f"Stage cleanup failed: {type(cleanup_error).__name__}")
         raise
+    identity = written_identity(destination, opened, bounded.size)
+    return StagedFile(stage_key, identity.size_bytes, identity.as_json())
 
 
 def stage_copy(
@@ -63,56 +79,30 @@ def stage_copy(
     max_bytes: int,
 ) -> StagedFile:
     """Copy a caller-authorized source into an exclusive root-internal stage file."""
-    if max_bytes <= 0:
-        raise ValueError("A positive byte budget is required")
-    destination = paths.staging_path(stage_key)
-    paths.ensure_directory(destination.parent)
-    source_path = checked_path(source) if isinstance(source, Path) else None
-    source_before = regular_file(source_path) if source_path is not None else None
-    output_size = 0
-    digest = hashlib.sha256()
-    created = False
-    try:
-        with source_path.open("rb") if source_path is not None else source as input_stream:
-            if source_path is not None:
-                verify_open_identity(source_before, os.fstat(input_stream.fileno()))
-            with destination.open("xb") as output_stream:
-                created = True
-                while chunk := input_stream.read(CHUNK_SIZE):
-                    output_size += len(chunk)
-                    if output_size > max_bytes:
-                        raise ValueError("Source exceeds byte budget")
-                    digest.update(chunk)
-                    output_stream.write(chunk)
-                output_stream.flush()
-                os.fsync(output_stream.fileno())
-            if source_path is not None:
-                source_after = regular_file(source_path)
-                verify_open_identity(source_before, os.fstat(input_stream.fileno()))
-                verify_open_identity(source_before, source_after)
-    except BaseException as exc:
-        if created:
-            try:
-                unlink_owned_file(destination, missing_ok=True)
-            except OSError as cleanup_error:
-                exc.add_note(f"Stage cleanup failed: {type(cleanup_error).__name__}")
-        raise
+    path = checked_path(source) if isinstance(source, Path) else None
+    before = regular_file(path) if path is not None else None
 
-    info = regular_file(destination, single_link=True)
-    if info.st_size != output_size:
-        raise OSError("Staged file size changed during write")
-    identity = FileIdentity(output_size, digest.hexdigest(), info.st_mtime_ns, info.st_dev, info.st_ino)
-    return StagedFile(stage_key, output_size, identity.sha256, identity.as_json())
+    def copy(output: BinaryIO) -> None:
+        with path.open("rb") if path is not None else source as stream:
+            if before is not None:
+                verify_open_identity(before, os.fstat(stream.fileno()))
+            while chunk := stream.read(CHUNK_SIZE):
+                output.write(chunk)
+            if path is not None and before is not None:
+                verify_open_identity(before, os.fstat(stream.fileno()))
+                verify_open_identity(before, regular_file(path))
+                if output.tell() != before.st_size:
+                    raise OSError("Incomplete source copy")
+
+    return write_stage(paths, stage_key, copy, max_bytes=max_bytes)
 
 
 def discard_staged(paths: ManagedMediaFiles, staged: StagedFile) -> None:
     """Remove only this operation's stage file, and only while its identity matches."""
-    path = paths.staging_path(staged.relative_key)
-    identity = file_identity(path, single_link=True)
-    if identity.size_bytes != staged.size_bytes or identity.sha256 != staged.sha256 or identity.as_json() != staged.fingerprint:
-        raise ValueError("Staged file identity changed before cleanup")
-    unlink_owned_file(path)
-    paths.remove_empty_operation_directories(path.parent)
+    path = _output_path(paths, staged.relative_key)
+    unlink_owned_file(path, FileIdentity(**staged.fingerprint))
+    if len(key_parts(staged.relative_key)) == 5:
+        paths.remove_empty_operation_directories(path.parent)
 
 
 class _BudgetedWriter:
@@ -121,12 +111,17 @@ class _BudgetedWriter:
     def __init__(self, stream: BinaryIO, max_bytes: int) -> None:
         self._stream = stream
         self._max_bytes = max_bytes
+        self.size = 0
 
     def write(self, value: bytes) -> int:
         projected = self._stream.tell() + len(value)
         if projected > self._max_bytes:
             raise ValueError("Stage exceeds byte budget")
-        return self._stream.write(value)
+        written = self._stream.write(value)
+        if written != len(value):
+            raise OSError("Incomplete stage write")
+        self.size = max(self.size, projected)
+        return written
 
     def seek(self, offset: int, whence: int = 0) -> int:
         current = self._stream.tell()

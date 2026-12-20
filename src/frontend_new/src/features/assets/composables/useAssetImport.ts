@@ -17,6 +17,7 @@ export function useAssetImport(
   appendTarget?: ImportInput['append_to'],
   sourceOverride?: ImportInput['source'],
   initialMediaType?: MediaType,
+  projectTarget?: ImportInput['project_target'],
 ) {
   const capabilities = shallowRef<MediaCapabilities>()
   const busy = ref(false)
@@ -34,14 +35,15 @@ export function useAssetImport(
     return !draftExpired.value && current && current.instanceId === original?.instanceId
       && current.runtimeId === original.runtimeId ? current : undefined
   })
-  const { taskTarget, pendingCommit, creatingSequence, submit, lookup, forgetCommit } =
+  const { taskTarget, pendingCommit, otherImportPending, creatingSequence, submit, lookup, forgetCommit } =
     useAssetImportReceipt(owner, instanceId, sourceOverride?.kind === 'images', finish)
   const draftApi = computed(() => target.value && mediaService(owner.client, target.value))
   const enabled = computed(() => !pendingCommit.value && !!target.value && !!taskTarget.value)
   const { draft, releaseDraft } = useAssetImportPlan(
-    draftApi, enabled, busy, runRequest, appendTarget, sourceOverride, initialMediaType,
+    draftApi, enabled, busy, runRequest, appendTarget, sourceOverride, initialMediaType, projectTarget,
   )
-  const { phase, canCommit, plan } = draft
+  const { phase, plan } = draft
+  const canCommit = computed(() => draft.canCommit.value && !otherImportPending.value)
   const canVerify = computed(() => pendingCommit.value && !!taskTarget.value && !busy.value)
   const canDismiss = computed(() => canVerify.value && error.value instanceof ApiError && error.value.status === 404)
 
@@ -131,6 +133,38 @@ export function useAssetImport(
     await runRequest(signal => submit(current, preview.preview_id, signal))
   }
 
+  const changedPlan = ref(false)
+  async function confirmImport() {
+    if (!draft.canReview.value || phase.value !== 'details' || otherImportPending.value || !plan.value) return
+    changedPlan.value = false
+    if (draft.needsRecheck.value) {
+      const before = plan.value
+      const selected = draft.activeItems.value.map(item => ({
+        item, requested: (draft.mediaType.value === 'sequence' ? draft.name.value : draft.itemNames.value[item.source_index])?.trim(),
+      }))
+      await draft.rerecheck()
+      const next = plan.value
+      if (error.value || !next || next === before || !draft.canReview.value || draft.needsRecheck.value) return
+      // A user edit authorizes its exact value, never a server-selected alternative.
+      if (!next.allowed || next.next_cursor || next.media_type !== before.media_type
+        || next.planned_asset_count !== before.planned_asset_count
+        || next.append_to?.asset_id !== before.append_to?.asset_id || next.append_to?.expected_version !== before.append_to?.expected_version
+        || next.items.length !== selected.length || next.warnings.some(w => !before.warnings.includes(w))
+        || selected.some(({ item, requested }, i) => {
+          const result = next.items[i]
+          return !result || result.source_index !== item.source_index || result.name !== item.name
+            || result.unit_index !== item.unit_index || result.warnings.some(w => !item.warnings.includes(w))
+            || result.asset_name !== (requested || item.asset_name) || result.stored_filename !== item.stored_filename
+            || result.action !== item.action || result.estimated_output_bytes !== item.estimated_output_bytes
+        })) {
+        changedPlan.value = true
+        returnToPlan()
+        return
+      }
+    }
+    await commit()
+  }
+
   async function verifyCommit() {
     if (canVerify.value) await runRequest(lookup)
   }
@@ -163,7 +197,7 @@ export function useAssetImport(
 
   return {
     ...draft, busy, error, capabilities, loadCapabilities, capabilityFor, supportedFor,
-    returnToPlan, pendingCommit, verifyCommit, canVerify, draftExpired,
-    creatingSequence, commit, cancel, canDismiss, dismissCheck,
+    returnToPlan, pendingCommit, otherImportPending, canCommit, verifyCommit, canVerify, draftExpired,
+    creatingSequence, commit, confirmImport, changedPlan, cancel, canDismiss, dismissCheck,
   }
 }

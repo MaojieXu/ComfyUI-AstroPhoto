@@ -44,7 +44,7 @@
 正式包只公开[四个入口](../../src/astrophoto_new/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
 
 1. 调用 `usage_guide`，参数为 `{}`。核对使用说明和当前分类。
-2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment 和 assets 分类。替代装配或无可见操作时允许空目录，不据此判断设备数量。
+2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment、assets 和 projects 三类。项目操作见[项目指南](../../src/astrophoto_new/mcp/skills/projects/SKILL.md)。校准只复用素材筛选及统计。替代装配或无可见操作时允许空目录，不据此判断设备数量。
 3. 有业务需求和实际分类时，向 `list_category_tools` 传入 category，检查输入输出 Schema 和副作用。
 4. 通过 `call_tool` 传入 name 和 arguments。省略 arguments 等于空对象，显式 null 非法。
 

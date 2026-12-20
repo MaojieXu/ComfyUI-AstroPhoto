@@ -9,7 +9,7 @@ import numpy as np
 
 from ....domain.assets import AssetMediaType, PixelRepresentation
 
-MediaAction = Literal["copy", "to_fits", "blocked"]
+MediaAction = Literal["copy", "to_fits", "to_ser", "blocked"]
 ImportStatus = Literal["supported", "conditional", "unsupported"]
 
 
@@ -21,7 +21,6 @@ class MediaFacts:
     height: int | None
     channels: int | None
     pixel_representation: PixelRepresentation
-    cfa_pattern: str | None
     bit_depth: int | None
     sample_type: str | None
     media_properties: dict[str, object]

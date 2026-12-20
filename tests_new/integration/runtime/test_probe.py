@@ -138,7 +138,7 @@ def test_default_host_does_not_offer_probe(tmp_path, monkeypatch):
             assert (await http.get(PATH, headers=headers)).status == 404
             assert (await http.patch(PATH, headers=headers, json={})).status == 404
             categories = (await mcp.call_tool("list_tool_categories", {})).structured_content["categories"]
-            assert {item["name"] for item in categories} == {"equipment", "assets"}
+            assert {item["name"] for item in categories} == {"equipment", "assets", "projects"}
             result = await write(mcp, {"value": "hidden", "expected_version": 1})
             assert result.is_error and json.loads(result.content[0].text)["error"]["code"] == "UNKNOWN_TOOL"
 

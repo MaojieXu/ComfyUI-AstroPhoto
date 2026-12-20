@@ -5,18 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import replace
+from itertools import chain
 
 from ....core.error_catalog import ErrorCode
 from ....core.errors import AstroPhotoError
-from ....database.models.media_operations import AssetOperationItem
-from ....database.repositories.assets import get_operation, list_operation_items, update_operation, update_operation_item
+from ....database.repositories.assets import get_operation, update_operation, update_operation_item
 from ....domain.operations import OperationCallerScope
-from ....schemas.assets import EquipmentBasis
-from ....schemas.media import AcceptedOperation, MediaImportInput, RetryImportInput
+from ....schemas.media import AcceptedOperation, RetryImportInput
+from ....storage.media.reading import source_fingerprint
 from ..imports.commit import _run_import
-from ..imports.models import _Entry
+from ..imports.models import _Entry, _Plan, _with_consumed
 from ..imports.preview import _get_plan
-from ..operations import _all_items, _fingerprint_json, _queue_blocked, _retryable_units
+from ..operations import _can_retry_import, _fingerprint_json, _import_units, _queue_blocked, _retryable_units
 from ..runner import OperationQueueFull, OperationRunnerStopped
 from ..runtime import MediaRuntime
 
@@ -32,6 +32,24 @@ def retry_import(
         return _admit_retry(runtime, operation_id, data, caller_scope)
 
 
+def _retry_source_plan(runtime: MediaRuntime, preview_id: str | None) -> _Plan:
+    if not preview_id:
+        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"})
+    try:
+        return _get_plan(runtime, preview_id)
+    except AstroPhotoError as exc:
+        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"}) from exc
+
+
+def _check_current_source(entry: _Entry) -> None:
+    try:
+        current = source_fingerprint(entry.path)
+    except (OSError, ValueError) as exc:
+        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"}) from exc
+    if current != entry.fingerprint:
+        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"})
+
+
 def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInput, caller_scope: OperationCallerScope) -> AcceptedOperation:
     retry_digest = hashlib.sha256(
         json.dumps(
@@ -44,10 +62,6 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
         operation = get_operation(session, operation_id)
         if operation is None or operation.kind != "import" or operation.caller_scope != caller_scope:
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        items = _all_items(runtime, session, operation_id)
-        by_unit: dict[int, list[AssetOperationItem]] = {}
-        for item in items:
-            by_unit.setdefault(item.unit_index, []).append(item)
         original_preview = operation.preview_id
         previous = (operation.retry_receipts or {}).get(data.idempotency_key)
         if previous:
@@ -55,77 +69,67 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
                 raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
             if not _queue_blocked(operation) or (operation.receipt or {}).get("pending_retry") != data.idempotency_key:
                 return AcceptedOperation(operation_id=operation.id, kind="import", status=operation.status)
-        retryable = set(_retryable_units(session, operation, runtime.settings.max_plan_items))
-        if not set(data.unit_indices).issubset(retryable):
+        if not _can_retry_import(operation):
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
+        by_unit = _import_units(session, operation_id, data.unit_indices)
+        if not set(data.unit_indices).issubset(_retryable_units(operation, by_unit)):
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
         retry_rows = {unit: [(item.item_index, dict(item.intent or {})) for item in by_unit[unit]] for unit in data.unit_indices}
-        receipt_metadata = dict(operation.receipt or {})
-        original_request = dict(receipt_metadata.get("request_metadata", {}))
-        original_equipment_basis = receipt_metadata.get("equipment_basis")
-        original_origin = receipt_metadata.get("origin", "imported")
+        original_equipment_basis = (operation.receipt or {}).get("equipment_basis")
 
-    preview_id = data.preview_id or original_preview
-    if not preview_id:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"})
-    try:
-        source_plan = _get_plan(runtime, preview_id)
-    except AstroPhotoError as exc:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"}) from exc
-    if source_plan.caller_scope != caller_scope or source_plan.consumed_operation_id not in (None, operation_id):
-        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-    if source_plan.consumed_operation_id and data.preview_id and not previous:
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
-    if source_plan.blockers or not source_plan.entries or source_plan.origin != original_origin:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
-    # Replacement previews authorize bytes, never a different write or a newer target.
-    request_data = MediaImportInput.model_validate({**original_request, "source": source_plan.request.source})
-    target = request_data.append_to
-    if (
-        source_plan.request.media_type != request_data.media_type
-        or source_plan.append_target_id != (target.asset_id if target else None)
-        or source_plan.append_target_version != (target.expected_version if target else None)
-    ):
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
-    new_units: dict[int, list[_Entry]] = {}
-    for entry in source_plan.entries:
-        new_units.setdefault(entry.unit_index, []).append(entry)
-    if data.preview_id and len(new_units) != len(data.unit_indices):
+    if data.preview_id and len(data.unit_indices) != 1:
         raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_unit_count_mismatch"})
+    # A failed reselection keeps its own authorization even when the initial plan expires.
+    preview_ids = {unit: data.preview_id or rows[0][1].get("source_preview_id") or original_preview for unit, rows in retry_rows.items()}
+    plans = {key: _retry_source_plan(runtime, key) for key in dict.fromkeys(preview_ids.values())}
+    base_plan = plans[preview_ids[data.unit_indices[0]]]
+    # Bound previews already carry the operation's original write target, metadata and equipment.
+    request_data = base_plan.request
+    new_units: dict[int, list[_Entry]] = {}
+    for preview_id, source_plan in plans.items():
+        if source_plan.caller_scope != caller_scope or source_plan.consumed_operation_id not in (None, operation_id):
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        if source_plan.consumed_operation_id and data.preview_id and not previous:
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
+        if source_plan.blockers or not source_plan.entries:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
+        binding = source_plan.request.retry_for
+        if data.preview_id and binding is None:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_binding_required"})
+        if binding is not None:
+            if binding.operation_id != operation_id or preview_ids.get(binding.unit_index) != preview_id:
+                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+            new_units[binding.unit_index] = list(source_plan.entries)
+        else:
+            for entry in source_plan.entries:
+                if preview_ids.get(entry.unit_index) == preview_id:
+                    new_units.setdefault(entry.unit_index, []).append(entry)
     retry_entries_list: list[_Entry] = []
-    for target_unit, key in zip(sorted(data.unit_indices), sorted(new_units if data.preview_id else data.unit_indices), strict=True):
+    for target_unit in sorted(data.unit_indices):
         old_rows = sorted(retry_rows[target_unit], key=lambda row: row[0])
-        group = new_units.get(key, [])
+        group = new_units.get(target_unit, [])
         if len(group) != len(old_rows):
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_file_count_mismatch"})
         for entry, (old_item_index, intent) in zip(group, old_rows, strict=True):
             if (
-                entry.asset_name != intent.get("asset_name")
-                or entry.stored_filename != intent.get("stored_filename")
-                or entry.source_asset_id != intent.get("source_asset_id")
+                entry.source_asset_id != intent.get("source_asset_id")
                 or entry.source_file_id != intent.get("source_file_id")
                 or entry.source_row_version != intent.get("source_row_version")
             ):
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_name_mismatch"})
-            digest = intent.get("source_sha256")
-            if digest is None and intent.get("source_fingerprint") != _fingerprint_json(entry.fingerprint):
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_identity_unverified"})
+                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_library_source_changed"})
+            if not data.preview_id and intent.get("source_fingerprint") != _fingerprint_json(entry.fingerprint):
+                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"})
+            _check_current_source(entry)
             retry_entries_list.append(
                 replace(
                     entry,
                     source_index=int(intent["source_index"]),
                     item_index=old_item_index,
                     unit_index=target_unit,
-                    expected_sha256=digest,
                 )
             )
     retry_entries = tuple(retry_entries_list)
-    retry_plan = replace(
-        source_plan,
-        request=request_data,
-        entries=retry_entries,
-        equipment_basis=EquipmentBasis.model_validate(original_equipment_basis) if original_equipment_basis else None,
-        consumed_operation_id=operation_id,
-    )
+    retry_plan = replace(base_plan, entries=retry_entries, consumed_operation_id=operation_id)
     retry_entries_by_index = {entry.item_index: entry for entry in retry_entries}
     with runtime.database.write() as tx:
         operation = get_operation(tx.session, operation_id)
@@ -136,41 +140,30 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
         if previous is not None:
             if previous.get("digest") != retry_digest:
                 raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
-            if operation.status in ("queued", "running") or not _queue_blocked(operation):
+            if not _queue_blocked(operation) or (operation.receipt or {}).get("pending_retry") != data.idempotency_key:
                 return AcceptedOperation(operation_id=operation.id, kind="import", status=operation.status)
         elif operation.status in ("queued", "running"):
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "operation_retry_in_progress"})
-        elif operation.status not in ("failed", "partial", "blocked", "cancelled"):
+        elif not _can_retry_import(operation):
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "operation_not_retryable"})
-        if operation.cleanup_pending or not set(data.unit_indices).issubset(
-            _retryable_units(tx.session, operation, runtime.settings.max_plan_items)
-        ):
+        if operation.cleanup_pending:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
-        selected_rows = list_operation_items(
-            tx.session,
-            operation_id,
-            unit_indices=data.unit_indices,
-            limit=runtime.settings.max_plan_items,
-        ).items
-        for item in selected_rows:
+        selected = _import_units(tx.session, operation_id, data.unit_indices)
+        if not set(data.unit_indices).issubset(_retryable_units(operation, selected)):
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+        for item in chain.from_iterable(selected.values()):
             entry = retry_entries_by_index[item.item_index]
             intent = {
-                k: v
-                for k, v in (item.intent or {}).items()
-                if k
-                in {
-                    "source_index",
-                    "asset_name",
-                    "stored_filename",
-                    "source_fingerprint",
-                    "source_asset_id",
-                    "source_file_id",
-                    "source_row_version",
-                    "source_sha256",
-                    "source_size_bytes",
-                    "media_type",
-                    "equipment_basis",
-                }
+                "source_index": entry.source_index,
+                "source_preview_id": preview_ids[entry.unit_index],
+                "asset_name": entry.asset_name,
+                "stored_filename": entry.stored_filename,
+                "source_fingerprint": _fingerprint_json(entry.fingerprint),
+                "source_asset_id": entry.source_asset_id,
+                "source_file_id": entry.source_file_id,
+                "source_row_version": entry.source_row_version,
+                "media_type": request_data.media_type,
+                "equipment_basis": original_equipment_basis,
             }
             intent["upload_key"] = f"runtime/staging/uploads/{entry.upload_id}.upload" if entry.upload_id else None
             update_operation_item(
@@ -203,7 +196,7 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
             },
         )
     if data.preview_id is not None:
-        runtime._plans[data.preview_id] = retry_plan
+        runtime._plans[data.preview_id] = _with_consumed(base_plan, operation_id)
     try:
         runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, retry_plan, control))
     except (OperationQueueFull, OperationRunnerStopped, ValueError):

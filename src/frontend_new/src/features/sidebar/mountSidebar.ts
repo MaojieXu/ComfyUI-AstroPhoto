@@ -1,3 +1,4 @@
+import { notifyKey, type Notify } from '@/host/notifications'
 import type { ApiClient } from '@/api/client'
 import { createApp } from 'vue'
 import { confirmKey, type Confirm, type HostEvents } from '@/host/types'
@@ -13,6 +14,7 @@ interface SidebarDependencies {
   getLocale: () => unknown
   client: ApiClient
   confirm: Confirm
+  notify?: Notify
   setting?: Host['extensionManager']['setting']
   events?: HostEvents
   onUnmount?: () => void
@@ -28,6 +30,7 @@ export function mountSidebar(container: HTMLElement, dependencies: SidebarDepend
   const app = createApp(Sidebar, { client, events }).use(i18n)
     .provide(confirmKey, confirm)
     .provide(catalogKey, dependencies.catalog)
+  if (dependencies.notify) app.provide(notifyKey, dependencies.notify)
   if (setting) app.provide(nodeBookmarksKey, nodeBookmarks(setting, settings))
   app.mount(root)
   const update = (event: Event) => {

@@ -42,6 +42,14 @@ mcp_url = mcp_settings.url
 | [mcp.py](../../src/astrophoto_new/core/config/mcp.py) | 环回端点、监听设置、FastMCP 传输与调试策略、Uvicorn 实例日志策略、最近活动上限 10、过期 30 分钟、通知合并 250 毫秒 | Socket、LocalOnly、FastMCP、Uvicorn、详情 URL 和 ClientActivities |
 | [storage.py](../../src/astrophoto_new/core/config/storage.py) | 身份文件 1024 字节，Windows 文件占用重试间隔 0.05、0.1、0.2、0.4 秒 | 身份写入与验证、文件操作。只重试共享或锁冲突 |
 
+### 媒体导入
+
+import_checkpoint_files（默认 64）控制新建、追加和库内复制的批次大小，不决定解码并发数。追加在文件操作前后分别登记意图与结果，整组共同提交。视频按首帧探测，执行时逐帧核对结构，不设无效的探测数量开关。
+
+[MediaSettings](../../src/astrophoto_new/core/config/media.py) 由 AppSettings.media 注入任务运行器和 MediaRuntime。max_workers 管理业务任务，默认 1。conversion_workers 管理单批图像转换窗口，默认 4，最大 8。多个业务任务按 max_workers 分摊并行名额，至少串行处理一张。单张直接在当前后台线程执行。
+
+conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor（默认 4）分摊，以批内最大解码尺寸计算同时驻留的图像数。max_decoded_bytes 默认 512 MiB，预检同时检查单张和分摊预算。该预算是工作集估算，不能当作进程 RSS 硬上限。max_upload_bytes 限制上传，FITS 暂存按实际编码长度写入。参数不对外开放。
+
 ## 新增和修改
 
 1. 先查同领域的配置及实际调用方。按语义命名并写明单位。数值恰好相同的两种超时保留独立字段。

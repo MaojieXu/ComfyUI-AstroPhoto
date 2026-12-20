@@ -9,6 +9,7 @@ import type { AssetDetail, AssetFilters, AssetSummary, Owner, Sync } from '../mo
 import { useAssetFileReceipts } from '../composables/useAssetFileReceipts'
 import { deferred } from '../../../../tests/support/runtimeFixtures'
 import AssetLibrary from './AssetLibrary.vue'
+import AssetsPage from '../AssetsPage.vue'
 import '@/styles/index.css'
 
 vi.mock('../services/assetService', () => ({ assetService: vi.fn() }))
@@ -17,7 +18,7 @@ const summary = (id: number, name: string): AssetSummary => ({
   id, name, media_type: 'sequence', role: 'capture', is_calibrated: false, frame_type: 'light', origin: 'imported',
   row_version: 1, file_count: 2, excluded_count: 0, created_at_utc: '2026-12-18T00:00:00.000000Z',
   updated_at_utc: '2026-12-18T00:00:00.000000Z', target: 'NGC 7000', captured_at: '2026-12-18T00:00:00.000000Z',
-  filter_id: null, camera_name: 'Main Camera', filter_name: 'Ha', exposure_s: 300,
+  filter_id: null, gain: null, temperature_c: null, bin: null, primary_optics_name: null, camera_name: 'Main Camera', filter_name: 'Ha', exposure_s: 300,
   total_exposure_s: 600, unexcluded_exposure_s: 600, match: null,
 })
 
@@ -30,7 +31,7 @@ function runtime() {
       mcp: { status: 'stopped' }, capabilities: { assets: { available: true } },
     } })),
     offline: computed(() => false),
-    availableStorageTarget: () => binding,
+    availableStorageTarget: (capability: string) => capability === 'asset_preview' ? undefined : binding,
     client: { json },
   } as unknown as Owner
 
@@ -60,17 +61,21 @@ function runtime() {
 }
 
 it.each([
-  { selected: 1, status: 'completed', returns: true },
-  { selected: 2, status: 'completed', returns: false },
-  { selected: 1, status: 'failed', returns: false },
-])('reconciles a detached $status deletion after opening asset $selected', async ({ selected, status, returns }) => {
+  { selected: 1, status: 'completed', returns: true, kind: 'delete' as const },
+  { selected: 2, status: 'completed', returns: false, kind: 'delete' as const },
+  { selected: 1, status: 'failed', returns: false, kind: 'delete' as const },
+  { selected: 1, status: 'completed', returns: false, kind: 'delete_frame' as const },
+  { selected: 1, status: 'completed', returns: false, kind: 'repair' as const },
+  { selected: 1, status: 'completed', returns: false, kind: 'export' as const },
+])('reconciles a detached $status $kind after opening asset $selected', async ({ selected, status, returns, kind }) => {
   const { owner, sync, binding, json } = runtime()
   const detail = (id: number): AssetDetail => ({
-    ...summary(id, 'Night ' + id), calibration_enabled: null, notes: null, camera_id: null, primary_optics_id: null,
+    ...summary(id, 'Night ' + id), notes: null, camera_id: null, primary_optics_id: null,
     equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32,
   })
   const receipts = useAssetFileReceipts(owner, sync)
-  receipts.finish(receipts.begin(binding, detail(1), 'delete'), 31)
+  const invalidate = vi.spyOn(sync, 'invalidateScope')
+  receipts.finish(receipts.begin(binding, detail(1), kind), 31)
   const response = deferred<unknown>()
   json.mockReturnValue(response.promise)
   const module = await import('../services/assetService')
@@ -86,17 +91,20 @@ it.each([
   })
   const wrapper = mount(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
   try {
-    await page.getByRole('button', { name: 'Check operation status' }).click()
+    await expect.poll(() => json.mock.calls.length).toBe(1)
     expect(json).toHaveBeenCalledWith('/storage/operations/31', expect.anything())
+    expect(page.getByRole('button', { name: 'Check operation status' }).elements()).toHaveLength(0)
     await page.getByRole('tree').getByText('Night ' + selected, { exact: true }).click()
     const heading = page.getByRole('heading', { name: 'Night ' + selected })
     await expect.element(heading).toBeVisible()
-    response.resolve({ operation_id: 31, resource_id: 1, kind: 'delete', status, cleanup_pending: status === 'completed' })
+    response.resolve({ operation_id: 31, resource_id: 1, kind, status, cleanup_pending: status === 'completed' && kind === 'delete' })
     await expect.poll(() => wrapper.emitted('operationAccepted')).toEqual([[31]])
     if (returns) await expect.element(page.getByRole('tree')).toBeVisible()
     else await expect.element(heading).toBeVisible()
+    if (status === 'failed') await expect.element(page.getByText(/Check task #31/)).toBeVisible()
     const hint = page.getByText(/Night 1 .*file cleanup is still pending/)
-    if (status === 'completed') await expect.element(hint).toBeVisible()
+    expect(invalidate).toHaveBeenCalledTimes(status === 'completed' && kind !== 'export' ? 1 : 0)
+    if (status === 'completed' && kind === 'delete') await expect.element(hint).toBeVisible()
     else expect(hint.elements()).toHaveLength(0)
   } finally {
     wrapper.unmount()
@@ -162,7 +170,7 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
         ? { items: [second], total: 2, next_cursor: null }
         : { items: [first], total: 2, next_cursor: 'next-page' }
     },
-    detail: async (id: number) => ({ ...(id === 3 ? video : id === 55 ? { ...first, id, media_type: 'image', name: 'Light A', file_count: 1 } : first), calibration_enabled: null, notes: null, camera_id: null, primary_optics_id: null,
+    detail: async (id: number) => ({ ...(id === 3 ? video : id === 55 ? { ...first, id, media_type: 'image', name: 'Light A', file_count: 1 } : first), notes: null, camera_id: null, primary_optics_id: null,
       equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32 }),
     files: async (id: number, version: number, query: { after?: string; start_position?: number }, signal: AbortSignal) => {
       if (id === 2) {
@@ -185,7 +193,7 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
       asset_id: _id, items: [{ name: cursor ? 'Blue frame' : 'Red frame', source_asset_id: 55, source_deleted: !!cursor, position: cursor ? 1 : 0 }],
       total: 2, next_cursor: cursor ? null : 'next-source',
     }),
-    update: async () => ({ ...first, calibration_enabled: null, notes: null, camera_id: null, primary_optics_id: null,
+    update: async () => ({ ...first, notes: null, camera_id: null, primary_optics_id: null,
       equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32 }),
     setExcluded: async () => ({ asset_id: 1, file_id: 1, row_version: 2, excluded: true, excluded_count: 1 }),
   } as never)
@@ -202,6 +210,9 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     thresholds = [0]
   }
   vi.stubGlobal('IntersectionObserver', ImmediateIntersectionObserver)
+  // Keep the narrow tree and allow room for the detached card outside its right edge.
+  const viewport = [window.innerWidth, window.innerHeight] as const
+  await page.viewport(800, 900)
   const wrapper = mount(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
   try {
     const panel = wrapper.element as HTMLElement
@@ -248,7 +259,7 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     await expect.element(tooltip.getByText('1 / 2')).toBeVisible()
     expect(reads).toHaveLength(2)
     await frameRow.click()
-    await expect.element(page.getByText('Sequence preview coming soon')).toBeVisible()
+    await expect.element(page.getByText('Preview unavailable')).toBeVisible()
     await expect.poll(() => reads.at(-1)?.start_position).toBe(5)
     await page.getByRole('button', { name: 'Back', exact: true }).click()
     await firstFrame.click()
@@ -269,6 +280,14 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     expect(wrapper.find('video, canvas').exists()).toBe(false)
     await page.getByRole('button', { name: 'Back', exact: true }).click()
     const tool = (name: string) => page.getByRole('button', { name, exact: true })
+    await tool('Filter assets').click()
+    await page.getByText('Capture settings', { exact: true }).click()
+    await page.getByLabelText('Exposure (s)', { exact: true }).fill('300')
+    await page.getByLabelText('Set temperature (°C)', { exact: true }).fill('-10')
+    await tool('Apply').click()
+    await expect.poll(() => requests.some(query => 'exposure_s' in query && query.exposure_s === 300 && 'temperature_c' in query && query.temperature_c === -10)).toBe(true)
+    await tool('Filter assets').click()
+    await page.getByText('Clear filters').click()
     await tool('Sort').click()
     expect(page.getByText('Create sequence from images').query()).toBeNull()
     await page.getByText('Name', { exact: true }).click()
@@ -295,7 +314,7 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     expect(page.getByRole('button', { name: /Blue frame/ }).query()).toBeNull()
     await tool('Red frame').click()
     await expect.element(page.getByRole('heading', { name: 'Light A' })).toBeVisible()
-    await expect.element(page.getByText('Image preview coming soon')).toBeVisible()
+    await expect.element(page.getByText('Preview unavailable')).toBeVisible()
     await tool('Back').click()
     await expect.element(page.getByRole('heading', { name: 'Ha first night' })).toBeVisible()
     await expect.element(page.getByText('Red frame')).toBeVisible()
@@ -309,5 +328,86 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
     service.mockRestore()
     vi.unstubAllGlobals()
     if (original) vi.stubGlobal('IntersectionObserver', original)
+    await page.viewport(...viewport)
+  }
+})
+
+it.each(['local', 'external', 'offline'])('handles %s disappearance without replaying a write', async mode => {
+  const { owner, sync, binding, json } = runtime()
+  const record: AssetDetail = {
+    ...summary(9, 'Orion'), notes: null, camera_id: null, primary_optics_id: null,
+    equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32,
+  }
+  const receipts = useAssetFileReceipts(owner, sync)
+  const module = await import('../services/assetService')
+  const service = vi.mocked(module.assetService).mockReturnValue({
+    list: async query => ({ items: query.media_type?.[0] === 'sequence' ? [record] : [], total: 1, next_cursor: null }),
+    detail: async () => { throw new ApiError({ kind: 'http', code: 'RESOURCE_NOT_FOUND', status: 404 }) },
+    files: vi.fn(), references: vi.fn(), provenance: vi.fn(), setup: vi.fn(), update: vi.fn(), setExcluded: vi.fn(),
+  })
+  const done = { operation_id: 12, kind: 'delete', resource_id: 9, status: 'completed', cleanup_pending: false }
+  if (mode === 'offline') json.mockRejectedValueOnce(new Error('offline'))
+  else json.mockResolvedValueOnce({ ...done, status: 'running' })
+  json.mockResolvedValue(done)
+  if (mode !== 'external') receipts.finish(receipts.begin(binding, record, 'delete'), 12)
+  const wrapper = mount(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
+  try {
+    await page.getByRole('tree').getByText('Orion', { exact: true }).click()
+    if (mode === 'offline') await page.getByRole('button', { name: 'Check operation status' }).click()
+    await expect.element(page.getByRole('tree')).toBeVisible()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(json.mock.calls.map(call => call[0])).toEqual(mode === 'external' ? [] : ['/storage/operations/12', '/storage/operations/12'])
+  } finally {
+    wrapper.unmount()
+    service.mockRestore()
+  }
+})
+
+it.each([224, 388, 560])('keeps the asset scrollbar at the panel edge at %ipx', async width => {
+  const { owner, sync } = runtime()
+  const asset = summary(1, 'M31')
+  const module = await import('../services/assetService')
+  const service = vi.mocked(module.assetService).mockReturnValue({
+    list: async query => query.media_type?.[0] === 'sequence'
+      ? { items: [asset], total: 1, next_cursor: null } : { items: [], total: 0, next_cursor: null },
+    detail: async () => ({ ...asset, notes: 'M31'.repeat(1200), camera_id: null, primary_optics_id: null,
+      equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 32 }),
+    files: async () => ({ asset_id: 1, row_version: 1, items: [], total: 0, excluded_count: 0, next_cursor: null }),
+    references: async id => ({ asset_id: id, row_version: 1, counts: {}, items: [], total: 0, next_cursor: null }),
+    provenance: async id => ({ asset_id: id, items: [], total: 0, next_cursor: null }),
+    setup: vi.fn(), update: vi.fn(), setExcluded: vi.fn(),
+  })
+  const root = document.createElement('div')
+  root.className = 'astrophoto-ui'
+  root.style.cssText = '--border: #444; --muted-foreground: #999;'
+  const panel = document.createElement('div')
+  panel.className = 'ap-panel'
+  panel.style.cssText = 'height: 460px; padding-bottom: 0; box-sizing: border-box; width:' + width + 'px'
+  document.body.append(root)
+  root.append(panel)
+  const wrapper = mount(AssetsPage, { attachTo: panel, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
+  try {
+    // Vue Test Utils inserts a mount element between the panel and the page.
+    wrapper.element.parentElement!.style.height = '100%'
+    await page.getByRole('tree').getByText('M31', { exact: true }).click()
+    await expect.element(page.getByRole('heading', { name: 'M31' })).toBeVisible()
+    const detail = wrapper.get('.detail-view').element as HTMLElement
+    const heading = detail.querySelector('header')!
+    const top = heading.getBoundingClientRect().top
+    expect(getComputedStyle(detail).scrollbarWidth).toBe('thin')
+    expect(getComputedStyle(detail).scrollbarGutter).toBe('auto')
+    expect(detail.getBoundingClientRect().right).toBeCloseTo(panel.getBoundingClientRect().right)
+    expect(detail.getBoundingClientRect().right - heading.getBoundingClientRect().right).toBeGreaterThanOrEqual(8)
+    expect(detail.scrollWidth).toBe(detail.clientWidth)
+    expect(panel.scrollWidth).toBe(panel.clientWidth)
+    expect(panel.scrollHeight).toBe(panel.clientHeight)
+    expect(getComputedStyle(detail.closest('.assets')!).overflowY).toBe('visible')
+    detail.scrollTop = detail.scrollHeight
+    expect(detail.scrollTop).toBeGreaterThan(0)
+    expect(heading.getBoundingClientRect().top).toBeCloseTo(top)
+  } finally {
+    wrapper.unmount()
+    root.remove()
+    service.mockRestore()
   }
 })

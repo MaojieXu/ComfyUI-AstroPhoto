@@ -2,7 +2,7 @@ import type { ApiClient } from '@/api/client'
 import type { StorageTarget } from '../model/types'
 import { parseAssetDetail, parseAssetPage, parseFilePage, parseReferencePage, parseSourcePage } from '../schemas/assetSchema'
 import { parseAssetSetup } from '../schemas/assetSetupSchema'
-import type { AssetDetail, AssetFilters, AssetPage, FilePage, ReferencePage, SourcePage } from '../model/types'
+import type { AssetDetail, AssetFilters, AssetPage, AssetRelation, FilePage, ReferencePage, SourcePage } from '../model/types'
 
 const base = '/assets'
 const path = (id: number) => base + '/' + encodeURIComponent(id)
@@ -32,8 +32,10 @@ export function assetService(client: ApiClient, target: StorageTarget) {
       for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value))
       return client.json(path(id) + '/files?' + params, { target, signal, parse: value => parseFilePage(value, id, version) })
     },
-    references(id: number, signal?: AbortSignal, after?: string): Promise<ReferencePage> {
-      return client.json(path(id) + '/references' + (after ? '?after=' + encodeURIComponent(after) : ''), { target, signal, parse: value => parseReferencePage(value, id) })
+    references(id: number, relation: AssetRelation, signal?: AbortSignal, after?: string): Promise<ReferencePage> {
+      const params = new URLSearchParams({ relation })
+      if (after) params.set('after', after)
+      return client.json(path(id) + '/references?' + params, { target, signal, parse: value => parseReferencePage(value, id, relation) })
     },
     provenance(id: number, signal?: AbortSignal, after?: string): Promise<SourcePage> {
       return client.json(path(id) + '/provenance' + (after ? '?after=' + encodeURIComponent(after) : ''), { target, signal, parse: value => parseSourcePage(value, id) })

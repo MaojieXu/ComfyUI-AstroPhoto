@@ -20,6 +20,7 @@ from ...schemas.media import (
     ExportReceipt,
     ExportVerifyInput,
     RepairInput,
+    RepairPreview,
 )
 from ...services.media.access import open_folder
 from ...services.media.deletion import delete, deletion_impact
@@ -106,8 +107,8 @@ def repair_routes() -> list[JsonRoute]:
             path_model=AssetFilePath,
             body_model=RepairInput,
             body_required=True,
-            response_model=AcceptedOperation,
-            status=202,
+            response_model=RepairPreview | AcceptedOperation,
+            status=lambda result: 202 if "operation_id" in result else 200,
             action=lambda ctx, data: repair_file(require_services(ctx).media, data.path.id, data.path.file_id, data.body),
         )
     ]

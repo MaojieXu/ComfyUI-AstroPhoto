@@ -10,7 +10,7 @@ from pathlib import Path
 from ...core.config.media import MediaSettings
 from ...database.session import Database
 from ...domain.operations import OperationCallerScope
-from ...storage.media import ManagedMediaFiles, SourceFingerprint
+from ...storage.media import FileIdentity, ManagedMediaFiles
 from ..assets.service import AssetService
 from .imports.models import _Plan
 from .runner import AssetOperationRunner
@@ -45,8 +45,8 @@ class MediaRuntime:
         self.settings = settings
         self.runtime_id = runtime_id
         self._plans: dict[str, _Plan] = {}
-        self._uploads: dict[str, tuple[datetime, OperationCallerScope, int]] = {}
+        self._uploads: dict[str, tuple[datetime, OperationCallerScope, FileIdentity]] = {}
         self._export_targets: dict[str, _ExportTarget] = {}
         self._export_jobs: dict[int, _ExportTarget] = {}
-        self._repair_sources: dict[int, tuple[Path, SourceFingerprint]] = {}
+        self._repair_sources: dict[int, tuple[Path, FileIdentity]] = {}
         self._plans_lock = threading.RLock()

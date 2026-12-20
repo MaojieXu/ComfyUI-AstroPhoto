@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from pydantic import MISSING
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...core.error_catalog import ErrorCode
@@ -11,11 +12,49 @@ from ...core.errors import AstroPhotoError
 from ...database.models import Equipment, EquipmentSetup
 from ...database.models.assets import Asset
 from ...database.repositories.assets.equipment import load_equipment_basis
-from ...database.repositories.equipment.devices import get_devices_by_ids
+from ...database.repositories.equipment.devices import get_devices_by_ids, get_devices_by_name_keys
 from ...database.session import Database
+from ...domain.equipment import name_key
 from ...schemas.assets import AssetPatch, EquipmentBasis, EquipmentDeviceVersion
 from ...schemas.media import MediaImportInput
 from ..equipment.rules import calculate_availability, current_members
+
+
+def resolve_equipment_names(
+    database: Database,
+    *,
+    camera: str | MISSING,
+    primary_optics: str | None | MISSING,
+    equipment_setup: str | MISSING,
+    filters: str | list[str] | MISSING,
+) -> dict[str, int | list[int]]:
+    roles = {}
+    if camera is not MISSING:
+        roles["camera"] = [name_key(camera)]
+    if primary_optics is not MISSING and primary_optics is not None:
+        roles["primary_optics"] = [name_key(primary_optics)]
+    if filters is not MISSING:
+        roles["filter"] = [name_key(filters)] if isinstance(filters, str) else [name_key(item) for item in filters]
+    if not roles and equipment_setup is MISSING:
+        return {}
+
+    result: dict[str, int | list[int]] = {}
+    with database.read() as session:
+        devices = get_devices_by_name_keys(session, {key for keys in roles.values() for key in keys})
+        for role, keys in roles.items():
+            ids = []
+            for key in keys:
+                device = devices.get(key)
+                if device is None or device.equipment_type != role:
+                    raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "equipment_name_not_found", "candidates": []})
+                ids.append(device.id)
+            result[role + "_id"] = ids if role == "filter" and isinstance(filters, list) else ids[0]
+        if equipment_setup is not MISSING:
+            setup_id = session.scalar(select(EquipmentSetup.id).where(EquipmentSetup.name_key == name_key(equipment_setup)))
+            if setup_id is None:
+                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "setup_name_not_found", "candidates": []})
+            result["equipment_setup_id"] = setup_id
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,8 +143,6 @@ def capture_equipment_basis(database: Database, data: MediaImportInput, warnings
 
 
 def apply_equipment_change(session: Session, asset: Asset, data: AssetPatch) -> None:
-    if data.equipment_basis is MISSING:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "equipment_basis_required"})
     selection = _resolve(session, data, asset, data.equipment_basis)
     setup = selection.setup
     current = (asset.camera_id, asset.primary_optics_id, asset.filter_id, asset.equipment_setup_id)

@@ -5,7 +5,7 @@ import { assetService } from '../services/assetService'
 
 const categories: MediaType[] = ['sequence', 'image', 'video']
 
-export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
+export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>, browseMedia = true) {
   const query = ref('')
   const sort = ref<AssetSort>('created')
   const direction = ref<'asc' | 'desc'>('desc')
@@ -16,6 +16,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
   const primaryOpticsId = ref<number>()
   const setupId = ref<number>()
   const filterIds = ref<number[]>([])
+  const parameters = ref<Pick<AssetFilters, 'exposure_s' | 'gain' | 'temperature_c' | 'bin'>>({})
   const capturedFrom = ref<string>()
   const capturedBefore = ref<string>()
   const calibrationStates = ref<string[]>([])
@@ -50,9 +51,9 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
   }, { flush: 'sync' })
   const categoriesState = new Map<MediaType, ReturnType<typeof sync.observe<AssetPage>>>()
 
-  function filters(mediaType: MediaType, after?: string): AssetFilters {
+  function filters(mediaType?: MediaType, after?: string): AssetFilters {
     return {
-      media_type: [mediaType], q: query.value.trim(),
+      ...(mediaType ? { media_type: [mediaType] } : {}), q: query.value.trim(),
       ...(frameTypes.value.length ? { frame_type: [...frameTypes.value] as AssetFilters['frame_type'] } : {}),
       ...(roles.value.length ? { role: [...roles.value] } : {}),
       ...(origin.value ? { origin: origin.value } : {}),
@@ -63,6 +64,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
       ...(capturedFrom.value ? { captured_from: capturedFrom.value } : {}),
       ...(capturedBefore.value ? { captured_before: capturedBefore.value } : {}),
       ...(calibrationStates.value.length ? { calibration_state: [...calibrationStates.value] as AssetFilters['calibration_state'] } : {}),
+      ...parameters.value,
       sort: sort.value,
       direction: direction.value, limit: 50, ...(after ? { after } : {}),
     }
@@ -71,7 +73,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
   const sections = new Map<MediaType, ComputedRef<ReadState<AssetPage>>>()
   const pageFilters = new Map<MediaType, string>()
   let searchTimer: ReturnType<typeof setTimeout> | undefined
-  for (const mediaType of categories) {
+  for (const mediaType of browseMedia ? categories : []) {
     const observer = sync.observe<AssetPage>('library', (target, signal) => {
       const query = filters(mediaType)
       pageFilters.set(mediaType, JSON.stringify(query))
@@ -91,7 +93,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
     watch(active, (visible, wasVisible) => observer.setVisible(visible, wasVisible === false), { immediate: true })
     onScopeDispose(observer.dispose)
   }
-  watch([query, frameTypes, roles, origin, cameraId, primaryOpticsId, setupId, filterIds, capturedFrom, capturedBefore, calibrationStates], () => {
+  watch([query, parameters, frameTypes, roles, origin, cameraId, primaryOpticsId, setupId, filterIds, capturedFrom, capturedBefore, calibrationStates], () => {
     if (searchTimer) clearTimeout(searchTimer)
     if (active.value) searchTimer = setTimeout(() => {
       searchTimer = undefined
@@ -127,6 +129,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
     primaryOpticsId.value = undefined
     setupId.value = undefined
     filterIds.value = []
+    parameters.value = {}
     capturedFrom.value = undefined
     capturedBefore.value = undefined
     calibrationStates.value = []
@@ -173,7 +176,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
 
   // Selection temporarily changes the browser. Restore search expansion as well as the visible rows.
   function snapshot() {
-    const fields = [query, sort, direction, cameraId, setupId, primaryOpticsId, capturedFrom, capturedBefore,
+    const fields = [parameters, query, sort, direction, cameraId, setupId, primaryOpticsId, capturedFrom, capturedBefore,
       origin, filterIds, frameTypes, calibrationStates, roles, expanded, visibleTypes]
     const restore = fields.map(field => {
       const original = field.value
@@ -190,7 +193,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>) {
   }
 
   return {
-    categories, sections, expanded, visibleTypes, query, sort, direction, frameTypes, roles, origin,
+    parameters, categories, sections, expanded, visibleTypes, query, sort, direction, frameTypes, roles, origin, filters,
     cameraId, primaryOpticsId, setupId, filterIds, capturedFrom, capturedBefore, calibrationStates,
     snapshot, data, refresh, clearSearch, clearFilters, loadMore, loadMoreBusy, loadMoreError, retryLoadMore,
     retrySection: (kind: MediaType) => categoriesState.get(kind)?.refresh(),

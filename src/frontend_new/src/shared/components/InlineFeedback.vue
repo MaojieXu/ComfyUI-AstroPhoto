@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FeedbackDetails from './FeedbackDetails.vue'
 import { Message } from '@/shared/ui'
 
 defineProps<{
@@ -16,7 +17,7 @@ defineProps<{
   >
     <div class="body">
       <span>{{ message }}</span>
-      <small v-if="reference">{{ reference }}</small>
+      <FeedbackDetails v-if="reference" :text="reference" />
       <slot />
     </div>
   </component>

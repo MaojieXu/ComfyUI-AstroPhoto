@@ -19,7 +19,7 @@
 | 制定业务批次、分配实现和交接 | [实施模板](development.md#实施派工模板) | [独立评审](../.agents/skills/code_review/SKILL.md#3-评审深度与委派授权) · [证据归属](../.agents/skills/feature-lifespan/SKILL.md) |
 | 导入、追加或导出素材 | [媒体格式与保真](backend/media.md) | [发布与恢复](backend/storage.md#文件发布与恢复) · [工作台任务](frontend/runtime.md#任务栏接入要求) |
 | 核对失联、重试及跨端结果 | [长任务核账](contracts.md#长任务核账) | [后台操作](backend/services.md#后台操作与恢复) · [素材 MCP](backend/mcp.md#素材操作) |
-| 定义一次跨端操作 | [跨端契约](contracts.md) | [字段与校验](backend/schemas.md) · [请求与解析](frontend/http.md) |
+| 定义一次跨端操作 | [跨端契约](contracts.md) · [分层校验职责](contracts.md#分层校验职责) | [字段与校验](backend/schemas.md) · [请求与解析](frontend/http.md) |
 | 查当前可调用的接口 | [接口查询](api/README.md#查询接口) | [HTTP 路由和身份](backend/http.md) · [错误语义](api/README.md#新后端-http-错误契约) |
 | 连接 AI、排查监听与活动 | [连接步骤](modules/mcp.md) | [MCP 运行时](backend/mcp.md) · [最近活动](api/README.md#新版-mcp-最近活动) |
 | 设计 MCP 工具 | [工具与调用成本](backend/mcp.md#mcp-tool-设计规范) | [领域接入](backend/mcp.md#领域操作接入) |
@@ -27,6 +27,8 @@
 | 定位前端实现 | [前端导航](frontend/README.md) | [视觉与交互](frontend/design.md) · [公共组件](frontend/components.md) · [状态与重连](frontend/runtime.md) |
 | 了解 Software 开发边界 | [节点与软件指南](modules/software.md) | [软件专属测试](modules/software.md#测试结构) · [实际宿主入口](../__init__.py) |
 | 选择检查与验收 | [验证分级](testing.md#选择验证范围) | [验证命令](testing.md#验证命令) · [真实宿主](testing.md#真实宿主验证) · [CI](testing.md#ci-与验证结果) |
+| 分析慢操作、性能回归或基准覆盖 | [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) · [三个案例](../.agents/skills/performance-analysis/references/evidence.md#三个可复用案例) | [基准入口](../benchmark/README.md#统一-cli) · [测量与正确性](testing.md#测试与性能评估) |
+| 设计用户可见操作 | [默认展示与确认](product.md#默认展示与确认) · [页面复用](frontend/components.md#组件复用顺序) | [交互设计](feature-design.md#03-工作台交互) · [视觉验收](frontend/design.md#视觉验收) |
 | 管理脚本、实验与发行 | [脚本入口](../scripts/README.md) | [开发产物](development.md#开发产物管理) · [性能实验](../benchmark/README.md) · [发行边界](development.md#发行与安装) |
 
 ## 文档维护

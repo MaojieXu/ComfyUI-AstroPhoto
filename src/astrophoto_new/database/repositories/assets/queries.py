@@ -2,19 +2,19 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
 
 from pydantic import MISSING
 from sqlalchemy import Select, and_, case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from ....domain.assets import sequence_exposure
-from ....schemas.assets import AssetFilters, AssetSort
+from ....schemas.assets import AssetFilters, AssetSort, StatisticsGroup
 from ....schemas.common import SortDirection
 from ...models.assets import Asset, ManagedFile
+from ...models.projects import ProjectAsset, ProjectFolder
 from .types import AssetFileMatch, AssetListItem, AssetPageKey, AssetPageResult, AssetStatisticsRow
 
-type GroupBy = Literal["filter"] | None
+type GroupBy = StatisticsGroup | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +34,17 @@ def _file_match(query: str):
 
 def _filtered_assets(filters: AssetFilters) -> Select[tuple[Asset]]:
     statement = select(Asset)
+    if filters.asset_ids is not MISSING:
+        statement = statement.where(Asset.id.in_(filters.asset_ids))
+    if filters.project_id is not MISSING or filters.project_folder_id is not MISSING:
+        positions = select(ProjectAsset.id).where(ProjectAsset.asset_id == Asset.id)
+        if filters.project_id is not MISSING:
+            positions = positions.join(ProjectFolder, ProjectFolder.id == ProjectAsset.folder_id).where(
+                ProjectFolder.project_id == filters.project_id
+            )
+        if filters.project_folder_id is not MISSING:
+            positions = positions.where(ProjectAsset.folder_id == filters.project_folder_id)
+        statement = statement.where(positions.exists())
     for field, column in (
         ("media_type", Asset.media_type),
         ("frame_type", Asset.frame_type),
@@ -58,6 +69,10 @@ def _filtered_assets(filters: AssetFilters) -> Select[tuple[Asset]]:
         statement = statement.where(or_(*calibration_terms))
 
     for field, column in (
+        ("exposure_s", Asset.exposure_s),
+        ("gain", Asset.gain),
+        ("temperature_c", Asset.temperature_c),
+        ("bin", Asset.bin),
         ("camera_id", Asset.camera_id),
         ("primary_optics_id", Asset.primary_optics_id),
         ("equipment_setup_id", Asset.equipment_setup_id),
@@ -87,32 +102,37 @@ def _filtered_assets(filters: AssetFilters) -> Select[tuple[Asset]]:
     return statement
 
 
+_NUMERIC_SORTS = ("exposure_s", "gain", "temperature_c")
+
+
 def _sort_column(sort: AssetSort):
     return {
         "name": Asset.name_key,
         "captured": Asset.captured_at_utc,
         "created": Asset.created_at_utc,
         "updated": Asset.updated_at_utc,
+        "exposure_s": Asset.exposure_s,
+        "gain": Asset.gain,
+        "temperature_c": Asset.temperature_c,
     }[sort]
 
 
 def _after_clause(sort: AssetSort, direction: SortDirection, after: AssetPageKey):
     column = _sort_column(sort)
     id_comparison = Asset.id > after.asset_id if direction == "asc" else Asset.id < after.asset_id
-    if sort == "captured" and after.sort_value is None:
+    if after.sort_value is None:
         return and_(column.is_(None), id_comparison)
-    comparison = column > after.sort_value if direction == "asc" else column < after.sort_value
-    if sort == "captured":
-        # Unknown capture time always follows every known timestamp in either direction.
-        return or_(column.is_(None), comparison, and_(column == after.sort_value, id_comparison))
-    return or_(comparison, and_(column == after.sort_value, id_comparison))
+    value = float(after.sort_value) if sort in _NUMERIC_SORTS else after.sort_value
+    comparison = column > value if direction == "asc" else column < value
+    later = or_(comparison, and_(column == value, id_comparison))
+    return or_(column.is_(None), later) if sort == "captured" or sort in _NUMERIC_SORTS else later
 
 
 def _ordered_assets(statement: Select[tuple[Asset]], sort: AssetSort, direction: SortDirection):
     column = _sort_column(sort)
     order = column.asc() if direction == "asc" else column.desc()
     id_order = Asset.id.asc() if direction == "asc" else Asset.id.desc()
-    if sort == "captured":
+    if sort == "captured" or sort in _NUMERIC_SORTS:
         return statement.order_by(case((column.is_(None), 1), else_=0).asc(), order, id_order)
     return statement.order_by(order, id_order)
 
@@ -188,12 +208,8 @@ def list_assets(
     if len(items) > limit:
         items.pop()
         last = items[-1]
-        next_key = AssetPageKey(
-            getattr(
-                last, {"name": "name_key", "captured": "captured_at_utc", "created": "created_at_utc", "updated": "updated_at_utc"}[sort]
-            ),
-            last.id,
-        )
+        value = getattr(last, _sort_column(sort).key)
+        next_key = AssetPageKey(str(value) if value is not None else None, last.id)
 
     asset_ids = [item.id for item in items]
     counts = _file_count_rows(session, asset_ids)
@@ -270,6 +286,13 @@ def asset_statistics(
     totals = _statistics_row(session.execute(statement).one())
     if group_by is None:
         return totals, []
-    grouped = _statistics_statement(filters, grouped=True).group_by(Asset.filter_id).order_by(Asset.filter_id)
+    if group_by == "frame_type_role":
+        grouped = (
+            statement.add_columns(Asset.frame_type, Asset.role)
+            .group_by(Asset.frame_type, Asset.role)
+            .order_by(Asset.frame_type, Asset.role)
+        )
+    else:
+        grouped = _statistics_statement(filters, grouped=True).group_by(Asset.filter_id).order_by(Asset.filter_id)
     groups = [_statistics_row(row) for row in session.execute(grouped)]
     return totals, groups

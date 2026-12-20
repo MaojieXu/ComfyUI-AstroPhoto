@@ -5,10 +5,9 @@ from astrophoto_new.storage.media import directories, reading
 
 def test_asset_path_and_collision_names_follow_storage_contract(media_files):
     assert media_files.asset_directory("image", "M42") == media_files.layout.root / "storage/images/M42"
-    assert media_files.directory_name("image", "M42", occupied={"M42"}) == "M42 (2)"
-    directory = media_files.asset_directory("sequence", "Ha")
-    assert media_files.stored_filename(directory, "Light_1.fit", target_extension=".fits") == "Light_1.fits"
-    assert media_files.stored_filename(directory, "Light_1.fit", target_extension=".fits", occupied={"light_1.FITS"}) == "Light_1 (2).fits"
+    assert media_files.directory_name("M42", occupied={"m42"}) == "M42 (2)"
+    assert media_files.stored_filename("Light_1.fit", target_extension=".fits") == "Light_1.fits"
+    assert media_files.stored_filename("Light_1.fit", target_extension=".fits", occupied={"light_1.fits"}) == "Light_1 (2).fits"
     with pytest.raises(ValueError):
         media_files.asset_directory("image", "../escape")
 

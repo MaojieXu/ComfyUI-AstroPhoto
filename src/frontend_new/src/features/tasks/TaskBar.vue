@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ApiError } from '@/api/errors'
+import { operationMessage } from '@/runtime/feedback'
+import RequestReference from '@/runtime/components/RequestReference.vue'
 import { Button } from '@/shared/ui'
 import RetrySource from './components/RetrySource.vue'
 import RetryStatus from './components/RetryStatus.vue'
@@ -29,8 +30,7 @@ const appendTarget = computed(() => {
 })
 
 function message(value: unknown) {
-  if (value instanceof ApiError) return value.code
-  return t('taskReadFailed')
+  return t(operationMessage(value, 'taskReadFailed'))
 }
 </script>
 
@@ -48,8 +48,8 @@ function message(value: unknown) {
           <i class="icon-[lucide--refresh-cw]" aria-hidden="true" />
         </Button>
       </header>
-      <p v-if="listError" role="alert" class="task-error">{{ page ? t('refreshStale') : message(listError) }}</p>
-      <p v-if="error && !selected" role="alert" class="task-error">{{ message(error) }}</p>
+      <p v-if="listError" role="alert" class="task-error">{{ page ? t('refreshStale') : message(listError) }} <RequestReference :error="listError" /></p>
+      <p v-if="error && !selected" role="alert" class="task-error">{{ message(error) }} <RequestReference :error /></p>
       <p v-if="busy && !page && !listError" role="status">{{ t('loadingTasks') }}</p>
       <p v-else-if="page && !page.items.length" role="status">{{ t('noTasks') }}</p>
       <RetryStatus v-if="retryPending && !selected" :message="retryMessage" :busy="busy" @verify="verifyRetry" />
@@ -69,7 +69,7 @@ function message(value: unknown) {
       <TaskDetailDialog
         v-model:export-verification-path="exportVerificationPath"
         :selected :receipt :busy :can-verify-export="!!exportTarget"
-        :error-message="error ? message(error) : undefined"
+        :error
         @close="closeDetail" @refresh="showDetail" @load-more="loadMoreReceipt" @verify-export="verifyExportResult"
       >
         <template #pending>
@@ -83,6 +83,7 @@ function message(value: unknown) {
                 {{ t(reselect ? 'back' : 'hostPaths') }}
               </Button>
               <RetrySource v-if="reselect" :key="selected.operation_id + ':' + selected.retryable_units.join(',')"
+                :operation-id="selected.operation_id"
                 :client="owner.client" :target="importTarget" :units="selected.retryable_units" :append-target="appendTarget" :busy="busy || !!retryPending"
                 @retry="retryImport" />
             </template>

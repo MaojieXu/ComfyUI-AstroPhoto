@@ -1,48 +1,121 @@
-"""Prepare one file without confusing the source bytes with a converted product."""
+"""Bounded in-memory conversion. Only the coordinator touches durable state."""
 
-import hashlib
-import uuid
+import shutil
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from typing import BinaryIO
 
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
-from ....storage.media import reading, staging, uploads
+from ....core.config.media import MediaSettings
+from ....storage.media import reading, staging
 from .. import decoding
+from ..decoding.video import convert_to_ser
+from ..operations import _OperationCancelled
+from ..runner import OperationControl
 from ..runtime import MediaRuntime
 from .models import _Entry
 
+type Converted = tuple[decoding.ConversionResult, bytes]
+type TakeConversion = Callable[[_Entry], Converted]
 
-def prepare_file(runtime: MediaRuntime, entry: _Entry, stage_key: str):
-    expected = entry.fingerprint
-    if expected is None or reading.source_fingerprint(entry.path) != expected:
+
+def _convert(runtime: MediaRuntime, entry: _Entry, control: OperationControl) -> Converted:
+    if control.stopping:
+        raise _OperationCancelled
+    if reading.source_fingerprint(entry.path) != entry.fingerprint:
         raise ValueError("Source changed after preview")
+    return decoding.convert_to_fits(entry.path, facts=entry.probe.facts, max_decoded_bytes=runtime.settings.max_decoded_bytes)
+
+
+def conversion_slots(settings: MediaSettings, images) -> int:
+    largest = max((e.probe.estimated_decoded_bytes or 0 for e in images), default=0)
+    return min(
+        len(images),
+        max(1, settings.conversion_workers // settings.max_workers),
+        max(1, settings.import_pixel_budget // max(1, largest)),
+    )
+
+
+@contextmanager
+def conversion_window(runtime: MediaRuntime, entries: tuple[_Entry, ...], control: OperationControl) -> Iterator[TakeConversion]:
+    """Only prefetch separate images or append frames. New sequences schedule whole writes."""
+    images = [entry for entry in entries if entry.probe.action == "to_fits"]
+    slots = conversion_slots(runtime.settings, images)
+    if slots < 2:
+        yield lambda entry: _convert(runtime, entry, control)
+        return
+    pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix="astrophoto-fits")
+    pending: dict[int, Future[Converted]] = {}
+    indices = {item.item_index: i for i, item in enumerate(images)}
+    cursor = 0
+
+    def take(entry: _Entry) -> Converted:
+        nonlocal cursor
+        if control.stopping:
+            raise _OperationCancelled
+        # A failed image can leave the unit before take() is called.
+        position = indices[entry.item_index]
+        for key in list(pending):
+            if indices[key] < position:
+                pending.pop(key).cancel()
+        cursor = max(cursor, position)
+        while len(pending) < slots and cursor < len(images) and not control.stopping:
+            item = images[cursor]
+            cursor += 1
+            pending[item.item_index] = pool.submit(_convert, runtime, item, control)
+        if control.stopping:
+            raise _OperationCancelled
+        return pending.pop(entry.item_index).result()
+
+    try:
+        yield take
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        pending.clear()
+
+
+def prepare_file(runtime: MediaRuntime, entry: _Entry, stage_key: str, take: TakeConversion, control: OperationControl):
+    expected = entry.fingerprint
+    if expected is None:
+        raise ValueError("Missing source identity")
     if entry.probe.action == "to_fits":
-        with reading.open_source(entry.path, expected) as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if entry.expected_sha256 and digest != entry.expected_sha256:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_content_mismatch"})
-        temp_id = str(uuid.uuid4())
-        temp_path = uploads.upload_path(runtime.files, temp_id)
-        try:
-            converted = decoding.convert_to_fits(entry.path, temp_path, max_decoded_bytes=runtime.settings.max_decoded_bytes)
-            staged = staging.stage_copy(runtime.files, temp_path, stage_key=stage_key, max_bytes=runtime.settings.max_upload_bytes)
-        finally:
-            uploads.release_upload(runtime.files, temp_id)
+        converted, payload = take(entry)
+        if control.stopping:
+            raise _OperationCancelled
+
+        staged = staging.write_image_payload(runtime.files, stage_key, payload)
+        facts = converted.facts
+        conversion = dict(converted.conversion)
+    elif entry.probe.action == "to_ser":
+
+        def check():
+            if control.stopping:
+                raise _OperationCancelled
+
+        def write_video(output: BinaryIO):
+            nonlocal converted
+            with reading.open_source(entry.path, expected) as source:
+                converted = convert_to_ser(source, output, size=expected.size_bytes, probe=entry.probe, check=check)
+
+        staged = staging.write_stage(runtime.files, stage_key, write_video, max_bytes=shutil.disk_usage(runtime.files.layout.root).free)
         facts = converted.facts
         conversion = dict(converted.conversion)
     elif entry.probe.action == "copy":
+        if reading.source_fingerprint(entry.path) != expected:
+            raise ValueError("Source changed after preview")
         staged = staging.stage_copy(runtime.files, entry.path, stage_key=stage_key, max_bytes=runtime.settings.max_upload_bytes)
-        digest = staged.sha256
         facts = entry.probe.facts
         conversion = {"source_format": entry.probe.source_format, "conversion_method": "copy"}
     else:
         raise ValueError("Cannot publish a blocked source")
     try:
-        if entry.expected_sha256 and digest != entry.expected_sha256:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_content_mismatch"})
+        expected_size = expected.size_bytes if entry.probe.action == "copy" else facts.size_bytes
+        if staged.size_bytes != expected_size:
+            raise ValueError("Unexpected staged file size")
         if reading.source_fingerprint(entry.path) != expected:
             raise ValueError("Source changed during import")
     except Exception:
         staging.discard_staged(runtime.files, staged)
         raise
-    conversion.update(source_sha256=digest, source_size_bytes=expected.size_bytes)
+    conversion["source_size_bytes"] = expected.size_bytes
     return staged, facts, conversion

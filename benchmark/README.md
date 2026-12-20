@@ -1,43 +1,92 @@
 # AstroPhoto 公共性能评估
 
-这里记录公共框架与 Core 的性能评估方法。当前没有可运行的基准脚本。遇到具体性能问题时，再按业务模块添加实验和复现命令。基准按需运行，不进入常规 CI。
+本目录维护公共框架与 Core 的性能测量体系。基准按**被测边界**分层，按需运行，不进入常规 pytest、Vitest 或 CI 收集。 用户提出慢操作、选型或回归问题时，从 [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) 选择最小证据。下列命令只说明用法，不授予执行权限。
 
-## 实验归属
+## 分层与入口
 
-| 目录 | 适合回答的问题 |
-| --- | --- |
-| `preview/` | 首次预览与缓存命中的延迟相差多少？解码、缩放、拉伸和编码各占多少时间？ |
-| `storage/` | 批量导入 FITS 时，增加工作线程能否提高磁盘吞吐？ |
-| `database/` | 数据量增长后，索引如何影响分页查询和批量写入？ |
-| `workflow/` | 批处理的排队时间、执行时间和内存峰值如何随并发量变化？ |
-| `mcp/` | 并发调用时，工具执行和结果序列化各耗时多少？ |
+| 目录 | 被测边界 | 当前正式入口 |
+| --- | --- | --- |
+| [`database/`](database/README.md) | SQLite、Repository、事务 | `database.transactions`、`database.equipment`、`database.library` |
+| [`storage/`](storage/README.md) | 媒体探测、解码、文件 I/O、暂存与发布 | `storage.fits_import`、`storage.io_operations`、`storage.media_formats` |
+| [`workflow/`](workflow/README.md) | Service 编排、队列、预览与任务 | `workflow.media_lifecycle`、`workflow.service_actions`、`workflow.preview_service` |
+| [`http/`](http/README.md) | aiohttp 鉴权、解析、业务和编码 | `http.equipment_list`、`http.asset_library`、`http.media_import` |
+| [`mcp/`](mcp/README.md) | FastMCP 连接、发现、Schema 和调用 | `mcp.equipment_list`、`mcp.asset_library` |
+| [`frontend/`](frontend/README.md) | Node Parser 与 Chromium 组件交互 | `frontend.equipment_list`、`frontend.asset_library`、`frontend.browser_workspace` |
+| [`journeys/`](journeys/README.md) | 隔离 ComfyUI 真实宿主旅程 | `journeys.equipment_host`、`journeys.media_host` |
+| [`coverage/`](coverage/README.md) | 独立覆盖率分母与证据矩阵 | `coverage` CLI、`inventory.py`、`matrix.py` |
+| [`support/`](support/README.md) | 测量器、临时应用、报告与场景契约 | `profiler.py`、`profiling_*.py`、`scenario.py` |
 
-有多个实验复用同一套数据生成或指标采集逻辑时，再提取到 `support/`。实验调用实际业务入口，避免复制生产算法。
+`preview/` 不单独作为顶层：预览生成和缓存属于 `workflow`，预览图片请求属于 `journeys`/`http`，前端组件更新属于 `frontend`。
 
-凡依赖具体 Software 的实验、压力脚本、夹具和样本，全部由 `src/astrophoto_software/<软件名>/tests/performance/` 独立维护和运行。公共基准不得直接或间接依赖具体 Software。正确性与故障恢复用例按[测试规范](../docs/testing.md)归属。
+旧 `storage/import_profile.py`、`import_io.py` 等保留为历史选型证据；当前统一基线使用 `run.py` 驱动的新场景。
 
-## 如何复现实验
+## 统一 CLI
 
-1. 写明要比较的方案、基线提交、执行命令和计时起止点。先核对结果一致性，图像允许误差时说明容差依据。
-2. 记录操作系统、CPU、内存、磁盘、Python 和关键依赖版本。固定输入数量、字节数、图像尺寸、通道、位深和压缩方式。合成数据记录随机种子。
-3. 每轮使用独立工作目录和相同初始状态。记录预热与正式重复次数，分开统计冷缓存和热缓存，说明重置了哪一层缓存。
-4. 保存每轮原始数据，报告样本数和中位数。样本充足时补充 P95。记录失败、取消、重试和资源释放情况，说明结论适用的工作负载。
+从仓库根目录运行：
 
-## 指标口径
+```powershell
+.venv/Scripts/python.exe benchmark/run.py self-test --output .artifact/benchmark/reports/selftest.json
+.venv/Scripts/python.exe benchmark/run.py list
+.venv/Scripts/python.exe benchmark/run.py run --scenario storage.fits_import --scale smoke --mode benchmark --runs 5 --output-dir .artifact/benchmark/reports/fits-benchmark
+.venv/Scripts/python.exe benchmark/run.py run --scenario storage.fits_import --scale smoke --mode profile --runs 5 --output-dir .artifact/benchmark/reports/fits-profile
+.venv/Scripts/python.exe benchmark/run.py run --scenario storage.fits_import --scale smoke --mode trace --runs 1 --warmup 0 --output-dir .artifact/benchmark/reports/fits-trace
+# 同口径复跑示例。比较代码改动时分别在目标版本执行，记录各自工作树和环境。
+.venv/Scripts/python.exe benchmark/run.py run --scenario storage.fits_import --scale smoke --mode benchmark --runs 5 --output-dir .artifact/benchmark/reports/fits-repeat
+.venv/Scripts/python.exe benchmark/run.py compare .artifact/benchmark/reports/fits-benchmark/storage.fits_import.benchmark.json .artifact/benchmark/reports/fits-repeat/storage.fits_import.benchmark.json --output .artifact/benchmark/reports/fits-compare.json
+# 跨模式只观察插桩开销，不能作为优化收益。
+.venv/Scripts/python.exe benchmark/run.py compare .artifact/benchmark/reports/fits-benchmark/storage.fits_import.benchmark.json .artifact/benchmark/reports/fits-profile/storage.fits_import.profile.json --allow-incompatible --output .artifact/benchmark/reports/fits-overhead.json
+.venv/Scripts/python.exe benchmark/run.py coverage --output-dir .artifact/benchmark/coverage/latest
+```
 
-| 指标 | 计算与记录方式 |
-| --- | --- |
-| 耗时 | 用单调时钟测量实际经过时间。单次请求用 ms，整批用 s。异步任务计至结果可用，另列排队时间。 |
-| 吞吐量 | 成功完成的帧数或输入字节数除以整批耗时，报告帧/s 或 MiB/s，同时列出失败数。 |
-| CPU | 记录用户态与内核态 CPU 时间之和。用 CPU 秒除以实际经过的秒数得到平均占用核数。 |
-| 内存 | 记录基线和峰值工作集，单位 MiB。说明采样间隔、是否包含子进程，各方案采用相同测量范围。 |
+`run` 支持场景精确名或 glob、层筛选、规模、模式、正式轮数、预热轮数、事件上限和独立输出目录；已有报告目录拒绝覆盖。输出包含 `manifest.json`、每个场景的 JSON/Markdown、可选 Trace Event JSON 和 Trace 对照。报告不写用户绝对路径、令牌或 SQL 绑定参数。
 
-## 示例：选择批量导入的线程数
+## 场景覆盖矩阵
 
-固定同一批 FITS、源盘和目标盘，以串行导入为基线，依次比较线程池使用 2、4、8 个工作线程的结果。保持同时提交的批次数和底层数值库线程设置不变。每轮使用独立空库，避免重复导入被跳过。
+| 场景 ID | 层 | 规模 | 模式 | 主要对照与正确性证据 |
+| --- | --- | --- | --- | --- |
+| `storage.fits_import` | storage/workflow | smoke、standard、large、stress 声明 | benchmark/profile/trace | 独立 Image 与串行/并行 Sequence、1/8/16/32/64/128 检查点、逐帧像素/类型/顺序/登记核对；V01～V12 |
+| `storage.io_operations` | storage | smoke、standard、large、stress 声明 | benchmark/profile/trace | 同卷顺序 write/flush/fsync/read/copy，SHA-256 核对 |
+| `storage.media_formats` | storage | smoke、standard、large | benchmark/profile/trace | FITS/TIFF/PNG/JPEG/DNG/SER/MP4、位深与 RGB、额外 HDU、时间戳、截断拒绝 |
+| `database.transactions` | database | smoke、standard、large | benchmark/profile/trace | 建库/重开/身份、读写、批量插入、锁等待、忙超时、版本冲突 |
+| `database.equipment` | database | smoke、standard、large | benchmark/profile/trace | 设备/组合分页、筛选、排序、末页、详情和使用引用 |
+| `database.library` | database | smoke、standard、large | benchmark/profile/trace | 素材 Unicode/多筛选、帧定位、详情、来源、引用、统计和项目 |
+| `workflow.media_lifecycle` | workflow | smoke、standard、large | benchmark/profile/trace | Inline/正式队列、追加、库内复制、回滚、同键重送、取消、重试/重选、未确认恢复、重开、导出/删除 |
+| `workflow.service_actions` | workflow | smoke、standard | benchmark/profile/trace | 生产 Service 写动作、事务数、通知次数 |
+| `workflow.preview_service` | workflow | smoke、standard、large | benchmark/profile/trace | 预览 miss/hit、快速切换、并发等待、取消和句柄释放 |
+| `http.equipment_list` | http | smoke、standard、large | benchmark/profile/trace | 真实路由与直接 Service 交替、解析/字节、拒绝路径 |
+| `http.asset_library` | http | smoke、standard、large | benchmark/profile/trace | 素材/文件/统计/项目真实路由与直接 Service 对照 |
+| `http.media_import` | http | smoke、standard、large | benchmark/profile/trace | 主机路径与上传导入、非法正文、提交、任务回读 |
+| `mcp.equipment_list` | mcp | smoke、standard、large | benchmark/profile/trace | 首次连接/指南、分类/Schema、call_tool、Service 对照 |
+| `mcp.asset_library` | mcp | smoke、standard、large | benchmark/profile/trace | 素材搜索投影、详情、文件、统计、来源、引用 |
+| `frontend.equipment_list` | frontend | smoke、standard、large | benchmark | 正式 JSON/Schema/设备树 |
+| `frontend.asset_library` | frontend | smoke、standard、large | benchmark | 正式素材解析和分组 |
+| `frontend.browser_workspace` | frontend | smoke、standard、large | benchmark | Chromium 共享虚拟树挂载、过滤、滚动、长任务、卸载清理 |
+| `journeys.equipment_host` | journeys | smoke、standard | benchmark | 隔离 ComfyUI、专用端口、HTTP/MCP 设备旅程 |
+| `journeys.media_host` | journeys | smoke、standard | benchmark | 项目、HTTP 导入、MCP 回读、预览、导出、删除、清理 |
 
-从提交整批任务计时到全部任务结束且成功记录可回读。核对入库数量、文件内容和失败原因，再比较吞吐量、CPU 与峰值内存。如果增加线程只提高内存占用，优先选择吞吐量相近且占用更低的配置。示例线程数仅用于对比，不设为产品默认值。
+## 六项强制测量视图
 
-## 数据与报告
+按当前场景支持的模式读取相应视图。Benchmark 负责整段时间，Profile 和 Trace 提供诊断，M06 通过独立的 coverage 命令汇总，单个场景通过不代表全项目覆盖。
 
-可重建的数据集放在 `.artifact/benchmark/datasets/`，原始测量、图表和报告放在 `.artifact/benchmark/reports/`。两者均可删除，不提交 Git，不随扩展发行。实验不得改写外部原始素材或日常开发宿主的数据根。
+- **M01 关键节点**：`rows[].profile.functions` 与 `profile_views`，含层、调用数、错误、累计/自身时间、来源和调用者。
+- **M02 数据库**：`profile.database` 按物理表、SQL 动作、归一化指纹、读写角色、参数组、已知行数/返回行、耗时和错误分组；另列事务表、多表 SQL、事务控制和提交/回滚/通知阶段。语句耗时计入执行事件，不把嵌套 flush 重复加到表耗时。
+- **M03 函数热点**：`profile.hotspots.by_inclusive`、`by_exclusive`、`by_calls`，并附源码位置、调用者和所属阶段；精确手工/包装计时不伪装为采样 P95。
+- **M04 文件操作**：`profile.file_operations` 按 `source`、`upload`、`staging`、`final`、`export`、`cleanup`、`metadata`、`throughput_control` 分列生产边界和 OS 原语；逻辑字节与行级进程 I/O 分列，元信息检查不填内容字节。
+- **M05 跨线程时间线**：`profile.futures` 汇总提交→启动→完成→结果消费；Trace 输出通用 Event JSON，事件带 `run_id`、场景、线程、异步任务和 span/parent ID；多 Trace 自动生成 `*.trace-comparison.json/md`。
+- **M06 覆盖率**：`benchmark/coverage/inventory.py` 从正式 API 注册、MCP 目录、Services 装配、前端页面注册和显式业务/节点清单建立分母，不从 Benchmark 场景反推；`matrix.py` 对当前工作树和有效报告核对映射、过期/失败证据和节点命中。
+
+按类别展示分子、分母和报告对应的代码状态，分开脚本映射、Smoke、Standard 和节点命中。覆盖率矩阵的 `--strict` 因覆盖缺口返回非零时先读报告，不能把已生成的缺口报告当成测量器崩溃。未授权、失败和过期证据保留缺口。没有适用节点时写 N/A。不同模式、硬件、缓存和负载的可比性按[证据指南](../.agents/skills/performance-analysis/references/evidence.md#报告核对)核对。
+
+## 测量口径
+
+- Benchmark 是唯一正式耗时对比模式；Profile/Trace 用于解释瓶颈，报告明确标出插桩开销。
+- 预热、正式轮数、缓存状态、输入参数、正确性和失败状态全部写入报告；不足 5 个正式样本不发布 P95。
+- 手动新增插桩不改变生产逻辑；退出时恢复 SQLAlchemy 监听、SQLite/OS 包装、Future 包装和临时宿主。
+- 不把 `StopIteration` 等正常迭代控制流计为函数错误；`StopIteration` 与真实异常有独立自测。
+- 基准场景应经过目标操作的真实入口，不为提高覆盖率执行无关操作。
+
+## 实验归属与资源
+
+依赖具体 Software 的实验、压力脚本、夹具和样本放在 `src/astrophoto_software/<软件>/tests/performance/`，公共基准不得反向依赖 Software。
+
+原始 JSON、Markdown、Trace 和数据集全部位于 `.artifact/benchmark/`，可删除、不提交、不随发行包提交。每个实验使用独立临时库、文件目录和必要的数据根；隔离宿主仅使用专用端口，不操作日常 8188/8765 或开发数据。

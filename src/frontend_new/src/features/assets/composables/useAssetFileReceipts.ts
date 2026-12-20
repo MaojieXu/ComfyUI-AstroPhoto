@@ -1,4 +1,4 @@
-import { computed, shallowReactive, toRaw } from 'vue'
+import { computed, shallowReactive, toRaw, watch, type Ref } from 'vue'
 import { knownRejection } from '@/api/errors'
 import { mediaService } from '@/api/media/mediaService'
 import type { OperationDetail } from '@/api/media/mediaTypes'
@@ -29,10 +29,10 @@ export function useAssetFileReceipts(owner: Owner, sync: Sync) {
     return target ? [...records.values()].filter(request => request.instanceId === target.instanceId) : []
   })
 
-  function begin(target: StorageTarget, asset: AssetDetail, kind: FileRequest['kind'], frame?: AssetFile) {
+  function begin(target: StorageTarget, asset: AssetDetail, kind: FileRequest['kind'], frame?: AssetFile, key: string = crypto.randomUUID()) {
     const request: FileRequest = {
       instanceId: target.instanceId, assetId: asset.id, frameId: frame?.file_id,
-      name: frame?.name ?? asset.name, kind, key: crypto.randomUUID(), busy: true,
+      name: frame?.name ?? asset.name, kind, key, busy: true,
     }
     records.set(request.key, request)
     return request
@@ -52,7 +52,9 @@ export function useAssetFileReceipts(owner: Owner, sync: Sync) {
       const operation = request.operationId
         ? await api.operation(request.operationId)
         : await api.lookup(request.kind, request.key)
-      if (operation.kind !== request.kind || (request.operationId && operation.operation_id !== request.operationId))
+      if (operation.kind !== request.kind || (request.operationId && operation.operation_id !== request.operationId)
+        || (operation.resource_id != null && operation.resource_id !== request.assetId)
+        || (request.frameId && request.kind === 'delete_frame' && operation.result?.file_id != null && operation.result.file_id !== request.frameId))
         throw new TypeError('Operation does not match request')
       if (owner.availableStorageTarget('tasks') !== target) {
         records.set(request.key, request)
@@ -63,7 +65,8 @@ export function useAssetFileReceipts(owner: Owner, sync: Sync) {
         if (operation.status === 'completed' && request.kind !== 'export') sync.invalidateScope('library')
       } else {
         records.set(request.key, {
-          ...request, operationId: operation.operation_id, status: operation.status, busy: false, failed: false,
+          ...request, operationId: operation.operation_id, status: operation.status, busy: false,
+          failed: operation.status === 'unconfirmed' || operation.status === 'paused',
         })
       }
       return operation
@@ -82,5 +85,19 @@ export function useAssetFileReceipts(owner: Owner, sync: Sync) {
     return verify(pending)
   }
 
-  return { visible, begin, finish, verify, recover }
+  // Only the visible library follows receipts. Detail and frame components can
+  // disappear as soon as the server announces a change, before the POST returns.
+  function follow(active: Ref<boolean>, check: (item: FileRequest) => Promise<void>) {
+    watch([visible, active], ([requests, enabled], _, cleanup) => {
+      if (!enabled) return
+      const waiting = requests.filter(item => item.operationId && !item.busy && !item.failed)
+      if (!waiting.length) return
+      const timer = setTimeout(() => {
+        for (const request of waiting) void check(request)
+      }, waiting.some(item => !item.status) ? 0 : 1000)
+      cleanup(() => clearTimeout(timer))
+    }, { immediate: true })
+  }
+
+  return { visible, begin, finish, verify, recover, follow }
 }

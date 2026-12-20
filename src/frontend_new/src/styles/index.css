@@ -11,6 +11,33 @@
   overflow-wrap: anywhere;
 }
 
+/* Native scrollbars, including our explicitly scoped portals outside the sidebar. */
+:where(.astrophoto-ui, .astrophoto-scroll-surface),
+:where(.astrophoto-ui, .astrophoto-scroll-surface) :where(*) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted-foreground, var(--border)) 65%, var(--border)) transparent;
+}
+
+@media (forced-colors: active) {
+  :where(.astrophoto-ui, .astrophoto-scroll-surface),
+  :where(.astrophoto-ui, .astrophoto-scroll-surface) :where(*) {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
+}
+
+/* Use the panel's existing end inset for the scrollport. Keep the content aligned
+   when there is no overflow, with space between controls and a visible thumb. */
+.astrophoto-ui .ap-scroll-body {
+  box-sizing: border-box;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  margin-inline-end: calc(-1 * var(--ap-panel-inset, 0px));
+  padding-inline-end: var(--ap-panel-inset, 0px);
+  scroll-padding-block-start: 4rem;
+}
+
 .astrophoto-ui .ap-heading {
   margin: 0;
   font-size: var(--text-base, 1rem);
@@ -21,7 +48,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 1rem 1rem;
+  --ap-panel-inset: 1rem;
+  padding: 0 var(--ap-panel-inset) 1rem;
   scroll-padding-block: 4rem;
 }
 .astrophoto-ui :where(.ap-tools, .ap-line) {

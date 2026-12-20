@@ -15,6 +15,7 @@ export function useAssetImportPlan(
   appendTarget?: ImportInput['append_to'],
   sourceOverride?: ImportInput['source'],
   initialMediaType?: MediaType,
+  projectTarget?: ImportInput['project_target'],
 ) {
   const mediaType = ref<MediaType>(initialMediaType ?? (appendTarget ? 'sequence' : sourceOverride?.kind === 'sequence_frame' ? 'image' : 'sequence'))
   const sourceKind = ref<ImportSourceKind>(sourceOverride ? 'library_source' : 'browser')
@@ -29,7 +30,7 @@ export function useAssetImportPlan(
   // Retain ownership even if returning to selection invalidates the displayed plan.
   let previewId: string | undefined
   const uploadedCount = ref(0)
-  const { fields, input, applyPrefill, planEdited } = useAssetImportDetails(mediaType, plan, appendTarget)
+  const { fields, input: draft, applyPrefill, planEdited } = useAssetImportDetails(mediaType, plan, appendTarget)
 
   const canInspect = computed(() => enabled.value && (
     !!sourceOverride
@@ -37,6 +38,7 @@ export function useAssetImportPlan(
     || (sourceKind.value === 'host_paths' && hostPaths.value.split(/\r?\n/).some(value => value.trim()))
     || (sourceKind.value === 'host_directory' && !!hostDirectory.value.trim())
   ))
+  const uploading = ref(false)
   const activeItems = computed(() => {
     const excluded = new Set(removed.value)
     return planItems.value.filter(item => !excluded.has(item.source_index))
@@ -46,9 +48,8 @@ export function useAssetImportPlan(
   const needsRecheck = computed(() => planEdited.value || selectionEdited.value)
   const canReview = computed(() => enabled.value && !!plan.value && plan.value.state !== 'checking'
     && activeItems.value.length > 0 && !busy.value)
-  const canCommit = computed(() => phase.value === 'details' && canReview.value && !needsRecheck.value
-    && plan.value?.state === 'ready'
-    && plan.value.allowed && !plan.value.blockers.length && !activeItems.value.some(item => item.blockers.length))
+  const canCommit = computed(() => (phase.value === 'details' || (!!appendTarget && phase.value === 'review')) && canReview.value && !needsRecheck.value
+    && plan.value?.allowed === true)
 
   function clearPlan() {
     plan.value = undefined
@@ -66,6 +67,7 @@ export function useAssetImportPlan(
   async function uploadFiles(api: MediaApi, signal: AbortSignal) {
     const items: { upload_id: string; name: string }[] = []
     uploadedCount.value = 0
+    uploading.value = true
     for (const file of files.value) {
       signal.throwIfAborted()
       const uploadId = crypto.randomUUID()
@@ -75,7 +77,14 @@ export function useAssetImportPlan(
       items.push({ upload_id: receipt.upload_id, name: file.name })
       uploadedCount.value = items.length
     }
+    uploading.value = false
     return items
+  }
+
+  function input(source: ImportInput['source']) {
+    const data = draft(source)
+    if (projectTarget) data.project_target = projectTarget
+    return data
   }
 
   function sourceWithoutUpload(): ImportInput['source'] | undefined {
@@ -149,6 +158,7 @@ export function useAssetImportPlan(
         planItems.value = items
         if (sourceOverride) applyPrefill(next)
       } catch (cause) {
+        uploading.value = false
         if (!signal.aborted && !previewId) await releaseUploads(service, signal)
         throw cause
       }
@@ -160,15 +170,28 @@ export function useAssetImportPlan(
       removed.value = [...removed.value, sourceIndex]
   }
 
-  function moveItem(sourceIndex: number, delta: -1 | 1) {
+  function moveItem(sourceIndex: number, delta: number) {
     if (phase.value !== 'review' || mediaType.value !== 'sequence' || !canReview.value) return
     const visible = activeItems.value
     const index = visible.findIndex(item => item.source_index === sourceIndex)
     const targetIndex = index + delta
     if (index < 0 || targetIndex < 0 || targetIndex >= visible.length) return
     const next = [...visible]
-    ;[next[index], next[targetIndex]] = [next[targetIndex], next[index]]
+    const [moved] = next.splice(index, 1)
+    if (!moved) return
+    next.splice(targetIndex, 0, moved)
     planItems.value = next
+  }
+
+  function sortItems(direction: 'ascending' | 'descending' | 'reverse') {
+    if (phase.value !== 'review' || mediaType.value !== 'sequence' || !canReview.value) return
+    const items = [...activeItems.value]
+    if (direction === 'reverse') items.reverse()
+    else {
+      const order = new Intl.Collator(undefined, { numeric: true })
+      items.sort((a, b) => order.compare(a.name, b.name) * (direction === 'ascending' ? 1 : -1))
+    }
+    planItems.value = items
   }
 
   function editPlanDetails() {
@@ -198,15 +221,14 @@ export function useAssetImportPlan(
   }
 
   async function releaseUploads(api: MediaApi, signal?: AbortSignal) {
+    // A failed selection can contain more uploads than a single plan permits.
     const ids = [...uploaded]
-    const results = await Promise.allSettled(ids.map(id => api.releaseUpload(id, signal)))
-    let failure: PromiseRejectedResult | undefined
-    results.forEach((result, index) => {
-      if (result.status === 'fulfilled' || (result.reason instanceof ApiError && [404, 409].includes(result.reason.status ?? 0)))
-        uploaded.delete(ids[index]!)
-      else failure ??= result
-    })
-    if (failure) throw failure.reason
+    const batchSize = 1000
+    for (let offset = 0; offset < ids.length; offset += batchSize) {
+      const batch = ids.slice(offset, offset + batchSize)
+      await api.releaseUploads(batch, signal)
+      for (const id of batch) uploaded.delete(id)
+    }
   }
 
   function setFiles(value: FileList | null) {
@@ -218,10 +240,10 @@ export function useAssetImportPlan(
   return {
     releaseDraft,
     draft: {
-      ...fields, mediaType, sourceKind, files, hostPaths, hostDirectory, uploadedCount, setFiles,
+      ...fields, mediaType, sourceKind, files, hostPaths, hostDirectory, uploadedCount, uploading, setFiles,
       plan, activeItems, phase, canInspect, canCommit, canReview, needsRecheck, selectionEdited,
       inspect: () => check('initial'), refreshPlan: () => check('refresh'), rerecheck: () => check('recheck'),
-      removeItem, moveItem, editPlanDetails, returnToSelection,
+      removeItem, moveItem, sortItems, editPlanDetails, returnToSelection,
     },
   }
 }

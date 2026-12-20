@@ -3,7 +3,7 @@ import { onMounted, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/shared/ui'
 
-defineProps<{ title: string }>()
+defineProps<{ title: string; backDisabled?: boolean }>()
 defineEmits<{ back: [] }>()
 const { t } = useI18n()
 const heading = useTemplateRef('heading')
@@ -12,7 +12,7 @@ onMounted(() => heading.value?.focus({ preventScroll: true }))
 
 <template>
   <header ref="heading" class="ap-sticky-heading" tabindex="-1">
-    <Button type="button" variant="muted-textonly" size="icon" icon="icon-[lucide--arrow-left]" :aria-label="t('back')" @click="$emit('back')" />
+    <Button type="button" variant="muted-textonly" size="icon" icon="icon-[lucide--arrow-left]" :disabled="backDisabled" :aria-label="t('back')" @click="$emit('back')" />
     <h3 class="ap-heading" :title>{{ title }}</h3>
     <slot name="actions" />
   </header>

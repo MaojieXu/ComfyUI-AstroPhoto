@@ -26,7 +26,11 @@ def test_protocol_guide_and_closed_catalog(mode, monkeypatch):
                 uri = "skill://astrophoto-management/SKILL.md"
                 asset_uri = "skill://astrophoto-assets/SKILL.md"
                 if mode == "auto":
-                    assert {s.uri for s in await client.list_skills()} == {uri, asset_uri}
+                    assert {s.uri for s in await client.list_skills()} == {
+                        uri,
+                        asset_uri,
+                        "skill://astrophoto-projects/SKILL.md",
+                    }
                 assert "list_category_tools" in (await client.read_resource(uri))[0].text
                 assert "asset_search" in (await client.read_resource(asset_uri))[0].text
                 await failure(client, "probe_set", {}, "UNKNOWN_TOOL")

@@ -18,13 +18,18 @@ def test_asset_http_query_parses_wire_values_into_shared_models():
             "media_type": "sequence,image",
             "frame_type": "light,dark_flat",
             "calibration_state": "uncalibrated,undeclared",
+            "exposure_s": "0.05",
+            "gain": "0",
+            "temperature_c": "-10",
+            "bin": "2",
             "camera_id": "12",
             "filter_id": "3,4",
             "limit": "25",
             "q": "NGC 7000",
         }
-    ).to_query()
+    )
 
+    assert (query.exposure_s, query.gain, query.temperature_c, query.bin) == (0.05, 0, -10, 2)
     assert query.media_type == ["sequence", "image"]
     assert query.frame_type == ["light", "dark_flat"]
     assert query.calibration_state == ["uncalibrated", "undeclared"]
@@ -46,20 +51,34 @@ def test_asset_http_query_parses_wire_values_into_shared_models():
 )
 def test_asset_http_query_rejects_invalid_or_duplicate_wire_values(query):
     with pytest.raises(ValidationError):
-        raw = AssetListQuery.model_validate(query)
-        raw.to_query()
+        AssetListQuery.model_validate(query)
 
 
-def test_asset_files_query_rejects_conflicting_continuations():
-    raw = AssetFilesQuery.model_validate({"expected_version": "2", "after": "cursor", "start_position": "4"})
-    with pytest.raises(ValidationError):
-        raw.to_query()
+def test_invalid_queries_fail_before_resource_lookup(tmp_path):
+    async def exercise():
+        async with application(tmp_path) as app:
+            headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+            async with client_for(*build_routes(app), runtime=app.runtime) as http:
+                for path in (
+                    "/assets/1/files?expected_version=2&after=cursor&start_position=4",
+                    "/assets/1/references?relation=unknown",
+                    "/assets/1/provenance?after=",
+                    "/assets?unassigned=1",
+                    "/assets/statistics?filter_id=1,1",
+                    "/projects?limit=01",
+                ):
+                    error = await request(http, headers, "GET", path, status=422)
+                    assert error["details"]["location"] == "query"
+
+    asyncio.run(exercise())
 
 
 def test_asset_routes_are_registered_only_in_complete_capability_groups():
     by_group = {name: factory() for name, factory in _GROUPS.items() if name.startswith("asset") or name == "assets"}
     assert {name for name in by_group} == {
         "assets",
+        "asset_statistics",
+        "asset_preview",
         "asset_edit",
         "asset_frame_exclusion",
         "asset_relations",
@@ -73,7 +92,11 @@ def test_asset_routes_are_registered_only_in_complete_capability_groups():
     flattened = [route for group in by_group.values() for route in group]
     route_keys = [(route.method, route.path) for route in flattened]
     assert len(route_keys) == len(set(route_keys))
-    asset_routes = [route for name in ("assets", "asset_edit", "asset_frame_exclusion", "asset_relations") for route in by_group[name]]
+    asset_routes = [
+        route
+        for name in ("assets", "asset_statistics", "asset_edit", "asset_frame_exclusion", "asset_relations")
+        for route in by_group[name]
+    ]
     assert {(route.method, route.path) for route in asset_routes} == {(route.method, route.path) for route in routes()}
     assert {(route.method, route.path) for route in by_group["assets"]} == {
         ("GET", "/assets"),
@@ -83,7 +106,7 @@ def test_asset_routes_are_registered_only_in_complete_capability_groups():
     assert {(route.method, route.path) for route in by_group["asset_import"]} == {
         ("GET", "/media/capabilities"),
         ("PUT", "/asset-uploads/{id}"),
-        ("DELETE", "/asset-uploads/{id}"),
+        ("POST", "/asset-uploads/release"),
         ("POST", "/asset-imports/preview"),
         ("GET", "/asset-imports/preview/{id}"),
         ("DELETE", "/asset-imports/preview/{id}"),
@@ -118,7 +141,7 @@ def test_copy_and_append_require_all_shared_routes(missing):
 
 def test_first_frame_is_zero_based_but_ids_versions_and_page_sizes_are_positive():
     query = AssetFilesQuery.model_validate({"expected_version": "1", "start_position": "0"})
-    assert query.to_query().start_position == 0
+    assert query.start_position == 0
     for field, value in (("start_position", "00"), ("start_position", "-1"), ("limit", "0"), ("expected_version", "0")):
         with pytest.raises(ValidationError):
             AssetFilesQuery.model_validate({"expected_version": "1", **{field: value}})
@@ -127,6 +150,7 @@ def test_first_frame_is_zero_based_but_ids_versions_and_page_sizes_are_positive(
 def test_only_import_manifest_routes_have_a_four_mib_budget():
     routes = {route.path: route.body_limit for route in _GROUPS["asset_import"]() if route.method == "POST"}
     assert routes == {
+        "/asset-uploads/release": 4 * 1024**2,
         "/asset-imports/preview": 4 * 1024**2,
         "/asset-imports": 64 * 1024,
         "/asset-imports/{id}/retry": 4 * 1024**2,
@@ -202,6 +226,11 @@ def test_real_upload_preserves_name_and_rechecks_selection(tmp_path):
                     json={"media_type": "sequence", "source": {"kind": "plan", "preview_id": plan["preview_id"], "indices": [0]}},
                 )
                 assert adjusted["allowed"] and "extension_content_mismatch" not in adjusted["warnings"]
+                await request(http, headers, "DELETE", path + "/" + adjusted["preview_id"], status=204)
+                release = {"upload_ids": [item["upload_id"] for item in items]}
+                for _ in range(2):
+                    await request(http, headers, "POST", "/asset-uploads/release", status=204, json=release)
+                assert not list(tmp_path.rglob("*.upload"))
 
     asyncio.run(exercise())
 

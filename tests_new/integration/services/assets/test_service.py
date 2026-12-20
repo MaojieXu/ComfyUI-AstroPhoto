@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from astrophoto_new.core.error_catalog import ErrorCode
 from astrophoto_new.core.errors import AstroPhotoError, WriteUnconfirmedError
@@ -22,6 +22,43 @@ from astrophoto_new.schemas.equipment_setup import SetupCreate
 from astrophoto_new.services.assets.rename import AssetRename, recover_asset_renames
 from astrophoto_new.storage.media import directories as media_directories
 from astrophoto_new.storage.media import reading as media_reading
+
+
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+@pytest.mark.parametrize("field", ["exposure_s", "gain", "temperature_c"])
+def test_numeric_pages(database, asset_service, direction, field):
+    samples = [None, 300, 60, 300, 0.05, 600, None, 10] * 15
+    with database.write() as tx:
+        for i, value in enumerate(samples):
+            tx.session.add(Asset(name=str(i), name_key=str(i), media_type="image", origin="imported", **{field: value}))
+    descending = direction == "desc"
+    expected = sorted((i for i, v in enumerate(samples) if v is not None), key=lambda i: (samples[i], i), reverse=descending)
+    expected.extend(sorted((i for i, v in enumerate(samples) if v is None), reverse=descending))
+    query = AssetQuery(sort=field, direction=direction, limit=7)
+    page = asset_service.list(query)
+    with pytest.raises(AstroPhotoError):
+        asset_service.list(AssetQuery(sort=field, direction=direction, limit=7, bin=1, after=page.next_cursor))
+    actual = []
+    while True:
+        assert page.total == 120
+        actual.extend(int(row.name) for row in page.items)
+        if not page.next_cursor:
+            break
+        assert len(actual) < 120
+        page = asset_service.list(query.model_copy(update={"after": page.next_cursor}))
+    assert actual == expected
+
+
+def test_calibration_reclassification(asset_service, asset_factory):
+    image = asset_factory()
+    sequence = asset_factory(media_type="sequence", name="Sequence")
+    patch = AssetPatch(expected_version=1, role="master", frame_type="dark")
+    asset_service.update(image, patch)
+    with pytest.raises(AstroPhotoError) as failure:
+        asset_service.update(sequence, patch)
+    assert failure.value.code == ErrorCode.INVALID_REQUEST
+    assert asset_service.get(sequence).role == "capture"
+    assert asset_service.list(AssetQuery(frame_type=["dark"], role=["master"])).items[0].id == image
 
 
 def test_list_get_files_and_statistics_share_current_asset_rows(asset_service, asset_factory):
@@ -47,6 +84,47 @@ def test_list_get_files_and_statistics_share_current_asset_rows(asset_service, a
     assert stats.totals.asset_count == 1
     assert stats.totals.file_count == 2
     assert stats.totals.total_exposure_s == 60
+
+
+def test_detail_aggregates_files_and_page_reads_parent_once(database, asset_service, asset_factory):
+    asset_id = asset_factory(media_type="sequence", files=2)
+    asset_factory(name="Other")
+    asset_service.set_frame_excluded(asset_id, 1, FramePatch(expected_version=1, excluded=True))
+    reads = []
+
+    def observe(connection, cursor, statement, parameters, context, executemany):
+        sql = " ".join(statement.lower().split())
+        if sql.startswith("select") and ("from assets " in sql or "from managed_files " in sql):
+            reads.append(sql)
+
+    event.listen(database._reader, "before_cursor_execute", observe)
+    try:
+        detail = asset_service.get(asset_id)
+        assert (detail.file_count, detail.excluded_count, detail.size_bytes) == (2, 1, 200)
+        assert len(reads) == 2
+        assert "from assets " in reads[0]
+        assert "from managed_files " in reads[1] and "sum(" in reads[1] and "original_filename" not in reads[1]
+        reads.clear()
+        page = asset_service.files(asset_id, FileQuery(expected_version=2, start_position=0, limit=1))
+        assert (page.row_version, page.total, page.excluded_count, page.items[0].position) == (2, 2, 1, 0)
+        assert sum("from assets " in sql for sql in reads) == 1
+        assert sum("from managed_files " in sql for sql in reads) == 2
+    finally:
+        event.remove(database._reader, "before_cursor_execute", observe)
+
+    following = asset_service.files(asset_id, FileQuery(expected_version=2, after=page.next_cursor))
+    assert [item.position for item in following.items] == [1]
+
+
+def test_empty_file_totals_and_missing_owner_are_distinct(asset_service, asset_factory):
+    asset_id = asset_factory(media_type="sequence", files=0)
+    detail = asset_service.get(asset_id)
+    assert (detail.file_count, detail.excluded_count, detail.size_bytes) == (0, 0, 0)
+    page = asset_service.files(asset_id, FileQuery(expected_version=1))
+    assert (page.total, page.excluded_count, page.items) == (0, 0, [])
+    with pytest.raises(AstroPhotoError) as caught:
+        asset_service.files(asset_id + 1, FileQuery(expected_version=1))
+    assert caught.value.code is ErrorCode.RESOURCE_NOT_FOUND
 
 
 def test_exact_name_read_reports_ambiguity_across_media_types(asset_service, asset_factory):
@@ -78,7 +156,6 @@ def rename_asset(asset_factory, services, database):
     with database.write() as tx:
         file = tx.session.scalar(select(ManagedFile).where(ManagedFile.asset_id == asset_id))
         file.size_bytes = identity.size_bytes
-        file.content_sha256 = identity.sha256
         file.registered_fingerprint = identity.as_json()
     return asset_id
 

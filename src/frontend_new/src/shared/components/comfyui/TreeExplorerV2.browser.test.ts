@@ -37,8 +37,7 @@ it('toggles once from the label or arrow and supports keyboard navigation and in
     expect(expanded.value).toEqual(['group'])
     const folder = page.getByRole('treeitem', { name: 'Group' })
     const arrow = folder.element().querySelector('i')!
-    // The standalone browser has no host icon font or utility sizes.
-    arrow.style.cssText = 'display:inline-block;width:16px;height:16px'
+    expect(arrow.getBoundingClientRect().width).toBe(16)
     await page.elementLocator(arrow).click()
     await expect.element(folder).toHaveAttribute('aria-expanded', 'false')
     ;(folder.element() as HTMLElement).focus()
@@ -84,6 +83,59 @@ it.each([100, 1000, 10000])('windows %i rows in the page and reaches both keyboa
     await userEvent.keyboard('{ArrowDown}')
     await expect.poll(focused).toBe('1')
     expect(rows().length).toBeLessThan(60)
+  } finally {
+    wrapper.unmount()
+    panel.remove()
+  }
+})
+
+it.each([220, 320, 480])('aligns same-level labels and icons through empty/data transitions at %ipx', async width => {
+  const panel = document.createElement('section')
+  panel.style.cssText = 'height: 320px; width:' + width + 'px; overflow: auto'
+  panel.dataset.treeScroll = ''
+  const style = document.createElement('style')
+  // Emulate only the design system's row utilities absent from standalone Vitest.
+  style.textContent = '.test-tree [role=treeitem]{display:flex;align-items:center;gap:12px;overflow:hidden}.test-tree [title]{min-width:0;white-space:nowrap;overflow:hidden}'
+  panel.className = 'test-tree'
+  panel.append(style)
+  document.body.append(panel)
+  const child: TreeEntry = { key: 'frame', label: 'Frame', type: 'node', icon: '' }
+  const populated = ref(false)
+  const expanded = ref<string[]>([])
+  const wrapper = mount(() => h(TreeExplorerV2, {
+    root: { ...root, children: [
+      { key: 'empty', type: 'folder', label: 'Empty', icon: '', children: populated.value ? [child] : [] },
+      ...root.children!,
+      { key: 'sequence', type: 'node', label: 'Series', icon: '', children: [{ ...child, key: 'member' }] },
+      { key: 'single', type: 'node', label: 'Single', icon: '' },
+    ] },
+    expandedKeys: expanded.value, 'onUpdate:expandedKeys': (keys: string[]) => { expanded.value = keys },
+  }, { icon: () => h('span', { class: 'test-icon', style: 'flex:0 0 16px' }) }), { attachTo: panel })
+  const row = (label: string) => panel.querySelector('[title="' + label + '"]')!.closest<HTMLElement>('[role=treeitem]')!
+  const position = (label: string) => ['.test-icon', '[title]'].map(selector => row(label).querySelector(selector)!.getBoundingClientRect().left)
+  try {
+    await expect.element(page.getByText('Empty', { exact: true })).toBeVisible()
+    const baseline = position('Group')
+    for (const label of ['Empty', 'Group', 'Single', 'Series']) {
+      expect(position(label)).toEqual(baseline)
+      expect(row(label).getBoundingClientRect().height).toBe(36)
+      expect(row(label).querySelector('.tree-expander')!.getBoundingClientRect().width).toBe(20)
+    }
+    expect(row('Empty').querySelector('button, .tree-expander i')).toBeNull()
+    expect(row('Single').querySelector('button, .tree-expander i')).toBeNull()
+    expect(row('Series').querySelector('button i')!.getBoundingClientRect().width).toBe(16)
+    await page.getByText('Empty', { exact: true }).click()
+    expect(expanded.value).toEqual([])
+    populated.value = true
+    await expect.poll(() => row('Empty').querySelector('.tree-expander i')).not.toBeNull()
+    expect(position('Empty')).toEqual(baseline)
+    await page.getByText('Empty', { exact: true }).click()
+    await expect.element(page.getByText('Frame', { exact: true })).toBeVisible()
+    expect(position('Frame')[0] - baseline[0]).toBe(24)
+    populated.value = false
+    await expect.poll(() => row('Empty').querySelector('.tree-expander i')).toBeNull()
+    expect(position('Empty')).toEqual(baseline)
+    expect(panel.scrollWidth).toBe(panel.clientWidth)
   } finally {
     wrapper.unmount()
     panel.remove()

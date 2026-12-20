@@ -20,7 +20,7 @@ from ...database.repositories.assets import get_asset
 from ...database.session import Database
 from ...domain.assets import AssetMediaType
 from ...schemas.common import InputModel, ResourceId
-from ...storage.media import DirectoryIdentity, FileIdentity, ManagedMediaFiles, SourceFingerprint
+from ...storage.media import DirectoryIdentity, FileIdentity, ManagedMediaFiles
 from ...storage.media import directories as media_directories
 from ...storage.media import reading as media_reading
 from .occupancy import asset_has_active_operations
@@ -62,7 +62,7 @@ class AssetRename:
     files: ManagedMediaFiles
     intent: _Intent
     marker: Path
-    fingerprint: SourceFingerprint
+    fingerprint: FileIdentity
 
     @classmethod
     def prepare(cls, session: Session, database: Database, files: ManagedMediaFiles, asset: Asset, new_name: str) -> "AssetRename":

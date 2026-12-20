@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 
 from ....core.error_catalog import ErrorCode
 from ....core.errors import AstroPhotoError
-from ....database.models.media_operations import AssetOperationItem
 from ....database.repositories.assets import (
     OperationCreate,
     OperationItemCreate,
@@ -15,17 +15,18 @@ from ....database.repositories.assets import (
     find_operation,
     find_operation_by_preview,
     get_operation,
-    list_operation_items,
     update_operation,
     update_operation_item,
 )
+from ....database.repositories.projects import folder as project_folder
 from ....domain.operations import OperationCallerScope, OperationPhase, OperationStatus
 from ....schemas.media import AcceptedOperation
 from ..imports.models import _Entry, _Plan, _with_consumed
+from ..imports.prepare import conversion_window
 from ..imports.preview import _get_plan
 from ..imports.publish import _publish_unit
 from ..imports.uploads import _release_operation_uploads
-from ..operations import _fingerprint_json, _OperationCancelled, _queue_blocked
+from ..operations import _fingerprint_json, _import_units, _OperationCancelled, _queue_blocked
 from ..runner import OperationControl, OperationQueueFull, OperationRunnerStopped
 from ..runtime import MediaRuntime
 
@@ -48,11 +49,15 @@ def commit(
         plan = _get_plan(runtime, preview_id)
         if plan.caller_scope != caller_scope:
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        if plan.request.retry_for is not None:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_requires_retry"})
         if plan.blockers or not plan.entries:
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
         digest = _plan_digest(plan)
         should_schedule = False
         with runtime.database.write() as tx:
+            if (target := plan.request.project_target) is not None:
+                project_folder(tx.session, target.project_id, target.folder_id)
             existing = find_operation_by_preview(tx.session, caller_scope, preview_id)
             if existing is not None:
                 operation_id = existing.id
@@ -97,9 +102,6 @@ def commit(
                                 if plan.append_target_id is not None
                                 else {}
                             ),
-                            "created": [],
-                            "failed": [],
-                            "remaining": sorted({entry.unit_index for entry in plan.entries}),
                         },
                     ),
                     [
@@ -168,34 +170,34 @@ def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: 
             units.setdefault(entry.unit_index, []).append(entry)
         created_count = 0
         failed_count = 0
-        for members in units.values():
-            if control.stopping:
-                _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
-                return
-
-            try:
-                _publish_unit(runtime, operation_id, plan, members, control)
-            except _OperationCancelled:
-                _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
-                return
-            except AstroPhotoError as exc:
-                if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        prefetch = () if plan.request.media_type == "sequence" and plan.append_target_id is None else plan.entries
+        with conversion_window(runtime, prefetch, control) as take:
+            for members in units.values():
+                if control.stopping:
+                    _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
                     return
-                failed_count += 1
-                _fail_unit(runtime, operation_id, members, exc)
-                continue
-            except Exception as exc:
-                failed_count += 1
-                _fail_unit(runtime, operation_id, members, exc)
-                continue
-            created_count += 1
-            if control.stopping:
-                _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
-                return
+
+                try:
+                    _publish_unit(runtime, operation_id, plan, members, control, take)
+                except _OperationCancelled:
+                    _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
+                    return
+                except AstroPhotoError as exc:
+                    if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+                        return
+                    failed_count += 1
+                    _fail_unit(runtime, operation_id, members, exc)
+                    continue
+                except Exception as exc:
+                    failed_count += 1
+                    _fail_unit(runtime, operation_id, members, exc)
+                    continue
+                created_count += 1
+                if control.stopping:
+                    _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
+                    return
         status: OperationStatus = "completed" if not failed_count else "partial" if created_count else "failed"
         _finish_operation(runtime, operation_id, status=status, phase="finished")
-        if status == "completed":
-            _release_operation_uploads(runtime, operation_id)
 
 
 def _fail_unit(runtime: MediaRuntime, operation_id: int, entries: list[_Entry], exc: BaseException) -> None:
@@ -215,23 +217,6 @@ def _fail_unit(runtime: MediaRuntime, operation_id: int, entries: list[_Entry], 
                     "error": {"code": code, "stage": operation.phase, "reason_code": code, "request_id": request_id, "retryable": True},
                 },
             )
-        receipt = dict(operation.receipt or {})
-        failed = list(receipt.get("failed", []))
-        unit_index = entries[0].unit_index if entries else -1
-        if entries and not any(item.get("unit_index") == unit_index for item in failed):
-            failed.append(
-                {
-                    "unit_index": unit_index,
-                    "source_index": entries[0].source_index,
-                    "code": code,
-                    "stage": operation.phase,
-                    "reason_code": code,
-                    "request_id": request_id,
-                    "retryable": True,
-                }
-            )
-        receipt["failed"] = failed
-        update_operation(tx.session, operation_id, {"receipt": receipt})
 
 
 def _finish_operation(runtime: MediaRuntime, operation_id: int, *, status: OperationStatus, phase: OperationPhase) -> None:
@@ -240,14 +225,16 @@ def _finish_operation(runtime: MediaRuntime, operation_id: int, *, status: Opera
         if operation is None:
             return
         receipt = dict(operation.receipt or {})
-        item_page = list_operation_items(tx.session, operation_id, limit=runtime.settings.max_plan_items)
-        groups: dict[int, list[AssetOperationItem]] = {}
-        for item in item_page.items:
-            groups.setdefault(item.unit_index, []).append(item)
+        groups = _import_units(tx.session, operation_id)
+        upload_ids: set[str] = set()
         created: list[dict[str, object]] = []
         failed: list[dict[str, object]] = []
         remaining: list[int] = []
         for unit_index, items in sorted(groups.items()):
+            for item in items:
+                key = (item.intent or {}).get("upload_key")
+                if key:
+                    upload_ids.add(Path(key).stem)
             succeeded = next((item for item in items if item.result and item.result.get("asset_id")), None)
             failed_item = next((item for item in items if item.error), None)
             if succeeded is not None:
@@ -284,12 +271,15 @@ def _finish_operation(runtime: MediaRuntime, operation_id: int, *, status: Opera
                 "receipt": receipt,
             },
         )
+    if status == "completed":
+        _release_operation_uploads(runtime, operation_id, upload_ids)
 
 
 def _plan_digest(plan: _Plan) -> str:
     values = {
         "preview_id": plan.preview_id,
         "media_type": plan.request.media_type,
+        "project_target": plan.request.project_target.model_dump() if plan.request.project_target else None,
         "entries": [
             {
                 "source_index": row.source_index,
@@ -298,7 +288,6 @@ def _plan_digest(plan: _Plan) -> str:
                 "fingerprint": _fingerprint_json(row.fingerprint),
                 "asset_name": row.asset_name,
                 "stored_filename": row.stored_filename,
-                "sha256": getattr(row.probe.facts, "sha256", None),
             }
             for row in plan.entries
         ],

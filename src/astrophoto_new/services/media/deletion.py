@@ -22,6 +22,7 @@ from ...database.repositories.assets import (
     update_operation,
     update_operation_item,
 )
+from ...database.repositories.projects import bump_projects
 from ...database.session import ChangeScope
 from ...domain.assets import AssetMediaType
 from ...domain.operations import OperationCallerScope
@@ -274,7 +275,7 @@ def _run_asset_delete(
                         details={"reason": "asset_delete_blocked", "blockers": list(state_after_move.blockers)},
                     )
                 planned_results = tuple(int(value) for value in (operation.receipt or {}).get("affected_result_ids", []))
-                if state_after_move.affected_results != planned_results:
+                if state_after_move.affected_results != planned_results or state_after_move.references != state.references:
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "asset_references_changed"})
                 current_rows = list(
                     tx.session.scalars(
@@ -284,6 +285,7 @@ def _run_asset_delete(
                 current_recorded = {row.stored_filename: FileIdentity(**row.registered_fingerprint) for row in current_rows}
                 if current_recorded != {item.stored_filename: item.expected for item in state.files if item.expected is not None}:
                     raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_records_changed"})
+                bump_projects(tx.session, asset_id)
                 mark_source_deleted(tx.session, asset_id)
                 for row in current_rows:
                     item_index = item_indices.get(row.id)

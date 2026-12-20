@@ -4,12 +4,15 @@ from collections.abc import Sequence
 
 from ..app import Application
 from .router import Route
-from .routes import assets, equipment, equipment_setups, media, media_management
+from .routes import asset_preview, assets, equipment, equipment_setups, media, media_management, projects
 from .routes.status import runtime_routes
 
 _GROUPS = {
     "equipment": equipment.routes,
     "equipment_setups": equipment_setups.routes,
+    "asset_statistics": assets.statistics_routes,
+    "asset_preview": asset_preview.routes,
+    "projects": projects.routes,
     "assets": assets.query_routes,
     "asset_edit": assets.edit_routes,
     "asset_frame_exclusion": assets.frame_exclusion_routes,

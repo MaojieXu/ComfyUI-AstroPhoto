@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import uuid
 from collections.abc import Iterator, Mapping
@@ -11,20 +10,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from ...core.files import rename_noreplace, retry_file_operation
 from ...core.paths import checked_path, validate_filename
 from ...domain.assets import AssetMediaType
 from .identity import (
     CHUNK_SIZE,
     FileIdentity,
-    SourceFingerprint,
     assert_path_matches,
     file_identity,
     list_directory_entries,
     regular_file,
+    move_owned_file,
     unlink_owned_file,
+    remove_partial,
+    written_identity,
     verify_open_identity,
-    verify_source_identity,
+    identity_from_stat,
 )
 from .paths import ManagedMediaFiles, check_directory, within
 
@@ -33,32 +33,33 @@ from .paths import ManagedMediaFiles, check_directory, within
 class CopiedOutFile:
     filename: str
     size_bytes: int
-    sha256: str
     identity: FileIdentity
 
 
-def source_fingerprint(source: Path) -> SourceFingerprint:
+def source_fingerprint(source: Path) -> FileIdentity:
     """Read cheap identity metadata only. This does not authorize the external path."""
-    path = checked_path(source)
-    info = regular_file(path)
-    return SourceFingerprint(info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino)
+    return file_identity(checked_path(source), single_link=False)
 
 
 @contextmanager
-def open_source(source: Path, expected: SourceFingerprint) -> Iterator[BinaryIO]:
+def open_source(source: Path, expected: FileIdentity) -> Iterator[BinaryIO]:
     """Open a caller-authorized source and reject replacement or metadata changes."""
-    path = checked_path(source)
-    before = source_fingerprint(path)
-    if before != expected:
+    with _open_verified(checked_path(source), expected, single_link=False) as stream:
+        yield stream
+
+
+@contextmanager
+def _open_verified(path: Path, expected: FileIdentity, *, single_link: bool) -> Iterator[BinaryIO]:
+    if file_identity(path, single_link=single_link) != expected:
         raise ValueError("Source fingerprint changed")
     with path.open("rb") as stream:
-        opened = os.fstat(stream.fileno())
-        verify_source_identity(expected, opened)
+        if identity_from_stat(os.fstat(stream.fileno())) != expected:
+            raise ValueError("Source changed during open")
         yield stream
-        after = source_fingerprint(path)
-        current = os.fstat(stream.fileno())
-        verify_source_identity(expected, current)
-        if after != expected:
+        if (
+            identity_from_stat(os.fstat(stream.fileno())) != expected
+            or file_identity(checked_path(path), single_link=single_link) != expected
+        ):
             raise ValueError("Source changed during read")
 
 
@@ -79,7 +80,6 @@ def inspect(paths: ManagedMediaFiles, relative_key: str) -> FileIdentity:
 def list_asset_entries(paths: ManagedMediaFiles, media_type: AssetMediaType, name: str) -> list[tuple[str, FileIdentity]]:
     """List immediate regular files only, rejecting links and unregistered directories."""
     directory = paths.asset_directory(media_type, name)
-    check_directory(directory)
     return list_directory_entries(directory)
 
 
@@ -92,7 +92,6 @@ def inspect_asset_entries(paths: ManagedMediaFiles, media_type: AssetMediaType, 
         directory.lstat()
     except FileNotFoundError:
         return None
-    check_directory(directory)
     return list_directory_entries(directory)
 
 
@@ -115,9 +114,6 @@ def copy_out(
 ) -> CopiedOutFile:
     """Copy an entire managed file to a runtime-authorized existing directory."""
     source = paths.managed_path(relative_key)
-    source_identity = file_identity(source, single_link=True)
-    if source_identity != expected_identity:
-        raise ValueError("Managed file identity changed")
     destination_directory = checked_path(destination_directory)
     check_directory(destination_directory)
     if within(destination_directory, paths.root):
@@ -128,36 +124,39 @@ def copy_out(
         raise FileExistsError(target.name)
 
     temporary = target.with_name(f".ap-export-{uuid.uuid4().hex}.tmp")
-    digest = hashlib.sha256()
     written = 0
-    created = False
+    opened = None
     try:
-        with open_read(paths, relative_key) as input_stream, temporary.open("xb") as output_stream:
-            created = True
+        with _open_verified(source, expected_identity, single_link=True) as input_stream, temporary.open("xb") as output_stream:
+            opened = os.fstat(output_stream.fileno())
             while chunk := input_stream.read(CHUNK_SIZE):
                 written += len(chunk)
                 if written > expected_identity.size_bytes:
                     raise ValueError("Managed file grew during export")
-                digest.update(chunk)
-                output_stream.write(chunk)
+                if output_stream.write(chunk) != len(chunk):
+                    raise OSError("Incomplete export write")
+            if written != expected_identity.size_bytes:
+                raise ValueError("Incomplete export copy")
             output_stream.flush()
             os.fsync(output_stream.fileno())
-        actual_digest = digest.hexdigest()
-        if written != expected_identity.size_bytes or actual_digest != expected_identity.sha256:
-            raise ValueError("Export copy failed integrity verification")
-        retry_file_operation(lambda: rename_noreplace(temporary, target))
     except BaseException as exc:
-        if created:
+        if opened is not None:
             try:
-                unlink_owned_file(temporary, missing_ok=True)
-            except OSError as cleanup_error:
+                remove_partial(temporary, opened)
+            except (OSError, ValueError) as cleanup_error:
                 exc.add_note(f"Export cleanup failed: {type(cleanup_error).__name__}")
         raise
 
-    identity = file_identity(target, single_link=True)
-    if identity.size_bytes != expected_identity.size_bytes or identity.sha256 != expected_identity.sha256:
-        raise ValueError("Export destination changed after publication")
-    return CopiedOutFile(target.name, identity.size_bytes, identity.sha256, identity)
+    identity = written_identity(temporary, opened, written)
+    try:
+        move_owned_file(temporary, target, identity)
+    except BaseException as exc:
+        try:
+            unlink_owned_file(temporary, identity, missing_ok=True)
+        except (OSError, ValueError) as cleanup_error:
+            exc.add_note(f"Export cleanup failed: {type(cleanup_error).__name__}")
+        raise
+    return CopiedOutFile(target.name, written, identity)
 
 
 def verify_export_directory(
@@ -176,14 +175,7 @@ def verify_export_directory(
         exported.lstat()
     except FileNotFoundError:
         return None
-    check_directory(exported)
     actual = dict(list_directory_entries(exported))
-    if actual.keys() != expected_entries.keys():
+    if actual != expected_entries:
         return None
-    verified_bytes = 0
-    for name, expected in expected_entries.items():
-        candidate = actual[name]
-        if candidate.size_bytes != expected.size_bytes or candidate.sha256 != expected.sha256:
-            return None
-        verified_bytes += candidate.size_bytes
-    return verified_bytes
+    return sum(item.size_bytes for item in actual.values())

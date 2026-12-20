@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from ....domain.assets import AssetRole, FrameType
 from ...models.assets import Asset, AssetSource, ManagedFile
 from ...models.equipment import Equipment, EquipmentSetup
 from ..equipment.setups import Member
@@ -44,6 +45,8 @@ class AssetStatisticsRow:
     total_exposure_s: float | None
     unexcluded_exposure_s: float | None
     unknown_exposure_count: int
+    frame_type: FrameType | None = None
+    role: AssetRole | None = None
 
 
 @dataclass(frozen=True, slots=True)

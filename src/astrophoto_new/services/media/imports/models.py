@@ -10,7 +10,7 @@ from ....domain.assets import AssetOrigin
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
 from ....schemas.media import ImportDefaults, ImportPlanItem, ImportPrefillSource, MediaImportInput
-from ....storage.media import FileIdentity, SourceFingerprint
+from ....storage.media import FileIdentity
 from .. import decoding
 
 
@@ -24,6 +24,8 @@ class _Source:
     source_row_version: int | None = None
     source_summary: dict[str, object] | None = None
     source_index: int | None = None
+    fingerprint: FileIdentity | None = None
+    probe: decoding.ProbeResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +36,7 @@ class _Entry:
     path: Path
     name: str
     upload_id: str | None
-    fingerprint: SourceFingerprint | None
+    fingerprint: FileIdentity | None
     probe: decoding.ProbeResult
     asset_name: str | None
     stored_filename: str | None
@@ -42,7 +44,6 @@ class _Entry:
     source_file_id: int | None = None
     source_row_version: int | None = None
     source_summary: dict[str, object] | None = None
-    expected_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

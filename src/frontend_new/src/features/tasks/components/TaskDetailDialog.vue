@@ -1,22 +1,24 @@
 <script setup lang="ts">
+import { operationMessage } from '@/runtime/feedback'
+import RequestReference from '@/runtime/components/RequestReference.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { AppendReceipt, ExportReceipt, OperationDetail } from '@/api/media/mediaTypes'
+import type { AppendReceipt, ExportReceipt, OperationSummary } from '@/api/media/mediaTypes'
 import { Button, Input } from '@/shared/ui'
 import { isImportReceipt, type TaskReceipt } from '../model/task'
 
 const props = defineProps<{
-  selected?: OperationDetail
+  selected?: OperationSummary
   receipt?: TaskReceipt
   busy: boolean
-  errorMessage?: string
+  error?: unknown
   canVerifyExport: boolean
 }>()
 const emit = defineEmits<{
   close: []
   verifyExport: []
   loadMore: []
-  refresh: [operation: OperationDetail]
+  refresh: [operation: OperationSummary]
 }>()
 const exportVerificationPath = defineModel<string>('exportVerificationPath', { required: true })
 const { t } = useI18n()
@@ -46,10 +48,11 @@ function isExportReceipt(value: unknown): value is ExportReceipt {
         <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--x]" :aria-label="t('close')" :disabled="busy" @click="emit('close')" />
       </header>
       <p>{{ t('operationStatus_' + selected.status) }}<span v-if="selected.total !== null"> · {{ selected.processed }} / {{ selected.total }}</span></p>
-      <p v-if="errorMessage" role="alert" class="task-error">{{ errorMessage }}</p>
-      <p v-if="selected.error" role="alert">{{ selected.error.code }}<span v-if="selected.error.request_id"> · {{ selected.error.request_id }}</span></p>
+      <p v-if="error" role="alert" class="task-error">{{ t(operationMessage(error, 'taskReadFailed')) }} <RequestReference :error /></p>
+      <p v-else-if="selected.error" role="alert">{{ t(operationMessage(selected.error.code, 'taskProblem')) }}</p>
       <p v-if="selected.cleanup_pending" role="status">{{ t('cleanupPending') }}</p>
       <p v-if="isImportReceipt(receipt)" role="status">{{ t('importReceiptSummary', { created: receipt.created_count, failed: receipt.failed_count, remaining: receipt.remaining_count }) }}</p>
+      <p v-if="isImportReceipt(receipt) && receipt.project_skipped_count" role="alert">{{ t('projectSkipped', { count: receipt.project_skipped_count }) }}</p>
       <p v-else-if="isAppendReceipt(receipt) && receipt.added_count !== null && receipt.file_count !== null" role="status">{{ t('appendReceiptSummary', { added: receipt.added_count, asset: receipt.asset_id, files: receipt.file_count }) }}</p>
       <p v-else-if="isExportReceipt(receipt)" role="status">{{ t('exportReceiptSummary', { copied: receipt.copied_count, files: receipt.file_count, bytes: receipt.verified_bytes }) }}</p>
       <slot name="pending" />
@@ -64,8 +67,8 @@ function isExportReceipt(value: unknown): value is ExportReceipt {
       <slot name="retry" />
       <Button type="button" size="sm" variant="secondary" :disabled="busy" @click="emit('refresh', selected)">{{ t('refresh') }}</Button>
       <details :key="selected.operation_id">
-        <summary>JSON</summary>
-        <pre>{{ JSON.stringify(receipt ?? selected, null, 2) }}</pre>
+        <summary>{{ t('assetDiagnostics') }}</summary>
+        <pre>{{ JSON.stringify({ ...selected, ...receipt, error: selected.error }, null, 2) }}</pre>
       </details>
     </section>
   </dialog>

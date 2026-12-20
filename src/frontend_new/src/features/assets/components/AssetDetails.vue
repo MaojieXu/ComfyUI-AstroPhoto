@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/shared/ui'
 import ResourceDetailFields from '@/shared/components/ResourceDetailFields.vue'
@@ -10,40 +10,67 @@ import { extraFields } from '../model/captureFields'
 import { formatSize } from '../model/formatSize'
 import type { useAssetLibrary } from '../composables/useAssetLibrary'
 import AssetFileList from './AssetFileList.vue'
-import MediaPreviewPlaceholder from './MediaPreviewPlaceholder.vue'
+import AssetImagePreview from './AssetImagePreview.vue'
 
 const props = defineProps<{ owner: Owner; sync: Sync; asset: AssetDetail; files?: FilePage; library: ReturnType<typeof useAssetLibrary> }>()
 defineEmits<{ append: []; copy: [file: AssetFile]; deleted: [cleanupPending: boolean]; operationAccepted: [id: number]; navigate: [id: number] }>()
-const { t, locale } = useI18n()
+const { t, locale } = useI18n({ useScope: 'global' })
+const { t: label } = useI18n({
+  useScope: 'local',
+  messages: {
+    en: {
+      project: 'Project locations', derived_result: 'Derived assets',
+    },
+    zh: {
+      project: '项目位置', derived_result: '派生素材',
+    },
+  },
+})
 const library = props.library
 const selected = computed(() => props.asset.id)
-const currentReferences = computed(() => library.references.value.phase === 'ready' && library.references.value.data.asset_id === selected.value
-  ? library.references.value.data : undefined)
+const groups = [
+  { kind: 'references', relation: 'derived_result', observer: library.referencesObserver },
+  { kind: 'projects', relation: 'project', observer: library.projectsObserver },
+] as const
+type RelationKind = typeof groups[number]['kind'] | 'provenance'
+const usage = computed(() => groups.map(group => {
+  const state = group.observer.state.value
+  const page = state.phase === 'ready' && state.data.asset_id === selected.value ? state.data : undefined
+  return { ...group, page, failed: state.phase === 'failed' }
+}))
 const currentProvenance = computed(() => library.provenance.value.phase === 'ready' && library.provenance.value.data.asset_id === selected.value
   ? library.provenance.value.data : undefined)
-const pendingRelation = ref<'references' | 'provenance'>()
-const failedRelation = ref<'references' | 'provenance'>()
-async function moreRelations(kind: 'references' | 'provenance') {
+const pendingRelation = ref<RelationKind>()
+const failedRelation = ref<RelationKind>()
+let request: AbortController | undefined
+onScopeDispose(() => request?.abort())
+async function moreRelations(kind: RelationKind) {
   const target = props.owner.availableStorageTarget('asset_relations')
   const previous = library[kind].value
   if (pendingRelation.value || !target || previous.phase !== 'ready' || !previous.data.next_cursor) return
   const { asset_id, next_cursor } = previous.data
   const api = assetService(props.owner.client, target)
+  const controller = new AbortController()
+  request = controller
+  const valid = () => !controller.signal.aborted && library[kind].value === previous && props.owner.availableStorageTarget('asset_relations') === target
   pendingRelation.value = kind
   failedRelation.value = undefined
   try {
-    const next = await api[kind](asset_id, undefined, next_cursor)
-    if (library[kind].value !== previous || props.owner.availableStorageTarget('asset_relations') !== target) return
+    const group = groups.find(group => group.kind === kind)
+    const next = group ? await api.references(asset_id, group.relation, controller.signal, next_cursor)
+      : await api.provenance(asset_id, controller.signal, next_cursor)
+    if (!valid()) return
     if (next.next_cursor === next_cursor) throw new Error('Repeated relation cursor')
-    if ('counts' in next && 'counts' in previous.data) {
-      if (previous.data.row_version !== next.row_version) { library.referencesObserver.refresh(); return }
-      library.referencesObserver.accept({ ...next, items: [...previous.data.items, ...next.items] })
+    if (group && 'counts' in next && 'counts' in previous.data) {
+      if (previous.data.row_version !== next.row_version || previous.data.total !== next.total) { group.observer.refresh(); return }
+      group.observer.accept({ ...next, items: [...previous.data.items, ...next.items] })
     } else if (!('counts' in next) && !('counts' in previous.data)) {
       library.provenanceObserver.accept({ ...next, items: [...previous.data.items, ...next.items] })
     }
   } catch {
-    if (library[kind].value === previous) failedRelation.value = kind
+    if (valid()) failedRelation.value = kind
   } finally {
+    request = undefined
     pendingRelation.value = undefined
   }
 }
@@ -78,7 +105,7 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
 </script>
 
 <template>
-  <MediaPreviewPlaceholder class="detail-placeholder" :media-type="asset.media_type" />
+  <AssetImagePreview class="detail-placeholder" :owner :asset :file-id="library.selectedMatch.value?.file_id" />
   <SettingGroup :title="t('basicInfo')"><ResourceDetailFields :items="basic" /></SettingGroup>
   <SettingGroup v-if="asset.media_type === 'sequence'" :title="t('assetSequenceInfo')">
     <ResourceDetailFields :items="[
@@ -95,15 +122,20 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
   <AssetFileList :asset :page="files" :library :owner :sync @append="$emit('append')" @copy="$emit('copy', $event)"
     @deleted="$emit('deleted', $event)" @operation-accepted="$emit('operationAccepted', $event)" />
   <SettingGroup v-if="relations" :title="t('assetReferences')">
-    <template v-if="currentReferences">
-      <p v-if="!currentReferences.total">{{ t('noUsage') }}</p>
-      <button v-for="item in currentReferences.items" :key="item.relation + item.id" type="button" class="link" @click="$emit('navigate', item.id)">
-        <span>{{ item.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
-      </button>
-      <Button v-if="currentReferences.next_cursor" size="sm" variant="secondary" :disabled="!!pendingRelation" @click="moreRelations('references')">{{ t(failedRelation === 'references' ? 'retry' : 'loadMore') }}</Button>
-    </template>
-    <Button v-else-if="library.references.value.phase === 'failed'" variant="secondary" @click="library.referencesObserver.refresh()">{{ t('retry') }}</Button>
-    <p v-else>{{ t('loadingAssets') }}</p>
+    <section v-for="group in usage" :key="group.kind" class="usage">
+      <strong>{{ label(group.relation) }}<template v-if="group.page"> ({{ group.page.total }})</template></strong>
+      <template v-if="group.page">
+        <template v-for="item in group.page.items" :key="item.relation === 'project' ? item.reference_id : item.id">
+          <p v-if="item.relation === 'project'">{{ [item.name, ...item.folder_path].join(' / ') }}</p>
+          <button v-else type="button" class="link" @click="$emit('navigate', item.id)">
+            <span>{{ item.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
+          </button>
+        </template>
+        <Button v-if="group.page.next_cursor" size="sm" variant="secondary" :disabled="!!pendingRelation" @click="moreRelations(group.kind)">{{ t(failedRelation === group.kind ? 'retry' : 'loadMore') }}</Button>
+      </template>
+      <Button v-else-if="group.failed" variant="secondary" @click="group.observer.refresh()">{{ t('retry') }}</Button>
+      <p v-else>{{ t('loadingAssets') }}</p>
+    </section>
   </SettingGroup>
   <SettingGroup v-if="relations" :title="t('assetSources')">
     <template v-if="currentProvenance">
@@ -130,4 +162,7 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
 .link span, p { overflow-wrap: anywhere; }
 p { margin: 0; color: var(--muted-foreground); }
 .notes { white-space: pre-wrap; color: var(--foreground); }
+.usage { display: grid; gap: .5rem; grid-template-columns: minmax(0, 1fr); }
+.usage + .usage { margin-top: .75rem; }
+.action-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
 </style>

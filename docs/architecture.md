@@ -1,6 +1,6 @@
 # 系统架构
 
-AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一套业务服务。ComfyUI 管理画布、工作流、节点执行、队列和模型路径。扩展负责档案、业务校验与持久化。当前正式业务入口覆盖[设备与设备组合](modules/equipment.md)、[素材与媒体任务](backend/media.md)。
+AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一套业务服务。ComfyUI 管理画布、工作流、节点执行、队列和模型路径。扩展负责档案、业务校验与持久化。当前正式业务入口覆盖[设备与设备组合](modules/equipment.md)、[素材与媒体任务](backend/media.md)和[素材组织](../.agents/notes/active/refactor/2026-12-16_AstroPhoto整体架构与业务重构/03_AssetOrganization/design.md)。
 
 ## 开发宿主边界
 

@@ -1,5 +1,7 @@
+from shutil import copy2
 from threading import Event
 
+import pytest
 from sqlalchemy import select
 from tests_new.integration.services.media.helpers import create_asset_file, create_two_frame_sequence
 
@@ -58,6 +60,30 @@ def test_asset_delete_preserves_original_file_returned_after_acceptance(make_med
     assert target.read_bytes() == b"FITS-CONTENT"
     with database.read() as session:
         assert session.get(Asset, asset_id).row_version == version
+        assert session.get(ManagedFile, file_id).asset_id == asset_id
+
+
+@pytest.mark.parametrize("frame", [False, True])
+def test_delete_preserves_identical_replacement_after_acceptance(make_media, database, tmp_path, frame):
+    service, runner = make_media()
+    asset_id, file_id, _, version, second_path = create_two_frame_sequence(database, service)
+    impact = frame_deletion_impact(service, asset_id, file_id) if frame else deletion_impact(service, asset_id)
+    request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="delete-replaced")
+    accepted = delete_frame(service, asset_id, file_id, request) if frame else delete(service, asset_id, request)
+    target = second_path.with_name("source.fit")
+    original = target.rename(tmp_path / "original.fit")
+    copy2(original, target)
+    replacement = media_reading.source_fingerprint(target)
+    assert replacement.inode != original.stat().st_ino
+    assert replacement.modified_ns == original.stat().st_mtime_ns
+
+    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
+
+    detail = operation_detail(service, accepted.operation_id)
+    assert detail.status == "failed"
+    assert detail.error.reason_code == ("frame_delete_snapshot_changed" if frame else "asset_delete_blocked")
+    assert media_reading.source_fingerprint(target) == replacement
+    with database.read() as session:
         assert session.get(ManagedFile, file_id).asset_id == asset_id
 
 

@@ -14,7 +14,7 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
             assert len(asset_operations.operations(app)) == 27
             categories = (await client.call_tool("list_tool_categories", {})).structured_content["categories"]
-            assert {item["name"] for item in categories} == {"equipment", "assets"}
+            assert {item["name"] for item in categories} == {"equipment", "assets", "projects"}
 
             tools = (await client.call_tool("list_category_tools", {"category": "assets"})).structured_content["tools"]
             by_name = {item["name"]: item for item in tools}
@@ -66,7 +66,9 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
                 "properties"
             ].keys()
             assert "D:/" not in str(by_name["asset_repair"])
-            assert set(by_name["asset_repair"]["outputSchema"]["properties"]) == {"operation_id", "kind", "status"}
+            repair = by_name["asset_repair"]
+            assert "confirmation" in repair["inputSchema"]["properties"]
+            assert {v["$ref"].split("/")[-1] for v in repair["outputSchema"]["anyOf"]} == {"RepairPreview", "AcceptedOperation"}
             assert set(by_name["asset_open_folder"]["outputSchema"]["properties"]) == {"asset_id", "opened"}
             assert {"asset_id", "expected_version", "destination", "idempotency_key"} <= by_name["asset_export"]["inputSchema"][
                 "properties"
@@ -87,6 +89,10 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
             assert statistics["groups"] == []
 
             await failure(client, "call_tool", {"name": "asset_search", "arguments": {"limit": "10"}}, "INVALID_REQUEST")
+            for args in ({"paths": []}, {"images": []}, {"paths": ["test.fit"], "name": "one", "names": []}):
+                await failure(
+                    client, "call_tool", {"name": "asset_import_preview", "arguments": {"media_type": "image", **args}}, "INVALID_REQUEST"
+                )
             await failure(client, "call_tool", {"name": "asset_get", "arguments": {"name": "missing"}}, "RESOURCE_NOT_FOUND")
             await failure(client, "call_tool", {"name": "asset_delete", "arguments": {"asset_id": 1}}, "INVALID_REQUEST")
 
@@ -102,12 +108,65 @@ def test_search_default_limit_and_sort_across_pages(tmp_path):
                 for i in range(11):
                     name = f"frame-{i:02}"
                     tx.session.add(Asset(name=name, name_key=name, media_type="image", role="capture", origin="imported"))
+                tx.session.flush()
+                row = tx.session.query(Asset).filter_by(name="frame-00").one()
+                row.exposure_s, row.gain, row.temperature_c, row.bin = 0.05, 0, -10, 2
+            filters = {"gain": 0, "temperature_c": -10, "exposure_s": 0.05, "bin": 2}
+            for operation in ("asset_search", "asset_statistics"):
+                args = filters if operation == "asset_statistics" else {**filters, "sort": "gain", "view": "summary"}
+                data = (await client.call_tool("call_tool", {"name": operation, "arguments": args})).structured_content
+                if operation == "asset_search":
+                    assert data["total"] == 1 and data["items"][0]["gain"] == 0
+                else:
+                    assert data["totals"]["asset_count"] == 1
             args = {"sort": "name", "direction": "asc"}
             first = (await client.call_tool("call_tool", {"name": "asset_search", "arguments": args})).structured_content
             assert len(first["items"]) == 10 and first["next_cursor"]
             args["after"] = first["next_cursor"]
+            args["view"] = "summary"
             last = (await client.call_tool("call_tool", {"name": "asset_search", "arguments": args})).structured_content
             assert [row["name"] for row in first["items"] + last["items"]] == [f"frame-{i:02}" for i in range(11)]
             assert last["next_cursor"] is None
+            assert "captured_at" in last["items"][0]
+
+    asyncio.run(exercise())
+
+
+def test_equipment_names_use_one_read_and_reject_duplicates_before_lookup(tmp_path, monkeypatch):
+    from astrophoto_new.database.models import Equipment, EquipmentSetup
+    from astrophoto_new.database.session import Database
+    from astrophoto_new.mcp.operations.media import FlatMediaImportInput
+    from astrophoto_new.schemas.assets import AssetQuery, AssetStatisticsQuery
+
+    async def exercise():
+        async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
+            with app.storage.acquire() as binding, binding.services.assets.database.write() as tx:
+                for key, role in (("cam", "camera"), ("scope", "primary_optics"), ("ha", "filter"), ("o3", "filter")):
+                    tx.session.add(Equipment(name=key, name_key=key, equipment_type=role, product_name=key))
+                tx.session.add(EquipmentSetup(name="rig", name_key="rig"))
+
+            reads = []
+            read = Database.read
+
+            def counted(database):
+                reads.append(database)
+                return read(database)
+
+            monkeypatch.setattr(Database, "read", counted)
+            for name in ("asset_search", "asset_statistics"):
+                await failure(client, "call_tool", {"name": name, "arguments": {"filters": ["Ha", "ha"]}}, "INVALID_REQUEST")
+            assert not reads
+            names = {"camera": "CAM", "primary_optics": "scope", "equipment_setup": "rig"}
+            with app.storage.acquire() as binding:
+                services = binding.services
+                query = asset_operations.SearchArguments(**names, filters=["O3", "Ha"]).resolved(services, AssetQuery)
+                assert len(reads) == 1
+                assert query == AssetQuery(camera_id=1, primary_optics_id=2, equipment_setup_id=1, filter_id=[4, 3], limit=10)
+                imported = FlatMediaImportInput(**names, filter="Ha", paths=["test.fit"], media_type="image").to_shared(services)
+                assert len(reads) == 2
+                assert imported.filter_id == 3
+                direct = asset_operations.StatisticsArguments(camera_id=1)
+                assert direct.resolved(services, AssetStatisticsQuery) is direct
+                assert len(reads) == 2
 
     asyncio.run(exercise())

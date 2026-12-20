@@ -19,16 +19,20 @@ def rename_directory_verified(
     identity: DirectoryIdentity,
     expected_entries: Mapping[str, FileIdentity],
 ) -> None:
-    retry_file_operation(lambda: rename_noreplace(source, destination))
+    def move(current: Path, target: Path) -> None:
+        assert_directory_identity(current, identity)
+        verify_manifest(current, expected_entries)
+        rename_noreplace(current, target)
+
+    retry_file_operation(lambda: move(source, destination))
     try:
         assert_directory_identity(destination, identity)
         verify_manifest(destination, expected_entries)
     except BaseException as exc:
         try:
-            assert_directory_identity(destination, identity)
             if source.exists():
                 raise FileExistsError(source.name)
-            retry_file_operation(lambda: rename_noreplace(destination, source))
+            retry_file_operation(lambda: move(destination, source))
         except Exception as recovery:
             exc.add_note(f"Directory move recovery failed: {type(recovery).__name__}")
         raise

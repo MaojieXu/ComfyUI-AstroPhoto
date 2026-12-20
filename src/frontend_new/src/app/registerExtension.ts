@@ -1,3 +1,4 @@
+import { hostNotifications } from '@/host/notifications'
 import type { ApiClient } from '@/api/client'
 import type { Host } from '@/host/types'
 import { catalogSource, nodeCatalog } from '@/host/nodeCatalog'
@@ -35,6 +36,7 @@ export function registerExtension(host: Host, client: ApiClient) {
               if (mounted?.unmount === unmount) mounted = undefined
             },
             settings: host.ui.settings, getLocale, client,
+            notify: hostNotifications(manager.toast),
             confirm: (title, message) => manager.dialog.confirm({
               key: 'astrophoto.confirm.' + crypto.randomUUID(), title, message, type: 'default',
             }),

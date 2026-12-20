@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from pydantic import MISSING
 
 from ....core.error_catalog import ErrorCode
@@ -16,26 +18,28 @@ from ....database.repositories.assets import (
     update_operation,
     update_operation_item,
 )
+from ....database.repositories.projects import link_new_asset
 from ....database.session import ChangeScope
-from ....domain.assets import CALIBRATION_MASTER_FRAME_TYPES, AssetMediaType
+from ....domain.assets import AssetMediaType
 from ....domain.equipment import name_key
 from ....schemas.assets import AssetPatch
-from ....storage.media import AssetDirectoryStage, FileIdentity, PublishedAssetDirectory, StagedFile
+from ....storage.media import AssetDirectoryStage, FileIdentity, PublishedAssetDirectory
 from ....storage.media import deletions as media_deletions
 from ....storage.media import publication as media_publication
-from ....storage.media import staging as media_staging
 from ...assets.equipment import apply_equipment_change
+from ..decoding import MediaFacts
 from ..imports.append import _append_unit
 from ..imports.models import _Entry, _Plan
-from ..imports.sources import _capture_value, _verify_library_source
-from ..operations import _manifest_json, _mark_cleanup_pending, _OperationCancelled, _update_item, _update_state
+from ..imports.sources import _capture_value
+from ..operations import _mark_cleanup_pending, _OperationCancelled, _set_item, _update_item, _update_state
 from ..runner import OperationControl
 from ..runtime import MediaRuntime
-from .prepare import prepare_file
+from .generated import stage_members
+from .prepare import TakeConversion
 
 
 def _publish_unit(
-    runtime: MediaRuntime, operation_id: int, plan: _Plan, entries: list[_Entry], control: OperationControl
+    runtime: MediaRuntime, operation_id: int, plan: _Plan, entries: list[_Entry], control: OperationControl, take: TakeConversion
 ) -> dict[str, object]:
     if not entries:
         raise ValueError("An import unit must contain a file")
@@ -43,20 +47,17 @@ def _publish_unit(
     if first.asset_name is None:
         raise ValueError("Import plan has no Asset name")
     if plan.append_target_id is not None:
-        return _append_unit(runtime, operation_id, plan, entries, control)
-    _update_state(runtime, operation_id, status="running", phase="preparing")
+        return _append_unit(runtime, operation_id, plan, entries, control, take)
     asset_stage_key = runtime.files.new_asset_stage_key(operation_id, first.unit_index)
-    _update_item(
-        runtime,
-        operation_id,
-        first.item_index,
-        stage="preparing",
-        intent={
-            "asset_stage_key": asset_stage_key,
-            "asset_name": first.asset_name,
-            "media_type": plan.request.media_type,
-        },
-    )
+    with runtime.database.write() as tx:
+        update_operation(tx.session, operation_id, {"status": "running", "phase": "preparing"})
+        _set_item(
+            tx.session,
+            operation_id,
+            first.item_index,
+            stage="preparing",
+            intent={"asset_stage_key": asset_stage_key, "asset_name": first.asset_name, "media_type": plan.request.media_type},
+        )
     asset_stage = media_publication.create_asset_stage(
         runtime.files,
         operation_id,
@@ -69,109 +70,16 @@ def _publish_unit(
         "device": asset_stage.directory_identity.device,
         "inode": asset_stage.directory_identity.inode,
     }
-    _update_item(
-        runtime,
-        operation_id,
-        first.item_index,
-        stage="preparing",
-        intent={"asset_stage_identity": directory_identity},
-    )
     published_asset: PublishedAssetDirectory | None = None
-    converted_by_index: dict[int, tuple[object, dict[str, object]]] = {}
-    unpublished_stages: list[StagedFile] = []
+    converted_by_index: dict[int, tuple[MediaFacts, dict[str, object]]] = {}
+    expected_entries: dict[str, FileIdentity] = {}
     try:
-        for entry in entries:
-            if control.stopping:
-                raise _OperationCancelled
-            if entry.source_asset_id is not None:
-                _verify_library_source(runtime, entry)
-            _update_item(
-                runtime,
-                operation_id,
-                entry.item_index,
-                stage="copying",
-                intent={"asset_stage_key": asset_stage.stage_key, "asset_name": first.asset_name},
-            )
-
-            stage_key = runtime.files.new_operation_stage_key(operation_id, entry.item_index)
-            _update_item(runtime, operation_id, entry.item_index, stage="staging", intent={"stage_key": stage_key})
-            staged, facts, conversion = prepare_file(runtime, entry, stage_key)
-            unpublished_stages.append(staged)
-            _update_item(
-                runtime,
-                operation_id,
-                entry.item_index,
-                stage="staging",
-                intent={
-                    "asset_stage_key": asset_stage.stage_key,
-                    "source_sha256": conversion["source_sha256"],
-                    "source_size_bytes": conversion["source_size_bytes"],
-                    "asset_stage_identity": directory_identity,
-                    "asset_name": first.asset_name,
-                    "media_type": plan.request.media_type,
-                    "stored_filename": entry.stored_filename or entry.name,
-                },
-                result={
-                    "size_bytes": staged.size_bytes,
-                    "sha256": staged.sha256,
-                    "fingerprint": staged.fingerprint,
-                },
-            )
-            asset_stage = media_publication.add_staged_file(
-                runtime.files,
-                asset_stage,
-                staged,
-                entry.stored_filename or entry.name,
-            )
-            unpublished_stages.remove(staged)
-            converted_by_index[entry.item_index] = (facts, conversion)
-            _update_item(
-                runtime,
-                operation_id,
-                entry.item_index,
-                stage="staged",
-                intent={
-                    "asset_stage_key": asset_stage.stage_key,
-                    "asset_stage_identity": directory_identity,
-                    "asset_name": first.asset_name,
-                    "stored_filename": entry.stored_filename or entry.name,
-                },
-                result={"size_bytes": staged.size_bytes, "sha256": staged.sha256, "fingerprint": staged.fingerprint},
-            )
-            if control.stopping:
-                raise _OperationCancelled
+        _update_item(runtime, operation_id, first.item_index, stage="preparing", intent={"asset_stage_identity": directory_identity})
+        stage_members(runtime, operation_id, entries, control, take, asset_stage, expected_entries, converted_by_index)
+        asset_stage = replace(asset_stage, entries=tuple(expected_entries.items()))
         if control.stopping:
             raise _OperationCancelled
-        expected_entries = dict(asset_stage.entries)
-        asset_stage = media_publication.verify_asset_stage(runtime.files, asset_stage, expected_entries)
-        _update_state(runtime, operation_id, status="running", phase="publishing")
-        for entry in entries:
-            _update_item(
-                runtime,
-                operation_id,
-                entry.item_index,
-                stage="publishing",
-                intent={
-                    "asset_stage_key": asset_stage.stage_key,
-                    "asset_name": first.asset_name,
-                    **({"expected_entries": _manifest_json(expected_entries)} if entry.item_index == first.item_index else {}),
-                },
-            )
         published_asset = media_publication.publish_asset_stage(runtime.files, asset_stage, expected_entries)
-        for entry in entries:
-            _update_item(
-                runtime,
-                operation_id,
-                entry.item_index,
-                stage="published",
-                intent={
-                    "directory_key": published_asset.relative_key,
-                    "asset_name": first.asset_name,
-                    **({"expected_entries": _manifest_json(expected_entries)} if entry.item_index == first.item_index else {}),
-                },
-                result={"directory_key": published_asset.relative_key},
-            )
-        _update_state(runtime, operation_id, status="running", phase="committing")
         with runtime.database.write() as tx:
             operation = get_operation(tx.session, operation_id)
             if operation is None:
@@ -218,9 +126,6 @@ def _publish_unit(
                 f_number=_capture_value(plan.request.capture_fields, "f_number"),
                 iso=_capture_value(plan.request.capture_fields, "iso"),
                 bin=_capture_value(plan.request.capture_fields, "bin"),
-                calibration_enabled=(
-                    True if plan.request.role == "master" and plan.request.frame_type in CALIBRATION_MASTER_FRAME_TYPES else None
-                ),
             )
             tx.session.add(asset)
             tx.session.flush()
@@ -236,7 +141,10 @@ def _publish_unit(
                         patch_fields[field] = value
                 apply_equipment_change(tx.session, asset, AssetPatch.model_validate(patch_fields))
                 tx.changed(ChangeScope.EQUIPMENT)
+            target = plan.request.project_target
+            skipped = target is not None and not link_new_asset(tx.session, target.project_id, target.folder_id, asset.id)
             created_result = {
+                **({"project_skipped": True} if skipped else {}),
                 "asset_id": asset.id,
                 "media_type": asset.media_type,
                 "file_count": len(entries),
@@ -255,12 +163,10 @@ def _publish_unit(
                         stored_name_key=filename.casefold(),
                         file_format=facts.file_format,
                         size_bytes=identity.size_bytes,
-                        content_sha256=identity.sha256,
                         width=facts.width,
                         height=facts.height,
                         channels=facts.channels,
                         pixel_representation=facts.pixel_representation,
-                        cfa_pattern=facts.cfa_pattern,
                         bit_depth=facts.bit_depth,
                         sample_type=facts.sample_type,
                         registered_fingerprint=identity.as_json(),
@@ -287,23 +193,11 @@ def _publish_unit(
                         "result": {**created_result, "relative_key": relative_key} if position == 0 else {"relative_key": relative_key},
                     },
                 )
-            receipt = dict(operation.receipt or {})
-            created = list(receipt.get("created", []))
-            created.append({"unit_index": first.unit_index, **created_result})
-            failed = [item for item in receipt.get("failed", []) if item.get("unit_index") != first.unit_index]
-            remaining = [item for item in receipt.get("remaining", []) if item != first.unit_index]
-            receipt.update(
-                {
-                    "planned_asset_count": len({item.unit_index for item in plan.entries}),
-                    "created": created,
-                    "failed": failed,
-                    "remaining": remaining,
-                }
-            )
+            # Item rows and Asset commit together. Materialize the receipt once at termination.
             update_operation(
                 tx.session,
                 operation_id,
-                {"processed": operation.processed + len(entries), "receipt": receipt, "target_asset_id": asset.id},
+                {"processed": operation.processed + len(entries), "target_asset_id": asset.id},
             )
             tx.reference = {"resource_id": asset.id, "operation_id": operation_id}
             tx.changed(ChangeScope.LIBRARY)
@@ -318,15 +212,8 @@ def _publish_unit(
                 published_asset,
                 first.asset_name,
                 plan.request.media_type,
-                dict(asset_stage.entries),
+                expected_entries,
             )
-            for staged in reversed(unpublished_stages):
-                try:
-                    media_staging.discard_staged(runtime.files, staged)
-                except FileNotFoundError:
-                    pass
-                except Exception:
-                    cleanup_pending = True
             if cleanup_pending:
                 _mark_cleanup_pending(runtime, operation_id)
         else:

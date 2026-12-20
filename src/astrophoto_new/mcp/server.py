@@ -140,7 +140,12 @@ def create_server(catalog: Catalog | None = None) -> FastMCP:
         body = text.partition("\n---\n")[2].strip()
         if skill.name != "astrophoto-management" or asset_skill.name != "astrophoto-assets" or not body:
             raise ValueError("Invalid management guide")
-        provider = SkillCatalogProvider([skill, asset_skill])
+        page = checked_path(GUIDE.parent.parent / "projects" / "SKILL.md").read_text(encoding="utf-8")
+        project_skill = Skill.from_files({"SKILL.md": page})
+        if project_skill.name != "astrophoto-projects" or not page.partition("\n---\n")[2].strip():
+            raise ValueError("Invalid project guide")
+        guides = [skill, asset_skill, project_skill]
+        provider = SkillCatalogProvider(guides)
     except (OSError, ValueError) as exc:
         raise GuideInvalid from exc
     server = FastMCP("AstroPhoto", auth=None, on_duplicate="error", mask_error_details=True)

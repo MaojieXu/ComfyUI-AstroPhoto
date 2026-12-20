@@ -23,7 +23,15 @@ export interface CaptureFields {
   f_number?: number | null
 }
 
+export interface ProjectDestination {
+  project_id: number
+  folder_id: number
+  path: string
+}
+
 export interface ImportInput {
+  project_target?: Pick<ProjectDestination, 'project_id' | 'folder_id'>
+  retry_for?: { operation_id: number; unit_index: number }
   media_type: MediaType
   source: ImportSource
   name?: string
@@ -66,7 +74,7 @@ export interface PlanItem {
   stored_filename?: string | null
   duplicate_of?: number | null
   source_format?: string | null
-  action: 'checking' | 'copy' | 'to_fits' | 'blocked'
+  action: 'checking' | 'copy' | 'to_fits' | 'to_ser' | 'blocked'
   internal_format?: string | null
   estimated_output_bytes?: number | null
   warnings: string[]
@@ -75,6 +83,7 @@ export interface PlanItem {
 }
 
 export interface ImportPlan {
+  project_target?: ImportInput['project_target'] | null
   preview_id: string
   state: 'checking' | 'ready' | 'blocked'
   media_type: MediaType
@@ -104,6 +113,20 @@ export interface ImportPlan {
   total: number
   next_cursor: string | null
   [key: string]: unknown
+}
+
+export interface RepairPreview {
+  asset_id: number
+  file_id: number
+  expected_version: number
+  filename: string
+  width: number
+  height: number
+  channels: number
+  bit_depth: number
+  sample_type: string
+  frame_count?: number | null
+  confirmation: string
 }
 
 export interface AcceptedOperation {
@@ -162,7 +185,9 @@ export interface ImportUnitResult {
 }
 
 export interface ImportReceipt extends OperationSummary {
+  retryable_units: number[]
   planned_asset_count: number
+  project_skipped_count?: number
   created_count: number
   failed_count: number
   remaining_count: number
@@ -173,6 +198,7 @@ export interface ImportReceipt extends OperationSummary {
 }
 
 export interface AppendReceipt extends OperationSummary {
+  retryable_units: number[]
   expected_version: number | null
   asset_id: number
   added_count: number | null
@@ -183,12 +209,17 @@ export interface AppendReceipt extends OperationSummary {
 export type ImportOperationReceipt = ImportReceipt | AppendReceipt
 
 export interface ExportReceipt extends OperationSummary {
+  kind: 'export'
   asset_id: number
   file_count: number
   copied_count: number
   verified_bytes: number
   output_name?: string | null
 }
+
+export type AssetReference =
+  | { relation: 'derived_result'; id: number; name: string }
+  | { relation: 'project'; project_id: number; reference_id: number; folder_id: number; name: string; folder_path: string[] }
 
 export interface AssetDeletionImpact {
   asset_id: number
@@ -198,7 +229,7 @@ export interface AssetDeletionImpact {
   estimated_bytes: number
   blockers: string[]
   affected_results: number[]
-  references: { relation: string; id: number; name: string }[]
+  references: AssetReference[]
   missing_file_ids: number[]
   confirmation?: string
 }

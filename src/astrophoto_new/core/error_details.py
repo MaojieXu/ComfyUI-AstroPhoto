@@ -102,6 +102,14 @@ def _public_details(exc: AstroPhotoError, public_fields: frozenset[str]) -> dict
             return {"fields": safe}
     if exc.code == ErrorCode.INVALID_REQUEST:
         public: dict[str, object] = {}
+        if reason == "ambiguous_session" and isinstance(details.get("candidates"), list):
+            # Only session selector labels belong in a response. Never pass through raw records.
+            public["reason"] = reason
+            public["candidates"] = [
+                {key: item.get(key) for key in ("id", "observing_date", "location")}
+                for item in details["candidates"][:10]
+                if isinstance(item, Mapping)
+            ]
         for key in ("location", "validation_type"):
             if value := public_token(details.get(key)):
                 public[key] = value

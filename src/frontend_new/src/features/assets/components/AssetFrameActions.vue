@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ApiError } from '@/api/errors'
+import { operationMessage, deletionBlocker } from '@/runtime/feedback'
+import RequestReference from '@/runtime/components/RequestReference.vue'
 import { Button, Menu, type MenuItem } from '@/shared/ui'
 import type { AssetDetail, AssetFile, Owner, Sync } from '../model/types'
 import { useAssetFileReceipts } from '../composables/useAssetFileReceipts'
 import { mediaService } from '@/api/media/mediaService'
+import AssetDeletionSummary from './AssetDeletionSummary.vue'
 import type { AssetDeletionImpact, FrameDeletionImpact, OperationDetail } from '@/api/media/mediaTypes'
 
 const props = defineProps<{ asset: AssetDetail; file: AssetFile; excluding?: boolean; owner: Owner; sync: Sync }>()
@@ -49,10 +51,6 @@ function api() {
   return mediaService(props.owner.client, target)
 }
 
-function message(value: unknown) {
-  return value instanceof ApiError ? value.code : t('assetRequestFailed')
-}
-
 async function inspectFrame() {
   if (!props.owner.availableStorageTarget('asset_frame_delete') || !props.owner.availableStorageTarget('tasks') || blocked.value || busy.value) return
   busy.value = true
@@ -92,10 +90,9 @@ async function deleteFrame() {
   const { key } = request
   try {
     const receipt = await mediaService(props.owner.client, target).deleteFrame(props.asset.id, props.file.file_id, impact.row_version, impact.confirmation, key)
-    receipts.finish(request)
+    receipts.finish(request, receipt.operation_id)
     cleanupPending.value = receipt.cleanup_pending
     frameImpact.value = undefined
-    props.sync.invalidateScope('library')
     emit('operationAccepted', receipt.operation_id)
   } catch (cause) {
     error.value = cause
@@ -130,6 +127,7 @@ async function deleteAsset() {
     emit('deleted', cleanupPending.value)
     emit('operationAccepted', receipt.operation_id)
   } catch (cause) {
+    assetImpact.value = undefined
     error.value = cause
     reconcile(await receipts.recover(request, cause))
   } finally {
@@ -179,21 +177,16 @@ const items = computed<MenuItem[]>(() => {
     <section v-if="frameImpact && !pending" class="frame-content">
       <h2 class="ap-heading">{{ t(assetImpact ? 'deleteAsset' : 'deleteFrame') }} · {{ asset.name }}</h2>
       <template v-if="assetImpact">
-        <p>{{ t('deleteImpactSummary', { files: assetImpact.managed_file_count, bytes: assetImpact.estimated_bytes }) }}</p>
-        <ul v-if="assetImpact.blockers.length" role="alert"><li v-for="blocker in assetImpact.blockers" :key="blocker">{{ blocker }}</li></ul>
-        <template v-if="assetImpact.references.length">
-          <p>{{ t('affectedReferences', { count: assetImpact.references.length }) }}</p>
-          <ul><li v-for="item in assetImpact.references" :key="item.relation + item.id">{{ item.name }}</li></ul>
-        </template>
+        <AssetDeletionSummary :impact="assetImpact" />
         <p v-if="assetImpact.allowed" role="alert">{{ t('permanentDeleteWarning') }}</p>
       </template>
       <template v-else>
         <p>{{ t('deleteFrameImpact', { name: file.name, remaining: frameImpact.remaining_count }) }}</p>
-        <ul v-if="frameImpact.blockers.length" role="alert"><li v-for="blocker in frameImpact.blockers" :key="blocker">{{ blocker }}</li></ul>
+        <ul v-if="frameImpact.blockers.length" role="alert"><li v-for="blocker in frameImpact.blockers" :key="blocker">{{ t(deletionBlocker(blocker)) }}</li></ul>
         <p v-if="frameImpact.requires_asset_delete" role="alert">{{ t('lastFrameRequiresAssetDelete') }}</p>
       </template>
       <p v-if="stale" role="alert">{{ t('staleData') }}</p>
-      <p v-if="error" role="alert" class="error">{{ message(error) }}</p>
+      <p v-if="error" role="alert" class="error">{{ t(operationMessage(error)) }} <RequestReference :error /></p>
       <footer>
         <Button type="button" size="md" variant="muted-textonly" :disabled="busy" @click="dismiss">{{ t('cancel') }}</Button>
         <template v-if="assetImpact">
@@ -211,15 +204,12 @@ const items = computed<MenuItem[]>(() => {
       </footer>
     </section>
   </dialog>
-  <section v-if="pending" class="frame-impact" role="alert">
-    <p v-if="pending.operationId && pending.status">{{ t('operationStillActive', { id: pending.operationId, status: t('operationStatus_' + pending.status) }) }}</p>
-    <p v-else-if="pending.operationId">{{ t('operationAcceptedNeedsCheck', { id: pending.operationId }) }}</p>
-    <p v-else>{{ t('operationResultUnknown') }}</p>
-    <p v-if="pending.failed" role="alert">{{ t('assetRequestFailed') }}</p>
+  <section v-if="pending?.failed" class="frame-impact" role="alert">
+    <p>{{ t('operationResultUnknown') }}</p>
     <Button type="button" size="sm" variant="secondary" :disabled="busy || pending.busy" @click="verifyPending">{{ t('checkOperationStatus') }}</Button>
   </section>
   <p v-if="cleanupPending" role="status">{{ t('cleanupPending') }}</p>
-  <p v-if="error && !frameImpact" role="alert" class="error">{{ message(error) }}</p>
+  <p v-if="error && !frameImpact && !pending" role="alert" class="error">{{ t(operationMessage(error)) }} <RequestReference :error /></p>
 </template>
 
 <style scoped>

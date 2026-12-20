@@ -4,7 +4,7 @@ import { computed } from 'vue'
 const props = defineProps<{
   id: string
   label: string
-  size?: 'compact' | 'number' | 'standard' | 'slider'
+  size?: 'compact' | 'number' | 'standard' | 'slider' | 'text' | 'date' | 'notes'
   required?: boolean
   hint?: string
   error?: string
@@ -33,7 +33,10 @@ const description = computed(() => props.error || props.hint ? props.id + '-desc
 <style scoped>
 .item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 11rem;
+  min-width: 0;
+  max-width: 26rem;
+  grid-template-columns: minmax(0, 1fr) clamp(10rem, 56%, 12.5rem);
+  overflow-wrap: anywhere;
   align-items: center;
   min-height: 2rem;
   gap: 0.5rem;
@@ -50,7 +53,15 @@ const description = computed(() => props.error || props.hint ? props.id + '-desc
   }
 }
 .number {
-  grid-template-columns: minmax(0, 1fr) 8rem;
+  grid-template-columns: minmax(0, 1fr) clamp(8rem, 46%, 10rem);
+}
+.text { grid-template-columns: minmax(0, 1fr) clamp(11rem, 60%, 15rem); }
+.date, .notes { grid-column: 1 / -1; }
+.date { max-width: 29rem; grid-template-columns: minmax(0, 1fr) 17.5rem; }
+.notes { max-width: none; grid-template-columns: minmax(0, 1fr); }
+@container (width < 24rem) {
+  .item.date { grid-template-columns: minmax(0, 1fr); }
+  .date .control { max-width: 17.5rem; }
 }
 label, p {
   color: var(--muted-foreground);
@@ -62,6 +73,7 @@ label, p {
 }
 .item:not(.compact) .control > :deep(*) {
   box-sizing: border-box;
+  max-width: 100%;
   min-width: 0;
   width: 100%;
 }

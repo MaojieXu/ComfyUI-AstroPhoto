@@ -1,0 +1,84 @@
+"""Read-only JPEG previews scoped to one live storage binding."""
+
+import asyncio
+import os
+from collections import OrderedDict
+from functools import partial
+
+from sqlalchemy import select
+
+from ...core.concurrency import run_blocking
+from ...core.config.preview import PreviewSettings
+from ...core.error_catalog import ErrorCode
+from ...core.errors import AstroPhotoError
+from ...database.models import ManagedFile
+from ...database.repositories.assets import get_asset
+from ...database.session import Database
+from ...storage.media import ManagedMediaFiles
+from ...storage.media.identity import FileIdentity, assert_path_matches
+from ...storage.media.reading import open_read
+from ..media.preview import render_preview
+
+
+class AssetPreviewService:
+    def __init__(self, database: Database, files: ManagedMediaFiles, settings: PreviewSettings = PreviewSettings()):
+        self.database = database
+        self.files = files
+        self.settings = settings
+        self._cache: OrderedDict[tuple[int, FileIdentity], bytes] = OrderedDict()
+        self._size = 0
+        self._slot = asyncio.Lock()
+
+    def _resolve(self, asset_id: int, version: int, file_id: int | None):
+        with self.database.read() as session:
+            asset = get_asset(session, asset_id)
+            if asset is None:
+                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            if asset.row_version != version:
+                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            if asset.media_type == "video":
+                raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+            query = select(ManagedFile).where(ManagedFile.asset_id == asset_id)
+            if file_id is not None:
+                query = query.where(ManagedFile.id == file_id)
+            row = session.scalar(query.order_by(ManagedFile.position).limit(1))
+            if row is None:
+                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            path = self.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename)
+            return path, (row.id, FileIdentity(**row.registered_fingerprint))
+
+    def _read(self, asset_id: int, version: int, file_id: int | None) -> bytes:
+        relative, key = self._resolve(asset_id, version, file_id)
+        fid, expected = key
+        try:
+            with open_read(self.files, relative) as stream:
+                stat = os.fstat(stream.fileno())
+                if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != (
+                    expected.device,
+                    expected.inode,
+                    expected.size_bytes,
+                    expected.modified_ns,
+                ):
+                    raise ValueError("Changed file")
+                if key in self._cache:
+                    self._cache.move_to_end(key)
+                    return self._cache[key]
+                jpeg = render_preview(stream, self.settings)
+            assert_path_matches(self.files.managed_path(relative), stat)
+        except (ValueError, OSError, TypeError, OverflowError, EOFError) as exc:
+            reason = "missing" if isinstance(exc, FileNotFoundError) else "unavailable"
+            raise AstroPhotoError(ErrorCode.ASSET_FILE_UNAVAILABLE, details={"file_id": fid, "reason": reason}) from exc
+        if self._resolve(asset_id, version, file_id) != (relative, key):
+            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+        self._cache[key] = jpeg
+        self._size += len(jpeg)
+        while self._size > self.settings.cache_bytes:
+            self._size -= len(self._cache.popitem(last=False)[1])
+        return jpeg
+
+    async def preview(self, asset_id: int, version: int, file_id: int | None = None, *, connected=None) -> bytes:
+        # Wait outside the worker pool. Followers of a miss then reuse the cached bytes.
+        async with self._slot:
+            if connected and not connected():
+                raise asyncio.CancelledError
+            return await run_blocking(partial(self._read, asset_id, version, file_id), source="http")

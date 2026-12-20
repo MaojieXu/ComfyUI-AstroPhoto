@@ -2,36 +2,37 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ApiClient } from '@/api/client'
-import { ApiError } from '@/api/errors'
+import { mediaReason, operationMessage } from '@/runtime/feedback'
+import RequestReference from '@/runtime/components/RequestReference.vue'
 import { mediaService } from '@/api/media/mediaService'
 import type { ImportPlan, MediaType } from '@/api/media/mediaTypes'
-import { Button, Input, SingleSelect, Textarea } from '@/shared/ui'
+import { Button, SingleSelect, Textarea } from '@/shared/ui'
 import type { StorageTarget } from '../model/task'
 
 const props = defineProps<{
   client: ApiClient
   target: StorageTarget
+  operationId: number
   units: number[]
   appendTarget?: { asset_id: number; expected_version: number }
   busy: boolean
 }>()
 const emit = defineEmits<{ retry: [source: { unit: number; previewId: string }] }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
+const reason = (code: string) => t(mediaReason(code, te))
 const unit = ref(props.units[0])
 const media: MediaType[] = ['image', 'sequence', 'video']
 const mediaType = ref<MediaType>(props.appendTarget ? 'sequence' : 'image')
-const name = ref('')
 const paths = ref('')
 const files = computed(() => paths.value.split(/\r?\n/).map(path => path.trim()).filter(Boolean))
 const valid = computed(() => mediaType.value === 'sequence' ? files.value.length > 0 : files.value.length === 1)
 const plan = shallowRef<ImportPlan>()
-const failure = ref('')
+const failure = shallowRef<unknown>()
 const checking = ref(false)
 const disabled = computed(() => props.busy || checking.value)
-const ready = computed(() => plan.value?.state === 'ready' && plan.value.allowed && !plan.value.blockers.length
+const ready = computed(() => plan.value?.state !== 'checking' && plan.value?.allowed
   && (props.appendTarget ? plan.value.append_to?.asset_id === props.appendTarget.asset_id
-    && plan.value.append_to.expected_version === props.appendTarget.expected_version : plan.value.planned_asset_count === 1)
-  && !plan.value.ignored_count && plan.value.input_file_count === files.value.length)
+    && plan.value.append_to.expected_version === props.appendTarget.expected_version : !plan.value.append_to))
 let controller: AbortController | undefined
 const api = mediaService(props.client, props.target)
 
@@ -43,11 +44,10 @@ function discardPreview() {
 
 watch(unit, () => {
   paths.value = ''
-  name.value = ''
 })
-watch([unit, mediaType, name, paths], () => {
+watch([unit, mediaType, paths], () => {
   discardPreview()
-  failure.value = ''
+  failure.value = undefined
 }, { flush: 'sync' })
 onUnmounted(() => {
   controller?.abort()
@@ -55,20 +55,20 @@ onUnmounted(() => {
 })
 
 async function inspect() {
-  if (disabled.value || !valid.value) return
+  if (disabled.value || !valid.value || unit.value === undefined) return
   controller = new AbortController()
   const signal = controller.signal
   const previous = plan.value
   checking.value = true
-  failure.value = ''
+  failure.value = undefined
   if (previous?.state !== 'checking') discardPreview()
   try {
     const result = previous?.state === 'checking'
       ? await api.readPlan(previous.preview_id, undefined, signal)
       : await api.preview({
+          retry_for: { operation_id: props.operationId, unit_index: unit.value },
           media_type: mediaType.value, source: { kind: 'host_paths', paths: files.value }, order: 'explicit',
           ...(props.appendTarget ? { append_to: props.appendTarget } : {}),
-          ...(name.value.trim() ? { name: name.value.trim() } : {}),
         }, signal)
     if (signal.aborted) {
       if (previous?.state !== 'checking') await api.cancelPreview(result.preview_id)
@@ -78,7 +78,7 @@ async function inspect() {
       throw new TypeError('Unexpected retry preview')
     plan.value = result
   } catch (error) {
-    if (!signal.aborted) failure.value = error instanceof ApiError ? error.code : t('assetRequestFailed')
+    if (!signal.aborted) failure.value = error
   } finally {
     checking.value = false
   }
@@ -110,20 +110,25 @@ function retry() {
     <label>{{ t('hostPaths') }}
       <Textarea v-model="paths" :disabled="disabled" rows="3" :placeholder="t('onePathPerLine')" />
     </label>
-    <label v-if="!appendTarget">{{ t('assetName') }}
-      <Input v-model="name" :disabled="disabled" />
-    </label>
     <Button type="button" size="sm" variant="secondary" :disabled="disabled || !valid" @click="inspect">
       {{ t(plan?.state === 'checking' ? 'refreshCheck' : 'startCheck') }}
     </Button>
-    <p v-if="failure" role="alert">{{ failure }}</p>
+    <p v-if="failure" role="alert">{{ t(operationMessage(failure)) }} <RequestReference :error="failure" /></p>
     <p v-else-if="checking || plan?.state === 'checking'" role="status">{{ t('assetImportChecking') }}</p>
     <template v-else-if="plan">
       <p role="status">{{ t('assetImportPlanCounts', { files: plan.input_file_count, assets: plan.planned_asset_count, ignored: plan.ignored_count }) }}</p>
-      <p v-if="!ready" role="alert">{{ plan.blockers.join(', ') || t('assetRequestFailed') }}</p>
-      <p v-if="plan.warnings.length">{{ plan.warnings.join(', ') }}</p>
-      <p v-if="plan.items.length">{{ plan.items[0]?.asset_name }}</p>
-      <Button v-if="ready" type="button" size="sm" :disabled="disabled" @click="retry">{{ t('retryFailedItems', { count: 1 }) }}</Button>
+      <p v-if="!ready" role="alert">{{ plan.blockers.map(reason).join(', ') || t('mediaReviewNeeded') }}</p>
+      <p v-if="plan.warnings.length">{{ plan.warnings.map(reason).join(', ') }}</p>
+      <p v-if="mediaType !== 'video'">{{ t('imageSelectionHelp') }}</p>
+      <ul>
+        <li v-for="item in plan.items" :key="item.source_index">
+          {{ item.name }} → {{ item.asset_name }} {{ [...item.blockers, ...item.warnings].map(reason).join(', ') }}
+        </li>
+      </ul>
+      <template v-if="ready">
+        <p>{{ t('retryReplacement', { id: operationId, unit, paths: files.join(', ') }) }}</p>
+        <Button type="button" size="sm" :disabled="disabled" @click="retry">{{ t('confirmReplacement') }}</Button>
+      </template>
     </template>
   </section>
 </template>
@@ -131,4 +136,5 @@ function retry() {
 <style scoped>
 .retry-source, label { display: grid; min-width: 0; gap: .375rem; }
 .retry-source { gap: .75rem; }
+.retry-source p, .retry-source li { overflow-wrap: anywhere; }
 </style>

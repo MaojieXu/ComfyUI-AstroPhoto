@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import struct
 from pathlib import Path
 
@@ -14,17 +15,14 @@ from ....domain.assets import AssetMediaType
 from .fits import estimated_fits_size, inspect_fits
 from .formats import HEIF_FORMATS, RAW_EXTENSIONS, RAW_FORMATS, STATIC_FORMATS, extension_warnings, sniff_format
 from .models import DecoderCapability, MediaDecodeError, ProbeResult, blocked
-from .raster import probe_raster, raster_linearity
+from .raster import probe_raster, probe_raw, raster_linearity
 from .video import probe_video
 
 
 def capabilities() -> list[DecoderCapability]:
     """Return real decoder/copy capability, independent of file extensions alone."""
-    rows = [
-        DecoderCapability("fits", kind, True, "supported", "fits", ("mono", "cfa", "rgb", "other", "unknown"), ())
-        for kind in ("image", "sequence")
-    ]
-    for source_format in ("jpeg", "png", "tiff"):
+    rows = [DecoderCapability("fits", kind, True, "supported", "fits", ("mono", "other", "unknown"), ()) for kind in ("image", "sequence")]
+    for source_format in sorted(STATIC_FORMATS):
         rows.extend(
             DecoderCapability(
                 source_format,
@@ -38,7 +36,7 @@ def capabilities() -> list[DecoderCapability]:
             for kind in ("image", "sequence")
         )
     rows.extend(
-        DecoderCapability(ext[1:], kind, False, "unsupported", "fits", (), ("raw_decoder_not_installed",))
+        DecoderCapability(ext[1:], kind, True, "conditional", "fits", ("mono",), ("camera_and_encoding_dependent",))
         for ext in sorted(RAW_EXTENSIONS)
         for kind in ("image", "sequence")
     )
@@ -47,62 +45,41 @@ def capabilities() -> list[DecoderCapability]:
         for source_format in ("heic", "heif", "avif")
         for kind in ("image", "sequence")
     )
-    rows.append(
-        DecoderCapability(
-            "ser",
-            "video",
-            True,
-            "conditional",
-            "ser",
-            ("mono", "cfa", "rgb", "other"),
-            ("original_copy_only", "frame_count_bounded", "pixel_payload_not_decoded"),
-        )
-    )
     rows.extend(
-        DecoderCapability(ext[1:], "video", False, "unsupported", None, (), ("video_track_and_codec_not_verified",))
-        for ext in (".avi", ".mov", ".mp4")
+        DecoderCapability(fmt, "video", True, "conditional", "ser", ("mono", "rgb"), ("checked_per_file_for_frame_layout",))
+        for fmt in ("ser", "avi", "mov", "mp4")
     )
     return rows
 
 
-def probe(path: Path, expected_media_type: AssetMediaType, *, max_probe_units: int) -> ProbeResult:
+def probe(path: Path, expected_media_type: AssetMediaType, *, original_name: str | None = None) -> ProbeResult:
     """Inspect actual content and report whether the input can be safely admitted."""
     source = checked_path(path)
-    if not source.is_file():
-        return blocked("unknown", "unreadable")
-    size = source.stat().st_size
-    if size <= 0:
-        return blocked("unknown", "empty_file")
-
+    name = Path(original_name or source.name)
+    source_format = "unknown"
     try:
-        source_format = sniff_format(source)
-        if source_format == "fits":
-            facts = inspect_fits(source)
-            if expected_media_type not in ("image", "sequence"):
-                return blocked(source_format, "wrong_media_type")
-            return ProbeResult(
-                "copy",
-                source_format,
-                "fits",
-                facts.pixel_representation,
-                facts.bit_depth,
-                "unknown",
-                facts.media_properties,
-                size,
-                extension_warnings(source, source_format),
-                (),
-                facts,
-            )
-
-        if source_format in RAW_FORMATS:
-            return blocked(source_format, "raw_decoder_not_installed")
+        metadata = source.stat()
+        if not stat.S_ISREG(metadata.st_mode):
+            return blocked("unknown", "unreadable")
+        size = metadata.st_size
+        with source.open("rb") as stream:
+            header = stream.read(26)
+        if not header:
+            return blocked("unknown", "empty_file")
+        source_format = sniff_format(header, name.suffix.lower())
         if source_format in HEIF_FORMATS:
             return blocked(source_format, "heif_decoder_not_installed")
-
-        if source_format in STATIC_FORMATS:
+        warnings = extension_warnings(name, source_format)
+        if source_format in STATIC_FORMATS or source_format in RAW_FORMATS or source_format == "fits":
             if expected_media_type not in ("image", "sequence"):
                 return blocked(source_format, "wrong_media_type")
-            facts = probe_raster(source, source_format)
+            if source_format == "fits":
+                facts = inspect_fits(source, size)
+            elif source_format in RAW_FORMATS:
+                facts = probe_raw(source, source_format, size)
+            else:
+                facts, raster_warnings = probe_raster(source, source_format, header, size)
+                warnings += raster_warnings
             return ProbeResult(
                 "to_fits",
                 source_format,
@@ -112,28 +89,29 @@ def probe(path: Path, expected_media_type: AssetMediaType, *, max_probe_units: i
                 raster_linearity(source_format),
                 facts.media_properties,
                 estimated_fits_size(facts),
-                extension_warnings(source, source_format),
+                warnings,
                 (),
                 facts,
             )
 
-        video = probe_video(source, max_probe_units=max_probe_units)
-        if video.action != "blocked":
-            if expected_media_type != "video":
-                return blocked(video.source_format, "wrong_media_type")
-            return video
-        return video
+        if source_format == "unknown":
+            return blocked(source_format, "unsupported_format")
+        if expected_media_type != "video":
+            return blocked(source_format, "wrong_media_type")
+        return probe_video(source, source_format, size, warnings)
     except MediaDecodeError as exc:
-        return blocked(sniff_format(source), exc.code)
+        return blocked(source_format, exc.code)
     except (
         OSError,
         ValueError,
         TypeError,
         OverflowError,
+        IndexError,
+        KeyError,
         struct.error,
         VerifyError,
         tifffile.TiffFileError,
         UnidentifiedImageError,
         Image.DecompressionBombError,
     ):
-        return blocked(source.suffix.lstrip(".").lower() or "unknown", "unreadable")
+        return blocked(source_format, "unreadable")

@@ -8,6 +8,16 @@ const plan = {
 }
 
 describe('import plan parsing', () => {
+  it('accepts a video conversion with unknown output size', () => {
+    const item = {
+      source_index: 0, unit_index: 0, name: 'moon.mp4', asset_name: 'moon',
+      stored_filename: 'moon.ser', action: 'to_ser', internal_format: 'ser',
+      estimated_output_bytes: null, warnings: [], blockers: [],
+    }
+    const result = parseImportPlan({ ...plan, media_type: 'video', items: [item], total: 1 })
+    expect(result.items[0]).toMatchObject(item)
+  })
+
   it('accepts server-projected common values and source revisions', () => {
     const parsed = parseImportPlan({
       ...plan,
@@ -40,6 +50,24 @@ describe('import plan parsing', () => {
 })
 
 describe('operation receipt parsing', () => {
+  it('requires nonnegative retry indices for import and append receipts', () => {
+    const summary = {
+      operation_id: 12, kind: 'import', status: 'blocked', phase: 'finished', processed: 0, total: 1,
+      cancel_requested: false, cancellable: false, can_verify_export: false, cleanup_pending: false,
+      created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
+    }
+    for (const fields of [
+      { planned_asset_count: 1, created_count: 0, failed_count: 1, remaining_count: 0,
+        created: [], failed: [{ unit_index: 0 }], remaining: [], next_cursor: null },
+      { asset_id: 9, expected_version: 2, added_count: null, file_count: null, row_version: null },
+    ]) {
+      const receipt = { ...summary, ...fields }
+      expect(parseImportOperationReceipt({ ...receipt, retryable_units: [0] }).retryable_units).toEqual([0])
+      for (const retryable_units of [undefined, null, [-1], [0.5], ['0']])
+        expect(() => parseImportOperationReceipt({ ...receipt, retryable_units })).toThrow(TypeError)
+    }
+  })
+
   it('requires an explicit boolean for export verification', () => {
     const summary = {
       operation_id: 13, kind: 'export', status: 'unconfirmed', phase: 'finished', processed: 1, total: 1,
@@ -56,7 +84,7 @@ describe('operation receipt parsing', () => {
       operation_id: 12, kind: 'import', status: 'completed', phase: 'finished', processed: 2, total: 2,
       cancel_requested: false, cancellable: false, can_verify_export: false, cleanup_pending: false,
       created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
-      asset_id: 9, expected_version: 2, added_count: 2, file_count: 8, row_version: 3,
+      asset_id: 9, expected_version: 2, added_count: 2, file_count: 8, row_version: 3, retryable_units: [],
     })
 
     expect('added_count' in receipt && receipt.added_count).toBe(2)
@@ -67,7 +95,7 @@ describe('operation receipt parsing', () => {
       operation_id: 13, kind: 'import', status: 'queued', phase: 'queued', processed: 0, total: null,
       cancel_requested: false, cancellable: true, can_verify_export: false, cleanup_pending: false,
       created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
-      asset_id: 9, expected_version: 2, added_count: null, file_count: null, row_version: null,
+      asset_id: 9, expected_version: 2, added_count: null, file_count: null, row_version: null, retryable_units: [],
     })
 
     expect('added_count' in receipt && receipt.added_count).toBeNull()

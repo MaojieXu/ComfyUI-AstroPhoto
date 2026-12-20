@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import AssetSummaryRow from './AssetSummaryRow.vue'
-import { computed } from 'vue'
+import FormItem from '@/shared/components/FormItem.vue'
+import SettingGroup from '@/shared/components/SettingGroup.vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Input, SingleSelect, Textarea } from '@/shared/ui'
+import AssetCalibrationField from './AssetCalibrationField.vue'
+import AssetCaptureNumber from './AssetCaptureNumber.vue'
+import FormLayout from '@/shared/components/FormLayout.vue'
+import { extraFields } from '../model/captureFields'
+import { Button, Input, SingleSelect, Switch, Textarea } from '@/shared/ui'
 import type { AssetImportFlow } from '../composables/useAssetImport'
 import type { useAssetEquipmentOptions } from '../composables/useAssetEquipmentOptions'
 
@@ -11,18 +17,14 @@ const props = defineProps<{
   equipmentOptions: ReturnType<typeof useAssetEquipmentOptions>
   plannedAssetCount: number
   checking: boolean
-  combining: boolean
 }>()
 const flow = computed(() => props.flow)
 const { t } = useI18n({ useScope: 'global' })
-const { t: label } = useI18n({ useScope: 'parent' })
+const prefix = useId()
+const nameLimit = ref(20)
 
-const frames = ['light', 'dark', 'dark_flat', 'flat', 'bias', 'unknown']
+const frames = ['light', 'dark', 'flat', 'bias', 'dark_flat', 'unknown']
 const roles = computed(() => ['capture', ...(flow.value.mediaType === 'image' ? ['master'] : []), 'intermediate', 'result', 'unknown'])
-const captureFields = [
-  ['gain', 'gain'], ['offset', 'offset'], ['iso', 'iso'], ['temperature', 'temperature'],
-  ['bin', 'bin'], ['focalLength', 'focalLength'], ['fNumber', 'fNumber'],
-] as const
 const equipment = computed(() => props.equipmentOptions.equipment.value.phase === 'ready'
   ? props.equipmentOptions.equipment.value.data : undefined)
 const setups = computed(() => props.equipmentOptions.setups.value.phase === 'ready' ? props.equipmentOptions.setups.value.data : [])
@@ -63,68 +65,81 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
 </script>
 
 <template>
-  <fieldset class="asset-import-fields" :disabled="flow.busy || flow.pendingCommit || checking">
-    <label v-if="flow.mediaType === 'sequence'">
-      {{ t(combining ? 'assetSequenceName' : 'assetName') }}
-      <Input v-model="flow.name" :placeholder="flow.activeItems[0]?.asset_name || t('optionalSequenceName')" />
-    </label>
-    <template v-else>
-      <label v-for="item in flow.activeItems" :key="item.source_index">
-        {{ t('assetName') }} · {{ item.name }}
-        <Input :model-value="flow.itemNames[item.source_index] ?? ''" :placeholder="item.asset_name"
-          @update:model-value="flow.setItemName(item.source_index, $event)" />
-      </label>
-    </template>
-    <p v-if="plannedAssetCount > 1" class="hint">{{ label('shared', { count: plannedAssetCount }) }}</p>
-    <label>
-      {{ t('frameType') }}
-      <SingleSelect :accessible-label="t('frameType')" :model-value="flow.frameType || 'none'"
-        :options="[{ value: 'none', name: t('notDeclared') }, ...choices(frames, 'frame_')]"
-        @update:model-value="flow.frameType = frames.find(item => item === $event)" />
-    </label>
-    <label>
-      {{ t('assetRole') }}
-      <SingleSelect :accessible-label="t('assetRole')" :model-value="flow.role" :options="choices(roles, 'role_')"
-        @update:model-value="flow.role = roles.find(item => item === $event) ?? flow.role" />
-    </label>
-    <label>
-      {{ t('calibrationState') }}
-      <SingleSelect v-model="calibrationSelection" :accessible-label="t('calibrationState')"
-        :options="[{ value: 'none', name: t('notSet') }, ...choices(['calibrated', 'uncalibrated', 'undeclared'], 'calibration_')]" />
-    </label>
-    <label v-if="flow.mediaType !== 'video'">
-      {{ t('exposureSeconds') }}
-      <Input :model-value="flow.exposure" type="number" min="0" step="any" @update:model-value="flow.exposure = String($event ?? '')" />
-    </label>
-    <details>
-      <AssetSummaryRow>{{ t('optionalCaptureAndEquipment') }}</AssetSummaryRow>
-      <div class="asset-import-fields">
-        <label>{{ t('assetNotes') }}<Textarea v-model="flow.notes" rows="2" /></label>
-        <label>{{ t('target') }}<Input v-model="flow.targetName" /></label>
-        <label>{{ t('capturedAt') }}<Input v-model="flow.capturedAt" type="datetime-local" step="1" /></label>
-        <label v-for="[field, key] in captureFields" :key="field">
-          {{ t(key) }}
-          <Input type="number" :step="field === 'iso' || field === 'bin' ? 1 : 'any'"
-            :min="field === 'iso' || field === 'bin' ? 1 : field === 'focalLength' || field === 'fNumber' ? 0 : undefined"
-            :model-value="flow[field]" @update:model-value="flow[field] = String($event ?? '')" />
-        </label>
-        <label v-for="[field, key, items] in equipmentFields" :key="field">
-          {{ t(key) }}
-          <SingleSelect :accessible-label="t(key)" :model-value="flow[field] ?? 'none'" :options="equipmentChoices(items)"
-            :disabled="!!flow.equipmentSetupId && (field === 'cameraId' || field === 'primaryOpticsId')"
-            @update:model-value="setEquipmentId(field, $event)" />
-        </label>
-        <label class="check-row"><input v-model="flow.historical" type="checkbox">{{ t('historicalImport') }}</label>
-      </div>
-    </details>
+  <fieldset class="fields" :disabled="flow.busy || flow.pendingCommit || checking" :inert="flow.busy">
+    <FormLayout>
+      <SettingGroup responsive :title="t('basicInfo')">
+        <FormItem size="text" v-if="flow.mediaType === 'sequence'" :id="prefix + '-name'" v-slot="{ control }" :label="t('assetSequenceName')">
+          <Input v-bind="control" v-model="flow.name" :maxlength="256" :placeholder="flow.activeItems[0]?.asset_name || t('optionalSequenceName')" />
+        </FormItem>
+        <FormItem size="text" v-else-if="flow.activeItems.length === 1" :id="prefix + '-name'" v-slot="{ control }" :label="t('assetName')">
+          <Input v-bind="control" :maxlength="256" :model-value="flow.itemNames[flow.activeItems[0]!.source_index] ?? ''"
+            :placeholder="flow.activeItems[0]!.asset_name" @update:model-value="flow.setItemName(flow.activeItems[0]!.source_index, $event)" />
+        </FormItem>
+        <details v-else>
+          <AssetSummaryRow :count="plannedAssetCount">{{ t('importRename') }}</AssetSummaryRow>
+          <SettingGroup responsive>
+            <FormItem size="text" v-for="item in flow.activeItems.slice(0, nameLimit)" :id="prefix + '-item-' + item.source_index"
+              :key="item.source_index" v-slot="{ control }" :label="item.name">
+              <Input v-bind="control" :maxlength="256" :model-value="flow.itemNames[item.source_index] ?? ''"
+                :placeholder="item.asset_name" @update:model-value="flow.setItemName(item.source_index, $event)" />
+            </FormItem>
+            <Button v-if="nameLimit < flow.activeItems.length" variant="secondary" @click="nameLimit += 20">{{ t('loadMore') }}</Button>
+          </SettingGroup>
+        </details>
+        <small v-if="plannedAssetCount > 1">{{ t('importShared', { count: plannedAssetCount }) }}</small>
+        <FormItem :id="prefix + '-frame'" v-slot="{ control }" :label="t('frameType')">
+          <SingleSelect v-bind="control" size="lg" :accessible-label="t('frameType')" :model-value="flow.frameType || 'none'"
+            :options="[{ value: 'none', name: t('notDeclared') }, ...choices(frames, 'frame_')]"
+            @update:model-value="flow.frameType = frames.find(item => item === $event)" />
+        </FormItem>
+        <AssetCalibrationField v-model="calibrationSelection" allow-default />
+      </SettingGroup>
+      <SettingGroup responsive :title="t('assetCapture')">
+        <FormItem size="text" :id="prefix + '-target'" v-slot="{ control }" :label="t('target')">
+          <Input v-bind="control" v-model="flow.targetName" />
+        </FormItem>
+        <AssetCaptureNumber v-if="flow.mediaType !== 'video'" v-model="flow.exposure" field="exposureSeconds" />
+      </SettingGroup>
+      <section class="optional">
+        <details>
+          <AssetSummaryRow>{{ t('assetDeviceFilter') }}</AssetSummaryRow>
+          <SettingGroup responsive>
+            <FormItem v-for="[field, key, items] in equipmentFields" :key="field" :id="prefix + field" v-slot="{ control }" :label="t(key)">
+              <SingleSelect v-bind="control" size="lg" :accessible-label="t(key)" :model-value="flow[field] ?? 'none'" :options="equipmentChoices(items)"
+                :disabled="!!flow.equipmentSetupId && (field === 'cameraId' || field === 'primaryOpticsId')"
+                @update:model-value="setEquipmentId(field, $event)" />
+            </FormItem>
+            <label class="ap-tools"><Switch v-model="flow.historical" :aria-label="t('historicalImport')" />{{ t('historicalImport') }}</label>
+          </SettingGroup>
+        </details>
+        <details>
+          <AssetSummaryRow>{{ t('assetAdvancedCapture') }}</AssetSummaryRow>
+          <SettingGroup responsive>
+            <AssetCaptureNumber v-for="[, field] in extraFields" :key="field" v-model="flow[field]" :field />
+            <FormItem :id="prefix + '-date'" v-slot="{ control }" size="date" :label="t('capturedAt')">
+              <Input v-bind="control" v-model="flow.capturedAt" type="datetime-local" step="1" />
+            </FormItem>
+          </SettingGroup>
+        </details>
+        <details>
+          <AssetSummaryRow>{{ t('importAdvance') }}<small v-if="flow.role !== 'capture'"> · {{ t('role_' + flow.role) }}</small></AssetSummaryRow>
+          <SettingGroup responsive>
+            <FormItem :id="prefix + '-role'" v-slot="{ control }" :label="t('assetRole')">
+              <SingleSelect v-bind="control" size="lg" :accessible-label="t('assetRole')" :model-value="flow.role" :options="choices(roles, 'role_')"
+                @update:model-value="flow.role = roles.find(item => item === $event) ?? flow.role" />
+            </FormItem>
+            <FormItem :id="prefix + '-notes'" v-slot="{ control }" size="notes" :label="t('assetNotes')">
+              <Textarea v-bind="control" v-model="flow.notes" rows="2" />
+            </FormItem>
+          </SettingGroup>
+        </details>
+      </section>
+    </FormLayout>
   </fieldset>
 </template>
 
 <style scoped>
-fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
-.asset-import-fields { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
-.asset-import-fields label { display: grid; gap: 0.25rem; min-width: 0; }
-.asset-import-fields input { max-width: 100%; }
-.check-row { display: flex !important; align-items: center; gap: 0.375rem; }
-.hint { color: var(--muted-foreground); font-size: var(--text-xs, 0.75rem); }
+.fields { border: 0; margin: 0; min-width: 0; padding: 0; }
+.fields .optional { border-top: 1px solid var(--border); margin-top: .75rem; padding-block: .75rem; }
+label, small { color: var(--muted-foreground); }
 </style>

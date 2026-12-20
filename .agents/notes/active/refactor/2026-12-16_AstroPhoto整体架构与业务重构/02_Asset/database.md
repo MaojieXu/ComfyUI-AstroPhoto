@@ -4,7 +4,7 @@
 
 ## 当前数据库交付边界
 
-素材本体含 assets、managed_files、asset_sources 三表，另有[媒体任务与单元](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/tasks.md#asset_operations-与-asset_operation_items)。共用[设备库](../../../../../../src/astrophoto_new/database/models/equipment.py)和实例身份。空库有效；发布前须核对每份素材的非空基数及文件类型。仅靠外键无法拒绝没有子行的父记录。
+素材本体含 assets、managed_files、asset_sources 三表，另有[媒体任务与单元](../../../../../../docs/backend/media.md#任务读取与提交)。共用[设备库](../../../../../../src/astrophoto_new/database/models/equipment.py)和实例身份。空库有效；发布前须核对每份素材的非空基数及文件类型。仅靠外键无法拒绝没有子行的父记录。
 
 ## 物理边界
 
@@ -27,7 +27,6 @@ equipment_setups ← equipment_setup_members → equipment（沿用 Phase 1）
 | name、name_key、notes? | name 与落盘目录名一致，去首尾空白后 casefold 存键，UNIQUE(media_type,name_key)。同类型冲突追加后缀，不合并内容。由类型和名称推导相对目录，无需逐文件保存父路径 |
 | frame_type?、role | frame_type 可取 light、dark、dark_flat、flat、bias、unknown，可省略，未填为 NULL，不默认 light。role 独立，默认 unknown。CHECK 约束 master 仅适用于 image。Master Light 不属于校准主帧，自动归类不自动绑定到目标 |
 | is_calibrated? | 可空布尔，true 已校正、false 未校正、NULL 未声明。新建时按[角色默认表](asset.md#校正状态)赋初值，数据库不设统一真假默认。仅 assets 持有；不在文件或绑定表重复存储 |
-| calibration_enabled? | Q76 的主帧启用标记。符合条件的单图首次进入时默认 true，允许 false。退出资格仍保留已存偏好；对外不适用时返回 null。共用素材版本，禁止借改用途或更新备注给停用主帧重新启用 |
 | target?、captured_at_utc? | 独立文本列，时间为拍摄开始时刻。按 UTC 统一查询，不另存原始偏移，不能用导入时间代替 |
 | exposure_s?、gain?、offset?、temperature_c?、focal_length_mm?、f_number? | 各自独立数值列，有限数；曝光、焦距、光圈为正。Gain、Offset 允许 0，设定温度可负 |
 | iso?、bin? | 各自独立正整数列。上述字段在协议层组合为 capture_fields，表中不另存同名 JSON |
@@ -41,9 +40,9 @@ equipment_setups ← equipment_setup_members → equipment（沿用 Phase 1）
 
 同一事务校验设备角色、可用性、成员及版本，按已有规则记录首次使用。列表、筛选和反查按 ID；历史显示读 Q28 的最小登记快照。equipment_snapshot 只保存拍摄当时的名称与实际配置，JSON 是工程存储方案，不建立第二套设备档案。修改设备名称或停用不会重写历史。
 
-对 media_type、origin、role、frame_type、版本和名称设 CHECK。序列或视频不得冒充正式校准主帧。按 (media_type,created_at_utc,id)、(media_type,name_key,id) 索引，关联 ID 建反查索引。target 与时间检索按实际计划补索引。会话列和关联约束在 Phase 3 正式接入，当前无虚拟会话 ID。具体光路附件反查按快照中实际 ID，首期不复制一套组合成员维护表；首次使用保护独立保留。
+对 media_type、origin、role、frame_type、版本和名称设 CHECK。序列或视频不得冒充正式校准主帧。按 (media_type,created_at_utc,id)、(media_type,name_key,id) 索引，关联 ID 建反查索引。target 与时间检索按实际计划补索引。具体光路附件反查按快照中实际 ID，首期不复制一套组合成员维护表；首次使用保护独立保留。
 
-Q76 直接按媒体类型、角色及帧用途查询 [主帧资格](../04_Calibration/calibration.md#主帧自动归类)，不建独立主帧登记表。Phase 4 绑定两端都引用 assets.id，修改用途或角色不得破坏作为主帧的现存引用。只影响自身输入时按确认范围同事务解除。
+Q76 按媒体类型、角色及帧用途查询素材库，不建独立主帧登记表、启停状态或校准绑定表。
 
 ## 2. managed_files
 
@@ -51,13 +50,13 @@ Q76 直接按媒体类型、角色及帧用途查询 [主帧资格](../04_Calibr
 |---|---|
 | id、asset_id、position | 主键；FK → assets.id CASCADE；位置为非负整数。UNIQUE(asset_id,position) |
 | original_filename、stored_filename | 原始末段名称与实际落盘名分存。按资产内 Windows 文件名唯一性检查，禁止路径、链接别名和覆盖。定位为 storage/类型目录/name/stored_filename |
-| file_format、size_bytes、content_sha256 | 正式格式、正字节数、完整内容 SHA-256。摘要可重复，不能用来去重 |
-| width、height、channels、pixel_representation、cfa_pattern、bit_depth、sample_type | 各自独立列，按实际媒体允许未知或不适用。已知宽、高、通道数、位深为正；按[序列结构](sequence.md#资料与校准)比较必要属性 |
-| registered_fingerprint、media_properties | 文件核实依据与格式专属信息分别用受控 JSON，如视频帧率、帧数和编码。不得重复保存核心列或完整 Header |
-| conversion、created_at_utc | 来源格式、原始大小、转换时的来源摘要、copy 或转换依据、可用解码器和版本。无外部原件依赖 |
+| file_format、size_bytes | 正式格式、正字节数。文件 ID 与内容独立，不按大小去重 |
+| width、height、channels、pixel_representation、bit_depth、sample_type | 各自独立列，按实际媒体允许未知或不适用。已知宽、高、通道数、位深为正；按[序列结构](sequence.md#资料与校准)比较必要属性 |
+| registered_fingerprint、media_properties | 四元身份 size_bytes、modified_ns、device、inode与格式专属信息分别用受控 JSON，如视频帧率、帧数和编码。不得重复保存核心列或完整 Header |
+| conversion、created_at_utc | 来源格式、原始大小、copy 或转换依据、可用解码器和版本。无外部原件依赖 |
 | excluded | 布尔默认 false，仅序列允许 true。不存在第二套排除集合 |
 
-每份文件只属于一个 Asset。首次发布事务统一校验 0 起连续位置、文件类型和基数。Image 仅一份 FITS，Video 仅一段原样视频，Sequence 至少一份 FITS。文件 ID、位置、所属素材与正式内容不可通过 PATCH 改写。相同内容修复只刷新存储核验依据。缺失、不可读和被替换属于读取事实，不得自动删行或压缩位置。用户确认删除后 position 可有间隔。数据库级联只清行，物理文件必须经过受控删除流程。
+每份文件只属于一个 Asset。首次发布事务统一校验 0 起连续位置、文件类型和基数。Image 仅一份 FITS，Video 仅一段 SER，Sequence 至少一份 FITS。文件 ID、位置、所属素材与正式内容不可通过 PATCH 改写。缺失时经用户确认可补入兼容文件，同一 ID 更新身份、大小、技术信息和父版本。缺失、不可读和被替换属于读取事实，不得自动删行或压缩位置。用户确认删除后 position 可有间隔。数据库级联只清行，物理文件必须经过受控删除流程。
 
 ## 3. asset_sources
 
@@ -71,7 +70,7 @@ Q76 直接按媒体类型、角色及帧用途查询 [主帧资格](../04_Calibr
 
 ## 后续任务的边界
 
-[媒体任务与恢复](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/tasks.md) 持有操作记录及明细设计，本批不建任务表，不要求操作号存在。来源无可核实的输入时按上节处理。不得用历史任务记录充当正式素材。
+[媒体任务与恢复](../../../../../../docs/backend/media.md#任务读取与提交) 持有操作记录及明细设计，任务按操作号关联实际单元。来源无可核实的输入时按上节处理。不得用历史任务记录充当正式素材。
 ### 持久化和查询约定
 
 | 需求 | 存储依据与查询 | 不应出现的结果 |
@@ -112,7 +111,7 @@ Q76 直接按媒体类型、角色及帧用途查询 [主帧资格](../04_Calibr
 |---|---|---|---|
 | assets | id | INTEGER PK AUTOINCREMENT | 安全正整数 |
 | assets | name、name_key、media_type、origin、role、frame_type?、notes? | TEXT；role 默认 unknown | 枚举 CHECK，master 要求 image，名称与键去空非空 |
-| assets | is_calibrated?、calibration_enabled? | BOOLEAN（SQLite 0/1/NULL） | 真假域 CHECK；合格主帧须有启停偏好。非合格时允许保留旧偏好但不对外显示 |
+| assets | is_calibrated? | BOOLEAN（SQLite 0/1/NULL） | 真假域 CHECK，未声明保留 null |
 | assets | target?、captured_at_utc?、result_reference? | TEXT | 时间规范化 UTC，外部编号仅可信交付填写，禁止路径。首期无读取原偏移的消费者，不另存偏移 |
 | assets | exposure_s?、gain?、offset?、temperature_c?、focal_length_mm?、f_number? | REAL | 正数项见上；输入层拒绝非有限值 |
 | assets | iso?、bin?、row_version | INTEGER，版本默认 1 | 非空值必须为整数且大于 0 |
@@ -120,9 +119,9 @@ Q76 直接按媒体类型、角色及帧用途查询 [主帧资格](../04_Calibr
 | assets | equipment_snapshot? | JSON | 仅服务生成，未关联为 NULL |
 | assets | created_at_utc、updated_at_utc | TEXT，TimestampMixin | 相同初始时刻，净变更才更新 |
 | managed_files | id、asset_id、position | INTEGER，自增主键、父 FK 和非负整数 | 父删除 CASCADE，位置在父内唯一 |
-| managed_files | original_filename、stored_filename、stored_name_key、file_format、content_sha256 | TEXT | 名称只取末段；键按实际名折叠，UNIQUE(asset_id,stored_name_key)，摘要为 64 位小写十六进制 |
+| managed_files | original_filename、stored_filename、stored_name_key、file_format | TEXT | 名称只取末段；键按实际名折叠，UNIQUE(asset_id,stored_name_key) |
 | managed_files | size_bytes、width?、height?、channels?、bit_depth? | INTEGER | 已知值正整数；图像结构必需项由发布服务核实 |
-| managed_files | pixel_representation、cfa_pattern?、sample_type? | TEXT | 表示为 mono、cfa、rgb、other、unknown；未知排列不推断 |
+| managed_files | pixel_representation、sample_type? | TEXT | 表示为 mono、cfa、rgb、other、unknown；未知排列不推断 |
 | managed_files | registered_fingerprint、media_properties、conversion | JSON | 受管身份、专属媒体信息、转换依据按模型校验，不存外部路径 |
 | managed_files | excluded、created_at_utc | BOOLEAN 默认 false、TEXT | 仅序列可排除，创建时间使用公共 UTC 格式 |
 | asset_sources | result_asset_id、position | INTEGER，组合主键 | 结果 FK CASCADE；位置非负。禁止自己引用自己 |
@@ -156,7 +155,7 @@ Q76 直接按媒体类型、角色及帧用途查询 [主帧资格](../04_Calibr
 
 同一设备范围内按 captured 升序，若首项时间相同，下一页取 (captured_at_utc, id) 大于末项的已知行，再进入 NULL 组；降序反向比较，但 NULL 仍最后。进入 NULL 组后只在该组按 ID 翻页。不同页不持有同一事务，若收到变更事件，客户端从首页重新取当前结果。
 
-calibration_state 同时选 uncalibrated 和 undeclared 时条件为 `is_calibrated = 0 OR is_calibrated IS NULL`，用括号与设备、类型等其他条件相交。统计沿用这一条件。停用标志使用 calibration_enabled 单列，不能从校正状态推导。
+calibration_state 同时选 uncalibrated 和 undeclared 时条件为 `is_calibrated = 0 OR is_calibrated IS NULL`，用括号与设备、类型等其他条件相交。统计沿用这一条件。校准统计按角色和帧类型分组，不维护启停标志。
 
 ## 删除后继续写入
 

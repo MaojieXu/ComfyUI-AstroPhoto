@@ -6,6 +6,15 @@ import { mediaService } from '@/api/media/mediaService'
 const target: StorageTarget = { scope: 'storage', runtimeId: 'runtime', instanceId: 'instance' }
 
 describe('media service', () => {
+  it('releases a batch of uploads in one request on the original target', async () => {
+    const json = vi.fn().mockResolvedValue(null)
+    const service = mediaService({ json } as unknown as ApiClient, target)
+    await service.releaseUploads(['a', 'b'])
+    expect(json).toHaveBeenCalledExactlyOnceWith('/asset-uploads/release', {
+      target, signal: undefined, method: 'POST', body: { upload_ids: ['a', 'b'] },
+    })
+  })
+
   it('revokes an unused preview on its original target without a request body or a response parser', async () => {
     const json = vi.fn().mockResolvedValue(null)
     const service = mediaService({ json } as unknown as ApiClient, target)
@@ -66,6 +75,9 @@ describe('media service', () => {
         calls.push({ path, options })
         const parse = options.parse as ((value: unknown) => unknown) | undefined
         const method = options.method ?? 'GET'
+        if (path.endsWith('/repairs') && !(options.body as Record<string, unknown>).confirmation)
+          return parse?.({ asset_id: 9, file_id: 4, expected_version: 3, filename: 'original.fit',
+            width: 64, height: 64, channels: 1, bit_depth: 16, sample_type: 'uint', confirmation: 'restore' })
         const value = path === '/asset-export-destinations'
           ? { destination: 'temporary-token', display_name: 'Export folder', expires_at_utc: '2026-12-18T10:00:00Z' }
           : path === '/assets/9/open-folder'
@@ -93,7 +105,8 @@ describe('media service', () => {
     await service.deleteAsset(9, assetImpact.row_version, 'delete-token', 'delete-1')
     const frameImpact = await service.frameDeletionImpact(9, 4)
     await service.deleteFrame(9, 4, frameImpact.row_version, 'frame-token', 'delete-frame-1')
-    await service.repairFile(9, 4, 3, 'D:/Backup/004.fit', 'repair-1')
+    const preview = await service.previewRepair(9, 4, 3, 'D:/Backup/004.fit', 'repair-1')
+    await service.repairFile(9, 4, 3, 'D:/Backup/004.fit', 'repair-1', preview.confirmation)
 
     expect(calls.map(item => `${item.options.method ?? 'GET'} ${item.path}`)).toEqual([
       'POST /asset-export-destinations',
@@ -104,11 +117,14 @@ describe('media service', () => {
       'GET /assets/9/files/4/deletion-impact',
       'DELETE /assets/9/files/4',
       'POST /assets/9/files/4/repairs',
+      'POST /assets/9/files/4/repairs',
     ])
     expect(calls[1].options.body).toEqual({ expected_version: 2, destination: 'temporary-token', idempotency_key: 'export-1' })
-    expect(calls[7].options.body).toEqual({
+    const repairBody = {
       expected_version: 3, source: { kind: 'host_paths', paths: ['D:/Backup/004.fit'] }, idempotency_key: 'repair-1',
-    })
+    }
+    expect(calls[7].options.body).toEqual(repairBody)
+    expect(calls[8].options.body).toEqual({ ...repairBody, confirmation: 'restore' })
     expect(calls.every(item => item.options.target === target)).toBe(true)
   })
 
@@ -122,7 +138,7 @@ describe('media service', () => {
           operation_id: 12, kind: 'import', status: 'completed', phase: 'finished', processed: 2, total: 2,
           cancel_requested: false, cancellable: false, can_verify_export: false, cleanup_pending: false,
           created_at_utc: '2026-12-18T10:00:00Z', updated_at_utc: '2026-12-18T10:00:00Z', error: null,
-          asset_id: 9, expected_version: 2, added_count: 2, file_count: 8, row_version: 3,
+          asset_id: 9, expected_version: 2, added_count: 2, file_count: 8, row_version: 3, retryable_units: [],
         })
       }),
     } as unknown as ApiClient

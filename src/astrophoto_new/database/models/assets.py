@@ -18,7 +18,6 @@ from ...domain.assets import (
     ASSET_MEDIA_TYPES,
     ASSET_ORIGINS,
     ASSET_ROLES,
-    CALIBRATION_MASTER_FRAME_TYPES,
     FRAME_TYPES,
     PIXEL_REPRESENTATIONS,
     AssetMediaType,
@@ -45,13 +44,6 @@ class Asset(TimestampMixin, Base):
         ),
         CheckConstraint("role <> 'master' OR media_type = 'image'", name="ck_assets_master_image"),
         CheckConstraint("is_calibrated IS NULL OR is_calibrated IN (0, 1)", name="ck_assets_is_calibrated"),
-        CheckConstraint("calibration_enabled IS NULL OR calibration_enabled IN (0, 1)", name="ck_assets_calibration_enabled"),
-        CheckConstraint(
-            "NOT (media_type = 'image' AND role = 'master' AND frame_type IN ("
-            + ", ".join(f"'{value}'" for value in CALIBRATION_MASTER_FRAME_TYPES)
-            + ")) OR calibration_enabled IS NOT NULL",
-            name="ck_assets_master_preference",
-        ),
         CheckConstraint(
             "exposure_s IS NULL OR (exposure_s > 0 AND exposure_s <= 1.7976931348623157e308)", name="ck_assets_exposure_positive_finite"
         ),
@@ -98,7 +90,6 @@ class Asset(TimestampMixin, Base):
     frame_type: Mapped[FrameType | None] = mapped_column(Text)
     role: Mapped[AssetRole] = mapped_column(Text, server_default="unknown")
     is_calibrated: Mapped[bool | None] = mapped_column(Boolean)
-    calibration_enabled: Mapped[bool | None] = mapped_column(Boolean)
     target: Mapped[str | None] = mapped_column(Text)
     captured_at_utc: Mapped[str | None] = mapped_column(Text)
     exposure_s: Mapped[float | None] = mapped_column(REAL)
@@ -136,7 +127,6 @@ class ManagedFile(TimestampMixin, Base):
         CheckConstraint("trim(stored_name_key) <> ''", name="ck_managed_files_stored_name_key"),
         CheckConstraint("trim(file_format) <> ''", name="ck_managed_files_file_format"),
         CheckConstraint("typeof(size_bytes) = 'integer' AND size_bytes > 0", name="ck_managed_files_size"),
-        CheckConstraint("length(content_sha256) = 64 AND content_sha256 NOT GLOB '*[^0-9a-f]*'", name="ck_managed_files_sha256"),
         CheckConstraint("width IS NULL OR (typeof(width) = 'integer' AND width > 0)", name="ck_managed_files_width"),
         CheckConstraint("height IS NULL OR (typeof(height) = 'integer' AND height > 0)", name="ck_managed_files_height"),
         CheckConstraint("channels IS NULL OR (typeof(channels) = 'integer' AND channels > 0)", name="ck_managed_files_channels"),
@@ -163,12 +153,10 @@ class ManagedFile(TimestampMixin, Base):
     stored_name_key: Mapped[str] = mapped_column(Text)
     file_format: Mapped[str] = mapped_column(Text)
     size_bytes: Mapped[int] = mapped_column(Integer)
-    content_sha256: Mapped[str] = mapped_column(Text)
     width: Mapped[int | None] = mapped_column(Integer)
     height: Mapped[int | None] = mapped_column(Integer)
     channels: Mapped[int | None] = mapped_column(Integer)
     pixel_representation: Mapped[PixelRepresentation] = mapped_column(Text)
-    cfa_pattern: Mapped[str | None] = mapped_column(Text)
     bit_depth: Mapped[int | None] = mapped_column(Integer)
     sample_type: Mapped[str | None] = mapped_column(Text)
     registered_fingerprint: Mapped[dict[str, object]] = mapped_column(JSON)

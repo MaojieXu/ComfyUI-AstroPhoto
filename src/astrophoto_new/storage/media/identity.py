@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from ...core.files import rename_noreplace, retry_file_operation
 from ...core.paths import validate_filename
 from .paths import check_directory
 
@@ -18,27 +18,17 @@ CHUNK_SIZE = 1024 * 1024
 @dataclass(frozen=True, slots=True)
 class FileIdentity:
     size_bytes: int
-    sha256: str
     modified_ns: int
     device: int
     inode: int
 
-    def as_json(self) -> dict[str, int | str]:
+    def as_json(self) -> dict[str, int]:
         return {
             "size_bytes": self.size_bytes,
-            "sha256": self.sha256,
             "modified_ns": self.modified_ns,
             "device": self.device,
             "inode": self.inode,
         }
-
-
-@dataclass(frozen=True, slots=True)
-class SourceFingerprint:
-    size_bytes: int
-    modified_ns: int
-    device: int
-    inode: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +63,7 @@ def list_directory_entries(directory: Path) -> list[tuple[str, FileIdentity]]:
 
 
 def verify_manifest(directory: Path, expected: Mapping[str, FileIdentity]) -> None:
-    actual = dict(list_directory_entries(directory))
-    if set(actual) != set(expected) or any(actual[name] != expected[name] for name in expected):
+    if dict(list_directory_entries(directory)) != expected:
         raise ValueError("Asset directory contents changed")
 
 
@@ -84,17 +73,11 @@ def verify_same_file(before, after) -> None:
 
 
 def file_identity(path: Path, *, single_link: bool) -> FileIdentity:
-    regular_file(path, single_link=single_link)
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        opened = os.fstat(stream.fileno())
-        regular_file(path, single_link=single_link)
-        verify_open_identity(regular_file(path, single_link=single_link), opened)
-        while chunk := stream.read(CHUNK_SIZE):
-            digest.update(chunk)
-    final = regular_file(path, single_link=single_link)
-    verify_open_identity(opened, final)
-    return FileIdentity(final.st_size, digest.hexdigest(), final.st_mtime_ns, final.st_dev, final.st_ino)
+    return identity_from_stat(regular_file(path, single_link=single_link))
+
+
+def identity_from_stat(info: os.stat_result) -> FileIdentity:
+    return FileIdentity(info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino)
 
 
 def regular_file(path: Path, *, single_link: bool = False):
@@ -109,23 +92,8 @@ def regular_file(path: Path, *, single_link: bool = False):
 
 
 def verify_open_identity(before, after) -> None:
-    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-    ):
+    if identity_from_stat(before) != identity_from_stat(after):
         raise ValueError("File identity changed during operation")
-
-
-def verify_source_identity(expected: SourceFingerprint, actual) -> None:
-    if (expected.size_bytes, expected.modified_ns, expected.device, expected.inode) != (
-        actual.st_size,
-        actual.st_mtime_ns,
-        actual.st_dev,
-        actual.st_ino,
-    ):
-        raise ValueError("Source fingerprint changed during read")
 
 
 def assert_identity(path: Path, expected: FileIdentity) -> None:
@@ -138,11 +106,39 @@ def assert_path_matches(path: Path, opened) -> None:
     verify_open_identity(opened, regular_file(path, single_link=True))
 
 
-def unlink_owned_file(path: Path, *, missing_ok: bool = False) -> None:
+def unlink_owned_file(path: Path, expected: FileIdentity, *, missing_ok: bool = False) -> None:
     try:
-        regular_file(path, single_link=True)
+        assert_identity(path, expected)
     except FileNotFoundError:
         if missing_ok:
             return
         raise
     path.unlink()
+
+
+def remove_partial(path: Path, opened: os.stat_result) -> None:
+    """An incomplete write has no final size or timestamp. Require its original handle identity."""
+    try:
+        current = regular_file(path, single_link=True)
+    except FileNotFoundError:
+        return
+    verify_same_file(opened, current)
+    path.unlink()
+
+
+def written_identity(path: Path, opened: os.stat_result, size: int) -> FileIdentity:
+    # Windows finalizes modification time when the last writer closes.
+    info = regular_file(path, single_link=True)
+    verify_same_file(opened, info)
+    if info.st_size != size:
+        raise OSError("File size changed during write")
+    return identity_from_stat(info)
+
+
+def move_owned_file(source: Path, destination: Path, expected: FileIdentity) -> None:
+    def move() -> None:
+        assert_identity(source, expected)
+        rename_noreplace(source, destination)
+
+    retry_file_operation(move)
+    assert_identity(destination, expected)

@@ -40,11 +40,11 @@ features/equipment/
 | api、host | api 只处理通信，不依赖宿主实现或业务。host 适配公开宿主能力，可用 api。 |
 | shared、runtime | shared 负责通用 UI，只依赖基础组件、翻译等通用资源。runtime 可使用 api、host 和 shared，不引用业务页面。 |
 | features | 消费基础层和本模块实现。跨模块通过页面组合、参数和事件协作，避免读取其他模块的内部状态。app 负责注册和装配。 |
-| 组合入口 | Sidebar 组合页签、任务栏和 MCP 浮层。AssetsPage 组合校准与拍摄会话。其余共享需求先确定所有者与公开契约。 |
+| 组合入口 | Sidebar 组合页签、任务栏和 MCP 浮层。AssetsPage 承载单一素材库。 |
 
 ## 过渡边界与自动检查
 
-素材库只读取正式 API。项目、校准库、拍摄会话的临时展示可读取明确标注的 preview。接入真实业务时，同批移除对应示例依赖、模拟服务、旧解析、翻译及专属测试。最后一个使用者移除后删除共享样例。失败、空库、断线和无权限时展示实际状态，不回退为示例。resourceBrowser.css 是资源目录组件共享的 scoped 布局，不放单页样式。
+素材与项目共用 AssetLibrary 的详情、预览、编辑和导入流程。项目通过 browser 插槽接入 OrganizationTree。素材直接按媒体类型浏览，按帧类型、角色和拍摄参数查找校准素材。失败、空库和断线均展示真实状态。
 
 [ESLint](../../src/frontend_new/eslint.config.mjs) 检查生产源码的静态导入方向。目录归属、业务语义和必要性仍须人工核对。迁移时连同相邻测试移动，核对收集环境并更新引用，不保留旧路径转发。
 

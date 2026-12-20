@@ -1,5 +1,6 @@
 import { isRecord } from '@/api/errors'
-import type { AssetDetail, AssetFile, AssetPage, AssetSummary, FilePage, MediaType, ReferencePage, SourcePage } from '../model/types'
+import { isAssetReference } from '@/api/media/mediaSchema'
+import type { AssetDetail, AssetFile, AssetPage, AssetRelation, AssetSummary, FilePage, MediaType, ReferencePage, SourcePage } from '../model/types'
 
 function isId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
@@ -30,6 +31,9 @@ export function parseAssetSummary(value: unknown): AssetSummary {
     || typeof value.created_at_utc !== 'string' || typeof value.updated_at_utc !== 'string'
     || !(value.target === null || typeof value.target === 'string') || !(value.captured_at === null || typeof value.captured_at === 'string')
     || !(value.filter_id === null || isId(value.filter_id))
+    || !isFiniteOrNull(value.gain) || !isFiniteOrNull(value.temperature_c)
+    || !(value.bin === null || isId(value.bin))
+    || !(value.primary_optics_name === null || typeof value.primary_optics_name === 'string')
     || !(value.camera_name === null || typeof value.camera_name === 'string')
     || !(value.filter_name === null || typeof value.filter_name === 'string')
     || !isFiniteOrNull(value.exposure_s) || !isFiniteOrNull(value.total_exposure_s) || !isFiniteOrNull(value.unexcluded_exposure_s)
@@ -49,7 +53,6 @@ export function parseAssetPage(value: unknown): AssetPage {
 export function parseAssetDetail(value: unknown, id?: number): AssetDetail {
   const summary = parseAssetSummary(value)
   if (!isRecord(value) || (id !== undefined && summary.id !== id)
-    || !(value.calibration_enabled === null || typeof value.calibration_enabled === 'boolean')
     || !(value.notes === null || typeof value.notes === 'string') || ![value.camera_id, value.primary_optics_id, value.equipment_setup_id].every(item => item === null || isId(item))
     || !isRecord(value.capture_fields) || !(value.equipment_snapshot === null || isRecord(value.equipment_snapshot))
     || typeof value.read_state !== 'string' || !readStates.includes(value.read_state) || !isCount(value.size_bytes)) {
@@ -76,10 +79,13 @@ export function parseFilePage(value: unknown, id: number, version: number): File
   return { asset_id: id, row_version: version, total: value.total, excluded_count: value.excluded_count, items: value.items.map(parseFile), next_cursor: value.next_cursor }
 }
 
-export function parseReferencePage(value: unknown, id: number): ReferencePage {
-  if (!isRecord(value) || value.asset_id !== id || !isCount(value.row_version) || !isRecord(value.counts)
-    || !Array.isArray(value.items) || !isCount(value.total) || !isCursor(value.next_cursor)) throw new TypeError('Invalid asset references')
-  return value as unknown as ReferencePage
+export function parseReferencePage(value: unknown, id: number, relation: AssetRelation): ReferencePage {
+  if (!isRecord(value) || value.asset_id !== id || !isId(value.row_version) || !isRecord(value.counts)
+    || !isCount(value.total) || value.counts[relation] !== value.total || !isCursor(value.next_cursor)
+    || !Array.isArray(value.items) || !value.items.every(isAssetReference) || !value.items.every(item => item.relation === relation))
+    throw new TypeError('Invalid asset references')
+  return { asset_id: id, row_version: value.row_version, counts: { [relation]: value.total },
+    items: value.items, total: value.total, next_cursor: value.next_cursor }
 }
 
 export function parseSourcePage(value: unknown, id: number): SourcePage {

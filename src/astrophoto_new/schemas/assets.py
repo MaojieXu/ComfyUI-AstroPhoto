@@ -44,11 +44,11 @@ def _nonempty_unique(values: list[object]) -> list[object]:
 
 
 CalibrationState = Literal["calibrated", "uncalibrated", "undeclared"]
-AssetSort = Literal["name", "captured", "created", "updated"]
+AssetSort = Literal["name", "captured", "created", "updated", "exposure_s", "gain", "temperature_c"]
 AssetSearchView = Literal["compact", "summary"]
 AssetReadState = Literal["unchecked", "readable", "partial", "missing", "unavailable", "changed"]
-AssetRelation = Literal["derived_result"]
-StatisticsGroup = Literal["filter"]
+AssetRelation = Literal["derived_result", "project"]
+StatisticsGroup = Literal["filter", "frame_type_role"]
 SampleType = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
 AssetName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256), AfterValidator(_single_line)]
 SearchText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=256), AfterValidator(_single_line_or_empty)]
@@ -67,6 +67,12 @@ IdempotencyKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128
 class AssetFilters(InputModel):
     """Normalized shared filters. Protocol adapters parse their wire formats first."""
 
+    exposure_s: PositiveFinite | MISSING = MISSING
+    gain: FiniteNumber | MISSING = MISSING
+    temperature_c: FiniteNumber | MISSING = MISSING
+    bin: PositiveCount | MISSING = MISSING
+    asset_ids: list[ResourceId] | MISSING = MISSING
+
     media_type: list[AssetMediaType] | MISSING = MISSING
     frame_type: list[FrameType] | MISSING = MISSING
     role: list[AssetRole] | MISSING = MISSING
@@ -79,10 +85,12 @@ class AssetFilters(InputModel):
     filter_id: list[ResourceId] | MISSING = MISSING
     captured_from: OffsetTimestamp | MISSING = MISSING
     captured_before: OffsetTimestamp | MISSING = MISSING
+    project_id: ResourceId | MISSING = MISSING
+    project_folder_id: ResourceId | MISSING = MISSING
 
     @model_validator(mode="after")
     def validate_filters(self) -> Self:
-        for name in ("media_type", "frame_type", "role", "calibration_state", "filter_id"):
+        for name in ("asset_ids", "media_type", "frame_type", "role", "calibration_state", "filter_id"):
             values = getattr(self, name)
             if values is not MISSING:
                 _nonempty_unique(values)
@@ -103,13 +111,10 @@ class AssetQuery(AssetFilters):
     limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
 
 
-class AssetSearchQuery(AssetFilters):
+class AssetSearchQuery(AssetQuery):
     """MCP search projection, whose default page is intentionally compact."""
 
-    sort: AssetSort = "created"
-    direction: SortDirection = "desc"
     view: AssetSearchView = "compact"
-    after: OpaqueToken | MISSING = MISSING
     limit: int = Field(default=10, ge=1, le=MAX_PAGE_SIZE)
 
 
@@ -198,7 +203,6 @@ class AssetPatch(InputModel):
     filter_id: ResourceId | None | MISSING = MISSING
     equipment_basis: EquipmentBasis | MISSING = MISSING
     historical: bool = False
-    confirmation: Confirmation | MISSING = MISSING
 
     @model_validator(mode="after")
     def validate_changes(self) -> Self:
@@ -206,7 +210,6 @@ class AssetPatch(InputModel):
             "expected_version",
             "equipment_basis",
             "historical",
-            "confirmation",
         }
         if self.capture_fields is not MISSING and not self.capture_fields.model_fields_set:
             changes.discard("capture_fields")
@@ -219,21 +222,6 @@ class AssetPatch(InputModel):
             raise PydanticCustomError("unexpected_equipment_basis", "equipment_basis requires an equipment change")
         if self.historical and self.equipment_basis is MISSING:
             raise PydanticCustomError("equipment_basis_required", "Historical selection requires equipment_basis")
-        if self.confirmation is not MISSING and not changes.intersection({"frame_type", "role", "is_calibrated"}):
-            raise PydanticCustomError("unexpected_confirmation", "confirmation requires a classification change")
-        return self
-
-
-class ClassificationInput(InputModel):
-    expected_version: RowVersion
-    frame_type: FrameType | None | MISSING = MISSING
-    role: AssetRole | MISSING = MISSING
-    is_calibrated: bool | None | MISSING = MISSING
-
-    @model_validator(mode="after")
-    def require_classification_change(self) -> Self:
-        if not self.model_fields_set.intersection({"frame_type", "role", "is_calibrated"}):
-            raise PydanticCustomError("empty_patch", "Provide a classification change")
         return self
 
 
@@ -271,6 +259,10 @@ class AssetSummary(OutputModel):
     target: AssetTarget | None
     captured_at: UtcTimestamp | None
     filter_id: ResourceId | None
+    gain: FiniteNumber | None
+    temperature_c: FiniteNumber | None
+    bin: PositiveCount | None
+    primary_optics_name: str | None
     camera_name: str | None
     filter_name: str | None
     exposure_s: PositiveFinite | None
@@ -304,7 +296,6 @@ class EquipmentSnapshot(OutputModel):
 
 
 class AssetDetail(AssetSummary):
-    calibration_enabled: bool | None
     notes: Notes
     camera_id: ResourceId | None
     primary_optics_id: ResourceId | None
@@ -321,7 +312,6 @@ class FileMediaProperties(OutputModel):
     channels: PositiveCount | None
     bit_depth: PositiveCount | None
     pixel_representation: PixelRepresentation
-    cfa_pattern: str | None
     sample_type: SampleType | None
 
 
@@ -355,16 +345,25 @@ class FilePage(OutputModel):
 
 
 class AssetReference(OutputModel):
-    relation: AssetRelation
+    relation: Literal["derived_result"]
     id: ResourceId
     name: AssetName
+
+
+class ProjectReference(OutputModel):
+    relation: Literal["project"]
+    project_id: ResourceId
+    reference_id: ResourceId
+    folder_id: ResourceId
+    name: str
+    folder_path: list[str]
 
 
 class ReferencePage(OutputModel):
     asset_id: ResourceId
     row_version: RowVersion
     counts: dict[AssetRelation, NonNegativeInt]
-    items: list[AssetReference]
+    items: list[AssetReference | ProjectReference]
     total: NonNegativeInt
     next_cursor: str | None
 
@@ -405,9 +404,14 @@ class AssetStatisticsGroup(AssetStatisticsTotal):
     filter_name: AssetName | None
 
 
+class FrameRoleStatistics(AssetStatisticsTotal):
+    frame_type: FrameType | None
+    role: AssetRole
+
+
 class AssetStatistics(OutputModel):
     totals: AssetStatisticsTotal
-    groups: list[AssetStatisticsGroup]
+    groups: list[AssetStatisticsGroup | FrameRoleStatistics]
 
 
 class AssetDeletionImpact(OutputModel):
@@ -418,7 +422,7 @@ class AssetDeletionImpact(OutputModel):
     estimated_bytes: NonNegativeInt
     blockers: list[str]
     affected_results: list[ResourceId]
-    references: list[AssetReference]
+    references: list[AssetReference | ProjectReference]
     missing_file_ids: list[ResourceId]
     confirmation: Confirmation | MISSING = MISSING
 
@@ -479,18 +483,3 @@ class ResolvedFiles(OutputModel):
 class OpenFolderResult(OutputModel):
     asset_id: ResourceId
     opened: bool
-
-
-class ClassificationRelation(OutputModel):
-    purpose: str
-    master_asset_id: ResourceId
-    row_version: RowVersion
-
-
-class ClassificationImpact(OutputModel):
-    asset_id: ResourceId
-    row_version: RowVersion
-    kept: list[ClassificationRelation]
-    removed: list[ClassificationRelation]
-    blockers: list[str]
-    confirmation: Confirmation | MISSING = MISSING

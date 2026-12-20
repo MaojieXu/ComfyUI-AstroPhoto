@@ -1,10 +1,10 @@
 import { isRecord } from '@/api/errors'
-import type { FrameType, MediaType, Role } from '@/api/media/mediaTypes'
+import type { AssetReference, FrameType, MediaType, RepairPreview, Role } from '@/api/media/mediaTypes'
 import type { AcceptedOperation, AppendReceipt, AssetDeletionImpact, CancelReceipt, DeleteReceipt, ExportReceipt, FrameDeleteReceipt, FrameDeletionImpact, ImportOperationReceipt, ImportPlan, ImportReceipt, MediaCapabilities, OpenFolderResult, OperationDetail, OperationPage, OperationSummary, PlanItem } from '@/api/media/mediaTypes'
 
 const mediaTypes: MediaType[] = ['image', 'sequence', 'video']
 const planStates = ['checking', 'ready', 'blocked']
-const actions = ['checking', 'copy', 'to_fits', 'blocked']
+const actions = ['checking', 'copy', 'to_fits', 'to_ser', 'blocked']
 const operationKinds = ['import', 'export', 'delete', 'delete_frame', 'repair', 'publish']
 const operationStates = ['queued', 'running', 'completed', 'partial', 'failed', 'paused', 'blocked', 'cancelled', 'unconfirmed']
 const frameTypes: FrameType[] = ['light', 'dark', 'dark_flat', 'flat', 'bias', 'unknown']
@@ -81,7 +81,9 @@ function parsePlanItem(value: unknown): PlanItem {
 export function parseImportPlan(value: unknown): ImportPlan {
   if (!isRecord(value) || typeof value.preview_id !== 'string' || !value.preview_id
     || !planStates.includes(String(value.state)) || !mediaTypes.includes(value.media_type as MediaType)
-    || !count(value.ignored_count) || !count(value.input_file_count) || !count(value.planned_asset_count)
+    || !count(value.ignored_count) || !count(value.input_file_count)
+    || (value.project_target != null && (!isRecord(value.project_target) || !id(value.project_target.project_id) || !id(value.project_target.folder_id)))
+    || !count(value.planned_asset_count)
     || !optionalBytes(value.estimated_peak_bytes) || !optionalBytes(value.available_bytes)
     || typeof value.allowed !== 'boolean' || !strings(value.blockers) || !strings(value.warnings)
     || !(value.expires_at_utc === undefined || value.expires_at_utc === null || typeof value.expires_at_utc === 'string')
@@ -93,6 +95,17 @@ export function parseImportPlan(value: unknown): ImportPlan {
     || !(value.next_cursor === null || (typeof value.next_cursor === 'string' && value.next_cursor.length > 0)))
     throw new TypeError('Invalid import plan')
   return { ...value, items: value.items.map(parsePlanItem) } as ImportPlan
+}
+
+export function parseRepairPreview(value: unknown): RepairPreview {
+  if (!isRecord(value) || !id(value.asset_id) || !id(value.file_id) || !id(value.expected_version)
+    || typeof value.filename !== 'string' || !value.filename.trim()
+    || !id(value.width) || !id(value.height) || !id(value.channels) || !id(value.bit_depth)
+    || typeof value.sample_type !== 'string' || !value.sample_type.trim()
+    || !(value.frame_count == null || id(value.frame_count))
+    || typeof value.confirmation !== 'string' || !value.confirmation.trim())
+    throw new TypeError('Invalid repair preview')
+  return value as unknown as RepairPreview
 }
 
 export function parseAcceptedOperation(value: unknown): AcceptedOperation {
@@ -114,9 +127,13 @@ export function parseOperationSummary(value: unknown): OperationSummary {
   return value as unknown as OperationSummary
 }
 
+function validRetryUnits(value: unknown): boolean {
+  return Array.isArray(value) && value.every(count)
+}
+
 export function parseOperationDetail(value: unknown): OperationDetail {
   parseOperationSummary(value)
-  if (!isRecord(value) || !Array.isArray(value.retryable_units) || !value.retryable_units.every(count)
+  if (!isRecord(value) || !validRetryUnits(value.retryable_units)
     || !(value.resource_id === undefined || value.resource_id === null || id(value.resource_id))
     || !(value.result === undefined || value.result === null || isRecord(value.result)))
     throw new TypeError('Invalid operation detail')
@@ -131,7 +148,9 @@ export function parseCancelReceipt(value: unknown): CancelReceipt {
 
 export function parseImportReceipt(value: unknown): ImportReceipt {
   parseOperationSummary(value)
-  if (!isRecord(value) || !count(value.planned_asset_count) || !count(value.created_count)
+  if (!isRecord(value) || value.kind !== 'import' || !validRetryUnits(value.retryable_units)
+    || !count(value.planned_asset_count) || !count(value.created_count)
+    || (value.project_skipped_count !== undefined && !count(value.project_skipped_count))
     || !count(value.failed_count) || !count(value.remaining_count)
     || !Array.isArray(value.created) || !Array.isArray(value.failed) || !Array.isArray(value.remaining)
     || !value.remaining.every(count)
@@ -142,7 +161,7 @@ export function parseImportReceipt(value: unknown): ImportReceipt {
 
 export function parseAppendReceipt(value: unknown): AppendReceipt {
   parseOperationSummary(value)
-  if (!isRecord(value) || !id(value.asset_id)
+  if (!isRecord(value) || value.kind !== 'import' || !validRetryUnits(value.retryable_units) || !id(value.asset_id)
     || !(value.expected_version === null || id(value.expected_version))
     || !(value.added_count === null || count(value.added_count))
     || !(value.file_count === null || count(value.file_count))
@@ -157,17 +176,24 @@ export function parseImportOperationReceipt(value: unknown): ImportOperationRece
 
 export function parseExportReceipt(value: unknown): ExportReceipt {
   parseOperationSummary(value)
-  if (!isRecord(value) || !id(value.asset_id) || !count(value.file_count) || !count(value.copied_count)
+  if (!isRecord(value) || value.kind !== 'export' || !id(value.asset_id) || !count(value.file_count) || !count(value.copied_count)
     || !count(value.verified_bytes) || !(value.output_name === undefined || value.output_name === null || typeof value.output_name === 'string'))
     throw new TypeError('Invalid export receipt')
   return value as unknown as ExportReceipt
+}
+
+export function isAssetReference(value: unknown): value is AssetReference {
+  if (!isRecord(value) || typeof value.name !== 'string' || !value.name.trim()) return false
+  if (value.relation === 'derived_result') return id(value.id)
+  return value.relation === 'project' && id(value.project_id) && id(value.reference_id) && id(value.folder_id)
+    && strings(value.folder_path) && value.folder_path.every(part => !!part.trim())
 }
 
 export function parseAssetDeletionImpact(value: unknown): AssetDeletionImpact {
   if (!isRecord(value) || !id(value.asset_id) || !count(value.row_version) || value.row_version < 1
     || typeof value.allowed !== 'boolean' || !count(value.managed_file_count) || !count(value.estimated_bytes)
     || !strings(value.blockers) || !Array.isArray(value.affected_results) || !value.affected_results.every(id)
-    || !Array.isArray(value.references) || !value.references.every(item => isRecord(item) && typeof item.relation === 'string' && id(item.id) && typeof item.name === 'string')
+    || !Array.isArray(value.references) || !value.references.every(isAssetReference)
     || !Array.isArray(value.missing_file_ids) || !value.missing_file_ids.every(id)
     || !(value.confirmation === undefined || typeof value.confirmation === 'string'))
     throw new TypeError('Invalid asset deletion impact')

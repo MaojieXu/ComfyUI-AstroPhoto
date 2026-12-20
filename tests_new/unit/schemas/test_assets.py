@@ -27,6 +27,10 @@ def test_asset_filters_preserve_omission_and_normalize_search():
 @pytest.mark.parametrize(
     "field,value",
     [
+        ("exposure_s", 0),
+        ("gain", float("nan")),
+        ("temperature_c", float("inf")),
+        ("bin", 1.5),
         ("media_type", []),
         ("media_type", ["sequence", "sequence"]),
         ("frame_type", ["star"]),
@@ -159,6 +163,8 @@ def test_asset_patch_requires_real_changes_and_equipment_basis():
         AssetPatch(expected_version=2, name="Ha", equipment_basis={"devices": []})
     with pytest.raises(ValidationError):
         AssetPatch(expected_version=2, notes="text", confirmation="unused")
+    with pytest.raises(ValidationError):
+        AssetPatch(expected_version=2, frame_type="dark", confirmation="unused")
 
 
 def test_asset_patch_rejects_duplicate_equipment_versions_and_internal_fields():
@@ -189,6 +195,10 @@ def test_output_schema_requires_explicit_nullable_projection_and_omits_missing_c
         "target": None,
         "captured_at": None,
         "filter_id": None,
+        "gain": None,
+        "temperature_c": None,
+        "bin": None,
+        "primary_optics_name": None,
         "camera_name": None,
         "filter_name": None,
         "exposure_s": None,

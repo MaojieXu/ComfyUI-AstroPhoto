@@ -6,10 +6,11 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from aiohttp import web
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from ...core.concurrency import run_blocking
 from ...core.config.http import MEDIA_MANIFEST_JSON_LIMIT
+from ...core.config.media import MAX_MEDIA_PLAN_ITEMS
 from ...domain.operations import OperationCallerScope
 from ...schemas.common import Empty, IdPath, InputModel
 from ...schemas.media import (
@@ -34,7 +35,7 @@ from ...services.media.access import capabilities
 from ...services.media.imports.commit import commit
 from ...services.media.imports.preview import preview, read_plan, revoke_plan
 from ...services.media.imports.retry import retry_import
-from ...services.media.imports.uploads import begin_upload, finish_upload, release_upload
+from ...services.media.imports.uploads import begin_upload, finish_upload, release_uploads
 from ...services.media.operations import cancel
 from ...services.media.receipts import import_receipt, lookup_operation, operation_detail, operation_page
 from ..dependencies import Scope, require_services
@@ -52,8 +53,8 @@ class PreviewPath(InputModel):
     id: PreviewId
 
 
-class UploadPath(InputModel):
-    id: UploadId
+class UploadRelease(InputModel):
+    upload_ids: list[UploadId] = Field(min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
 
 
 def import_routes() -> list[JsonRoute | NativeRoute]:
@@ -100,13 +101,14 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             scope=Scope.STORAGE,
         ),
         _route(
-            method="DELETE",
-            path="/asset-uploads/{id}",
-            path_model=UploadPath,
-            body_limit=0,
+            method="POST",
+            path="/asset-uploads/release",
+            body_model=UploadRelease,
+            body_limit=MEDIA_MANIFEST_JSON_LIMIT,
+            body_required=True,
             response_model=None,
             status=204,
-            action=lambda ctx, data: release_upload(require_services(ctx).media, data.path.id, caller_scope=_scope(ctx)),
+            action=lambda ctx, data: release_uploads(require_services(ctx).media, set(data.body.upload_ids), caller_scope=_scope(ctx)),
         ),
         _route(
             method="POST",

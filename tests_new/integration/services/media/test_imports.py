@@ -1,5 +1,8 @@
 from threading import Event
 
+from unittest.mock import patch
+
+from astrophoto_new.core.config.media import MediaSettings
 from sqlalchemy import select
 from tests_new.integration.services.media.helpers import create_asset_file
 
@@ -13,7 +16,6 @@ from astrophoto_new.schemas.media import (
     PlanSelectionSource,
     SequenceFrameSource,
 )
-from astrophoto_new.services.media import decoding
 from astrophoto_new.services.media.imports.commit import commit
 from astrophoto_new.services.media.imports.preview import preview
 from astrophoto_new.services.media.receipts import import_receipt, operation_detail
@@ -77,7 +79,7 @@ def test_sequence_import_preserves_one_asset_with_ordered_file_identities(make_m
     with database.read() as session:
         rows = list(session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset_id).order_by(ManagedFile.position)))
         frame_id = rows[1].id
-        row_data = [(row.position, row.original_filename, row.stored_filename, row.content_sha256) for row in rows]
+        row_data = [(row.position, row.original_filename, row.stored_filename, row.registered_fingerprint) for row in rows]
     detail = service.assets.get(asset_id)
     assert receipt.created_count == 1
     assert receipt.created[0].media_type == "sequence"
@@ -99,47 +101,21 @@ def test_sequence_import_preserves_one_asset_with_ordered_file_identities(make_m
     assert receipt.created[0].file_count == detail.file_count == len(rows) == 2
     assert [position for position, _, _, _ in row_data] == [0, 1]
     assert [original for _, original, _, _ in row_data] == ["Light_1.fit", "Light_2.fit"]
-    for path, (_, _, stored_filename, expected_sha256) in zip((first, second), row_data, strict=True):
+    for path, (_, _, stored_filename, expected_identity) in zip((first, second), row_data, strict=True):
         stored = service.files.asset_directory("sequence", "Ordered Lights") / stored_filename
         assert stored.read_bytes() == path.read_bytes()
         assert (
-            media_reading.inspect(service.files, service.files.asset_relative_key("sequence", "Ordered Lights", stored_filename)).sha256
-            == expected_sha256
+            media_reading.inspect(service.files, service.files.asset_relative_key("sequence", "Ordered Lights", stored_filename)).as_json()
+            == expected_identity
         )
 
 
-def test_video_ser_import_registers_one_raw_file_without_splitting_frames(make_media, tmp_path, monkeypatch):
+def test_video_ser_import_registers_one_standardized_file(make_media, tmp_path):
+    import struct
+
     source = tmp_path / "capture.ser"
-    source.write_bytes(b"SER-RAW-CONTENT")
-
-    def probe_ser(path, media_type, *, max_probe_units):
-        facts = decoding.MediaFacts(
-            file_format="ser",
-            size_bytes=path.stat().st_size,
-            width=2,
-            height=2,
-            channels=1,
-            pixel_representation="mono",
-            cfa_pattern=None,
-            bit_depth=8,
-            sample_type="uint8",
-            media_properties={"frame_count": 3, "decode_status": "not_decoded"},
-        )
-        return decoding.ProbeResult(
-            action="copy",
-            source_format="ser",
-            internal_format="ser",
-            pixel_representation="mono",
-            source_bit_depth=8,
-            linearity="unknown",
-            media_properties=facts.media_properties,
-            estimated_output_bytes=facts.size_bytes,
-            warnings=("codec_not_decoded",),
-            blockers=(),
-            facts=facts,
-        )
-
-    monkeypatch.setattr(decoding, "probe", probe_ser)
+    header = struct.pack("<14s7I120sQQ", b"LUCAM-RECORDER", 0, 8, 0, 2, 2, 8, 3, b"observer", 0, 0)
+    source.write_bytes(header + bytes(range(12)))
     service, runner = make_media()
     plan = preview(
         service,
@@ -158,7 +134,9 @@ def test_video_ser_import_registers_one_raw_file_without_splitting_frames(make_m
     assert receipt.created_count == 1
     assert receipt.created[0].media_type == detail.media_type == "video"
     assert receipt.created[0].file_count == detail.file_count == 1
-    assert (service.files.asset_directory("video", "Raw Capture") / "capture.ser").read_bytes() == source.read_bytes()
+    stored = (service.files.asset_directory("video", "Raw Capture") / "capture.ser").read_bytes()
+    assert stored[178:] == bytes(range(12)) and stored[18:22] == bytes(4)
+    assert b"observer" not in stored and source.read_bytes() == header + bytes(range(12))
 
 
 def test_preflight_rejects_a_source_that_changes_before_publication(make_media, tmp_path, fits_probe):
@@ -209,6 +187,31 @@ def test_library_images_copy_prefills_common_values_and_records_provenance(make_
         provenance_sources = [(row.source_asset_id, row.source_file_id) for row in provenance]
     assert len(provenance) == 1
     assert provenance_sources[0][0] == source_id
+
+
+def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media, database, fits_probe):
+    service, runner = make_media(MediaSettings(import_checkpoint_files=2))
+    items = []
+    for i in range(5):
+        asset_id, _, version = create_asset_file(database, service.files, name=f"Image{i}", filename=f"file{i}.fit")
+        items.append({"asset_id": asset_id, "expected_version": version})
+    source = LibraryImagesSource(kind="images", items=items)
+    for name in ("Original", "Replaced"):
+        plan = preview(service, MediaImportInput(media_type="sequence", source=source, name=name))
+        assert plan.allowed
+        op = commit(service, plan.preview_id, name).operation_id
+        if name == "Replaced":
+            (service.files.asset_directory("image", "Image3") / "file3.fit").write_bytes(b"wrong pixels")
+        with patch.object(database, "read", wraps=database.read) as reads:
+            runner.jobs[op](OperationControl(Event(), Event()))
+        result = import_receipt(service, op)
+        if name == "Original":
+            # One cancellation read, three bounded source snapshots and no completion reread.
+            assert reads.call_count <= 4
+            assert result.created[0].file_count == 5
+        else:
+            assert result.status == "failed"
+            assert not service.files.asset_directory("sequence", name).exists()
 
 
 def test_sequence_append_adds_files_to_existing_asset_once(make_media, database, tmp_path, fits_probe):

@@ -28,9 +28,8 @@ def managed_file(asset_id: int, **overrides) -> ManagedFile:
         "stored_name_key": "frame.fits",
         "file_format": "fits",
         "size_bytes": 1,
-        "content_sha256": "a" * 64,
         "pixel_representation": "unknown",
-        "registered_fingerprint": {},
+        "registered_fingerprint": {"size_bytes": 1, "modified_ns": 2, "device": 3, "inode": 4},
         "media_properties": {},
         "conversion": {},
     }
@@ -56,6 +55,12 @@ def test_fresh_database_registers_asset_tables_and_reopens_without_changing_equi
         assert validate_database(reopened, "first").foreign_keys
         with Session(reopened) as session:
             assert session.scalar(select(Asset.name)) == "Nebula"
+            assert session.scalar(select(ManagedFile.registered_fingerprint)) == {
+                "size_bytes": 1,
+                "modified_ns": 2,
+                "device": 3,
+                "inode": 4,
+            }
     finally:
         reopened.dispose()
 
@@ -76,7 +81,6 @@ def test_asset_checks_enums_master_eligibility_and_numeric_domains(engine):
         asset(media_type="still"),
         asset(origin="legacy"),
         asset(role="master", media_type="video"),
-        asset(role="master", frame_type="dark"),
         asset(frame_type="luminance"),
         asset(exposure_s=0),
         asset(gain=float("inf")),
@@ -92,8 +96,8 @@ def test_asset_checks_enums_master_eligibility_and_numeric_domains(engine):
     with Session(engine) as session, session.begin():
         session.add_all(
             [
-                asset(name="Ordinary", name_key="ordinary", role="capture", calibration_enabled=None),
-                asset(name="Master", name_key="master", role="master", frame_type="dark", calibration_enabled=False),
+                asset(name="Ordinary", name_key="ordinary", role="capture"),
+                asset(name="Master", name_key="master", role="master", frame_type="dark"),
             ]
         )
 
@@ -111,7 +115,6 @@ def test_managed_file_constraints_and_asset_cascade(engine):
 
     invalid = [
         managed_file(asset_id, position=-1),
-        managed_file(asset_id, position=0, content_sha256="not-a-hash"),
         managed_file(asset_id, position=1),
         managed_file(asset_id, position=2, stored_filename="..\\outside.fits"),
         managed_file(asset_id, position=3, width=0),

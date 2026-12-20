@@ -33,9 +33,11 @@
 
 1. [HTTP 读取](http.md)先处理来源、预算、UTF-8 和 JSON 对象形状。空正文、显式空对象和字段值 null 含义各自声明。查询参数从字符串进入 QueryModel，重复键由请求层拒绝。
 2. InputModel 严格校验 Python 值并拒绝额外字段。HTTP 与 MCP 共享契约时，对照两端实际传入值，尤其是布尔值、整数、日期和 UUID。严格模式下 `model_validate_json` 与 `model_validate` 的转换结果可能不同。需要字符串格式时显式声明并测试该格式。
-3. 优先使用 Pydantic V2 的 Field、Annotated、Literal 和校验器。部分更新用 [MISSING](https://pydantic.dev/docs/validation/latest/concepts/types/#missing-sentinel) 表达省略，model_fields_set 核对调用者提交的字段。模型检查输入结构与局部字段关系。入口授权、服务核对与数据库约束按[校验职责](services.md#校验职责)分工。
+3. 优先使用 Pydantic V2 的 Field、Annotated、Literal 和校验器。部分更新用 [MISSING](https://pydantic.dev/docs/validation/latest/concepts/types/#missing-sentinel) 表达省略，model_fields_set 核对调用者提交的字段。模型检查输入结构与局部字段关系。入口授权、服务核对与数据库约束按[分层校验职责](../contracts.md#分层校验职责)分工。
 4. ValidationError 的 loc 可能包含未声明的原始键。只公开允许的字段名与原因，不将原始错误直接发给客户端或写入日志。
 5. 输出先按声明模型校验，再进行序列化。HTTP 路由装配时创建 TypeAdapter，按公开别名投影并追加请求编号。MCP 按操作输出模型投影。单独调用 dump_json 不能代替校验。已提交写入使用[公共回执](../../src/astrophoto_new/core/receipts.py)，不直接序列化内部引用。
+
+同一页长范围、ID 上限或字段互斥关系由共享类型或模型定义。HTTP 处理十进制文本，MCP 处理工具专属参数。需要重新构造模型时，说明哪些字段的表示或可信来源发生了变化。对同一输出实例的复验先核对构造后的写入、嵌套对象、输出白名单和提交后错误处理，再用实际载荷测量。
 
 ## 设备与组合的共享契约
 

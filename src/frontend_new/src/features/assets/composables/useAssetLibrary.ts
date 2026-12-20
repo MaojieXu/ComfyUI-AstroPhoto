@@ -6,8 +6,8 @@ import { useAssetDetail } from './useAssetDetail'
 import { useAssetEdit } from './useAssetEdit'
 import { useAssetSelection } from './useAssetSelection'
 
-export function useAssetLibrary(owner: Owner, sync: Sync, active: Ref<boolean>) {
-  const browse = useAssetBrowse(owner, sync, active)
+export function useAssetLibrary(owner: Owner, sync: Sync, active: Ref<boolean>, browseMedia = true) {
+  const browse = useAssetBrowse(owner, sync, active, browseMedia)
   const details = useAssetDetail(owner, sync, active)
   const { selectedId, selectedMatch, currentDetail } = details
   const selectedInstance = ref<string>()

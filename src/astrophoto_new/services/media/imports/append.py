@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import batched
+
 from sqlalchemy import func, select
 
 from ....core.error_catalog import ErrorCode
@@ -17,17 +19,17 @@ from ....database.repositories.assets import (
     update_operation_item,
 )
 from ....database.session import ChangeScope
-from ....storage.media import FileIdentity, StagedFile
-from ....storage.media import deletions as media_deletions
+from ....storage.media import FileIdentity, PublishedFile, StagedFile
 from ....storage.media import publication as media_publication
 from ....storage.media import reading as media_reading
-from ....storage.media import staging as media_staging
+from ..decoding import MediaFacts
 from ..imports.models import _Entry, _Plan
-from ..imports.sources import _verify_library_source
-from ..operations import _mark_cleanup_pending, _OperationCancelled, _update_item, _update_state
+from ..imports.sources import _library_checks, _verify_library_source
+from ..operations import _mark_cleanup_pending, _OperationCancelled, _set_item, _update_state
+from ..recovery.imports import discard_append_file
 from ..runner import OperationControl
 from ..runtime import MediaRuntime
-from .prepare import prepare_file
+from .prepare import TakeConversion, prepare_file
 
 
 def _append_unit(
@@ -36,74 +38,75 @@ def _append_unit(
     plan: _Plan,
     entries: list[_Entry],
     control: OperationControl,
+    take: TakeConversion,
 ) -> dict[str, object]:
     if plan.append_target_id is None or plan.append_target_version is None or plan.append_before_count is None:
         raise ValueError("Append plan has no target snapshot")
     first = entries[0]
     if first.asset_name is None:
         raise ValueError("Append plan has no target name")
-    _verify_append_target(runtime, plan)
-    _update_state(runtime, operation_id, status="running", phase="preparing")
-    staged_rows: list[tuple[_Entry, StagedFile, object, dict[str, object]]] = []
-    unpublished: list[StagedFile] = []
-    published_rows: list[tuple[_Entry, object, object, dict[str, object]]] = []
+    checkpoint = runtime.settings.import_checkpoint_files
+    staged_rows: list[tuple[_Entry, StagedFile, MediaFacts, dict[str, object]]] = []
+    published_rows: list[tuple[_Entry, PublishedFile, MediaFacts, dict[str, object]]] = []
     try:
-        for entry in entries:
+        for batch in batched(entries, checkpoint):
             if control.stopping:
                 raise _OperationCancelled
-            if entry.source_asset_id is not None:
-                _verify_library_source(runtime, entry)
-            _update_item(runtime, operation_id, entry.item_index, stage="copying")
+            checks = _library_checks(runtime, batch)
+            keys = [runtime.files.new_operation_stage_key(operation_id, entry.item_index) for entry in batch]
+            with runtime.database.write() as tx:
+                if batch[0] is first:
+                    update_operation(tx.session, operation_id, {"status": "running", "phase": "preparing"})
+                for entry, stage_key in zip(batch, keys, strict=True):
+                    _set_item(tx.session, operation_id, entry.item_index, stage="staging", intent={"stage_key": stage_key})
+            for entry, stage_key in zip(batch, keys, strict=True):
+                if control.stopping:
+                    raise _OperationCancelled
+                if entry.source_asset_id is not None:
+                    _verify_library_source(runtime, entry, checks)
+                staged, facts, conversion = prepare_file(runtime, entry, stage_key, take, control)
+                staged_rows.append((entry, staged, facts, conversion))
 
-            stage_key = runtime.files.new_operation_stage_key(operation_id, entry.item_index)
-            _update_item(runtime, operation_id, entry.item_index, stage="staging", intent={"stage_key": stage_key})
-            staged, facts, conversion = prepare_file(runtime, entry, stage_key)
-            unpublished.append(staged)
-            staged_rows.append((entry, staged, facts, conversion))
-            _update_item(
-                runtime,
-                operation_id,
-                entry.item_index,
-                stage="staged",
-                intent={
-                    "stage_key": staged.relative_key,
-                    "stored_filename": entry.stored_filename,
-                    "source_sha256": conversion["source_sha256"],
-                    "source_size_bytes": conversion["source_size_bytes"],
-                },
-                result={
-                    "size_bytes": staged.size_bytes,
-                    "sha256": staged.sha256,
-                    "fingerprint": staged.fingerprint,
-                },
-            )
+            # A rename can finish before the next checkpoint. Persist both names and the identity first.
+            with runtime.database.write() as tx:
+                for entry, staged, _, _ in staged_rows[-len(batch) :]:
+                    target = runtime.files.asset_relative_key("sequence", first.asset_name, entry.stored_filename or entry.name)
+                    _set_item(
+                        tx.session,
+                        operation_id,
+                        entry.item_index,
+                        stage="staged",
+                        result={"relative_key": target, "fingerprint": staged.fingerprint},
+                    )
+                if batch[-1] is entries[-1]:
+                    update_operation(tx.session, operation_id, {"phase": "publishing"})
 
         if control.stopping:
             raise _OperationCancelled
         _verify_append_target(runtime, plan)
-        _update_state(runtime, operation_id, status="running", phase="publishing")
-        for entry, staged, facts, conversion in staged_rows:
-            published = media_publication.publish(
-                runtime.files,
-                staged,
-                media_type="sequence",
-                asset_name=first.asset_name,
-                stored_filename=entry.stored_filename or entry.name,
-            )
-            unpublished.remove(staged)
-            published_rows.append((entry, published, facts, conversion))
-            _update_item(
-                runtime,
-                operation_id,
-                entry.item_index,
-                stage="published",
-                result={"relative_key": published.relative_key, "fingerprint": published.fingerprint},
-            )
+        for staged_batch in batched(staged_rows, checkpoint):
+            for entry, staged, facts, conversion in staged_batch:
+                if control.stopping:
+                    raise _OperationCancelled
+                published = media_publication.publish(
+                    runtime.files,
+                    staged,
+                    media_type="sequence",
+                    asset_name=first.asset_name,
+                    stored_filename=entry.stored_filename or entry.name,
+                )
+                published_rows.append((entry, published, facts, conversion))
+            with runtime.database.write() as tx:
+                for entry, published, _, _ in published_rows[-len(staged_batch) :]:
+                    _set_item(
+                        tx.session, operation_id, entry.item_index, stage="published", result={"relative_key": published.relative_key}
+                    )
+                if len(published_rows) == len(entries):
+                    update_operation(tx.session, operation_id, {"phase": "committing"})
 
         _verify_append_directory(runtime, plan, published_rows)
         if control.stopping:
             raise _OperationCancelled
-        _update_state(runtime, operation_id, status="running", phase="committing")
         with runtime.database.write() as tx:
             asset = get_asset(tx.session, plan.append_target_id)
             current_count = (
@@ -143,12 +146,10 @@ def _append_unit(
                         stored_name_key=published.stored_filename.casefold(),
                         file_format=facts.file_format,
                         size_bytes=published.size_bytes,
-                        content_sha256=published.sha256,
                         width=facts.width,
                         height=facts.height,
                         channels=facts.channels,
                         pixel_representation=facts.pixel_representation,
-                        cfa_pattern=facts.cfa_pattern,
                         bit_depth=facts.bit_depth,
                         sample_type=facts.sample_type,
                         registered_fingerprint=published.fingerprint,
@@ -196,32 +197,10 @@ def _append_unit(
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
             raise
         cleanup_pending = False
-        for entry, published, _facts, _conversion in reversed(published_rows):
+        for entry, staged, _, _ in reversed(staged_rows):
             try:
-                identity = FileIdentity(**published.fingerprint)
-                cleanup_key = runtime.files.new_operation_stage_key(operation_id, entry.item_index)
-                _update_item(
-                    runtime,
-                    operation_id,
-                    entry.item_index,
-                    stage="recovering",
-                    intent={"cleanup_stage_key": cleanup_key},
-                )
-                staged = media_deletions.stage_delete(
-                    runtime.files,
-                    published.relative_key,
-                    operation_id,
-                    identity,
-                    staged_key=cleanup_key,
-                )
-                media_deletions.purge_delete(runtime.files, staged)
-            except Exception:
-                cleanup_pending = True
-        for staged in reversed(unpublished):
-            try:
-                media_staging.discard_staged(runtime.files, staged)
-            except FileNotFoundError:
-                pass
+                target = runtime.files.asset_relative_key("sequence", first.asset_name, entry.stored_filename or entry.name)
+                discard_append_file(runtime, operation_id, staged, target)
             except Exception:
                 cleanup_pending = True
         if cleanup_pending:
@@ -250,7 +229,7 @@ def _verify_append_target(runtime: MediaRuntime, plan: _Plan) -> None:
 def _verify_append_directory(
     runtime: MediaRuntime,
     plan: _Plan,
-    published: list[tuple[_Entry, object, object, dict[str, object]]],
+    published: list[tuple[_Entry, PublishedFile, MediaFacts, dict[str, object]]],
 ) -> None:
     expected = dict(plan.append_manifest)
     expected.update({item.stored_filename: FileIdentity(**item.fingerprint) for _entry, item, _facts, _conversion in published})

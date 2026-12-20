@@ -36,6 +36,6 @@ def assemble(app: "Application", domains: Iterable[Domain]) -> Catalog:
 def build_catalog(app: "Application") -> Catalog:
     if not app.production_services:
         return assemble(app, ())
-    from .operations import assets, equipment
+    from .operations import assets, equipment, projects
 
-    return assemble(app, (equipment, assets))
+    return assemble(app, (equipment, assets, projects))

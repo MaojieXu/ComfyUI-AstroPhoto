@@ -9,6 +9,9 @@
 - AstroPhoto 业务服务只传扩展内相对路径。公共通信层维护扩展 API 前缀和本地请求头，宿主处理代理路径、用户上下文和认证。宿主原生接口通过 `host/` 调用。
 - `client.json` 处理 JSON，`client.upload` 直接发送文件，`client.binary` 返回 Blob 和响应头。调用方负责释放自己创建的对象 URL。
 - 未校验的响应保持 `unknown`。Service 提供同步或异步解析函数，校验业务实际消费的字段。TypeScript 类型断言不能替代运行时校验。
+- 按[分层校验职责](../contracts.md#分层校验职责)分开响应结构和响应归属。Parser 成功后组件不重验列表或猜测旧字段；请求返回前若已切换素材库，由 Runtime 的目标检查阻止旧结果覆盖当前页面。后端即使拒绝了前端允许提交的请求，也按[反馈规范](feedback.md)呈现实际结果。
+- 任务栏按列表类型选择专用回执。校验操作编号、类型和原目标，使用同一份状态、统计和重试权限。丢失写回执时仍按原键核账。取消草稿先撤销计划，再批量释放上传，失败只重试尚未确认释放的批次。
+- 导入状态按 allowed 和草稿是否变更控制。替换失败来源先展示新清单和顺序。补回文件 POST 首次返回 200 预检，用户确认后沿用原键和凭据提交，202 才进入任务跟踪。
 
 业务 Service → [Client](../../src/frontend_new/src/api/client.ts) → [Transport](../../src/frontend_new/src/api/transport.ts) → [宿主适配](../../src/frontend_new/src/host/comfyApi.ts)。按[身份契约](../backend/http.md#已注册接口)选择作用域。状态查询不绑定旧目标，MCP 详情和重试绑定运行时，存储请求绑定运行时和实例。宿主原生请求不附带业务身份。
 

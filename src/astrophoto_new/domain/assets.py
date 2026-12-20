@@ -16,7 +16,6 @@ PIXEL_REPRESENTATIONS = get_args(PixelRepresentation)
 
 # Master eligibility is derived from an Image's role and frame type. It is not
 # persisted as a second, independently mutable classification.
-CALIBRATION_MASTER_FRAME_TYPES = ("dark", "dark_flat", "flat", "bias")
 
 
 def sequence_exposure(media_type: AssetMediaType, seconds: float | None, count: int, excluded: int) -> tuple[float | None, float | None]:

@@ -38,8 +38,10 @@
 
 ## 失败反馈
 
+界面反馈渠道按[操作反馈规范](feedback.md)选择。资源变更事件只表示需要回读，不能直接产生成功通知。
+
 - [公共反馈](../../src/frontend_new/src/runtime/feedback.ts) 按稳定错误码选择本地化提示。数据库繁忙时保留输入。只读、存储不可用或磁盘不足时，根据写入证据决定是否必须核对。故障原因不能单独证明写入未提交。
-- [设备错误解释](../../src/frontend_new/src/features/equipment/model/equipmentFeedback.ts) 只供读取与明确拒绝使用。刷新、保留草稿、另存及核对由具体操作负责。仅字段出错时也展示格式合法的请求编号。
+- [设备错误解释](../../src/frontend_new/src/features/equipment/model/equipmentFeedback.ts) 只供读取与明确拒绝使用。刷新、保留草稿、另存及核对由具体操作负责。请求编号放在可展开的技术详情中。
 - 「连接 AI」按[监听器字段](../api/README.md#新后端-http-错误契约)区分端口、关闭超时、两项配置错误和未知配置错误。修改配置后重启宿主，端口占用解除后可直接重试启动。
 
 ## 任务栏接入要求
