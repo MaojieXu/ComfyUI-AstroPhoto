@@ -10,6 +10,7 @@ SCENARIO_MODULES = (
     "benchmark.storage.fits_import",
     "benchmark.storage.io_operations",
     "benchmark.storage.media_formats",
+    "benchmark.storage.image_import_matrix",
     "benchmark.database.business",
     "benchmark.workflow.media_lifecycle",
     "benchmark.workflow.preview_service",

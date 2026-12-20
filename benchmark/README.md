@@ -7,7 +7,7 @@
 | 目录 | 被测边界 | 当前正式入口 |
 | --- | --- | --- |
 | [`database/`](database/README.md) | SQLite、Repository、事务 | `database.transactions`、`database.equipment`、`database.library` |
-| [`storage/`](storage/README.md) | 媒体探测、解码、文件 I/O、暂存与发布 | `storage.fits_import`、`storage.io_operations`、`storage.media_formats`、`storage.image_import_stages` |
+| [`storage/`](storage/README.md) | 媒体探测、解码、文件 I/O、暂存与发布 | `storage.fits_import`、`storage.io_operations`、`storage.media_formats`、`storage.image_import_stages`、`storage.image_import_matrix` |
 | [`workflow/`](workflow/README.md) | Service 编排、队列、预览与任务 | `workflow.media_lifecycle`、`workflow.service_actions`、`workflow.preview_service` |
 | [`http/`](http/README.md) | aiohttp 鉴权、解析、业务和编码 | `http.equipment_list`、`http.asset_library`、`http.media_import` |
 | [`mcp/`](mcp/README.md) | FastMCP 连接、发现、Schema 和调用 | `mcp.equipment_list`、`mcp.asset_library` |
@@ -48,6 +48,7 @@
 | `storage.io_operations` | storage | smoke、standard、large、stress 声明 | benchmark/profile/trace | 同卷顺序 write/flush/fsync/read/copy，SHA-256 核对 |
 | `storage.media_formats` | storage | smoke、standard、large | benchmark/profile/trace | FITS/TIFF/PNG/JPEG/DNG/SER/MP4、位深与 RGB、额外 HDU、时间戳、截断拒绝 |
 | `storage.image_import_stages` | storage/workflow | smoke、standard、detail | benchmark/profile | FITS/TIFF/PNG/JPEG/DNG 逐格式正式导入；记录 preview、转换、FITS 编码、staging、fsync、发布/登记与数据库节点耗时 |
+| `storage.image_import_matrix` | storage/workflow | smoke、large-30、small-1000 | benchmark/profile | FITS/DNG/TIFF/PNG uint16、30 张 6000×4000 与 1000 张 512×512；独立 Image/Sequence 对照，逐像素校验并记录全节点 Profile |
 | `database.transactions` | database | smoke、standard、large | benchmark/profile/trace | 建库/重开/身份、读写、批量插入、锁等待、忙超时、版本冲突 |
 | `database.equipment` | database | smoke、standard、large | benchmark/profile/trace | 设备/组合分页、筛选、排序、末页、详情和使用引用 |
 | `database.library` | database | smoke、standard、large | benchmark/profile/trace | 素材 Unicode/多筛选、帧定位、详情、来源、引用、统计和项目 |
