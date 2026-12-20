@@ -22,6 +22,39 @@ from astrophoto.services.media.decoding.ser import HEADER as SER_HEADER
 from benchmark.support.media import IsolatedMedia, create_media, import_inline
 from benchmark.support.scenario import Scenario, ScenarioContext
 
+_REQUIRED_STAGE_NODES = frozenset(
+    {
+        "scenario.total",
+        "workflow.import.preview",
+        "workflow.import.commit",
+        "workflow.import.execute",
+        "workflow.import.conversion_window",
+        "workflow.import.publish_unit",
+        "workflow.import.stage_members",
+        "workflow.import.prepare_file",
+        "media.convert",
+        "media.convert_to_fits",
+        "media.read_pixels",
+        "file.write_stage",
+        "file.os.fsync",
+        "db.transaction.write",
+        "db.commit",
+        "workflow.import.receipt",
+    }
+)
+_FORMAT_STAGE_NODES = {
+    "fits-uint16": frozenset({"media.astropy_hdu_data", "media.fits_encode", "media.fits_read_raw"}),
+    "fits-int16": frozenset({"media.astropy_hdu_data", "media.fits_encode", "media.fits_read_raw"}),
+    "fits-float32": frozenset({"media.astropy_hdu_data", "media.fits_create_hdu", "media.fits_write_hdu", "media.fits_read_raw"}),
+    "fits-extra-hdu": frozenset({"media.astropy_hdu_data", "media.fits_encode", "media.fits_read_raw"}),
+    "tiff-uint16": frozenset({"media.tifffile_asarray", "media.fits_encode", "media.fits_read_raw"}),
+    "tiff-rgb8": frozenset({"media.tifffile_asarray", "media.fits_encode", "media.fits_read_raw"}),
+    "png-uint16": frozenset({"media.pillow_open", "media.pillow_tobytes", "media.fits_encode", "media.fits_read_raw"}),
+    "png-uint8": frozenset({"media.pillow_open", "media.pillow_tobytes", "media.fits_encode", "media.fits_read_raw"}),
+    "jpeg-rgb8": frozenset({"media.pillow_open", "media.pillow_tobytes", "media.fits_encode", "media.fits_read_raw"}),
+    "dng-uint16": frozenset({"media.rawpy_open", "media.raw_image_visible", "media.fits_encode", "media.fits_read_raw"}),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class FormatSample:
@@ -344,6 +377,38 @@ def run(context: ScenarioContext) -> None:
                 _execute_rejection(context, sample, artifact_root)
 
 
+def _require_stage_profile(context: ScenarioContext, sample: FormatSample) -> None:
+    if context.mode != "profile":
+        return
+    row = context.rows[-1]
+    if row.get("warmup"):
+        return
+    profile = row.get("profile")
+    assert isinstance(profile, dict), f"{sample.label}: missing Profile output"
+    functions = profile.get("functions")
+    assert isinstance(functions, dict), f"{sample.label}: missing function timings"
+    required = _REQUIRED_STAGE_NODES.union(_FORMAT_STAGE_NODES[sample.label])
+    missing = sorted(required.difference(functions))
+    assert not missing, f"{sample.label}: missing stage nodes {missing}"
+
+
+def run_image_stages(context: ScenarioContext) -> None:
+    params = context.scale_parameters
+    artifact_root = (Path(__file__).resolve().parents[2] / ".artifact").resolve()
+    artifact_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="image-stage-dataset-", dir=artifact_root) as temporary:
+        samples, _rejected = _write_samples(
+            Path(temporary),
+            int(params["width"]),
+            int(params["height"]),
+            int(params["frames"]),
+            context.seed,
+        )
+        for sample in (item for item in samples if item.media_type == "image"):
+            _execute_import(context, sample, artifact_root)
+            _require_stage_profile(context, sample)
+
+
 SCENARIOS = (
     Scenario(
         id="storage.media_formats",
@@ -360,5 +425,23 @@ SCENARIOS = (
             "large": {"width": 3072, "height": 2048, "frames": 64},
         },
         tags=("media", "fits", "raw", "tiff", "png", "jpeg", "ser", "video"),
+    ),
+    Scenario(
+        id="storage.image_import_stages",
+        layer="storage",
+        business="media_import",
+        title="Image import stage timings by format",
+        description="Per-format production import with node-level Profile timings for FITS, TIFF, PNG, JPEG and DNG images.",
+        owner="benchmark/storage",
+        entry="benchmark/storage/media_formats.py",
+        runner=run_image_stages,
+        scales={
+            "smoke": {"width": 256, "height": 256, "frames": 1},
+            "standard": {"width": 1024, "height": 768, "frames": 1},
+            "detail": {"width": 3072, "height": 2048, "frames": 1},
+        },
+        default_scale="standard",
+        modes=("benchmark", "profile"),
+        tags=("media", "fits", "raw", "tiff", "png", "jpeg", "stages", "profile"),
     ),
 )

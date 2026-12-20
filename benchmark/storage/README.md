@@ -2,7 +2,7 @@
 
 本目录属于公共性能评估的存储与媒体层，统一的实验归属、复现要求和指标口径见[基准总览](../README.md)。下述实验覆盖媒体转换、暂存、身份核验、发布和 SQLite 登记的完整存储链路；协议、前端和真实宿主成本不在本目录内。
 
-当前统一入口：`benchmark/run.py run --scenario storage.fits_import|storage.io_operations|storage.media_formats --mode benchmark|profile|trace`。FITS Trace 同时导出独立 Image 与 Sequence，并生成 `*.trace-comparison.*`；历史 `import_batch.py`/`import_profile.py` 结果保留为旧口径参考。
+当前统一入口：`benchmark/run.py run --scenario storage.fits_import|storage.io_operations|storage.media_formats --mode benchmark|profile|trace`，以及 `storage.image_import_stages --mode benchmark|profile`。`storage.image_import_stages` 用同尺寸样本逐格式导入 FITS、TIFF、PNG、JPEG 和 DNG，在 Profile 中记录每个阶段的节点耗时、数据库事务、文件操作和线程等待；FITS Trace 同时导出独立 Image 与 Sequence，并生成 `*.trace-comparison.*`；历史 `import_batch.py`/`import_profile.py` 结果保留为旧口径参考。
 
 正式视频导入的阶段耗时、工作集和重复读取分析见 [SER 实测](ser_performance.md)。
 

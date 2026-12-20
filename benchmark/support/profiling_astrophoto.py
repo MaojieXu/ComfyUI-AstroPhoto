@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from contextlib import ExitStack
 from typing import Any
+from unittest.mock import patch
 
 from astrophoto.core import files as core_files
 from astrophoto.core import paths as core_paths
@@ -34,6 +35,52 @@ from astrophoto.services.projects import ProjectService
 from astrophoto.storage.media import deletions as storage_deletions
 from astrophoto.storage.media import directories, identity, paths, publication, reading, staging
 from astrophoto.storage.media import uploads as uploads_module
+
+
+class _ProfiledDescriptor:
+    def __init__(self, original: Any, profiler: Any, name: str) -> None:
+        self._original = original
+        self._profiler = profiler
+        self._name = name
+
+    def __get__(self, instance: Any, owner: Any = None) -> Any:
+        if instance is None:
+            return self
+        with self._profiler.span(self._name, category="media"):
+            return self._original.__get__(instance, owner)
+
+    def __set__(self, instance: Any, value: Any) -> None:
+        setter = getattr(self._original, "__set__", None)
+        if setter is None:
+            raise AttributeError(f"Attribute {self._name} is read-only")
+        setter(instance, value)
+
+    def __delete__(self, instance: Any) -> None:
+        deleter = getattr(self._original, "__delete__", None)
+        if deleter is None:
+            raise AttributeError(f"Attribute {self._name} cannot be deleted")
+        deleter(instance)
+
+
+class _RawPyProxy:
+    def __init__(self, raw: Any, profiler: Any) -> None:
+        self._raw = raw
+        self._profiler = profiler
+
+    def __enter__(self) -> "_RawPyProxy":
+        self._raw.__enter__()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> Any:
+        return self._raw.__exit__(exc_type, exc, traceback)
+
+    @property
+    def raw_image_visible(self) -> Any:
+        with self._profiler.span("media.raw_image_visible", category="media"):
+            return self._raw.raw_image_visible
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._raw, name)
 
 
 def _file_bytes(value: Any, span: Any) -> None:
@@ -215,6 +262,30 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
     )
 
 
+def _decoder_boundaries(profiler: Any, stack: ExitStack) -> None:
+    from astropy.io import fits as astropy_fits
+    from PIL import Image
+    import rawpy
+    import tifffile
+
+    profiler.patch_attribute(stack, Image, "open", "media.pillow_open", category="media")
+    profiler.patch_attribute(stack, Image.Image, "load", "media.pillow_load", category="media")
+    profiler.patch_attribute(stack, Image.Image, "tobytes", "media.pillow_tobytes", category="media")
+    profiler.patch_attribute(stack, Image.Image, "convert", "media.pillow_convert", category="media")
+    profiler.patch_attribute(stack, tifffile.TiffPage, "asarray", "media.tifffile_asarray", category="media")
+    open_raw = profiler.wrap(rawpy.imread, "media.rawpy_open", category="media")
+    stack.enter_context(patch.object(rawpy, "imread", lambda *args, **kwargs: _RawPyProxy(open_raw(*args, **kwargs), profiler)))
+    for target in (astropy_fits.PrimaryHDU, astropy_fits.ImageHDU):
+        stack.enter_context(patch.object(target, "data", _ProfiledDescriptor(target.data, profiler, "media.astropy_hdu_data")))
+    try:
+        import imagecodecs
+    except ImportError:
+        return
+    for name in ("png_decode", "apng_decode"):
+        if hasattr(imagecodecs, name):
+            profiler.patch_attribute(stack, imagecodecs, name, f"media.imagecodecs_{name}", category="media")
+
+
 def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
     profiler.patch_attribute(
         stack,
@@ -290,11 +361,15 @@ def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
         "media.ascontiguousarray",
         category="media",
     )
+    _decoder_boundaries(profiler, stack)
     try:
         import fitsio
         import fitsio.hdu.image as fitsio_image
     except ImportError:
         return
+    profiler.patch_attribute(stack, fitsio.FITS, "create_image_hdu", "media.fits_create_hdu", category="media")
+    profiler.patch_attribute(stack, fitsio.FITS, "read_raw", "media.fits_read_raw", category="media")
+    profiler.patch_attribute(stack, fitsio_image.ImageHDU, "delete_keys", "media.fits_delete_comments", category="media")
     profiler.patch_attribute(
         stack,
         fitsio_image.ImageHDU,
