@@ -17,11 +17,11 @@ if str(SRC) not in sys.path:
 
 from sqlalchemy import event
 
-from astrophoto_new.database import Database
-from astrophoto_new.database.schema import create_database
-from astrophoto_new.schemas.equipment import EquipmentListInput
-from astrophoto_new.services.equipment.devices import EquipmentService
-from astrophoto_new.services.equipment.tokens import EquipmentTokens
+from astrophoto.database import Database
+from astrophoto.database.schema import create_database
+from astrophoto.schemas.equipment import EquipmentListInput
+from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.equipment.tokens import EquipmentTokens
 from benchmark.support.common import environment, memory_sampler, prepare_output, summarize, write_report
 from benchmark.support.equipment import build_scenarios, seed_equipment, validate_page
 

@@ -13,14 +13,14 @@ import numpy as np
 from astropy.io import fits
 from sqlalchemy import func, select
 
-from astrophoto_new.core.config import AppSettings, MediaSettings
-from astrophoto_new.core.error_catalog import ErrorCode
-from astrophoto_new.core.errors import AstroPhotoError
-from astrophoto_new.database import Database
-from astrophoto_new.database.models import Asset, ManagedFile
-from astrophoto_new.database.repositories.assets.sources import append_sources as real_append_sources
-from astrophoto_new.schemas.assets import AssetQuery, DeleteInput
-from astrophoto_new.schemas.media import (
+from astrophoto.core.config import AppSettings, MediaSettings
+from astrophoto.core.error_catalog import ErrorCode
+from astrophoto.core.errors import AstroPhotoError
+from astrophoto.database import Database
+from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.database.repositories.assets.sources import append_sources as real_append_sources
+from astrophoto.schemas.assets import AssetQuery, DeleteInput
+from astrophoto.schemas.media import (
     AppendTarget,
     ExportDestinationInput,
     ExportInput,
@@ -29,21 +29,21 @@ from astrophoto_new.schemas.media import (
     MediaImportInput,
     RetryImportInput,
 )
-from astrophoto_new.services.assets import AssetService, AssetTokens
-from astrophoto_new.services.media import MediaRuntime
-from astrophoto_new.services.media.imports.commit import commit
-from astrophoto_new.services.media.imports.preview import preview
-from astrophoto_new.services.media.imports import publish as import_publish_module
-from astrophoto_new.services.media.imports.retry import retry_import
-from astrophoto_new.services.media.deletion import delete, deletion_impact
-from astrophoto_new.services.media.exports.export import export_asset, export_destination
-from astrophoto_new.services.media.operations import cancel
-from astrophoto_new.services.media.receipts import export_receipt, import_receipt, operation_detail
-from astrophoto_new.services.media.recovery.startup import recover_startup
-from astrophoto_new.services.media.runner import OperationControl
-from astrophoto_new.storage.layout import StorageLayout
-from astrophoto_new.storage.media import ManagedMediaFiles
-from astrophoto_new.storage.media import publication
+from astrophoto.services.assets import AssetService, AssetTokens
+from astrophoto.services.media import MediaRuntime
+from astrophoto.services.media.imports.commit import commit
+from astrophoto.services.media.imports.preview import preview
+from astrophoto.services.media.imports import publish as import_publish_module
+from astrophoto.services.media.imports.retry import retry_import
+from astrophoto.services.media.deletion import delete, deletion_impact
+from astrophoto.services.media.exports.export import export_asset, export_destination
+from astrophoto.services.media.operations import cancel
+from astrophoto.services.media.receipts import export_receipt, import_receipt, operation_detail
+from astrophoto.services.media.recovery.startup import recover_startup
+from astrophoto.services.media.runner import OperationControl
+from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.media import ManagedMediaFiles
+from astrophoto.storage.media import publication
 from benchmark.support.async_bridge import AsyncBridge
 from benchmark.support.media import IsolatedMedia, create_media, import_inline
 from benchmark.support.runtime import InlineRunner, application

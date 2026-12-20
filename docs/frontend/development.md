@@ -23,9 +23,9 @@
 | Shared | 公共导出、路径和挂载先就绪，先验证一个典型消费者 | 公共组件及各类实际消费者的代表操作，响应式改动覆盖多宽度 Chromium。集中执行生产和测试类型检查、工程 lint，更新相关 Feature |
 
 1. 改动公共辅助、模块位置、别名或注册时，先核对真实路径、导出及加载环境。必要时提前做对应类型检查，已通过且输入未变的结果直接带入交付。普通 CSS 改动不加此步骤。
-2. 复用[现有测试辅助](../../src/frontend_new/tests/support/)和实际样式入口。需要工作台样式时加载公共 CSS 并挂在 astrophoto-ui 作用域内，或复用 mountSidebar。按需提供语言、依赖和真实尺寸，卸载组件并清理容器。先用角色和名称操作，核对可见结果及必要的提交内容。
+2. 复用[现有测试辅助](../../src/frontend/tests/support/)和实际样式入口。需要工作台样式时加载公共 CSS 并挂在 astrophoto-ui 作用域内，或复用 mountSidebar。按需提供语言、依赖和真实尺寸，卸载组件并清理容器。先用角色和名称操作，核对可见结果及必要的提交内容。
 3. 失败先区分启动环境、模块解析、挂载、断言和业务错误。确定共同首因时停止重复启动，安全中止本批可控的无效运行。可用 `--bail 1` 缩短诊断，不能保证阻止已启动的并发文件或处理所有加载错误。单用例或文件恢复后补验被跳过的范围，最终结果不能依赖提前退出。
-4. 按[工程命令](../../src/frontend_new/README.md#5-测试与验证)集中检查。生产和测试配置的入口及类型环境不同。共用规则、配置、影响无法限定或用户明确要求时用完整 lint。按[持续构建规则](../../src/frontend_new/AGENTS.md#测试与收尾)确认最终产物，已有对应 watch 结果不另跑 build。
+4. 按[工程命令](../../src/frontend/README.md#5-测试与验证)集中检查。生产和测试配置的入口及类型环境不同。共用规则、配置、影响无法限定或用户明确要求时用完整 lint。按[持续构建规则](../../src/frontend/AGENTS.md#测试与收尾)确认最终产物，已有对应 watch 结果不另跑 build。
 
 ## 沿一次操作阅读代码
 
@@ -35,10 +35,10 @@
 
 | 用户动作 | 追踪位置 | 核对结果 |
 | --- | --- | --- |
-| 进入编辑 | [EquipmentPage](../../src/frontend_new/src/features/equipment/EquipmentPage.vue) → [DeviceForm](../../src/frontend_new/src/features/equipment/components/DeviceForm.vue) | 页面传入原记录，表单承接输入和提交 |
-| 点击保存 | [useEquipmentEditor](../../src/frontend_new/src/features/equipment/composables/useEquipmentEditor.ts) → [equipmentService](../../src/frontend_new/src/features/equipment/services/equipmentService.ts) | 校验后选择创建或更新，核对提交期间的重复操作 |
-| 更新记录 | [变更计算](../../src/frontend_new/src/features/equipment/model/equipmentChanges.ts) · [共享校验](../../src/frontend_new/src/features/equipment/schemas/equipmentSchema.ts) | 检查清空字段、记录版本及返回结构 |
-| 处理结果 | [编辑器测试](../../src/frontend_new/src/features/equipment/composables/useEquipmentEditor.test.ts) · [页面测试](../../src/frontend_new/src/features/equipment/EquipmentPage.test.ts) | 保存成功后展示返回记录，失败保留输入，未知回执先核对 |
+| 进入编辑 | [EquipmentPage](../../src/frontend/src/features/equipment/EquipmentPage.vue) → [DeviceForm](../../src/frontend/src/features/equipment/components/DeviceForm.vue) | 页面传入原记录，表单承接输入和提交 |
+| 点击保存 | [useEquipmentEditor](../../src/frontend/src/features/equipment/composables/useEquipmentEditor.ts) → [equipmentService](../../src/frontend/src/features/equipment/services/equipmentService.ts) | 校验后选择创建或更新，核对提交期间的重复操作 |
+| 更新记录 | [变更计算](../../src/frontend/src/features/equipment/model/equipmentChanges.ts) · [共享校验](../../src/frontend/src/features/equipment/schemas/equipmentSchema.ts) | 检查清空字段、记录版本及返回结构 |
+| 处理结果 | [编辑器测试](../../src/frontend/src/features/equipment/composables/useEquipmentEditor.test.ts) · [页面测试](../../src/frontend/src/features/equipment/EquipmentPage.test.ts) | 保存成功后展示返回记录，失败保留输入，未知回执先核对 |
 
 简单交互可以留在组件内。服务只做原样转发时，无需额外创建 Service 或 Composable。
 
@@ -118,7 +118,7 @@
 | 组件、页面与 DOM | `components/` 下的 `*.test.ts`、`*Page.test.ts`，其他位置用 `*.dom.test.ts` |
 | 布局、焦点、指针拖动 | 源码旁 `*.browser.test.ts` |
 | 跨模块集成 | `tests/integration/`，按所需环境命名 |
-| 真实宿主关键流程 | `tests/e2e/*.spec.ts`，通过[专用配置](../../src/frontend_new/vitest.host.config.mts)显式选择，不随常规测试运行 |
+| 真实宿主关键流程 | `tests/e2e/*.spec.ts`，通过[专用配置](../../src/frontend/vitest.host.config.mts)显式选择，不随常规测试运行 |
 
 公共组件独立挂载，验证项目承担的风险，例如数值双向同步、窄栏折行、错误关联、卸载释放。避免依赖演示页的控件顺序、重复测试第三方内部行为或建立文档管理测试。
 
@@ -141,7 +141,7 @@
 
 ## 交付前走查
 
-从状态接口的能力键进入实际控件、请求服务、解析器和可见结果。对同一用户动作，检查没有能力、读取失败、真实空页、等待核账和成功终态。跨页面共用媒体协议见 [api/media](../../src/frontend_new/src/api/media/)，页面只保留业务状态。
+从状态接口的能力键进入实际控件、请求服务、解析器和可见结果。对同一用户动作，检查没有能力、读取失败、真实空页、等待核账和成功终态。跨页面共用媒体协议见 [api/media](../../src/frontend/src/api/media/)，页面只保留业务状态。
 
 - 原生控件使用 DOM 的属性和事件，设计系统组件核实实际导出和事件名。长表单覆盖展开可选区、键盘修改、返回清单及重新预检。英文与中文均核对窄栏中的操作目标和焦点。
 - 挂载 Vue 或访问 document 的用例归 DOM 项目，布局、原生焦点和浏览器模块行为用 Chromium。浏览器 ESM 用模块替身，避免重定义只读导出。异步断言等待可观察的结果，不能靠模拟服务预先返回终态。

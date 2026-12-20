@@ -148,7 +148,7 @@ EquipmentPreviewCard、equipmentTree、EquipmentPage 和 ResourcePreview 专项�
 ## 分阶段证据
 
 - 1.8 前必须通过当前设备、组合及其直接关系用例。用受控的已使用状态验证另存、历史身份约束及并发规则，标注模拟范围。Phase 2 才能用真实拍摄关联复验 E01、E04、E05、E08～E10、E12、ES04、ES11、ES13、ES17、ES18、ES20 及 CE 的素材部分。会话反查与 CE04 平场不变按 Phase 3 实际范围验证。
-- 新后端 tests_new 按层级与模块组织，覆盖数据库约束、事务回滚、HTTP 和工具契约。前端单元测试就近，跨模块和真实宿主验证独立。需要具体 Software 时用其独立 tests。
+- 新后端 tests 按层级与模块组织，覆盖数据库约束、事务回滚、HTTP 和工具契约。前端单元测试就近，跨模块和真实宿主验证独立。需要具体 Software 时用其独立 tests。
 - 实机核实新后端、前端入口和隔离数据根，记录构建版本、请求编号、实际 ID、预期、观测、通过或失败及待补项。用户核验视觉与交互。证据存 .artifact/，详细结果只写本页，[主进度](../log.md)只更新阶段状态。
 
 ## 分批实现与验证依据
@@ -165,24 +165,24 @@ EquipmentPreviewCard、equipmentTree、EquipmentPage 和 ResourcePreview 专项�
 - 数据层最初的结构与约束专项 151 项，模型及跨协议验证 138 项，Repository 专项 184 项，含 33 项当时新增的查询用例。Windows 链接创建的沙箱受限项单独复测。当前只检查实际结构、身份和外键。
 - 设备及组合共享规则、签名、投影和服务装配，单件、组合、公共规则分别覆盖创建、编辑、同名冲突、停用、引用、成员顺序及原子替换。S1～S3 各轮覆盖 60、81、124 项，有交集。提交后故障不自动重发。
 
-- 05～06　[tokens.py](../../../../../../src/astrophoto_new/services/equipment/tokens.py) 按用途、运行实例和库签名。列表游标绑定规范化筛选和排序，允许改变每页条数。使用位置另绑定目标和关系。删除确认绑定类型、目标、版本及成员，事务另查依赖，单调时钟满 300 秒失效。令牌不替代授权和事务内依赖复核。
-- 07～08　[业务规则](../../../../../../src/astrophoto_new/services/equipment/rules.py)合并完整成员后先校验再比较。按角色和 ID 判断保留关系，现有停用附件调序按保留处理，有拍摄历史仍须另存。此调序解释是工程选择。滤镜和辅助设备按集合比较。[结果投影](../../../../../../src/astrophoto_new/services/equipment/projections.py)使用已加载数据，devices.py 与 setups.py 负责分页结果转换。
+- 05～06　[tokens.py](../../../../../../src/astrophoto/services/equipment/tokens.py) 按用途、运行实例和库签名。列表游标绑定规范化筛选和排序，允许改变每页条数。使用位置另绑定目标和关系。删除确认绑定类型、目标、版本及成员，事务另查依赖，单调时钟满 300 秒失效。令牌不替代授权和事务内依赖复核。
+- 07～08　[业务规则](../../../../../../src/astrophoto/services/equipment/rules.py)合并完整成员后先校验再比较。按角色和 ID 判断保留关系，现有停用附件调序按保留处理，有拍摄历史仍须另存。此调序解释是工程选择。滤镜和辅助设备按集合比较。[结果投影](../../../../../../src/astrophoto/services/equipment/projections.py)使用已加载数据，devices.py 与 setups.py 负责分页结果转换。
 
-- 18～20　[EquipmentSetupService](../../../../../../src/astrophoto_new/services/equipment/setups.py) 按页批读完整成员。与单件共用 [persistence.py](../../../../../../src/astrophoto_new/services/equipment/persistence.py) 的目标、版本和名称冲突检查。新建和另存用 [insert_setup_members](../../../../../../src/astrophoto_new/database/repositories/equipment/setups.py) 写入，随后在原事务回读。
+- 18～20　[EquipmentSetupService](../../../../../../src/astrophoto/services/equipment/setups.py) 按页批读完整成员。与单件共用 [persistence.py](../../../../../../src/astrophoto/services/equipment/persistence.py) 的目标、版本和名称冲突检查。新建和另存用 [insert_setup_members](../../../../../../src/astrophoto/database/repositories/equipment/setups.py) 写入，随后在原事务回读。
 - 21～23　同一写事务复用原成员，只补查新增设备。先校验合并目标，再判断历史核心保护。仅替换实际变化的角色，附件调序更新父版本，滤镜和辅助设备仅调序保留原顺序。成员启停只改变实时投影。
 
 ### 设备并发与事务 Batch S4
 
-27～29　[并发测试](../../../../../../tests_new/integration/services/equipment/test_concurrency.py)使用临时 SQLite 和正式服务装配。独立写线程按默认等待预算竞争，指定顺序的场景在首个事务提交前等待另一连接尝试 BEGIN IMMEDIATE。单独用 25 毫秒预算验证繁忙和释放后的显式重试。
+27～29　[并发测试](../../../../../../tests/integration/services/equipment/test_concurrency.py)使用临时 SQLite 和正式服务装配。独立写线程按默认等待预算竞争，指定顺序的场景在首个事务提交前等待另一连接尝试 BEGIN IMMEDIATE。单独用 25 毫秒预算验证繁忙和释放后的显式重试。
 
 - 两类重名、同版本更新和同凭据删除仅一方生效。组合备注和附件调序共享父版本。建组与纠错、停用、删除各测两个方向。建组在先时随后停用仍能成功，组合保留引用并变为不可用。
 - 历史标记与核心编辑验证两个顺序，当时的实现按历史标记阻止删除。标记由测试写入，真实素材引用和快照留到资源 Phase 2。读取父记录后另一线程调序，当前页仍返回旧版本和旧顺序，下一次查询返回新版本和新顺序。 **此处为当时结果。Q78 已替换仅历史阻止删除的预期，不能复用该项作为新验收。**
 - pytest 首次将导入别名 setup_module 识别为生命周期钩子，两个用例在准备阶段报错，改名后执行全部 17 项并发用例。
 
-30　[提交故障测试](../../../../../../tests_new/integration/services/equipment/test_transactions.py)首轮 6 项通过、2 项失败。设备及组合无变化分支在登记 tx.reference 前返回，提交后丢失回执时缺少 resource_id。将 devices.py 与 setups.py 的登记提前至目标及版本检查后。保留 WRITE_UNCONFIRMED，实际无变化仍不增版本、不发通知。复测两项和两个直接相关的正常更新场景均通过。
+30　[提交故障测试](../../../../../../tests/integration/services/equipment/test_transactions.py)首轮 6 项通过、2 项失败。设备及组合无变化分支在登记 tx.reference 前返回，提交后丢失回执时缺少 resource_id。将 devices.py 与 setups.py 的登记提前至目标及版本检查后。保留 WRITE_UNCONFIRMED，实际无变化仍不增版本、不发通知。复测两项和两个直接相关的正常更新场景均通过。
 
 - 写引擎实例局部注入提交拒绝和实际提交后丢失回执。创建、更新、删除均可按目标 ID 回读，未重放。确认拒绝和事务内投影失败完整回滚，下一笔写入成功。通知失败仍取得一次提交的有效结果。
-- 31　[受控关闭](../../../../../../tests_new/integration/host/test_equipment_services.py)用两个独立租约取得同一服务，未提交的设备对读者不可见。关闭拒绝新租约，等待真实线程退出并释放资源，同库重开后回读与提交结果一致。复用 Repository 和 S3 已有 1 与 50 组查询次数证据，本批未重跑性能用例。
+- 31　[受控关闭](../../../../../../tests/integration/host/test_equipment_services.py)用两个独立租约取得同一服务，未提交的设备对读者不可见。关闭拒绝新租约，等待真实线程退出并释放资源，同库重开后回读与提交结果一致。复用 Repository 和 S3 已有 1 与 50 组查询次数证据，本批未重跑性能用例。
 
 32　下列专项命令分批执行，最终覆盖 28 个不同用例（17 并发、8 事务、2 既有更新、1 关闭）。未运行全量回归、真实宿主、浏览器或正式设备协议联调。5 个 Python 文件 Ruff 格式化、常规和扩展检查通过。
 
@@ -190,9 +190,9 @@ EquipmentPreviewCard、equipmentTree、EquipmentPage 和 ResourcePreview 专项�
 
 - S5 33～39　core/error_details.py 统一公开字段与原因。HTTP 按路径、查询和正文模型过滤，MCP 按实际 Operation 参数过滤。替代工厂保留运行时公共入口，正式设备路由、能力和目录与 Probe 隔离。旧空目录断言仅保留在独立或替代装配。
 - S6 40～47　两组路由共 14 项，复用已绑定的 Services 和双目标身份。检查 201、200、204、拒绝优先级、错误码、字段及回读。协议格式错误统一用 422，已纠正接口参考中设备默认 400 的过期说明。
-- S7 48～56　保留四个公开工具，equipment 分类按需披露 8 个只读与 6 个写入操作。检查发现、禁止直调、读写拒绝、不可见、未开库、凭据和原始参数脱敏。移除由正式 Catalog 覆盖的模拟目录用例。实际调用参数见[操作实现](../../../../../../src/astrophoto_new/mcp/operations/equipment.py)。
-- S8 57～64　[跨协议用例](../../../../../../tests_new/integration/runtime/test_equipment.py)在临时库通过实际 aiohttp 和 Streamable HTTP 同时验证共享游标、删除凭据、回读、同版本写入竞争、建组与删除竞争。模拟历史标记验证另存原因，注入 MCP 提交回执丢失后通过 HTTP 回读。未装配、单件、组合、两组能力、存储不可用和监听降级分别核对。
-- S9 65～74　使用原 ComfyUI 的 .venv 和 [verify_equipment](../../../../../../tests_new/support/host/verify_equipment.py)。第一次实机辅助函数参数 name 与设备字段冲突，已改为复用契约客户端。失败窗口受控关闭。首次 MCP 契约测试的同类问题也已修复并复测。Ruff 清理导入后最终全量检查通过。
+- S7 48～56　保留四个公开工具，equipment 分类按需披露 8 个只读与 6 个写入操作。检查发现、禁止直调、读写拒绝、不可见、未开库、凭据和原始参数脱敏。移除由正式 Catalog 覆盖的模拟目录用例。实际调用参数见[操作实现](../../../../../../src/astrophoto/mcp/operations/equipment.py)。
+- S8 57～64　[跨协议用例](../../../../../../tests/integration/runtime/test_equipment.py)在临时库通过实际 aiohttp 和 Streamable HTTP 同时验证共享游标、删除凭据、回读、同版本写入竞争、建组与删除竞争。模拟历史标记验证另存原因，注入 MCP 提交回执丢失后通过 HTTP 回读。未装配、单件、组合、两组能力、存储不可用和监听降级分别核对。
+- S9 65～74　使用原 ComfyUI 的 .venv 和 [verify_equipment](../../../../../../tests/support/host/verify_equipment.py)。第一次实机辅助函数参数 name 与设备字段冲突，已改为复用契约客户端。失败窗口受控关闭。首次 MCP 契约测试的同类问题也已修复并复测。Ruff 清理导入后最终全量检查通过。
 
 | 证据 | 结果 |
 |---|---|
@@ -200,7 +200,7 @@ EquipmentPreviewCard、equipmentTree、EquipmentPage 和 ResourcePreview 专项�
 | 隔离重开 | 组合 5bcc6b89-80e0-4703-8781-4b23cdcf37c9。修改请求 12ced573-23b7-4192-ae98-935adaca7f0e，冲突请求 385bce42-92ad-479f-81b1-152c7c3c465f。两次运行身份不同，同一库 27986005-a2a5-41b0-b3f7-803a4c2d7d82，重开后两端详情一致，附件 B、A。两次受控关闭后锁与端口均可重新取得 |
 
 | 正式运行 `.artifact/tests/e2e/equipment-production-6bccadcdac/result.json` | 验证时 8188 / 8765 同属 PID 53048，runtime c755870a-1894-4265-8208-dbf81b5b4e58，instance a969b68d-3f68-4cf0-90ab-bdc2fe8a853f。ready，两个能力可用，四入口与 14 项发现正确，两个 HTTP 前缀和 MCP 均无 Probe。两端单件和组合列表一致，均为 0，未在正式库提交业务修改 |
-| 宿主静态资源 | 扩展清单包含 /extensions/ComfyUI_AstroPhoto/main.js。线上 JS 与 CSS 的 SHA-256 分别与 js_new/main.js、js_new/assets/main.css 相符。未构建或改动前端，不证明可见交互通过 |
+| 宿主静态资源 | 扩展清单包含 /extensions/ComfyUI_AstroPhoto/main.js。线上 JS 与 CSS 的 SHA-256 分别与 js/main.js、js/assets/main.css 相符。未构建或改动前端，不证明可见交互通过 |
 
 本机 pytest 688 项通过，警告视为错误。Ruff 检查通过，181 个 Python 文件格式符合要求。未执行远端 CI、发行或浏览器操作。
 
@@ -208,10 +208,10 @@ EquipmentPreviewCard、equipmentTree、EquipmentPage 和 ResourcePreview 专项�
 
 - **Batch 1～3** 已接入两组共 14 个 HTTP 操作、动态路径与双身份。六分类独立分页，组合展开按需读取详情。单件支持建档、编辑和受限类型纠正。
 - **Batch 4～6** 已实现组合创建、编辑、另存、快速建档、启停、使用位置及删除保护。先预检，再经宿主确认，DELETE 提交 `expected_version` 和 `confirmation`，成功返回 204。确认失效重新预检，取消不写。用户已通过两轮模拟预检及成员整行高亮、相机临时移除调整。保存仍要求一台相机，已有历史时核心变化需另存。
-- **Batch 7** 已复用 Sidebar、RuntimeSync 与草稿守卫。消费 `astrophoto.resources.changed` 的 `equipment` 范围，隐藏时暂停，成员变化不依赖组合版本递增。断线保留输入，同库显式恢复，异库禁止续交。待核对的启停及删除回执归设备页持有，不持久化凭据，不承诺跨侧栏销毁保存。新增 [同步](../../../../../../src/frontend_new/tests/integration/equipmentSync.dom.test.ts) 和 [恢复](../../../../../../src/frontend_new/tests/integration/equipmentRecovery.dom.test.ts) 共 16 个页面集成用例，末轮专项 117/117 通过。回读一致或删除后 404 均不能归因于本次写入，不自动重放。
+- **Batch 7** 已复用 Sidebar、RuntimeSync 与草稿守卫。消费 `astrophoto.resources.changed` 的 `equipment` 范围，隐藏时暂停，成员变化不依赖组合版本递增。断线保留输入，同库显式恢复，异库禁止续交。待核对的启停及删除回执归设备页持有，不持久化凭据，不承诺跨侧栏销毁保存。新增 [同步](../../../../../../src/frontend/tests/integration/equipmentSync.dom.test.ts) 和 [恢复](../../../../../../src/frontend/tests/integration/equipmentRecovery.dom.test.ts) 共 16 个页面集成用例，末轮专项 117/117 通过。回读一致或删除后 404 均不能归因于本次写入，不自动重放。
 - **契约修正** 单件 usage 可传 `relation=equipment_setup`，组合仅允许 `after`、`limit`，该轮样本无后页。现在已支持素材反查，见[使用位置契约](http.md#查询与分页)。未知写入优先按原 ID 或有效回执 ID 核对。无 ID 时按原名称使用 `exact_name` 和 `status=all`，由后端精确匹配名称键，排除型号与成员名误命中。保留展示名原文进行详情差异比较。
 - **Phase 1 评审修复 Batch A～C** 创建与编辑共用有效存储目标，处理删除通知先到、提交回执未知、迟到详情和组合树失败。保留快速建档取消前的候选页，失效首页不再沿旧游标追加。表单管理确认，公共草稿只管理提交与恢复。已删除前端名称折叠和多页回读。设备与运行时 Vitest 首轮 122 项通过，修正测试语法、虚拟树断言和 Probe 夹具后，受影响的 4 文件 31 项通过。后续直接相关 3 文件 29 项通过，各轮有交集。生产及测试类型检查、专项 lint、构建通过，宿主资源一致。未重跑 Probe 实机与用户交互验收。
-- **此前验证** [契约专项](../../../../../../src/frontend_new/src/features/equipment/services/equipmentRequests.test.ts) 及相关回归 58/58 通过。修正测试夹具类型与 ESLint 控制字符告警后，直接相关的 18 项复测、两套类型检查、设备模块 lint 和构建均通过。逐码点对照宿主 Python 3.12 和项目 Python 3.13 的 `name_key`，两者差异均为 0。8188 的 JS、CSS 与构建哈希一致。该逐码点对照属于前端名称折叠移除前的记录。
+- **此前验证** [契约专项](../../../../../../src/frontend/src/features/equipment/services/equipmentRequests.test.ts) 及相关回归 58/58 通过。修正测试夹具类型与 ESLint 控制字符告警后，直接相关的 18 项复测、两套类型检查、设备模块 lint 和构建均通过。逐码点对照宿主 Python 3.12 和项目 Python 3.13 的 `name_key`，两者差异均为 0。8188 的 JS、CSS 与构建哈希一致。该逐码点对照属于前端名称折叠移除前的记录。
 
 Batch 8 在整数改造前完成真实跨端自动化。下表相对路径位于 .artifact/tests/e2e/，当时的 browser.json 和 result.json 分别记录浏览器与宿主证据。旧样例不应作为当前输入。
 
@@ -219,7 +219,7 @@ Batch 8 在整数改造前完成真实跨端自动化。下表相对路径位于
 | --- | --- |
 | 正式入口 | `fe-b8-acbafe9eda`。8188 / 8765 同属 PID 46732，运行与库身份匹配，14 个设备操作可发现。浏览器六组 GET 均 200，页面初始数量均为 0，与 MCP 读取一致。JS、CSS 与上次构建相同。 |
 | 正式样例及双向读取 | 用户明确要求保留一组真实样例。见 `fe-b8-a88db9c0f1`。8188 页面创建深空主机、减焦镜和调焦转接环，3 次 POST 均 201。8765 MCP 读取这三个 ID，创建另外五件设备和「深空摄影组合」。同一浏览器在 ASI2600 搜索状态收到通知，自动显示组合并进入详情。当轮共保留 8 件设备、1 套组合，含 7 个成员，备用相机未加入。该轮未在正式库删除或注入故障。 |
-| E13、ES21、CT01～03 | `fe-b8-071a83eb5e`。18188 / 8766 挂载当前 js_new 及正式服务，无 Probe。浏览器建相机与两件附件，MCP 回读并建组。匹配双身份的 equipment 事件后浏览器重查并显示。前端调序至版本 2，MCP 旧版本写入被拒。远端变更保留本地草稿。相机、滤镜阻止与警告独立变化。另存、取消删除、确认删除 204、保留原组和单件、预检期间新增引用撤销确认、单件启停恢复均通过。 |
+| E13、ES21、CT01～03 | `fe-b8-071a83eb5e`。18188 / 8766 挂载当前 js 及正式服务，无 Probe。浏览器建相机与两件附件，MCP 回读并建组。匹配双身份的 equipment 事件后浏览器重查并显示。前端调序至版本 2，MCP 旧版本写入被拒。远端变更保留本地草稿。相机、滤镜阻止与警告独立变化。另存、取消删除、确认删除 204、保留原组和单件、预检期间新增引用撤销确认、单件启停恢复均通过。 |
 | CT04、P1-12、P1-14 | `fe-b8-2b0af92b44`。真实重名 409 保留输入。浏览器拦截已提交的 201，核对只读，不重发、不误报成功。移除测试请求本机头，读写均返回 403，MCP 核实版本不变。 |
 | 重连和换库 | `fe-b8-28b82aaf9b`。保留同一 Chromium 标签页，原库重启后输入保留，显式恢复后以新运行身份提交。第二个临时库仅固定首次设备 UUID，仍经 MCP 建档。相同记录 ID 下旧草稿隔离，无跨库提交。隔离宿主退出后端口及库锁均可重取。 |
 
@@ -234,4 +234,4 @@ Batch 8 在整数改造前完成真实跨端自动化。下表相对路径位于
 - 删除已核实的旧开发根副本，保留当前实例及其同级锁。后端不再读写结构修订号，缺少业务表时校验与备份仍拒绝。移除启动时项目名称和发行版本读取，配置只承担运行参数。
 - 首版版本以 pyproject.toml 为准。uv 离线同步仅更新本项目版本，发行检查通过。后端专项 342 项通过。随后清理任务请求头与日志测试样例，相关 5 项复测通过。Ruff 检查与格式通过。
 - 后续实施中发现遗漏的旧代码、旧实现或历史版本兼容路径按[首版开发与设计替换](../../../../../../AGENTS.md#历史兼容与设计替换)当场处理，并同步受影响的验证和文档。
-- 原宿主重启后只读验收通过，实例身份保持 a969b68d-3f68-4cf0-90ab-bdc2fe8a853f。HTTP 8188、MCP 8765 共用同一库，14 项设备操作可发现，正式入口无 Probe。宿主返回的 JS、CSS 与 js_new 一致。证据见 `.artifact/tests/e2e/equipment-production-7a7d401e9f/result.json`。
+- 原宿主重启后只读验收通过，实例身份保持 a969b68d-3f68-4cf0-90ab-bdc2fe8a853f。HTTP 8188、MCP 8765 共用同一库，14 项设备操作可发现，正式入口无 Probe。宿主返回的 JS、CSS 与 js 一致。证据见 `.artifact/tests/e2e/equipment-production-7a7d401e9f/result.json`。

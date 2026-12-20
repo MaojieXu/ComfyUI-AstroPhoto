@@ -22,7 +22,7 @@ from benchmark.support.common import environment, memory_sampler, prepare_output
 from benchmark.support.equipment import build_scenarios, seed_equipment, validate_page
 from benchmark.support.runtime import application
 
-from astrophoto_new.schemas.equipment import EquipmentListInput
+from astrophoto.schemas.equipment import EquipmentListInput
 
 
 def parse_args() -> argparse.Namespace:

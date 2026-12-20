@@ -4,17 +4,17 @@ AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一�
 
 ## 开发宿主边界
 
-[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto_new/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 Application。当前 `get_node_list()` 返回空列表。[Software 开发指南](modules/software.md)描述软件接入方法，具体节点以注册结果为准。
+[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 Application。当前 `get_node_list()` 返回空列表。[Software 开发指南](modules/software.md)描述软件接入方法，具体节点以注册结果为准。
 
-[开发实例](development.md#开发实例)使用原 ComfyUI 的 8188 端口，加载由 `src/frontend_new/` 构建的 `js_new/`。内置 MCP 默认监听本机 8765，端口冲突时报告失败，不自动换端口。测试用 Probe 仅在隔离装配中注册。
+[开发实例](development.md#开发实例)使用原 ComfyUI 的 8188 端口，加载由 `src/frontend/` 构建的 `js/`。内置 MCP 默认监听本机 8765，端口冲突时报告失败，不自动换端口。测试用 Probe 仅在隔离装配中注册。
 
 ## 模块职责与依赖方向
 
 | 入口 | 职责 |
 | --- | --- |
 | [前端](frontend/README.md) | Vue 侧栏管理页面、草稿和反馈。运行时协调身份、重连和刷新，HTTP 客户端调用宿主同源接口 |
-| [后端](backend/README.md) | [Application](../src/astrophoto_new/app.py) 组织存储、服务与监听器。HTTP 解析请求和目标身份，[内置 MCP](modules/mcp.md) 处理工具发现与调用 |
-| [业务服务](../src/astrophoto_new/services/) | 服务执行领域判断并划定事务，仓储执行查询和关系写入，SQLite 约束保障一致性 |
+| [后端](backend/README.md) | [Application](../src/astrophoto/app.py) 组织存储、服务与监听器。HTTP 解析请求和目标身份，[内置 MCP](modules/mcp.md) 处理工具发现与调用 |
+| [业务服务](../src/astrophoto/services/) | 服务执行领域判断并划定事务，仓储执行查询和关系写入，SQLite 约束保障一致性 |
 
 ## 生命周期与数据流
 

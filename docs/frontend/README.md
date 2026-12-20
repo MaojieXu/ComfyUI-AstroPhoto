@@ -1,6 +1,6 @@
 # AstroPhoto 前端开发指南
 
-适用于 [src/frontend_new/](../../src/frontend_new/)。日常启动和预览以[开发实例](../development.md#开发实例)为准。工程命令见[工程 README](../../src/frontend_new/README.md)。ComfyUI 通过扩展根入口直接加载常规 `js_new/`。
+适用于 [src/frontend/](../../src/frontend/)。日常启动和预览以[开发实例](../development.md#开发实例)为准。工程命令见[工程 README](../../src/frontend/README.md)。ComfyUI 通过扩展根入口直接加载常规 `js/`。
 
 | 开发任务 | 阅读入口 |
 | --- | --- |
@@ -32,6 +32,6 @@
 | 国际化 | Vue I18n，跟随宿主语言 |
 | 测试 | Vitest、Vue Test Utils、happy-dom、Playwright Chromium |
 
-依赖声明见 [package.json](../../src/frontend_new/package.json)，解析结果见 [pnpm-lock.yaml](../../src/frontend_new/pnpm-lock.yaml)。新增依赖前先核对公开接口、维护状态、已有能力的缺口和构建影响。
+依赖声明见 [package.json](../../src/frontend/package.json)，解析结果见 [pnpm-lock.yaml](../../src/frontend/pnpm-lock.yaml)。新增依赖前先核对公开接口、维护状态、已有能力的缺口和构建影响。
 
 扩展由 ComfyUI 加载。保留宿主的导航、画布、工作流、执行队列、用户设置和请求上下文。不要在扩展内再建一套工作台、路由或认证系统。

@@ -22,13 +22,13 @@
 
 | 核对点（相对仓库根） | 沿用能力 | Phase 1 增量 |
 |---|---|---|
-| src/astrophoto_new/app.py、api/registry.py、schemas/status.py | 正式路由组合、运行时和存储绑定、能力对象 | 注入共享设备服务，逐项注册设备与组合。未提供的能力省略；已接入但不可服务时 available=false，附安全 reason_code |
+| src/astrophoto/app.py、api/registry.py、schemas/status.py | 正式路由组合、运行时和存储绑定、能力对象 | 注入共享设备服务，逐项注册设备与组合。未提供的能力省略；已接入但不可服务时 available=false，附安全 reason_code |
 | database/models/__init__.py、core/receipts.py、host/events.py | 显式模型导入、提交回执、提交后通知 | 三表进入正式元数据，成功写入按 resource_id 核对，通知 equipment |
 | api/middleware/security.py、api/errors.py、mcp/entrypoints.py | 存储双身份、错误分级、公开详情白名单 | 两入口补齐受控领域冲突与校验详情，不能直接输出内部异常 |
 | mcp/discovery.py、mcp/operations/、mcp/registry.py | 四入口、按类别返回模型生成的 Schema、调用时复核 | 一个 equipment 分类，逐项开放 14 个操作，不公开内部工具 |
-| src/frontend_new/src/runtime/、host/runtimeEvents.ts、api/ | Sidebar 统一持有身份、资源刷新、草稿保护、反馈与传输 | 声明两组存储路由，绑定目标，接入真实业务查询、回执解析与错误恢复 |
+| src/frontend/src/runtime/、host/runtimeEvents.ts、api/ | Sidebar 统一持有身份、资源刷新、草稿保护、反馈与传输 | 声明两组存储路由，绑定目标，接入真实业务查询、回执解析与错误恢复 |
 
-正式装配从 src/astrophoto_new/host/extension.py 的 services、routes、catalog 三个入口核对。服务工厂接收 Database，构造路由和目录时不借库。前端按 docs/frontend/components.md 先查 shared/ui 和 shared/components，沿用宿主公开能力。阶段设计不要求复制公共控件或基础设施。
+正式装配从 src/astrophoto/host/extension.py 的 services、routes、catalog 三个入口核对。服务工厂接收 Database，构造路由和目录时不借库。前端按 docs/frontend/components.md 先查 shared/ui 和 shared/components，沿用宿主公开能力。阶段设计不要求复制公共控件或基础设施。
 
 ### 业务服务边界
 
@@ -79,8 +79,8 @@ R5、R6、R9、R10。用户可仅凭名称和产品描述登记相机，在设�
 
 ## 迁移与边界
 
-- 新后端在 src/astrophoto_new，公共测试在 tests_new。复用公共数据库会话、异常、权限和日志。HTTP 与 MCP 只适配协议，写规则集中在业务服务。
-- 前端在 src/frontend_new/src/features/equipment。页面与树只使用 EquipmentSetup 和当前能力声明。按[总览 R7](../overview.md#当前需求与决定)当场清理残留的旧组合别名、单附件格式、旧规格解析及专属测试，不维护双契约。
+- 新后端在 src/astrophoto，公共测试在 tests。复用公共数据库会话、异常、权限和日志。HTTP 与 MCP 只适配协议，写规则集中在业务服务。
+- 前端在 src/frontend/src/features/equipment。页面与树只使用 EquipmentSetup 和当前能力声明。按[总览 R7](../overview.md#当前需求与决定)当场清理残留的旧组合别名、单附件格式、旧规格解析及专属测试，不维护双契约。
 - 每批同步测试。获准实施后直接接入 8188 新版工作台与 8765 MCP，按真实设备接口与可用能力验证。未接入功能明确提示。自动化测试独立，正式发行另行安排。
 - 本期实现设备与组合间的真实引用保护。素材历史分支用明确输入验证业务判断。Phase 2 在开放素材关联前同批落实历史标记、快照、引用查询和并发复核。缺失已启用依赖的核验结果时不能放行删除。
 - 不开发额外设备版本库、影像解析或模拟线上素材。业务实施、脚本与用户验收分别记录。

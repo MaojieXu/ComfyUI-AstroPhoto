@@ -15,7 +15,7 @@ $Python = (Resolve-Path -LiteralPath $Python).Path
 if (!$PSBoundParameters.ContainsKey('McpPort')) {
     Push-Location -LiteralPath (Join-Path $project 'src')
     try {
-        $resolvedPort = & $Python -c 'from astrophoto_new.core.config.mcp import ListenerPort; print(ListenerPort().port)'
+        $resolvedPort = & $Python -c 'from astrophoto.core.config.mcp import ListenerPort; print(ListenerPort().port)'
         if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the MCP port' }
         $McpPort = [int]$resolvedPort
     } finally {

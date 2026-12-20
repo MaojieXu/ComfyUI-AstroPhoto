@@ -4,7 +4,7 @@
 
 ## 入口、依赖与环境
 
-优先查阅[前端开发指南](../../../../docs/frontend/README.md)，按任务核对[分层](../../../../docs/frontend/architecture.md)、[请求](../../../../docs/frontend/http.md)、[状态](../../../../docs/frontend/runtime.md)及[组件复用](../../../../docs/frontend/components.md)。另见[工程操作手册](../../../../src/frontend_new/README.md)、[架构总览](../../../../docs/architecture.md)、[测试规范](../../../../docs/testing.md)。涉及具体 Software 或诊断时分别查阅 [Software 开发](../../../../docs/modules/software.md)和[错误与日志](../../../../docs/backend/core.md)。
+优先查阅[前端开发指南](../../../../docs/frontend/README.md)，按任务核对[分层](../../../../docs/frontend/architecture.md)、[请求](../../../../docs/frontend/http.md)、[状态](../../../../docs/frontend/runtime.md)及[组件复用](../../../../docs/frontend/components.md)。另见[工程操作手册](../../../../src/frontend/README.md)、[架构总览](../../../../docs/architecture.md)、[测试规范](../../../../docs/testing.md)。涉及具体 Software 或诊断时分别查阅 [Software 开发](../../../../docs/modules/software.md)和[错误与日志](../../../../docs/backend/core.md)。
 
 - Vue 3、TypeScript Strict、Composition API、Vue SFC 与 `<script setup lang="ts">` 为新工程方向。
 - pnpm 管理依赖，Vite Library Mode 输出宿主扩展。检查实际构建配置，不能套用独立 SPA 的部署假设。
@@ -105,7 +105,7 @@
 
 ## 架构与抽象
 
-- 对照[前端目录规则](../../../../src/frontend_new/AGENTS.md)逐项核实新增文件归属。完整工作树评审包括未跟踪文件，限定 diff 时单列范围外依赖。迁移后检查旧路径、相邻测试与 Vitest 收集环境。
+- 对照[前端目录规则](../../../../src/frontend/AGENTS.md)逐项核实新增文件归属。完整工作树评审包括未跟踪文件，限定 diff 时单列范围外依赖。迁移后检查旧路径、相邻测试与 Vitest 收集环境。
 - 检查 runtime 对业务模块的反向依赖、页面组合以外的跨模块访问、preview 依赖扩散、绕过 shared/ui 的重复控件以及对旧版或 reference 的直接导入。核对相对路径和别名，单列 lint 未覆盖的动态依赖。
 - model 只承担定义和纯计算，schemas 不发请求。允许简单解析留在 Service、简单状态留在组件，不要求每个模块补齐所有目录。
 
@@ -116,7 +116,7 @@
 - 检查循环依赖、模块导入即触发的业务请求、全局单例、跨实例共享状态和多个可写数据源。
 - 查找只有转发、没有独立责任的 Wrapper、Service、Composable、Store、Factory、Manager、Adapter 和继承层。核对是否实际提供协议转换、注入或资源边界。
 - 检查空目录、占位文件、无消费者的通用组件、为假设需求设计的插件机制和可合并的数据结构。
-- 不通过单个消费者、文件数量或行数判断抽象价值。例如 [comfyApi.ts](../../../../src/frontend_new/src/host/comfyApi.ts) 即使很短，也可能承担独立的宿主计时与重试策略。
+- 不通过单个消费者、文件数量或行数判断抽象价值。例如 [comfyApi.ts](../../../../src/frontend/src/host/comfyApi.ts) 即使很短，也可能承担独立的宿主计时与重试策略。
 
 ## 业务实现简化
 

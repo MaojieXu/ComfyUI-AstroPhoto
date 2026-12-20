@@ -1,71 +1,173 @@
-"""The only FastMCP factory: assemble implemented domains and packaged skills."""
+"""Loaded at listener startup, never during host extension import."""
 
-from contextlib import asynccontextmanager
+import socket
+from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 
+import uvicorn
 from fastmcp import FastMCP
-from fastmcp.skills.provider import SkillsDirectoryProvider
+from fastmcp.skills import Skill
+from fastmcp.skills.provider import SkillCatalogProvider
+from starlette.datastructures import Headers
+from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
+from uvicorn.protocols.http.auto import AutoHTTPProtocol
 
-from . import __version__
-from .config import direct_url, resolve_comfy_url
-from .discovery import CategoryDisclosure, register_discovery
-from .runtime.connections import ConnectionMiddleware, ConnectionRegistry, SessionObserver
-from .runtime.runlog import McpEventSink, RunLog, ToolRunLog
-from .tools.canvas import register_canvas_tools
-from .tools.equipment import register_equipment
-from .tools.library import register_library
-from .tools.node_tuning import register_node_tools
-from .tools.projects import register_projects
-from .tools.workflow import register_workflow_tools
+from ..core.config.mcp import (
+    MCP_DEBUG,
+    MCP_HOST,
+    MCP_JSON_RESPONSE,
+    MCP_PATH,
+    MCP_SESSION_IDLE_TIMEOUT,
+    UVICORN_ACCESS_LOG,
+    UVICORN_LIFESPAN,
+    UVICORN_LOG_CONFIG,
+    UVICORN_PROXY_HEADERS,
+    UVICORN_WEBSOCKETS,
+    UVICORN_WORKERS,
+    McpSettings,
+)
+from ..core.paths import checked_path
+from .activity import ClientActivities
+from .discovery import Catalog
+from .entrypoints import register_entrypoints
 
-SKILLS_DIRECTORY = Path(__file__).with_name("skills")
-
-INSTRUCTIONS = """AstroPhoto MCP manages astrophotography equipment, equipment groups, assets, projects and
-ComfyUI workflows for the AstroPhoto extension.
-
-Call usage_guide once before the first business tool call. Then discover tools
-progressively: list_tool_categories, list_category_tools for the relevant category, then
-call_tool with the chosen tool name and arguments.
-
-Do not confirm a deletion without inspecting its impact and obtaining explicit user
-approval. Start online work with workflow_canvases. Host auto-queue may run after edits."""
+GUIDE = Path(__file__).parent / "skills/astrophoto-management/SKILL.md"
+ASSET_GUIDE = Path(__file__).parent / "skills/assets/SKILL.md"
 
 
-def create_server(base_url: str, *, connections: ConnectionRegistry | None = None,
-                  event_sink: McpEventSink | None = None, services=None) -> FastMCP:
-    disclosure = CategoryDisclosure()
-    runlog = RunLog(event_sink)
+class GuideInvalid(Exception):
+    """The bundled guide could not be loaded."""
 
-    @asynccontextmanager
-    async def lifespan(_server):
-        async with runlog.lifespan():
-            yield
 
-    server = FastMCP("ComfyUI AstroPhoto", version=__version__, instructions=INSTRUCTIONS,
-                     on_duplicate="error", lifespan=lifespan)
-    server.add_middleware(ToolRunLog(runlog))
-    if connections is not None:
-        server.add_middleware(ConnectionMiddleware(connections))
+class LocalOnly:
+    def __init__(self, app: ASGIApp, settings: McpSettings) -> None:
+        self.app = app
+        self.authorities = [settings.authority]
+        if settings.port == 80:
+            self.authorities.append(MCP_HOST)
+        self.origins = ["http://" + host for host in self.authorities]
+        self.closing = False
 
-    server.local_provider.add_transform(disclosure)
-    register_discovery(server, disclosure)
-    url = resolve_comfy_url(base_url)
-    if direct_url(url):
-        register_equipment(server, services)
-        register_library(server, services)
-        register_projects(server, services)
-        register_canvas_tools(server, services, connections)
-        register_workflow_tools(server, services)
-        register_node_tools(server, services, connections)
-    # Only package-owned business skills can be served. Never discover .agents/
-    # or user home directories. The official provider validates each skill and
-    # fails startup for invalid content.
-    if SKILLS_DIRECTORY.is_dir() and any(SKILLS_DIRECTORY.rglob("SKILL.md")):
-        server.add_provider(SkillsDirectoryProvider(SKILLS_DIRECTORY))
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        headers = Headers(scope=scope)
+        client = scope.get("client")
+        hosts = headers.getlist("host")
+        origins = headers.getlist("origin")
+        if (
+            not client
+            or client[0] != MCP_HOST
+            or len(hosts) != 1
+            or hosts[0] not in self.authorities
+            or len(origins) > 1
+            or (origins and origins[0] not in self.origins)
+            or any(key == "forwarded" or key.startswith("x-forwarded-") for key in headers)
+        ):
+            await Response(status_code=403)(scope, receive, send)
+            return
+        if self.closing:
+            await Response(status_code=503)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+class _EmbeddedConfig(uvicorn.Config):
+    def configure_logging(self) -> None:
+        # Uvicorn otherwise clears the process-wide uvicorn.access handlers even with log_config=None.
+        pass
+
+
+class _EmbeddedHTTP(AutoHTTPProtocol):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Both h11 and httptools derive this flag from the process logger.
+        self.access_log = UVICORN_ACCESS_LOG
+
+
+class EmbeddedServer(uvicorn.Server):
+    def __init__(self, app: ASGIApp, settings: McpSettings, ready: Callable[[], None]) -> None:
+        # The outer context owns the SDK lifespan, including failed socket startup.
+        self.boundary = LocalOnly(app, settings)
+        super().__init__(
+            _EmbeddedConfig(
+                self.boundary,
+                http=_EmbeddedHTTP,
+                host=MCP_HOST,
+                port=settings.port,
+                lifespan=UVICORN_LIFESPAN,
+                ws=UVICORN_WEBSOCKETS,
+                proxy_headers=UVICORN_PROXY_HEADERS,
+                log_config=UVICORN_LOG_CONFIG,
+                access_log=UVICORN_ACCESS_LOG,
+                workers=UVICORN_WORKERS,
+                timeout_graceful_shutdown=settings.graceful_shutdown_seconds,
+            )
+        )
+        self.ready = ready
+        self.activities = ClientActivities()
+
+    def stop_accepting(self) -> None:
+        self.boundary.closing = True
+        self.activities.close()
+        self.should_exit = True
+
+    def capture_signals(self):
+        return nullcontext()
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets)
+        if self.started and not self.should_exit:
+            self.ready()
+
+    async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+        try:
+            await super().serve(sockets)
+        finally:
+            self.activities.close()
+            # Close sockets even on an abnormal exit. Uvicorn already bounds the
+            # drain; repeating wait_closed here can hang after a Windows peer reset.
+            for listener in getattr(self, "servers", ()):
+                listener.close()
+
+
+def create_server(catalog: Catalog | None = None) -> FastMCP:
+    try:
+        text = checked_path(GUIDE).read_text(encoding="utf-8")
+        asset_text = checked_path(ASSET_GUIDE).read_text(encoding="utf-8")
+        skill = Skill.from_files({"SKILL.md": text})
+        asset_skill = Skill.from_files({"SKILL.md": asset_text})
+        body = text.partition("\n---\n")[2].strip()
+        if skill.name != "astrophoto-management" or asset_skill.name != "astrophoto-assets" or not body:
+            raise ValueError("Invalid management guide")
+        page = checked_path(GUIDE.parent.parent / "projects" / "SKILL.md").read_text(encoding="utf-8")
+        project_skill = Skill.from_files({"SKILL.md": page})
+        if project_skill.name != "astrophoto-projects" or not page.partition("\n---\n")[2].strip():
+            raise ValueError("Invalid project guide")
+        guides = [skill, asset_skill, project_skill]
+        provider = SkillCatalogProvider(guides)
+    except (OSError, ValueError) as exc:
+        raise GuideInvalid from exc
+    server = FastMCP("AstroPhoto", auth=None, on_duplicate="error", mask_error_details=True)
+    server.add_provider(provider)
+    register_entrypoints(server, catalog if catalog is not None else Catalog({}, ()), body)
     return server
 
 
-def create_http_app(host_url: str, connections: ConnectionRegistry, *, event_sink=None, services=None):
-    """Create the stateful HTTP endpoint for the embedded MCP listener."""
-    server = create_server(host_url, connections=connections, event_sink=event_sink, services=services)
-    return SessionObserver(server.http_app(path="/mcp", stateless_http=False), connections)
+def build(settings: McpSettings, ready: Callable[[], None], catalog: Catalog | None = None):
+    mcp = create_server(catalog)
+    app = mcp.http_app(
+        path=MCP_PATH,
+        transport="streamable-http",
+        stateless_http=False,
+        json_response=MCP_JSON_RESPONSE,
+        session_idle_timeout=MCP_SESSION_IDLE_TIMEOUT,
+        host_origin_protection=True,
+        allowed_hosts=[settings.authority],
+        allowed_origins=[settings.origin],
+    )
+    # FastMCP reads its global debug setting. Override locally before Starlette builds middleware.
+    app.debug = MCP_DEBUG
+    listener = EmbeddedServer(app, settings, ready)
+    mcp.add_middleware(listener.activities)
+    return listener, app.lifespan(app)

@@ -10,11 +10,11 @@ Project 1:N ProjectFolder，目录通过父 ID 形成树。ProjectFolder 1:N Pro
 
 ## 共享查询
 
-扩展 [queries.py](../../../../../../src/astrophoto_new/database/repositories/assets/queries.py) 共享过滤条件。项目通过 EXISTS 判断成员资格，避免 JOIN 扩大文件数和曝光。组织条件和已有设备、名称、时间条件取交集。按现有排序和 ID 续页，游标绑定范围、筛选与排序，切换时清空旧页。目录树显示直接位置数，项目总数按素材去重。
+扩展 [queries.py](../../../../../../src/astrophoto/database/repositories/assets/queries.py) 共享过滤条件。项目通过 EXISTS 判断成员资格，避免 JOIN 扩大文件数和曝光。组织条件和已有设备、名称、时间条件取交集。按现有排序和 ID 续页，游标绑定范围、筛选与排序，切换时清空旧页。目录树显示直接位置数，项目总数按素材去重。
 
 ## 接口与发现
 
-项目列表使用 ProjectQuery。P 为 /projects，F 为 P/{id}/folders，R 为 F/{folder_id}/assets。HTTP 及 MCP 复用相同的输入约束。实现见 [路由](../../../../../../src/astrophoto_new/api/routes/projects.py) 与 [工具](../../../../../../src/astrophoto_new/mcp/operations/projects.py)。
+项目列表使用 ProjectQuery。P 为 /projects，F 为 P/{id}/folders，R 为 F/{folder_id}/assets。HTTP 及 MCP 复用相同的输入约束。实现见 [路由](../../../../../../src/astrophoto/api/routes/projects.py) 与 [工具](../../../../../../src/astrophoto/mcp/operations/projects.py)。
 
 ## 写入与故障处理
 
@@ -32,7 +32,7 @@ project_add_assets 示例为 {"project_id":3,"folder_id":7,"expected_version":4,
 
 ## 工作台与文件边界
 
-- [项目](../../../../../../src/frontend_new/src/features/assets/projects/ProjectsPage.vue)使用目录树，目录加号提供添加已有素材、导入新素材和新建文件夹。目录 ID 及父级在项目详情中一次读取，成员展开后分页。树节点区分目录、位置与素材，跨目录同一素材不能争用展开状态。
+- [项目](../../../../../../src/frontend/src/features/assets/projects/ProjectsPage.vue)使用目录树，目录加号提供添加已有素材、导入新素材和新建文件夹。目录 ID 及父级在项目详情中一次读取，成员展开后分页。树节点区分目录、位置与素材，跨目录同一素材不能争用展开状态。
 
 ## 验收反例
 

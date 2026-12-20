@@ -4,21 +4,21 @@ from time import perf_counter
 from threading import Event
 from collections import Counter
 from sqlalchemy import event
-from astrophoto_new.schemas.media import AppendTarget, HostPathsSource, LibraryImagesSource, MediaImportInput, PlanSelectionSource
-from astrophoto_new.services.media.imports.commit import commit
-from astrophoto_new.services.media.imports.preview import preview
-from astrophoto_new.services.media.receipts import import_receipt
-from astrophoto_new.services.media.runner import OperationControl
-from astrophoto_new.services.media import decoding
-from astrophoto_new.services.media.exports.export import export_destination, export_asset
-from astrophoto_new.schemas.media import ExportDestinationInput, ExportInput
-from astrophoto_new.services.media.receipts import export_receipt
-from astrophoto_new.services.media.deletion import deletion_impact
+from astrophoto.schemas.media import AppendTarget, HostPathsSource, LibraryImagesSource, MediaImportInput, PlanSelectionSource
+from astrophoto.services.media.imports.commit import commit
+from astrophoto.services.media.imports.preview import preview
+from astrophoto.services.media.receipts import import_receipt
+from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.media import decoding
+from astrophoto.services.media.exports.export import export_destination, export_asset
+from astrophoto.schemas.media import ExportDestinationInput, ExportInput
+from astrophoto.services.media.receipts import export_receipt
+from astrophoto.services.media.deletion import deletion_impact
 import numpy as np
 from astropy.io import fits
 import os
 
-pytest_plugins = ["tests_new.integration.conftest", "tests_new.integration.services.conftest"]
+pytest_plugins = ["tests.integration.conftest", "tests.integration.services.conftest"]
 
 
 def test_import_lifecycle(make_media, database, tmp_path, monkeypatch):

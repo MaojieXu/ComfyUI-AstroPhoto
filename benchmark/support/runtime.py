@@ -12,14 +12,14 @@ from typing import Any
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from astrophoto_new.api.middleware.security import INSTANCE_HEADER, RUNTIME_HEADER
-from astrophoto_new.api.registry import build_routes
-from astrophoto_new.api.router import register_routes
-from astrophoto_new.app import Application
-from astrophoto_new.core.config import AppSettings
-from astrophoto_new.mcp.lifecycle import Listener
-from astrophoto_new.mcp.registry import build_catalog
-from astrophoto_new.storage.runtime import StorageBinding
+from astrophoto.api.middleware.security import INSTANCE_HEADER, RUNTIME_HEADER
+from astrophoto.api.registry import build_routes
+from astrophoto.api.router import register_routes
+from astrophoto.app import Application
+from astrophoto.core.config import AppSettings
+from astrophoto.mcp.lifecycle import Listener
+from astrophoto.mcp.registry import build_catalog
+from astrophoto.storage.runtime import StorageBinding
 
 
 def available_port() -> int:

@@ -5,115 +5,133 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: Check all Python versions and build a verified Registry ZIP
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      full:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.full && 'full' || 'standard' }}-${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && github.run_id || 'latest' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' && github.event_name == 'push' }}
 
 defaults:
   run:
     shell: pwsh
 
-# Apply before checkout, including Git subprocesses in the action.
 env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.longpaths
   GIT_CONFIG_VALUE_0: 'true'
   PYTHONUTF8: '1'
+  UV_VERSION: '0.13.8'
 
 jobs:
   quality:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: '0.13.8'
+          version: ${{ env.UV_VERSION }}
           python-version: '3.13'
-      - run: uv sync --locked
-      - run: uv run --frozen ruff check src tests_new scripts __init__.py
-      - run: uv run --frozen ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto_new tests_new
-      - run: uv run --frozen ruff format --check src/astrophoto_new tests_new
+          enable-cache: true
+      - run: uv lock --check
+      - run: uv run --frozen ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto tests
+      - run: uv run --frozen ruff check scripts __init__.py
+      - run: uv run --frozen ruff format --check src/astrophoto tests
       - run: uv run --frozen python scripts/release.py check
+      - if: github.ref_type == 'tag'
+        run: uv run --frozen python scripts/release.py check --tag "$env:GITHUB_REF_NAME"
 
   backend:
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.12', '3.13', '3.14']
+        include: ${{ fromJSON(inputs.full && '[{"python":"3.13","group":"core"},{"python":"3.13","group":"business"},{"python":"3.12","group":"all"},{"python":"3.14","group":"all"}]' || '[{"python":"3.13","group":"core"},{"python":"3.13","group":"business"}]') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: '0.13.8'
+          version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
-      - name: Install runtime dependencies without development tools
-        run: uv venv
-      - run: uv pip install -r requirements.txt
-      - run: uv pip check
-      - run: .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile"
-      - run: uv sync --locked
-      - run: uv run --frozen python --version
-      - name: Run the new backend suite
-        run: uv run --frozen pytest tests_new
-
-  software:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.12', '3.13', '3.14']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: '0.13.8'
-          python-version: ${{ matrix.python }}
-      - run: uv sync --locked
-      - name: Run each Software suite independently
+          enable-cache: true
+      - name: Check user installation before adding development dependencies
+        if: inputs.full && matrix.group != 'core'
         run: |
-          $suites = @(Get-ChildItem -Path 'src/astrophoto_software/*/tests' -Directory)
-          if (!$suites.Count) { throw 'No Software test directories found' }
-          foreach ($suite in $suites) {
-            uv run --frozen pytest -q -rs $suite.FullName
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          uv venv --python ${{ matrix.python }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv pip install -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv pip check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile, fitsio, rawpy, imagecodecs, av, fastmcp, sqlalchemy"
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - run: uv run --frozen --python ${{ matrix.python }} --with pytest-xdist==3.9.0 python scripts/ci_tests.py ${{ matrix.group }} -n 2 --dist loadfile --durations=10
 
   frontend:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: '26.13.1'
-      - uses: pnpm/action-setup@v4
+          node-version: '26.8.2'
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: src/frontend/package.json
+          cache: true
+          cache_dependency_path: src/frontend/pnpm-lock.yaml
       - run: pnpm -C src/frontend install --frozen-lockfile
       - run: pnpm -C src/frontend typecheck
+      - run: pnpm -C src/frontend typecheck:test
       - run: pnpm -C src/frontend lint
       - run: pnpm -C src/frontend exec playwright install chromium
       - run: pnpm -C src/frontend test
-      - run: pnpm -C src/frontend check:build
-      - run: git diff --exit-code -- js/
-      - run: pnpm -C src/frontend check:proxy
+      - run: pnpm -C src/frontend build --emptyOutDir
+      - name: Check tracked bundle and reject stale or extra assets
+        run: |
+          git diff --exit-code -- js/
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (git ls-files --others --exclude-standard -- js/) { throw "Untracked frontend assets" }
+          foreach ($file in 'js/main.js','js/assets/main.css') {
+            if (!(Get-Item -LiteralPath $file).Length) { throw "Missing or empty $file" }
+          }
+      - if: inputs.full
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: frontend
+          path: js/
+          if-no-files-found: error
 
   packaging:
-    needs: [quality, backend, software, frontend]
+    if: inputs.full
+    needs: [quality, backend, frontend]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: '0.13.8'
+          version: ${{ env.UV_VERSION }}
           python-version: '3.13'
+          enable-cache: true
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: frontend
+          path: js
+      - run: git diff --exit-code -- js/
       - run: uv sync --locked
-      - if: startsWith(github.ref, 'refs/tags/')
-        run: uv run --frozen python scripts/release.py check --tag "$env:GITHUB_REF_NAME"
       - run: uv run --frozen python scripts/release.py registry
-      - run: uv run --frozen python scripts/release.py artifacts --registry dist/registry.zip
-      - uses: actions/upload-artifact@v4
+      - run: uv run --frozen python scripts/release.py artifacts --registry dist/registry.zip --verify-install
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: distributions
           path: dist/registry.zip

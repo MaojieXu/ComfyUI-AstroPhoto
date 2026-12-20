@@ -14,6 +14,6 @@
 
 ## 用现有迁移检查方案
 
-素材导入从单一媒体服务拆到 [services/media/](../../../../src/astrophoto_new/services/media/)，文件操作归 [storage/media/](../../../../src/astrophoto_new/storage/media/)。从发布失败回到重新选源时，仍需核对最初来源及已提交单元。恢复测试应让真实工作者写入意图，在暂存、发布、提交等相关阶段中断，再核对重开结果。
+素材导入从单一媒体服务拆到 [services/media/](../../../../src/astrophoto/services/media/)，文件操作归 [storage/media/](../../../../src/astrophoto/storage/media/)。从发布失败回到重新选源时，仍需核对最初来源及已提交单元。恢复测试应让真实工作者写入意图，在暂存、发布、提交等相关阶段中断，再核对重开结果。
 
 任务栏拆分时追踪轮询、详情和待核账状态的持有者。折叠后收到迟到响应，不应自动打开详情或隐藏核账入口。用组件测试验证状态，真实宿主和用户体验单列。

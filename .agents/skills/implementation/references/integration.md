@@ -4,7 +4,7 @@
 
 ## 示例一：导入回执丢失
 
-从工作台原请求开始，依次追踪 [Client](../../../../src/frontend_new/src/api/media/mediaService.ts)、[正式路由](../../../../src/astrophoto_new/api/routes/media.py)、[输入模型](../../../../src/astrophoto_new/schemas/media.py)、[回执读取](../../../../src/astrophoto_new/services/media/receipts.py)和任务详情。检查页面是否允许发出该方法和路径，路由实际读取的字段是否属于该请求模型。
+从工作台原请求开始，依次追踪 [Client](../../../../src/frontend/src/api/media/mediaService.ts)、[正式路由](../../../../src/astrophoto/api/routes/media.py)、[输入模型](../../../../src/astrophoto/schemas/media.py)、[回执读取](../../../../src/astrophoto/services/media/receipts.py)和任务详情。检查页面是否允许发出该方法和路径，路由实际读取的字段是否属于该请求模型。
 
 | 用户动作 | 不变的事实 | 最小验证 |
 |---|---|---|

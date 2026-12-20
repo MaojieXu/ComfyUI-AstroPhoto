@@ -1,6 +1,6 @@
 # AstroPhoto 后端开发指南
 
-适用于 Windows 下的 [src/astrophoto_new/](../../src/astrophoto_new/) 和 [tests_new/](../../tests_new/)。宿主装配见[应用与宿主](runtime.md)，启动与隔离环境见[开发实例](../development.md#开发实例)。
+适用于 Windows 下的 [src/astrophoto/](../../src/astrophoto/) 和 [tests/](../../tests/)。宿主装配见[应用与宿主](runtime.md)，启动与隔离环境见[开发实例](../development.md#开发实例)。
 
 | 任务 | 按需阅读 |
 |---|---|

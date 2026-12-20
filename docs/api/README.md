@@ -2,7 +2,7 @@
 
 ## 查询接口
 
-工作台通过 ComfyUI 同源 HTTP 访问扩展。下表省略前缀 `/astrophoto/v1`，宿主同时提供 `/api/astrophoto/v1`。实际范围由[正式路由注册](../../src/astrophoto_new/api/registry.py)决定。请求头和准入条件见[身份矩阵](../backend/http.md#已注册接口)。
+工作台通过 ComfyUI 同源 HTTP 访问扩展。下表省略前缀 `/astrophoto/v1`，宿主同时提供 `/api/astrophoto/v1`。实际范围由[正式路由注册](../../src/astrophoto/api/registry.py)决定。请求头和准入条件见[身份矩阵](../backend/http.md#已注册接口)。
 
 | 任务 | 调用与结果 |
 | --- | --- |
@@ -20,7 +20,7 @@ Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_
 {"name":"equipment_list","arguments":{"limit":10}}
 ```
 
-[业务注册](../../src/astrophoto_new/mcp/registry.py)决定发现范围。协议失败与工具执行错误分别处理，见[发现与调用](../backend/mcp.md#发现与调用)。工具错误与 HTTP 共用受控业务详情，不套用 HTTP 状态码。
+[业务注册](../../src/astrophoto/mcp/registry.py)决定发现范围。协议失败与工具执行错误分别处理，见[发现与调用](../backend/mcp.md#发现与调用)。工具错误与 HTTP 共用受控业务详情，不套用 HTTP 状态码。
 
 ## 新版 MCP 最近活动
 
@@ -30,7 +30,7 @@ Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_
 
 ## 新后端 HTTP 错误契约
 
-扩展 JSON 响应中的 `request_id` 与 `X-Request-ID` 相同。失败时 `error` 含 `code`、`message`，可附 `stage`、`reason_code` 和筛选后的 `details`。原生响应发送前发生错误时，`X-AstroPhoto-Error-Code` 与 JSON 错误码一致。见[状态映射](../../src/astrophoto_new/api/errors.py)和[公开详情](../../src/astrophoto_new/core/error_details.py)。
+扩展 JSON 响应中的 `request_id` 与 `X-Request-ID` 相同。失败时 `error` 含 `code`、`message`，可附 `stage`、`reason_code` 和筛选后的 `details`。原生响应发送前发生错误时，`X-AstroPhoto-Error-Code` 与 JSON 错误码一致。见[状态映射](../../src/astrophoto/api/errors.py)和[公开详情](../../src/astrophoto/core/error_details.py)。
 
 `code` 和经筛选的详情用于程序判断。`message` 是受控英文说明，MCP 可以补充具体恢复步骤。前端按稳定事实本地化，跨端测试对比共同事实，不要求提示逐字一致。参数错误可返回 `details.validation_type`、单个 `field` 或声明字段对 `related_fields`，HTTP 可附 `location`。服务层的 `details.fields` 仍为字段与原因的映射。
 

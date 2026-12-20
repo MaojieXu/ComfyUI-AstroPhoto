@@ -12,7 +12,7 @@
 4. **BE-R4 宿主及 Software。** 保持 ComfyUI V3 注册、画布、队列、预览与软件启停行为。具体 Software 的算法、环境、前端和测试归属不变。
 5. **BE-R5 简化。** 删除被替代的旧路径、重复转发、过时测试和文档引用。不为开发期结构增加兼容层。保留现行业务校验及真实故障恢复。
 6. **BE-R6 扩展性。** 用户计划后续增加 Memory。本轮仅说明接入方式，不建立空目录、表、接口、向量索引或新服务。
-7. **BE-R7 测试归属。** 公共 Python 测试只运行 `tests_new/`，先按测试层级、再按业务模块组织。旧套件只读，不合并。正式替换后沿用最终目录名 `tests/`。前端和 Software 独立验证。
+7. **BE-R7 测试归属。** 公共 Python 测试只运行 `tests/`，先按测试层级、再按业务模块组织。旧套件只读，不合并。正式替换后沿用最终目录名 `tests/`。前端和 Software 独立验证。
 8. **BE-R8 工程工具。** 公共性能评估与正确性测试分开。工程工具调用产品入口，业务运行不依赖仓库工程目录。
 9. **BE-R9 自动化。** 将常规 CI 和发布流程统一到 Windows，保留 Python 支持矩阵和独立 Software 验证。CD 复用已验证的唯一发行构件。
    - **BE-R9.1 调度优化（延期）。** 其他模块和测试结构重构完成后，缩短开发者等待反馈的时间，减少无关或重复执行，同时保证必要验证不漏跑、失败能阻止发布。具体分片数、工具与耗时目标待重新测量后决定。
@@ -66,7 +66,7 @@ Agent → MCP 工具 → 协议校验 → 宿主公开服务适配 ────�
 
 ## 前端独立重建与复用
 
-- 2026-12-16 确认模块优先、局部测试就近、跨业务集中。12-17 撤销原地替换方案，选择在同一工作树的 `src/frontend_new/` 独立重建，降低改动旧页面时的错位风险。冻结旧 `src/frontend/`、`js/` 供迁移对照，禁止通过导入、别名、链接或构建配置依赖旧工程。
+- 2026-12-16 确认模块优先、局部测试就近、跨业务集中。12-17 撤销原地替换方案，选择在同一工作树的 `src/frontend/` 独立重建，降低改动旧页面时的错位风险。冻结旧 `src/frontend/`、`js/` 供迁移对照，禁止通过导入、别名、链接或构建配置依赖旧工程。
 - 允许以旧工程配置、锁文件、翻译、视觉变量和静态资源为起点。适配器、纯函数与 Vue 组件逐项核对后复用，TSX 按行为重写为 SFC。保留原有中英文、布局和交互，产品变化由用户确认。
 - 先搭建工程、通信与视觉基础，再以设备示范可读性和测试组织。采用宿主适配注入发送函数的方案 B，统一组件导出、宿主主题变量及 Scoped CSS。保留独立 Vue 挂载和清理，尚未证明宿主 Vue 注册可等价保留运行时与国际化。暂不引入 Vue Router、Axios 或完整 Tailwind 工具链，Pinia、Zod 需要实际共享状态或解析需求支撑。
 
@@ -74,14 +74,14 @@ Agent → MCP 工具 → 协议校验 → 宿主公开服务适配 ────�
 
 ## 工作台与交互基准
 
-- 用户要求保持已认可的 UI 和交互，按[官方源码复用与适配](../../../../../../docs/frontend/components.md#官方源码复用与适配)采用模块内方案 C。[官方组件目录](../../../../../../src/frontend_new/src/features/nodes/components/comfyui/)取自 [ComfyUI_frontend c62d747](https://github.com/Comfy-Org/ComfyUI_frontend/tree/c62d747f378e0fa277cbb5137bffaf282598c64c/src/components)（GPL-3.0）。项目预览接入后，`sidebar/tabs/SidebarTopArea.vue` 及树组件提升到[公共目录](../../../../../../src/frontend_new/src/shared/components/comfyui/)，保留官方缩进与行交互。树样式已改用官方包公开导出。适配 `common/` 下的 FilterDropdown、TreeExplorerV2、TreeExplorerV2Node 和 `sidebar/tabs/nodeLibrary/AllNodesPanel.vue`，工具栏参照 NodeLibrarySidebarTabV2。替换私有依赖，未引入蓝图编辑、预览卡片和画布拖放。
+- 用户要求保持已认可的 UI 和交互，按[官方源码复用与适配](../../../../../../docs/frontend/components.md#官方源码复用与适配)采用模块内方案 C。[官方组件目录](../../../../../../src/frontend/src/features/nodes/components/comfyui/)取自 [ComfyUI_frontend c62d747](https://github.com/Comfy-Org/ComfyUI_frontend/tree/c62d747f378e0fa277cbb5137bffaf282598c64c/src/components)（GPL-3.0）。项目预览接入后，`sidebar/tabs/SidebarTopArea.vue` 及树组件提升到[公共目录](../../../../../../src/frontend/src/shared/components/comfyui/)，保留官方缩进与行交互。树样式已改用官方包公开导出。适配 `common/` 下的 FilterDropdown、TreeExplorerV2、TreeExplorerV2Node 和 `sidebar/tabs/nodeLibrary/AllNodesPanel.vue`，工具栏参照 NodeLibrarySidebarTabV2。替换私有依赖，未引入蓝图编辑、预览卡片和画布拖放。
 按[Nodes 分层示例](../../../../../../docs/frontend/components.md#nodes-分层示例)拆除 `nodeLibrary.ts`。搜索沿 NodesPage → useNodeCatalog → nodeTree → AllNodesPanel 阅读，收藏沿 NodeTree 操作插槽 → useNodeBookmarks → host/nodeBookmarks 阅读。保留宿主书签路径、注册顺序与翻译分离，画布搜索复用留阶段 5 核对。
 
 - A～C 按[资源浏览框架](../../../../../../docs/frontend/design.md#资源浏览框架)复用工具栏与树。组合和五种实体设备平级，设备阶段已接入组合编辑。设备新增菜单和目录快捷操作复用 DeviceForm。
 - 素材直接展示图像序列、单张图像和视频。校准分类复用筛选，项目通过虚拟目录引用真实素材。
 - H 完成布局验证。随后恢复不可用时的设备目录，保留搜索、筛选、排序和新增入口。能力缺失时不请求相应列表、不伪造数量，均不可用时只提示一次。展示与数据接入分开验收。
 
-- [连接 AI](../../../../../../src/frontend_new/src/features/mcp/components/McpConnectionPopover.vue) 采用非模态官方 Popover，替代居中 Dialog。地址和中英文提示词只使用本次校验通过的 URL。默认折叠正文，剪贴板拒绝时展开供手动选择。点击外部或 Esc 收起。关闭、切换语言或目标后忽略旧复制反馈。
+- [连接 AI](../../../../../../src/frontend/src/features/mcp/components/McpConnectionPopover.vue) 采用非模态官方 Popover，替代居中 Dialog。地址和中英文提示词只使用本次校验通过的 URL。默认折叠正文，剪贴板拒绝时展开供手动选择。点击外部或 Esc 收起。关闭、切换语言或目标后忽略旧复制反馈。
 
 - 沿用紧凑 Popover，两个操作按钮使用官方 sm 并排显示。底部改为「最近活动」，按[最近活动契约](../../../../../../docs/api/README.md#新版-mcp-最近活动)展示最近 3 个名称、调用中或相对时间。隐藏版本号，未提供名称显示「未知客户端」。
 - 打开时订阅当前运行时的活动通知，合并刷新，关闭后解绑。前端已完成类型检查、专项测试和构建。实机只读调用结束后确认后端仍返回 codex-mcp-client。此前活动列表即时清空的验收记录仅描述旧行为。
@@ -99,7 +99,7 @@ Agent → MCP 工具 → 协议校验 → 宿主公开服务适配 ────�
   → DeviceDetails.vue 展示保存结果 → 返回时刷新 EquipmentTree.vue
 ```
 
-- [设备模块](../../../../../../src/frontend_new/src/features/equipment/) 使用 `useEquipmentList.ts` 与 `equipmentTree.ts` 查询、建树，`DeviceForm.vue` 管理单件字段和相机可选阵列。组合从 `EquipmentSetupForm.vue` 进入 `useEquipmentSetupEditor.ts`，按成员 ID、角色与位置构造差量，附件有序，滤镜及辅助设备按集合比较。
+- [设备模块](../../../../../../src/frontend/src/features/equipment/) 使用 `useEquipmentList.ts` 与 `equipmentTree.ts` 查询、建树，`DeviceForm.vue` 管理单件字段和相机可选阵列。组合从 `EquipmentSetupForm.vue` 进入 `useEquipmentSetupEditor.ts`，按成员 ID、角色与位置构造差量，附件有序，滤镜及辅助设备按集合比较。
 - 对比官方 SingleSelect 与旧 ComfySingleSelect 的搜索、空值、单项禁用、异步改名、键盘与焦点。字段提示用组件验证，重复提交和迟到响应用 Composable，差异计算及响应校验用 Service 或 Schema，导入中快速创建设备用跨业务集成。页面仅验证组合风险。
 
 | 顺序 | 学习内容 | 读完应能回答的问题 |
@@ -120,7 +120,7 @@ Agent → MCP 工具 → 协议校验 → 宿主公开服务适配 ────�
 下列为讨论时采用的技术分层草图，已实现部分见[当前后端职责](../../../../../../docs/backend/README.md)，领域名与最终拆分以各阶段设计为准。未实施目录不作为开发或验收要求。
 
 ```text
-src/astrophoto_new/
+src/astrophoto/
 ├── __init__.py
 ├── app.py                         # 业务服务装配与资源所有权
 ├── runtime.py                     # 运行身份与依赖视图

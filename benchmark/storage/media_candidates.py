@@ -11,7 +11,7 @@ from astropy.io import fits
 from media_samples import HEADER, ser_header
 from PIL import Image
 
-from astrophoto_new.storage.media import reading, staging
+from astrophoto.storage.media import reading, staging
 
 
 def image(path, method):

@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from astrophoto_new.database.models import Equipment
-from astrophoto_new.domain.equipment import EQUIPMENT_TYPES, name_key
-from astrophoto_new.schemas.equipment import EquipmentListInput
+from astrophoto.database.models import Equipment
+from astrophoto.domain.equipment import EQUIPMENT_TYPES, name_key
+from astrophoto.schemas.equipment import EquipmentListInput
 
 
 @dataclass(frozen=True, slots=True)

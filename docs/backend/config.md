@@ -1,6 +1,6 @@
 # 后端配置管理
 
-[后端导航](README.md) · [配置包](../../src/astrophoto_new/core/config/) · [开发实例](../development.md#开发实例)
+[后端导航](README.md) · [配置包](../../src/astrophoto/core/config/) · [开发实例](../development.md#开发实例)
 
 ## 加载与优先级
 
@@ -10,7 +10,7 @@
 | `load_mcp_config()` → `McpSettings` | 独立读取监听端口及关闭超时。`ASTROPHOTO_MCP_PORT` 缺省或空串使用 8765，端口接受 1–65535 的 ASCII 十进制数字，`url` 由环回地址、端口和 `/mcp` 派生 |
 
 ```python
-from astrophoto_new.core.config import load_config, load_mcp_config
+from astrophoto.core.config import load_config, load_mcp_config
 
 app_settings = load_config()
 data_home = app_settings.data_home
@@ -35,18 +35,18 @@ mcp_url = mcp_settings.url
 
 | 模块 | 管理内容 | 消费路径 |
 | --- | --- | --- |
-| [app.py](../../src/astrophoto_new/core/config/app.py) | 最终数据根、不可变的应用设置 | Host → Application → StorageRuntime、日志装配和应用 Runtime |
-| [database.py](../../src/astrophoto_new/core/config/database.py) | 连接等锁 3 秒，备份连续繁忙 3 秒，每步 256 页。WAL、外键及 FULL 同步固定 | 建库、只读校验、读写会话、备份源与目标 |
-| [logging.py](../../src/astrophoto_new/core/config/logging.py) | 保留 10 个已结束会话，后台轮询慢请求阈值 2000 毫秒 | SessionLog 清理及 RequestLog 过滤。失败与拒绝仍记录 |
-| [http.py](../../src/astrophoto_new/core/config/http.py) | 默认 JSON 预算 64 KiB，读取块上限 8192 字节 | JsonRoute → read_json_body。显式 0 禁止请求体，路由可单独指定预算 |
-| [mcp.py](../../src/astrophoto_new/core/config/mcp.py) | 环回端点、监听设置、FastMCP 传输与调试策略、Uvicorn 实例日志策略、最近活动上限 10、过期 30 分钟、通知合并 250 毫秒 | Socket、LocalOnly、FastMCP、Uvicorn、详情 URL 和 ClientActivities |
-| [storage.py](../../src/astrophoto_new/core/config/storage.py) | 身份文件 1024 字节，Windows 文件占用重试间隔 0.05、0.1、0.2、0.4 秒 | 身份写入与验证、文件操作。只重试共享或锁冲突 |
+| [app.py](../../src/astrophoto/core/config/app.py) | 最终数据根、不可变的应用设置 | Host → Application → StorageRuntime、日志装配和应用 Runtime |
+| [database.py](../../src/astrophoto/core/config/database.py) | 连接等锁 3 秒，备份连续繁忙 3 秒，每步 256 页。WAL、外键及 FULL 同步固定 | 建库、只读校验、读写会话、备份源与目标 |
+| [logging.py](../../src/astrophoto/core/config/logging.py) | 保留 10 个已结束会话，后台轮询慢请求阈值 2000 毫秒 | SessionLog 清理及 RequestLog 过滤。失败与拒绝仍记录 |
+| [http.py](../../src/astrophoto/core/config/http.py) | 默认 JSON 预算 64 KiB，读取块上限 8192 字节 | JsonRoute → read_json_body。显式 0 禁止请求体，路由可单独指定预算 |
+| [mcp.py](../../src/astrophoto/core/config/mcp.py) | 环回端点、监听设置、FastMCP 传输与调试策略、Uvicorn 实例日志策略、最近活动上限 10、过期 30 分钟、通知合并 250 毫秒 | Socket、LocalOnly、FastMCP、Uvicorn、详情 URL 和 ClientActivities |
+| [storage.py](../../src/astrophoto/core/config/storage.py) | 身份文件 1024 字节，Windows 文件占用重试间隔 0.05、0.1、0.2、0.4 秒 | 身份写入与验证、文件操作。只重试共享或锁冲突 |
 
 ### 媒体导入
 
 import_checkpoint_files（默认 64）控制新建、追加和库内复制的批次大小，不决定解码并发数。追加在文件操作前后分别登记意图与结果，整组共同提交。视频按首帧探测，执行时逐帧核对结构，不设无效的探测数量开关。
 
-[MediaSettings](../../src/astrophoto_new/core/config/media.py) 由 AppSettings.media 注入任务运行器和 MediaRuntime。max_workers 管理业务任务，默认 1。conversion_workers 管理单批图像转换窗口，默认 4，最大 8。多个业务任务按 max_workers 分摊并行名额，至少串行处理一张。单张直接在当前后台线程执行。
+[MediaSettings](../../src/astrophoto/core/config/media.py) 由 AppSettings.media 注入任务运行器和 MediaRuntime。max_workers 管理业务任务，默认 1。conversion_workers 管理单批图像转换窗口，默认 4，最大 8。多个业务任务按 max_workers 分摊并行名额，至少串行处理一张。单张直接在当前后台线程执行。
 
 conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor（默认 4）分摊，以批内最大解码尺寸计算同时驻留的图像数。max_decoded_bytes 默认 512 MiB，预检同时检查单张和分摊预算。该预算是工作集估算，不能当作进程 RSS 硬上限。max_upload_bytes 限制上传，FITS 暂存按实际编码长度写入。参数不对外开放。
 
@@ -58,8 +58,8 @@ conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor�
 4. 通过构造函数或明确的参数传递设置。测试在配置加载边界隔离环境，其余测试直接注入，检查真实消费者和失败隔离。不要修改生产模块的私有常量来模拟配置。
 
 ```python
-from astrophoto_new.core.config import DatabaseSettings
-from astrophoto_new.database import Database
+from astrophoto.core.config import DatabaseSettings
+from astrophoto.database import Database
 
 settings = DatabaseSettings(busy_timeout_seconds=0)
 database = Database(path, instance_id=identity, settings=settings)

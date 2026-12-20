@@ -20,7 +20,7 @@ import httpx
 import psutil
 from fastmcp import Client
 
-from tests_new.support.host.environment import (
+from tests.support.host.environment import (
     ADDRESS,
     E2E,
     HTTP_PORT,

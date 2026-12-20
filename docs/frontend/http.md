@@ -13,7 +13,7 @@
 - 任务栏按列表类型选择专用回执。校验操作编号、类型和原目标，使用同一份状态、统计和重试权限。丢失写回执时仍按原键核账。取消草稿先撤销计划，再批量释放上传，失败只重试尚未确认释放的批次。
 - 导入状态按 allowed 和草稿是否变更控制。替换失败来源先展示新清单和顺序。补回文件 POST 首次返回 200 预检，用户确认后沿用原键和凭据提交，202 才进入任务跟踪。
 
-业务 Service → [Client](../../src/frontend_new/src/api/client.ts) → [Transport](../../src/frontend_new/src/api/transport.ts) → [宿主适配](../../src/frontend_new/src/host/comfyApi.ts)。按[身份契约](../backend/http.md#已注册接口)选择作用域。状态查询不绑定旧目标，MCP 详情和重试绑定运行时，存储请求绑定运行时和实例。宿主原生请求不附带业务身份。
+业务 Service → [Client](../../src/frontend/src/api/client.ts) → [Transport](../../src/frontend/src/api/transport.ts) → [宿主适配](../../src/frontend/src/host/comfyApi.ts)。按[身份契约](../backend/http.md#已注册接口)选择作用域。状态查询不绑定旧目标，MCP 详情和重试绑定运行时，存储请求绑定运行时和实例。宿主原生请求不附带业务身份。
 
 ## 取消与超时
 
@@ -24,7 +24,7 @@
 
 ## 写入与错误分类
 
-- [ApiError](../../src/frontend_new/src/api/errors.ts) 保留错误类别、错误码、HTTP 状态、请求编号及可用的阶段和字段信息。Client 不控制弹窗、通知或表单。
+- [ApiError](../../src/frontend/src/api/errors.ts) 保留错误类别、错误码、HTTP 状态、请求编号及可用的阶段和字段信息。Client 不控制弹窗、通知或表单。
 - 字段错误就近显示，失败后保留输入。写入超时或断线时可能已经提交，先核对结果，禁止盲目重发。主动取消等待不代表后端任务已取消。
 
 同为 409，`REVISION_CONFLICT` 要核对最新版本，`WRITE_UNCONFIRMED` 要保留提交快照并在原目标核对。不要只按 HTTP 状态码判断是否能重新提交。恢复流程见[草稿保护](runtime.md#资源变更与草稿恢复)。
@@ -35,4 +35,4 @@
 
 ## 测试入口
 
-从[客户端测试](../../src/frontend_new/src/api/client.test.ts)检查响应和异常路径，从[身份集成测试](../../src/frontend_new/tests/integration/runtimeIdentity.test.ts)检查目标失效与迟到响应，从[草稿集成测试](../../src/frontend_new/tests/integration/runtimeDraft.test.ts)检查未知回执不重放。
+从[客户端测试](../../src/frontend/src/api/client.test.ts)检查响应和异常路径，从[身份集成测试](../../src/frontend/tests/integration/runtimeIdentity.test.ts)检查目标失效与迟到响应，从[草稿集成测试](../../src/frontend/tests/integration/runtimeDraft.test.ts)检查未知回执不重放。

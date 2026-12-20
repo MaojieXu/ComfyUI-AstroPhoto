@@ -181,7 +181,7 @@ D09 示例：组合仅有 Ha、OIII、SII，临时改用 L-Pro。保持组合关
 
 详情保持现有侧栏习惯，标题下预留未来媒体区域的插入位置，当前不留空白、不显示不可用的预览按钮。展示技术信息、已填资料、设备和可得来源。展示项目位置。点击帧查看文件名、位置、可读状态和排除标记。单图无所属序列操作。详情更多菜单提供[原样导出](access.md#原样导出)。项目入口只移除引用，库内永久删除先展示影响。
 
-- 正式实施面向 `src/frontend_new/`、`src/astrophoto_new/` 与 `tests_new/`。旧版 `src/frontend/src/features/assets/`、`src/astrophoto/assets/` 和 `src/astrophoto/mcp/tools/library/` 只查业务能力和风险。正式替换时同步清理对应预览和专属测试，不改写其他团队记录。
+- 正式实施面向 `src/frontend/`、`src/astrophoto/` 与 `tests/`。旧版 `src/frontend/src/features/assets/`、`src/astrophoto/assets/` 和 `src/astrophoto/mcp/tools/library/` 只查业务能力和风险。正式替换时同步清理对应预览和专属测试，不改写其他团队记录。
 
 ## 状态转换与约束
 

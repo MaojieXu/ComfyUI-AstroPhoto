@@ -9,12 +9,12 @@
 Q01～Q10 采用 B，沿用现有 HTTP 与预检计划。不增加后端接口。复跑入口如下。
 
 ~~~powershell
-pnpm -C src/frontend_new test -- useAssetImport.test.ts useAssetLibrary.test.ts mediaService.test.ts mediaSchema.test.ts
-pnpm -C src/frontend_new test -- AssetImportPage.browser.test.ts AssetLibrary.browser.test.ts AssetBatchEdit.browser.test.ts AssetsPage.browser.test.ts
-pnpm -C src/frontend_new typecheck
-pnpm -C src/frontend_new typecheck:test
-pnpm -C src/frontend_new lint
-pnpm -C src/frontend_new build
+pnpm -C src/frontend test -- useAssetImport.test.ts useAssetLibrary.test.ts mediaService.test.ts mediaSchema.test.ts
+pnpm -C src/frontend test -- AssetImportPage.browser.test.ts AssetLibrary.browser.test.ts AssetBatchEdit.browser.test.ts AssetsPage.browser.test.ts
+pnpm -C src/frontend typecheck
+pnpm -C src/frontend typecheck:test
+pnpm -C src/frontend lint
+pnpm -C src/frontend build
 ~~~
 
 - 第一组 56 项、第二组独立无界面 Chromium 35 项通过。覆盖选择文件与拖放、上传取消、清单移动与排序、阻断项移除、自动复核、目标变化中止、名称调整重新确认、会话、提交核账及其他草稿保护。
@@ -27,7 +27,7 @@ pnpm -C src/frontend_new build
 
 - T01～T15：在重建前只读取暂存区五份 PixInsight FITS，均含 6652 × 5008 Float32 主图及 400 × 301 缩略图。按正式 probe 和 convert_to_fits 输出单 HDU，每份 133257600 字节，独立回读逐像素相等。测试另覆盖多图、损坏扩展、空主图、截断、数值类型、多页 TIFF、动画首帧和 SER。真实相机、所有编码及桌面软件互读未逐项重验。
 - T16～T36：文件归属、目标冲突、异常替换、无哈希登记与预检复用见存储和导入专项。追加采用分批持久化，覆盖发布后未写检查点、事务回滚、无身份现场保留。原地修改如果不改变四元身份将无法检测。见[性能对照](../../../../../../benchmark/storage/fits_batch.md#媒体轻量化实测)。
-- T37～T56：[跨协议替换](../../../../../../tests_new/integration/services/assets/test_media_replacement.py)通过正式路由及进程内 FastMCP 验证失败单元换源、禁止重新建项、缺失才可补、确认前不写、原 ID 及新版本回读。HTTP 和 MCP 参数形式不同，均使用同一业务服务。
+- T37～T56：[跨协议替换](../../../../../../tests/integration/services/assets/test_media_replacement.py)通过正式路由及进程内 FastMCP 验证失败单元换源、禁止重新建项、缺失才可补、确认前不写、原 ID 及新版本回读。HTTP 和 MCP 参数形式不同，均使用同一业务服务。
 - 自动化结果涵盖后端专项 353 项、沙箱外单独通过的硬链接用例、另测的 2 项 MCP 入口，前端 70 项及无界面 Chromium 17 项。类型检查、测试类型检查、ESLint、构建、Ruff 与格式检查通过。未做全量回归或用户页面操作。
 - 最后一次仅为重载 MCP 素材指南而重启，保留新库。已从实际资源读回平铺入参和 retry_for 说明，核对 JS/CSS 并确认测试素材已清理。
 - 原宿主：确认端口、进程、开发库身份和根归属后重建，清除旧库三份演示素材及临时上传。8188、8765 由同一进程提供，正式 JS/CSS 字节匹配。HTTP 上传两份带缩略图的浮点 FITS，任务 1 生成双帧序列。受控移除本轮样本一帧，用 MCP 预检并确认另一份像素不同的候选，任务 2 保留成员 ID，版本递增。HTTP 导出任务 3、MCP 核账，逐帧像素一致。删除任务 4 完成，查询 404 且目录消失。保留任务历史。
@@ -77,11 +77,11 @@ pnpm -C src/frontend_new build
 专项入口（分批执行，复测不累计）
 
 ~~~powershell
-.venv\Scripts\python.exe -m pytest tests_new/integration/services/assets tests_new/integration/services/media tests_new/integration/storage/media tests_new/unit/services/media tests_new/contract/http/test_assets.py tests_new/contract/http/test_media_management.py tests_new/contract/mcp/test_media.py tests_new/integration/host/test_services.py tests_new/contract/mcp/test_assets.py tests_new/integration/database/repositories/assets tests_new/integration/database/test_assets.py tests_new/integration/database/test_media_operations.py tests_new/unit/schemas/test_assets.py -q --tb=short
-pnpm -C src/frontend_new test src/features/tasks src/features/assets src/api/media
-pnpm -C src/frontend_new typecheck
-pnpm -C src/frontend_new typecheck:test
-pnpm -C src/frontend_new build
+.venv\Scripts\python.exe -m pytest tests/integration/services/assets tests/integration/services/media tests/integration/storage/media tests/unit/services/media tests/contract/http/test_assets.py tests/contract/http/test_media_management.py tests/contract/mcp/test_media.py tests/integration/host/test_services.py tests/contract/mcp/test_assets.py tests/integration/database/repositories/assets tests/integration/database/test_assets.py tests/integration/database/test_media_operations.py tests/unit/schemas/test_assets.py -q --tb=short
+pnpm -C src/frontend test src/features/tasks src/features/assets src/api/media
+pnpm -C src/frontend typecheck
+pnpm -C src/frontend typecheck:test
+pnpm -C src/frontend build
 ~~~
 
 ## 方案 C 媒体职责拆分
@@ -93,7 +93,7 @@ pnpm -C src/frontend_new build
 
 ### 本批实施与检查
 
-1. 原素材服务与受管存储专项收集 106 项，按操作迁移后同范围仍为 106 项。原测试工厂移至 tests_new/integration/services/conftest.py，媒体辅助数据移至 media/helpers.py。测试不再从用例模块借用设施。下方旧批次的命令仅保留历史依据。
+1. 原素材服务与受管存储专项收集 106 项，按操作迁移后同范围仍为 106 项。原测试工厂移至 tests/integration/services/conftest.py，媒体辅助数据移至 media/helpers.py。测试不再从用例模块借用设施。下方旧批次的命令仅保留历史依据。
 2. HTTP 与 MCP 共用显式传入 MediaRuntime 的业务函数。存储操作直接使用路径与文件身份模块，无旧服务转发。素材列表、详情和统计投影独立。工作台将查询、草稿、选择、导入计划、回执和任务轮询分开维护。
 3. 4 名独立 GPT-6.3 Astra High 只读评审覆盖装配、交互、测试和文件恢复。补齐并发实际入队次数、临时目录 MCP 导出及凭据隔离、移动重试身份、删帧终态、恢复冲突解除、已发布导出核验、迟到回执及预检撤销失效。拆分前文件未全部跟踪，不推断所有问题均由拆分引入。
 4. 后端首轮 160 项中 157 通过。两项宿主夹具改为在实际上传模块注入故障。跨协议导入期间一次遇到 unsafe_sidecar，原样复测通过，未确认根因，未放宽文件保护。新增发布后终态写入失败用例曾发现目录名缺操作号，修正后单项通过。最终下列范围收集 168 项。执行与复测分批进行，未在最终修订上整批重跑。截断 FITS 样本触发 Astropy 预期警告，Pillow 样本改用像素类型推断，相关用例通过。
@@ -103,8 +103,8 @@ pnpm -C src/frontend_new build
 当前专项范围可按需复现。实际执行分首轮、局部补测与复测，以下是合并入口。
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests_new/integration/services/assets tests_new/integration/services/media tests_new/integration/storage/media tests_new/unit/services/media tests_new/contract/http/test_assets.py tests_new/contract/http/test_media_management.py tests_new/contract/mcp/test_media.py tests_new/integration/host/test_services.py tests_new/contract/mcp/test_assets.py tests_new/integration/host/test_entrypoint.py -q --tb=short
-pnpm -C src/frontend_new test src/features/tasks useAssetLibrary.test.ts AssetLibrary.browser.test.ts useAssetImport.test.ts AssetImportPage.browser.test.ts
+.venv\Scripts\python.exe -m pytest tests/integration/services/assets tests/integration/services/media tests/integration/storage/media tests/unit/services/media tests/contract/http/test_assets.py tests/contract/http/test_media_management.py tests/contract/mcp/test_media.py tests/integration/host/test_services.py tests/contract/mcp/test_assets.py tests/integration/host/test_entrypoint.py -q --tb=short
+pnpm -C src/frontend test src/features/tasks useAssetLibrary.test.ts AssetLibrary.browser.test.ts useAssetImport.test.ts AssetImportPage.browser.test.ts
 ```
 
 当时保留的设备名称与曝光合计偏差已在后续修复。真实多帧、视频和用户验收仍开放。
@@ -156,7 +156,7 @@ Q01、Q10 已接入。五份前端专项测试共 13 项通过，新增折叠时
 | E | 可信本机 asset_resolve_files 已注册。临时库两帧序列验证缺失时整组失败、指定健康帧成功、错父拒绝。带时区和小数秒的序列发布与单帧另存回读通过。 | 路径只在本次显式授权定位时交付；未向外部应用传文件。 |
 | F | 后端首批专项 103 项通过，另有媒体专项 27 项及协议、错误、分页补测。19 个 Python 文件 Ruff 检查与格式通过。前端受影响 ESLint、两套类型检查和构建通过。 | 复测限失败和受影响路径，未执行全量回归。 |
 
-原宿主 8188 沿用同一开发库，HTTP 状态 ready，asset_append 与 asset_library_copy 均可用。8765 的 assets 分类实际发现 27 项。工作台通过正式 HTTP 读取 Phase2-Acceptance-338e243a，与 MCP asset_get 的 ID 1 对应，单图、1 文件、未校正一致。实际主脚本和样式与 js_new 构建文件 SHA-256 一致。独立命令行详情请求被调用者策略拒绝，未放宽访问控制。实机检查了中文首页、筛选、三步导入入口和详情，英文与窄栏依赖 Chromium 测试。未验证所有业务写入、真实换库、真实多帧和视频体验，用户验收保持开放。M5 与校准功能独立推进。
+原宿主 8188 沿用同一开发库，HTTP 状态 ready，asset_append 与 asset_library_copy 均可用。8765 的 assets 分类实际发现 27 项。工作台通过正式 HTTP 读取 Phase2-Acceptance-338e243a，与 MCP asset_get 的 ID 1 对应，单图、1 文件、未校正一致。实际主脚本和样式与 js 构建文件 SHA-256 一致。独立命令行详情请求被调用者策略拒绝，未放宽访问控制。实机检查了中文首页、筛选、三步导入入口和详情，英文与窄栏依赖 Chromium 测试。未验证所有业务写入、真实换库、真实多帧和视频体验，用户验收保持开放。M5 与校准功能独立推进。
 
 ## Batch A～C 修复与原宿主复验
 
@@ -164,21 +164,21 @@ Q01、Q10 已接入。五份前端专项测试共 13 项通过，新增折叠时
 
 - A：按发布指纹处理追加补偿；高位深彩色 PNG 和不支持的 TIFF 颜色解释在预检拒绝。删除后保留存活帧位置，追加从最大位置向后分配。导出在目的卷暂存整组，核验后发布；按任务类型取消。队列满记录可核账的阻塞回执。提交不明、清理待办及重启清扫分别处理。
 - B：工作台按开始编辑时的实例、版本和字段差量保存；任务与版本匹配后回读文件页。修复入口可识别当前页的缺失文件。公开任务可跨入口读取，重试按原操作和原重试键核账。目录来源使用直属文件的宿主目录入口。capture 默认未校正，合格 Master 偏好单独管理。
-- C：共享媒体 HTTP 客户端、类型及解析归入前端 api/media。任务栏测试在 DOM 环境收集。已重新生成 js_new。
+- C：共享媒体 HTTP 客户端、类型及解析归入前端 api/media。任务栏测试在 DOM 环境收集。已重新生成 js。
 - 测量：32 个 64 KiB 文件加入同一暂存序列，按实际执行的文件指纹读取统计，优化前 560 次、35 MiB，优化后 64 次、4 MiB；最终发布前仍核验完整清单。数据不代表端到端提速比例。
 - 验证：受影响后端 91 项通过（截断 FITS 与 Pillow 测试数据各一条警告）；Node/DOM 专项 20 项通过。Chromium 素材用例按失败项复测通过。生产和测试类型检查、lint、Ruff 与前端构建通过。故障注入限定临时库；原宿主只贯穿代表性的单 FITS 流程。
 
 ## 数据库专项验收
 
-数据库专项测试仅使用临时 SQLite 与项目 Schema。整合命令 `uv run pytest tests_new/integration/database tests_new/unit/schemas/test_assets.py -q` 结果 **220 passed in 5.74s**。未运行全量新后端测试、Ruff、宿主、真实媒体或协议验收。
+数据库专项测试仅使用临时 SQLite 与项目 Schema。整合命令 `uv run pytest tests/integration/database tests/unit/schemas/test_assets.py -q` 结果 **220 passed in 5.74s**。未运行全量新后端测试、Ruff、宿主、真实媒体或协议验收。
 
 [DB01～DB09 验收条件](acceptance.md#数据库专项验收)
 
 ### DB1～DB4 实际结果
 
-- DB1：`tests_new/integration/database/test_schema.py` 与 `test_assets.py` 验证正式模型注册、干净库初始化、关闭后重开、三表结构、约束、外键删除方向及整数 ID 不复用。
-- DB2：`tests_new/unit/schemas/test_assets.py` 验证共享模型的输入边界、查询筛选、时区规范化、`MISSING` 与显式 `null`、PATCH 差量和结果投影。
-- DB3：`tests_new/integration/database/repositories/assets/` 使用临时数据库验证统一过滤、搜索分页、时间空值排序、匹配文件去重、库存统计、设备依据与来源查询。
+- DB1：`tests/integration/database/test_schema.py` 与 `test_assets.py` 验证正式模型注册、干净库初始化、关闭后重开、三表结构、约束、外键删除方向及整数 ID 不复用。
+- DB2：`tests/unit/schemas/test_assets.py` 验证共享模型的输入边界、查询筛选、时区规范化、`MISSING` 与显式 `null`、PATCH 差量和结果投影。
+- DB3：`tests/integration/database/repositories/assets/` 使用临时数据库验证统一过滤、搜索分页、时间空值排序、匹配文件去重、库存统计、设备依据与来源查询。
 - DB4：上述整合命令共 220 项通过。首次发现的数据库夹具外键顺序、ORM 会话关闭后的读取及可空搜索列问题已修复，并由最终整合运行覆盖。
 - DB 阶段使用受控行，空素材与跨行规则另由登记事务验证。文件、任务和浏览器证据见下文及页首。
 
@@ -189,7 +189,7 @@ Q01、Q10 已接入。五份前端专项测试共 13 项通过，新增折叠时
 | 能力 | 本次实现 | 验证与限制 |
 |---|---|---|
 | Service | 接入正式 `build_services()`，共享 Asset 身份实现库存查询、导入、序列追加/组合/另存、来源、任务回执、导出、删除、修复及启动恢复 | D 专项覆盖临时库和文件根，原宿主单图登记见页首 |
-| Q78 | 设备及组合删除按当前组合和素材实际引用阻止；只有 `first_used_at_utc` 不再单独阻止删除。设备类型纠错与组合核心编辑的历史保护仍在 | `tests_new/integration/services/equipment/` 与运行时相关测试纳入 216 项综合后端测试 |
+| Q78 | 设备及组合删除按当前组合和素材实际引用阻止；只有 `first_used_at_utc` 不再单独阻止删除。设备类型纠错与组合核心编辑的历史保护仍在 | `tests/integration/services/equipment/` 与运行时相关测试纳入 216 项综合后端测试 |
 | HTTP | Asset 查询/编辑与媒体导入、任务、导出、删除、修复路由接入同一组 Services | HTTP 合约与进程内实际 HTTP 路由测试纳入本页 D 专项运行；原宿主已验证单图导入与查询 |
 | MCP | Asset 查询/编辑与媒体操作共用 `assets` 类别及同一组 Services；导入 Skill 与管理 Skill 独立加载 | MCP 合约及 FastMCP 客户端进程内调用通过；8765 已按同一 ID 回读单图 |
 | 前端 | 正式素材页和任务栏已接入。按钮可用性另依赖状态能力 | 单图详情可见；追加、组合及帧另存的能力键缺口已在后续批次修正。用户体验待确认 |
@@ -204,10 +204,10 @@ Q01、Q10 已接入。五份前端专项测试共 13 项通过，新增折叠时
 使用项目 `.venv` 对临时 SQLite、临时受管文件根和进程内协议装配执行：
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests_new/integration/services/assets tests_new/integration/database/repositories/assets tests_new/integration/database/test_assets.py tests_new/integration/database/test_media_operations.py tests_new/integration/storage/test_media_files.py tests_new/contract/http/test_assets.py tests_new/contract/http/test_media_management.py tests_new/contract/mcp/test_assets.py tests_new/contract/mcp/test_media.py tests_new/unit/services/assets/test_decoding.py -q --tb=short
+.venv\Scripts\python.exe -m pytest tests/integration/services/assets tests/integration/database/repositories/assets tests/integration/database/test_assets.py tests/integration/database/test_media_operations.py tests/integration/storage/test_media_files.py tests/contract/http/test_assets.py tests/contract/http/test_media_management.py tests/contract/mcp/test_assets.py tests/contract/mcp/test_media.py tests/unit/services/assets/test_decoding.py -q --tb=short
 ```
 
-D 初轮结果：**127 passed**。本批涉及的后端、Schema 与测试文件 Ruff `check` 通过，`format --check` 确认 13 个文件已格式化。该轮未运行 `tests_new/` 全量测试、前端测试、全量构建或 CI。
+D 初轮结果：**127 passed**。本批涉及的后端、Schema 与测试文件 Ruff `check` 通过，`format --check` 确认 13 个文件已格式化。该轮未运行 `tests/` 全量测试、前端测试、全量构建或 CI。
 
 | D 场景 | 本次证据 | 边界 |
 |---|---|---|

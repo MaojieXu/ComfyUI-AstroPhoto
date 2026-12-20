@@ -4,7 +4,7 @@
 
 ## 当前数据库交付边界
 
-素材本体含 assets、managed_files、asset_sources 三表，另有[媒体任务与单元](../../../../../../docs/backend/media.md#任务读取与提交)。共用[设备库](../../../../../../src/astrophoto_new/database/models/equipment.py)和实例身份。空库有效；发布前须核对每份素材的非空基数及文件类型。仅靠外键无法拒绝没有子行的父记录。
+素材本体含 assets、managed_files、asset_sources 三表，另有[媒体任务与单元](../../../../../../docs/backend/media.md#任务读取与提交)。共用[设备库](../../../../../../src/astrophoto/database/models/equipment.py)和实例身份。空库有效；发布前须核对每份素材的非空基数及文件类型。仅靠外键无法拒绝没有子行的父记录。
 
 ## 物理边界
 

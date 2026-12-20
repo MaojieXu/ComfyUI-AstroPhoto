@@ -18,9 +18,9 @@
 - Q09、Q16 统一采用未压缩 SER，便于天文软件直接读取。压缩视频导入后的磁盘占用可能显著增加，预检按目标格式估算。Q17-A 直接丢弃音频，不提供开关。Q18-B 保留可靠时刻，不补造时间。
 - Q19-C 优先验证成熟 Python SDK。隔离实验 V01～V12 中 serPy 0.1.0 读取 10/12/14 位帧长度错误，RGB 写入拒绝三维数组，读取整段进入内存。选用 PyAV 解码，struct 与 NumPy 仅负责 SER 容器。原型在 4100 MiB 输入上的读取工作集增长约 2.11 MiB，Siril 回写七组共 21 帧像素一致，但时刻有微小偏差，因此可靠的 SER 时间戳直接传递原始整数。
 
-1. [视频预检](../../../../../src/astrophoto_new/services/media/decoding/video.py)按文件内容核实 SER、AVI、MP4、MOV。可导入时使用 `to_ser`。在[导入计划](../../../../../src/astrophoto_new/services/media/imports/preview.py)中设 `.ser` 后缀并估算未压缩大小。已有计划模型、前端解析与动作文案同步识别该值。
-2. [发布](../../../../../src/astrophoto_new/services/media/imports/publish.py)继续调用 [prepare_file](../../../../../src/astrophoto_new/services/media/imports/prepare.py)。增加一个内部 `convert_to_ser` 分支。常规视频用 PyAV 逐帧解码，已有 SER 复用头部检查并逐帧读取。两者共用 struct 和 NumPy 写入，不在内存汇集全部帧。此前实测 serPy 的高位深和彩色读写不满足要求。
-3. 复用 [write_stage](../../../../../src/astrophoto_new/storage/media/staging.py) 和现有取消信号。逐帧写入后回填实际帧数，完成后核对负载长度和文件身份。输出空间与来源上传限额分开，避免大文件二次复制。清理、重试、发布和登记沿用导入任务。
+1. [视频预检](../../../../../src/astrophoto/services/media/decoding/video.py)按文件内容核实 SER、AVI、MP4、MOV。可导入时使用 `to_ser`。在[导入计划](../../../../../src/astrophoto/services/media/imports/preview.py)中设 `.ser` 后缀并估算未压缩大小。已有计划模型、前端解析与动作文案同步识别该值。
+2. [发布](../../../../../src/astrophoto/services/media/imports/publish.py)继续调用 [prepare_file](../../../../../src/astrophoto/services/media/imports/prepare.py)。增加一个内部 `convert_to_ser` 分支。常规视频用 PyAV 逐帧解码，已有 SER 复用头部检查并逐帧读取。两者共用 struct 和 NumPy 写入，不在内存汇集全部帧。此前实测 serPy 的高位深和彩色读写不满足要求。
+3. 复用 [write_stage](../../../../../src/astrophoto/storage/media/staging.py) 和现有取消信号。逐帧写入后回填实际帧数，完成后核对负载长度和文件身份。输出空间与来源上传限额分开，避免大文件二次复制。清理、重试、发布和登记沿用导入任务。
 
 Q20-A 允许 PyAV 执行必要的 YUV 到 RGB 转换，8 位输入写 RGB8，高位深彩色视频写 RGB16。保真以解码后的目标像素为准，不承诺逆向恢复 YUV。Q21-A 同步现有计划动作枚举与中英文提示。未新增业务入口、表、任务或页面。
 
@@ -28,7 +28,7 @@ Q20-A 允许 PyAV 执行必要的 YUV 到 RGB 转换，8 位输入写 RGB8，高
 
 | 批次 | 结果 |
 |---|---|
-| A 01～06 | [SER 读写](../../../../../src/astrophoto_new/services/media/decoding/ser.py)复用帧缓冲区。覆盖 Mono 8/10/12/14/16 位、RGB、BGR、字节序、Bayer 转 Mono、原始 64 位时刻及无效时间表 |
+| A 01～06 | [SER 读写](../../../../../src/astrophoto/services/media/decoding/ser.py)复用帧缓冲区。覆盖 Mono 8/10/12/14/16 位、RGB、BGR、字节序、Bayer 转 Mono、原始 64 位时刻及无效时间表 |
 | B 07～12 | 项目及宿主使用 PyAV 19.0.2，默认线程。合成 AVI、MOV、MP4 覆盖灰度、RGB、8/10 位 YUV，拒绝无法表达的像素布局 |
 | C 13～19 | 预检按帧结构估算，未知帧数不编造大小。沿用来源、重试和存储核验。覆盖多视频、会话归属、取消、空间不足后重试、导出、HTTP 上传及前端解析 |
 | D 20～24 | 后端 45 + 36 + 1 项通过，故意截断 FITS 样本产生一条 Astropy 警告。Vitest 39 项、Ruff、类型检查、ESLint、构建和离线锁文件检查通过。复用原宿主重启，未停止 FITS 基准进程 |

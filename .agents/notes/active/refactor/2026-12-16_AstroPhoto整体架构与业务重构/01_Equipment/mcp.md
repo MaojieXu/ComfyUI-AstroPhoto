@@ -61,7 +61,7 @@ openWorldHint 均为 false。成功读 structured_content 的业务对象，不�
 {"name":"equipment_setup_create","arguments":{"name":"示例配置","camera":"深空主机","primary_optics":"主镜","optical_accessories":["减焦镜","调焦转接环"],"filters":["Ha 窄带滤镜"],"others":["电动调焦器"]}}
 ~~~
 
-隔离验证覆盖名称及 ID 混用、角色互斥、版本冲突、未匹配名称、停用保留和附件顺序。参见 [MCP 契约测试](../../../../../../tests_new/contract/mcp/test_setup_selectors.py) 和 [事务测试](../../../../../../tests_new/integration/services/equipment/test_setup_selectors.py)。
+隔离验证覆盖名称及 ID 混用、角色互斥、版本冲突、未匹配名称、停用保留和附件顺序。参见 [MCP 契约测试](../../../../../../tests/contract/mcp/test_setup_selectors.py) 和 [事务测试](../../../../../../tests/integration/services/equipment/test_setup_selectors.py)。
 
 列表按 created 或 name 排序，方向 desc 或 asc，默认 created + desc。续页保留相同筛选、排序依据和方向。修改方向时省略 after，从首页读取。设备与组合遵循同一[查询契约](http.md#查询与分页)。
 

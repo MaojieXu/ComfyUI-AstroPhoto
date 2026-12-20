@@ -23,7 +23,7 @@ from astropy.io import fits
 from fastmcp import Client
 
 from benchmark.support.common import environment, prepare_output, summarize, write_report
-from tests_new.support.host.environment import (
+from tests.support.host.environment import (
     ADDRESS,
     E2E,
     HTTP_PORT,

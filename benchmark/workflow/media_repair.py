@@ -10,12 +10,12 @@ from threading import Event
 import numpy as np
 from astropy.io import fits
 
-from astrophoto_new.database.models import ManagedFile
-from astrophoto_new.schemas.assets import AssetPatch
-from astrophoto_new.schemas.media import HostPathsSource, MediaImportInput, RepairInput
-from astrophoto_new.services.media.receipts import operation_detail
-from astrophoto_new.services.media.repair import repair_file
-from astrophoto_new.services.media.runner import OperationControl
+from astrophoto.database.models import ManagedFile
+from astrophoto.schemas.assets import AssetPatch
+from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RepairInput
+from astrophoto.services.media.receipts import operation_detail
+from astrophoto.services.media.repair import repair_file
+from astrophoto.services.media.runner import OperationControl
 from benchmark.support.media import IsolatedMedia, create_media, import_inline
 from benchmark.support.scenario import Scenario, ScenarioContext
 

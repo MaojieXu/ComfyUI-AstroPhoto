@@ -32,10 +32,10 @@
 
 以下为当前实现，对应资源接口的目标能力以当前任务契约为准。
 
-- [ResourceToolbar](../../src/frontend_new/src/shared/components/ResourceToolbar.vue) 复用官方 SidebarTopArea。公共组件负责工具栏布局、树形缩进和键盘导航，通过插槽与事件交给业务模块处理节点收藏、项目引用、设备分类和素材导入。
-- [设备页](../../src/frontend_new/src/features/equipment/EquipmentPage.vue) 在数据不可用时仍显示工具栏、设备组合和五种设备分类。分别判断设备与组合能力，禁用依赖缺失能力的操作，不发送相应请求，不用示例记录填充。两者均不可用时只给一条原因提示。
-- [设备树](../../src/frontend_new/src/features/equipment/components/EquipmentTree.vue) 仅在完整读取对应查询后统计分类。未知数量显示 `—`，确认没有记录才显示 `0`。搜索时临时展开匹配分类，清空后恢复手动状态。组合只读，组合失败不阻断可用的单件设备操作。
-- [素材库](../../src/frontend_new/src/features/assets/AssetsPage.vue)与[项目](../../src/frontend_new/src/features/assets/projects/ProjectsPage.vue)使用正式接口，独立保存视图状态。
+- [ResourceToolbar](../../src/frontend/src/shared/components/ResourceToolbar.vue) 复用官方 SidebarTopArea。公共组件负责工具栏布局、树形缩进和键盘导航，通过插槽与事件交给业务模块处理节点收藏、项目引用、设备分类和素材导入。
+- [设备页](../../src/frontend/src/features/equipment/EquipmentPage.vue) 在数据不可用时仍显示工具栏、设备组合和五种设备分类。分别判断设备与组合能力，禁用依赖缺失能力的操作，不发送相应请求，不用示例记录填充。两者均不可用时只给一条原因提示。
+- [设备树](../../src/frontend/src/features/equipment/components/EquipmentTree.vue) 仅在完整读取对应查询后统计分类。未知数量显示 `—`，确认没有记录才显示 `0`。搜索时临时展开匹配分类，清空后恢复手动状态。组合只读，组合失败不阻断可用的单件设备操作。
+- [素材库](../../src/frontend/src/features/assets/AssetsPage.vue)与[项目](../../src/frontend/src/features/assets/projects/ProjectsPage.vue)使用正式接口，独立保存视图状态。
 - 组织入口共享素材行、序列展开、悬停预览和详情，返回时恢复原目录、滚动和焦点。素材身份用 Asset ID，目录内的树节点按位置区分。
 
 ## 详情、编辑与快速创建
@@ -45,7 +45,7 @@
 
 - 设计列表进入详情、再进入编辑的路径时，区分列表查询、当前对象 ID 与未提交草稿。取消回原位置，保存按返回 ID 展示最新详情。保留仍有效的搜索、展开、滚动和焦点；原行消失时焦点回到最近可用位置。
 - 从表单快速创建关联对象时，保留父表单和选择上下文。成功只选中新 ID，取消或失败不清空父草稿。若子对象已独立提交，取消父表单不能隐式删除它。
-- [feedback.ts](../../src/frontend_new/src/runtime/feedback.ts) 将状态和错误映射成翻译键与可选恢复操作。[RuntimeFeedback](../../src/frontend_new/src/runtime/components/RuntimeFeedback.vue) 选择当前最相关的反馈，[InlineFeedback](../../src/frontend_new/src/shared/components/InlineFeedback.vue) 负责呈现。业务页面只提供实际允许的操作，公共组件不发请求或重放写入。
+- [feedback.ts](../../src/frontend/src/runtime/feedback.ts) 将状态和错误映射成翻译键与可选恢复操作。[RuntimeFeedback](../../src/frontend/src/runtime/components/RuntimeFeedback.vue) 选择当前最相关的反馈，[InlineFeedback](../../src/frontend/src/shared/components/InlineFeedback.vue) 负责呈现。业务页面只提供实际允许的操作，公共组件不发请求或重放写入。
 - 加载中、空库和筛选无匹配用 `role="status"`，需要立即关注的错误用 `role="alert"`。功能不可用和读取失败分开处理。失败只重试受影响的读取，冲突保留输入并提供核对入口。不要重复弹出相同错误或展示未经筛选的异常文本。
 - 按[跨端契约](../contracts.md)区分已提交、结果未知和部分完成。界面展示服务返回的限制及原因，避免组件自行推导另一套业务规则。
 
@@ -86,16 +86,16 @@
 
 ### 侧栏响应式表单
 
-素材导入资料、素材编辑、设备、设备组合和项目共用 [FormLayout](../../src/frontend_new/src/shared/components/FormLayout.vue) 和 [FormActions](../../src/frontend_new/src/shared/components/FormActions.vue)。参照[设备表单](../../src/frontend_new/src/features/equipment/components/DeviceForm.vue)。只读详情保留原布局。
+素材导入资料、素材编辑、设备、设备组合和项目共用 [FormLayout](../../src/frontend/src/shared/components/FormLayout.vue) 和 [FormActions](../../src/frontend/src/shared/components/FormActions.vue)。参照[设备表单](../../src/frontend/src/features/equipment/components/DeviceForm.vue)。只读详情保留原布局。
 
 - 由页面持有草稿、校验、返回、提交与唯一的正文滚动容器。FormLayout 只负责内容限宽、垂直间距与焦点滚动留白。放在原生 form 或已有步骤正文内，内嵌快速创建不再嵌套 form。标题用 ResourceDetailHeader，忙时按原业务条件禁用返回。
-- [SettingGroup](../../src/frontend_new/src/shared/components/SettingGroup.vue) 启用 responsive 后负责分列。外部已有折叠行时省略组标题，素材折叠沿用原生 details 与 AssetSummaryRow，不额外包装折叠组件。
+- [SettingGroup](../../src/frontend/src/shared/components/SettingGroup.vue) 启用 responsive 后负责分列。外部已有折叠行时省略组标题，素材折叠沿用原生 details 与 AssetSummaryRow，不额外包装折叠组件。
 - FormActions 在普通表单末尾吸底，取消键固定为 button。业务插槽提供 md 主动作，原生表单用 submit，独立动作显式用 button。多步导入用 wizard，放在滚动正文外，左侧返回、右侧主动作，允许长文本换行。
 
 - 按分组可用宽度排版。小于 `18rem` 时非紧凑字段上下排列，达到 `18rem` 时左右排列，达到 `35rem` 时每行两项，列间距 `1.5rem`。FormLayout 最大 `47.5rem`，普通字段最大 `26rem`。不要按浏览器窗口宽度判断，也不要用页面通配样式覆盖组宽。
-- [FormItem](../../src/frontend_new/src/shared/components/FormItem.vue) 默认用于选择器。名称用 `text`，短数值用 `number`，开关用 `compact`，组合滑块用 `slider` 并在小于 `20rem` 时堆叠。插槽的 control 绑定到实际输入元素，保留标签、错误与焦点关联。
+- [FormItem](../../src/frontend/src/shared/components/FormItem.vue) 默认用于选择器。名称用 `text`，短数值用 `number`，开关用 `compact`，组合滑块用 `slider` 并在小于 `20rem` 时堆叠。插槽的 control 绑定到实际输入元素，保留标签、错误与焦点关联。
 - 日期时间用 `date`，独占一行，控件最大 `17.5rem`，分组小于 `24rem` 时上下排列。备注用 `notes` 占满组宽。说明、折叠区、校正选项与展开的成员选择器跨列。设备成员带附属操作时用 `field-cell` 包裹单个字段，展开选择器时移除该类。
-- 用[布局检查](../../src/frontend_new/tests/support/formLayout.ts)在 240、288、320、360、480、560、768、960px 下检查表单、分组、控件和操作栏边界。断点两侧另测中英文长标签、日期和备注，展开可选项并检查键盘焦点及保存。真实宿主另核对焦点轮廓、主题和缩放。
+- 用[布局检查](../../src/frontend/tests/support/formLayout.ts)在 240、288、320、360、480、560、768、960px 下检查表单、分组、控件和操作栏边界。断点两侧另测中英文长标签、日期和备注，展开可选项并检查键盘焦点及保存。真实宿主另核对焦点轮廓、主题和缩放。
 
 同层目录与文件在空、有内容及加载状态下保持图标和名称起点一致，见[资源树行对齐](components.md#资源树行对齐)。
 
@@ -109,14 +109,14 @@
 
 ## 公共滚动区域
 
-- [公共样式](../../src/frontend_new/src/styles/index.css)在 .astrophoto-ui 内使用原生细滚动条和透明轨道，滑块取宿主主题色。强制颜色模式尊重系统设置。滚动条是否叠加、箭头及实际宽度由浏览器和系统决定。页面不另建滚动条皮肤、全局伪元素规则或模拟滚轮行为。
+- [公共样式](../../src/frontend/src/styles/index.css)在 .astrophoto-ui 内使用原生细滚动条和透明轨道，滑块取宿主主题色。强制颜色模式尊重系统设置。滚动条是否叠加、箭头及实际宽度由浏览器和系统决定。页面不另建滚动条皮肤、全局伪元素规则或模拟滚轮行为。
 - 单一正文使用一个主滚动节点。已有内边距的面板保留其自身滚动。详情和批量编辑正文若位于面板内缩区域，给真实滚动节点加 ap-scroll-body，使用现有末端边距将滚动条移到面板边缘。标题、字段、按钮与滚动条之间至少留 8px，短内容不强制预留滚动槽。不能叠加相同的补偿。
 - 弹窗、选择列表和局部虚拟树可独立滚动，保留键盘和触摸操作。传送至侧栏外且由项目控制的滚动弹层，在内容根标记 astrophoto-scroll-surface。第三方组件未暴露的内部节点不改写，不影响画布和其他扩展。
 - 核对窄栏、宽栏、长文本、中英文、明暗主题和短视口。确认滚动到底部仍可操作，页签与任务栏不移动，返回后焦点和滚动位置恢复。虚拟树遵循[滚动视口契约](components.md#共享目录的滚动视口)。
 
 ## 样式所有权
 
-- [styles/index.css](../../src/frontend_new/src/styles/index.css) 负责扩展根容器、公共排版和必要的宿主样式适配，限定在扩展作用域。避免全局重置和重复映射每个主题变量。
+- [styles/index.css](../../src/frontend/src/styles/index.css) 负责扩展根容器、公共排版和必要的宿主样式适配，限定在扩展作用域。避免全局重置和重复映射每个主题变量。
 - 组件内部布局使用 `<style scoped>`。由一个明确的容器绘制分隔线，子组件不重复绘制。公共组件离开业务页仍应正常工作。
 - 不假定宿主构建包含所有 Tailwind 工具类。核对实际加载的 CSS，优先用组件公开参数，再补必要的局部规则。避免依赖第三方 DOM 层级。
 - Popover、菜单或 Dialog 通过 Portal 离开侧栏时，检查最终挂载点的主题、尺寸、层级与边界。优先通过官方参数或根类定位。若 scoped 样式无法到达转发后的根元素，使用限定到该浮层的扩展专属类，避免修改宿主全局样式。
@@ -142,7 +142,7 @@
 
 - 保留宿主的触发、定位、焦点和关闭行为。尺寸同时考虑侧栏、视口和按钮所在位置。Portal 内容在侧栏外渲染时，不能仅靠视口宽度防止遮住导航栏。
 - 短文本的并列操作优先使用官方 `sm` 按钮，主次操作以颜色区分。优先让两者同一行，避免过大的最小列宽导致两个满宽按钮堆叠。长文案和极窄空间先保证可读、可操作。
-- [连接 AI](../../src/frontend_new/src/features/mcp/components/McpConnectionPopover.vue)采用最大宽度 320px、水平内边距 12px、按钮间距 8px。入口按钮和业务表单沿用各自尺寸。核对中英文、侧栏缩放、长名称折行和键盘返回。
+- [连接 AI](../../src/frontend/src/features/mcp/components/McpConnectionPopover.vue)采用最大宽度 320px、水平内边距 12px、按钮间距 8px。入口按钮和业务表单沿用各自尺寸。核对中英文、侧栏缩放、长名称折行和键盘返回。
 - [最近活动](../api/README.md#新版-mcp-最近活动)更新时间时保留提示词展开状态。浮层关闭即释放订阅和计时器。
 
 ## 操作反馈

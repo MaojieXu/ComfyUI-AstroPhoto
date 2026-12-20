@@ -1,1 +1,1 @@
-"""ComfyUI host adapters and runtime assembly."""
+"""ComfyUI host integration."""

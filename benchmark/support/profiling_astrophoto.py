@@ -6,34 +6,34 @@ import inspect
 from contextlib import ExitStack
 from typing import Any
 
-from astrophoto_new.core import files as core_files
-from astrophoto_new.core import paths as core_paths
-from astrophoto_new.database import schema as database_schema
-from astrophoto_new.database import session as db_session
-from astrophoto_new.services.assets import preview as asset_preview
-from astrophoto_new.services.assets import service as asset_service
-from astrophoto_new.services.equipment.devices import EquipmentService
-from astrophoto_new.services.equipment.setups import EquipmentSetupService
-from astrophoto_new.services.media import decoding
-from astrophoto_new.services.media import operations as media_operations
-from astrophoto_new.services.media import preview as media_preview
-from astrophoto_new.services.media import receipts
-from astrophoto_new.services.media.decoding import fits as fits_codec
-from astrophoto_new.services.media.decoding import raster as raster_codec
-from astrophoto_new.services.media.decoding import video as video_codec
-from astrophoto_new.services.media.exports import export as media_export
-from astrophoto_new.services.media.imports import append as import_append
-from astrophoto_new.services.media.imports import commit as import_commit
-from astrophoto_new.services.media.imports import generated as import_generated
-from astrophoto_new.services.media.imports import prepare as import_prepare
-from astrophoto_new.services.media.imports import preview as import_preview
-from astrophoto_new.services.media.imports import publish as import_publish
-from astrophoto_new.services.media.imports import retry as import_retry
-from astrophoto_new.services.media import repair as media_repair
-from astrophoto_new.services.projects import ProjectService
-from astrophoto_new.storage.media import deletions as storage_deletions
-from astrophoto_new.storage.media import directories, identity, paths, publication, reading, staging
-from astrophoto_new.storage.media import uploads as uploads_module
+from astrophoto.core import files as core_files
+from astrophoto.core import paths as core_paths
+from astrophoto.database import schema as database_schema
+from astrophoto.database import session as db_session
+from astrophoto.services.assets import preview as asset_preview
+from astrophoto.services.assets import service as asset_service
+from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.equipment.setups import EquipmentSetupService
+from astrophoto.services.media import decoding
+from astrophoto.services.media import operations as media_operations
+from astrophoto.services.media import preview as media_preview
+from astrophoto.services.media import receipts
+from astrophoto.services.media.decoding import fits as fits_codec
+from astrophoto.services.media.decoding import raster as raster_codec
+from astrophoto.services.media.decoding import video as video_codec
+from astrophoto.services.media.exports import export as media_export
+from astrophoto.services.media.imports import append as import_append
+from astrophoto.services.media.imports import commit as import_commit
+from astrophoto.services.media.imports import generated as import_generated
+from astrophoto.services.media.imports import prepare as import_prepare
+from astrophoto.services.media.imports import preview as import_preview
+from astrophoto.services.media.imports import publish as import_publish
+from astrophoto.services.media.imports import retry as import_retry
+from astrophoto.services.media import repair as media_repair
+from astrophoto.services.projects import ProjectService
+from astrophoto.storage.media import deletions as storage_deletions
+from astrophoto.storage.media import directories, identity, paths, publication, reading, staging
+from astrophoto.storage.media import uploads as uploads_module
 
 
 def _file_bytes(value: Any, span: Any) -> None:
@@ -306,12 +306,12 @@ def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
 
 
 def _entrypoints(profiler: Any, stack: ExitStack) -> None:
-    from astrophoto_new.api import request as api_request
-    from astrophoto_new.api import response as api_response
-    from astrophoto_new.api.middleware import security as api_security
-    from astrophoto_new.mcp import discovery as mcp_discovery
-    from astrophoto_new.mcp import entrypoints
-    from astrophoto_new.services.media.recovery import startup as recovery_startup
+    from astrophoto.api import request as api_request
+    from astrophoto.api import response as api_response
+    from astrophoto.api.middleware import security as api_security
+    from astrophoto.mcp import discovery as mcp_discovery
+    from astrophoto.mcp import entrypoints
+    from astrophoto.services.media.recovery import startup as recovery_startup
 
     profiler.patch_callable(stack, api_security.authorize, "http.authorize", category="http")
     profiler.patch_callable(stack, api_request.read_json_body, "http.body", category="http")
@@ -347,7 +347,7 @@ def instrument_astrophoto(profiler: Any, stack: ExitStack, *, include_services: 
             ProjectService,
             asset_preview.AssetPreviewService,
         ):
-            module_name = class_.__module__.split("astrophoto_new.")[-1]
+            module_name = class_.__module__.split("astrophoto.")[-1]
             for name, _member in inspect.getmembers(class_, inspect.isfunction):
                 if name.startswith("_"):
                     continue

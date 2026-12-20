@@ -1,3 +1,4 @@
+exclude: ^(src/(astrophoto_old|frontend_old)|tests_old|js_old|scripts_old)/
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # Ruff version.

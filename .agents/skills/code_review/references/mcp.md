@@ -1,6 +1,6 @@
 # MCP 专项评审
 
-从[统一评审入口](../SKILL.md)进入。以[工具设计规范](../../../../docs/backend/mcp.md#mcp-tool-设计规范)为准。从用户原话走到最终结果，分别评估工具是否便于调用、是否准确执行、失败后是否能安全恢复。加载实际的[运行时指南](../../../../src/astrophoto_new/mcp/skills/astrophoto-management/SKILL.md)核对可用调用形式。
+从[统一评审入口](../SKILL.md)进入。以[工具设计规范](../../../../docs/backend/mcp.md#mcp-tool-设计规范)为准。从用户原话走到最终结果，分别评估工具是否便于调用、是否准确执行、失败后是否能安全恢复。加载实际的[运行时指南](../../../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)核对可用调用形式。
 
 ## 从用户请求检查调用成本
 

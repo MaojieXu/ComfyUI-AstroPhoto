@@ -18,15 +18,15 @@ if str(SRC) not in sys.path:
 import numpy as np
 from astropy.io import fits
 
-from astrophoto_new.core.config.media import MediaSettings
-from astrophoto_new.database import Database
-from astrophoto_new.database.schema import create_database
-from astrophoto_new.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto_new.services.assets import AssetService, AssetTokens
-from astrophoto_new.services.media import MediaRuntime
-from astrophoto_new.services.media.imports.preview import preview, revoke_plan
-from astrophoto_new.storage.layout import StorageLayout
-from astrophoto_new.storage.media import ManagedMediaFiles
+from astrophoto.core.config.media import MediaSettings
+from astrophoto.database import Database
+from astrophoto.database.schema import create_database
+from astrophoto.schemas.media import HostPathsSource, MediaImportInput
+from astrophoto.services.assets import AssetService, AssetTokens
+from astrophoto.services.media import MediaRuntime
+from astrophoto.services.media.imports.preview import preview, revoke_plan
+from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.media import ManagedMediaFiles
 from benchmark.support.common import environment, memory_sampler, prepare_output, summarize, write_report
 from benchmark.support.runtime import InlineRunner
 

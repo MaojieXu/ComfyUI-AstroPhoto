@@ -43,7 +43,7 @@ def main() -> int:
         [
             pnpm,
             "-C",
-            str(ROOT / "src/frontend_new"),
+            str(ROOT / "src/frontend"),
             "exec",
             "vitest",
             "run",

@@ -20,8 +20,8 @@ Core 收纳协议无关的基础能力。只在同类调用方确实共享语义
 | `FailureEvidence` | 已观察到的失败阶段、原因和可选事实。没有证据时可省略 |
 
 ```python
-from astrophoto_new.core.error_catalog import ErrorCode
-from astrophoto_new.core.errors import AstroPhotoError, FailureEvidence
+from astrophoto.core.error_catalog import ErrorCode
+from astrophoto.core.errors import AstroPhotoError, FailureEvidence
 
 raise AstroPhotoError(
     ErrorCode.INVALID_REQUEST,
@@ -33,7 +33,7 @@ raise AstroPhotoError(
 - 新增错误时在错误枚举中同时声明稳定字符串值和 `ErrorCategory`。使用已有分类前先核对语义，禁止重复值或传入裸错误码字符串。
 - 业务判断用枚举，协议输出取 `code.value`。仅在调用方需要独立捕获和处理时增加异常子类。
 - 文件和数据库适配器在知道操作含义的位置转换底层异常，使用 `raise ... from exc` 保留原因。配置校验只提取字段名与校验类型。
-- 默认异常文本仅含错误码。HTTP 和 MCP 通过 [public_error](../../src/astrophoto_new/core/error_details.py) 生成公开事实，日志独立筛选字段。三者对阶段和原因使用同一诊断标识规则 `[a-z][a-z0-9_]{0,63}`。格式检查不能代替受控来源，禁止用用户输入拼接标识。
+- 默认异常文本仅含错误码。HTTP 和 MCP 通过 [public_error](../../src/astrophoto/core/error_details.py) 生成公开事实，日志独立筛选字段。三者对阶段和原因使用同一诊断标识规则 `[a-z][a-z0-9_]{0,63}`。格式检查不能代替受控来源，禁止用用户输入拼接标识。
 - 模型校验共用 `validation_failure`。跨字段约束用 PydanticCustomError 声明稳定类型，互斥或缺失的字段对可通过 `related_fields` 指定。只取声明字段、类型及受控字段对，不转发原始输入、异常消息、完整上下文或 `diagnostic.observed`。
 - 事务提交状态由事务所有者判断。记录实际观测到的阶段，不根据错误分类推测根因。日志失败不得触发已完成写入的重试。
 
@@ -53,15 +53,15 @@ raise AstroPhotoError(
 
 ### 文件读写
 
-[decode_json_object](../../src/astrophoto_new/core/json_codec.py) 供文件和 HTTP 共用。只接受 UTF-8 JSON 对象，拒绝 NaN、无穷和指数溢出。顶层形状错误为 JsonObjectRequired，属于 ValueError。预算、空正文与协议错误由各自调用方决定。
+[decode_json_object](../../src/astrophoto/core/json_codec.py) 供文件和 HTTP 共用。只接受 UTF-8 JSON 对象，拒绝 NaN、无穷和指数溢出。顶层形状错误为 JsonObjectRequired，属于 ValueError。预算、空正文与协议错误由各自调用方决定。
 
 以下示例保存小型 JSON 对象。调用方提供已授权且存在的父目录和该类文件的字节预算。
 
 ```python
 from pathlib import Path
 
-from astrophoto_new.core.files import read_json, write_json_atomic
-from astrophoto_new.core.paths import safe_join
+from astrophoto.core.files import read_json, write_json_atomic
+from astrophoto.core.paths import safe_join
 
 
 def create_manifest(root: Path, names: list[str], budget: int) -> dict[str, object]:
@@ -81,11 +81,11 @@ def create_manifest(root: Path, names: list[str], budget: int) -> dict[str, obje
 
 ### 初始化与使用
 
-通过 [core.logging](../../src/astrophoto_new/core/logging/__init__.py) 访问公共接口。以下示例仅适用于已获授权的独立运行环境，业务服务复用现有 logger，不重新配置。宿主装配方传入同一个运行实例 UUID，并在整个实例结束时关闭会话。
+通过 [core.logging](../../src/astrophoto/core/logging/__init__.py) 访问公共接口。以下示例仅适用于已获授权的独立运行环境，业务服务复用现有 logger，不重新配置。宿主装配方传入同一个运行实例 UUID，并在整个实例结束时关闭会话。
 
 ```python
-from astrophoto_new.core.config import AppSettings
-from astrophoto_new.core.logging import configure_logging, get_logger, log_context
+from astrophoto.core.config import AppSettings
+from astrophoto.core.logging import configure_logging, get_logger, log_context
 
 
 def example(settings: AppSettings, runtime_id: str, request_id: str) -> None:

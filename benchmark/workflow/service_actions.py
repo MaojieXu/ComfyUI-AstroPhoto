@@ -7,19 +7,19 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from astrophoto_new.database import ChangeScope
-from astrophoto_new.database.models import Asset, ManagedFile
-from astrophoto_new.schemas.assets import AssetPatch, FramePatch, RelationQuery
-from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentPatch
-from astrophoto_new.schemas.equipment_common import DeleteInput
-from astrophoto_new.schemas.equipment_setup import SetupCreate, SetupPatch
-from astrophoto_new.schemas.organization import ConfirmDelete
-from astrophoto_new.schemas.projects import AddAssets, FolderCreate, ProjectCreate, Version
-from astrophoto_new.services.equipment.devices import EquipmentService
-from astrophoto_new.services.equipment.setups import EquipmentSetupService
-from astrophoto_new.services.equipment.tokens import EquipmentTokens
-from astrophoto_new.services.projects import ProjectService
-from astrophoto_new.database.models import Equipment, EquipmentSetup, EquipmentSetupMember
+from astrophoto.database import ChangeScope
+from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.schemas.assets import AssetPatch, FramePatch, RelationQuery
+from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
+from astrophoto.schemas.equipment_common import DeleteInput
+from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
+from astrophoto.schemas.organization import ConfirmDelete
+from astrophoto.schemas.projects import AddAssets, FolderCreate, ProjectCreate, Version
+from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.equipment.setups import EquipmentSetupService
+from astrophoto.services.equipment.tokens import EquipmentTokens
+from astrophoto.services.projects import ProjectService
+from astrophoto.database.models import Equipment, EquipmentSetup, EquipmentSetupMember
 from benchmark.support.media import create_media
 from benchmark.support.scenario import Scenario, ScenarioContext
 

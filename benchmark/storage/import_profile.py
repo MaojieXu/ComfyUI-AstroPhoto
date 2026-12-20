@@ -11,16 +11,16 @@ from unittest.mock import patch
 
 import media_candidates
 
-from astrophoto_new.core.paths import checked_path
-from astrophoto_new.database.session import Database
-from astrophoto_new.database import session as transactions
-from astrophoto_new.services.assets import AssetService
-from astrophoto_new.services.media import decoding
-from astrophoto_new.services.media.decoding import fits as image_io
-from astrophoto_new.services.media.imports import generated, publish
-from astrophoto_new.storage.media import identity, publication, staging
+from astrophoto.core.paths import checked_path
+from astrophoto.database.session import Database
+from astrophoto.database import session as transactions
+from astrophoto.services.assets import AssetService
+from astrophoto.services.media import decoding
+from astrophoto.services.media.decoding import fits as image_io
+from astrophoto.services.media.imports import generated, publish
+from astrophoto.storage.media import identity, publication, staging
 
-preflight = import_module("astrophoto_new.services.media.imports.preview")
+preflight = import_module("astrophoto.services.media.imports.preview")
 
 
 class Profile:
@@ -99,7 +99,7 @@ class Profile:
             for fn in (identity.file_identity, identity.regular_file, identity.directory_identity, checked_path):
                 wrapped = self.wrap(fn, fn.__name__)
                 for module in list(sys.modules.values()):
-                    if getattr(module, "__name__", "").startswith("astrophoto_new.") and vars(module).get(fn.__name__) is fn:
+                    if getattr(module, "__name__", "").startswith("astrophoto.") and vars(module).get(fn.__name__) is fn:
                         stack.enter_context(patch.object(module, fn.__name__, wrapped))
             yield
 

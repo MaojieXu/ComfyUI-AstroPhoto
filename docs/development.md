@@ -6,11 +6,11 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| [__init__.py](../__init__.py)、[host/](../src/astrophoto_new/host/) | ComfyUI 扩展入口、宿主装配、服务启动与关闭 |
+| [__init__.py](../__init__.py)、[host/](../src/astrophoto/host/) | ComfyUI 扩展入口、宿主装配、服务启动与关闭 |
 | [src/astrophoto_software/](../src/astrophoto_software/) | 各 Software 的实现和独立测试 |
 | [locales/](../locales/) | 宿主可加载的翻译资源 |
-| [src/astrophoto_new/](../src/astrophoto_new/)、[tests_new/](../tests_new/) | 8188 新版后端及默认公共 Python 测试套件 |
-| [src/frontend_new/](../src/frontend_new/) | 新版工作台、前端测试及构建配置，常规产物写入 `js_new/` |
+| [src/astrophoto/](../src/astrophoto/)、[tests/](../tests/) | 8188 新版后端及默认公共 Python 测试套件 |
+| [src/frontend/](../src/frontend/) | 新版工作台、前端测试及构建配置，常规产物写入 `js/` |
 | [benchmark/](../benchmark/README.md#分层与入口) | 按被测边界分层的按需性能评估 |
 | [scripts/](../scripts/) | [工程脚本](#工程脚本) |
 | [docs/](README.md)、[.github/workflows/](../.github/workflows/) | 开发文档、持续集成与发布流程 |
@@ -50,11 +50,11 @@
 
 ## 环境初始化
 
-项目使用 uv 管理独立的 `.venv`。[.python-version](../.python-version) 指定默认解释器，[pyproject.toml](../pyproject.toml) 的 `requires-python` 定义支持范围，[uv.lock](../uv.lock) 锁定开发依赖。前端工具版本见 [package.json](../src/frontend_new/package.json)，操作命令及排障见[前端工程手册](../src/frontend_new/README.md)。
+项目使用 uv 管理独立的 `.venv`。[.python-version](../.python-version) 指定默认解释器，[pyproject.toml](../pyproject.toml) 的 `requires-python` 定义支持范围，[uv.lock](../uv.lock) 锁定开发依赖。前端工具版本见 [package.json](../src/frontend/package.json)，操作命令及排障见[前端工程手册](../src/frontend/README.md)。
 
 ```powershell
 uv sync
-pnpm -C src/frontend_new install --frozen-lockfile
+pnpm -C src/frontend install --frozen-lockfile
 ```
 
 前端依赖变更时同步 pnpm 锁文件。
@@ -69,10 +69,10 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 ## CodeGraph 索引
 
-从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只排除旧前后端、旧测试、旧构建产物和暂未接入新版的 Basic Nodes。规则锚定仓库根，保留新版源码、相邻测试、`tests_new/`、工程工具及未来新增的 Software。已由 Git 忽略的开发产物无需重复列出。
+从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只排除旧前后端、旧测试、旧构建产物和暂未接入新版的 Basic Nodes。规则锚定仓库根，保留新版源码、相邻测试、`tests/`、工程工具及未来新增的 Software。已由 Git 忽略的开发产物无需重复列出。
 
 - 首次使用由用户决定是否运行 `codegraph init`。已有索引时用 `codegraph sync` 同步范围变化，`codegraph status` 查看状态。若仍召回排除目录的旧符号，用 `codegraph index` 重新索引后复查。
-- 用新版入口及其测试做正向检查，再用旧工程独有的符号核对返回路径。对照 [Agent 检索规则](../AGENTS.md#codegraph) 处理索引盲区。接入 Basic Nodes 或将新版改回原目录名时，先调整对应排除项。
+- 用新版入口及其测试做正向检查，再用旧工程独有的符号核对返回路径。对照 [Agent 检索规则](../AGENTS.md#codegraph) 处理索引盲区。接入 Basic Nodes 时，先调整对应排除项。
 - Git 共享根配置，本机数据库留在 `.codegraph/`。两者均不进入 Registry 包。索引排除不改变 Git 跟踪、运行时注册或测试收集。
 
 查到正式调用路径、字段或方法声明、异常处理和对应测试即可进入实施。只有依赖或文件变化、上下文缺失、动态注册需核实、出现新消费者或实际结果与预期冲突时才补查对应部分。多人协作共用已核实的入口索引，各自核对受影响的最新声明，避免全员重复扫描。
@@ -93,10 +93,10 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 | 用途 | HTTP / MCP | 后端 | 前端 | 数据 |
 |---|---|---|---|---|
-| 新版正式开发、展示与联调 | [8188](http://127.0.0.1:8188/) / 8765 | src/astrophoto_new | src/frontend_new → js_new | .artifact/dev-home/.astrophoto |
+| 新版正式开发、展示与联调 | [8188](http://127.0.0.1:8188/) / 8765 | src/astrophoto | src/frontend → js | .artifact/dev-home/.astrophoto |
 | 自动化验证 | 显式选择空闲测试端口 | 按需注入夹具 | 对应测试构建 | .artifact/tests/e2e/ 下各次独立目录 |
 
-原 ComfyUI 从 custom_nodes 加载[扩展根入口](../__init__.py)。入口调用 astrophoto_new.host.extension.load_extension，WEB_DIRECTORY 固定为 ./js_new。无需 ASTROPHOTO_FRONTEND 或额外扩展副本。未迁移的节点和业务暂不可用。Probe 仅供隔离测试。
+原 ComfyUI 从 custom_nodes 加载[扩展根入口](../__init__.py)。入口调用 astrophoto.host.extension.load_extension，WEB_DIRECTORY 固定为 ./js。无需 ASTROPHOTO_FRONTEND 或额外扩展副本。未迁移的节点和业务暂不可用。Probe 仅供隔离测试。
 
 [启动脚本](../scripts/start_astrophoto_dev_host.ps1)直接运行原宿主 main.py，沿用宿主自身的工作目录、用户配置及模型路径。脚本只为子进程设置扩展数据根和 MCP 端口，不建立第二个宿主、复制 Python 包或生成额外的宿主重定向日志。
 
@@ -104,13 +104,13 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 ### 1. 终端一启动前端监听
 
-按[前端监听规则](../src/frontend_new/AGENTS.md#测试与收尾)核对 Vite 子进程的项目路径和 build --watch 参数。仅有 8188、普通 Node 进程或旧产物都不能证明正在监听。已有本工作树监听直接复用，确认没有时在扩展仓库根目录运行以下命令。
+按[前端监听规则](../src/frontend/AGENTS.md#测试与收尾)核对 Vite 子进程的项目路径和 build --watch 参数。仅有 8188、普通 Node 进程或旧产物都不能证明正在监听。已有本工作树监听直接复用，确认没有时在扩展仓库根目录运行以下命令。
 
 ```powershell
-pnpm -C src/frontend_new watch
+pnpm -C src/frontend watch
 ```
 
-等待首次构建成功，后台保持运行。Vite 将前端变更写入 `js_new/`。核对最后一次构建结果与 main.js、assets/main.css，用户自行刷新 ComfyUI 页面。监听不会做浏览器热替换，不启动独立网页服务器。配置或依赖变化时只重启已确认归属的对应监听。
+等待首次构建成功，后台保持运行。Vite 将前端变更写入 `js/`。核对最后一次构建结果与 main.js、assets/main.css，用户自行刷新 ComfyUI 页面。监听不会做浏览器热替换，不启动独立网页服务器。配置或依赖变化时只重启已确认归属的对应监听。
 
 ### 2. 终端二启动 ComfyUI 宿主
 
@@ -134,7 +134,7 @@ pnpm -C src/frontend_new watch
 | --- | --- |
 | Vue、TypeScript、CSS、前端界面翻译 | 复用当前工作树的 `watch`，构建成功后刷新浏览器，不重启 ComfyUI |
 | 后端运行时代码、节点注册或宿主启动配置 | 需要重新加载才能生效时，重启对应宿主并刷新页面 |
-| 节点或分组翻译 | 运行 `uv run python -m scripts.node_locales`，重启宿主后刷新页面 |
+| 节点或分组翻译 | 当前入口无注册节点，保留工作台使用的静态词条。Software 接入后按其正式声明恢复生成 |
 | 宿主运行依赖 | 在宿主环境安装更新后重启宿主 |
 
 ## 常用命令
@@ -142,11 +142,11 @@ pnpm -C src/frontend_new watch
 | 目的 | 命令 |
 | --- | --- |
 | 检查 Python 锁文件 | `uv lock --check` |
-| Python 静态检查 | `uv run ruff check src tests_new scripts __init__.py` |
+| Python 静态检查 | `uv run ruff check src tests scripts __init__.py` |
 | 公共 Python 测试 | `uv run pytest` |
 | 单个 Software 测试 | `uv run pytest src/astrophoto_software/basic_nodes/tests` |
-| 前端监听与单次构建 | `pnpm -C src/frontend_new watch` 或 `pnpm -C src/frontend_new build` |
-| 前端检查与测试 | 见[新版验证环境](testing.md#新版前端测试环境)及[工程命令速查](../src/frontend_new/README.md#4-命令速查) |
+| 前端监听与单次构建 | `pnpm -C src/frontend watch` 或 `pnpm -C src/frontend build` |
+| 前端检查与测试 | 见[新版验证环境](testing.md#新版前端测试环境)及[工程命令速查](../src/frontend/README.md#4-命令速查) |
 
 ### 测试分层与验证责任
 
@@ -162,7 +162,7 @@ pnpm -C src/frontend_new watch
 
 ### 本机前端预览
 
-核对 8188 进程实际加载 `astrophoto_new` 及常规 `js_new/` 产物，比较宿主返回的 JS、CSS 与本次构建。仅端口、页面标题或连接弹窗正常均不足以证明接入。
+核对 8188 进程实际加载 `astrophoto` 及常规 `js/` 产物，比较宿主返回的 JS、CSS 与本次构建。仅端口、页面标题或连接弹窗正常均不足以证明接入。
 
 在同源工作台通过宿主 API 读取 `/astrophoto/v1/status`，携带 `X-AstroPhoto-Local: 1`。核对 `runtime_id`、存储状态、就绪时的 `storage.instance_id` 与独立根身份。按[接口契约](api/README.md)携带当前运行时身份读取 MCP 详情，核对运行时实际地址。根路径由启动环境核实，不要求状态响应公开本地路径。
 
@@ -170,7 +170,7 @@ pnpm -C src/frontend_new watch
 
 ### 数据根
 
-新版 [AppSettings](../src/astrophoto_new/core/config/app.py) 默认使用 `~/.astrophoto/`。`ASTROPHOTO_DATA_HOME` 直接指定最终根，不重复追加 `.astrophoto`。隔离测试不得复用开发根。
+新版 [AppSettings](../src/astrophoto/core/config/app.py) 默认使用 `~/.astrophoto/`。`ASTROPHOTO_DATA_HOME` 直接指定最终根，不重复追加 `.astrophoto`。隔离测试不得复用开发根。
 
 ## 开发产物管理
 
@@ -269,7 +269,7 @@ pnpm -C src/frontend_new watch
 
 ### 节点接口
 
-节点声明、参数选择、组件绑定和分组顺序见 [Software 开发指南](modules/software.md#节点结构)。节点或分组文案变化后运行 `uv run python -m scripts.node_locales` 同步翻译。
+节点声明、参数选择、组件绑定和分组顺序见 [Software 开发指南](modules/software.md#节点结构)。旧注册器已停用。
 
 ### 工程脚本
 
@@ -277,7 +277,7 @@ pnpm -C src/frontend_new watch
 
 | 脚本 | 职责与使用时机 |
 | --- | --- |
-| [node_locales.py](../scripts/node_locales.py) | 节点或分组变化后，按[接入流程](modules/software.md#接入流程)同步宿主翻译 |
+| [ci_tests.py](../scripts/ci_tests.py) | 运行互补的 `core`、`business` 或完整 `all`，见[验证范围](testing.md#ci-与验证结果) |
 | [release.py](../scripts/release.py) | Python 依赖变化后更新 `uv.lock`，用 `uv run python scripts/release.py sync` 同步 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
 | [start_astrophoto_dev_host.ps1](../scripts/start_astrophoto_dev_host.ps1) | 按[日常开发启动](#日常开发启动)启动 ComfyUI 并核对扩展和开发数据根 |
 
@@ -301,8 +301,8 @@ uv run python scripts/release.py artifacts --registry dist/registry.zip
 | `registry` | 从 Git 已跟踪文件和未忽略的新文件中按 `.comfyignore` 筛选，在临时目录保留项目与 Comfy 元数据，打包并校验 ZIP。 |
 | `artifacts --registry <路径>` | 对照工作树筛选出的文件清单报告 ZIP 中的缺件和多余文件，独立检查交付边界、必要资源、项目元数据与运行依赖。复核 CI 构件时使用对应提交的干净工作树。 |
 
-当前 [发行过滤](../.comfyignore) 排除 `src/astrophoto_new/` 和 `js_new/`，现有构件不能证明当前工作台可独立安装。正式切换时须先对齐根入口、运行源码、前端构建、CI 与发行清单，并在干净环境验收。
+正式目录为 `src/astrophoto/`、`src/frontend/`、`tests/` 和 `js/`。源码与生成的 JS/CSS 同步提交。日常从仓库根运行 `pnpm -C src/frontend watch`，自行刷新浏览器。干净 CI 构建后核对已跟踪和新增产物。`*_old` 仅供阅读，不运行、不打包、不做兼容转发。
 
-目标交付内容包括扩展入口、运行源码、产品 MCP Skill、前端产物、翻译、安装元数据、许可证和 README。Software 通过[发行过滤规则](../.comfyignore)显式纳入。开发工具、测试及本地数据不随包发布。发行测试的归属见[发行验证](testing.md#发行验证)。
+发行包含正式 Python 运行包、JS/CSS、现行三份 MCP 指南、翻译资源、元数据、许可证和 README。`artifacts --registry dist/registry.zip --verify-install` 在隔离目录用宿主替身加载入口和正式 MCP 目录，以官方工具复打包并比对内容。真实宿主验收另行进行。当前 Software、开发工具、测试和本地数据均不随包发布。
 
 [发布工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时调用[完整 Windows CI](testing.md#ci-与验证结果)。标签与项目版本匹配且全部检查成功后，发布作业下载同次运行的 `distributions`，复核并解压 `registry.zip`，再从暂存目录调用 Windows 环境中的 `comfy.exe` 发布。手动运行 CI 只验证和打包，不发布。发布失败时先核对 Registry 上的实际状态。

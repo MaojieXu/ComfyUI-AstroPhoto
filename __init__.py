@@ -9,12 +9,12 @@ _SRC_DIRECTORY = str(Path(__file__).resolve().parent / "src")
 if _SRC_DIRECTORY not in sys.path:
     sys.path.insert(0, _SRC_DIRECTORY)
 
-WEB_DIRECTORY = "./js_new"
+WEB_DIRECTORY = "./js"
 
 
 class AstroPhotoExtension(ComfyExtension):
     async def on_load(self) -> None:
-        from astrophoto_new.host.extension import load_extension
+        from astrophoto.host.extension import load_extension
 
         load_extension()
 

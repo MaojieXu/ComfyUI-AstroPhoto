@@ -16,19 +16,19 @@ import numpy as np
 from sqlalchemy import select
 from benchmark.support.runtime import InlineRunner
 
-from astrophoto_new.core.config.media import MediaSettings
-from astrophoto_new.database import Database
-from astrophoto_new.database.models import ManagedFile
-from astrophoto_new.database.schema import create_database
-from astrophoto_new.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto_new.services.assets import AssetService, AssetTokens
-from astrophoto_new.services.media import MediaRuntime
-from astrophoto_new.services.media.imports.preview import preview
-from astrophoto_new.services.media.imports.commit import commit
-from astrophoto_new.services.media.receipts import import_receipt
-from astrophoto_new.services.media.runner import OperationControl
-from astrophoto_new.storage.layout import StorageLayout
-from astrophoto_new.storage.media import ManagedMediaFiles
+from astrophoto.core.config.media import MediaSettings
+from astrophoto.database import Database
+from astrophoto.database.models import ManagedFile
+from astrophoto.database.schema import create_database
+from astrophoto.schemas.media import HostPathsSource, MediaImportInput
+from astrophoto.services.assets import AssetService, AssetTokens
+from astrophoto.services.media import MediaRuntime
+from astrophoto.services.media.imports.preview import preview
+from astrophoto.services.media.imports.commit import commit
+from astrophoto.services.media.receipts import import_receipt
+from astrophoto.services.media.runner import OperationControl
+from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.media import ManagedMediaFiles
 from ser_profile import VideoProfile
 
 HEADER = struct.Struct("<14s7I120sQQ")

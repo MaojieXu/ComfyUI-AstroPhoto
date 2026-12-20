@@ -314,7 +314,7 @@ class Profiler:
             if not isinstance(namespace, dict):
                 continue
             module_name = namespace.get("__name__", "")
-            if not isinstance(module_name, str) or not module_name.startswith(("astrophoto_new", "benchmark")):
+            if not isinstance(module_name, str) or not module_name.startswith(("astrophoto", "benchmark")):
                 continue
             for key, value in tuple(namespace.items()):
                 if value is original and (id(module), key) not in seen:

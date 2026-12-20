@@ -4,7 +4,7 @@
 
 ## 根目录
 
-[配置](core.md#5-配置管理)中的 data_home 就是最终受管根，不能重复追加 .astrophoto。默认值和开发脚本覆盖见[开发实例](../development.md#开发实例)。下表按[现行布局](../../src/astrophoto_new/storage/layout.py)列出打开时实际使用的资源。
+[配置](core.md#5-配置管理)中的 data_home 就是最终受管根，不能重复追加 .astrophoto。默认值和开发脚本覆盖见[开发实例](../development.md#开发实例)。下表按[现行布局](../../src/astrophoto/storage/layout.py)列出打开时实际使用的资源。
 
 | 相对位置 | 作用 |
 |---|---|
@@ -15,9 +15,9 @@
 
 ## 打开与拒绝
 
-1. [StorageRuntime.open](../../src/astrophoto_new/storage/runtime.py) 核对 Windows 本地卷、完整路径、父目录与锁文件。仅检查盘符无法排除网络映射盘。受管根约束不能直接套用到素材输入路径。
+1. [StorageRuntime.open](../../src/astrophoto/storage/runtime.py) 核对 Windows 本地卷、完整路径、父目录与锁文件。仅检查盘符无法排除网络映射盘。受管根约束不能直接套用到素材输入路径。
 2. 非阻塞取得同级 FileLock。跨线程释放使用同一锁对象。只有真实获取结果能说明占用，不能凭文件存在判断。占用或路径不合格时不在目标根内创建日志。
-3. [prepare_root](../../src/astrophoto_new/storage/initialization.py) 仅初始化不存在或确认为空的根。同卷暂存，写入新身份并建库，禁止覆盖发布。遇到外部介入或无法确定归属的残留，保留现场。未知非空根不自动重建。
+3. [prepare_root](../../src/astrophoto/storage/initialization.py) 仅初始化不存在或确认为空的根。同卷暂存，写入新身份并建库，禁止覆盖发布。遇到外部介入或无法确定归属的残留，保留现场。未知非空根不自动重建。
 4. 读取身份并用只读引擎执行[完整校验](database.md#建库和打开)。错库或损坏时不发布服务。确认后建立 Database，装配服务并发布绑定。同库重启保留 instance_id，应用 runtime_id 更新。
 
 ## 文件所有权
@@ -42,7 +42,7 @@ StorageLayout 声明受管根布局。Core 提供通用路径检查和小文件�
 
 逐文件的 SDK 数值往返、逐像素和逐帧内容一致性、故障注入、事务数量由专项测试和基准验证。运行时仍核实本次来源、目标库身份、实际文件状态和提交结果。禁止用上次成功或测试证明替代本次写入结果。
 
-[受管文件实现](../../src/astrophoto_new/storage/media/)处理目录和文件，业务服务维护操作意图、数据库行和回执。预检后的文件仍可能变化。每次移动或删除前使用已记录的预期身份比对现场；外部替换后即使文件名相同也停止处理。
+[受管文件实现](../../src/astrophoto/storage/media/)处理目录和文件，业务服务维护操作意图、数据库行和回执。预检后的文件仍可能变化。每次移动或删除前使用已记录的预期身份比对现场；外部替换后即使文件名相同也停止处理。
 
 | 中断点 | 恢复依据与动作 |
 |---|---|

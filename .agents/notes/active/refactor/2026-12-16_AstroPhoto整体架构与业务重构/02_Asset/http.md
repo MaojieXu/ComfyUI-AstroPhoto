@@ -4,7 +4,7 @@
 
 > 下表保留目标契约和样例。Q23 仅保留[资料衔接](contracts.md#摄影资料的输入边界)，不向请求体添加原始 Header 或候选对象。
 
-[正式注册](../../../../../../src/astrophoto_new/api/registry.py)覆盖 H01～H05、H07～H14，共 13/14。H06 为旧预案，不纳入 Phase 3。另有[媒体协议](#媒体请求)的预检、上传、任务和导出路由。注册、状态投影与真实验收分别核对。
+[正式注册](../../../../../../src/astrophoto/api/registry.py)覆盖 H01～H05、H07～H14，共 13/14。H06 为旧预案，不纳入 Phase 3。另有[媒体协议](#媒体请求)的预检、上传、任务和导出路由。注册、状态投影与真实验收分别核对。
 
 ## 入口
 
@@ -69,7 +69,7 @@ Sec-Fetch-Site: same-origin
 
 ## 媒体请求
 
-[导入与任务](../../../../../../src/astrophoto_new/api/routes/media.py)和[导出与管理](../../../../../../src/astrophoto_new/api/routes/media_management.py)复用同一素材库。导入及追加直接读取 `GET /asset-imports/{id}`，导出读取 `GET /asset-exports/{id}`。状态和可用操作取自同一回执，其他种类仍读通用详情。
+[导入与任务](../../../../../../src/astrophoto/api/routes/media.py)和[导出与管理](../../../../../../src/astrophoto/api/routes/media_management.py)复用同一素材库。导入及追加直接读取 `GET /asset-imports/{id}`，导出读取 `GET /asset-exports/{id}`。状态和可用操作取自同一回执，其他种类仍读通用详情。
 
 重选向 POST /asset-imports/preview 传入新来源及 `"retry_for":{"operation_id":7,"unit_index":2}`。预检仅覆盖一个未完成单元。核对顺序和文件数，用户确认后对原操作 POST /asset-imports/7/retry，正文为 `{"unit_indices":[2],"preview_id":"返回的计划编号","idempotency_key":"retry-7-2"}`。不能当作新建计划提交。
 
@@ -85,7 +85,7 @@ Sec-Fetch-Site: same-origin
 
 ## 错误与回读
 
-复用现行错误体。下表的 `ASSET_*` 及其原因是目标投影，当前[错误目录](../../../../../../src/astrophoto_new/core/error_catalog.py)尚未声明这些码。客户端按实际公开错误处理，不得依赖拟定码才能恢复。统一登记错误分类、HTTP 状态、安全详情、MCP 投影及前端翻译。只允许公开字段名、原因枚举、有限索引与真实回读标识。HTTP 与 MCP 不回显输入值、路径、凭据、数据库异常或解码器原文。
+复用现行错误体。下表的 `ASSET_*` 及其原因是目标投影，当前[错误目录](../../../../../../src/astrophoto/core/error_catalog.py)尚未声明这些码。客户端按实际公开错误处理，不得依赖拟定码才能恢复。统一登记错误分类、HTTP 状态、安全详情、MCP 投影及前端翻译。只允许公开字段名、原因枚举、有限索引与真实回读标识。HTTP 与 MCP 不回显输入值、路径、凭据、数据库异常或解码器原文。
 
 | HTTP | code | 业务处理 |
 |---|---|---|

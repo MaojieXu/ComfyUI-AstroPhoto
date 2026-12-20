@@ -14,7 +14,7 @@
 | 判断产品范围与职责 | [产品原则](product.md) | [系统架构与运行边界](architecture.md) |
 | 写开发文档、设计功能或判断开工条件 | [统一编写标准](feature-design.md) · [就绪判定](feature-design.md#设计就绪判定) | [设计工作流](../.agents/skills/feature-design/SKILL.md) · [贯穿示例](feature-design.md#贯穿示例排除序列帧) |
 | 获准实施复杂业务、跨端变更或大型重构 | [implementation](../.agents/skills/implementation/SKILL.md) | [跨端示例](../.agents/skills/implementation/references/integration.md) · [重构示例](../.agents/skills/implementation/references/refactor.md)。小改动直接按目录规范处理 |
-| 安装环境、启动工作台、监听前端 | [开发实例](development.md#开发实例) | [启动与 watch](development.md#日常开发启动) · [工程命令](../src/frontend_new/README.md#4-命令速查) |
+| 安装环境、启动工作台、监听前端 | [开发实例](development.md#开发实例) | [启动与 watch](development.md#日常开发启动) · [工程命令](../src/frontend/README.md#4-命令速查) |
 | 维护设备及组合 | [当前业务规则](modules/equipment.md) | [事务与回执](backend/services.md) · [页面保存](frontend/development.md) |
 | 制定业务批次、分配实现和交接 | [实施模板](development.md#实施派工模板) | [独立评审](../.agents/skills/code_review/SKILL.md#3-评审深度与委派授权) · [证据归属](../.agents/skills/feature-lifespan/SKILL.md) |
 | 导入、追加或导出素材 | [媒体格式与保真](backend/media.md) | [发布与恢复](backend/storage.md#文件发布与恢复) · [工作台任务](frontend/runtime.md#任务栏接入要求) |

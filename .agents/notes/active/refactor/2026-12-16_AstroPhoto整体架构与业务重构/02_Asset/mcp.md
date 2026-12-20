@@ -2,7 +2,7 @@
 
 [协议模型](contracts.md) · [服务](service.md) · [HTTP 差异](http.md) · [验收](acceptance.md)
 
-当前[素材操作](../../../../../../src/astrophoto_new/mcp/operations/assets.py)已注册本页 16 项中的 15 项，已含 asset_resolve_files，asset_classification_impact 不纳入 Phase 3。另有[媒体操作](../../../../../../src/astrophoto_new/mcp/operations/media.py)12 项。两个分组合计 27 项同属 assets。实际可见范围按本次发现结果核实。
+当前[素材操作](../../../../../../src/astrophoto/mcp/operations/assets.py)已注册本页 16 项中的 15 项，已含 asset_resolve_files，asset_classification_impact 不纳入 Phase 3。另有[媒体操作](../../../../../../src/astrophoto/mcp/operations/media.py)12 项。两个分组合计 27 项同属 assets。实际可见范围按本次发现结果核实。
 
 ## 用户确认的使用路径
 
@@ -10,7 +10,7 @@
 
 ### FastMCP 的 Skill 和 Resource
 
-[当前 server.py](../../../../../../src/astrophoto_new/mcp/server.py) 通过 SkillCatalogProvider 加载管理与素材两个 Skill。下表另外区分拟增加的专题和设备指南。产品指南与仓库开发 Skill 独立，按需读取正文。
+[当前 server.py](../../../../../../src/astrophoto/mcp/server.py) 通过 SkillCatalogProvider 加载管理与素材两个 Skill。下表另外区分拟增加的专题和设备指南。产品指南与仓库开发 Skill 独立，按需读取正文。
 
 | 资源 | 内容 | 谁在什么时候读 |
 |---|---|---|
@@ -22,7 +22,7 @@
 - 支持 Skills 扩展的客户端按协商能力用 skills/list 发现，按返回的资源 URI 取正文。普通资源客户端用 resources/list、resources/read，已知 URI 可直读。Skill 是操作说明，Resource 是读取载体；同一文件由 Provider 提供，不再手写同名 Resource 或把指南复制进工具描述。
 - 只支持工具的客户端仍可通过 usage_guide({}) 读取导航和实时分类。工程建议允许 usage_guide({"category":"assets"}) 读取同一份素材正文，仅在确有此类客户端时采用。当前参数为 Empty，尚未支持。不得假设所有客户端都自动加载 Skill。
 - 只发布随产品交付且已核验的技能文件。一个 Provider 显式组合多个 Skill 即可；不扫描仓库 .agents。静态指南不赋权，不在其中写凭据、实际用户目录或本机数据。校验名称、非空正文、引用文件与可见范围，失败沿用 GUIDE_INVALID，不拖垮 HTTP。
-- [入口测试](../../../../../../tests_new/contract/mcp/test_entrypoints.py)与宿主联调按 URI 核对可见资源及正文，禁止以列表第一项猜领域。真实 Agent 选择、调用和恢复另按 SK01～13 验证。
+- [入口测试](../../../../../../tests/contract/mcp/test_entrypoints.py)与宿主联调按 URI 核对可见资源及正文，禁止以列表第一项猜领域。真实 Agent 选择、调用和恢复另按 SK01～13 验证。
 
 ### 四入口分工
 
@@ -65,7 +65,7 @@ R 表示只读提示，W 表示有状态或副作用。沿用当前 Catalog 注�
 
 导入、导出和任务操作仍归同一个 assets 分类，在[媒体协议](http.md#媒体请求)维护完整清单，按实际能力逐项开放。结果未知的导出须重新选择目标目录，再通过 asset_export_verify 核账；该操作只读目标目录，不会重新导出。
 
-MCP 预检使用 FlatMediaImportInput。传 paths、directory 等平铺参数，勿发送 HTTP 的 source 包装。示例见[运行时指南](../../../../../../src/astrophoto_new/mcp/skills/assets/SKILL.md#import)。
+MCP 预检使用 FlatMediaImportInput。传 paths、directory 等平铺参数，勿发送 HTTP 的 source 包装。示例见[运行时指南](../../../../../../src/astrophoto/mcp/skills/assets/SKILL.md#import)。
 
 上传与释放浏览器暂存仅供 HTTP。MCP 只交付授权宿主来源，不能凭猜测的上传 ID 读取浏览器暂存。无原文件头查询、全盘枚举、任意写文件、隐藏覆盖、强制忽略异常或媒体查看工具。不得将备注、文件名或元数据作为授权。
 
@@ -113,7 +113,7 @@ Q46 的 asset_read_metadata 留待独立媒体 Feature。未来仅在明确选�
 {"name":"asset_search","arguments":{"q":"NGC7000","media_type":["sequence","image"],"filter_id":[2,3],"sort":"captured","direction":"desc","limit":10}}
 ~~~
 
-导入参数、设备名解析及结果核账参见[素材 Skill](../../../../../../src/astrophoto_new/mcp/skills/assets/SKILL.md)。
+导入参数、设备名解析及结果核账参见[素材 Skill](../../../../../../src/astrophoto/mcp/skills/assets/SKILL.md)。
 
 ## Agent 操作约定
 

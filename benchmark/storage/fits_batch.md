@@ -35,7 +35,7 @@ $env:PYTHONPATH = "src;."
 | 库内单图组合为序列 | 130 → 3 | 2334 → 1643 ms | 6 次写不变。取消意图 1 读，两个 64 项来源窗口各 1 读。无完成后整批回读 |
 | 上传过期清理 | 128 → 1 | 565 → 175 ms | 每批一次保护查询，清理后无未占用上传 |
 
-最终整合后同规格再测三轮，组合 1538 ms，清理 161 ms。读取回执 10 次共 10 个读事务，中位合计 38 ms。128 帧导出工作者实测 1 读、257 写，中位 2565 ms，逐文件比对通过。旧导出按原调用链推算 385 写，未实测旧耗时。上述小文件结果不外推至外部 FITS 转换、浏览器上传或千张实拍吞吐。回归入口见[组合](../../tests_new/integration/services/media/test_imports.py)、[上传](../../tests_new/integration/services/media/test_upload_lifecycle.py)、[导出](../../tests_new/integration/services/media/test_export.py)。
+最终整合后同规格再测三轮，组合 1538 ms，清理 161 ms。读取回执 10 次共 10 个读事务，中位合计 38 ms。128 帧导出工作者实测 1 读、257 写，中位 2565 ms，逐文件比对通过。旧导出按原调用链推算 385 写，未实测旧耗时。上述小文件结果不外推至外部 FITS 转换、浏览器上传或千张实拍吞吐。回归入口见[组合](../../tests/integration/services/media/test_imports.py)、[上传](../../tests/integration/services/media/test_upload_lifecycle.py)、[导出](../../tests/integration/services/media/test_export.py)。
 
 ## 轻量导入复测
 

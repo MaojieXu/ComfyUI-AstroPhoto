@@ -41,7 +41,7 @@
 - 建议降低测试环境成本时列出原断言及其依赖。请求序列化可在 Node.js 证明，草稿恢复可在组件环境验证。若错误只在真实焦点移动、虚拟行挂载、浏览器布局或宿主事件链中出现，保留能复现该条件的环境。
 - 同一后端拒绝场景，检查请求层的错误解析、页面的输入保留与真实联调的写入结果是否各有独立断言。建议合并时指出替代用例和仍能发现的错误，避免在组件、浏览器和宿主重复穷举相同字段组合。
 
-- 对照 [Vitest 配置](../../../../src/frontend_new/vitest.config.mts)的 include、exclude、项目继承、setup、别名、预构建及实际 CI 命令。检查漏收、重复收集、错误环境、仅存在目录却无运行入口。
+- 对照 [Vitest 配置](../../../../src/frontend/vitest.config.mts)的 include、exclude、项目继承、setup、别名、预构建及实际 CI 命令。检查漏收、重复收集、错误环境、仅存在目录却无运行入口。
 - Node.js 适合无 DOM 依赖的服务、请求、类型转换和校验。happy-dom 适合挂载、事件和表单状态。Chromium 负责布局、焦点、指针、拖动及真实浏览器能力。
 - 浏览器内 Mock 后端仍属模拟验证。真实宿主 E2E 需要核对用户入口、实际后端状态及最终可访问的产物。区分自动化证据和用户验收。
 - 核实生产及测试类型检查、lint、构建排除规则、浏览器安装和独立 Software 测试入口。检查是否依赖开发机缓存、固定端口或外部唯一样本。
@@ -88,12 +88,12 @@
 | 试评审场景 | 应观察到的结果 |
 | --- | --- |
 | HTTP Client | 能追踪注入、Transport、宿主、后端错误与测试，区分取消、超时和写入未确认 |
-| InputSlider | 能区分官方 Slider 与项目组合职责，核对[独立浏览器用例](../../../../src/frontend_new/src/shared/components/InputSlider.browser.test.ts) |
+| InputSlider | 能区分官方 Slider 与项目组合职责，核对[独立浏览器用例](../../../../src/frontend/src/shared/components/InputSlider.browser.test.ts) |
 | 组件预览 | 不把演示数据未持久化当成产品缺陷，能识别公共组件反向依赖临时页面的风险 |
 | Software | 将实现、夹具、跨模块与宿主用例归入具体 Software，避免污染公共套件 |
 | 宿主控件 | 区分参考源码、安装包、类型和实际宿主 CSS；由主审单独判断视觉 |
 | 测试有效性 | 给出能使旧断言误通过的反例和最小有效验证 |
-| 已修复问题 | 回查[设置分组测试](../../../../src/frontend_new/src/shared/components/SettingGroup.browser.test.ts)、[侧栏生命周期测试](../../../../src/frontend_new/src/app/registerExtension.dom.test.ts)与[公共样式](../../../../src/frontend_new/src/styles/index.css)，不重复报告已消失的问题 |
+| 已修复问题 | 回查[设置分组测试](../../../../src/frontend/src/shared/components/SettingGroup.browser.test.ts)、[侧栏生命周期测试](../../../../src/frontend/src/app/registerExtension.dom.test.ts)与[公共样式](../../../../src/frontend/src/styles/index.css)，不重复报告已消失的问题 |
 | 无缺陷模块 | 允许零发现，保留证据范围与未验证项 |
 
 ## A–F 报告样例

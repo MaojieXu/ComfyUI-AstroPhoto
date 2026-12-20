@@ -16,14 +16,12 @@ AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台。在侧栏管理素
 
 使用已有的 ComfyUI 实例。请确认该实例使用的 Python 满足 [pyproject.toml](pyproject.toml) 中的 `requires-python` 要求。
 
-当前开发入口需要构建 `js_new/`。使用已有 ComfyUI 宿主，在其 Python 环境安装 [运行依赖](requirements.txt)，首次构建还需 Node.js 和 pnpm。开发工作树与发行构件的区别见[发行说明](docs/development.md#发行与安装)。
+仓库包含构建好的 `js/`。直接克隆后只需在 ComfyUI 的 Python 环境安装[运行依赖](requirements.txt)。修改前端源码时才需要 Node.js 与 pnpm，见[开发指南](docs/development.md#发行与安装)。
 
-以下 Windows PowerShell 命令适用于已安装 uv、使用 `.venv` 的 ComfyUI。先将包含 `src/astrophoto_new/` 和 `src/frontend_new/` 的项目工作树放入 `custom_nodes/ComfyUI_AstroPhoto/`，再在包含 `main.py` 的宿主目录执行。
+以下 Windows PowerShell 命令适用于已安装 uv、使用 `.venv` 的 ComfyUI。先将包含 `src/astrophoto/` 和 `src/frontend/` 的项目工作树放入 `custom_nodes/ComfyUI_AstroPhoto/`，再在包含 `main.py` 的宿主目录执行。
 
 ```powershell
 uv pip install --python .venv -r custom_nodes/ComfyUI_AstroPhoto/requirements.txt
-pnpm -C custom_nodes/ComfyUI_AstroPhoto/src/frontend_new install --frozen-lockfile
-pnpm -C custom_nodes/ComfyUI_AstroPhoto/src/frontend_new build
 ```
 
 如果 ComfyUI 使用其他 Python 环境，将 `.venv` 替换为该环境的 Python 可执行文件路径。

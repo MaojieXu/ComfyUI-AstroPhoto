@@ -84,7 +84,7 @@
 | 存在当前引用，包括停用组合成员、在库素材直接外键或仍有效的实际成员快照 | 按现有类型与核心保护核对 | 先解除或更正实际依赖 |
 | 依赖不可核实或正被占用 | 不绕过已有检查 | 暂不放行 |
 
-只保留的历史标记、已消失位置的说明性摘要不算活动引用。删除组合只清自有成员关系，不删除单件。预检与提交均复查当前关系，不用 has_capture_references 代替删除资格。现有 [单件](../../../../../../src/astrophoto_new/services/equipment/devices.py) 和 [组合](../../../../../../src/astrophoto_new/services/equipment/setups.py) 的历史删除阻止仍待修改。
+只保留的历史标记、已消失位置的说明性摘要不算活动引用。删除组合只清自有成员关系，不删除单件。预检与提交均复查当前关系，不用 has_capture_references 代替删除资格。现有 [单件](../../../../../../src/astrophoto/services/equipment/devices.py) 和 [组合](../../../../../../src/astrophoto/services/equipment/setups.py) 的历史删除阻止仍待修改。
 
 ## 与素材的边界
 

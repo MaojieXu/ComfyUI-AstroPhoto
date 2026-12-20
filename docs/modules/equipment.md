@@ -35,6 +35,6 @@
 
 ## 代码与测试入口
 
-- [工作台及同目录测试](../../src/frontend_new/src/features/equipment/) · [跨端同步测试](../../src/frontend_new/tests/integration/equipmentSync.dom.test.ts)
-- [设备服务](../../src/astrophoto_new/services/equipment/) · [表与约束](../../src/astrophoto_new/database/models/equipment.py) · [MCP 操作](../../src/astrophoto_new/mcp/operations/equipment.py)
-- [单件 HTTP](../../tests_new/contract/http/test_equipment.py) · [组合 HTTP](../../tests_new/contract/http/test_equipment_setups.py) · [MCP 契约](../../tests_new/contract/mcp/test_equipment.py)
+- [工作台及同目录测试](../../src/frontend/src/features/equipment/) · [跨端同步测试](../../src/frontend/tests/integration/equipmentSync.dom.test.ts)
+- [设备服务](../../src/astrophoto/services/equipment/) · [表与约束](../../src/astrophoto/database/models/equipment.py) · [MCP 操作](../../src/astrophoto/mcp/operations/equipment.py)
+- [单件 HTTP](../../tests/contract/http/test_equipment.py) · [组合 HTTP](../../tests/contract/http/test_equipment_setups.py) · [MCP 契约](../../tests/contract/mcp/test_equipment.py)

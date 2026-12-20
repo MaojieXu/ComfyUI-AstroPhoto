@@ -9,32 +9,32 @@ from pathlib import Path
 from typing import Any, get_type_hints
 from types import SimpleNamespace
 
-from astrophoto_new.api import registry as api_registry
-from astrophoto_new.api.router import BASE
-from astrophoto_new.domain.operations import MEDIA_OPERATION_KINDS
-from astrophoto_new.mcp.registry import build_catalog
-from astrophoto_new.services import Services
+from astrophoto.api import registry as api_registry
+from astrophoto.api.router import BASE
+from astrophoto.domain.operations import MEDIA_OPERATION_KINDS
+from astrophoto.mcp.registry import build_catalog
+from astrophoto.services import Services
 
 from .nodes import NODE_INVENTORY
 
 ROOT = Path(__file__).resolve().parents[2]
 
 _MEDIA_SERVICE_FUNCTIONS = (
-    ("astrophoto_new.services.media.access", ("capabilities", "open_folder", "resolve_files")),
-    ("astrophoto_new.services.media.imports.preview", ("preview", "read_plan", "revoke_plan")),
-    ("astrophoto_new.services.media.imports.commit", ("commit",)),
-    ("astrophoto_new.services.media.imports.retry", ("retry_import",)),
-    ("astrophoto_new.services.media.imports.uploads", ("begin_upload", "finish_upload", "release_uploads")),
+    ("astrophoto.services.media.access", ("capabilities", "open_folder", "resolve_files")),
+    ("astrophoto.services.media.imports.preview", ("preview", "read_plan", "revoke_plan")),
+    ("astrophoto.services.media.imports.commit", ("commit",)),
+    ("astrophoto.services.media.imports.retry", ("retry_import",)),
+    ("astrophoto.services.media.imports.uploads", ("begin_upload", "finish_upload", "release_uploads")),
     (
-        "astrophoto_new.services.media.receipts",
+        "astrophoto.services.media.receipts",
         ("operation_page", "operation_detail", "lookup_operation", "import_receipt", "export_receipt"),
     ),
-    ("astrophoto_new.services.media.operations", ("cancel",)),
-    ("astrophoto_new.services.media.exports.export", ("export_destination", "export_asset")),
-    ("astrophoto_new.services.media.exports.verification", ("verify_export",)),
-    ("astrophoto_new.services.media.deletion", ("deletion_impact", "delete")),
-    ("astrophoto_new.services.media.frame_deletion", ("frame_deletion_impact", "delete_frame")),
-    ("astrophoto_new.services.media.repair", ("repair_file",)),
+    ("astrophoto.services.media.operations", ("cancel",)),
+    ("astrophoto.services.media.exports.export", ("export_destination", "export_asset")),
+    ("astrophoto.services.media.exports.verification", ("verify_export",)),
+    ("astrophoto.services.media.deletion", ("deletion_impact", "delete")),
+    ("astrophoto.services.media.frame_deletion", ("frame_deletion_impact", "delete_frame")),
+    ("astrophoto.services.media.repair", ("repair_file",)),
 )
 
 _KEY_FILE_OPERATIONS = (
@@ -114,13 +114,13 @@ def _discover_http() -> list[dict[str, Any]]:
             if key in seen:
                 continue
             seen.add(key)
-            rows.append({"key": key, "group": group, "source": "src/astrophoto_new/api/registry.py"})
+            rows.append({"key": key, "group": group, "source": "src/astrophoto/api/registry.py"})
     for route in api_registry.build_routes(_InventoryApp()):
         key = _route_path(route)
         if key in seen:
             continue
         seen.add(key)
-        rows.append({"key": key, "group": "runtime", "source": "src/astrophoto_new/api/routes/status.py"})
+        rows.append({"key": key, "group": "runtime", "source": "src/astrophoto/api/routes/status.py"})
     return sorted(rows, key=lambda row: row["key"])
 
 
@@ -134,16 +134,16 @@ def _discover_mcp() -> dict[str, list[dict[str, Any]]]:
                 {
                     "key": f"{category}.{tool['name']}",
                     "category": category,
-                    "source": "src/astrophoto_new/mcp/operations",
+                    "source": "src/astrophoto/mcp/operations",
                 }
             )
     public = [
-        {"key": name, "source": "src/astrophoto_new/mcp/entrypoints.py"}
+        {"key": name, "source": "src/astrophoto/mcp/entrypoints.py"}
         for name in ("usage_guide", "list_tool_categories", "list_category_tools", "call_tool")
     ]
     skills = [
         {"key": path.parent.name, "source": path.relative_to(ROOT).as_posix()}
-        for path in sorted((ROOT / "src/astrophoto_new/mcp/skills").glob("*/SKILL.md"))
+        for path in sorted((ROOT / "src/astrophoto/mcp/skills").glob("*/SKILL.md"))
     ]
     return {"operations": sorted(operations, key=lambda row: row["key"]), "public": public, "skills": skills}
 
@@ -191,17 +191,17 @@ def _discover_services() -> list[dict[str, Any]]:
 
 
 def _frontend_pages() -> list[dict[str, Any]]:
-    sidebar = (ROOT / "src/frontend_new/src/features/sidebar/Sidebar.vue").read_text(encoding="utf8")
+    sidebar = (ROOT / "src/frontend/src/features/sidebar/Sidebar.vue").read_text(encoding="utf8")
     sidebar_match = re.search(r"const tabs = \[(.*?)\] as const", sidebar, re.S)
     if not sidebar_match:
         raise RuntimeError("Frontend page registration shape changed")
     tabs = re.findall(r"'([^']+)'", sidebar_match.group(1))
-    pages = [{"key": f"page.{name}", "source": "src/frontend_new/src/features/sidebar/Sidebar.vue"} for name in tabs]
+    pages = [{"key": f"page.{name}", "source": "src/frontend/src/features/sidebar/Sidebar.vue"} for name in tabs]
     pages.extend(
         [
-            {"key": "page.settings", "source": "src/frontend_new/src/features/settings/SettingsPage.vue"},
-            {"key": "page.taskbar", "source": "src/frontend_new/src/features/tasks/TaskBar.vue"},
-            {"key": "page.mcp-connection", "source": "src/frontend_new/src/features/mcp/components/McpConnectionPopover.vue"},
+            {"key": "page.settings", "source": "src/frontend/src/features/settings/SettingsPage.vue"},
+            {"key": "page.taskbar", "source": "src/frontend/src/features/tasks/TaskBar.vue"},
+            {"key": "page.mcp-connection", "source": "src/frontend/src/features/mcp/components/McpConnectionPopover.vue"},
         ]
     )
     return pages
@@ -233,9 +233,9 @@ def build_inventory() -> dict[str, Any]:
     add_business("business.projects", "projects" in route_groups, "api/registry.py#projects")
     add_business("business.tasks", "tasks" in route_groups, "api/registry.py#tasks")
     tasks = [
-        {"key": f"task.{kind}", "source": "src/astrophoto_new/domain/operations.py"} for kind in MEDIA_OPERATION_KINDS if kind != "publish"
+        {"key": f"task.{kind}", "source": "src/astrophoto/domain/operations.py"} for kind in MEDIA_OPERATION_KINDS if kind != "publish"
     ]
-    tasks.extend({"key": f"task.{branch}", "source": "src/astrophoto_new/services/media"} for branch in _TASK_BRANCHES)
+    tasks.extend({"key": f"task.{branch}", "source": "src/astrophoto/services/media"} for branch in _TASK_BRANCHES)
     return {
         "schema_version": 1,
         "sources": {
@@ -263,6 +263,6 @@ def build_inventory() -> dict[str, Any]:
             }
         ],
         "frontend_pages": pages,
-        "frontend_operations": [{"key": key, "source": "src/frontend_new/src/features"} for key in _FRONTEND_OPERATIONS],
+        "frontend_operations": [{"key": key, "source": "src/frontend/src/features"} for key in _FRONTEND_OPERATIONS],
         "internal_nodes": list(NODE_INVENTORY),
     }

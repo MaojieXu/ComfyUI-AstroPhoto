@@ -15,8 +15,8 @@
 按以下顺序确定落点，命中后无需继续判断。
 
 1. 用例需要某个 Software 的节点、参数、配置、依赖、夹具、样本或发行文件，归该 Software。一次涉及多个 Software 时，由发起并验证该场景的 Software 维护。
-2. 公共前端测试随 [src/frontend_new/](../src/frontend_new/) 维护。单个模块的行为与源码就近存放，跨模块、真实宿主及共享辅助分别进入 `tests/integration/`、`tests/e2e/`、`tests/support/`。
-3. 公共 Python 测试只在 [tests_new/](../tests_new/) 开发，验证 Windows 新后端。旧 `tests/` 不参与默认收集和 CI，不从中导入夹具或合并套件。
+2. 公共前端测试随 [src/frontend/](../src/frontend/) 维护。单个模块的行为与源码就近存放，跨模块、真实宿主及共享辅助分别进入 `tests/integration/`、`tests/e2e/`、`tests/support/`。
+3. 公共 Python 测试只在 [tests/](../tests/) 开发，验证 Windows 新后端。旧 `tests_old/` 不参与默认收集和 CI，不从中导入夹具或合并套件。
 
 ### 新增测试的目录结构
 
@@ -24,11 +24,11 @@
 
 | 归属 | 测试根目录 | 按需创建的子目录 |
 | --- | --- | --- |
-| 公共 Python 模块 | `tests_new/` | `unit/<模块>/`、`integration/<模块>/`、`contract/<协议>/`、`packaging/` |
-| 公共前端 | `src/frontend_new/` | `src/` 下就近编写 `*.test.ts`，`tests/` 下按需使用 `integration/`、`e2e/`、`support/` 和 `setup.ts` |
+| 公共 Python 模块 | `tests/` | `unit/<模块>/`、`integration/<模块>/`、`contract/<协议>/`、`packaging/` |
+| 公共前端 | `src/frontend/` | `src/` 下就近编写 `*.test.ts`，`tests/` 下按需使用 `integration/`、`e2e/`、`support/` 和 `setup.ts` |
 | 具体 Software | `src/astrophoto_software/<软件名>/tests/` | `unit/`、`integration/`、`contract/`、`frontend/`、`e2e/`、`performance/` |
 
-例如 HTTP 写入 SQLite 后回读记录放在 `tests_new/integration/api/`，验证客户端依赖的响应结构放在 `tests_new/contract/http/`。Python 用例命名为 `test_<行为>.py`，Vitest 用例命名为 `<行为>.test.ts`。
+例如 HTTP 写入 SQLite 后回读记录放在 `tests/integration/api/`，验证客户端依赖的响应结构放在 `tests/contract/http/`。Python 用例命名为 `test_<行为>.py`，Vitest 用例命名为 `<行为>.test.ts`。
 
 ### 根目录的依赖限制
 
@@ -41,11 +41,11 @@
 
 | 需要证明的行为 | 测试位置 |
 | --- | --- |
-| 公共注册器拒绝两个同 ID 的最小声明 | `tests_new/unit/nodes/` |
+| 公共注册器拒绝两个同 ID 的最小声明 | `tests/unit/nodes/` |
 | 高斯降噪在不同预览倍率下正确换算半径 | `basic_nodes/tests/unit/nodes/` |
 | 裁剪节点在宿主注册后能通过 MCP 预览 | `basic_nodes/tests/integration/` |
-| 入库接口收到无效字段时返回对应错误 | `tests_new/contract/http/` |
-| 通用打包器拒绝包含测试数据的构件 | `tests_new/packaging/`，使用独立构件样本 |
+| 入库接口收到无效字段时返回对应错误 | `tests/contract/http/` |
+| 通用打包器拒绝包含测试数据的构件 | `tests/packaging/`，使用独立构件样本 |
 | 发行包能导入指定 Software 并注册预期节点 | 该 Software 的 `tests/integration/` |
 
 上表给出归属规则。判断现有用例时还需沿调用链检查间接依赖，不能仅凭目录或导入语句断定已完成隔离。
@@ -88,30 +88,30 @@
 
 ### 新后端数据库
 
-[类型和注册回归](../tests_new/integration/database/test_schema.py) 使用独立 Metadata，覆盖 Enum、Uuid、迟注册表和错误存储类型。新业务另从正式入口验证干净根建库与实际读写，不使用文件名或静态导入清单代替行为验证。
+[类型和注册回归](../tests/integration/database/test_schema.py) 使用独立 Metadata，覆盖 Enum、Uuid、迟注册表和错误存储类型。新业务另从正式入口验证干净根建库与实际读写，不使用文件名或静态导入清单代替行为验证。
 
 按[数据库契约](backend/database.md)选择能直接验证行为的入口。
 
-- [单元测试](../tests_new/unit/database/)核对 SQLite 主错误码、扩展错误码和 SQLAlchemy 包装异常的映射。保留业务约束错误和未识别异常。
-- [集成测试](../tests_new/integration/database/)用临时文件库验证建库、时间戳、读写锁、保存点、提交结果、通知和快照。Windows 路径、Junction、旁文件和句柄释放从真实数据库入口验证。
+- [单元测试](../tests/unit/database/)核对 SQLite 主错误码、扩展错误码和 SQLAlchemy 包装异常的映射。保留业务约束错误和未识别异常。
+- [集成测试](../tests/integration/database/)用临时文件库验证建库、时间戳、读写锁、保存点、提交结果、通知和快照。Windows 路径、Junction、旁文件和句柄释放从真实数据库入口验证。
 - 首选真实故障。只有难以稳定触发的环节才定向注入错误。提交与回滚用独立连接回读，验证无重复提交、无错误通知、下一笔写入可取得锁。通知诊断用实际 JSONL 验证脱敏和阶段。
 - 同步事务收到取消异常的测试只验证事务清理。异步调用方取消后工作线程和宿主租约何时释放，需要在真实调度边界另行验证。
 
 ### 业务并发与事务故障
 
-- [共享夹具](../tests_new/integration/conftest.py)将普通临时库的写锁等待设为零，适合验证立即拒绝。[设备竞争用例](../tests_new/integration/services/equipment/test_concurrency.py)局部使用[正式等待策略](../src/astrophoto_new/core/config/database.py)，要求第二个写入者取得锁后按最新事实判断。DATABASE_BUSY 不能证明版本或引用保护通过。验证超时和恢复时才单独缩短等待。
+- [共享夹具](../tests/integration/conftest.py)将普通临时库的写锁等待设为零，适合验证立即拒绝。[设备竞争用例](../tests/integration/services/equipment/test_concurrency.py)局部使用[正式等待策略](../src/astrophoto/core/config/database.py)，要求第二个写入者取得锁后按最新事实判断。DATABASE_BUSY 不能证明版本或引用保护通过。验证超时和恢复时才单独缩短等待。
 - 两个工作线程共享服务，各自在独立 Session 中操作。无需指定胜者时用 Barrier。验证两种先后顺序时，让先行事务停在提交前，观察另一连接尝试 BEGIN IMMEDIATE 后再放行。所有等待有界，finally 释放同步点并撤销监听。不要让两个线程都持有写锁后再集合。
-- [故障测试](../tests_new/integration/services/equipment/test_transactions.py)仅替换临时库的提交行为，分别模拟驱动拒绝和实际提交后回执丢失。核对原库回读 ID、提交次数、通知和最终数据。无变化更新也经过提交边界。通知失败与事务内投影失败的预期见[回执与故障](backend/services.md#9-回执与故障)。
-- [排空测试](../tests_new/integration/host/test_equipment_services.py)通过实际设备服务与独立租约验证关闭拒绝新请求、等待写入、同库重开。使用临时库和进程内 Application，不代表真实 ComfyUI 退出或设备 HTTP 与 MCP 联调。
+- [故障测试](../tests/integration/services/equipment/test_transactions.py)仅替换临时库的提交行为，分别模拟驱动拒绝和实际提交后回执丢失。核对原库回读 ID、提交次数、通知和最终数据。无变化更新也经过提交边界。通知失败与事务内投影失败的预期见[回执与故障](backend/services.md#9-回执与故障)。
+- [排空测试](../tests/integration/host/test_equipment_services.py)通过实际设备服务与独立租约验证关闭拒绝新请求、等待写入、同库重开。使用临时库和进程内 Application，不代表真实 ComfyUI 退出或设备 HTTP 与 MCP 联调。
 
 ### 新后端 HTTP
 
-- [公共并发](../tests_new/integration/core/test_concurrency.py) 验证排队取消、实际工作线程结束和迟发错误来源。入口层验证各自的请求上下文及释放。
-- [MCP 单元测试](../tests_new/unit/mcp/) 直接验证目录、领域组合与权限复核。共享的虚拟操作及错误断言放在 [support/mcp.py](../tests_new/support/mcp.py)。多领域测试同时核对初始列表、分类摘要和单域 Schema，样本规模不是产品上限。
-- [MCP 契约](../tests_new/contract/mcp/) 验证公开名称、发现、权限、错误脱敏和写入回执。[MCP 集成](../tests_new/integration/mcp/) 验证监听、活动及关闭。真实客户端可用于两层，按断言目的归属，不重复复制用例。
-- [单元测试](../tests_new/unit/api/)覆盖本地部署、来源、请求解析、错误分类及公开信息筛选。
-- [集成测试](../tests_new/integration/api/)用 [TestServer](../tests_new/support/http.py) 在临时环回端口验证注册、分块预算、SQLite 回读、租约和真实日志。用服务端任务同步点单独验证取消、排队操作和迟发失败。测试服务器的断连取消设置不能替代真实宿主验证。
-- [契约测试](../tests_new/contract/http/)独立固定协议路径与身份头，验证字段错误、提交和回执失败、原生断流及 WebSocket 握手。断言只针对公开字段，不对包含随机请求编号的整个响应做短字符串排除。
+- [公共并发](../tests/integration/core/test_concurrency.py) 验证排队取消、实际工作线程结束和迟发错误来源。入口层验证各自的请求上下文及释放。
+- [MCP 单元测试](../tests/unit/mcp/) 直接验证目录、领域组合与权限复核。共享的虚拟操作及错误断言放在 [support/mcp.py](../tests/support/mcp.py)。多领域测试同时核对初始列表、分类摘要和单域 Schema，样本规模不是产品上限。
+- [MCP 契约](../tests/contract/mcp/) 验证公开名称、发现、权限、错误脱敏和写入回执。[MCP 集成](../tests/integration/mcp/) 验证监听、活动及关闭。真实客户端可用于两层，按断言目的归属，不重复复制用例。
+- [单元测试](../tests/unit/api/)覆盖本地部署、来源、请求解析、错误分类及公开信息筛选。
+- [集成测试](../tests/integration/api/)用 [TestServer](../tests/support/http.py) 在临时环回端口验证注册、分块预算、SQLite 回读、租约和真实日志。用服务端任务同步点单独验证取消、排队操作和迟发失败。测试服务器的断连取消设置不能替代真实宿主验证。
+- [契约测试](../tests/contract/http/)独立固定协议路径与身份头，验证字段错误、提交和回执失败、原生断流及 WebSocket 握手。断言只针对公开字段，不对包含随机请求编号的整个响应做短字符串排除。
 
 ### 跨模块端到端测试
 
@@ -169,13 +169,13 @@
 ### 夹具与数据
 
 - 真实样本用于补充合成数据未覆盖的结构或行为。只读取用户提供或明确授权的样本，范围限定到问题所需字段，记录来源类别、数量、结构与独立断言，报告省略私人路径和原始数据。优先提取最小合成反例，如主图附缩略图。解码验证、完整入库、宿主显示与用户体验各自报告，不相互替代。
-- [测试环境](../tests_new/conftest.py)隔离开发机 MCP 端口与关闭超时。配置用例自行注入目标值，独立宿主也从子进程环境中清除这两个继承值后再按场景指定端口。
-- [根入口测试](../tests_new/integration/host/test_entrypoint.py)使用宿主替身加载项目入口，核对前端目录、重复加载、同端口时 HTTP 优先和 Probe 缺席。它不能证明实际 ComfyUI 已加载工作树。
-- [Probe](../tests_new/integration/runtime/test_probe.py)按事件名区分资源提交和客户端活动。提交前用同步点阻塞写入，允许活动通知，禁止提前发布变更。资源事件故障只注入对应通道。运行中换库要核对两端拒绝、原库与替换库未变、无变更通知。
-- [工具取消](../tests_new/integration/mcp/test_shutdown.py)跟踪真实注册入口、存储使用权、线程结束与迟发错误。[日志测试](../tests_new/integration/mcp/test_logging.py)同时验证事件循环可推进及失败回执不丢失。
+- [测试环境](../tests/conftest.py)隔离开发机 MCP 端口与关闭超时。配置用例自行注入目标值，独立宿主也从子进程环境中清除这两个继承值后再按场景指定端口。
+- [根入口测试](../tests/integration/host/test_entrypoint.py)使用宿主替身加载项目入口，核对前端目录、重复加载、同端口时 HTTP 优先和 Probe 缺席。它不能证明实际 ComfyUI 已加载工作树。
+- [Probe](../tests/integration/runtime/test_probe.py)按事件名区分资源提交和客户端活动。提交前用同步点阻塞写入，允许活动通知，禁止提前发布变更。资源事件故障只注入对应通道。运行中换库要核对两端拒绝、原库与替换库未变、无变更通知。
+- [工具取消](../tests/integration/mcp/test_shutdown.py)跟踪真实注册入口、存储使用权、线程结束与迟发错误。[日志测试](../tests/integration/mcp/test_logging.py)同时验证事件循环可推进及失败回执不丢失。
 
 - 测试文件之间不直接导入用例、夹具或辅助函数，避免重复收集和顺序依赖。单文件使用的夹具就地维护。共享的 pytest 夹具放在就近的 `conftest.py`，跨文件复用的协议客户端和样本生成器按需放入所属测试范围的 `support/`。避免让默认夹具隐式注册业务模型。
-- 例如复用 [make_app](../tests_new/integration/host/conftest.py) 在同一临时目录创建独立宿主应用，显式注入服务，各场景控制启动与关闭。数据库 fixture 用 yield 释放会话和引擎。
+- 例如复用 [make_app](../tests/integration/host/conftest.py) 在同一临时目录创建独立宿主应用，显式注入服务，各场景控制启动与关闭。数据库 fixture 用 yield 释放会话和引擎。
 
 夹具放在使用它的测试范围内，公共夹具不反向导入 Software。优先使用 `tmp_path` 和固定随机种子创建小样本。测试退出时释放自己创建的线程、数据库连接、文件和进程。
 
@@ -199,7 +199,7 @@
 
 1. **合并范围。** 按[交接信号](development.md#实施派工模板)确认实际依赖。实施人先做独立专项。共用声明未齐时暂停受影响的集成检查，记录缺失项，不重复启动失败的收集。依赖落地后由主 Chat 合并同修订、配置、夹具和环境下等价的验证，保留不同入口的独立断言。
 2. **集中执行。** 先修复静态错误，完成格式化和最小装配，再跑相关业务与跨端专项。互不竞争资源的检查可并行。生产与测试类型检查按各自覆盖判断，同一输入不按人数重跑。共享配置失败先查归属和变更来源，由唯一负责人修正，不为通过检查放宽无关项目规则。
-   - 按[评审策略](../.agents/skills/code_review/SKILL.md#3-评审深度与委派授权)复核，按[前端监听规则](../src/frontend_new/AGENTS.md#测试与收尾)复用最终产物，避免并发写入和额外构建。按[重启规则](../AGENTS.md#开发环境与操作授权)联调。全量检查只在必要且获准时集中执行。
+   - 按[评审策略](../.agents/skills/code_review/SKILL.md#3-评审深度与委派授权)复核，按[前端监听规则](../src/frontend/AGENTS.md#测试与收尾)复用最终产物，避免并发写入和额外构建。按[重启规则](../AGENTS.md#开发环境与操作授权)联调。全量检查只在必要且获准时集中执行。
 3. **失败与复测。** 区分依赖未齐、业务缺陷、夹具或定位器失真、环境或权限限制。先证明失败到达了预期分支。收集失败不计用例失败，环境受阻不计通过。修正后只复测失败项与直接影响范围，共享契约改变时按消费者扩大。分别报收集、实际执行、通过、失败、跳过和复测；缺少稳定用例 ID 时分批列出，禁止累加重叠结果。
 
 | 改动 | 优先验证 | 何时扩大 |
@@ -219,32 +219,32 @@
 | --- | --- |
 | 根 pytest 默认收集范围 | `uv run pytest -rs` |
 | 定位最慢的 20 个测试阶段（准备、执行、清理） | `uv run pytest --durations=20` |
-| 单个测试函数 | `uv run pytest tests_new/unit/core/test_paths.py::test_absolute_path_checks_every_component` |
-| 公共单元测试 | `uv run pytest tests_new/unit` |
-| 公共集成测试 | `uv run pytest tests_new/integration` |
-| 数据库单元与集成测试 | `uv run pytest tests_new/unit/database tests_new/integration/database` |
-| MCP 单元、契约与集成 | `uv run pytest tests_new/unit/mcp tests_new/contract/mcp tests_new/integration/mcp` |
-| HTTP 单元、集成与契约测试 | `uv run pytest tests_new/unit/api tests_new/integration/api tests_new/contract/http` |
-| 新后端全量验证，警告视为错误 | `uv run pytest tests_new -W error --tb=short -rs` |
-| 新后端扩展静态检查 | `uv run ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto_new tests_new` |
-| 新后端格式检查 | `uv run ruff format --check src/astrophoto_new tests_new` |
+| 单个测试函数 | `uv run pytest tests/unit/core/test_paths.py::test_absolute_path_checks_every_component` |
+| 公共单元测试 | `uv run pytest tests/unit` |
+| 公共集成测试 | `uv run pytest tests/integration` |
+| 数据库单元与集成测试 | `uv run pytest tests/unit/database tests/integration/database` |
+| MCP 单元、契约与集成 | `uv run pytest tests/unit/mcp tests/contract/mcp tests/integration/mcp` |
+| HTTP 单元、集成与契约测试 | `uv run pytest tests/unit/api tests/integration/api tests/contract/http` |
+| 新后端全量验证，警告视为错误 | `uv run pytest tests -W error --tb=short -rs` |
+| 新后端扩展静态检查 | `uv run ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto tests` |
+| 新后端格式检查 | `uv run ruff format --check src/astrophoto tests` |
 | Basic Nodes 常规测试 | `uv run pytest src/astrophoto_software/basic_nodes/tests` |
-| 新版前端常规测试 | `pnpm -C src/frontend_new test` |
-| 前端单模块或单文件 | `pnpm -C src/frontend_new test EquipmentPage` 或 `pnpm -C src/frontend_new test src/api/client.test.ts` |
-| 前端类型检查 | `pnpm -C src/frontend_new typecheck` 和 `pnpm -C src/frontend_new typecheck:test` |
-| 前端静态检查 | `pnpm -C src/frontend_new lint` |
+| 新版前端常规测试 | `pnpm -C src/frontend test` |
+| 前端单模块或单文件 | `pnpm -C src/frontend test EquipmentPage` 或 `pnpm -C src/frontend test src/api/client.test.ts` |
+| 前端类型检查 | `pnpm -C src/frontend typecheck` 和 `pnpm -C src/frontend typecheck:test` |
+| 前端静态检查 | `pnpm -C src/frontend lint` |
 
-[pytest 配置](../pyproject.toml) 的 `testpaths` 只选择 `tests_new/`。各 Software 目录单独指定。真实宿主 E2E、性能与压力测试只按需运行，新增时须隔离默认收集。
+[pytest 配置](../pyproject.toml) 的 `testpaths` 只选择 `tests/`。各 Software 目录单独指定。真实宿主 E2E、性能与压力测试只按需运行，新增时须隔离默认收集。
 
 ### 新版前端测试环境
 
-`pnpm test` 执行 `vitest run`，不构建产物、不启动宿主，也不收集独立 Software 测试。文件匹配以 [Vitest 配置](../src/frontend_new/vitest.config.mts)为准，工程分层见[前端开发指南](frontend/README.md)。
+`pnpm test` 执行 `vitest run`，不构建产物、不启动宿主，也不收集独立 Software 测试。文件匹配以 [Vitest 配置](../src/frontend/vitest.config.mts)为准，工程分层见[前端开发指南](frontend/README.md)。
 
 | 环境 | 主要验证内容 | 入口（仓库根目录） |
 | --- | --- | --- |
-| Node | 纯计算、HTTP 契约及状态变化 | `pnpm -C src/frontend_new test --project node` |
-| happy-dom | Vue 组件、表单反馈及页面交互 | `pnpm -C src/frontend_new test --project component` |
-| Chromium | 浏览器布局、焦点、指针和键盘操作 | `pnpm -C src/frontend_new test --project browser` |
+| Node | 纯计算、HTTP 契约及状态变化 | `pnpm -C src/frontend test --project node` |
+| happy-dom | Vue 组件、表单反馈及页面交互 | `pnpm -C src/frontend test --project component` |
+| Chromium | 浏览器布局、焦点、指针和键盘操作 | `pnpm -C src/frontend test --project browser` |
 | 隔离 ComfyUI | 需要专用数据的写入、重连、故障和 Probe 双向回读 | 下方真实宿主验证 |
 | 8188 工作台 | 核对已接入的真实功能和用户交互 | [本机前端预览](development.md#本机前端预览) |
 
@@ -256,33 +256,33 @@
 
 获准后优先复用现有可确认样本和标签，刷新可能影响工作流时另开验证页。按真实区域、角色和业务身份定位，区分同名树行、浮层与弹窗。用相邻行边界、实际宽度和视口余量判断遮挡。能用局部证据回答时停止；不为局部样式重复执行跨端流程。
 
-普通 MCP 监听测试用 [listener.py](../tests_new/support/listener.py) 向系统申请候选端口，实际绑定仍需独占。端口冲突场景显式保留套接字。内存协议样本不实际监听。真实宿主由 [environment.py](../tests_new/support/host/environment.py) 统一准备隔离目录、端口组与子进程命令，不修改宿主依赖。
+普通 MCP 监听测试用 [listener.py](../tests/support/listener.py) 向系统申请候选端口，实际绑定仍需独占。端口冲突场景显式保留套接字。内存协议样本不实际监听。真实宿主由 [environment.py](../tests/support/host/environment.py) 统一准备隔离目录、端口组与子进程命令，不修改宿主依赖。
 
 8188 和 8765 用于新版日常展示及用户验收。自动化写入、画布、故障注入及 Probe 使用专用宿主与数据根，HTTP 与 MCP 均不得占用开发端口。18188 与 8766 可在空闲时用于隔离验证。不停止开发宿主为测试让路。
 
-- 正式装配排除测试入口时，用 [verify_isolation.py](../tests_new/support/host/verify_isolation.py) 的 `production` 模式核对开发根身份、SQLite、两种 HTTP 前缀、MCP 分类与直接及间接调用。该模式发送无正文 PATCH 和无有效写入参数的工具请求，不提交业务修改。ComfyUI 根静态路由可能对未知 PATCH 返回 405，须与随机不存在的路径及 Allow 头对照，不能只认 404。
+- 正式装配排除测试入口时，用 [verify_isolation.py](../tests/support/host/verify_isolation.py) 的 `production` 模式核对开发根身份、SQLite、两种 HTTP 前缀、MCP 分类与直接及间接调用。该模式发送无正文 PATCH 和无有效写入参数的工具请求，不提交业务修改。ComfyUI 根静态路由可能对未知 PATCH 返回 405，须与随机不存在的路径及 Allow 头对照，不能只认 404。
 - 双实例使用同一入口的 `pair` 模式。运行前确认 18188/8766 和 18189/18766 均空闲。按两个独立根、相同记录 ID 核对跨库拒绝、同库重开和最终值。区分受控关闭与原生中断，见[关闭限制](backend/runtime.md#取消与关闭)。
-- [Probe](../tests_new/support/probe.py) 的表、HTTP 路由和 MCP 目录只由[测试装配](../tests_new/support/host/extension/__init__.py)注入。正式产品不导入测试包。只有前端、宿主事件与数据库共同参与才能证明页面自动刷新。
+- [Probe](../tests/support/probe.py) 的表、HTTP 路由和 MCP 目录只由[测试装配](../tests/support/host/extension/__init__.py)注入。正式产品不导入测试包。只有前端、宿主事件与数据库共同参与才能证明页面自动刷新。
 
-[宿主测试配置](../src/frontend_new/vitest.host.config.mts) 通过 `ASTROPHOTO_JOINT_RUN` 选择用例。未设置时只收集[状态测试](../src/frontend_new/tests/e2e/runtimeStatus.spec.ts)，要求显式传入隔离实例参数，预期 MCP 为 `stopped`。设置后只收集 [Probe](../src/frontend_new/tests/e2e/probe.spec.ts)，要求本轮监听为 `running`。两者使用不同装配，不在同一窗口串跑。
+[宿主测试配置](../src/frontend/vitest.host.config.mts) 通过 `ASTROPHOTO_JOINT_RUN` 选择用例。未设置时只收集[状态测试](../src/frontend/tests/e2e/runtimeStatus.spec.ts)，要求显式传入隔离实例参数，预期 MCP 为 `stopped`。设置后只收集 [Probe](../src/frontend/tests/e2e/probe.spec.ts)，要求本轮监听为 `running`。两者使用不同装配，不在同一窗口串跑。
 
 #### 设备宿主验收
 
-[双协议集成](../tests_new/integration/runtime/test_equipment.py)使用真实 aiohttp、Streamable HTTP MCP 和临时 SQLite，替换宿主事件接收端。覆盖双向回读、共享游标与凭据、同版本竞争、删除与建组、历史保护标记及回执丢失。它不能验证工作台是否显示了结果。
+[双协议集成](../tests/integration/runtime/test_equipment.py)使用真实 aiohttp、Streamable HTTP MCP 和临时 SQLite，替换宿主事件接收端。覆盖双向回读、共享游标与凭据、同版本竞争、删除与建组、历史保护标记及回执丢失。它不能验证工作台是否显示了结果。
 
-真实 ComfyUI 验收从仓库根运行 [verify_equipment](../tests_new/support/host/verify_equipment.py)。两种模式的证据分别保存在 `.artifact/tests/e2e/equipment-<模式>-<运行编号>/result.json`。
+真实 ComfyUI 验收从仓库根运行 [verify_equipment](../tests/support/host/verify_equipment.py)。两种模式的证据分别保存在 `.artifact/tests/e2e/equipment-<模式>-<运行编号>/result.json`。
 
-- `uv run --no-sync python -m tests_new.support.host.verify_equipment isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根。正式服务创建八件设备、建组、调序、验证冲突与删除范围，检查 WebSocket 资源事件。受控关闭后重开同库，比较两端结果、端口及锁释放。
-- `uv run --no-sync python -m tests_new.support.host.verify_equipment production` 核对已运行的 8188 和 8765、实际库身份、能力、业务发现及两端列表一致性。检查 Probe 缺席，不提交有效业务修改。
+- `uv run --no-sync python -m tests.support.host.verify_equipment isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根。正式服务创建八件设备、建组、调序、验证冲突与删除范围，检查 WebSocket 资源事件。受控关闭后重开同库，比较两端结果、端口及锁释放。
+- `uv run --no-sync python -m tests.support.host.verify_equipment production` 核对已运行的 8188 和 8765、实际库身份、能力、业务发现及两端列表一致性。检查 Probe 缺席，不提交有效业务修改。
 
 #### 媒体导入宿主验收
 
-可复用的真实宿主验收首次就放入所属测试目录。公共后端宿主验证复用 `tests_new/support/host/` 的实例与清理机制，避免先维护一次性脚本。合成图像复用 [image_samples.py](../tests_new/support/image_samples.py)，预期像素和业务断言由各层测试确定。
+可复用的真实宿主验收首次就放入所属测试目录。公共后端宿主验证复用 `tests/support/host/` 的实例与清理机制，避免先维护一次性脚本。合成图像复用 [image_samples.py](../tests/support/image_samples.py)，预期像素和业务断言由各层测试确定。
 
-[媒体导入宿主验证](../tests_new/support/host/verify_media_imports.py)覆盖 FITS 原始样本与 `BLANK`、TIFF float16、调色板 RGB/RGBA、16 位 PNG 多模式与首帧、合成 DNG，并核对预检、任务完成、素材与文件元数据、输出大小、FITS 像素、删除清理及删除前后原件不变。证据写入 `.artifact/tests/e2e/media-imports-<模式>-<运行编号>/result.json`。
+[媒体导入宿主验证](../tests/support/host/verify_media_imports.py)覆盖 FITS 原始样本与 `BLANK`、TIFF float16、调色板 RGB/RGBA、16 位 PNG 多模式与首帧、合成 DNG，并核对预检、任务完成、素材与文件元数据、输出大小、FITS 像素、删除清理及删除前后原件不变。证据写入 `.artifact/tests/e2e/media-imports-<模式>-<运行编号>/result.json`。
 
-- `uv run --no-sync python -m tests_new.support.host.verify_media_imports isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根，创建专属素材并完成导入、回读与删除；同时检查无效 `.x3f` 被 rawpy 拒绝、`.heic` 仍被阻断。
-- `uv run --no-sync python -m tests_new.support.host.verify_media_imports production` 只读核对已运行的 8188 和 8765、实际库身份、导入能力和媒体能力声明，不提交业务写入。需要验证写入、转换和清理时使用 `isolated`。
+- `uv run --no-sync python -m tests.support.host.verify_media_imports isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根，创建专属素材并完成导入、回读与删除；同时检查无效 `.x3f` 被 rawpy 拒绝、`.heic` 仍被阻断。
+- `uv run --no-sync python -m tests.support.host.verify_media_imports production` 只读核对已运行的 8188 和 8765、实际库身份、导入能力和媒体能力声明，不提交业务写入。需要验证写入、转换和清理时使用 `isolated`。
 
 #### 可选 RAW 相机回归
 
@@ -290,28 +290,33 @@
 
 - 通过临时库实际导入并逐像素对照 rawpy 有效区域的样本包括 [1230.cr2](https://raw.pixls.us/getfile.php/1230/nice/Canon%20-%20EOS%20Digital%20Rebel%20XT%20-%20RAW%20%283:2%29.CR2)、[4659.cr3](https://raw.pixls.us/getfile.php/4659/nice/Canon%20-%20EOS%20R6%20-%203:2.CR3)、[5227.nef](https://raw.pixls.us/getfile.php/5227/nice/Nikon%20-%20D2H%20-%2012bit%2012bit%20compressed%20%28Lossy%20%28type%201%29%29%20%283:2%29.NEF)、[1582.arw](https://raw.pixls.us/getfile.php/1582/nice/Sony%20-%20ILCE-7S%20-%2014bit%2014bit%20compressed%20%283:2%29.ARW)、[2726.raf](https://raw.pixls.us/getfile.php/2726/nice/Fujifilm%20-%20FinePix%20S5000%20-%204:3.RAF)、[7317.dng](https://raw.pixls.us/getfile.php/7317/nice/Blackmagic%20-%20Micro%20Cinema%20Camera%20-%2012bit%20%2816:9%29.dng)、[7795.mrw](https://raw.pixls.us/getfile.php/7795/nice/Minolta%20-%20DiMAGE%205%20-%204:3.MRW)、[2680.erf](https://raw.pixls.us/getfile.php/2680/nice/Epson%20-%20R-D1%20-%2012bit%20%283:2%29.ERF)。
 - [1116.x3f](https://raw.pixls.us/getfile.php/1116/nice/Sigma%20-%20DP1%20-%203:2.X3F) 可解包出三通道，预期在复制前拒绝。该反例不代表其他机型或全部 X3F。
-- 运行 `uv run --no-sync python -m pytest tests_new/integration/services/media/test_fits_conversion.py -k camera_raw_import -q -rs`。后缀路由、合成 DNG 与真实相机验证分别报告，缺样不得计为支持。
+- 默认不加载真实素材。仅在明确选择实拍验证时，将 `ASTROPHOTO_RAW_SAMPLES` 设为上述目录的绝对路径，再运行 `uv run --no-sync python -m pytest tests/integration/services/media/test_fits_conversion.py -k camera_raw_import -q -rs`。结束后清除该环境变量。缺失样本单列跳过。
 
 #### Probe 双向联调
 
-1. 从仓库根按需执行 `pnpm -C src/frontend_new exec vite build --config vite.mcp.config.mts`。测试产物写入 `.artifact/tests/e2e/frontend-mcp/`，不覆盖 `js_new/`。
-2. 在独立终端运行 `uv run --no-sync python tests_new/support/host/verify_lifecycle.py joint`。等本轮 `.artifact/tests/e2e/joint-<id>/ready.json` 生成，核对端口、双身份、初值和资源指纹。不要复用历史运行编号。
-3. 在另一终端将 `$env:ASTROPHOTO_JOINT_RUN` 设为本轮目录名，运行 `pnpm -C src/frontend_new exec vitest run --config vitest.host.config.mts`。该用例会修改专用库，重测写入链路使用新窗口。
+1. 从仓库根按需执行 `pnpm -C src/frontend exec vite build --config vite.mcp.config.mts`。测试产物写入 `.artifact/tests/e2e/frontend-mcp/`，不覆盖 `js/`。
+2. 在独立终端运行 `uv run --no-sync python tests/support/host/verify_lifecycle.py joint`。等本轮 `.artifact/tests/e2e/joint-<id>/ready.json` 生成，核对端口、双身份、初值和资源指纹。不要复用历史运行编号。
+3. 在另一终端将 `$env:ASTROPHOTO_JOINT_RUN` 设为本轮目录名，运行 `pnpm -C src/frontend exec vitest run --config vitest.host.config.mts`。该用例会修改专用库，重测写入链路使用新窗口。
 4. 核对 MCP 写入后浏览器收到匹配的 WebSocket 事件、自动 GET、页面版本更新且草稿保留。再从页面 PATCH，由 MCP 和 SQLite 回读最终结果。事件帧和写入回执各自不能代替重读。证据保存在本轮目录的 `frontend.json` 和后端操作记录中。
-5. 成功或失败均执行 `uv run --no-sync python tests_new/support/host/joint.py $env:ASTROPHOTO_JOINT_RUN close`，等待启动器退出并核对 `joint.json`、端口和根锁。最后执行 `Remove-Item Env:ASTROPHOTO_JOINT_RUN`，避免下次误选写入套件。
+5. 成功或失败均执行 `uv run --no-sync python tests/support/host/joint.py $env:ASTROPHOTO_JOINT_RUN close`，等待启动器退出并核对 `joint.json`、端口和根锁。最后执行 `Remove-Item Env:ASTROPHOTO_JOINT_RUN`，避免下次误选写入套件。
 
 ### CI 与验证结果
 
-[CI](../.github/workflows/ci.yml) 在推送 main、拉取请求、手动触发或发布工作流调用时运行。所有作业均使用 Windows 和 PowerShell。版本矩阵以工作流为准。
+[CI](../.github/workflows/ci.yml) 使用 Windows。允许直接推送 main，PR 可选。普通分支备份不触发 push CI。相同 PR 或 main 上的新运行取消旧运行，手动和标签任务单独保留。
 
-| 作业 | 验证范围 |
+| 范围 | 触发与执行 |
 | --- | --- |
-| quality | 锁文件、Ruff、项目版本和依赖声明 |
-| backend | 在 Windows 的 Python 3.12、3.13、3.14 环境分别安装运行依赖并检查科学计算包导入，再同步开发环境，执行 [pytest tests_new](../.github/workflows/ci.yml#L59)。覆盖 Core、Database、设备、素材与媒体 Service、HTTP、MCP、Host、Storage 和进程内 Probe 集成。真实 ComfyUI 宿主、双进程隔离及浏览器联调仍按需独立执行，不计入该作业 |
-| software | 各支持的 Python 版本逐个运行 Software 测试目录，任一目录失败即终止该作业 |
-| frontend | 当前工作流仍使用 `src/frontend/` 做依赖安装、类型检查、lint、构建与测试、产物及代理检查。该作业通过不能证明 `src/frontend_new/` 已验证。 |
-| packaging | 前四项全部成功后，使用主开发版本生成、复核并上传一份 Registry ZIP |
+| L1 开发 | 按影响运行专项，前端保持一个 watch。仅在获准时执行本地全量 |
+| L2 Standard | main、PR 或手动默认。Quality、Python 3.13 Core 和 Business、Frontend 四个作业并行。前端在同一作业内安装锁定依赖，执行两套类型检查、ESLint、Node、Component、无头 Chromium 和构建，检查 Git 中的 js 产物 |
+| L3 Full | 手动选择 full 或由标签调用。增加 Python 3.12、3.14 全量，各版本先在独立运行环境验证依赖。复用前端产物，校验 Registry ZIP、解压入口及正式 MCP 目录。手动运行不发布 |
+| L4 实机 | 独立选择宿主、真实相机、性能和压力测试，不由云端自动运行。Basic Nodes 暂未接入，恢复正式注册时同步独立 Software 作业 |
 
-常规 CI 不启动真实 ComfyUI 宿主或操作画布。
+[后端分组](../scripts/ci_tests.py)中 Business 运行 integration 下的 services、host、mcp、runtime，Core 运行 tests 的补集。新增目录默认归 Core。更改分组时比较 `all`、`core`、`business` 的 `--collect-only` 用例 ID，要求两组无交集且并集等于 all。无头 Chromium 不连接本机 ComfyUI。恢复实机测试仍使用独立入口。
+
+```powershell
+uv run --frozen python scripts/ci_tests.py all
+uv run --frozen --with pytest-xdist==3.9.0 python scripts/ci_tests.py core -n 2 --dist loadfile
+uv run --frozen --with pytest-xdist==3.9.0 python scripts/ci_tests.py business -n 2 --dist loadfile
+```
 
 报告分列收集、执行、通过、失败、跳过、复测、复用及未测范围。仅收集 254 项应写“收集 254 项”。分批验证分别写各批结果，只有同一有效修订下有稳定用例 ID 且覆盖可核对时才去重汇总。修复后仅复测相关项须说明其余证据来自哪轮。宿主替身、浏览器组件、实机和用户验收分别记录。

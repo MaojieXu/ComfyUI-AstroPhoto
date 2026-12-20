@@ -44,7 +44,7 @@ DB1～DB4 已完成[三表、模型与查询](database.md#当前数据库交付�
 
 ## 媒体及工作台职责调整
 
-已按方案 C 将上传、预检、提交、发布、追加、导出、删除和恢复移至 [services/media/](../../../../../../src/astrophoto_new/services/media/)，存储、解码、测试与前端按相同操作定位。详见[媒体操作归属](../../../../../../docs/backend/media.md#媒体操作归属)及[前端状态归属](../../../../../../docs/frontend/components.md#素材与任务的状态归属)。不改变产品范围、路由或公开工具数量。
+已按方案 C 将上传、预检、提交、发布、追加、导出、删除和恢复移至 [services/media/](../../../../../../src/astrophoto/services/media/)，存储、解码、测试与前端按相同操作定位。详见[媒体操作归属](../../../../../../docs/backend/media.md#媒体操作归属)及[前端状态归属](../../../../../../docs/frontend/components.md#素材与任务的状态归属)。不改变产品范围、路由或公开工具数量。
 
 ## 下一步与待验范围
 
@@ -83,7 +83,7 @@ Agent → http://127.0.0.1:8765/mcp → 四个公开工具 → Catalog 适配
                         └─ 当前根内受管文件、暂存和恢复依据
 ~~~
 
-上图为日常开发默认地址。前端随原宿主加载 js_new/，使用宿主的相对 API 地址，无独立业务端口。Agent 连接地址以当前实例的 MCP 状态为准。数据库为本地文件，不开放网络端口。浏览器不直连 MCP，MCP 不绕道 HTTP。受信任生产者只通过内部交接入口取得或提交文件。入口可连接不证明素材操作已注册。
+上图为日常开发默认地址。前端随原宿主加载 js/，使用宿主的相对 API 地址，无独立业务端口。Agent 连接地址以当前实例的 MCP 状态为准。数据库为本地文件，不开放网络端口。浏览器不直连 MCP，MCP 不绕道 HTTP。受信任生产者只通过内部交接入口取得或提交文件。入口可连接不证明素材操作已注册。
 
 ## 阅读与责任
 
@@ -186,7 +186,7 @@ Agent → http://127.0.0.1:8765/mcp → 四个公开工具 → Catalog 适配
 
 ## 能力交付矩阵
 
-按[正式路由](../../../../../../src/astrophoto_new/api/registry.py)、[素材操作](../../../../../../src/astrophoto_new/mcp/operations/assets.py)和[媒体操作](../../../../../../src/astrophoto_new/mcp/operations/media.py)静态核对。HTTP、MCP 栏省略公共前缀，工具名沿用声明。实际可用性取当前实例状态和目录。[所有验收证据](acceptance.md)按同一业务编号归档。
+按[正式路由](../../../../../../src/astrophoto/api/registry.py)、[素材操作](../../../../../../src/astrophoto/mcp/operations/assets.py)和[媒体操作](../../../../../../src/astrophoto/mcp/operations/media.py)静态核对。HTTP、MCP 栏省略公共前缀，工具名沿用声明。实际可用性取当前实例状态和目录。[所有验收证据](acceptance.md)按同一业务编号归档。
 
 | 能力与依赖 | HTTP | MCP | 工作台与交付边界 | 验收 |
 |---|---|---|---|---|
@@ -229,14 +229,14 @@ Agent → http://127.0.0.1:8765/mcp → 四个公开工具 → Catalog 适配
 
 ## 技术交付索引（01～14）
 
-下表给出源码定位和责任划分。后端路径相对 src/astrophoto_new/。
+下表给出源码定位和责任划分。后端路径相对 src/astrophoto/。
 
 | 时点 | 文件及入口 | 可独立交付的结果 |
 |---|---|---|
 | DB1 | `domain/assets.py`、`database/models/assets.py`、`database/models/__init__.py`、`database/schema.py` | 已创建并注册三表，结构校验涵盖列、主键、外键、唯一、检查约束和索引 |
 | DB2 | `schemas/assets.py`，复用 `schemas/common.py` 与 `domain/equipment.py` | 已定义素材查询、更新、设备依据、文件、来源、统计及结果模型 |
 | DB3 | `database/repositories/assets/` 下 queries、files、sources、equipment、types | 已实现素材筛选分页、统计、文件读取、来源及设备反查 |
-| DB4 | `tests_new/integration/database/`、`tests_new/unit/schemas/test_assets.py` | [专项验收](acceptance.md#数据库专项验收)，不重复累加联调或后续复测数量 |
+| DB4 | `tests/integration/database/`、`tests/unit/schemas/test_assets.py` | [专项验收](acceptance.md#数据库专项验收)，不重复累加联调或后续复测数量 |
 | 资料与查询接入 | services/assets/、services/__init__.py、api/routes/assets.py、api/registry.py、mcp/operations/assets.py、mcp/registry.py | [服务](service.md#服务调用契约) → [HTTP](http.md#逐路由交接) 和 [MCP](mcp.md#调用参数与失败恢复) → [前端](ui.md#组件与请求归属)。先接可用读取，再接有完整保护的写入 |
 | 文件操作 | storage/ 受管文件实现与业务使用方 | [读者范围](access.md#读取契约)、[文件协调](storage.md#文件操作契约)、[序列变更](sequence.md#序列操作契约)。复用媒体 Feature 的任务与回执 |
 | Phase 3 | [项目契约](../03_AssetOrganization/design.md) | 项目引用 |

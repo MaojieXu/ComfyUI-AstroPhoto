@@ -10,10 +10,10 @@ import numpy as np
 from astropy.io import fits
 from sqlalchemy import select
 
-from astrophoto_new.database import Database
-from astrophoto_new.database.models import Asset, ManagedFile
-from astrophoto_new.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto_new.services.media import MediaRuntime
+from astrophoto.database import Database
+from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.schemas.media import HostPathsSource, MediaImportInput
+from astrophoto.services.media import MediaRuntime
 from benchmark.support.media import create_media, import_inline
 from benchmark.support.scenario import Scenario, ScenarioContext
 

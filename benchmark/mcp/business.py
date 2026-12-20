@@ -9,8 +9,8 @@ from pathlib import Path
 
 from fastmcp import Client
 
-from astrophoto_new.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery, RelationQuery, SourceQuery
-from astrophoto_new.schemas.equipment import EquipmentListInput
+from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery, RelationQuery, SourceQuery
+from astrophoto.schemas.equipment import EquipmentListInput
 from benchmark.database.business import _seed_library
 from benchmark.support.async_bridge import AsyncBridge
 from benchmark.support.equipment import build_scenarios, seed_equipment, validate_page

@@ -8,9 +8,9 @@ from unittest.mock import patch
 import psutil
 from import_profile import Profile
 
-from astrophoto_new.services.media.imports import prepare
-from astrophoto_new.services.media.decoding import video
-from astrophoto_new.storage.media import staging, reading
+from astrophoto.services.media.imports import prepare
+from astrophoto.services.media.decoding import video
+from astrophoto.storage.media import staging, reading
 
 
 class VideoProfile(Profile):

@@ -1,6 +1,6 @@
 # 前端架构与文件归属
 
-[前端导航](README.md) · [工程目录](#目录与职责) · [功能接入](development.md) · [前端规则](../../src/frontend_new/AGENTS.md)
+[前端导航](README.md) · [工程目录](#目录与职责) · [功能接入](development.md) · [前端规则](../../src/frontend/AGENTS.md)
 
 ## 先找现有实现
 
@@ -33,7 +33,7 @@ features/equipment/
 
 入口和组件采用 PascalCase，异步流程用 useXxx.ts，业务请求优先用 xxxService.ts，独立校验用 xxxSchema.ts，纯计算按业务命名。已有清晰名称无需机械改名。只有独立职责才拆分，简单解析留在服务，单一交互留在组件。model 不管理 Vue 生命周期或请求，可以使用树条目等展示类型。不要为每个功能复制完整目录树、建立通用 helpers 或只做转发的 index。
 
-例如素材导入先看 assets 的现有页面、ResourceToolbar 和官方控件。表单归 assets/components，涉及取消和恢复的流程归 assets/composables，素材专属查询归 assets/services，素材与任务栏共享的传输契约归 [api/media](../../src/frontend_new/src/api/media/)。即使项目页能发起导入，也不复制第二套流程。设备与设备组合均归 equipment。
+例如素材导入先看 assets 的现有页面、ResourceToolbar 和官方控件。表单归 assets/components，涉及取消和恢复的流程归 assets/composables，素材专属查询归 assets/services，素材与任务栏共享的传输契约归 [api/media](../../src/frontend/src/api/media/)。即使项目页能发起导入，也不复制第二套流程。设备与设备组合均归 equipment。
 
 | 使用方 | 依赖边界 |
 | --- | --- |
@@ -46,26 +46,26 @@ features/equipment/
 
 素材与项目共用 AssetLibrary 的详情、预览、编辑和导入流程。项目通过 browser 插槽接入 OrganizationTree。素材直接按媒体类型浏览，按帧类型、角色和拍摄参数查找校准素材。失败、空库和断线均展示真实状态。
 
-[ESLint](../../src/frontend_new/eslint.config.mjs) 检查生产源码的静态导入方向。目录归属、业务语义和必要性仍须人工核对。迁移时连同相邻测试移动，核对收集环境并更新引用，不保留旧路径转发。
+[ESLint](../../src/frontend/eslint.config.mjs) 检查生产源码的静态导入方向。目录归属、业务语义和必要性仍须人工核对。迁移时连同相邻测试移动，核对收集环境并更新引用，不保留旧路径转发。
 
 具体 Software 的界面及翻译由 `src/astrophoto_software/<软件名>/frontend/` 管理。公共前端负责接入边界，测试归属见[测试设计](development.md#测试设计)。
 
-[架构测试](../../src/frontend_new/tests/integration/architecture.test.ts)覆盖相对路径和别名等违规示例。统一控件从 shared/ui 导出。排查 lint 报错先找到依赖所有者，避免为单一调用方放宽整个目录的权限。
+[架构测试](../../src/frontend/tests/integration/architecture.test.ts)覆盖相对路径和别名等违规示例。统一控件从 shared/ui 导出。排查 lint 报错先找到依赖所有者，避免为单一调用方放宽整个目录的权限。
 
 ## 选择参照模块
 
 | 场景 | 参考 |
 | --- | --- |
-| 简单页面 | [SettingsPage](../../src/frontend_new/src/features/settings/SettingsPage.vue) |
+| 简单页面 | [SettingsPage](../../src/frontend/src/features/settings/SettingsPage.vue) |
 | 节点目录与宿主收藏 | [Nodes 分层示例](components.md#nodes-分层示例) |
-| 表单、查询、规格和共享解析 | [设备管理](../../src/frontend_new/src/features/equipment/) |
-| 独立浮层与异步读取 | [连接 AI](../../src/frontend_new/src/features/mcp/) |
+| 表单、查询、规格和共享解析 | [设备管理](../../src/frontend/src/features/equipment/) |
+| 独立浮层与异步读取 | [连接 AI](../../src/frontend/src/features/mcp/) |
 | 跨模块生命周期 | [运行时](runtime.md) |
 
 ## 目录与职责
 
 ```text
-src/frontend_new/
+src/frontend/
 ├── frontend-entry.ts          接收宿主 app，定位构建后的样式
 ├── src/
 │   ├── main.ts                装配通信和扩展入口
@@ -82,7 +82,7 @@ src/frontend_new/
 └── tests/                     跨模块测试和测试环境初始化
 ```
 
-新增文件先看[前端目录规则](../../src/frontend_new/AGENTS.md)，再按[模块归属](#feature-内部结构)判断模块、依赖方向与测试位置。
+新增文件先看[前端目录规则](../../src/frontend/AGENTS.md)，再按[模块归属](#feature-内部结构)判断模块、依赖方向与测试位置。
 
 ## 分层与数据流
 

@@ -1,121 +1,103 @@
-import { app } from '../host/comfy';
-import { reportFrontendError } from './failureReporting';
-export class ApiError extends Error {
-  constructor(public code: string, public status?: number, public fields?: Record<string, unknown>, public requestId?: string,
-    public details?: Record<string, unknown>, public stage?: string,
-    public reasonCode?: string) { super(code); }
-}
-export function displayError(error: unknown): ApiError {
-  if (error instanceof ApiError) return error;
-  console.error('AstroPhoto unexpected error', error);
-  return new ApiError('unexpected');
-}
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-export async function httpError(response: Response): Promise<ApiError> {
-  const result = await Promise.resolve(response.json?.()).catch(() => null);
-  const record = isRecord(result) && isRecord(result.error) ? result.error : null;
-  const header = (name: string) => response.headers?.get(name);
-  const error = header('X-AstroPhoto-Error-Code') ?? (record ? record.code : isRecord(result) ? result.reason : null);
-  const details = record && isRecord(record.details) ? record.details : null;
-  const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
-  const requestId = text(isRecord(result) ? result.request_id : undefined) ?? text(response.headers?.get('X-Request-ID'));
-  return new ApiError(typeof error === 'string' ? error : 'http', response.status,
-    isRecord(details?.fields) ? details.fields : undefined, requestId, details ?? undefined,
-    text(record?.stage ?? header('X-AstroPhoto-Failure-Stage')),
-    text(record?.reason_code ?? header('X-AstroPhoto-Failure-Reason')));
-}
-export async function getJson(path: string, signal?: AbortSignal, cache?: RequestCache): Promise<unknown> {
-  return requestJson(path, "GET", undefined, signal, undefined, cache);
-}
-async function send<T>(path: string, init: RequestInit, timeoutMs: number | null,
-  consume: (response: Response) => Promise<T>): Promise<T> {
-  const signal = init.signal;
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  const controller = new AbortController();
-  let timeout = false;
-  const abort = () => controller.abort();
-  signal?.addEventListener('abort', abort, { once: true });
-  const timer = timeoutMs === null ? undefined : setTimeout(() => { timeout = true; controller.abort(); }, timeoutMs);
-  let response: Response | undefined;
-  const report = path.startsWith('/astrophoto/v1/') && !path.startsWith('/astrophoto/v1/diagnostics/');
+import { ApiError, evidence } from './errors'
+import { send } from './transport'
+import type { JsonOptions, Parser, RequestGuard, RequestOptions, Transport } from './types'
+
+async function readJson(response: Response) {
   try {
-    try {
-      response = await app.api.fetchApi(path, { ...init, signal: controller.signal });
-    } catch (error) {
-      if (controller.signal.aborted) throw error;
-      throw new ApiError('network');
-    }
-    if (!response.ok) throw await httpError(response);
-    const result = await consume(response);
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    return result;
-  } catch (error) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    if (report && !response && (timeout || error instanceof ApiError && error.code === 'network')) {
-      reportFrontendError('network_error', 'app',
-        timeout && timeoutMs !== null ? { path, failureDetail: 'timeout', timeoutMs } : { path });
-    }
-    if (timeout) throw new ApiError('timeout');
-    if (response?.ok && error instanceof ApiError && ['json', 'schema'].includes(error.code)) {
-      const requestId = response.headers.get('X-Request-ID') ?? undefined;
-      if (report) reportFrontendError('response_decode_error', 'app', {
-        path, requestId, httpStatus: response.status,
-        failureDetail: error.code === 'json' ? 'invalid_json' : 'invalid_schema',
-      });
-      throw new ApiError(error.code, response.status, error.fields, requestId, error.details);
-    }
-    throw error;
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
-}
-
-function jsonRequest(path: string, method: string, body?: Record<string, unknown>,
-  signal?: AbortSignal, cache?: RequestCache): RequestInit {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  return { method, signal, cache, body: body ? JSON.stringify(body) : undefined,
-    headers: path.startsWith('/astrophoto/v1/') ? {
-      'X-AstroPhoto-Local': '1', ...(body ? { 'Content-Type': 'application/json' } : {}),
-    } : undefined };
-}
-
-async function responseJson(response: Response): Promise<unknown> {
-  if (response.status === 204) return null;
-  try { return await response.json(); }
-  catch { throw new ApiError('json'); }
-}
-
-export async function requestJson(path: string, method: string, body?: Record<string, unknown>, signal?: AbortSignal, timeoutMs: number | null = 10000, cache?: RequestCache): Promise<unknown> {
-  return send(path, jsonRequest(path, method, body, signal, cache), timeoutMs, responseJson);
-}
-
-/** Validate a successful response while its status and request ID are available. */
-export async function requestParsedJson<T>(path: string, method: string, parse: (data: unknown) => T,
-  options: { body?: Record<string, unknown>; signal?: AbortSignal; timeoutMs?: number | null; cache?: RequestCache;
-    background?: 'tasks' } = {}): Promise<T> {
-  const { body, signal, timeoutMs = 10000, cache, background } = options;
-  const init = jsonRequest(path, method, body, signal, cache);
-  if (background) {
-    const headers = new Headers(init.headers);
-    headers.set('X-AstroPhoto-Background', background);
-    init.headers = headers;
+    const value: unknown = response.status === 204 ? null : await response.json()
+    return { value, context: evidence(response) }
+  } catch (cause) {
+    throw new ApiError({ kind: 'decode', code: 'json', ...evidence(response), cause })
   }
-  return send(path, init, timeoutMs,
-    async response => parse(await responseJson(response)));
 }
 
-/** Stream one file through the same transport and response error boundary. */
-export async function uploadParsedJson<T>(path: string, file: File, signal: AbortSignal,
-  parse: (data: unknown) => T): Promise<T> {
-  return send(path, { method: 'PUT', body: file, signal,
-    headers: { 'X-AstroPhoto-Local': '1', 'Content-Type': 'application/octet-stream' } }, null,
-    async response => parse(await responseJson(response)));
+async function parseJson<T>(
+  { value, context }: Awaited<ReturnType<typeof readJson>>,
+  parse: Parser<T>,
+  signal?: AbortSignal,
+) {
+  const cancelled = () => new DOMException('Request cancelled', 'AbortError')
+  if (signal?.aborted) throw cancelled()
+  let onAbort: (() => void) | undefined
+  try {
+    const result = parse(value)
+    if (!signal || !(result instanceof Promise)) return await result
+    // A parser may continue independently. Stop waiting without reporting a late result.
+    const abort = new Promise<never>((_, reject) => {
+      onAbort = () => reject(cancelled())
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    })
+    return await Promise.race([result, abort])
+  } catch (cause) {
+    if (signal?.aborted) throw cancelled()
+    throw new ApiError({ kind: 'schema', code: 'schema', ...context, cause })
+  } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+  }
 }
 
-export async function requestBinary(path: string, method: string, body?: Record<string, unknown>, signal?: AbortSignal,
-  timeoutMs: number | null = 10000): Promise<{ blob: Blob; headers: Headers }> {
-  return send(path, jsonRequest(path, method, body, signal), timeoutMs, async response => {
-    try { return { blob: await response.blob(), headers: response.headers }; }
-    catch { if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); throw new ApiError('binary'); }
-  });
+export function createApiClient(transport: Transport, guard?: RequestGuard) {
+  async function request<T>(
+    path: string,
+    options: RequestOptions,
+    method: string,
+    execute: (check: () => void) => Promise<T>,
+  ) {
+    const { target } = options
+    if (target && !guard) throw new TypeError('Target requires a guarded client')
+    const check = () => guard?.check(method, path, target)
+    check()
+    try {
+      const result = await execute(check)
+      check()
+      return result
+    } catch (error) {
+      // A late rejection from another target must never invalidate the current one.
+      check()
+      if (target && error instanceof ApiError && error.kind === 'http')
+        guard?.rejected(target, error.code)
+      throw error
+    }
+  }
+
+  function requestJson<T>(path: string, init: RequestInit, options: RequestOptions, parse: Parser<T>) {
+    return request(path, options, init.method ?? 'GET', async check => {
+      const body = await send(transport, path, init, options, readJson)
+      check()
+      return parseJson(body, parse, options.signal)
+    })
+  }
+
+  function json<T>(path: string, options: JsonOptions & { parse: Parser<T> }): Promise<T>
+  function json(path: string, options?: JsonOptions): Promise<unknown>
+  async function json(path: string, options: JsonOptions & { parse?: Parser<unknown> } = {}) {
+    const { method = 'GET', body, parse = value => value } = options
+    const init: RequestInit = { method }
+    if (body !== undefined) {
+      init.body = JSON.stringify(body)
+      init.headers = { 'Content-Type': 'application/json' }
+    }
+    return requestJson(path, init, options, parse)
+  }
+
+  function upload<T>(path: string, file: File, options: RequestOptions & { parse: Parser<T> }) {
+    return requestJson(path, {
+      method: 'PUT', body: file, headers: { 'Content-Type': 'application/octet-stream' },
+    }, { timeoutMs: null, ...options }, options.parse)
+  }
+
+  function binary(path: string, options: RequestOptions = {}) {
+    return request(path, options, 'GET', () => send(transport, path, { method: 'GET' }, options, async response => {
+      try {
+        return { blob: await response.blob(), headers: response.headers }
+      } catch (cause) {
+        throw new ApiError({ kind: 'decode', code: 'binary', ...evidence(response), cause })
+      }
+    }))
+  }
+
+  return { json, upload, binary, transport }
 }
+
+export type ApiClient = ReturnType<typeof createApiClient>

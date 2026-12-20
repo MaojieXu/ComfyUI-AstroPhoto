@@ -8,7 +8,7 @@
 
 本地单用户仍有多个画布、HTTP、MCP、导入、执行和后台保存并发。优先共享一个业务 SQLite 数据库和短事务，独立模块并不要求独立数据库。SQLite 不能将外部文件、宿主队列和网络响应一起回滚。
 
-- 新后端基础参考 `src/astrophoto_new/database/session.py` 和 `docs/backend/README.md`。查询使用 db.read()，由具体业务 Service 打开 db.write()，同一操作的 Repository 共享 tx.session。Session 不跨线程传递。复用已有写锁、WAL、外键和实例校验，不引入第二套事务框架。
+- 新后端基础参考 `src/astrophoto/database/session.py` 和 `docs/backend/README.md`。查询使用 db.read()，由具体业务 Service 打开 db.write()，同一操作的 Repository 共享 tx.session。Session 不跨线程传递。复用已有写锁、WAL、外键和实例校验，不引入第二套事务框架。
 - 解析、摘要、解码、图像计算、网络等待和用户选择放在写事务之外。准备 → 固定必要证据与预留 → 短事务复核并登记 → 确认提交 → 通知和后续步骤。外部操作按[恢复依据](recovery.md)协调。
 - 可选数据库关联采用现有保存点时先 flush 外层，不能吞掉外层失败。退出成功保存点后再登记 tx.changed。已失效事务不是回执未知。需要核账时在 tx.reference 放真实可查询的身份。WriteUnconfirmedError 先查提交证据，禁止自动重放。
 - 事务内检查必要外键、唯一性、非空最终状态与关联条件。多资源预留按实例、资源类型和稳定 ID 确定顺序，失败释放已取得部分。不要因等待文件读者长时间持有 SQLite 写事务。

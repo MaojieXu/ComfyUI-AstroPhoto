@@ -6,12 +6,12 @@
 
 端点、活动记录策略和嵌入式服务器参数见[配置管理](config.md)。同一监听器的重试沿用启动快照。修改环境变量后重启宿主。关闭等待限于 Uvicorn 的在途请求，不能保证宿主原生退出时执行清理钩子。
 
-[宿主装配](../../src/astrophoto_new/host/extension.py) 传入可信部署判断及可选业务目录。监听器读取独立 McpSettings，默认 `http://127.0.0.1:8765/mcp`。更换端口使用 ASTROPHOTO_MCP_PORT 并重启。当前只面向单用户可信本机，不用 IP 或客户端名称判定业务权限。
+[宿主装配](../../src/astrophoto/host/extension.py) 传入可信部署判断及可选业务目录。监听器读取独立 McpSettings，默认 `http://127.0.0.1:8765/mcp`。更换端口使用 ASTROPHOTO_MCP_PORT 并重启。当前只面向单用户可信本机，不用 IP 或客户端名称判定业务权限。
 
 | 入口 | 职责 |
 |---|---|
-| [lifecycle.py](../../src/astrophoto_new/mcp/lifecycle.py) | 保存本轮配置、启动任务、监听句柄和快照。并发重试共享一次尝试，单个等待者取消不终止公共启动 |
-| [server.py](../../src/astrophoto_new/mcp/server.py) | 组装 FastMCP、随包指南、唯一 Streamable HTTP 生命周期和嵌入式 Uvicorn |
+| [lifecycle.py](../../src/astrophoto/mcp/lifecycle.py) | 保存本轮配置、启动任务、监听句柄和快照。并发重试共享一次尝试，单个等待者取消不终止公共启动 |
+| [server.py](../../src/astrophoto/mcp/server.py) | 组装 FastMCP、随包指南、唯一 Streamable HTTP 生命周期和嵌入式 Uvicorn |
 | [HTTP 路由](http.md#已注册接口) | 工作台读取摘要和详情，或由同源浏览器请求重试。不能把 HTTP 连接详情路径当成 MCP 协议地址 |
 
 仅绑定数字回环，拒绝代理转发头、重复 Host 或 Origin、错误端口及其他来源。允许缺省 Origin，提供时须匹配本实例。仅 HTTP 默认端口 80 接受省略端口的等价写法。
@@ -37,24 +37,24 @@
 
 ### 公开入口
 
-[PublicTool](../../src/astrophoto_new/mcp/discovery.py) 统一提供四个公开名称，保留名检查和调用白名单从中派生。业务操作加入 Catalog，不能直接注册到 FastMCP。工作线程通过 `run_blocking(..., source="mcp")` 执行。
+[PublicTool](../../src/astrophoto/mcp/discovery.py) 统一提供四个公开名称，保留名检查和调用白名单从中派生。业务操作加入 Catalog，不能直接注册到 FastMCP。工作线程通过 `run_blocking(..., source="mcp")` 执行。
 
-显式返回 [Committed](../../src/astrophoto_new/core/receipts.py) 的操作，提交后输出模型校验或 JSON 投影失败时返回 `WRITE_UNCONFIRMED`，附 `serialize_response / receipt_invalid` 和经筛选的回读标识。普通输出失败返回 `INTERNAL_ERROR`。此保护限于应用投影，不能保证客户端收到网络响应。
+显式返回 [Committed](../../src/astrophoto/core/receipts.py) 的操作，提交后输出模型校验或 JSON 投影失败时返回 `WRITE_UNCONFIRMED`，附 `serialize_response / receipt_invalid` 和经筛选的回读标识。普通输出失败返回 `INTERNAL_ERROR`。此保护限于应用投影，不能保证客户端收到网络响应。
 
-正式包只公开[四个入口](../../src/astrophoto_new/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
+正式包只公开[四个入口](../../src/astrophoto/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
 
 1. 调用 `usage_guide`，参数为 `{}`。核对使用说明和当前分类。
-2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment、assets 和 projects 三类。项目操作见[项目指南](../../src/astrophoto_new/mcp/skills/projects/SKILL.md)。校准只复用素材筛选及统计。替代装配或无可见操作时允许空目录，不据此判断设备数量。
+2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment、assets 和 projects 三类。项目操作见[项目指南](../../src/astrophoto/mcp/skills/projects/SKILL.md)。校准只复用素材筛选及统计。替代装配或无可见操作时允许空目录，不据此判断设备数量。
 3. 有业务需求和实际分类时，向 `list_category_tools` 传入 category，检查输入输出 Schema 和副作用。
 4. 通过 `call_tool` 传入 name 和 arguments。省略 arguments 等于空对象，显式 null 非法。
 
-[Catalog](../../src/astrophoto_new/mcp/discovery.py) 从同一声明生成可见目录和参数校验。隐藏列表不能防止按名调用，因此具体业务不直接注册到公开工具表。执行时重新检查可见性、权限和实际存储。HTTP 和 MCP 共享服务，MCP 不伪造 HTTP 身份头。
+[Catalog](../../src/astrophoto/mcp/discovery.py) 从同一声明生成可见目录和参数校验。隐藏列表不能防止按名调用，因此具体业务不直接注册到公开工具表。执行时重新检查可见性、权限和实际存储。HTTP 和 MCP 共享服务，MCP 不伪造 HTTP 身份头。
 
 协议错误交给 SDK。工具失败检查 is_error 和 request_id。未知或不可见名称统一 UNKNOWN_TOOL，未知分类 UNKNOWN_CATEGORY，输入问题 INVALID_REQUEST。提交结果不确定时只使用公开的回读引用，禁止自动重放。不要记录原始参数或任意工具名。
 
 公共入口在分派前用 `log_context` 绑定本次 `request_id`，贯穿工作线程、失败响应与日志。并发调用各自隔离，取消或返回后恢复父上下文。无需复制 HTTP 关联号。
 
-[恢复提示](../../src/astrophoto_new/mcp/recovery.py) 根据公开事实生成简短英文指引。只引用已声明操作和字段。重名用对应列表的 `exact_name` 和 `status=all` 查证；版本冲突先读最新记录，受保护的组合另存；删除确认失效须重新预检。区分提交未知与已提交但回执不可用，两者都回原库核对，不自动重放。
+[恢复提示](../../src/astrophoto/mcp/recovery.py) 根据公开事实生成简短英文指引。只引用已声明操作和字段。重名用对应列表的 `exact_name` 和 `status=all` 查证；版本冲突先读最新记录，受保护的组合另存；删除确认失效须重新预检。区分提交未知与已提交但回执不可用，两者都回原库核对，不自动重放。
 
 ## MCP Tool 设计规范
 
@@ -113,7 +113,7 @@
 
 更新按整数 id 和 expected_version 定位，name 仅表示新名称。删除使用预检返回的 id、row_version（填入 expected_version）和 confirmation，提交前仍需用户确认。数字字符串不作为 ID，`{"name":"12"}` 匹配名称为 12 的档案。
 
-使用 `list_category_tools({"category":"equipment"})` 获取[设备领域](../../src/astrophoto_new/mcp/operations/equipment.py)可见操作。两个前缀 equipment_ 和 equipment_setup_ 分别提供 list、get、usage、deletion_impact 四个只读操作及 create、update、delete 三个写操作。所有调用通过 call_tool，直接调用领域名返回 UNKNOWN_TOOL。
+使用 `list_category_tools({"category":"equipment"})` 获取[设备领域](../../src/astrophoto/mcp/operations/equipment.py)可见操作。两个前缀 equipment_ 和 equipment_setup_ 分别提供 list、get、usage、deletion_impact 四个只读操作及 create、update、delete 三个写操作。所有调用通过 call_tool，直接调用领域名返回 UNKNOWN_TOOL。
 
 例如向 call_tool 传入 `{"name":"equipment_list","arguments":{"type":"camera","limit":20}}`。参数平铺，limit 是 JSON 整数。目标 ID 与版本来自当前实例的实际读取。组合 usage 省略 relation，按 next_cursor 传 after 读取后续素材；单件省略 relation 时包含组合和素材。删除先读影响并核对用户确认，成功返回目标 ID。
 
@@ -127,20 +127,20 @@
 {"name":"equipment_setup_create","arguments":{"name":"星野","camera":"主机","primary_optics":"镜头","filters":["Ha"]}}
 ```
 
-[组合服务](../../src/astrophoto_new/services/equipment/setups.py)在同一写事务内按 name_key 批量精确解析，按输入顺序还原整数 ID 后执行原有校验。名称指向写入时占用该名称的设备。已确定实物时优先保留其 ID。只有型号或模糊描述时先搜索并消歧。HTTP 继续只接受成员 ID，返回详情仍以 components 内的设备 ID 标识成员。
+[组合服务](../../src/astrophoto/services/equipment/setups.py)在同一写事务内按 name_key 批量精确解析，按输入顺序还原整数 ID 后执行原有校验。名称指向写入时占用该名称的设备。已确定实物时优先保留其 ID。只有型号或模糊描述时先搜索并消歧。HTTP 继续只接受成员 ID，返回详情仍以 components 内的设备 ID 标识成员。
 
 ## 领域操作接入
 
 ### 注册与启动
 
-1. [宿主扩展](../../src/astrophoto_new/host/extension.py) 传递绑定当前 Application 的目录工厂。[Listener](../../src/astrophoto_new/mcp/lifecycle.py) 在监听启动时调用工厂。测试可注入替代工厂，禁止与正式目录自动合并。
-2. [registry.py](../../src/astrophoto_new/mcp/registry.py) 的 `build_catalog(app)` 在函数内显式导入 equipment 并调用 assemble。显式替代服务不加载正式领域。目录声明失败时 MCP 报 `startup_failed`，释放端口，HTTP 和存储独立运行，重试重新装配。
-3. [discovery.py](../../src/astrophoto_new/mcp/discovery.py) 验证全局操作名、分类、保留名和模型 Schema。操作名直接索引，按声明顺序发现。构造时不执行操作、不取存储租约。每次查询重算可见性，当前不缓存 Schema 或权限结果。
-4. [entrypoints.py](../../src/astrophoto_new/mcp/entrypoints.py) 注册四个公共入口，处理外层参数与 ToolResult。[server.py](../../src/astrophoto_new/mcp/server.py) 负责网络装配。增加业务操作不改这两处。
+1. [宿主扩展](../../src/astrophoto/host/extension.py) 传递绑定当前 Application 的目录工厂。[Listener](../../src/astrophoto/mcp/lifecycle.py) 在监听启动时调用工厂。测试可注入替代工厂，禁止与正式目录自动合并。
+2. [registry.py](../../src/astrophoto/mcp/registry.py) 的 `build_catalog(app)` 在函数内显式导入 equipment 并调用 assemble。显式替代服务不加载正式领域。目录声明失败时 MCP 报 `startup_failed`，释放端口，HTTP 和存储独立运行，重试重新装配。
+3. [discovery.py](../../src/astrophoto/mcp/discovery.py) 验证全局操作名、分类、保留名和模型 Schema。操作名直接索引，按声明顺序发现。构造时不执行操作、不取存储租约。每次查询重算可见性，当前不缓存 Schema 或权限结果。
+4. [entrypoints.py](../../src/astrophoto/mcp/entrypoints.py) 注册四个公共入口，处理外层参数与 ToolResult。[server.py](../../src/astrophoto/mcp/server.py) 负责网络装配。增加业务操作不改这两处。
 
 ### 增加一个操作
 
-- 在 [operations/](../../src/astrophoto_new/mcp/operations/) 选择对应领域，首次接入领域才新增模块，并在 `build_catalog` 的领域元组中登记一次。模块满足 Domain 的结构约定，无需继承。不要扫描目录或靠操作名前缀推断分类。
+- 在 [operations/](../../src/astrophoto/mcp/operations/) 选择对应领域，首次接入领域才新增模块，并在 `build_catalog` 的领域元组中登记一次。模块满足 Domain 的结构约定，无需继承。不要扫描目录或靠操作名前缀推断分类。
 - 模块声明 `CATEGORY`、`DESCRIPTION` 和 `operations(app)`。分类键稳定且唯一，描述说明用户能完成的任务。操作名全局唯一，推荐英文小写下划线，使用有辨识度的资源和动作名称。
 - `operations(app)` 返回 Operation 序列，逐项显式使用关键字。以下为声明片段，字段模型和处理函数由实际业务提供，并非已注册接口。
 
@@ -163,20 +163,20 @@ Operation(
 
 ### 测试归属
 
-- [Unit](../../tests_new/unit/mcp/) 验证注册冲突、目录隔离、可见性与调用前权限复核。
-- [Contract](../../tests_new/contract/mcp/) 验证四入口、多领域渐进发现、输入输出与回执。日常新增操作覆盖其参数映射和权限，不重复测试完整业务。
-- [Integration](../../tests_new/integration/mcp/) 验证监听、装配失败、重试、活动和关闭。需要真实数据库与宿主事件时使用[隔离 Probe](../../tests_new/integration/runtime/test_probe.py)。具体 Software 的测试始终由所属 Software 维护。
+- [Unit](../../tests/unit/mcp/) 验证注册冲突、目录隔离、可见性与调用前权限复核。
+- [Contract](../../tests/contract/mcp/) 验证四入口、多领域渐进发现、输入输出与回执。日常新增操作覆盖其参数映射和权限，不重复测试完整业务。
+- [Integration](../../tests/integration/mcp/) 验证监听、装配失败、重试、活动和关闭。需要真实数据库与宿主事件时使用[隔离 Probe](../../tests/integration/runtime/test_probe.py)。具体 Software 的测试始终由所属 Software 维护。
 
 ## 指南与活动
 
-[服务端](../../src/astrophoto_new/mcp/server.py)加载[管理指南](../../src/astrophoto_new/mcp/skills/astrophoto-management/SKILL.md)与[素材指南](../../src/astrophoto_new/mcp/skills/assets/SKILL.md)。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和两个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
+[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)与[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和两个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
 
-[ClientActivities](../../src/astrophoto_new/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
+[ClientActivities](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
 
 ## 素材操作
 
 正式验证从 usage_guide 和实际协商的 Skill 进入，先核对分类可见性，再检查实际调用与返回。定位文件仅用于明确授权的本机读取；单帧按所属素材与文件 ID 校验，整组异常不能返回部分路径。ASSET_FILE_UNAVAILABLE 仅提供安全文件 ID 和原因，指引先查 asset_files，不自动修复。
 
-按管理指南进入素材 Skill，按需读取 assets 分类中的[素材](../../src/astrophoto_new/mcp/operations/assets.py)和[媒体](../../src/astrophoto_new/mcp/operations/media.py)声明。先用已知字段定位，精确名称出现多个候选时让用户选定。更新、导出或永久删除使用已确认的整数 ID，必要的版本或影响凭据来自正式读取。检查结果 Schema 时解析引用和联合分支，验证实际序列化结果。
+按管理指南进入素材 Skill，按需读取 assets 分类中的[素材](../../src/astrophoto/mcp/operations/assets.py)和[媒体](../../src/astrophoto/mcp/operations/media.py)声明。先用已知字段定位，精确名称出现多个候选时让用户选定。更新、导出或永久删除使用已确认的整数 ID，必要的版本或影响凭据来自正式读取。检查结果 Schema 时解析引用和联合分支，验证实际序列化结果。
 
 导入预检给出来源、类型及已知资料，确认范围未变化后用 preview_id 提交。受理响应丢失先用 asset_operation_lookup 查原预检，再用 asset_operation_get 查进度。按当前目录确认可用参数，避免把浏览器的重试核账字段直接发给 MCP。跨端只读共享与写权限见[长任务核账](../contracts.md#长任务核账)。

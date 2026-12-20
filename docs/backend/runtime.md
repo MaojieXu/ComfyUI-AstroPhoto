@@ -4,21 +4,21 @@
 
 ## 入口与所有权
 
-[根入口](../../__init__.py)导出 ComfyUI V3 扩展及 `./js_new`。当前节点列表为空。加载过程如下。
+[根入口](../../__init__.py)导出 ComfyUI V3 扩展及 `./js`。当前节点列表为空。加载过程如下。
 
-1. 宿主调用 on_load。[host/extension.py](../../src/astrophoto_new/host/extension.py) 读取 PromptServer 实例及部署参数，装配 Application、监听器和[正式路由批次](../../src/astrophoto_new/api/registry.py)。路由表冻结前安装，重复加载复用同一应用，遇到归属冲突停止装配。
-2. aiohttp cleanup_ctx 启动 [Application](../../src/astrophoto_new/app.py)。每次装配创建独立 runtime_id。工作线程打开[存储](storage.md)，持锁且确认根归属后才初始化日志。
+1. 宿主调用 on_load。[host/extension.py](../../src/astrophoto/host/extension.py) 读取 PromptServer 实例及部署参数，装配 Application、监听器和[正式路由批次](../../src/astrophoto/api/registry.py)。路由表冻结前安装，重复加载复用同一应用，遇到归属冲突停止装配。
+2. aiohttp cleanup_ctx 启动 [Application](../../src/astrophoto/app.py)。每次装配创建独立 runtime_id。工作线程打开[存储](storage.md)，持锁且确认根归属后才初始化日志。
 3. 应用启动后请求启动 [MCP](mcp.md)。存储未就绪时运行时查询仍可用。MCP 失败不关闭 HTTP 或数据库。配置或路由无法安全装配时不保证状态接口可达。
 
 ## 服务与操作作用域
 
-- Application 持有运行配置、会话日志、StorageRuntime 和可选监听器。[Runtime](../../src/astrophoto_new/runtime.py) 是应用提供的依赖视图，HTTP 请求上下文仅在绑定期间存在。应用准入由启动、停止状态控制，与日志文件是否可写无关。已确认根归属后，若会话文件无法创建，应用保留可向 stderr 输出脱敏事件的日志会话直至关闭。
+- Application 持有运行配置、会话日志、StorageRuntime 和可选监听器。[Runtime](../../src/astrophoto/runtime.py) 是应用提供的依赖视图，HTTP 请求上下文仅在绑定期间存在。应用准入由启动、停止状态控制，与日志文件是否可写无关。已确认根归属后，若会话文件无法创建，应用保留可向 stderr 输出脱敏事件的日志会话直至关闭。
 - 存储打开后以 Database 显式构造服务。StorageBinding 将该库的 instance_id 和服务一起发布。HTTP 在 bind 内获取，MCP 操作从同一存储取得使用权。服务决定[事务范围](database.md#事务和通知)，返回脱离会话的结果。
 - [状态与连接详情](http.md)属于运行时操作，不占数据库租约。长连接只在实际业务操作期间取得所需资源。每个同步操作在使用数据库的线程内打开并关闭 Session。
 
 ## 取消与关闭
 
-[run_blocking](../../src/astrophoto_new/core/concurrency.py) 逐次复制 ContextVar 上下文，使用事件循环默认执行器和 shield。未开始的请求可跳过，已进入线程的操作要等实际结束并观察迟发错误。只等待可被同时取消的包装 Task 会提前释放资源。客户端断线也不能推断事务已回滚。
+[run_blocking](../../src/astrophoto/core/concurrency.py) 逐次复制 ContextVar 上下文，使用事件循环默认执行器和 shield。未开始的请求可跳过，已进入线程的操作要等实际结束并观察迟发错误。只等待可被同时取消的包装 Task 会提前释放资源。客户端断线也不能推断事务已回滚。
 
 停止时撤销新准入，停止 MCP，等待在途请求和租约归还。存储使用者退出时通知等待方，避免阻塞默认执行器的最后一个线程。再按数据库、日志、根锁顺序释放。数据库或日志句柄尚未关闭时不能提前释放根锁，不能直接用会继续清理其他回调的 ExitStack 替代。失败保留阶段和运行编号，重试从未完成部分继续。
 
@@ -26,8 +26,8 @@
 
 ## 提交后变更通知
 
-[host/events.py](../../src/astrophoto_new/host/events.py) 统一声明宿主事件及构造载荷。业务变更由事务登记，MCP 最近活动由监听器通知，二者不共用数据库提交机制。
+[host/events.py](../../src/astrophoto/host/events.py) 统一声明宿主事件及构造载荷。业务变更由事务登记，MCP 最近活动由监听器通知，二者不共用数据库提交机制。
 
-业务标记 ChangeScope.EQUIPMENT 或 LIBRARY。Database 确认提交并结束会话后调用绑定原实例的回调，关闭中的失效绑定不继续发布。[host/events.py](../../src/astrophoto_new/host/events.py) 通过 publish_change 发送 `astrophoto.resources.changed`，载荷为 runtime_id、instance_id 和 scope。PromptServer.send_sync 已通过 call_soon_threadsafe 入队，无需再切换线程。
+业务标记 ChangeScope.EQUIPMENT 或 LIBRARY。Database 确认提交并结束会话后调用绑定原实例的回调，关闭中的失效绑定不继续发布。[host/events.py](../../src/astrophoto/host/events.py) 通过 publish_change 发送 `astrophoto.resources.changed`，载荷为 runtime_id、instance_id 和 scope。PromptServer.send_sync 已通过 call_soon_threadsafe 入队，无需再切换线程。
 
 通知提示前端重新查询。匹配两个身份后按范围刷新，断线后重新取得目标。宿主入队成功不代表客户端已收到。投递失败不重放写入、不改变提交结果。

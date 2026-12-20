@@ -1,1 +1,1 @@
-"""Extension backend. Importing this package performs no initialization."""
+"""AstroPhoto runtime for the ComfyUI extension."""

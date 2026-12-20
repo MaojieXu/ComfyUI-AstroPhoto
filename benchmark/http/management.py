@@ -15,7 +15,7 @@ from astropy.io import fits
 from benchmark.support.async_bridge import AsyncBridge
 from benchmark.support.runtime import application, http_client
 from benchmark.support.scenario import Scenario, ScenarioContext
-from astrophoto_new.api.router import BASE
+from astrophoto.api.router import BASE
 
 
 def _scope(trial):

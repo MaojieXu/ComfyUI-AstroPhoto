@@ -118,7 +118,7 @@ V01～V12 结论（Profile 是诊断口径，不是正式基线）：
 
 - `benchmark/run.py self-test` 通过，报告：`.artifact/benchmark/reports/final-selftest-2.json`；包含 StopIteration、嵌套/并行计时、SQL 表、Future、文件阶段、热点排行、报告冲突和 M06 反例。
 - `ruff check benchmark`、`ruff format --check benchmark`、全部 `benchmark/**/*.py` 的 `py_compile` 通过。
-- `pnpm -C src/frontend_new exec eslint vitest.bench.config.mts vitest.browser.bench.config.mts` 通过。
+- `pnpm -C src/frontend exec eslint vitest.bench.config.mts vitest.browser.bench.config.mts` 通过。
 
 ## 未完成与后续
 

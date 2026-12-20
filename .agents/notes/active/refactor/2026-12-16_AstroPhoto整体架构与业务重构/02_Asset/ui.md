@@ -27,7 +27,7 @@
 
 ### 从页面到请求
 
-[Sidebar](../../../../../../src/frontend_new/src/features/sidebar/Sidebar.vue)向素材、设备和任务栏传递同一连接及同步器。[useRuntimeStatus](../../../../../../src/frontend_new/src/runtime/composables/useRuntimeStatus.ts)按实际能力检查目标；涉及双数字路径、UUID、预检 ID 需分别核验。下表为用户路径和验收条件。
+[Sidebar](../../../../../../src/frontend/src/features/sidebar/Sidebar.vue)向素材、设备和任务栏传递同一连接及同步器。[useRuntimeStatus](../../../../../../src/frontend/src/runtime/composables/useRuntimeStatus.ts)按实际能力检查目标；涉及双数字路径、UUID、预检 ID 需分别核验。下表为用户路径和验收条件。
 
 | 界面与触发 | 依赖和请求 | 返回后保留什么 |
 |---|---|---|
@@ -77,7 +77,7 @@ AssetLibrary 通过 ResourceToolbar 组合共享排序菜单、筛选菜单和�
 
 - 常态显示名称与数量。悬停或键盘聚焦时，用当前 AssetSummary 展示可得的目标、拍摄开始、相机、滤镜、曝光与数量。未填写项不挤占空间。点击打开只读详情，由“编辑”进入独立表单。触屏可从详情读取相同信息。
 - 序列显示总登记曝光和未排除曝光。例如每帧 300 秒，46 帧排除 3 帧，分别为 3 小时 50 分和 3 小时 35 分。未知与零分开显示。按[查询模型](contracts.md#查询模型)直接使用列表结果，不悬停请求详情、不打开媒体、不加载图像预览。
-- 官方适配依据为 [TreeExplorerV2Node.vue](../../../../../../reference/ComfyUI_frontend/src/components/common/TreeExplorerV2Node.vue) 的行事件与 Teleport，以及 [useNodePreviewAndDrag.ts](../../../../../../reference/ComfyUI_frontend/src/composables/node/useNodePreviewAndDrag.ts) 的侧栏方向、左右避让与高度校正。可适配交互和定位；原组件依赖节点定义、节点预览卡和画布拖拽，不直接传入素材。已在[现有树组件](../../../../../../src/frontend_new/src/shared/components/comfyui/TreeExplorerV2.vue)的行内容上接入，离开、失焦、滚动和切页时关闭。ResourcePreview 挂到 body，素材卡只读已有摘要，M5 像素预览独立处理。
+- 官方适配依据为 [TreeExplorerV2Node.vue](../../../../../../reference/ComfyUI_frontend/src/components/common/TreeExplorerV2Node.vue) 的行事件与 Teleport，以及 [useNodePreviewAndDrag.ts](../../../../../../reference/ComfyUI_frontend/src/composables/node/useNodePreviewAndDrag.ts) 的侧栏方向、左右避让与高度校正。可适配交互和定位；原组件依赖节点定义、节点预览卡和画布拖拽，不直接传入素材。已在[现有树组件](../../../../../../src/frontend/src/shared/components/comfyui/TreeExplorerV2.vue)的行内容上接入，离开、失焦、滚动和切页时关闭。ResourcePreview 挂到 body，素材卡只读已有摘要，M5 像素预览独立处理。
 
 ### 自动分页
 
@@ -95,7 +95,7 @@ Q01～Q10 本轮均选 B。三步共用一个侧栏子页，标题、进度、�
 
 提交资料后自动复用清单重新预检，只有当前目标、文件、顺序、计划数量、预期名称等与授权一致才提交。服务端另选名称或产生新警告时返回清单，明确确认后才能继续。保留原草稿和原键核账，结果不明不自动重放。追加只需选择和整理，组合直接从整理进入资料。
 
-清单草稿、来源选择、上传与预检交互由[导入工作台](../../../../../../src/frontend_new/src/features/assets/components/AssetImportPage.vue)维护。按当前计划 allowed 决定能否提交，移除受阻文件后重新检查。
+清单草稿、来源选择、上传与预检交互由[导入工作台](../../../../../../src/frontend/src/features/assets/components/AssetImportPage.vue)维护。按当前计划 allowed 决定能否提交，移除受阻文件后重新检查。
 
 ## 在库内整理图像
 
@@ -159,7 +159,7 @@ Q01～Q10 本轮均选 B。三步共用一个侧栏子页，标题、进度、�
 | AssetFileList.vue、AssetFrameActions.vue、AssetManagementActions.vue | 目标 ID、父版本、预检和提交状态 | H05 排除或恢复；H10→H11 或 H12→H13，最后一帧切换整组确认。未知结果先核账 |
 | 修复入口与任务栏 | 当前缺失文件和用户选择的候选 | H14 先检查再确认，按操作号追踪，完成后刷新详情和文件页 |
 
-H 编号对应 [HTTP 示例](http.md#请求与响应示例)。composables/ 持有可取消请求、激活和失效逻辑；services/assetService.ts 负责相对路径、查询序列化及 Client 调用；schemas/assetSchema.ts 从 unknown 校验消费字段；model/ 放共享类型和纯转换。组件不直接 fetch，不读取其他页面私有状态。 任务和素材共享 [api/media](../../../../../../src/frontend_new/src/api/media/) 的类型、传输和解析。
+H 编号对应 [HTTP 示例](http.md#请求与响应示例)。composables/ 持有可取消请求、激活和失效逻辑；services/assetService.ts 负责相对路径、查询序列化及 Client 调用；schemas/assetSchema.ts 从 unknown 校验消费字段；model/ 放共享类型和纯转换。组件不直接 fetch，不读取其他页面私有状态。 任务和素材共享 [api/media](../../../../../../src/frontend/src/api/media/) 的类型、传输和解析。
 
 ### 筛选与提交状态
 
@@ -177,4 +177,4 @@ H 编号对应 [HTTP 示例](http.md#请求与响应示例)。composables/ 持�
 1. 编辑备注期间 MCP 更新曝光，旧草稿只提交备注和编辑起点版本。冲突保留输入；切到另一库的同号记录不得续交。
 2. 选择 A 再选择 B，A 的迟到响应不能改变 B。详情因变更重新加载后，文件页必须按新版本实际发起查询。缺失文件提示重新关联，不可读时不能断言已丢失。
 3. 设备筛选覆盖停用档案、第 201 项及同名候选。未取完分页不能报告无匹配。组合改变时保留待处理的滤镜冲突，不能静默替换。
-4. 从当前可用入口实际操作一次，并记录禁用原因、核账出口、焦点、双语与窄栏显示；见[任务交互](../../../../../../src/frontend_new/src/features/assets/components/AssetImportPage.vue)。
+4. 从当前可用入口实际操作一次，并记录禁用原因、核账出口、焦点、双语与窄栏显示；见[任务交互](../../../../../../src/frontend/src/features/assets/components/AssetImportPage.vue)。

@@ -19,11 +19,11 @@ from benchmark.support.equipment import build_scenarios, seed_equipment, validat
 from benchmark.support.runtime import application, http_client
 from benchmark.support.scenario import Scenario, ScenarioContext
 
-from astrophoto_new.api.router import BASE
-from astrophoto_new.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery
-from astrophoto_new.schemas.equipment import EquipmentListInput
-from astrophoto_new.schemas.projects import ProjectQuery
-from astrophoto_new.services.assets import AssetService
+from astrophoto.api.router import BASE
+from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery
+from astrophoto.schemas.equipment import EquipmentListInput
+from astrophoto.schemas.projects import ProjectQuery
+from astrophoto.services.assets import AssetService
 
 
 def _scope(trial):

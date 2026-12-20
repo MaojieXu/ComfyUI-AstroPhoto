@@ -1,9 +1,11 @@
 {
   "exclude": [
-    "/src/astrophoto/",
-    "/src/frontend/",
+    "/src/astrophoto_old/",
+    "/src/frontend_old/",
     "/src/astrophoto_software/basic_nodes/",
-    "/tests/",
+    "/tests_old/",
+    "/scripts_old/",
+    "/js_old/",
     "/js/"
   ]
 }

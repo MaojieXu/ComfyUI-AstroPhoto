@@ -1,1 +1,1 @@
-"""Small shared configuration and runtime status primitives."""
+"""Shared application primitives without host or transport dependencies."""

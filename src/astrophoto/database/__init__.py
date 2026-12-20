@@ -1,5 +1,6 @@
-"""SQLite tables, sessions and health checks."""
+"""SQLite persistence for AstroPhoto."""
 
-from .manager import DatabaseManager
+from .backup import backup_database
+from .session import ChangeScope, Database, WriteTransaction
 
-__all__ = ["DatabaseManager"]
+__all__ = ["ChangeScope", "Database", "WriteTransaction", "backup_database"]

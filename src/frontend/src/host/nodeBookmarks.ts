@@ -1,41 +1,36 @@
-import { ApiError } from '../api/client';
-import { app } from './comfy';
+import type { InjectionKey } from 'vue'
+import { isRecord } from '@/api/errors'
+import type { Host } from './types'
 
-export const bookmarkSetting = 'Comfy.NodeLibrary.Bookmarks.V2';
+export const bookmarkSetting = 'Comfy.NodeLibrary.Bookmarks.V2'
 
-export function readNodeBookmarks(): string[] {
-  const value = app.extensionManager.setting.get<unknown>(bookmarkSetting);
-  return Array.isArray(value) ? value.filter((path): path is string => typeof path === 'string') : [];
-}
-
-export async function setNodeBookmark(
-  path: string,
-  enabled: boolean,
-  allowed: () => boolean,
-  observe: (persisted: string[]) => void,
-): Promise<void> {
-  const setting = app.extensionManager?.setting;
-  if (!setting || typeof setting.set !== 'function') throw new ApiError('bookmarkUnsupported');
-  if (!allowed()) return;
-  const before = await readPersistedNodeBookmarks();
-  if (!allowed()) return;
-  observe(before);
-  if (before.includes(path) === enabled) return;
-  const next = enabled ? [...before, path] : before.filter(item => item !== path);
-  await setting.set(bookmarkSetting, next);
-  // The host setter updates memory before saving and can resolve on HTTP errors.
-  let persisted: string[];
-  try {
-    persisted = await readPersistedNodeBookmarks();
-  } catch {
-    throw new ApiError('bookmarkUnverified');
+export function nodeBookmarks(setting: Host['extensionManager']['setting'], events: EventTarget) {
+  function read() {
+    const value = setting.get(bookmarkSetting)
+    if (!Array.isArray(value) || !value.every(entry => typeof entry === 'string')) return null
+    return value as string[]
   }
-  observe(persisted);
-  if (persisted.includes(path) !== enabled) throw new ApiError('bookmark');
+
+  return {
+    read,
+    subscribe(sync: () => void) {
+      const event = bookmarkSetting + '.change'
+      events.addEventListener(event, sync)
+      return () => events.removeEventListener(event, sync)
+    },
+    async toggle(path: string) {
+      // Read immediately before writing: ComfyUI owns the entire list, including other extensions.
+      const paths = read()
+      if (!paths) throw new Error('Cannot update unreadable ComfyUI bookmarks')
+      const next = paths.includes(path) ? paths.filter(entry => entry !== path) : [...paths, path]
+      // The host may resolve an HTTP failure even though its types declare void.
+      const result: unknown = await setting.set(bookmarkSetting, next)
+      if (isRecord(result) && result.status === 'refused') throw new Error('Bookmark write refused')
+      if (isRecord(result) && result.status === 'indeterminate') throw new UnconfirmedBookmarkWrite()
+    },
+  }
 }
 
-export async function readPersistedNodeBookmarks(): Promise<string[]> {
-  const value = (await app.api.getSetting(bookmarkSetting)) ?? [];
-  if (!Array.isArray(value) || !value.every(item => typeof item === 'string')) throw new ApiError('bookmark');
-  return value;
-}
+export const nodeBookmarksKey: InjectionKey<ReturnType<typeof nodeBookmarks>> = Symbol('hostNodeBookmarks')
+
+export class UnconfirmedBookmarkWrite extends Error {}

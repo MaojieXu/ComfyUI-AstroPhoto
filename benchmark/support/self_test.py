@@ -11,8 +11,8 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from astrophoto_new.database import Database
-from astrophoto_new.database.schema import create_database
+from astrophoto.database import Database
+from astrophoto.database.schema import create_database
 
 from .common import prepare_output
 from .profiler import Profiler, sql_fingerprint

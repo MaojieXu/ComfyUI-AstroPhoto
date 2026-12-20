@@ -11,11 +11,11 @@ from threading import Event, Thread
 
 from sqlalchemy import select, text
 
-from astrophoto_new.core.config import DatabaseSettings
-from astrophoto_new.core.error_catalog import ErrorCode
-from astrophoto_new.core.errors import AstroPhotoError
-from astrophoto_new.database import Database
-from astrophoto_new.database.models import (
+from astrophoto.core.config import DatabaseSettings
+from astrophoto.core.error_catalog import ErrorCode
+from astrophoto.core.errors import AstroPhotoError
+from astrophoto.database import Database
+from astrophoto.database.models import (
     Asset,
     AssetSource,
     Equipment,
@@ -23,26 +23,26 @@ from astrophoto_new.database.models import (
     EquipmentSetupMember,
     ManagedFile,
 )
-from astrophoto_new.database.schema import create_database
-from astrophoto_new.domain.equipment import name_key
-from astrophoto_new.schemas.assets import (
+from astrophoto.database.schema import create_database
+from astrophoto.domain.equipment import name_key
+from astrophoto.schemas.assets import (
     AssetQuery,
     AssetStatisticsQuery,
     FileQuery,
     RelationQuery,
     SourceQuery,
 )
-from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
-from astrophoto_new.schemas.equipment_common import EquipmentUsageInput, PageInput
-from astrophoto_new.schemas.equipment_setup import SetupListInput, SetupUsageInput
-from astrophoto_new.schemas.projects import AddAssets, ProjectCreate, ProjectQuery
-from astrophoto_new.services.assets import AssetService, AssetTokens
-from astrophoto_new.services.equipment.devices import EquipmentService
-from astrophoto_new.services.equipment.setups import EquipmentSetupService
-from astrophoto_new.services.equipment.tokens import EquipmentTokens
-from astrophoto_new.services.projects import ProjectService
-from astrophoto_new.storage.layout import StorageLayout
-from astrophoto_new.storage.media import ManagedMediaFiles
+from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
+from astrophoto.schemas.equipment_common import EquipmentUsageInput, PageInput
+from astrophoto.schemas.equipment_setup import SetupListInput, SetupUsageInput
+from astrophoto.schemas.projects import AddAssets, ProjectCreate, ProjectQuery
+from astrophoto.services.assets import AssetService, AssetTokens
+from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.equipment.setups import EquipmentSetupService
+from astrophoto.services.equipment.tokens import EquipmentTokens
+from astrophoto.services.projects import ProjectService
+from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.media import ManagedMediaFiles
 from benchmark.support.equipment import build_scenarios, seed_equipment, validate_page
 from benchmark.support.scenario import Scenario, ScenarioContext
 

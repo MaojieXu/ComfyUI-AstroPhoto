@@ -78,8 +78,8 @@ GET /api/astrophoto/v1/assets/4/preview?expected_version=1&file_id=6
 
 ## 影响文件
 
-- 后端 [配置](../../../../../src/astrophoto_new/core/config/preview.py)、[生成器](../../../../../src/astrophoto_new/services/media/preview.py)、[预览服务](../../../../../src/astrophoto_new/services/assets/preview.py)、[路由](../../../../../src/astrophoto_new/api/routes/asset_preview.py)，复用 [open_read](../../../../../src/astrophoto_new/storage/media/reading.py) 和正式服务装配。
-- 前端 [请求生命周期](../../../../../src/frontend_new/src/features/assets/composables/useAssetPreview.ts)、[共享图片组件](../../../../../src/frontend_new/src/features/assets/components/AssetImagePreview.vue)、AssetPreviewCard、AssetDetails、AssetBrowser、OrganizationTree 和 Sidebar。替换纯占位组件。
+- 后端 [配置](../../../../../src/astrophoto/core/config/preview.py)、[生成器](../../../../../src/astrophoto/services/media/preview.py)、[预览服务](../../../../../src/astrophoto/services/assets/preview.py)、[路由](../../../../../src/astrophoto/api/routes/asset_preview.py)，复用 [open_read](../../../../../src/astrophoto/storage/media/reading.py) 和正式服务装配。
+- 前端 [请求生命周期](../../../../../src/frontend/src/features/assets/composables/useAssetPreview.ts)、[共享图片组件](../../../../../src/frontend/src/features/assets/components/AssetImagePreview.vue)、AssetPreviewCard、AssetDetails、AssetBrowser、OrganizationTree 和 Sidebar。替换纯占位组件。
 - 未增加数据库表、MCP 工具或第三方依赖。
 
 ## 关键变化

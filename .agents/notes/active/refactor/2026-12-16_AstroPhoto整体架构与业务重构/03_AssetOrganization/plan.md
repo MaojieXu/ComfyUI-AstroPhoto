@@ -48,16 +48,16 @@ Q01-B 移除拍摄会话实体和全链路归属。Q02-B 校准资料并入素�
 | B 07～14 | AssetFilterMenu.vue 四项拍摄参数，AssetBatchEdit.vue 复用选择器逐项更新，普通导入保留角色选择。移除专属页面和统计视图，保留共享统计 API | V03～07 |
 | C 15～21 | 移除 captureSessions 模块、详情归属、导入选择、删除提示、项目来源、运行时路由及翻译 | V02、V08 |
 | D 22～36 | 移除实体、外键、查询、服务和注册。清理预检、发布、重试、清单、回执、修复、删除及游标。项目保留版本校验 | V09～13 |
-| E 37～47 | 更新 tests_new、前端组件及 Chromium 用例、Benchmark 场景和覆盖矩阵，重建并核验原宿主 | V01～15 |
+| E 37～47 | 更新 tests、前端组件及 Chromium 用例、Benchmark 场景和覆盖矩阵，重建并核验原宿主 | V01～15 |
 | F 48～55 | 更新 Phase 2、Phase 3、统一进度、工程规则与 Skill。单人实施，用户指定跳过本轮评审 | 见下方证据 |
 
 ## 实际文件与偏差
 
-- 01～06、15～21。在 src/frontend_new/src/features/assets 下保留 AssetsPage.vue 作为具名区域及布局容器，AssetLibrary.vue 的 browser 插槽仍由项目使用。删除 captureSessions/ 与 useAssetSessionAssignment.ts。同步 components/、composables/、model/types.ts、schemas/、projects/ 和外层 api/media、Sidebar.vue、TaskDetailDialog.vue、i18n/locales。
+- 01～06、15～21。在 src/frontend/src/features/assets 下保留 AssetsPage.vue 作为具名区域及布局容器，AssetLibrary.vue 的 browser 插槽仍由项目使用。删除 captureSessions/ 与 useAssetSessionAssignment.ts。同步 components/、composables/、model/types.ts、schemas/、projects/ 和外层 api/media、Sidebar.vue、TaskDetailDialog.vue、i18n/locales。
 - 07～14。calibration/components/CalibrationAssignment.vue 及用例迁到 components/AssetBatchEdit.vue 及对应测试，删除其余 calibration/ 文件。普通导入用 AssetImportDetails.vue 的角色选择，预览沿用原始帧和主帧翻译。
-- 22～27、32～36。在 src/astrophoto_new 下删除 database/models、database/repositories、schemas、services、api/routes、mcp/operations 的 capture_sessions.py 及专属运行时指南。调整 assets、organization、projects、media 的模型和查询、服务装配、HTTP/MCP 注册及 mcp/server.py。
+- 22～27、32～36。在 src/astrophoto 下删除 database/models、database/repositories、schemas、services、api/routes、mcp/operations 的 capture_sessions.py 及专属运行时指南。调整 assets、organization、projects、media 的模型和查询、服务装配、HTTP/MCP 注册及 mcp/server.py。
 - 28～31。services/media/imports 的 preview、commit、publish、retry，以及 manifest、receipts、deletion、repair 清理归属字段。services/assets 的 projections、service、tokens 和 services/projects.py 保留现有项目目标与幂等保护。
-- 37～47。tests_new 的 contract、integration、unit 相关用例，前端资产、侧栏与 tests/e2e/organization.spec.ts，以及 benchmark 的 database、http、mcp、workflow、frontend、journeys、coverage、support。watch 输出 js_new/main.js 和 assets/main.css。
+- 37～47。tests 的 contract、integration、unit 相关用例，前端资产、侧栏与 tests/e2e/organization.spec.ts，以及 benchmark 的 database、http、mcp、workflow、frontend、journeys、coverage、support。watch 输出 js/main.js 和 assets/main.css。
 - 48～55。根 AGENTS.md、README.md、implementation 与 feature-design 前端参考、docs/frontend、docs/backend 和当前 Feature。沿用 03_AssetOrganization 物理路径，移除旧专题，保留公共 ORM Session 和 MCP 协议会话。
 
 ## 验证记录

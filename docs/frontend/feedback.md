@@ -19,7 +19,7 @@
 
 ## 接入宿主
 
-[registerExtension](../../src/frontend_new/src/app/registerExtension.ts) 取得 extensionManager.toast，经[宿主适配](../../src/frontend_new/src/host/notifications.ts)和 [mountSidebar](../../src/frontend_new/src/features/sidebar/mountSidebar.ts) 注入。业务组件或持有操作的 composable 在 setup 中调用 useHostNotifications，选择本地化文案。只在用户主动操作的结果分支调用。
+[registerExtension](../../src/frontend/src/app/registerExtension.ts) 取得 extensionManager.toast，经[宿主适配](../../src/frontend/src/host/notifications.ts)和 [mountSidebar](../../src/frontend/src/features/sidebar/mountSidebar.ts) 注入。业务组件或持有操作的 composable 在 setup 中调用 useHostNotifications，选择本地化文案。只在用户主动操作的结果分支调用。
 
 ~~~ts
 const notify = useHostNotifications()
@@ -36,8 +36,8 @@ if (result.skipped) notify?.('info', t('addResult', result))
 1. 区分提交中、已受理、已完成、失败、部分成功、取消和未知，复用现有回执。部分成功保留已完成项，只为未完成范围提供后续操作。
 2. 已知操作号查任务，回执未知按原键核对。详情可能先于任务回执卸载，由仍存活的调用方跟踪。无法自动确认时保留手动入口。通用 404、超时和断线都不能证明原写入成功或失败。
 3. 整份删除完成只退出同库同一素材。删帧和修复刷新原素材，最后一帧转整删。导出不改变库存。切换目标、换库、关闭弹层或卸载后，旧响应不覆盖当前选择、草稿和提示。
-4. 失败说明对象、实际影响和下一步。按[公共错误映射](../../src/frontend_new/src/runtime/feedback.ts)与当前操作选择中英文提示。不可读文件应提示检查文件，不能仅显示 unreadable。未知原因提供安全的业务提示。
-5. 错误码、HTTP 状态和请求编号默认收起。复用 [RequestReference](../../src/frontend_new/src/runtime/components/RequestReference.vue) 与 [FeedbackDetails](../../src/frontend_new/src/shared/components/FeedbackDetails.vue)。任务编号仍可用于定位任务。诊断不展示原始异常、堆栈、内部路径、凭据或整份请求。错误文本不靠颜色单独区分。
+4. 失败说明对象、实际影响和下一步。按[公共错误映射](../../src/frontend/src/runtime/feedback.ts)与当前操作选择中英文提示。不可读文件应提示检查文件，不能仅显示 unreadable。未知原因提供安全的业务提示。
+5. 错误码、HTTP 状态和请求编号默认收起。复用 [RequestReference](../../src/frontend/src/runtime/components/RequestReference.vue) 与 [FeedbackDetails](../../src/frontend/src/shared/components/FeedbackDetails.vue)。任务编号仍可用于定位任务。诊断不展示原始异常、堆栈、内部路径、凭据或整份请求。错误文本不靠颜色单独区分。
 
 ## 验收
 

@@ -148,10 +148,10 @@
 
 | 交接点 | 约定 |
 |---|---|
-| 工作台 | [setExcluded](../src/frontend_new/src/features/assets/composables/useAssetLibrary.ts) 从详情获取父版本和真实 file_id，能力键由[路由组](../src/astrophoto_new/api/registry.py)提供 |
-| HTTP | [帧路由](../src/astrophoto_new/api/routes/assets.py) 接收 `PATCH /api/astrophoto/v1/assets/12/files/6`，正文 `{"expected_version":3,"excluded":true}`，身份与来源沿用[公共要求](backend/http.md#已注册接口) |
+| 工作台 | [setExcluded](../src/frontend/src/features/assets/composables/useAssetLibrary.ts) 从详情获取父版本和真实 file_id，能力键由[路由组](../src/astrophoto/api/registry.py)提供 |
+| HTTP | [帧路由](../src/astrophoto/api/routes/assets.py) 接收 `PATCH /api/astrophoto/v1/assets/12/files/6`，正文 `{"expected_version":3,"excluded":true}`，身份与来源沿用[公共要求](backend/http.md#已注册接口) |
 | MCP | 已知目标且用户授权时按素材 Skill 通过 call_tool 传 `{"name":"asset_set_frame_excluded","arguments":{"asset_id":12,"file_id":6,"expected_version":3,"excluded":true}}` |
-| 事务 | [AssetService.set_frame_excluded](../src/astrophoto_new/services/assets/service.py) 在写事务内复核父版本、媒体类型和文件归属，投影 [FrameChange](../src/astrophoto_new/schemas/assets.py) |
+| 事务 | [AssetService.set_frame_excluded](../src/astrophoto/services/assets/service.py) 在写事务内复核父版本、媒体类型和文件归属，投影 [FrameChange](../src/astrophoto/schemas/assets.py) |
 | 成功 | HTTP 200 与 MCP 共用业务字段 `{"asset_id":12,"file_id":6,"row_version":4,"excluded":true,"excluded_count":1}`。用版本 4 再设 true，版本仍为 4 |
 | EC04 → AC04 | MCP 先成功，旧页面仍用版本 3 请求恢复。应收到 HTTP 409、`REVISION_CONFLICT`，没有第二次写入。用版本 4 回读同一文件，排除值仍为 true，数量、文件身份与内容正确 |
 

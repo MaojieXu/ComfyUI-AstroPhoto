@@ -1,1 +1,0 @@
-"""Local managed storage."""

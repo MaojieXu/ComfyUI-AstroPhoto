@@ -4,14 +4,14 @@
 
 ## 从输入到受管文件
 
-1. [解码器](../../src/astrophoto_new/services/media/decoding/)按内容探测，能力项区分可探测、支持、条件支持、未支持。扩展名用于提示；浏览器上传用原始显示名判断扩展名，暂存键只用于定位。原始 Header、外部路径和目录凭据不能进入公开摘要。
-2. [媒体服务](../../src/astrophoto_new/services/media/)按最终清单决定发布单元。记录来源格式、转换方式、正式文件的结构和指纹。进入发布前再次验证来源身份、容量和目标归属。
-3. [文件层](../../src/astrophoto_new/storage/media/)管理暂存和无覆盖发布。字节复制核对来源身份与实际写入长度。转换核对形状、通道与样本类型；文件删除还需匹配操作记录中的文件身份。
+1. [解码器](../../src/astrophoto/services/media/decoding/)按内容探测，能力项区分可探测、支持、条件支持、未支持。扩展名用于提示；浏览器上传用原始显示名判断扩展名，暂存键只用于定位。原始 Header、外部路径和目录凭据不能进入公开摘要。
+2. [媒体服务](../../src/astrophoto/services/media/)按最终清单决定发布单元。记录来源格式、转换方式、正式文件的结构和指纹。进入发布前再次验证来源身份、容量和目标归属。
+3. [文件层](../../src/astrophoto/storage/media/)管理暂存和无覆盖发布。字节复制核对来源身份与实际写入长度。转换核对形状、通道与样本类型；文件删除还需匹配操作记录中的文件身份。
 4. 当前能力从 HTTP 的 `/media/capabilities` 或 MCP 的 `media_capabilities` 读取。全局能力仅确定候选格式，单个文件须经预检。拒绝时提供可行动原因，不能仅因后缀正确就允许提交。
 
 ## 媒体操作归属
 
-[服务工厂](../../src/astrophoto_new/services/__init__.py)为每个已验证的库绑定一个 [MediaRuntime](../../src/astrophoto_new/services/media/runtime.py)。HTTP 和 MCP 在各自请求的存储租约内，将同一个 services.media 实例作为首参传给业务函数。后台执行仍通过 runner 取得独立租约，关闭时排空。不得把运行时凭据、来源路径或已关闭的 ORM 对象当作持久回执。
+[服务工厂](../../src/astrophoto/services/__init__.py)为每个已验证的库绑定一个 [MediaRuntime](../../src/astrophoto/services/media/runtime.py)。HTTP 和 MCP 在各自请求的存储租约内，将同一个 services.media 实例作为首参传给业务函数。后台执行仍通过 runner 取得独立租约，关闭时排空。不得把运行时凭据、来源路径或已关闭的 ORM 对象当作持久回执。
 
 | 修改目标 | 在 services/media/ 下从这里进入 | 必须一起核对 |
 |---|---|---|
@@ -22,7 +22,7 @@
 | 任务与回执 | operations.py、receipts.py、runner.py | 入队失败如实标记，执行前读持久取消意图。跨端可读与可操作分开，核账仅返回公开摘要 |
 | 重开与补偿 | recovery/startup.py、imports.py、management.py | 依据已提交记录和暂存身份恢复，包括未确认的删除、删帧及修复。改名使用 services/assets/rename.py 记录的意图，冲突保留现场 |
 
-文件系统操作由 [storage/media/](../../src/astrophoto_new/storage/media/) 负责。ManagedMediaFiles 持有路径边界，读写、暂存、发布和删除函数显式接收该实例。跨操作的真实占用见 [occupancy.py](../../src/astrophoto_new/services/assets/occupancy.py)，不能仅因同批其他单元可重试就冻结成功素材。
+文件系统操作由 [storage/media/](../../src/astrophoto/storage/media/) 负责。ManagedMediaFiles 持有路径边界，读写、暂存、发布和删除函数显式接收该实例。跨操作的真实占用见 [occupancy.py](../../src/astrophoto/services/assets/occupancy.py)，不能仅因同批其他单元可重试就冻结成功素材。
 
 ## 任务读取与提交
 
@@ -34,7 +34,7 @@
 ## 重新选源与故障恢复
 
 - 首次预检和清单调整保留来源种类、选中顺序及库内来源身份。外部路径须在枚举或读取前排除本实例受管根。库内复制通过素材 ID、文件 ID 和版本进入，不转为普通外部路径。
-- [文件准备](../../src/astrophoto_new/services/media/imports/prepare.py)按实际来源读写，不扫描内容生成标识。已登记的库内文件按记录和四元身份直接复制。重选按[长任务核账](../contracts.md#长任务核账)确认新来源。
+- [文件准备](../../src/astrophoto/services/media/imports/prepare.py)按实际来源读写，不扫描内容生成标识。已登记的库内文件按记录和四元身份直接复制。重选按[长任务核账](../contracts.md#长任务核账)确认新来源。
 - 重试不能改变新建或追加动作、目标 ID、版本及来源关系。首次投递和部分重试分别核账，写事务再次核对尚未成功的单元。已完成操作只需持久回执，完整计划在完成后释放。过期预检和目录凭据在后续使用时清理。
 - 暂存前保存目标，后续阶段合并指纹；恢复不能用现场读取替代历史身份。移动后无法验证时保留文件并标记待核查。导出占用只持续至读取结束，外部目录清理责任独立，不自动重访外部目录。
 - 导出基于登记清单与来源身份，复制时核对实际写入长度。记录每个目标文件自身的四元身份，核账时比对完整名称集合和目标身份。缺少证据保持未确认。
@@ -54,9 +54,9 @@
 
 ## 容易混淆的技术事实
 
-- 新建素材按[直接暂存](../../src/astrophoto_new/services/media/imports/generated.py)写入一个独占目录。预检一次收集既有名称，发布时仍拒绝覆盖。序列按配置窗口并行转换写入，按原顺序登记。单图批量转换并行、逐份提交，允许部分成功。
+- 新建素材按[直接暂存](../../src/astrophoto/services/media/imports/generated.py)写入一个独占目录。预检一次收集既有名称，发布时仍拒绝覆盖。序列按配置窗口并行转换写入，按原顺序登记。单图批量转换并行、逐份提交，允许部分成功。
 - 每批暂存检查点记录已完成成员的指纹、来源身份和长度。最后一批与发布意图一起提交。移动后，素材、文件、操作单元及其回执同事务登记。终态或恢复按操作单元判定，不能依赖每张图片重写的整批摘要。若进程中断时最后一批尚无持久指纹，不能依据现场文件自行授权清除，应保留待核账。
-- 常规 FITS 转换检查实际形状、类型及编码长度。SDK 像素往返和特殊数值用[回归用例](../../tests_new/integration/services/media/test_fits_conversion.py)验证。异常恢复另见[存储规范](storage.md#文件发布与恢复)。
+- 常规 FITS 转换检查实际形状、类型及编码长度。SDK 像素往返和特殊数值用[回归用例](../../tests/integration/services/media/test_fits_conversion.py)验证。异常恢复另见[存储规范](storage.md#文件发布与恢复)。
 - 调整预检按原来源索引和未变身份复用探测结果，重算名称、占用、设备、容量与顺序。外部来源改变重新探测，上传被换和库内身份冲突拒绝。单个错误文件仍在清单中，用户移除并重新预检后才提交。
 - 追加按配置分批记录暂存意图、已写身份与发布结果，整组短事务登记。发布前有持久依据，中断仅处理本次可核实的新增成员。
 
@@ -70,6 +70,6 @@
 
 ## 选择验证入口
 
-[解码测试](../../tests_new/unit/services/media/test_decoding.py)验证真实字节样本、拒绝边界和像素；[媒体集成测试](../../tests_new/integration/services/media/)验证文件、操作和库行。模拟探测结果不能证明格式支持。浏览器上传与宿主路径各需一个真实入口，核对文件原名、顺序、最终字节及受理后的临时文件归属。
+[解码测试](../../tests/unit/services/media/test_decoding.py)验证真实字节样本、拒绝边界和像素；[媒体集成测试](../../tests/integration/services/media/)验证文件、操作和库行。模拟探测结果不能证明格式支持。浏览器上传与宿主路径各需一个真实入口，核对文件原名、顺序、最终字节及受理后的临时文件归属。
 
 批量路径先记录文件数、每份大小、阶段、遍历次数和实际摘要读取量。固定样本，核对前后文件清单、内容和异常保护等价，再决定是否合并重复分组或扫描。暂存阶段的读量变化不直接折算成端到端耗时。

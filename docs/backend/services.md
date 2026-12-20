@@ -4,13 +4,13 @@
 
 ## 1. 当前能力
 
-[单件设备](../../src/astrophoto_new/services/equipment/devices.py)与[设备组合](../../src/astrophoto_new/services/equipment/setups.py)分别提供 list、get、create、update、usage、deletion_impact 和 delete。通过[工作台 HTTP](http.md#设备与组合)和[内置 MCP](mcp.md#设备操作)调用同一绑定。 [素材服务](../../src/astrophoto_new/services/assets/service.py)负责资料、文件页、来源与统计，[媒体服务](../../src/astrophoto_new/services/media/)编排预检、受理、发布和恢复。
+[单件设备](../../src/astrophoto/services/equipment/devices.py)与[设备组合](../../src/astrophoto/services/equipment/setups.py)分别提供 list、get、create、update、usage、deletion_impact 和 delete。通过[工作台 HTTP](http.md#设备与组合)和[内置 MCP](mcp.md#设备操作)调用同一绑定。 [素材服务](../../src/astrophoto/services/assets/service.py)负责资料、文件页、来源与统计，[媒体服务](../../src/astrophoto/services/media/)编排预检、受理、发布和恢复。
 
 以设备退役为例，更新单件状态后，组合仍然保留原设备 ID。再次读取组合时按当前成员状态计算阻止与警告。组合自身的启停意图、版本和成员关系保持原值。
 
 ## 2. 装配与生命周期
 
-[Application](../../src/astrophoto_new/app.py) 将运行身份绑定到 [build_services](../../src/astrophoto_new/services/__init__.py)。存储验证根和库身份后，构造本次绑定使用的 Database 和服务集合。各服务共享当前库，设备与素材各自绑定签名上下文。测试显式传入的工厂替换默认工厂。
+[Application](../../src/astrophoto/app.py) 将运行身份绑定到 [build_services](../../src/astrophoto/services/__init__.py)。存储验证根和库身份后，构造本次绑定使用的 Database 和服务集合。各服务共享当前库，设备与素材各自绑定签名上下文。测试显式传入的工厂替换默认工厂。
 
 - HTTP 在请求绑定内使用 `ctx.storage.services`。MCP 在实际执行时通过 `app.storage.acquire()` 借用一次服务。构造目录时不借库。
 - 每次操作独立打开 Session。服务不保存请求、会话或上一次操作的 ORM 对象。将阻塞调用交给已有工作线程，持有租约直到实际工作结束。关闭顺序见[应用与宿主](runtime.md#取消与关闭)。
@@ -20,11 +20,11 @@
 | 位置 | 决定什么 |
 |---|---|
 | [共享模型](schemas.md) | 哪些字段可提交、哪些可显式清空、公开结果必须包含什么 |
-| [领域规则](../../src/astrophoto_new/services/equipment/rules.py) | 在给定的成员、状态和历史事实下，哪些变更允许原位执行 |
+| [领域规则](../../src/astrophoto/services/equipment/rules.py) | 在给定的成员、状态和历史事实下，哪些变更允许原位执行 |
 | Service | 何时读哪些事实、如何合并、拒绝或提交，如何提供回读依据 |
 | [Repository](database.md#设备-repository) | 如何筛选、排序、统计、批量读取和替换关系 |
-| [结果投影](../../src/astrophoto_new/services/equipment/projections.py) | 将已加载字段转换为公开结果，不额外查询 |
-| [数据库会话](../../src/astrophoto_new/database/session.py) | 取得写锁、验证库身份、提交或回滚、发布已登记的通知 |
+| [结果投影](../../src/astrophoto/services/equipment/projections.py) | 将已加载字段转换为公开结果，不额外查询 |
+| [数据库会话](../../src/astrophoto/database/session.py) | 取得写锁、验证库身份、提交或回滚、发布已登记的通知 |
 
 ### 何时拆分实现
 
@@ -51,12 +51,12 @@
 
 在一个 `database.read()` 快照内完成统计、父记录分页、成员批读及结果构造。列表返回摘要，详情使用有序成员 ID。组合按自身状态筛选，停用成员仍可参与搜索。匹配一个成员时仍返回完整组合。
 
-[签名上下文](../../src/astrophoto_new/services/equipment/tokens.py)负责校验游标。Repository 只接收验证后的末项键。切换库、资源、筛选或排序后重新查询。每一页有独立快照，不能假设多次请求期间数据冻结。
+[签名上下文](../../src/astrophoto/services/equipment/tokens.py)负责校验游标。Repository 只接收验证后的末项键。切换库、资源、筛选或排序后重新查询。每一页有独立快照，不能假设多次请求期间数据冻结。
 
 ## 5. 创建与差量更新
 
 1. 创建时写入领域名称键，flush 后取得 SQLite 分配的整数 ID。仅把对应名称唯一约束冲突映射为 name_taken。数据库其他错误沿原路径传播。
-2. 修改在写事务内用 [require_profile](../../src/astrophoto_new/services/equipment/persistence.py) 取得当前记录，先核对 expected_version，再根据最新引用及历史做判断。即使输入与当前值相同，过期版本仍然冲突。
+2. 修改在写事务内用 [require_profile](../../src/astrophoto/services/equipment/persistence.py) 取得当前记录，先核对 expected_version，再根据最新引用及历史做判断。即使输入与当前值相同，过期版本仍然冲突。
 3. 确定目标后登记 `tx.reference = {"resource_id": item.id}`。无变化分支也会经过事务退出时的提交步骤，需要保留同一个回读 ID。
 4. 合并明确字段。相机规格整体赋值，原位改动 JSON 字典可能不会被 ORM 识别。普通字段用 Session.is_modified 判断净变化。无变化返回详情，不增加版本、不登记通知。
 
@@ -101,7 +101,7 @@
 
 ## 10. 验证方法
 
-先用[纯规则测试](../../tests_new/unit/services/equipment/)说明规则，再用[临时 SQLite](../../tests_new/integration/services/equipment/)验证正式业务结果。锁竞争、确定提交失败、未知提交和通知丢失分开构造。进程内关闭排空通过[实际服务绑定](../../tests_new/integration/host/test_equipment_services.py)验证。每类证据的边界见[测试规范](../testing.md#跨阶段验收)。
+先用[纯规则测试](../../tests/unit/services/equipment/)说明规则，再用[临时 SQLite](../../tests/integration/services/equipment/)验证正式业务结果。锁竞争、确定提交失败、未知提交和通知丢失分开构造。进程内关闭排空通过[实际服务绑定](../../tests/integration/host/test_equipment_services.py)验证。每类证据的边界见[测试规范](../testing.md#跨阶段验收)。
 
 ## 11. 接入下一项业务
 

@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import stat
+import sys
 import tempfile
 import tomllib
 import zipfile
@@ -16,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_FILES = {
     "__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
-    "locales/zh/nodeDefs.json", "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md",
+    "locales/zh/nodeDefs.json", "src/astrophoto/__init__.py", "src/astrophoto/host/extension.py",
+    "src/astrophoto/mcp/operations/projects.py", "src/astrophoto/mcp/operations/assets.py", "src/astrophoto/mcp/operations/equipment.py",
+    "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md",
+    "src/astrophoto/mcp/skills/assets/SKILL.md", "src/astrophoto/mcp/skills/projects/SKILL.md",
 }
 STABLE_SEMVER = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
 
@@ -96,14 +100,6 @@ def allowed_file(name: str) -> bool:
         return False
     if parts[0] == "locales":
         return name.endswith(".json")
-    if parts[0] == "js":
-        return name.startswith("js/assets/") and not name.endswith((".js", ".py"))
-    if name.startswith("src/astrophoto/mcp/skills/"):
-        return True
-    if "runtime" in parts and not name.startswith("src/astrophoto/mcp/"):
-        return False
-    if name.startswith("src/astrophoto_software/"):
-        return len(parts) >= 4 and "frontend" not in parts and name.endswith(".py")
     return name.startswith("src/astrophoto/") and name.endswith(".py")
 
 
@@ -125,9 +121,14 @@ def check_registry(path: Path, version: str, root: Path = ROOT) -> list[str]:
         if not any(name.startswith("src/astrophoto/") and name.endswith(".py") for name in names):
             raise ValueError("Missing Registry runtime source: src/astrophoto/")
 
-        source = metadata(root)["project"]
-        project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]
-        if project["version"] != version or project != source:
+        for name in names - {"pyproject.toml"}:
+            content = archive.read(name)
+            if content != (root / name).read_bytes() or (name in REQUIRED_FILES and not content.strip()):
+                raise ValueError(f"Empty or modified Registry file: {name}")
+        config = metadata(root)
+        source = config["project"]
+        runtime = tomllib.loads(archive.read("pyproject.toml").decode())
+        if runtime != {"project": source, "tool": {"comfy": config["tool"]["comfy"]}} or source["version"] != version:
             raise ValueError("Registry pyproject.toml [project] differs from source metadata")
         if archive.read("requirements.txt").decode().splitlines() != source["dependencies"]:
             raise ValueError("Registry requirements.txt must match source dependencies")
@@ -161,6 +162,23 @@ def build_registry(output: Path, root: Path = ROOT) -> Path:
     return output
 
 
+def verify_install(path: Path) -> None:
+    """Load only the extracted extension, then compare the official CLI's staged payload."""
+    from comfy_cli.file_utils import zip_files
+
+    with tempfile.TemporaryDirectory(prefix="astrophoto-install-") as temp:
+        stage = Path(temp) / "extension"
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(stage)
+        subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tests/support/registry_entry.py")], cwd=stage, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=stage, check=True)
+        subprocess.run(["git", "-c", "core.autocrlf=false", "add", "--", *sorted({p.parts[0] for p in map(Path, registry_files())})], cwd=stage, check=True)
+        repacked = Path(temp) / "publish.zip"
+        with chdir(stage):
+            zip_files(str(repacked), includes=metadata(stage)["tool"]["comfy"]["includes"])
+        check_registry(repacked, check_versions())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,6 +190,7 @@ def main() -> None:
     registry.add_argument("--output", type=Path, default=ROOT / "dist/registry.zip")
     artifacts = sub.add_parser("artifacts")
     artifacts.add_argument("--registry", type=Path, required=True)
+    artifacts.add_argument("--verify-install", action="store_true")
     args = parser.parse_args()
     if args.command == "sync":
         print(sync_version(args.version))
@@ -182,6 +201,8 @@ def main() -> None:
     else:
         version = check_versions()
         names = check_registry(args.registry, version)
+        if args.verify_install:
+            verify_install(args.registry)
         print(f"Registry: {len(names)} files\n" + "\n".join(names))
 
 

@@ -1,0 +1,216 @@
+import pytest
+from pydantic import MISSING, ValidationError
+
+from astrophoto.schemas.assets import (
+    AssetFilters,
+    AssetPatch,
+    AssetQuery,
+    AssetSearchQuery,
+    AssetStatisticsQuery,
+    AssetSummary,
+    CaptureFieldsInput,
+    CaptureFieldsOutput,
+    FileQuery,
+)
+
+
+def test_asset_filters_preserve_omission_and_normalize_search():
+    filters = AssetFilters.model_validate({"q": "  NGC 7000  ", "media_type": ["sequence"]})
+    assert filters.q == "NGC 7000"
+    assert filters.media_type == ["sequence"]
+    assert filters.frame_type is MISSING
+    assert filters.calibration_state is MISSING
+    assert filters.model_dump() == {"media_type": ["sequence"], "q": "NGC 7000"}
+    assert AssetFilters(q="  ").q == ""
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("exposure_s", 0),
+        ("gain", float("nan")),
+        ("temperature_c", float("inf")),
+        ("bin", 1.5),
+        ("media_type", []),
+        ("media_type", ["sequence", "sequence"]),
+        ("frame_type", ["star"]),
+        ("role", ["master", "capture", "master"]),
+        ("calibration_state", ["calibrated", "unknown"]),
+        ("calibration_state", ["undeclared", "undeclared"]),
+        ("filter_id", [True]),
+        ("filter_id", [1, 1]),
+        ("q", "a\nb"),
+        ("q", "x" * 257),
+        ("camera_id", True),
+        ("camera_id", 0),
+        ("origin", None),
+    ],
+)
+def test_asset_filters_reject_invalid_values(field, value):
+    with pytest.raises(ValidationError):
+        AssetFilters.model_validate({field: value})
+
+
+def test_calibration_state_expresses_all_three_storage_values():
+    query = AssetFilters(calibration_state=["calibrated", "uncalibrated", "undeclared"])
+    assert query.calibration_state == ["calibrated", "uncalibrated", "undeclared"]
+
+
+def test_asset_query_and_mcp_search_have_distinct_page_defaults():
+    assert AssetQuery().model_dump() == {"q": "", "sort": "created", "direction": "desc", "limit": 50}
+    assert AssetSearchQuery().limit == 10
+    assert AssetSearchQuery(view="summary", limit=200).limit == 200
+    for fields in ({"limit": 0}, {"limit": 201}, {"limit": "10"}, {"sort": "original"}, {"direction": "up"}):
+        with pytest.raises(ValidationError):
+            AssetQuery.model_validate(fields)
+
+
+def test_asset_statistics_reuses_filters_without_pagination():
+    query = AssetStatisticsQuery(media_type=["image"], group_by="filter")
+    assert query.group_by == "filter"
+    with pytest.raises(ValidationError):
+        AssetStatisticsQuery(media_type=["image"], limit=5)
+
+
+def test_capture_window_requires_offsets_and_normalizes_to_utc():
+    query = AssetFilters(
+        captured_from="2026-10-01T22:00:00+08:00",
+        captured_before="2026-10-01T23:00:00+08:00",
+    )
+    assert query.captured_from == "2026-10-01T14:00:00.000000Z"
+    assert query.captured_before == "2026-10-01T15:00:00.000000Z"
+    for start, end in (
+        ("2026-10-01T12:00:00", "2026-10-01T13:00:00Z"),
+        ("2026-10-01T13:00:00Z", "2026-10-01T13:00:00Z"),
+        ("2026-10-01T14:00:00Z", "2026-10-01T13:00:00Z"),
+    ):
+        with pytest.raises(ValidationError):
+            AssetFilters(captured_from=start, captured_before=end)
+
+
+def test_file_query_requires_parent_version_and_one_position_cursor():
+    assert FileQuery(expected_version=3, start_position=2).start_position == 2
+    assert FileQuery(expected_version=3, after="next").after == "next"
+    for fields in (
+        {},
+        {"expected_version": 0},
+        {"expected_version": True},
+        {"expected_version": 1, "after": "page", "start_position": 0},
+        {"expected_version": 1, "start_position": -1},
+        {"expected_version": 1, "after": None},
+    ):
+        with pytest.raises(ValidationError):
+            FileQuery.model_validate(fields)
+
+
+def test_capture_fields_distinguish_missing_from_explicit_clear_and_zero():
+    fields = CaptureFieldsInput(gain=0, offset=0, target=None, captured_at="2026-10-01T22:00:00+08:00")
+    assert fields.gain == 0 and fields.offset == 0
+    assert fields.target is None
+    assert fields.captured_at == "2026-10-01T14:00:00.000000Z"
+    assert fields.exposure_s is MISSING
+    assert fields.model_dump() == {"target": None, "captured_at": "2026-10-01T14:00:00.000000Z", "gain": 0.0, "offset": 0.0}
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("exposure_s", 0),
+        ("gain", float("inf")),
+        ("offset", float("nan")),
+        ("iso", True),
+        ("bin", 0),
+        ("f_number", -1.0),
+        ("target", "  "),
+    ],
+)
+def test_capture_fields_reject_invalid_values(field, value):
+    with pytest.raises(ValidationError):
+        CaptureFieldsInput.model_validate({field: value})
+
+
+def test_asset_patch_keeps_false_null_zero_and_omission_distinct():
+    patch = AssetPatch(expected_version=2, is_calibrated=False, frame_type=None, capture_fields={"gain": 0})
+    assert patch.is_calibrated is False
+    assert patch.frame_type is None
+    assert patch.role is MISSING
+    assert patch.capture_fields.gain == 0
+    assert patch.capture_fields.offset is MISSING
+    assert patch.model_dump() == {
+        "expected_version": 2,
+        "frame_type": None,
+        "is_calibrated": False,
+        "capture_fields": {"gain": 0.0},
+        "historical": False,
+    }
+
+
+def test_asset_patch_requires_real_changes_and_equipment_basis():
+    with pytest.raises(ValidationError):
+        AssetPatch(expected_version=2)
+    with pytest.raises(ValidationError):
+        AssetPatch(expected_version=2, capture_fields={})
+    with pytest.raises(ValidationError):
+        AssetPatch(expected_version=2, camera_id=4)
+
+    patch = AssetPatch(
+        expected_version=2,
+        camera_id=4,
+        equipment_basis={"devices": [{"id": 4, "row_version": 1}]},
+    )
+    assert patch.equipment_basis.devices[0].id == 4
+    with pytest.raises(ValidationError):
+        AssetPatch(expected_version=2, name="Ha", equipment_basis={"devices": []})
+    with pytest.raises(ValidationError):
+        AssetPatch(expected_version=2, notes="text", confirmation="unused")
+    with pytest.raises(ValidationError):
+        AssetPatch(expected_version=2, frame_type="dark", confirmation="unused")
+
+
+def test_asset_patch_rejects_duplicate_equipment_versions_and_internal_fields():
+    with pytest.raises(ValidationError):
+        AssetPatch(
+            expected_version=2,
+            filter_id=5,
+            equipment_basis={"devices": [{"id": 5, "row_version": 1}, {"id": 5, "row_version": 1}]},
+        )
+    with pytest.raises(ValidationError):
+        AssetPatch.model_validate({"expected_version": 1, "name": "Ha", "asset_id": 9})
+
+
+def test_output_schema_requires_explicit_nullable_projection_and_omits_missing_capture_fields():
+    values = {
+        "id": 1,
+        "name": "Ha",
+        "media_type": "image",
+        "role": "capture",
+        "is_calibrated": False,
+        "frame_type": None,
+        "origin": "imported",
+        "row_version": 1,
+        "file_count": 1,
+        "excluded_count": 0,
+        "created_at_utc": "2026-10-01T14:00:00.000000Z",
+        "updated_at_utc": "2026-10-01T14:00:00.000000Z",
+        "target": None,
+        "captured_at": None,
+        "filter_id": None,
+        "gain": None,
+        "temperature_c": None,
+        "bin": None,
+        "primary_optics_name": None,
+        "camera_name": None,
+        "filter_name": None,
+        "exposure_s": None,
+        "total_exposure_s": None,
+        "unexcluded_exposure_s": None,
+        "match": None,
+    }
+    item = AssetSummary.model_validate({**values, "name_key": "internal"})
+    assert item.model_dump() == values
+    assert CaptureFieldsOutput(gain=0).model_dump() == {"gain": 0.0}
+    with pytest.raises(ValidationError):
+        AssetSummary.model_validate({key: value for key, value in values.items() if key != "is_calibrated"})
+    with pytest.raises(ValidationError):
+        AssetSummary.model_validate({**values, "id": True})
+    AssetSummary.model_json_schema(mode="serialization")

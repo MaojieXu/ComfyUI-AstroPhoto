@@ -12,10 +12,10 @@ import numpy as np
 from astropy.io import fits
 from sqlalchemy import select
 
-from astrophoto_new.core.config.preview import PreviewSettings
-from astrophoto_new.database.models import ManagedFile
-from astrophoto_new.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto_new.services.assets.preview import AssetPreviewService
+from astrophoto.core.config.preview import PreviewSettings
+from astrophoto.database.models import ManagedFile
+from astrophoto.schemas.media import HostPathsSource, MediaImportInput
+from astrophoto.services.assets.preview import AssetPreviewService
 from benchmark.support.async_bridge import AsyncBridge
 from benchmark.support.media import create_media, import_inline
 from benchmark.support.scenario import Scenario, ScenarioContext

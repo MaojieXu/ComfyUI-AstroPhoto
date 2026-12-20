@@ -41,7 +41,7 @@ def _run_node(context: ScenarioContext, *, filename: str, prefix: str) -> None:
             [
                 _pnpm(),
                 "-C",
-                str(ROOT / "src/frontend_new"),
+                str(ROOT / "src/frontend"),
                 "exec",
                 "vitest",
                 "run",
@@ -115,7 +115,7 @@ def run_browser(context: ScenarioContext) -> None:
             [
                 _pnpm(),
                 "-C",
-                str(ROOT / "src/frontend_new"),
+                str(ROOT / "src/frontend"),
                 "exec",
                 "vitest",
                 "run",

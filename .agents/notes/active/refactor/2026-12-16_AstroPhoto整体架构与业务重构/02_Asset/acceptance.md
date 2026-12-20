@@ -181,7 +181,7 @@
 
 ## 贯穿验收
 
-1. 记录工作树、实际宿主、运行时与库身份、样本和授权范围。先在独立测试库用已知 FITS 和目录样本核对原件指纹及预期像素。新后端 tests_new 分 unit、contract、integration，前端就近测试、tests/integration 与真实浏览器分开。具体 Software 样本和用例按其独立目录管理。
+1. 记录工作树、实际宿主、运行时与库身份、样本和授权范围。先在独立测试库用已知 FITS 和目录样本核对原件指纹及预期像素。新后端 tests 分 unit、contract、integration，前端就近测试、tests/integration 与真实浏览器分开。具体 Software 样本和用例按其独立目录管理。
 2. 由 UI 导入两帧，再从 MCP 查询操作、ID、文件顺序与版本；MCP 排除第二帧，工作台回读标记。经 UI 编辑备注，MCP 用旧版本更新失败。按原样导出，实际输出仍为两帧且摘要一致。
 3. 同一清单再次主动导入为另一序列。经授权删除第一份，复查第二份、源和导出。分别核对使用位置、事件、清理状态和首次使用保护。故障注入、清库与破坏性验证仅用隔离根。
 4. 正式 8188 与 8765 只在授权范围内做实际工作台和工具联调。确认实际前端资源、正式路由、工具目录与同一实例，记录用户核对的导航、导入、任务栏、详情和导出结果。没有真实运行就标未验证。
@@ -199,14 +199,14 @@
 
 | 阶段与落点 | 入口及重点 | 对应验收 |
 |---|---|---|
-| DB1 · tests_new/integration/database/test_schema.py、test_assets.py | 正式初始化与重开、三表及 CHECK、外键方向、删除来源保留结果。非空基数在登记事务验证，不声称单表 INSERT 可阻止空父行 | DB01～03 |
-| DB2 · tests_new/unit/domain/test_assets.py、unit/schemas/test_assets.py | 角色、三态、结构校验、主帧偏好、PATCH 缺省与 null、快照投影。只测本项目的组合约束 | DB04、DB08～09、AS70～74 |
-| DB3 · tests_new/integration/database/repositories/assets/ | 真实临时库，覆盖 SQL 过滤、空值翻页、匹配帧去重、曝光与计数、已停用身份、直接来源 | DB05～07、P2-03、AS76～78 |
-| 服务接入 · tests_new/integration/services/assets/ | 两个同版本写请求、无变化、确认过期、回滚、提交后通知以及 Q78 真实引用与历史标记分别裁决 | P2-10～11、AS81～86 |
-| HTTP · tests_new/contract/http/test_assets.py | 正式分组、目标头、方法与路径、逗号列表、完整返回与错误映射。按 H01～H14 只验证已注册路由 | P2-01、04、16 |
-| MCP · tests_new/contract/mcp/test_assets.py | 四入口、目录与实际参数、名称解析、compact 和统计、隐藏操作不可直调，失败给出可用恢复建议 | SK01～13 |
-| 前端 · 组件与 composable 同目录测试、src/frontend_new/tests/integration/ | 竞争请求、草稿、键盘、左右侧栏、分页失败、失效重读与未知提交。真实工作台由用户验收 | AS75、79～82、P2-19～20 |
-| 文件与联合 · tests_new/integration/storage/ 与独立媒体 Feature | 受管目录、错父、占用、补偿、中断、重启核账、两入口回读。外部原件和已交付副本不变 | AS58～69、P2-05～09、13～18 |
+| DB1 · tests/integration/database/test_schema.py、test_assets.py | 正式初始化与重开、三表及 CHECK、外键方向、删除来源保留结果。非空基数在登记事务验证，不声称单表 INSERT 可阻止空父行 | DB01～03 |
+| DB2 · tests/unit/domain/test_assets.py、unit/schemas/test_assets.py | 角色、三态、结构校验、主帧偏好、PATCH 缺省与 null、快照投影。只测本项目的组合约束 | DB04、DB08～09、AS70～74 |
+| DB3 · tests/integration/database/repositories/assets/ | 真实临时库，覆盖 SQL 过滤、空值翻页、匹配帧去重、曝光与计数、已停用身份、直接来源 | DB05～07、P2-03、AS76～78 |
+| 服务接入 · tests/integration/services/assets/ | 两个同版本写请求、无变化、确认过期、回滚、提交后通知以及 Q78 真实引用与历史标记分别裁决 | P2-10～11、AS81～86 |
+| HTTP · tests/contract/http/test_assets.py | 正式分组、目标头、方法与路径、逗号列表、完整返回与错误映射。按 H01～H14 只验证已注册路由 | P2-01、04、16 |
+| MCP · tests/contract/mcp/test_assets.py | 四入口、目录与实际参数、名称解析、compact 和统计、隐藏操作不可直调，失败给出可用恢复建议 | SK01～13 |
+| 前端 · 组件与 composable 同目录测试、src/frontend/tests/integration/ | 竞争请求、草稿、键盘、左右侧栏、分页失败、失效重读与未知提交。真实工作台由用户验收 | AS75、79～82、P2-19～20 |
+| 文件与联合 · tests/integration/storage/ 与独立媒体 Feature | 受管目录、错父、占用、补偿、中断、重启核账、两入口回读。外部原件和已交付副本不变 | AS58～69、P2-05～09、13～18 |
 
 ### C01～C08 补充样例
 

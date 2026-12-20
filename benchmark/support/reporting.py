@@ -97,22 +97,22 @@ def git_identity() -> dict[str, Any]:
 
 
 _LAYER_PATHS = {
-    "database": ("src/astrophoto_new/database", "benchmark/database", "benchmark/support"),
-    "storage": ("src/astrophoto_new/storage", "src/astrophoto_new/services/media/decoding", "benchmark/storage", "benchmark/support"),
-    "workflow": ("src/astrophoto_new/services", "src/astrophoto_new/database", "benchmark/workflow", "benchmark/support"),
-    "http": ("src/astrophoto_new/api", "src/astrophoto_new/services", "benchmark/http", "benchmark/support"),
-    "mcp": ("src/astrophoto_new/mcp", "src/astrophoto_new/services", "benchmark/mcp", "benchmark/support"),
+    "database": ("src/astrophoto/database", "benchmark/database", "benchmark/support"),
+    "storage": ("src/astrophoto/storage", "src/astrophoto/services/media/decoding", "benchmark/storage", "benchmark/support"),
+    "workflow": ("src/astrophoto/services", "src/astrophoto/database", "benchmark/workflow", "benchmark/support"),
+    "http": ("src/astrophoto/api", "src/astrophoto/services", "benchmark/http", "benchmark/support"),
+    "mcp": ("src/astrophoto/mcp", "src/astrophoto/services", "benchmark/mcp", "benchmark/support"),
     "frontend": (
-        "src/frontend_new",
+        "src/frontend",
         "benchmark/frontend",
         "benchmark/frontend/vitest.bench.config.mts",
         "benchmark/frontend/vitest.browser.bench.config.mts",
     ),
     "journeys": (
-        "src/astrophoto_new",
+        "src/astrophoto",
         "benchmark/journeys",
         "benchmark/support",
-        "tests_new/support/host",
+        "tests/support/host",
     ),
 }
 

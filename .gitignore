@@ -100,7 +100,8 @@ cookiecutter-pypackage-env/
 *.code-workspace
 
 # Frontend extension
-/js_new/
+/src/frontend/playwright-report/
+/src/frontend/test-results/
 /reference/
 node_modules/
 .env

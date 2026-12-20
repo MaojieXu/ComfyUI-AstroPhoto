@@ -245,7 +245,7 @@ point_components = (view, PointsSelector(view, points))
 2. **完成节点声明**。为节点、端口和参数填写中英文名称、说明及必要的调参提示。独立验证算法的数值结果，再接入文件读写。
 3. **登记分组**。在 [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) 的 `GROUPS` 中放入定义。例如 `("Integration", "叠加", (average.NODE, median_stack.NODE, sigma_stack.NODE))`。分组及组内顺序按元组排列，批量版本自动跟随单张节点。软件根名称由 `NAME` 提供。
 4. **传递分类翻译**。在 [bundle.py](../../src/astrophoto_software/basic_nodes/bundle.py) 从注册表生成 `category_labels=(NAME, *((en, zh) for en, zh, _ in GROUPS))`。分类按英文名称共享，同名分类的中文译名必须一致，否则生成器在写入前报错。
-5. **核对注册和翻译范围**。[翻译生成脚本](../../scripts/node_locales.py) 从 `astrophoto.nodes.registry.CORE_BUNDLE` 和 `astrophoto.software.bundles.get_software_bundles()` 收集声明。对该清单中的节点，从仓库根目录运行 `uv run python -m scripts.node_locales` 同步分类及中文节点词条，追加 `--check` 可只检查差异。新增软件目录不会自动进入清单。
+5. **核对注册和翻译范围**。当前未注册 Basic Nodes，旧生成脚本随历史源码保留。重新接入时从正式注册声明恢复生成与差异检查。现有工作台仍读取 `locales/`，不得用空注册结果覆盖。
 6. **区分独立注册和宿主接入**。用软件自身的注册测试核对 ID、端口、分组、参数和批量版本。未来接入宿主时，再核对发行文件、实际加载的节点列表、`/object_info` 和 `/api/i18n`，并用真实工作流检查预览与执行。生成词条不会注册宿主节点。
 
 ## 测试结构

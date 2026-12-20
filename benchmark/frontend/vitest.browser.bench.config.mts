@@ -1,9 +1,9 @@
 import { fileURLToPath } from 'node:url'
-import vue from '../../src/frontend_new/node_modules/@vitejs/plugin-vue/dist/index.mjs'
-import { playwright } from '../../src/frontend_new/node_modules/@vitest/browser-playwright/dist/index.js'
-import { alias } from '../../src/frontend_new/vite.config.mts'
+import vue from '../../src/frontend/node_modules/@vitejs/plugin-vue/dist/index.mjs'
+import { playwright } from '../../src/frontend/node_modules/@vitest/browser-playwright/dist/index.js'
+import { alias } from '../../src/frontend/vite.config.mts'
 
-const frontendRoot = fileURLToPath(new URL('../../src/frontend_new', import.meta.url))
+const frontendRoot = fileURLToPath(new URL('../../src/frontend', import.meta.url))
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 export default {

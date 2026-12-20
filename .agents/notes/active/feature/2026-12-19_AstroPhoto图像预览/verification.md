@@ -32,8 +32,8 @@
 
 ## S4～S6 · 接入与边界
 
-- [HTTP 专项](../../../../../tests_new/contract/http/test_asset_preview.py)与路由注册 7 项通过。并发两次同图只生成一次，预览前后受管文件指纹一致，文件移除后不返回缓存。覆盖版本、越界文件 ID 和未声明参数。
-- [缓存与帧定位](../../../../../tests_new/integration/services/assets/test_preview.py)及宿主入口 3 项通过。用替代生成器隔离检查断开、封面与指定帧共用、逐出及文件变化。未注入实际修复、换库或原生解码期间并发删除。
+- [HTTP 专项](../../../../../tests/contract/http/test_asset_preview.py)与路由注册 7 项通过。并发两次同图只生成一次，预览前后受管文件指纹一致，文件移除后不返回缓存。覆盖版本、越界文件 ID 和未声明参数。
+- [缓存与帧定位](../../../../../tests/integration/services/assets/test_preview.py)及宿主入口 3 项通过。用替代生成器隔离检查断开、封面与指定帧共用、逐出及文件变化。未注入实际修复、换库或原生解码期间并发删除。
 - 前端 8 文件 50 项通过，另 1 项 Chromium 卡片 JPEG 渲染通过。覆盖快速切换、迟到响应、URL 回收、重试、视频跳过及固定布局，组织页面使用模拟响应。类型检查、ESLint、Ruff、Vite 构建通过。
 - 原 8188 只读核对扩展入口、存储身份、能力、JS 和 CSS 哈希。无头 Chromium 从同源公开清单页发 GET 至浏览器解码完成，不包含 120 ms 悬停延时和绘制。单图 3 首请求 27.9 ms，后续 20 次 p50/p95 为 4.8/5.2 ms。序列 4 封面首次观测 5.2 ms，重复 4.3/4.6 ms。首请求并非保证冷盘。文件 5、6、7 均可读，三份 JPEG 摘要各异，封面与文件 5 一致。
 - 图片和联调摘要放在 .artifact/preview-report/，包括 comparison.png、live-4-cover.jpg 和 host.json。未操作用户页面，用户最终视觉确认与真实大规模压力实测未进行。
@@ -44,7 +44,7 @@
 
 ### 调用链与计数
 
-[前端](../../../../../src/frontend_new/src/features/assets/composables/useAssetPreview.ts) → [路由](../../../../../src/astrophoto_new/api/routes/asset_preview.py) → [预览服务](../../../../../src/astrophoto_new/services/assets/preview.py) → [受管读取](../../../../../src/astrophoto_new/storage/media/reading.py) → [图像生成](../../../../../src/astrophoto_new/services/media/preview.py)。当前缓存检查在打开文件之后，未命中在生成后再次解析目标。每次解析含库身份、素材、文件三条 SELECT。下表在计时外单独记录。
+[前端](../../../../../src/frontend/src/features/assets/composables/useAssetPreview.ts) → [路由](../../../../../src/astrophoto/api/routes/asset_preview.py) → [预览服务](../../../../../src/astrophoto/services/assets/preview.py) → [受管读取](../../../../../src/astrophoto/storage/media/reading.py) → [图像生成](../../../../../src/astrophoto/services/media/preview.py)。当前缓存检查在打开文件之后，未命中在生成后再次解析目标。每次解析含库身份、素材、文件三条 SELECT。下表在计时外单独记录。
 
 | 正式路径 | SELECT | open_read | render_preview | Python hashlib.sha256 |
 |---|---:|---:|---:|---:|

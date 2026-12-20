@@ -16,9 +16,9 @@ from astropy.io import fits
 from PIL import Image
 from sqlalchemy import select
 
-from astrophoto_new.database.models import Asset, ManagedFile
-from astrophoto_new.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto_new.services.media.decoding.ser import HEADER as SER_HEADER
+from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.schemas.media import HostPathsSource, MediaImportInput
+from astrophoto.services.media.decoding.ser import HEADER as SER_HEADER
 from benchmark.support.media import IsolatedMedia, create_media, import_inline
 from benchmark.support.scenario import Scenario, ScenarioContext
 
@@ -299,7 +299,7 @@ def _execute_rejection(context: ScenarioContext, sample: FormatSample, artifact_
                 )
 
                 def operation():
-                    from astrophoto_new.services.media.imports.preview import preview
+                    from astrophoto.services.media.imports.preview import preview
 
                     started = time.perf_counter()
                     plan = preview(media.runtime, request)
