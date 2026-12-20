@@ -4,7 +4,7 @@ AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一�
 
 ## 开发宿主边界
 
-[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 Application。仅当数据根是本仓库的 `.artifact/dev-home/.astrophoto` 时，`get_node_list()` 注册 `AstroPhotoCacheTest`（AstroPhoto 缓存测试）。该节点透传文本，用于验证[画布缓存目录](api/README.md#画布缓存目录)。其他数据根下节点列表仍为空。[Software 开发指南](modules/software.md)描述软件接入方法，具体节点以注册结果为准。
+[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 Application。仅当数据根是本仓库的 `.artifact/dev-home/.astrophoto` 时，`get_node_list()` 注册 `AstroPhotoCacheTest` 和 `AstroPhotoCacheRead` 等开发节点。前者透传文本并生成测试 FITS 与文本文件，后者按引用读取 FITS，用于验证[画布缓存目录](api/README.md#画布缓存目录)。同一开发根还加载 [SDK 测试包](../src/astrophoto/host/sdk_examples.py)，包含测试源、像素乘法及派生的批量节点和内部预览目标。其他数据根下节点列表仍为空。[Software 开发指南](modules/software.md)描述软件接入方法，具体节点以注册结果为准。
 
 [开发实例](development.md#开发实例)使用原 ComfyUI 的 8188 端口，加载由 `src/frontend/` 构建的 `js/`。内置 MCP 默认监听本机 8765，端口冲突时报告失败，不自动换端口。测试用 Probe 仅在隔离装配中注册。
 
@@ -22,3 +22,9 @@ AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一�
 2. 工作台从[状态接口](api/README.md#查询接口)取得运行时、存储身份和能力。Agent 通过 MCP 发现当前可用操作。MCP 直接使用注入的服务，不转发浏览器请求，也不另建业务库。
 3. 以修改设备为例，服务在取得当前库使用权后检查版本与引用，写入成功提交后才发布变更。前端核对目标后重读数据，保护有冲突的草稿。通知失败不撤销提交，回执不明确时按[错误契约](api/README.md#新后端-http-错误契约)核实。
 4. 受控关闭时停止接收新工作，等待在途操作释放使用权，再释放数据库、日志和根锁。只有宿主实际执行清理回调才能确认该流程运行，进程退出和端口释放不能证明这一点。
+
+## 声明式节点接入
+
+- [SDK](../src/astrophoto/node_sdk/__init__.py) 定义参数、端口、文案和执行函数。[宿主工厂](../src/astrophoto/host/sdk_nodes.py) 为每种注册项生成 V3 Schema。中文静态资源由 Registration.locale 投影。更新示例声明后可从仓库根用 `uv run --no-sync --directory src python -m astrophoto.node_sdk.locales` 更新中文 nodeDefs，测试核对生成内容。
+- [执行服务](../src/astrophoto/services/node_execution.py) 接收有序的受管素材成员或 NodeResult，分配临时输出、注入软件环境并在成功后整组发布。序列端口用成员编号保持顺序。单帧变换派生的批量节点对指定输入逐帧执行，任一失败整组放弃。素材选择节点和原生软件批处理留待后续。
+- [节点组件](../src/frontend/src/features/nodeEditor/NodeView.vue) 使用原生参数和[宿主绑定](../src/frontend/src/host/nodeWidgets.ts)。全局自动预览默认关闭，浏览器本地保存开关，开启后等待 300 ms 合并连续编辑。手动预览始终可用。当前只支持根画布 SDK 计算链。试算只在[临时 Prompt](../src/frontend/src/host/nodeTrial.ts) 中加入内部输出，前端从该次宿主 history 读取 PNG，取消等待不打断其他任务。序列暂显示首帧。专业查看器、真实入库与正式软件节点按后续批次接入。

@@ -1,3 +1,6 @@
+import NodeView from '@/features/nodeEditor/NodeView.vue'
+import { mountNode } from '@/host/nodeWidgets'
+import { isRecord } from '@/api/errors'
 import { hostNotifications } from '@/host/notifications'
 import { installBridge } from '@/host/workflow/bridge'
 import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
@@ -13,11 +16,32 @@ const id = 'astrophoto.sidebar'
 export function registerExtension(host: Host, client: ApiClient) {
   const catalog = catalogSource(nodeCatalog(client.transport))
   let cache: ReturnType<typeof observeCanvases> | undefined
+  const producers = new Map<string, number[]>()
   const ownedTypes = new Set<string>()
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
     afterConfigureGraph() { cache?.schedule() },
-    nodeCreated() { cache?.schedule() },
+    beforeRegisterNodeDef(_, data) {
+      const marker = data.input?.optional?.astrophoto_preview?.[1]
+      if (isRecord(marker) && Array.isArray(marker.astrophoto_ports))
+        producers.set(data.name, marker.astrophoto_ports.filter(Number.isInteger))
+    },
+    nodeCreated(node) {
+      const scope = node.widgets?.find(widget => widget.name === 'astrophoto_canvas_id')
+      if (scope) {
+        scope.hidden = true
+        scope.serialize = false
+        scope.serializeValue = async () => {
+          if (!cache) throw new Error('Canvas cache unavailable')
+          return cache.scope()
+        }
+      }
+      mountNode(NodeView, host, node, async () => {
+        if (!cache) throw new Error('Canvas cache unavailable')
+        return cache.scope()
+      }, producers)
+      cache?.schedule()
+    },
     beforeRegisterVueAppNodeDefs(defs) {
       catalog.publish(defs)
       ownedTypes.clear()
@@ -31,9 +55,9 @@ export function registerExtension(host: Host, client: ApiClient) {
       cache = observeCanvases(host, async body => {
         if (runtime.state.value.phase !== 'ready') await runtime.refresh()
         const target = runtime.availableStorageTarget('canvas_cache')
-        if (!target) return
+        if (!target) throw new Error('Canvas cache unavailable')
         const path = 'nodes' in body ? '/cache/sync' : '/cache/close'
-        await runtime.client.json(path, { method: 'POST', target, body })
+        return runtime.client.json(path, { method: 'POST', target, body })
       }, ownedTypes)
       observeTitleCommits(document, cache.schedule)
       host.api.addEventListener('reconnected', () => {

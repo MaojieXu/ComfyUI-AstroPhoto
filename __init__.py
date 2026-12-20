@@ -20,9 +20,19 @@ class AstroPhotoExtension(ComfyExtension):
 
         app = load_extension()
         if app.settings.data_home == Path(__file__).resolve().parent / ".artifact/dev-home/.astrophoto":
-            from astrophoto.host.cache_test_node import AstroPhotoCacheTest
+            from astrophoto.host.cache_test_node import AstroPhotoCacheRead, AstroPhotoCacheTest
 
-            self._nodes = (AstroPhotoCacheTest,)
+            from astrophoto.host.sdk_examples import examples
+            from astrophoto.host.sdk_nodes import build_node, preview_target
+            from astrophoto.node_sdk import register
+
+            AstroPhotoCacheTest.app = AstroPhotoCacheRead.app = app
+            self._nodes = (
+                AstroPhotoCacheTest,
+                AstroPhotoCacheRead,
+                *(build_node(app, entry) for entry in register(examples)),
+                preview_target(app),
+            )
         app.node_types = frozenset(node.define_schema().node_id for node in self._nodes)
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:

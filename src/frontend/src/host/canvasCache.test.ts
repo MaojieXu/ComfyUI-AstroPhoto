@@ -23,7 +23,7 @@ function setup() {
   const nodes: ReturnType<typeof node>[] = []
   const api = new EventTarget()
   const host = { api, extensionManager: { workflow }, rootGraphOrUndefined: { nodes }, isGraphReady: true }
-  const publish = vi.fn<(snapshot: Snapshot) => Promise<void>>().mockResolvedValue(undefined)
+  const publish = vi.fn<(snapshot: Snapshot) => Promise<unknown>>().mockResolvedValue({ canvas_id: 7 })
   vi.stubGlobal('window', { LiteGraph: { registered_node_types: {
     [owned]: { title: 'Default' }, MarkdownNote: { title: 'Markdown Note' },
   } } })
@@ -34,6 +34,29 @@ function setup() {
   }
   return { cache, nodes, workflow, publish, api, afterAction, change, other }
 }
+
+it('flushes a new node before prompt serialization and rejects closed scopes', async () => {
+  const { nodes, cache, publish, afterAction } = setup()
+  nodes.push(node(1))
+  expect(await cache.scope()).toBe(7)
+  expect(await cache.scope()).toBe(7)
+  expect(publish).toHaveBeenCalledTimes(1)
+  nodes.pop()
+  afterAction()
+  await expect(cache.scope()).rejects.toThrow()
+})
+
+it('rejects an unacknowledged scope and refreshes the number on reconnect', async () => {
+  const { nodes, cache, publish } = setup()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  nodes.push(node(1))
+  publish.mockResolvedValueOnce({ canvas_id: null })
+  await expect(cache.scope()).rejects.toThrow()
+  expect(await cache.scope()).toBe(7)
+  publish.mockResolvedValueOnce({ canvas_id: 8 })
+  cache.reconnect()
+  expect(await cache.scope()).toBe(8)
+})
 
 it('ignores empty, unloaded and ordinary tabs even with a misleading title', async () => {
   const { nodes, change, publish, other } = setup()
@@ -132,6 +155,7 @@ it('continues updating other canvases while one close fails and retries on the n
   let failures = 2
   publish.mockImplementation(async body => {
     if (body.canvas === 'night/M31' && failures-- > 0) throw new Error('locked')
+    return { canvas_id: 7 }
   })
   for (const id of [1, 2]) {
     nodes.push(node(id))
@@ -178,7 +202,7 @@ it('orders removal behind an outstanding write', async () => {
   const { nodes, afterAction, publish } = setup()
   nodes.push(node(1))
   let release!: () => void
-  publish.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+  publish.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ canvas_id: 7 }) }))
   await vi.advanceTimersByTimeAsync(80)
   nodes.pop()
   afterAction()

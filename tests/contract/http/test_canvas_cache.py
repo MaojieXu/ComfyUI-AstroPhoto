@@ -47,10 +47,11 @@ def test_cache_lifecycle(tmp_path):
             headers["Sec-Fetch-Site"] = "same-origin"
 
             async def sync(name, nodes):
-                await request(http, headers, "POST", "/cache/sync", 204, json={"canvas": name, "nodes": nodes})
+                result = await request(http, headers, "POST", "/cache/sync", 200, json={"canvas": name, "nodes": nodes})
+                return result["canvas_id"]
 
             canvas = tmp_path / "cache" / "Unsaved Workflow"
-            await sync(canvas.name, [])
+            assert await sync(canvas.name, []) is None
             assert not canvas.exists()
             await sync(canvas.name, None)
             assert not canvas.exists()
@@ -58,7 +59,8 @@ def test_cache_lifecycle(tmp_path):
             await sync(canvas.name, [ordinary])
             assert not canvas.exists()
             nodes = [{"name": "拉伸", "id": str(i), "type": "Registered"} for i in (2, 7)]
-            await sync(canvas.name, [*nodes, ordinary])
+            scope = await sync(canvas.name, [*nodes, ordinary])
+            assert isinstance(scope, int)
             assert (canvas / "AstroPhoto Cache Test #9").is_dir()
             await sync(canvas.name, nodes)
             marker = canvas / "拉伸 #2" / "keep"
@@ -69,7 +71,8 @@ def test_cache_lifecycle(tmp_path):
             await sync(canvas.name, None)
             assert marker.exists()
             rename = {"canvas": "M31", "previous": canvas.name, "nodes": [{"name": "Stretch", "id": "2", "type": "Registered"}]}
-            await request(http, headers, "POST", "/cache/sync", 204, json=rename)
+            renamed_scope = await request(http, headers, "POST", "/cache/sync", 200, json=rename)
+            assert renamed_scope == {"canvas_id": scope}
             assert not canvas.exists()
             renamed = canvas.parent / "M31"
             assert (renamed / "Stretch #2" / "keep").is_file()
@@ -154,7 +157,7 @@ def test_invalid_update_preserves_existing_directories(tmp_path):
             headers["Sec-Fetch-Site"] = "same-origin"
             node = {"name": "Load", "id": "1", "type": "Registered"}
             for canvas in ("A", "B"):
-                await request(http, headers, "POST", "/cache/sync", 204, json={"canvas": canvas, "nodes": [node]})
+                await request(http, headers, "POST", "/cache/sync", 200, json={"canvas": canvas, "nodes": [node]})
             for payload, status in [
                 ({"canvas": "A", "nodes": [node, node]}, 422),
                 ({"previous": "A", "canvas": "B", "nodes": [node]}, 409),

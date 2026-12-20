@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ..errors import ConfigurationError, FailureEvidence
+from .cache import CacheSettings
 from .database import DatabaseSettings
 from .logging import LoggingSettings
 from .media import MediaSettings
@@ -25,6 +26,7 @@ class AppSettings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    cache: CacheSettings = Field(default_factory=CacheSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     media: MediaSettings = Field(default_factory=MediaSettings)
     data_home: Path = Field(default_factory=_default_home)

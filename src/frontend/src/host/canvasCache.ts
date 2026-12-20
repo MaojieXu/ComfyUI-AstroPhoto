@@ -49,18 +49,19 @@ export function observeTitleCommits(root: Document, schedule: () => void) {
 }
 
 export function observeCanvases(
-  host: Host, publish: (snapshot: Snapshot) => Promise<void>, ownedTypes: ReadonlySet<string>,
+  host: Host, publish: (snapshot: Snapshot) => Promise<unknown>, ownedTypes: ReadonlySet<string>,
 ) {
   const store = host.extensionManager.workflow
   // Workflow objects survive host renames. Only readable names go over the wire.
   // A missing key means the host restored a tab but has not yet loaded its graph.
-  const tracked = new Map<Workflow, { canvas: string; key?: string }>()
+  const tracked = new Map<Workflow, { canvas: string; key?: string; id?: number }>()
   let activePath: string | undefined
-  let timer: ReturnType<typeof setTimeout>
+  let timer: ReturnType<typeof setTimeout> | undefined
   let pending = Promise.resolve()
   function schedule() {
     clearTimeout(timer)
     timer = setTimeout(() => {
+      timer = undefined
       // Serialize writes so a slow sync cannot recreate a closed tab.
       pending = pending.then(scan).catch((error: unknown) => {
         console.warn('AstroPhoto: canvas directory sync failed', error)
@@ -70,8 +71,11 @@ export function observeCanvases(
 
   async function send(body: Snapshot) {
     try {
-      await publish(body)
-      return true
+      const response = await publish(body)
+      if (!('nodes' in body)) return true
+      if (!isRecord(response) || typeof response.canvas_id !== 'number' || !Number.isSafeInteger(response.canvas_id))
+        throw new Error('Invalid canvas scope')
+      return response.canvas_id
     } catch (error) {
       console.warn('AstroPhoto: canvas directory sync failed', body.canvas, error)
       return false
@@ -116,7 +120,12 @@ export function observeCanvases(
     }
     for (const { workflow, body, key } of changes) {
       if (failedCloses.has(body.canvas)) continue
-      if (await send(body)) tracked.set(workflow, { canvas: body.canvas, key })
+      const id = await send(body)
+      if (typeof id === 'number') tracked.set(workflow, { canvas: body.canvas, key, id })
+      else {
+        const last = tracked.get(workflow)
+        if (last) tracked.set(workflow, { canvas: last.canvas, key: '' })
+      }
     }
   }
   host.api.addEventListener('graphChanged', schedule)
@@ -127,6 +136,20 @@ export function observeCanvases(
   schedule()
   return {
     schedule,
+    async scope() {
+      const workflow = store.activeWorkflow
+      if (!workflow || store.isBusy || host.configuringGraph) throw new Error('Canvas unavailable')
+      if (!tracked.get(workflow)?.id || timer) {
+        clearTimeout(timer)
+        timer = undefined
+        const request = pending.then(scan)
+        pending = request.catch(() => {})
+        await request
+      } else await pending
+      const id = tracked.get(workflow)?.id
+      if (!id || workflow !== store.activeWorkflow) throw new Error('Canvas changed or unavailable')
+      return id
+    },
     reconnect() {
       pending = pending.then(() => {
         for (const last of tracked.values()) if (last.key !== undefined) last.key = ''

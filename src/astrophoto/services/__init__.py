@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..core.config.cache import CacheSettings
 from ..database.session import Database
 from ..storage.layout import StorageLayout
 from ..storage.media import ManagedMediaFiles
@@ -37,6 +38,7 @@ def build_services(
     runtime_id: str,
     operation_runner: AssetOperationRunner,
     environment: Environment | None = None,
+    cache_settings: CacheSettings = CacheSettings(),
 ) -> Services:
     tokens = EquipmentTokens(runtime_id, database.instance_id)
     files = ManagedMediaFiles(layout)
@@ -57,5 +59,5 @@ def build_services(
         media,
         ProjectService(database, assets.tokens),
         AssetPreviewService(database, files, preferences=(lambda: environment.saved.values.preview()) if environment else None),
-        CanvasCache(layout.root),
+        CanvasCache(layout.root, cache_settings),
     )

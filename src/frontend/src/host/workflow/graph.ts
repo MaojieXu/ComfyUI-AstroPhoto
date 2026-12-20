@@ -1,3 +1,4 @@
+import { writeParameter } from '../nodeParameters'
 import type { ComfyApp, LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { isRecord } from '@/api/errors'
 
@@ -37,6 +38,8 @@ function configure(node: LGraphNode, args: Args) {
   const entries = Object.entries(isRecord(args.parameters) ? args.parameters : {})
   const changes = entries.map(([name, value]) => {
     const widget = required(node.widgets?.find(w => w.name === name), 'UNKNOWN_WIDGET: ' + name)
+    if (widget.serialize === false || name === 'astrophoto_canvas_id' || name === 'astrophoto_preview')
+      throw new Error('INVALID_WIDGET: ' + name)
     if (!(typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number')
       || (widget.value != null && typeof value !== typeof widget.value)) throw new Error('INVALID_WIDGET: ' + name)
     const options = widget.options
@@ -49,8 +52,7 @@ function configure(node: LGraphNode, args: Args) {
   if (args.position) node.pos = point(args.position)
   if (args.size) node.setSize(point(args.size))
   for (const { widget, value } of changes) {
-    widget.value = value
-    widget.callback?.(value, window.app?.canvas, node, node.pos)
+    writeParameter(node, widget, value)
   }
 }
 

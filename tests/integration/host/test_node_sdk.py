@@ -1,0 +1,169 @@
+"""Host-independent contract and real FITS round trips for the development bundle."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from astropy.io import fits
+
+from astrophoto.core.config.cache import CacheSettings
+from astrophoto.host.sdk_examples import examples, frames, image, result, source, transform
+from astrophoto.node_sdk import Batch, Input, Output, Parameter, Preview, Text, register
+from astrophoto.services.cache import CacheNode, CanvasCache, CanvasSnapshot
+from astrophoto.node_sdk.locales import export_locales
+from astrophoto.services.node_execution import execute_node
+
+entries = register(examples)
+
+
+def test_registration_and_translations(tmp_path):
+    assert len(entries) == 3
+    assert entries[1].inputs[0].kind == "image"
+    assert entries[2].inputs[0].kind == entries[2].outputs[0].kind == "sequence"
+    labels = json.loads((Path(__file__).parents[3] / "locales/zh/nodeDefs.json").read_text(encoding="utf-8"))
+    target = tmp_path / "nodeDefs.json"
+    target.write_text('{"Existing": {}}', encoding="utf-8")
+    export_locales(target, examples)
+    generated = json.loads(target.read_text(encoding="utf-8"))
+    assert generated["Existing"] == {}
+    for entry in entries:
+        assert generated[entry.node.node_id] == entry.locale()
+        assert labels[entry.node.node_id] == entry.locale()
+    label = Text("Test", "Test")
+    with pytest.raises(ValueError):
+        register(examples, examples)
+    with pytest.raises(ValueError):
+        replace(source, outputs=(image, image))
+    with pytest.raises(ValueError):
+        replace(transform, preview=Preview(image))
+    with pytest.raises(ValueError):
+        replace(transform, execution=Batch(Input.image("missing", label=label)))
+    with pytest.raises(ValueError):
+        Parameter.float("bad", label=label, default=11, max=10)
+    with pytest.raises(ValueError):
+        Parameter.choice("bad", label=label, default="a", options=("b",))
+    second = Input.image("reference", label=label)
+    twin = replace(transform, inputs=(*transform.inputs, second), outputs=(result, Output.image("extra", label=label)))
+    assert register(replace(examples, nodes=(twin,)))[1].inputs[1] is second
+
+
+@pytest.fixture
+def results(tmp_path):
+    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache.start(frozenset(e.node.node_id for e in entries))
+    cache.sync(
+        CanvasSnapshot(
+            canvas="SDK", nodes=[CacheNode(id=str(i), name="Test", type=e.node.node_id) for i, e in enumerate((*entries, entries[1]), 1)]
+        )
+    )
+    yield cache.results
+    cache.close()
+
+
+def test_trial_chain_formal_reuse_and_batch(results):
+    def run(i, preview=True, **kwargs):
+        return execute_node(entries[1 if i == 4 else i - 1], results, 1, str(i), kwargs, preview)
+
+    trial = run(1)
+    first = run(2, image=trial.output(image))
+    second = run(4, image=first.output(result))
+    with results.acquire(second.output(result), formal=False) as path:
+        assert fits.getdata(path).shape == (16, 16)
+    with pytest.raises(RuntimeError):
+        run(2, False, image=trial.output(image))
+    full = run(1, False)
+    assert run(1) == full
+    processed = run(2, False, image=full.output(image))
+    assert run(2, image=full.output(image)) == processed
+    other = run(2, image=full.output(image), factor=3)
+    with results.acquire(other.output(result), formal=False) as path:
+        assert fits.getdata(path).shape == (16, 16)
+    with results.acquire(processed.output(result)) as path:
+        assert fits.getdata(path).shape == (32, 32)
+    batch = run(3, False, image=full.output(frames))
+    members = batch.output(entries[2].outputs[0])
+    assert len(members) == 2
+    for i, ref in enumerate(members):
+        with results.acquire(ref) as path:
+            assert fits.getdata(path)[0, 0] == (2 + i) * 2
+    with pytest.raises(ValueError, match="canvas"):
+        run(2, image=replace(full.output(image), canvas_id=99))
+
+
+def test_failed_batch_keeps_complete_generation(results):
+    full = execute_node(entries[0], results, 1, "1", {}, False)
+    params = {"image": full.output(frames)}
+    good = execute_node(entries[2], results, 1, "3", params, False)
+    count = 0
+
+    def fail(ctx):
+        nonlocal count
+        count += 1
+        if count == 2:
+            raise RuntimeError("second member")
+        transform.backend(ctx)
+
+    entry = replace(entries[2], node=replace(entries[2].node, backend=fail))
+    with pytest.raises(RuntimeError, match="second member"):
+        execute_node(entry, results, 1, "3", dict(params, factor=3), False)
+    assert execute_node(entries[2], results, 1, "3", params, False) == good
+
+
+def test_trial_invalidated_when_reused_formal_disappears(results):
+    full = execute_node(entries[0], results, 1, "1", {}, False)
+    stamp = results.fingerprint(1, "1", "preview", (2,), node_type=source.node_id)
+    with results.acquire(full.output(image)) as path:
+        pass
+    path.unlink()
+    assert results.fingerprint(1, "1", "preview", (2,), node_type=source.node_id) != stamp
+    assert execute_node(entries[0], results, 1, "1", {}, True).kind == "preview"
+
+
+def test_queued_source_cannot_replace_another_type(tmp_path):
+    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache.start(frozenset(e.node.node_id for e in entries))
+
+    def sync(first):
+        return cache.sync(
+            CanvasSnapshot(
+                canvas="SDK",
+                nodes=[
+                    CacheNode(id="1", name="Same", type=first.node_id),
+                    CacheNode(id="2", name="Source", type=source.node_id),
+                ],
+            )
+        ).canvas_id
+
+    try:
+        assert sync(source) == sync(transform) == 1
+        results = cache.results
+        original = execute_node(entries[0], results, 1, "2", {}, False)
+        inputs = {"image": original.output(image)}
+        current = execute_node(entries[1], results, 1, "1", inputs, False)
+        used = results.used
+        with pytest.raises(RuntimeError, match="type changed"):
+            execute_node(entries[0], results, 1, "1", {}, False)
+        with pytest.raises(RuntimeError, match="type changed"):
+            with results.begin(1, "1", "output", (), 0, node_type=source.node_id):
+                pytest.fail("Stale writer admitted")
+        assert results.used == used
+        assert execute_node(entries[1], results, 1, "1", inputs, False) == current
+        assert not list(cache.root.rglob("temp"))
+    finally:
+        cache.close()
+
+
+def test_source_reclaims_only_idle_trial_at_publish(results):
+    trial = execute_node(entries[0], results, 1, "1", {}, True)
+    # Three 32x32 float FITS files, one header and two data blocks each.
+    limit = 3 * 3 * 2880
+    results.settings = CacheSettings(cache_limit_bytes=limit, minimum_free_bytes=0)
+    with results.acquire(trial.output(image), formal=False) as path:
+        with pytest.raises(OSError, match="Insufficient"):
+            execute_node(entries[0], results, 1, "1", {}, False)
+        assert path.is_file()
+    full = execute_node(entries[0], results, 1, "1", {}, False)
+    assert full.kind == "output"
+    assert not path.exists()
+    assert results.used == limit

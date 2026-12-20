@@ -1,8 +1,65 @@
 {
+  "AstroPhotoSdkSource": {
+    "display_name": "SDK 测试源",
+    "description": "生成单张图像和两帧序列。",
+    "inputs": {
+      "level": {
+        "name": "亮度"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "图像"
+      },
+      "1": {
+        "name": "序列"
+      }
+    }
+  },
+  "AstroPhotoSdkMultiply": {
+    "display_name": "SDK 像素乘法",
+    "description": "按系数缩放像素值。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "factor": {
+        "name": "乘法系数"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
+      }
+    }
+  },
+  "AstroPhotoSdkMultiplyBatch": {
+    "display_name": "批量SDK 像素乘法",
+    "description": "按系数缩放像素值。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "factor": {
+        "name": "乘法系数"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
+      }
+    }
+  },
+  "AstroPhotoCacheRead": {
+    "display_name": "AstroPhoto 缓存读取测试",
+    "description": "按引用读取测试图像，返回计算批次、图像尺寸和像素值。",
+    "inputs": { "image": { "name": "图像" } }
+  },
   "AstroPhotoCacheTest": {
     "display_name": "AstroPhoto 缓存测试",
-    "description": "原样输出输入的文本，用于测试画布中节点缓存目录的创建和清理。",
+    "description": "原样输出文本，生成测试 FITS 和文本文件，验证正式计算与预览缓存。",
     "inputs": {
+      "mode": { "name": "计算模式" },
       "value": {
         "name": "文本"
       }

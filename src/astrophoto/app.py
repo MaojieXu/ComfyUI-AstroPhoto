@@ -45,7 +45,13 @@ class Application[T]:
             settings.data_home,
             services
             if services is not None
-            else partial(build_services, runtime_id=runtime_id, operation_runner=self.media_operations, environment=environment),
+            else partial(
+                build_services,
+                runtime_id=runtime_id,
+                operation_runner=self.media_operations,
+                environment=environment,
+                cache_settings=settings.cache,
+            ),
             database_settings=settings.database,
             on_change=partial(publish_change, runtime_id) if publish_change else None,
         )
@@ -66,6 +72,12 @@ class Application[T]:
     @property
     def stopping(self) -> bool:
         return self._stopping
+
+    @property
+    def node_cache(self) -> CanvasCache:
+        if self._cache is None or not self._cache.available:
+            raise RuntimeError("Node cache is unavailable")
+        return self._cache
 
     @property
     def cache_available(self) -> bool:

@@ -1,6 +1,6 @@
 """Asset-owned file queries. Files are always scoped through their owner."""
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from ...models.assets import Asset, ManagedFile
@@ -11,12 +11,12 @@ def get_file(session: Session, asset_id: int, file_id: int) -> ManagedFile | Non
     return session.scalar(select(ManagedFile).where(ManagedFile.asset_id == asset_id, ManagedFile.id == file_id))
 
 
-def _file_counts(asset_id: int):
-    return select(func.count(), func.count().filter(ManagedFile.excluded.is_(True))).where(ManagedFile.asset_id == asset_id)
+def _file_counts() -> tuple[ColumnElement[int], ColumnElement[int]]:
+    return func.count(), func.count().filter(ManagedFile.excluded.is_(True))
 
 
 def file_totals(session: Session, asset_id: int) -> tuple[int, int, int]:
-    statement = _file_counts(asset_id).add_columns(func.coalesce(func.sum(ManagedFile.size_bytes), 0))
+    statement = select(*_file_counts(), func.coalesce(func.sum(ManagedFile.size_bytes), 0)).where(ManagedFile.asset_id == asset_id)
     total, excluded, size = session.execute(statement).one()
     return total, excluded, size
 
@@ -35,7 +35,7 @@ def list_files(
     and intentionally leaves the full file count and exclusion count unchanged.
     """
     base = select(ManagedFile).where(ManagedFile.asset_id == asset.id)
-    total, excluded_count = session.execute(_file_counts(asset.id)).one()
+    total, excluded_count = session.execute(select(*_file_counts()).where(ManagedFile.asset_id == asset.id)).one()
     if after is not None:
         base = base.where(ManagedFile.position > after)
     elif start_position is not None:
@@ -47,3 +47,12 @@ def list_files(
         items.pop()
         next_key = items[-1].position
     return AssetFilesPage(asset.id, asset.row_version, items, total, excluded_count, next_key)
+
+
+def node_members(session: Session, asset_ids: set[int], file_ids: set[int]) -> dict[int, tuple[Asset, ManagedFile]]:
+    statement = (
+        select(Asset, ManagedFile)
+        .join(ManagedFile, ManagedFile.asset_id == Asset.id)
+        .where(Asset.id.in_(asset_ids), ManagedFile.id.in_(file_ids))
+    )
+    return {row.id: (asset, row) for asset, row in session.execute(statement)}

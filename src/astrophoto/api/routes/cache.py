@@ -2,7 +2,7 @@
 
 from typing import cast
 
-from ...services.cache import CacheInventory, CanvasName, CanvasSnapshot
+from ...services.cache import CacheInventory, CanvasName, CanvasScope, CanvasSnapshot
 from ..dependencies import require_services
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..router import JsonRoute
@@ -38,7 +38,6 @@ def routes() -> list[JsonRoute]:
             body_model=CanvasSnapshot,
             body_required=True,
             action=lambda ctx, data: require_services(ctx).cache.sync(cast(CanvasSnapshot, data.body)),
-            status=204,
-            response_model=None,
+            response_model=CanvasScope,
         ),
     ]
