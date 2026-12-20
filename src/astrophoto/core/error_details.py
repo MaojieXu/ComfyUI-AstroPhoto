@@ -22,6 +22,7 @@ _MESSAGES = {
     ErrorCode.UNAUTHORIZED_CANVAS_OPERATION: "Access to this canvas operation was denied.",
     ErrorCode.TARGET_INSTANCE_MISMATCH: "The target instance has changed. Refresh before continuing.",
     ErrorCode.STORAGE_NOT_OPEN: "Storage is not open.",
+    ErrorCode.CACHE_UNAVAILABLE: "Canvas cache is unavailable until the next successful startup.",
     ErrorCode.ASSET_FILE_UNAVAILABLE: "A registered asset file is missing, unreadable or changed.",
     ErrorCode.REVISION_CONFLICT: "The record has changed. Review the current version before saving.",
     ErrorCode.RESOURCE_NOT_FOUND: "The requested resource was not found.",
@@ -102,12 +103,12 @@ def _public_details(exc: AstroPhotoError, public_fields: frozenset[str]) -> dict
             return {"fields": safe}
     if exc.code == ErrorCode.INVALID_REQUEST:
         public: dict[str, object] = {}
-        if reason == "ambiguous_session" and isinstance(details.get("candidates"), list):
+        if reason == "ambiguous_session" and isinstance(candidates := details.get("candidates"), list):
             # Only session selector labels belong in a response. Never pass through raw records.
             public["reason"] = reason
             public["candidates"] = [
                 {key: item.get(key) for key in ("id", "observing_date", "location")}
-                for item in details["candidates"][:10]
+                for item in candidates[:10]
                 if isinstance(item, Mapping)
             ]
         for key in ("location", "validation_type"):

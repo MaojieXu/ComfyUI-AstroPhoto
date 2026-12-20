@@ -2,13 +2,14 @@ from collections.abc import Awaitable, Callable
 
 from ...app import Application
 from ...schemas.common import Empty
-from ...schemas.status import Capability, McpDetails, McpStatus, PreviewPreferences, Status, StorageStatus
-from ..dependencies import Scope
+from ...schemas.status import ApplicationState, Capability, McpDetails, McpStatus, PreviewPreferences, Status, StorageStatus
+from ..dependencies import RequestContext, Scope
 from ..middleware.security import AccessPolicy, BrowserTarget
+from ..request import JsonInput
 from ..router import JsonRoute
 
 
-def snapshot(app: Application, mcp: McpStatus, groups: tuple[str, ...] = ()) -> Status:
+def snapshot[T](app: Application[T], mcp: McpStatus, groups: tuple[str, ...] = ()) -> Status:
     state, identity, reason = app.storage.snapshot()
     storage = StorageStatus.model_validate(
         {
@@ -17,6 +18,7 @@ def snapshot(app: Application, mcp: McpStatus, groups: tuple[str, ...] = ()) -> 
             **({"reason_code": reason} if state == "unavailable" and reason == "storage_in_use" else {}),
         }
     )
+    overall: ApplicationState
     if app.stopping:
         overall = "stopping"
     elif state == "opening":
@@ -30,6 +32,8 @@ def snapshot(app: Application, mcp: McpStatus, groups: tuple[str, ...] = ()) -> 
     capabilities = {
         key: Capability(available=True) if available else Capability(available=False, reason_code=unavailable) for key in groups
     }
+    if available and "canvas_cache" in capabilities and not app.cache_available:
+        capabilities["canvas_cache"] = Capability(available=False, reason_code="cache_unavailable")
     preview = None
     if app.environment:
         current = app.environment.saved
@@ -42,8 +46,8 @@ def snapshot(app: Application, mcp: McpStatus, groups: tuple[str, ...] = ()) -> 
     return Status(preview=preview, status=overall, runtime_id=app.runtime.runtime_id, storage=storage, mcp=mcp, capabilities=capabilities)
 
 
-def status_route(
-    app: Application, summary: Callable[[], McpStatus] = lambda: McpStatus(status="stopped"), *, groups: tuple[str, ...] = ()
+def status_route[T](
+    app: Application[T], summary: Callable[[], McpStatus] = lambda: McpStatus(status="stopped"), *, groups: tuple[str, ...] = ()
 ) -> JsonRoute:
     return JsonRoute(
         method="GET",
@@ -58,7 +62,7 @@ def status_route(
     )
 
 
-def runtime_routes(app: Application, groups: tuple[str, ...] = ()) -> list[JsonRoute]:
+def runtime_routes[T](app: Application[T], groups: tuple[str, ...] = ()) -> list[JsonRoute]:
     listener = app.listener
     if listener is None:
         return [status_route(app, groups=groups)]
@@ -73,7 +77,7 @@ def runtime_routes(app: Application, groups: tuple[str, ...] = ()) -> list[JsonR
 def mcp_routes(details: Callable[[], McpDetails], retry: Callable[[], Awaitable[Status]]) -> tuple[JsonRoute, JsonRoute]:
     """Only register when a listener controller is supplied."""
 
-    async def retry_listener(ctx, call) -> Status:
+    async def retry_listener(ctx: RequestContext, call: JsonInput) -> Status:
         return await retry()
 
     return (

@@ -303,6 +303,7 @@
   "softwareHint": "管理处理软件与可用节点",
   "softwarePending": "新版工作台暂未接入软件开关。节点库按宿主当前注册状态显示。",
   "nodeFailure": "无法读取节点目录",
+  "nodeAddFailed": "无法将节点添加到画布。",
   "findProjects": "搜索项目…",
   "Results": "处理结果",
   "all": "全部类型",

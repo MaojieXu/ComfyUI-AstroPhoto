@@ -4,11 +4,12 @@ from collections.abc import Sequence
 
 from ..app import Application
 from .router import Route
-from .routes import asset_preview, assets, equipment, equipment_setups, media, media_management, projects
+from .routes import asset_preview, assets, cache, equipment, equipment_setups, media, media_management, projects
 from .routes.environment import environment_routes
 from .routes.status import runtime_routes
 
 _GROUPS = {
+    "canvas_cache": cache.routes,
     "equipment": equipment.routes,
     "equipment_setups": equipment_setups.routes,
     "asset_statistics": assets.statistics_routes,

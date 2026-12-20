@@ -43,6 +43,7 @@ dev = [
     "tomli-w>=1,<2",
     "ruff>=0.11,<1",
     "comfy-cli>=1.16,<2",
+    "mypy>=1.19.1,<2",
 ]
 
 [tool.uv]

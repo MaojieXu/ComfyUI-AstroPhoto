@@ -16,6 +16,7 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   dispose = undefined
+  vi.unstubAllGlobals()
 })
 
 function setup(extra = 0, items = catalog) {
@@ -63,6 +64,121 @@ function setup(extra = 0, items = catalog) {
     events.dispatchEvent(new CustomEvent(bookmarkSetting + '.change', { detail: { value: next } }))
   } }
 }
+
+it('floats a half-size schema preview without creating a node and removes it on cancellation', async () => {
+  setup()
+  const createNode = vi.fn()
+  const nodeData = {
+    inputs: {
+      image: { type: 'IMAGE' }, value: { type: 'STRING', default: 'Sky' },
+      hidden: { type: 'STRING', advanced: true }, mode: { type: 'COMBO', options: ['Fast', 'Full'] },
+    },
+    outputs: [{ name: 'MASK' }],
+  }
+  vi.stubGlobal('app', {
+    isGraphReady: true, canvas: { graph: {}, state: {}, canvas: document.createElement('canvas') },
+    widgets: { STRING: vi.fn(), COMBO: vi.fn() },
+  })
+  vi.stubGlobal('LiteGraph', { createNode, registered_node_types: { A: { nodeData } } })
+  await page.getByText('Core', { exact: true }).click()
+  const row = page.getByRole('treeitem', { name: /Alpha/ }).element()
+  const dataTransfer = new DataTransfer()
+  const hideImage = vi.spyOn(dataTransfer, 'setDragImage')
+  const start = () => row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer, clientX: 70, clientY: 110 }))
+  const preview = () => document.querySelector<HTMLElement>('.astrophoto-node-drag-preview')
+  start()
+  await expect.poll(() => preview()?.textContent).toBe('AlphaimageMASKvalueSkymodeFast')
+  expect(hideImage).toHaveBeenCalledOnce()
+  expect(dataTransfer.getData('application/x-comfy-node')).toBe('A')
+  const card = preview()!.firstElementChild!
+  expect(card.getBoundingClientRect().width).toBe(175)
+  expect(getComputedStyle(card).opacity).toBe('0.8')
+  expect(getComputedStyle(preview()!).pointerEvents).toBe('none')
+  expect(preview()!.getBoundingClientRect()).toMatchObject({ x: 82, y: 122 })
+  for (const x of [90, 200, 240]) {
+    row.dispatchEvent(new DragEvent('dragover', { bubbles: true, clientX: x, clientY: 130 }))
+  }
+  await expect.poll(() => preview()?.getBoundingClientRect().x).toBe(252)
+  expect(preview()!.getBoundingClientRect().y).toBe(142)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  await expect.poll(preview).toBeNull()
+  start()
+  await expect.poll(preview).not.toBeNull()
+  row.dispatchEvent(new DragEvent('dragend', { bubbles: true }))
+  await expect.poll(preview).toBeNull()
+  expect(createNode).not.toHaveBeenCalled()
+})
+
+it('drags catalog and bookmark leaves onto the current canvas exactly once per drop', async () => {
+  const { panel, external } = setup()
+  const canvas = document.createElement('canvas')
+  canvas.tabIndex = 0
+  canvas.style.cssText = 'position:fixed;right:0;top:0;width:130px;height:180px;'
+  panel.append(canvas)
+  const graph = { add: vi.fn() }
+  const changeTracker = { captureCanvasState: vi.fn() }
+  const extensionManager = { workflow: { activeWorkflow: { changeTracker } } }
+  const node = { id: 42 }
+  const createNode = vi.fn(() => node)
+  const selectItems = vi.fn()
+  const convertEventToCanvasOffset = vi.fn(() => [25, 70])
+  vi.stubGlobal('app', { isGraphReady: true, extensionManager, canvas: { canvas, graph, state: {}, selectItems, convertEventToCanvasOffset } })
+  vi.stubGlobal('LiteGraph', { createNode })
+  const folder = page.getByRole('treeitem', { name: 'Core', exact: true })
+  await expect.element(folder).not.toHaveAttribute('draggable')
+  await folder.click()
+  const row = page.getByRole('treeitem', { name: /Alpha/ })
+  await expect.element(row).toHaveAttribute('draggable', 'true')
+  await userEvent.dragAndDrop(row, folder)
+  expect(createNode).not.toHaveBeenCalled()
+  await userEvent.dragAndDrop(row, canvas)
+  expect(document.querySelector('.astrophoto-node-drag-preview')).toBeNull()
+  expect(createNode).toHaveBeenCalledExactlyOnceWith('A', 'Alpha', { pos: [25, 70] })
+  expect(graph.add).toHaveBeenCalledExactlyOnceWith(node)
+  expect(selectItems).toHaveBeenCalledExactlyOnceWith([node])
+  expect(document.activeElement).toBe(canvas)
+  external(['A'])
+  const saved = page.getByRole('tree', { name: 'Bookmarked nodes' }).getByText('Alpha')
+  await expect.element(saved).toBeVisible()
+  await userEvent.dragAndDrop(saved, canvas)
+  expect(graph.add).toHaveBeenCalledTimes(2)
+  expect(changeTracker.captureCanvasState).toHaveBeenCalledTimes(2)
+})
+
+it('rejects host panels over the canvas but allows the Vue node layer', async () => {
+  const { panel } = setup()
+  const container = panel.appendChild(document.createElement('div'))
+  container.id = 'graph-canvas-container'
+  container.style.cssText = 'position:fixed;right:0;top:0;width:130px;height:180px'
+  const canvas = container.appendChild(document.createElement('canvas'))
+  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'
+  const overlay = container.appendChild(document.createElement('div'))
+  overlay.style.cssText = 'position:absolute;inset:0'
+  const graph = { add: vi.fn() }
+  const createNode = vi.fn(() => ({}))
+  const captureCanvasState = vi.fn()
+  vi.stubGlobal('app', {
+    isGraphReady: true, extensionManager: { workflow: { activeWorkflow: { changeTracker: { captureCanvasState } } } },
+    canvas: { canvas, graph, state: {}, selectItems: vi.fn(), convertEventToCanvasOffset: () => [0, 0] },
+  })
+  vi.stubGlobal('LiteGraph', { createNode })
+  await page.getByText('Core', { exact: true }).click()
+  const row = page.getByRole('treeitem', { name: /Alpha/ })
+  for (const id of ['bottom-panel', 'graph-canvas-panel']) {
+    overlay.id = id
+    await userEvent.dragAndDrop(row, overlay)
+    expect(createNode).not.toHaveBeenCalled()
+    expect(captureCanvasState).not.toHaveBeenCalled()
+  }
+  overlay.id = ''
+  overlay.dataset.testid = 'transform-pane'
+  const target = overlay.appendChild(document.createElement('div'))
+  target.className = 'lg-node'
+  target.style.height = '100%'
+  await userEvent.dragAndDrop(row, target)
+  expect(graph.add).toHaveBeenCalledOnce()
+  expect(captureCanvasState).toHaveBeenCalledOnce()
+})
 
 it('bookmarks a node and reflects external changes in the favorites panel', async () => {
   const { set, external, panel } = setup()

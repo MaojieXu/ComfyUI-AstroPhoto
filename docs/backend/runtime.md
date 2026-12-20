@@ -4,7 +4,7 @@
 
 ## 入口与所有权
 
-[根入口](../../__init__.py)导出 ComfyUI V3 扩展及 `./js`。当前节点列表为空。加载过程如下。
+[根入口](../../__init__.py)导出 ComfyUI V3 扩展及 `./js`。节点注册范围见[开发宿主边界](../architecture.md#开发宿主边界)。加载过程如下。
 
 1. 宿主调用 on_load。[host/extension.py](../../src/astrophoto/host/extension.py) 读取 PromptServer 实例及部署参数，装配 Application、监听器和[正式路由批次](../../src/astrophoto/api/registry.py)。路由表冻结前安装，重复加载复用同一应用，遇到归属冲突停止装配。
 2. aiohttp cleanup_ctx 启动 [Application](../../src/astrophoto/app.py)。每次装配创建独立 runtime_id。工作线程打开[存储](storage.md)，持锁且确认根归属后才初始化日志。

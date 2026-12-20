@@ -5,6 +5,7 @@ from pydantic import Field
 
 from .common import OutputModel
 
+type ApplicationState = Literal["starting", "ready", "degraded", "stopping"]
 type ListenerState = Literal["stopped", "starting", "running", "failed", "stopping"]
 type ListenerConfigField = Literal["port", "graceful_shutdown_seconds"]
 
@@ -34,7 +35,7 @@ class PreviewPreferences(OutputModel):
 
 class Status(OutputModel):
     preview: PreviewPreferences | None = Field(default=None, exclude_if=lambda value: value is None)
-    status: Literal["starting", "ready", "degraded", "stopping"]
+    status: ApplicationState
     runtime_id: str
     storage: StorageStatus
     mcp: McpStatus

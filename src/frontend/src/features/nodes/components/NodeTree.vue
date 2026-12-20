@@ -1,18 +1,34 @@
 <!-- Bookmark actions from ComfyUI_frontend c62d747 TreeExplorerV2 and TreeExplorerV2Node (GPL-3.0). -->
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { startNodeDrag } from '@/host/nodeDrag'
+import { useHostNotifications } from '@/host/notifications'
 import TreeExplorerV2 from '@/shared/components/comfyui/TreeExplorerV2.vue'
 import {
   Button, ContextMenuContent, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger,
   MenuItems, menuContentClass, type MenuItem,
 } from '@/shared/ui'
 import { useNodeBookmarks } from '../composables/useNodeBookmarks'
+import NodeDragPreview from './comfyui/NodeDragPreview.vue'
 import type { NodeLibraryItem, TreeNode } from '../model/types'
 
 defineProps<{ root: TreeNode; label: string }>()
 const expandedKeys = defineModel<string[]>('expandedKeys', { required: true })
 const { t } = useI18n()
+const notify = useHostNotifications()
+const preview = shallowRef<{ id: string; title: string; x: number; y: number }>()
+let drag: AbortController | undefined
+function dragNode(node: TreeNode, event: DragEvent) {
+  if (!node.data || node.type !== 'node') return
+  drag?.abort()
+  drag = startNodeDrag(event, node.data.id, node.label, () => notify?.('error', t('nodeAddFailed')))
+  if (!drag) return
+  preview.value = { id: node.data.id, title: node.label, x: event.clientX, y: event.clientY }
+  drag.signal.addEventListener('abort', () => { preview.value = undefined }, { once: true })
+}
+onBeforeUnmount(() => drag?.abort())
+onDeactivated(() => drag?.abort())
 const { isBookmarked, toggleBookmark } = useNodeBookmarks()
 const menuOpen = ref(false)
 const target = shallowRef<NodeLibraryItem>()
@@ -33,11 +49,13 @@ function preventEmptyContextMenu(event: Event) {
 </script>
 
 <template>
+  <NodeDragPreview v-if="preview" v-bind="preview" />
   <ContextMenuRoot :modal="false" @update:open="menuOpen = $event">
     <ContextMenuTrigger as-child>
       <TreeExplorerV2
         v-model:expanded-keys="expandedKeys"
         :root
+        :drag-node="dragNode"
         :aria-label="label"
         @contextmenu.capture="target = undefined"
         @pointerdown.capture="target = undefined"
@@ -71,6 +89,8 @@ function preventEmptyContextMenu(event: Event) {
 </template>
 
 <style scoped>
+:deep([draggable="true"]) { cursor: grab; }
+:deep([draggable="true"]:active) { cursor: grabbing; }
 .bookmark:focus-visible { opacity: 1; }
 @media (hover: none) { .bookmark { opacity: 1; } }
 </style>

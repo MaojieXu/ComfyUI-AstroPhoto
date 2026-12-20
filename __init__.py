@@ -13,13 +13,20 @@ WEB_DIRECTORY = "./js"
 
 
 class AstroPhotoExtension(ComfyExtension):
+    _nodes: tuple[type[io.ComfyNode], ...] = ()
+
     async def on_load(self) -> None:
         from astrophoto.host.extension import load_extension
 
-        load_extension()
+        app = load_extension()
+        if app.settings.data_home == Path(__file__).resolve().parent / ".artifact/dev-home/.astrophoto":
+            from astrophoto.host.cache_test_node import AstroPhotoCacheTest
+
+            self._nodes = (AstroPhotoCacheTest,)
+        app.node_types = frozenset(node.define_schema().node_id for node in self._nodes)
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
-        return []
+        return list(self._nodes)
 
 
 async def comfy_entrypoint() -> AstroPhotoExtension:

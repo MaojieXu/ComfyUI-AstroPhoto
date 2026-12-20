@@ -22,6 +22,7 @@ function setupHost() {
     ui: { settings },
     registerExtension: vi.fn(),
     extensionManager: {
+      workflow: { openWorkflows: [] },
       toast, dialog: { confirm },
       getSidebarTabs: () => tabs,
       registerSidebarTab: (tab: typeof tabs[number]) => tabs.push(tab),

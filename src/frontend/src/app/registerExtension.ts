@@ -1,4 +1,6 @@
 import { hostNotifications } from '@/host/notifications'
+import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
+import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import type { ApiClient } from '@/api/client'
 import type { Host } from '@/host/types'
 import { catalogSource, nodeCatalog } from '@/host/nodeCatalog'
@@ -9,14 +11,34 @@ const id = 'astrophoto.sidebar'
 
 export function registerExtension(host: Host, client: ApiClient) {
   const catalog = catalogSource(nodeCatalog(client.transport))
+  let cache: ReturnType<typeof observeCanvases> | undefined
+  const ownedTypes = new Set<string>()
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
+    afterConfigureGraph() { cache?.schedule() },
+    nodeCreated() { cache?.schedule() },
     beforeRegisterVueAppNodeDefs(defs) {
       catalog.publish(defs)
+      ownedTypes.clear()
+      for (const node of catalog.snapshot.value ?? []) ownedTypes.add(node.id)
+      cache?.schedule()
     },
     setup() {
       const manager = host.extensionManager
       if (manager.getSidebarTabs().some(tab => tab.id === id)) return
+      const runtime = useRuntimeStatus(client.transport, ['POST /cache/sync', 'POST /cache/close'])
+      cache = observeCanvases(host, async body => {
+        if (runtime.state.value.phase !== 'ready') await runtime.refresh()
+        const target = runtime.availableStorageTarget('canvas_cache')
+        if (!target) return
+        const path = 'nodes' in body ? '/cache/sync' : '/cache/close'
+        await runtime.client.json(path, { method: 'POST', target, body })
+      }, ownedTypes)
+      observeTitleCommits(document, cache.schedule)
+      host.api.addEventListener('reconnected', () => {
+        runtime.invalidate()
+        cache?.reconnect()
+      })
       // The extension outlives the sidebar, including reconnects while it is closed.
       host.api.addEventListener('reconnected', catalog.invalidate)
       const getLocale = () => manager.setting.get('Comfy.Locale') || navigator.language

@@ -12,13 +12,14 @@ from tests.support.listener import available_port
 
 
 @pytest.fixture
-def fake_host(monkeypatch):
+def fake_host(monkeypatch, tmp_path):
     host = web.Application()
     server = SimpleNamespace(app=host, routes=web.RouteTableDef(), send_sync=lambda event, data: None)
     args = SimpleNamespace(listen="127.0.0.1", port=available_port(), multi_user=False, enable_cors_header=None)
     monkeypatch.setitem(sys.modules, "comfy_api.latest", SimpleNamespace(ComfyExtension=object, io=SimpleNamespace(ComfyNode=object)))
     monkeypatch.setitem(sys.modules, "comfy.cli_args", SimpleNamespace(args=args))
     monkeypatch.setitem(sys.modules, "server", SimpleNamespace(PromptServer=SimpleNamespace(instance=server)))
+    monkeypatch.setitem(sys.modules, "folder_paths", SimpleNamespace(get_system_user_directory=lambda name: tmp_path / name))
     monkeypatch.setattr(sys, "path", sys.path.copy())
     return server, args
 
@@ -71,6 +72,7 @@ def test_project_entry_reserves_host_port_before_site_start(tmp_path, monkeypatc
     async def exercise():
         extension = await entry.comfy_entrypoint()
         await extension.on_load()
+        assert await extension.get_node_list() == []
         await (await entry.comfy_entrypoint()).on_load()
         assert len(server.app.cleanup_ctx) == 1
         server.app.add_routes(server.routes)

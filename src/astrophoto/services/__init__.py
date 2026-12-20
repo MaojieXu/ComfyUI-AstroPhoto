@@ -9,6 +9,7 @@ from ..storage.layout import StorageLayout
 from ..storage.media import ManagedMediaFiles
 from .assets import AssetService, AssetTokens
 from .assets.preview import AssetPreviewService
+from .cache import CanvasCache
 from .environment import Environment
 from .equipment.devices import EquipmentService
 from .equipment.setups import EquipmentSetupService
@@ -26,6 +27,7 @@ class Services:
     media: MediaRuntime
     projects: ProjectService
     preview: AssetPreviewService
+    cache: CanvasCache
 
 
 def build_services(
@@ -55,4 +57,5 @@ def build_services(
         media,
         ProjectService(database, assets.tokens),
         AssetPreviewService(database, files, preferences=(lambda: environment.saved.values.preview()) if environment else None),
+        CanvasCache(layout.root),
     )

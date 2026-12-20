@@ -21,6 +21,8 @@
         >
           <TreeExplorerV2Node
             :style="{ height: rowHeight + 'px', boxSizing: 'border-box' }"
+            :draggable="dragNode && item.value.type === 'node' ? true : undefined"
+            @dragstart="dragNode?.(item.value as TreeEntry<T>, $event)"
             @pointerenter="preview(item.value as TreeEntry<T>, $event)"
             @focusin="preview(item.value as TreeEntry<T>, $event)"
             @pointerleave="emit('preview', undefined, $event.currentTarget)"
@@ -55,7 +57,10 @@ import { TreeRoot, TreeVirtualizer } from '@/shared/ui'
 import type { TreeEntry } from './treeTypes'
 import TreeExplorerV2Node from './TreeExplorerV2Node.vue'
 
-defineProps<{ root: TreeEntry<T> }>()
+defineProps<{
+  root: TreeEntry<T>
+  dragNode?: (node: TreeEntry<T>, event: DragEvent) => void
+}>()
 const expandedKeys = defineModel<string[]>('expandedKeys', { required: true })
 const emit = defineEmits<{
   nodeClick: [node: TreeEntry<T>, event: MouseEvent]

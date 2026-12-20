@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
+from typing import cast
 from uuid import uuid4
 
 from .core.concurrency import run_blocking
@@ -12,7 +13,8 @@ from .core.logging import SessionLog, configure_logging, fallback
 from .database.session import ChangeScope, Database
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
-from .services import build_services
+from .services import Services, build_services
+from .services.cache import CanvasCache
 from .services.environment import Environment
 from .services.media.recovery.startup import recover_startup
 from .services.media.runner import AssetOperationRunner
@@ -50,6 +52,8 @@ class Application[T]:
             runtime_id, trusted_local, storage_request=self.storage.request, operation=self.operation, logging=settings.logging
         )
         self._log: SessionLog | None = None
+        self._cache: CanvasCache | None = None
+        self.node_types: frozenset[str] = frozenset()
         self._started = False
         self._lifecycle = asyncio.Lock()
         self._stopping = False
@@ -61,6 +65,10 @@ class Application[T]:
     def stopping(self) -> bool:
         return self._stopping
 
+    @property
+    def cache_available(self) -> bool:
+        return self._cache is not None and self._cache.available
+
     async def start(self) -> None:
         async with self._lifecycle:
             if self._stopping:
@@ -70,7 +78,8 @@ class Application[T]:
             try:
                 await run_blocking(self._open, source="app")
                 self._started = True
-                if self._stopping:
+                # stop_accepting can run while the storage worker is opening.
+                if self.stopping:
                     self.storage.stop_accepting()
                 elif self.listener:
                     self.listener.start()
@@ -86,7 +95,11 @@ class Application[T]:
             return
         if self.production_services:
             with self.storage.acquire() as binding:
-                recover_startup(binding.services.media)
+                # Only the production branch uses build_services as its factory.
+                services = cast(Services, binding.services)
+                recover_startup(services.media)
+                services.cache.start(self.node_types)
+                self._cache = services.cache
         try:
             session = configure_logging(self.settings, self.runtime.runtime_id)
         except OSError:
@@ -148,6 +161,9 @@ class Application[T]:
             raise asyncio.CancelledError
 
     def _release(self) -> None:
+        if self._cache is not None:
+            self._cache.close()
+            self._cache = None
         stage = "close_database"
         try:
             self.storage.close_database()
