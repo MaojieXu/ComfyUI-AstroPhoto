@@ -80,12 +80,15 @@ def probe(path: Path, expected_media_type: AssetMediaType, *, original_name: str
             else:
                 facts, raster_warnings = probe_raster(source, source_format, header, size)
                 warnings += raster_warnings
+            source_bit_depth = facts.media_properties.get("source_bit_depth", facts.bit_depth)
+            if not isinstance(source_bit_depth, int) or isinstance(source_bit_depth, bool):
+                source_bit_depth = facts.bit_depth
             return ProbeResult(
                 "to_fits",
                 source_format,
                 "fits",
                 facts.pixel_representation,
-                facts.bit_depth,
+                source_bit_depth,
                 raster_linearity(source_format),
                 facts.media_properties,
                 estimated_fits_size(facts),

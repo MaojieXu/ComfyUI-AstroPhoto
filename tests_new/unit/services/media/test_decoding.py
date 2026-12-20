@@ -1,12 +1,15 @@
+import mmap
 import struct
 import warnings
 
+import imagecodecs
 import numpy as np
 import pytest
 import tifffile
 from astropy.io import fits
 from astropy.utils.exceptions import AstropyUserWarning
 from PIL import Image, ImageCms
+from tests_new.support.image_samples import write_palette_alpha_tiff, write_partial_apng, write_png16
 
 from astrophoto_new.services.media.decoding import (
     MediaDecodeError,
@@ -14,6 +17,7 @@ from astrophoto_new.services.media.decoding import (
     convert_to_fits,
     probe,
 )
+from astrophoto_new.services.media.decoding.formats import RAW_EXTENSIONS
 
 
 def convert(source, destination, *, max_decoded_bytes):
@@ -71,6 +75,52 @@ def test_fits_probe_reads_primary_structure_without_changing_source(tmp_path):
     assert result.facts.pixel_representation == "mono"
     assert result.facts.sample_type == "uint16" and result.facts.bit_depth == 16
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "dtype,bscale,bzero,blank",
+    [("int16", 0.5, 100.0, True), ("float32", 2.0, -10.0, False)],
+)
+def test_fits_nonstandard_scaling_and_blank_preserve_raw_samples(tmp_path, dtype, bscale, bzero, blank):
+    source = tmp_path / "scaled.fit"
+    destination = tmp_path / "scaled.fits"
+    pixels = np.array([-32768, -2, 0, 1, 42, 32767], dtype=dtype).reshape(2, 3)
+    hdu = fits.PrimaryHDU(pixels)
+    hdu.header["BSCALE"] = bscale
+    hdu.header["BZERO"] = bzero
+    if blank:
+        hdu.header["BLANK"] = 0
+    hdu.writeto(source)
+
+    checked = probe(source, "image")
+    converted = convert(source, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.supported
+    assert checked.source_bit_depth == pixels.dtype.itemsize * 8
+    assert checked.facts is not None and checked.facts.sample_type == dtype
+    assert converted.facts.bit_depth == pixels.dtype.itemsize * 8
+    assert converted.facts.sample_type == dtype
+    with fits.open(destination) as hdus:
+        assert np.array_equal(hdus[0].data, pixels)
+        assert not {"BSCALE", "BZERO", "BLANK"} & set(hdus[0].header)
+
+
+def test_fits_standard_unsigned_with_blank_preserves_unsigned_samples(tmp_path):
+    source = tmp_path / "unsigned.fit"
+    destination = tmp_path / "unsigned.fits"
+    pixels = np.array([[0, 1, 32768, 65535]], dtype=np.uint16)
+    hdu = fits.PrimaryHDU(pixels)
+    hdu.header["BLANK"] = 0
+    hdu.writeto(source)
+
+    checked = probe(source, "image")
+    convert(source, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.supported
+    assert checked.facts is not None and checked.facts.sample_type == "uint16"
+    with fits.open(destination) as hdus:
+        assert np.array_equal(hdus[0].data, pixels)
+        assert "BLANK" not in hdus[0].header
 
 
 def test_truncated_fits_payload_is_blocked(tmp_path):
@@ -219,6 +269,111 @@ def test_tiff_conversion_preserves_16_bit_channel_order(tmp_path):
         assert np.array_equal(actual, pixels)
 
 
+def test_tiff_float16_widens_losslessly_to_float32(tmp_path):
+    source = tmp_path / "float16.tif"
+    destination = tmp_path / "float16.fits"
+    pixels = np.array(
+        [0.0, -0.0, np.finfo(np.float16).smallest_subnormal, 1.5, 65504.0, np.inf, -np.inf, np.nan],
+        dtype=np.float16,
+    ).reshape(2, 4)
+    tifffile.imwrite(source, pixels, photometric="minisblack")
+
+    checked = probe(source, "image")
+    converted = convert(source, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.supported
+    assert checked.source_bit_depth == 16
+    assert checked.facts is not None and checked.facts.sample_type == "float32"
+    assert checked.estimated_decoded_bytes == pixels.astype(np.float32).nbytes
+    assert converted.facts.bit_depth == 32 and converted.facts.sample_type == "float32"
+    with fits.open(destination) as hdus:
+        actual = hdus[0].data
+        assert actual.dtype.name == "float32"
+        np.testing.assert_array_equal(actual, pixels.astype(np.float32))
+
+
+def test_tiff_palette_expands_to_lossless_uint16_rgb(tmp_path):
+    source = tmp_path / "palette.tif"
+    destination = tmp_path / "palette.fits"
+    indices = np.array([[0, 1], [2, 3]], dtype=np.uint8)
+    colormap = np.zeros((3, 256), dtype=np.uint16)
+    colormap[:, 0] = [0x1234, 0x2345, 0x3456]
+    colormap[:, 1] = [0x1235, 0x2346, 0x3457]
+    colormap[:, 2] = [0x1236, 0x2347, 0x3458]
+    colormap[:, 3] = [0x1237, 0x2348, 0x3459]
+    tifffile.imwrite(source, indices, photometric="palette", colormap=colormap)
+
+    checked = probe(source, "image")
+    converted = convert(source, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.supported
+    assert checked.source_bit_depth == 8
+    assert checked.facts is not None
+    assert (checked.facts.channels, checked.facts.bit_depth, checked.facts.sample_type) == (3, 16, "uint16")
+    assert converted.facts.channels == 3 and converted.facts.bit_depth == 16
+    with fits.open(destination) as hdus:
+        np.testing.assert_array_equal(hdus[0].data, colormap[:, indices])
+
+
+@pytest.mark.parametrize("dtype,entries", [("<u4", 256), ("<u2", 257)])
+def test_palette_rejects_wrong_type_or_size(tmp_path, dtype, entries):
+    source = tmp_path / "invalid.tif"
+    colors = np.zeros((3, entries), dtype=dtype)
+    if colors.itemsize == 4:
+        colors[0, 0] = 65536
+    write_palette_alpha_tiff(source, colors)
+    assert probe(source, "image").blockers == ("pixel_mode_not_supported",)
+
+
+def test_tiff_palette_with_alpha_expands_to_uint16_rgba(tmp_path):
+    source = tmp_path / "palette-alpha.tif"
+    destination = tmp_path / "palette-alpha.fits"
+    colormap = np.zeros((3, 256), dtype="<u2")
+    colormap[:, 0] = [0x1234, 0x2345, 0x3456]
+    colormap[:, 1] = [0x1235, 0x2346, 0x3457]
+    colormap[:, 2] = [0x1236, 0x2347, 0x3458]
+    colormap[:, 3] = [0x1237, 0x2348, 0x3459]
+    indices, alpha = write_palette_alpha_tiff(source, colormap)
+    checked = probe(source, "image")
+    converted = convert(source, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.supported
+    assert checked.source_bit_depth == 8
+    assert checked.facts is not None
+    assert (checked.facts.channels, checked.facts.bit_depth, checked.facts.sample_type) == (4, 16, "uint16")
+    assert converted.facts.channels == 4
+    expected = np.concatenate((colormap[:, indices], alpha.astype(np.uint16)[None, ...]), axis=0)
+    with fits.open(destination) as hdus:
+        np.testing.assert_array_equal(hdus[0].data, expected)
+
+
+def test_multichannel_raw_rejected_before_copy(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    import rawpy
+    from tests_new.support.image_samples import write_dng
+
+    source = tmp_path / "multi.dng"
+    write_dng(source)
+    facts = probe(source, "image").facts
+    visible = SimpleNamespace(ndim=3, copy=lambda: pytest.fail("Unexpected multi-channel copy"))
+    monkeypatch.setattr(rawpy, "imread", lambda _: nullcontext(SimpleNamespace(raw_image_visible=visible)))
+    with pytest.raises(MediaDecodeError, match="raw_layout_unsupported"):
+        convert_to_fits(source, facts=facts, max_decoded_bytes=1024**2)
+
+
+def test_expanded_raw_extensions_route_to_libraw(tmp_path):
+    items = {item.source_format for item in capabilities() if item.media_type == "image"}
+    assert {suffix[1:] for suffix in RAW_EXTENSIONS} <= items
+    for suffix in (".3fr", ".ari", ".erf", ".kdc", ".mrw", ".x3f"):
+        source = tmp_path / f"capture{suffix}"
+        source.write_bytes(b"not a decodable raw")
+        result = probe(source, "image")
+        assert result.source_format == suffix[1:]
+        assert result.action == "blocked" and result.blockers == ("raw_not_supported",)
+
+
 def test_probe_does_not_change_process_warning_filters(tmp_path):
     source = tmp_path / "small.png"
     Image.fromarray(np.zeros((2, 2), dtype=np.uint8), mode="L").save(source)
@@ -306,18 +461,97 @@ def test_decode_budget_is_checked_before_conversion(tmp_path):
     assert not destination.exists()
 
 
-@pytest.mark.parametrize("color,channels", [(2, 3), (6, 4)])
-def test_high_precision_color_png_is_blocked_before_pillow_conversion(tmp_path, color, channels):
-    import zlib
-
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
+@pytest.mark.parametrize("color,channels", [(2, 3), (4, 2), (6, 4)])
+def test_high_precision_color_png_preserves_channels_and_low_bits(tmp_path, color, channels):
     path = tmp_path / "precision.png"
-    header = struct.pack(">IIBBBBB", 2, 1, 16, color, 0, 0, 0)
-    pixels = b"\0" + b"\x12\x34" * channels + b"\x12\x35" * channels
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
-    assert probe(path, "image").blockers == ("pixel_mode_not_supported",)
+    values = np.array([[0x1234, 0x2345, 0x3456, 0x4567], [0x1235, 0x2346, 0x3457, 0x4568]], dtype=np.uint16)[:, :channels].reshape(
+        1, 2, channels
+    )
+    write_png16(path, color, values)
+
+    checked = probe(path, "image")
+    destination = tmp_path / "precision.fits"
+    converted = convert(path, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.supported
+    assert checked.facts is not None
+    assert (checked.facts.channels, checked.facts.bit_depth, checked.facts.sample_type) == (channels, 16, "uint16")
+    assert converted.facts.channels == channels and converted.facts.bit_depth == 16
+    with fits.open(destination) as hdus:
+        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(values, -1, 0))
+
+
+def test_16_bit_rgb_png_transparency_expands_to_rgba(tmp_path):
+    source = tmp_path / "transparent.png"
+    destination = tmp_path / "transparent.fits"
+    values = np.array([0x1234, 0x1234, 0x1234, 0x1235, 0x1234, 0x1234], dtype=np.uint16).reshape(1, 2, 3)
+    write_png16(source, 2, values, struct.pack(">HHH", 0x1234, 0x1234, 0x1234))
+
+    checked = probe(source, "image")
+    convert(source, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.facts is not None and checked.facts.channels == 4
+    expected = np.array(
+        [
+            [[0x1234, 0x1234, 0x1234, 0], [0x1235, 0x1234, 0x1234, 65535]],
+        ],
+        dtype=np.uint16,
+    )
+    with fits.open(destination) as hdus:
+        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(expected, -1, 0))
+
+
+def test_16_bit_partial_apng(tmp_path):
+    source = tmp_path / "partial.png"
+    write_partial_apng(source)
+    destination = tmp_path / "partial.fits"
+    checked = probe(source, "image")
+    assert checked.estimated_decoded_bytes == 16
+    convert(source, destination, max_decoded_bytes=16)
+    expected = np.array([[[0, 0, 0, 0], [1, 257, 65535, 65535]]], dtype=np.uint16)
+    np.testing.assert_array_equal(fits.getdata(destination), np.moveaxis(expected, -1, 0))
+
+
+def test_multiframe_png_maps_input_and_releases_it(tmp_path, monkeypatch):
+    source = tmp_path / "many.png"
+    frames = np.random.default_rng(17).integers(0, 65536, (32, 16, 16, 3), dtype=np.uint16)
+    source.write_bytes(imagecodecs.apng_encode(frames))
+    assert source.stat().st_size > 10 * frames[0].nbytes
+    decode = imagecodecs.apng_decode
+    buffers = []
+
+    def observe(data, *, index):
+        assert isinstance(data, mmap.mmap) and memoryview(data).readonly
+        buffers.append(data)
+        return decode(data, index=index)
+
+    monkeypatch.setattr(imagecodecs, "apng_decode", observe)
+    destination = tmp_path / "first.fits"
+    convert(source, destination, max_decoded_bytes=frames[0].nbytes)
+    assert buffers[0].closed
+    np.testing.assert_array_equal(fits.getdata(destination), np.moveaxis(frames[0], -1, 0))
+
+
+def test_16_bit_apng_imports_first_frame(tmp_path):
+    source = tmp_path / "animated.png"
+    destination = tmp_path / "animated.fits"
+    frames = np.array(
+        [
+            [[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]],
+            [[[0x1236, 0x2347, 0x3458], [0x1237, 0x2348, 0x3459]]],
+        ],
+        dtype=np.uint16,
+    )
+    source.write_bytes(imagecodecs.apng_encode(frames, delay=100))
+
+    checked = probe(source, "image")
+    converted = convert(source, destination, max_decoded_bytes=4096)
+
+    assert checked.action == "to_fits" and checked.supported
+    assert checked.warnings == ("first_frame_only",)
+    assert converted.facts.channels == 3 and converted.facts.bit_depth == 16
+    with fits.open(destination) as hdus:
+        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(frames[0], -1, 0))
 
 
 @pytest.mark.parametrize("mode", ["1", "I;16"])

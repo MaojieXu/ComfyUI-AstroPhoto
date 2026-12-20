@@ -21,10 +21,10 @@ from ..media.preview import render_preview
 
 
 class AssetPreviewService:
-    def __init__(self, database: Database, files: ManagedMediaFiles, settings: PreviewSettings = PreviewSettings()):
+    def __init__(self, database: Database, files: ManagedMediaFiles, settings: PreviewSettings | None = None):
         self.database = database
         self.files = files
-        self.settings = settings
+        self.settings = settings if settings is not None else PreviewSettings()
         self._cache: OrderedDict[tuple[int, FileIdentity], bytes] = OrderedDict()
         self._size = 0
         self._slot = asyncio.Lock()

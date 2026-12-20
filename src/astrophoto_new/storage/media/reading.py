@@ -17,14 +17,14 @@ from .identity import (
     FileIdentity,
     assert_path_matches,
     file_identity,
-    list_directory_entries,
-    regular_file,
-    move_owned_file,
-    unlink_owned_file,
-    remove_partial,
-    written_identity,
-    verify_open_identity,
     identity_from_stat,
+    list_directory_entries,
+    move_owned_file,
+    regular_file,
+    remove_partial,
+    unlink_owned_file,
+    verify_open_identity,
+    written_identity,
 )
 from .paths import ManagedMediaFiles, check_directory, within
 

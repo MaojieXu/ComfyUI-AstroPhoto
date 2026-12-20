@@ -15,9 +15,9 @@ from astrophoto_new.database.models import EquipmentSetup
 from astrophoto_new.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto_new.schemas.equipment_common import DeleteInput
 from astrophoto_new.schemas.equipment_setup import SetupCreate, SetupListInput, SetupPatch
+from astrophoto_new.services.equipment import setups as setup_service
 from astrophoto_new.services.equipment.devices import EquipmentService
 from astrophoto_new.services.equipment.tokens import EquipmentTokens
-from astrophoto_new.services.equipment import setups as setup_service
 
 
 @pytest.fixture

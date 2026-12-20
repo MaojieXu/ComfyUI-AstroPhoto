@@ -10,8 +10,8 @@ from ...domain.equipment import name_key
 from ...schemas.assets import ProjectReference
 from ...schemas.organization import Summary
 from ...schemas.projects import Folder, ProjectDetail, ProjectQuery
-from .assets.types import AssetPageKey
 from ..models import Project, ProjectAsset, ProjectFolder
+from .assets.types import AssetPageKey
 from .organization import required
 
 
@@ -45,25 +45,32 @@ def browse_projects(
             statement = statement.where(column >= start)
         if end is not MISSING:
             statement = statement.where(column < end)
-    members = select(func.count(func.distinct(ProjectAsset.asset_id))).select_from(ProjectFolder).join(
-        ProjectAsset, ProjectAsset.folder_id == ProjectFolder.id
-    ).where(ProjectFolder.project_id == Project.id)
+    members = (
+        select(func.count(func.distinct(ProjectAsset.asset_id)))
+        .select_from(ProjectFolder)
+        .join(ProjectAsset, ProjectAsset.folder_id == ProjectFolder.id)
+        .where(ProjectFolder.project_id == Project.id)
+    )
     if query.has_assets is not MISSING:
         populated = members.with_only_columns(ProjectAsset.id).exists()
         statement = statement.where(populated if query.has_assets else ~populated)
     total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
     field = {
-        "created": Project.created_at_utc, "updated": Project.updated_at_utc,
-        "name": Project.name_key, "asset_count": members.scalar_subquery(),
+        "created": Project.created_at_utc,
+        "updated": Project.updated_at_utc,
+        "name": Project.name_key,
+        "asset_count": members.scalar_subquery(),
     }[query.sort]
     asc = query.direction == "asc"
     if after is not None:
         assert after.sort_value is not None
         value = int(after.sort_value) if query.sort == "asset_count" else after.sort_value
-        statement = statement.where(or_(
-            field > value if asc else field < value,
-            and_(field == value, Project.id > after.asset_id if asc else Project.id < after.asset_id),
-        ))
+        statement = statement.where(
+            or_(
+                field > value if asc else field < value,
+                and_(field == value, Project.id > after.asset_id if asc else Project.id < after.asset_id),
+            )
+        )
     ordered = statement.add_columns(field.label("sort_key")).order_by(
         field.asc() if asc else field.desc(), Project.id.asc() if asc else Project.id.desc()
     )

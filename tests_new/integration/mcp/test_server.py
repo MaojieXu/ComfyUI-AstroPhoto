@@ -13,7 +13,11 @@ from astrophoto_new.mcp.lifecycle import Listener
 
 def test_invalid_guide_releases_socket_and_reloads(tmp_path, monkeypatch):
     source = server.GUIDE.read_bytes()
-    path = tmp_path / "SKILL.md"
+    path = tmp_path / "astrophoto-management" / "SKILL.md"
+    path.parent.mkdir()
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    (projects / "SKILL.md").write_bytes((server.GUIDE.parent.parent / "projects" / "SKILL.md").read_bytes())
     monkeypatch.setattr(server, "GUIDE", path)
     port = available_port()
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(port))

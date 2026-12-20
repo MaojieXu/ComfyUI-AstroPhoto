@@ -5,7 +5,48 @@ from __future__ import annotations
 from pathlib import Path
 
 STATIC_FORMATS = frozenset({"jpeg", "png", "tiff", "bmp", "webp"})
-RAW_EXTENSIONS = {".arw", ".nrw", ".sr2", ".srf", ".cr2", ".cr3", ".dng", ".nef", ".orf", ".pef", ".raf", ".rw2", ".srw"}
+RAW_EXTENSIONS = {
+    ".3fr",
+    ".ari",
+    ".arw",
+    ".bay",
+    ".cap",
+    ".cr2",
+    ".cr3",
+    ".crw",
+    ".dcr",
+    ".dcs",
+    ".dng",
+    ".drf",
+    ".eip",
+    ".erf",
+    ".fff",
+    ".gpr",
+    ".iiq",
+    ".k25",
+    ".kdc",
+    ".mdc",
+    ".mef",
+    ".mos",
+    ".mrw",
+    ".nef",
+    ".nrw",
+    ".obm",
+    ".orf",
+    ".pef",
+    ".ptx",
+    ".pxn",
+    ".r3d",
+    ".raf",
+    ".raw",
+    ".rw2",
+    ".rwl",
+    ".rwz",
+    ".sr2",
+    ".srf",
+    ".srw",
+    ".x3f",
+}
 _HEIF_EXTENSIONS = {".heic", ".heif"}
 RAW_FORMATS = {suffix[1:] for suffix in RAW_EXTENSIONS}
 HEIF_FORMATS = {"heif", "heic", "avif"}

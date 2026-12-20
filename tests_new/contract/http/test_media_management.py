@@ -1,8 +1,9 @@
 import asyncio
 
+from tests_new.support.http import client_for
+
 from astrophoto_new.api.router import BASE
 from astrophoto_new.api.routes.media_management import routes
-from tests_new.support.http import client_for
 
 
 def test_media_management_routes_match_the_asset_management_contract():

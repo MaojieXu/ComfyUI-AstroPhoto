@@ -17,7 +17,8 @@ PROBE_MODES = ("probe", "joint")
 WINDOW_MODES = ("status", "window", *PROBE_MODES)
 PAIR_PORTS = {"pair-a": (HTTP_PORT, MCP_PORT), "pair-b": (18189, 18766), "pair-reopen": (18189, 18766)}
 EQUIPMENT_MODES = ("equipment", "equipment-reopen")
-MANAGED_PORTS = {**PAIR_PORTS, **dict.fromkeys(EQUIPMENT_MODES, (HTTP_PORT, MCP_PORT))}
+MEDIA_IMPORT_MODES = ("media-imports",)
+MANAGED_PORTS = {**PAIR_PORTS, **dict.fromkeys((*EQUIPMENT_MODES, *MEDIA_IMPORT_MODES), (HTTP_PORT, MCP_PORT))}
 
 
 def check_port(address=ADDRESS):

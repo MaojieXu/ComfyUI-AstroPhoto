@@ -11,10 +11,10 @@ from ...schemas.equipment_setup import SetupCreateSelection, SetupDetail, SetupL
 from ...services import Services
 from ..discovery import Operation
 from .equipment_inputs import (
-    ReadTarget,
     DeleteArguments,
     EquipmentUpdateArguments,
     EquipmentUsageArguments,
+    ReadTarget,
     SetupUpdateArguments,
     SetupUsageArguments,
 )

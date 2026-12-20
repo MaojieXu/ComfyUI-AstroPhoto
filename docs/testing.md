@@ -275,6 +275,23 @@
 - `uv run --no-sync python -m tests_new.support.host.verify_equipment isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根。正式服务创建八件设备、建组、调序、验证冲突与删除范围，检查 WebSocket 资源事件。受控关闭后重开同库，比较两端结果、端口及锁释放。
 - `uv run --no-sync python -m tests_new.support.host.verify_equipment production` 核对已运行的 8188 和 8765、实际库身份、能力、业务发现及两端列表一致性。检查 Probe 缺席，不提交有效业务修改。
 
+#### 媒体导入宿主验收
+
+可复用的真实宿主验收首次就放入所属测试目录。公共后端宿主验证复用 `tests_new/support/host/` 的实例与清理机制，避免先维护一次性脚本。合成图像复用 [image_samples.py](../tests_new/support/image_samples.py)，预期像素和业务断言由各层测试确定。
+
+[媒体导入宿主验证](../tests_new/support/host/verify_media_imports.py)覆盖 FITS 原始样本与 `BLANK`、TIFF float16、调色板 RGB/RGBA、16 位 PNG 多模式与首帧、合成 DNG，并核对预检、任务完成、素材与文件元数据、输出大小、FITS 像素、删除清理及删除前后原件不变。证据写入 `.artifact/tests/e2e/media-imports-<模式>-<运行编号>/result.json`。
+
+- `uv run --no-sync python -m tests_new.support.host.verify_media_imports isolated` 使用空闲的 18188 和 8766、原宿主解释器和独立数据根，创建专属素材并完成导入、回读与删除；同时检查无效 `.x3f` 被 rawpy 拒绝、`.heic` 仍被阻断。
+- `uv run --no-sync python -m tests_new.support.host.verify_media_imports production` 只读核对已运行的 8188 和 8765、实际库身份、导入能力和媒体能力声明，不提交业务写入。需要验证写入、转换和清理时使用 `isolated`。
+
+#### 可选 RAW 相机回归
+
+从 [raw.pixls.us 目录](https://raw.pixls.us/) 选取逐项标注 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) 的下列文件，按链接文字保存到仓库的 `.artifact/tests/raw-cc0/`。样本不入 Git，测试不联网，缺失时按文件跳过。
+
+- 通过临时库实际导入并逐像素对照 rawpy 有效区域的样本包括 [1230.cr2](https://raw.pixls.us/getfile.php/1230/nice/Canon%20-%20EOS%20Digital%20Rebel%20XT%20-%20RAW%20%283:2%29.CR2)、[4659.cr3](https://raw.pixls.us/getfile.php/4659/nice/Canon%20-%20EOS%20R6%20-%203:2.CR3)、[5227.nef](https://raw.pixls.us/getfile.php/5227/nice/Nikon%20-%20D2H%20-%2012bit%2012bit%20compressed%20%28Lossy%20%28type%201%29%29%20%283:2%29.NEF)、[1582.arw](https://raw.pixls.us/getfile.php/1582/nice/Sony%20-%20ILCE-7S%20-%2014bit%2014bit%20compressed%20%283:2%29.ARW)、[2726.raf](https://raw.pixls.us/getfile.php/2726/nice/Fujifilm%20-%20FinePix%20S5000%20-%204:3.RAF)、[7317.dng](https://raw.pixls.us/getfile.php/7317/nice/Blackmagic%20-%20Micro%20Cinema%20Camera%20-%2012bit%20%2816:9%29.dng)、[7795.mrw](https://raw.pixls.us/getfile.php/7795/nice/Minolta%20-%20DiMAGE%205%20-%204:3.MRW)、[2680.erf](https://raw.pixls.us/getfile.php/2680/nice/Epson%20-%20R-D1%20-%2012bit%20%283:2%29.ERF)。
+- [1116.x3f](https://raw.pixls.us/getfile.php/1116/nice/Sigma%20-%20DP1%20-%203:2.X3F) 可解包出三通道，预期在复制前拒绝。该反例不代表其他机型或全部 X3F。
+- 运行 `uv run --no-sync python -m pytest tests_new/integration/services/media/test_fits_conversion.py -k camera_raw_import -q -rs`。后缀路由、合成 DNG 与真实相机验证分别报告，缺样不得计为支持。
+
 #### Probe 双向联调
 
 1. 从仓库根按需执行 `pnpm -C src/frontend_new exec vite build --config vite.mcp.config.mts`。测试产物写入 `.artifact/tests/e2e/frontend-mcp/`，不覆盖 `js_new/`。

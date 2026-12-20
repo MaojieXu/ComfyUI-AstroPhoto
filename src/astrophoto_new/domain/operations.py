@@ -4,9 +4,7 @@ from typing import Literal, get_args
 
 MediaOperationKind = Literal["import", "export", "delete", "delete_frame", "repair", "publish"]
 OperationCallerScope = Literal["workbench", "agent"]
-OperationStatus = Literal[
-    "queued", "running", "completed", "partial", "failed", "paused", "blocked", "cancelled", "unconfirmed"
-]
+OperationStatus = Literal["queued", "running", "completed", "partial", "failed", "paused", "blocked", "cancelled", "unconfirmed"]
 OperationPhase = Literal[
     "queued", "preparing", "copying", "converting", "verifying", "publishing", "committing", "committed", "cleaning", "finished"
 ]

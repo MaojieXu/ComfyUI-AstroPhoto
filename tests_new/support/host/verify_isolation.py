@@ -15,7 +15,17 @@ import httpx
 import psutil
 from fastmcp import Client
 from filelock import FileLock
-from tests_new.support.host.environment import E2E, EQUIPMENT_MODES, MANAGED_PORTS, PAIR_PORTS, PROJECT, check_port, child_command, prepare
+from tests_new.support.host.environment import (
+    E2E,
+    EQUIPMENT_MODES,
+    MANAGED_PORTS,
+    MEDIA_IMPORT_MODES,
+    PAIR_PORTS,
+    PROJECT,
+    check_port,
+    child_command,
+    prepare,
+)
 
 LOOPBACK = "127.0.0.1"
 PREFIX = "/api/astrophoto/v1"
@@ -88,7 +98,7 @@ def host(run, mode, prepared, report):
         check_port((LOOPBACK, port))
     with FileLock(run / ".astrophoto.lock", timeout=0):
         final = read(run / f"{mode}.json")
-        if mode in EQUIPMENT_MODES:
+        if mode in EQUIPMENT_MODES or mode in MEDIA_IMPORT_MODES:
             current, record = database(run / ".astrophoto", formal=True), None
         else:
             current, record = database(run / ".astrophoto")

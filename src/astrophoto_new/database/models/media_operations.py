@@ -1,6 +1,6 @@
 """Durable media operation receipts and their per-input progress rows."""
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, JSON, Text, UniqueConstraint, column
+from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Index, Integer, Text, UniqueConstraint, column
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ...domain.operations import MEDIA_OPERATION_KINDS, OPERATION_CALLER_SCOPES, OPERATION_PHASES, OPERATION_STATUSES

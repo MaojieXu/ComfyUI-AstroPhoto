@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 from astrophoto_new.services.media.decoding import probe
-from astrophoto_new.services.media.decoding.video import convert_to_ser
-from astrophoto_new.services.media.decoding.ser import Layout, write_ser
 from astrophoto_new.services.media.decoding.models import MediaDecodeError
+from astrophoto_new.services.media.decoding.ser import Layout, write_ser
+from astrophoto_new.services.media.decoding.video import convert_to_ser
 
 HEADER = struct.Struct("<14s7I120sQQ")
 

@@ -1,13 +1,17 @@
 """Real FITS conversion through the import coordinator."""
 
 from io import BytesIO
-from threading import Event
+from pathlib import Path
+from threading import Barrier, Event
 
+import imagecodecs
 import numpy as np
 import pytest
+import rawpy
 import tifffile
 from astropy.io import fits
 from sqlalchemy import select
+from tests_new.support.image_samples import write_dng, write_png16
 
 from astrophoto_new.core.config.media import MediaSettings
 from astrophoto_new.database.models import ManagedFile
@@ -51,25 +55,33 @@ def test_fits_precision_and_metadata(tmp_path, dtype):
     assert src.read_bytes() == before
 
 
-def test_real_dng(tmp_path, make_media):
+@pytest.mark.parametrize(
+    "filename", ["1230.cr2", "4659.cr3", "5227.nef", "1582.arw", "2726.raf", "7317.dng", "1116.x3f", "7795.mrw", "2680.erf"]
+)
+def test_camera_raw_import(filename, make_media):
+    source = Path(__file__).resolve().parents[4] / ".artifact/tests/raw-cc0" / filename
+    if not source.is_file():
+        pytest.skip("Optional CC0 camera sample missing (see docs/testing.md)")
+    with rawpy.imread(str(source)) as camera:
+        expected = camera.raw_image_visible.copy()
+    facts = decoding.probe(source, "image").facts
+    if filename == "1116.x3f":
+        assert expected.ndim == 3
+        with pytest.raises(decoding.MediaDecodeError, match="raw_layout_unsupported"):
+            decoding.convert_to_fits(source, facts=facts, max_decoded_bytes=expected.nbytes)
+        return
+    assert expected.shape == (facts.height, facts.width)
+    media, runner = make_media()
+    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+    assert receipt.status == "completed", receipt
+    asset = media.assets.get(receipt.created[0].asset_id)
+    output = media.files.asset_directory("image", asset.name) / source.with_suffix(".fits").name
+    np.testing.assert_array_equal(fits.getdata(output), expected)
+
+
+def test_synthetic_dng(tmp_path, make_media):
     source = tmp_path / "sensor.dng"
-    pixels = np.random.default_rng(42).integers(0, 16384, (256, 384), dtype=np.uint16)
-    tifffile.imwrite(
-        source,
-        pixels,
-        photometric=32803,
-        metadata=None,
-        extratags=[
-            (50706, "B", 4, (1, 4, 0, 0), False),
-            (50707, "B", 4, (1, 1, 0, 0), False),
-            (50708, "s", 0, "Test camera", False),
-            (33421, "H", 2, (2, 2), False),
-            (33422, "B", 4, (0, 1, 1, 2), False),
-            (50717, "I", 1, 16383, False),
-            (50721, "2i", 9, tuple(x for v in (1, 0, 0, 0, 1, 0, 0, 0, 1) for x in (v, 1)), False),
-            (50778, "H", 1, 21, False),
-        ],
-    )
+    pixels = write_dng(source)
     uploaded = tmp_path / "upload"
     uploaded.write_bytes(source.read_bytes())
     assert decoding.probe(uploaded, "image", original_name="sensor.dng").source_format == "dng"
@@ -80,6 +92,99 @@ def test_real_dng(tmp_path, make_media):
     np.testing.assert_array_equal(fits.getdata(result), pixels)
 
 
+def test_fits_nonstandard_scaling_and_blank_keep_raw_samples(tmp_path, make_media):
+    source = tmp_path / "scaled.fit"
+    pixels = np.array([-32768, -2, 0, 1, 42, 32767], dtype=np.int16).reshape(2, 3)
+    hdu = fits.PrimaryHDU(pixels)
+    hdu.header["BSCALE"] = 0.5
+    hdu.header["BZERO"] = 100.0
+    hdu.header["BLANK"] = 0
+    hdu.writeto(source)
+    media, runner = make_media()
+
+    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+
+    assert receipt.status == "completed", receipt
+    with media.database.read() as db:
+        stored = db.scalars(select(ManagedFile)).one()
+        assert (stored.file_format, stored.bit_depth, stored.sample_type) == ("fits", 16, "int16")
+        stored_filename = stored.stored_filename
+    asset = media.assets.get(receipt.created[0].asset_id)
+    result = media.files.asset_directory("image", asset.name) / stored_filename
+    with fits.open(result) as hdus:
+        assert np.array_equal(hdus[0].data, pixels)
+        assert not {"BSCALE", "BZERO", "BLANK"} & set(hdus[0].header)
+
+
+def test_tiff_float16_is_stored_as_float32(tmp_path, make_media):
+    source = tmp_path / "float16.tif"
+    pixels = np.array(
+        [0.0, np.finfo(np.float16).smallest_subnormal, 1.5, 65504.0, np.inf, -np.inf, np.nan],
+        dtype=np.float16,
+    ).reshape(1, 7)
+    tifffile.imwrite(source, pixels, photometric="minisblack")
+    media, runner = make_media()
+
+    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+
+    assert receipt.status == "completed", receipt
+    with media.database.read() as db:
+        stored = db.scalars(select(ManagedFile)).one()
+        assert (stored.file_format, stored.bit_depth, stored.sample_type) == ("fits", 32, "float32")
+        stored_filename = stored.stored_filename
+    asset = media.assets.get(receipt.created[0].asset_id)
+    result = media.files.asset_directory("image", asset.name) / stored_filename
+    with fits.open(result) as hdus:
+        actual = hdus[0].data
+        assert actual.dtype.name == "float32"
+        np.testing.assert_array_equal(actual, pixels.astype(np.float32))
+
+
+def test_tiff_palette_is_stored_as_uint16_rgb(tmp_path, make_media):
+    source = tmp_path / "palette.tif"
+    indices = np.array([[0, 1], [2, 3]], dtype=np.uint8)
+    colormap = np.zeros((3, 256), dtype=np.uint16)
+    for index, value in enumerate((0x1234, 0x1235, 0x1236, 0x1237)):
+        colormap[:, index] = [value, value + 0x100, value + 0x200]
+    tifffile.imwrite(source, indices, photometric="palette", colormap=colormap)
+    media, runner = make_media()
+
+    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+
+    assert receipt.status == "completed", receipt
+    with media.database.read() as db:
+        stored = db.scalars(select(ManagedFile)).one()
+        assert (stored.channels, stored.bit_depth, stored.sample_type) == (3, 16, "uint16")
+        stored_filename = stored.stored_filename
+    asset = media.assets.get(receipt.created[0].asset_id)
+    result = media.files.asset_directory("image", asset.name) / stored_filename
+    with fits.open(result) as hdus:
+        np.testing.assert_array_equal(hdus[0].data, colormap[:, indices])
+
+
+def test_16_bit_rgb_png_is_stored_as_uint16(tmp_path, make_media):
+    source = tmp_path / "rgb16.png"
+    pixels = np.array(
+        [[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]],
+        dtype=np.uint16,
+    )
+
+    write_png16(source, 2, pixels)
+    media, runner = make_media()
+
+    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+
+    assert receipt.status == "completed", receipt
+    with media.database.read() as db:
+        stored = db.scalars(select(ManagedFile)).one()
+        assert (stored.channels, stored.bit_depth, stored.sample_type) == (3, 16, "uint16")
+        stored_filename = stored.stored_filename
+    asset = media.assets.get(receipt.created[0].asset_id)
+    result = media.files.asset_directory("image", asset.name) / stored_filename
+    with fits.open(result) as hdus:
+        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(pixels, -1, 0))
+
+
 def inputs(tmp_path):
     files = []
     for i in range(4):
@@ -87,6 +192,29 @@ def inputs(tmp_path):
         fits.writeto(path, np.full((5, 7), i, dtype="uint16"))
         files.append(path)
     return files
+
+
+def test_apng_concurrency_respects_frame_budget(tmp_path, make_media, monkeypatch):
+    frames = np.random.default_rng(42).integers(0, 65536, (16, 8, 8, 3), dtype=np.uint16)
+    files = [tmp_path / f"{i}.png" for i in range(4)]
+    for path in files:
+        path.write_bytes(imagecodecs.apng_encode(frames))
+    settings = MediaSettings(conversion_workers=4, conversion_memory_bytes=2 * 4 * frames[0].nbytes)
+    media, runner = make_media(settings)
+    decode = imagecodecs.apng_decode
+    pair = Barrier(2, timeout=5)
+    mappings = []
+
+    def observe(data, *, index):
+        mappings.append(data)
+        pair.wait()
+        assert sum(not mapping.closed for mapping in mappings) <= 2
+        return decode(data, index=index)
+
+    monkeypatch.setattr(imagecodecs, "apng_decode", observe)
+    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(*files)))
+    assert receipt.created_count == len(files)
+    assert len(mappings) == len(files) and all(mapping.closed for mapping in mappings)
 
 
 def test_budget_limits_single_and_combined_images(tmp_path, make_media, monkeypatch):

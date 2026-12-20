@@ -27,6 +27,7 @@ from tests_new.support.host.environment import (
     MANAGED_PORTS,
     MCP_PORT,
     MCP_URL,
+    MEDIA_IMPORT_MODES,
     PAIR_PORTS,
     PROBE_MODES,
     PROJECT,
@@ -291,7 +292,7 @@ def child(mode):
                     time.sleep(0.1)
                 if mode == "pair-a":
                     evidence["drain"] = asyncio.run_coroutine_threadsafe(inspect_host("controlled", root), server.loop).result(timeout=25)
-                elif mode == "pair-reopen" or mode in EQUIPMENT_MODES:
+                elif mode == "pair-reopen" or mode in EQUIPMENT_MODES or mode in MEDIA_IMPORT_MODES:
                     asyncio.run_coroutine_threadsafe(app.close(), server.loop).result(timeout=20)
                 evidence["exit_requested"] = True
         finally:

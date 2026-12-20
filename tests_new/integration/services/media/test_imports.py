@@ -1,11 +1,10 @@
 from threading import Event
-
 from unittest.mock import patch
 
-from astrophoto_new.core.config.media import MediaSettings
 from sqlalchemy import select
 from tests_new.integration.services.media.helpers import create_asset_file
 
+from astrophoto_new.core.config.media import MediaSettings
 from astrophoto_new.database.models.assets import AssetSource, ManagedFile
 from astrophoto_new.schemas.assets import CaptureFieldsInput
 from astrophoto_new.schemas.media import (

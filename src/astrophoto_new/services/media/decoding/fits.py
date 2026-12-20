@@ -14,10 +14,24 @@ from .formats import RAW_FORMATS
 from .models import ConversionResult, MediaDecodeError, MediaFacts
 from .raster import read_raster
 
+_BITPIX_SAMPLE_TYPES = {
+    8: "uint8",
+    16: "int16",
+    32: "int32",
+    64: "int64",
+    -32: "float32",
+    -64: "float64",
+}
+_UNSIGNED_SHIFTS = {
+    16: np.uint16(1 << 15),
+    32: np.uint32(1 << 31),
+    64: np.uint64(1 << 63),
+}
+
 
 def inspect_fits(source: Path, size: int) -> MediaFacts:
     """Validate FITS structure and summarize the primary image without copying it."""
-    with fits.open(source, mode="readonly", memmap=True, lazy_load_hdus=True, checksum=False) as hdus:
+    with fits.open(source, mode="readonly", memmap=True, lazy_load_hdus=True, checksum=False, ignore_blank=True) as hdus:
         primary = hdus[0]
         header = primary.header
         naxis = int(header.get("NAXIS", 0))
@@ -40,8 +54,6 @@ def inspect_fits(source: Path, size: int) -> MediaFacts:
         width, height, channels, representation = _fits_shape(shape)
 
         sample = _fits_sample_type(bitpix, header.get("BZERO", 0), header.get("BSCALE", 1))
-        if sample.endswith("_scaled") or "BLANK" in header:
-            raise MediaDecodeError("unsupported_fits_scaling")
         return MediaFacts("fits", size, width, height, channels, representation, abs(bitpix), sample, {"array_shape": list(shape)})
 
 
@@ -57,14 +69,25 @@ def read_pixels(source: Path, facts: MediaFacts) -> np.ndarray:
     source_format = facts.file_format
     if source_format == "fits":
         # fitsio builds an index of extensions even for ext=0. Only read the primary HDU.
-        with fits.open(source, memmap=False, lazy_load_hdus=True, checksum=False) as hdus:
+        with fits.open(
+            source,
+            memmap=False,
+            lazy_load_hdus=True,
+            checksum=False,
+            do_not_scale_image_data=True,
+            ignore_blank=True,
+        ) as hdus:
             pixels = hdus[0].data
     elif source_format in RAW_FORMATS:
         with rawpy.imread(str(source)) as raw:
-            pixels = raw.raw_image_visible.copy()
+            visible = raw.raw_image_visible
+            if visible.ndim != 2:
+                raise MediaDecodeError("raw_layout_unsupported")
+            pixels = visible.copy()
     else:
         pixels = read_raster(source, facts)
-    return np.ascontiguousarray(pixels, dtype=pixels.dtype.newbyteorder("="))
+    raw = np.ascontiguousarray(pixels, dtype=pixels.dtype.newbyteorder("="))
+    return _fits_storage_samples(raw, facts.sample_type) if source_format == "fits" else raw
 
 
 def convert_to_fits(source: Path, *, facts: MediaFacts, max_decoded_bytes: int) -> tuple[ConversionResult, bytes]:
@@ -106,19 +129,27 @@ def convert_to_fits(source: Path, *, facts: MediaFacts, max_decoded_bytes: int) 
 
 
 def _fits_sample_type(bitpix: int, bzero: object, bscale: object) -> str:
-    if bitpix == 8 and bzero == -128 and bscale == 1:
-        return "int8"
-    if bitpix == 8:
-        sample_type = "uint8"
-    elif bitpix in (16, 32, 64):
-        sample_type = f"uint{bitpix}" if bscale == 1 and bzero == 1 << (bitpix - 1) else f"int{bitpix}"
-    elif bitpix in (-32, -64):
-        sample_type = f"float{abs(bitpix)}"
-    else:
+    raw_type = _BITPIX_SAMPLE_TYPES.get(bitpix)
+    if raw_type is None:
         raise MediaDecodeError("unsupported_fits_bitpix")
-    if bscale != 1 or (bzero not in (0, 1 << (bitpix - 1) if bitpix > 8 else 0)):
-        return f"{sample_type}_scaled"
-    return sample_type
+    if bscale == 1:
+        if bitpix == 8 and bzero == -128:
+            return "int8"
+        if bitpix in (16, 32, 64) and bzero == 1 << (bitpix - 1):
+            return f"uint{bitpix}"
+    return raw_type
+
+
+def _fits_storage_samples(pixels: np.ndarray, sample_type: str | None) -> np.ndarray:
+    if sample_type is None or pixels.dtype.name == sample_type:
+        return pixels
+    if sample_type == "int8" and pixels.dtype == np.uint8:
+        return np.bitwise_xor(pixels, np.uint8(1 << 7)).view(np.int8)
+    shifts = {"uint16": np.int16, "uint32": np.int32, "uint64": np.int64}
+    if sample_type in shifts and pixels.dtype == np.dtype(shifts[sample_type]):
+        unsigned = pixels.view(np.dtype(sample_type))
+        return np.bitwise_xor(unsigned, _UNSIGNED_SHIFTS[int(sample_type[4:])])
+    raise MediaDecodeError("fits_structure_mismatch")
 
 
 def estimated_fits_size(facts: MediaFacts) -> int | None:

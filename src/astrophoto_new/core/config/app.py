@@ -6,9 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ..errors import ConfigurationError, FailureEvidence
-from .media import MediaSettings
 from .database import DatabaseSettings
 from .logging import LoggingSettings
+from .media import MediaSettings
 
 
 def _default_home() -> Path:

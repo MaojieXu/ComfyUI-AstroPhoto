@@ -18,4 +18,5 @@ astroalign>=2.6.2
 scikit-image>=0.25
 tifffile
 pillow>=10,<14
+imagecodecs==2026.11.11
 structlog>=26.1,<27

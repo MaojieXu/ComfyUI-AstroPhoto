@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 from ...core.paths import checked_path, validate_filename
 from ...domain.assets import AssetMediaType
@@ -14,8 +14,8 @@ from .identity import (
     FileManifest,
     assert_directory_identity,
     directory_identity,
-    move_owned_file,
     list_directory_entries,
+    move_owned_file,
     regular_file,
     unlink_owned_file,
     verify_manifest,

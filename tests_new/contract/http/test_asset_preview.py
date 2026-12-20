@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from PIL import Image
-from tests_new.support.equipment import application, LOCAL, RUNTIME, INSTANCE
-from tests_new.support.http import client_for
 from tests_new.integration.services.media.helpers import create_asset_file
+from tests_new.support.equipment import INSTANCE, LOCAL, RUNTIME, application
+from tests_new.support.http import client_for
 
 from astrophoto_new.api.registry import build_routes
 from astrophoto_new.api.router import BASE

@@ -6,7 +6,7 @@ from pydantic import MISSING, ConfigDict, Field, NonNegativeInt, model_validator
 from pydantic_core import PydanticCustomError
 
 from ..domain.equipment import EquipmentType, ProfileStatus
-from .common import ResourceId, InputModel, OutputModel
+from .common import InputModel, OutputModel, ResourceId
 from .equipment import EquipmentSummary
 from .equipment_common import ListInput, Notes, Page, PageInput, ProfileDetails, ProfileName, ProfileSummary, RowVersion
 

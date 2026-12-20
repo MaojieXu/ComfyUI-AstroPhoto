@@ -29,9 +29,8 @@ class MediaFacts:
     def estimated_decoded_bytes(self) -> int | None:
         if self.width is None or self.height is None or self.channels is None or self.bit_depth is None or self.sample_type is None:
             return None
-        sample_type = self.sample_type.removesuffix("_scaled")
         try:
-            sample_bytes = np.dtype(sample_type).itemsize
+            sample_bytes = np.dtype(self.sample_type).itemsize
         except TypeError:
             return None
         return self.width * self.height * self.channels * max(sample_bytes, (self.bit_depth + 7) // 8)

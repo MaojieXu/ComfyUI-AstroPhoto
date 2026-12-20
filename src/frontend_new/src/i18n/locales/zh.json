@@ -409,7 +409,6 @@
   "mediaReason_invalid_filename": "无法使用该文件名保存",
   "mediaReason_duplicate_requires_selection": "请移除重复文件或选择保留重复项",
   "mediaReason_image_structure_conflict": "序列中图像的尺寸和通道数须一致",
-  "mediaReason_unsupported_fits_scaling": "无法无损保留这份 FITS 的数值缩放或空值标记",
   "mediaReason_unsupported_image_dimensions": "暂不支持这种图像维度",
   "mediaReason_sample_type_not_supported": "无法无损保留这种像素类型",
   "mediaReason_wrong_media_type": "文件与所选媒体类型不符",

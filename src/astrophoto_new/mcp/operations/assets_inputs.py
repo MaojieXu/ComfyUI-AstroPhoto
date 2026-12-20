@@ -6,9 +6,9 @@ from pydantic import MISSING, ConfigDict, model_validator
 from pydantic_core import PydanticCustomError
 
 from ...schemas.assets import (
-    DeleteInput,
     AssetName,
     AssetPatch,
+    DeleteInput,
     FileQuery,
     FramePatch,
     RelationQuery,

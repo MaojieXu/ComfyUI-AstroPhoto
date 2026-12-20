@@ -409,7 +409,6 @@
   "mediaReason_invalid_filename": "Cannot store this filename",
   "mediaReason_duplicate_requires_selection": "Remove the duplicate or choose to keep duplicates",
   "mediaReason_image_structure_conflict": "Sequence images must have matching dimensions and channel counts",
-  "mediaReason_unsupported_fits_scaling": "This FITS scaling or missing-value marker cannot be preserved",
   "mediaReason_unsupported_image_dimensions": "Unsupported image dimensions",
   "mediaReason_sample_type_not_supported": "This pixel type cannot be preserved",
   "mediaReason_wrong_media_type": "File does not match the selected media type",
