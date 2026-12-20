@@ -31,3 +31,9 @@
 | 前端拆为逻辑组件和 Chromium | 11.73 / 11.31 / 11.25 |
 
 本地单机四进程最快。远端保留两个独立 Runner，每组 2 个 worker，按文件分发。首轮最终命令 Core 769 例、Business 352 例通过。前端拆分无明显收益，保留单作业。额外工具通过 uv 隔离，未加入产品依赖。缓存及 Runner 排队成本需以云端记录核对。
+
+## 远端验证
+
+首次 [Full #45](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/50622638666) 成功。3.12 与 3.14 各 1121 通过、9 跳过。3.13 两组共 1121 通过、9 跳过。前端 568 通过，发布包 190 个文件。手动运行未发布。
+
+[Standard #44](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/50622636360) 暴露设备选择器偶发不可见。相同提交单独重复 15 次通过，全量 Chromium 复现。展开素材编辑页设备分组时，实际测到嵌套查询容器宽 280px、高 0px，子控件无法取得布局。设备组改用上层 FormLayout 的容器，保留可见性、焦点、键盘跳过停用相机和提交内容断言。后续结果以本分支对应提交的 Standard 与 Full 为准。

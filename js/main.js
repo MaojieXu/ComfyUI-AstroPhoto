@@ -31063,7 +31063,10 @@ var NM = { class: "summary" }, PM = {
 				"onUpdate:modelValue": d[1] ||= (e) => i.value.historical = e,
 				type: "checkbox"
 			}, null, 512), [[Ts, i.value.historical]]), J(F(L(r)("assetHistoricalEquipment")), 1)]),
-			q(uO, { responsive: "" }, {
+			q(uO, {
+				class: "equipment-fields",
+				responsive: ""
+			}, {
 				default: R(() => [
 					q(TA, {
 						id: L(t) + "-setup",
@@ -31145,7 +31148,7 @@ var NM = { class: "summary" }, PM = {
 			}, 8, ["disabled", "onClick"])
 		], 8, UN)) : Y("", !0)], 40, HN));
 	}
-}), [["__scopeId", "data-v-92c80dc8"]]), cP = {
+}), [["__scopeId", "data-v-1cc50ab3"]]), cP = {
 	key: 0,
 	role: "alert"
 }, lP = {

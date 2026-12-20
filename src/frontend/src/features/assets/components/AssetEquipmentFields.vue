@@ -44,7 +44,7 @@ function load(event: Event) {
       <label class="history">
         <input v-model="editor.historical" type="checkbox">{{ t('assetHistoricalEquipment') }}
       </label>
-      <SettingGroup responsive>
+      <SettingGroup class="equipment-fields" responsive>
         <FormItem :id="prefix + '-setup'" v-slot="{ control }" :label="t('equipmentSetup')">
           <select v-bind="control" v-model="editor.selection.equipment_setup_id" :class="selectClass" :aria-label="t('equipmentSetup')"
             :disabled="!editor.setups && !editor.selection.equipment_setup_id">
@@ -93,6 +93,9 @@ function load(event: Event) {
 <style scoped>
 .asset-equipment { min-width: 0; overflow-wrap: anywhere; }
 fieldset { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; gap: .375rem; min-width: 0; border: none; padding: .5rem 0; }
+/* Use the enclosing FormLayout for queries. Nested containment in a newly
+   opened fieldset can leave the selectors at zero height in Chromium. */
+.asset-equipment .equipment-fields { container-type: normal; }
 .history { display: flex; align-items: center; }
 select { box-sizing: border-box; text-overflow: ellipsis; }
 </style>
