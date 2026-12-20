@@ -2,6 +2,8 @@
 
 ## 当前状态
 
+- **单人开发流程精简（Q01～Q05 选 B）**。A～F 已调整根与前后端入口、六个 Skill 和开发说明。评审默认一名独立 Reviewer，随风险增加，模型和等级默认继承，实施分工权限不变。按[增量探查](../../../../../docs/development.md#增量探查)和[设计分级](../../../../../docs/feature-design.md#按任务规模取舍)复用决定与证据。G 以既有用例静态走查，未重跑历史任务或测量计费 Token。 走查结果见[流程验收](00_Infrastructure/agent-workflow.md)。
+
 - **工程正式切换**。以 [CI/CD 01～92](00_Infrastructure/ci-cutover.md) 为准。旧工程保留为只读参考，未接入 Software 不参加发行。以下早期记录保留当时验证范围。
 
 - **前端开发效率**。本轮 Q01～Q03 选 B。按[任务分级](../../../../../docs/frontend/development.md#任务分级)自动选路径，开发中最小验证、失败定向复测、交付集中核对。扩展现有设计和实施 Skill。本工作树前端实施默认复用或启动 pnpm watch 并保持运行，用户自行刷新。见[01～54 结论与测量](00_Infrastructure/verification.md#前端开发效率)。

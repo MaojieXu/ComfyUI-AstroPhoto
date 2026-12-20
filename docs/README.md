@@ -4,13 +4,15 @@
 
 ## 最短阅读路径
 
+按当前问题选入口，不顺序通读。根规则管授权，目录规则管归属，Skill 管步骤，专题保存范例与反例。已确认方案和未变化证据直接复用。
+
 先看根规则和目标目录规则。解释行为只查入口与真实调用；局部视觉调整查[同类范例](frontend/components.md#标准实现索引)和[视觉规范](frontend/design.md)；跨端改动查[契约](contracts.md)及相关消费者。接续开发先读活动日志与当前批次，历史实测按需查。只在现有证据不足时展开下一层。
 
 ## 开发入口
 
 | 我要做什么 | 从这里开始 | 需要时再看 |
 |---|---|---|
-| 手动复盘开发过程 | [project-retrospective](../.agents/skills/project-retrospective/SKILL.md) | 仅用户明确调用 `$project-retrospective` 才执行。默认只读，范围为上次压缩后至调用前，不自动触发或提醒 |
+| 手动复盘开发过程 | [project-retrospective](../.agents/skills/project-retrospective/SKILL.md) | 仅用户明确调用 `$project-retrospective` 才执行。默认 Standard 只读，按问题查证。完整历史或量化审计才用 Deep，不自动触发或提醒 |
 | 判断产品范围与职责 | [产品原则](product.md) | [系统架构与运行边界](architecture.md) |
 | 写开发文档、设计功能或判断开工条件 | [统一编写标准](feature-design.md) · [就绪判定](feature-design.md#设计就绪判定) | [设计工作流](../.agents/skills/feature-design/SKILL.md) · [贯穿示例](feature-design.md#贯穿示例排除序列帧) |
 | 获准实施复杂业务、跨端变更或大型重构 | [implementation](../.agents/skills/implementation/SKILL.md) | [跨端示例](../.agents/skills/implementation/references/integration.md) · [重构示例](../.agents/skills/implementation/references/refactor.md)。小改动直接按目录规范处理 |
