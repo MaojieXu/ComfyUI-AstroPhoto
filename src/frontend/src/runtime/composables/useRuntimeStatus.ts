@@ -72,6 +72,7 @@ export function useRuntimeStatus(
       if (route === 'GET /status' && !target) return
       if (!target) throw new InvalidTargetError()
       if (route === 'GET /mcp' || route === 'POST /mcp/retry'
+        || route === 'POST /workflow/register' || route === 'POST /workflow/reply'
         || route === 'GET /settings/environment' || route === 'PATCH /settings/environment') {
         if (target === runtime) return
       } else if (target === storage) {

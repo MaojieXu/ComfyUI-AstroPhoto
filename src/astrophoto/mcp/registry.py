@@ -4,9 +4,11 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from .discovery import Catalog, Operation
+from ..schemas.common import InputModel
 
 if TYPE_CHECKING:
     from ..app import Application
+    from ..services import Services
 
 
 class Domain(Protocol):
@@ -15,12 +17,12 @@ class Domain(Protocol):
     CATEGORY: str
     DESCRIPTION: str
 
-    def operations(self, app: "Application") -> Sequence[Operation]: ...
+    def operations(self, app: "Application[Services]") -> Sequence[Operation[InputModel]]: ...
 
 
-def assemble(app: "Application", domains: Iterable[Domain]) -> Catalog:
+def assemble(app: "Application[Services]", domains: Iterable[Domain]) -> Catalog:
     categories: dict[str, str] = {}
-    operations: list[Operation] = []
+    operations: list[Operation[InputModel]] = []
     for domain in domains:
         category = domain.CATEGORY
         if not category.strip() or category in categories:
@@ -33,9 +35,12 @@ def assemble(app: "Application", domains: Iterable[Domain]) -> Catalog:
     return Catalog(categories, operations)
 
 
-def build_catalog(app: "Application") -> Catalog:
+def build_catalog(app: "Application[Services]") -> Catalog:
     if not app.production_services:
         return assemble(app, ())
-    from .operations import assets, equipment, projects
+    from .operations import assets, equipment, projects, workflow
 
-    return assemble(app, (equipment, assets, projects))
+    domains: list[Domain] = [equipment, assets, projects]
+    if app.workflow:
+        domains.append(workflow)
+    return assemble(app, domains)

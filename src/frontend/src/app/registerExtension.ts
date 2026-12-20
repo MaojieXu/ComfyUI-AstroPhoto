@@ -1,4 +1,5 @@
 import { hostNotifications } from '@/host/notifications'
+import { installBridge } from '@/host/workflow/bridge'
 import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import type { ApiClient } from '@/api/client'
@@ -41,6 +42,7 @@ export function registerExtension(host: Host, client: ApiClient) {
       })
       // The extension outlives the sidebar, including reconnects while it is closed.
       host.api.addEventListener('reconnected', catalog.invalidate)
+      installBridge(host.api, runtime, cache.schedule)
       const getLocale = () => manager.setting.get('Comfy.Locale') || navigator.language
       const title = sidebarLabel(getLocale())
       let mounted: { container: HTMLElement; unmount: () => void } | undefined

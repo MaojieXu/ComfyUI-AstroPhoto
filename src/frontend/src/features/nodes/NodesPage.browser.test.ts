@@ -1,5 +1,5 @@
 import { catalogSource } from '@/host/nodeCatalog'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { createApiClient } from '@/api/client'
 import { mountSidebar } from '../sidebar/mountSidebar'
@@ -12,6 +12,12 @@ const catalog = [
   { id: 'S', categories: ['Tools', 'Group'], title: 'Sample', aliases: [] },
 ]
 const sortKey = 'AstroPhoto.NodeLibrary.SortBy'
+// Leave room beside the 380px sidebar for the host preview.
+beforeAll(async () => {
+  const { innerWidth, innerHeight } = window
+  await page.viewport(952, 974)
+  return () => page.viewport(innerWidth, innerHeight)
+})
 let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
@@ -19,7 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function setup(extra = 0, items = catalog) {
+function setup(extra = 0, items = catalog, locale = 'en') {
   const oldDirection = localStorage.getItem(sortKey + '.direction')
   const oldOrder = localStorage.getItem(sortKey)
   localStorage.removeItem(sortKey)
@@ -48,7 +54,7 @@ function setup(extra = 0, items = catalog) {
   })
   const client = createApiClient(async () => Response.json({ operations: [] }))
   const destroy = mountSidebar(panel, {
-    settings: events, getLocale: () => 'en', client, confirm: async () => false,
+    settings: events, getLocale: () => locale, client, confirm: async () => false,
     catalog: catalogSource(async () => [...items, ...extraRows]), setting: { get: <T,>() => paths as T, set },
   })
   dispose = () => {
@@ -64,6 +70,55 @@ function setup(extra = 0, items = catalog) {
     events.dispatchEvent(new CustomEvent(bookmarkSetting + '.change', { detail: { value: next } }))
   } }
 }
+
+it('shows the same definition in the catalog and bookmarks and dismisses it on leave or Escape', async () => {
+  const { external } = setup()
+  external(['A'])
+  const nodeData = {
+    description: 'Inspect the sky.',
+    inputs: { value: { type: 'STRING', default: 'Orion' }, secret: { type: 'INT', hidden: true } },
+    outputs: [{ name: 'image', type: 'IMAGE' }],
+  }
+  vi.stubGlobal('app', { widgets: { STRING: vi.fn() } })
+  vi.stubGlobal('LiteGraph', { registered_node_types: { A: { nodeData } } })
+  const folder = page.getByText('Core', { exact: true })
+  await folder.click()
+  const tip = page.getByRole('tooltip')
+  for (const name of ['All nodes', 'Bookmarked nodes']) {
+    await page.getByRole('tree', { name }).getByRole('treeitem', { name: /Alpha/ }).hover()
+    await expect.element(tip).toBeVisible()
+    const box = tip.element()
+    const mini = box.querySelector('.preview-card')!.getBoundingClientRect()
+    expect(box.getBoundingClientRect().width).toBe(200)
+    expect(mini.width).toBe(175)
+    expect(box.querySelector('h3')!.getBoundingClientRect().top - mini.bottom).toBeCloseTo(16, 0)
+    expect(getComputedStyle(box.querySelector('h3')!).fontSize).toBe('12px')
+    expect(getComputedStyle(box.querySelector('p')!).fontSize).toBe('10px')
+    expect(getComputedStyle(box.querySelector('.spec')!).justifyContent).toBe('space-between')
+    for (const text of ['Inspect the sky.', 'Orion', 'Inputs', 'STRING', 'Outputs', 'IMAGE'])
+      await expect.element(tip.getByText(text, { exact: true })).toBeVisible()
+    expect(tip.element().textContent).not.toContain('secret')
+    await expect.element(tip).toHaveStyle({ pointerEvents: 'none' })
+    await folder.hover()
+    await expect.element(tip).not.toBeInTheDocument()
+  }
+  await page.getByRole('tree', { name: 'All nodes' }).getByRole('treeitem', { name: /Alpha/ }).hover()
+  await userEvent.keyboard('{Escape}')
+  await expect.element(tip).not.toBeInTheDocument()
+})
+
+it('localizes the hover description and fields using the host node translations', async () => {
+  setup(0, [{ id: 'AstroPhotoCacheTest', title: 'Cache', categories: [], aliases: [] }], 'zh')
+  const nodeData = { inputs: { value: { type: 'STRING' } }, outputs: ['STRING'] }
+  vi.stubGlobal('LiteGraph', { registered_node_types: { AstroPhotoCacheTest: { nodeData } } })
+  await page.getByRole('treeitem', { name: /缓存测试/ }).hover()
+  const tip = page.getByRole('tooltip')
+  await expect.element(tip).toBeVisible()
+  expect(tip.element().querySelector('p')?.textContent).toBe('原样输出输入的文本，用于测试画布中节点缓存目录的创建和清理。')
+  expect(tip.element().querySelector('.spec span')?.textContent).toBe('value')
+  await expect.element(tip.getByRole('heading', { name: '输入' })).toBeVisible()
+  await expect.element(tip.getByRole('heading', { name: '输出' })).toBeVisible()
+})
 
 it('floats a half-size schema preview without creating a node and removes it on cancellation', async () => {
   setup()
@@ -86,7 +141,10 @@ it('floats a half-size schema preview without creating a node and removes it on 
   const hideImage = vi.spyOn(dataTransfer, 'setDragImage')
   const start = () => row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer, clientX: 70, clientY: 110 }))
   const preview = () => document.querySelector<HTMLElement>('.astrophoto-node-drag-preview')
+  await userEvent.hover(row)
+  await expect.element(page.getByRole('tooltip')).toBeVisible()
   start()
+  await expect.element(page.getByRole('tooltip')).not.toBeInTheDocument()
   await expect.poll(() => preview()?.textContent).toBe('AlphaimageMASKvalueSkymodeFast')
   expect(hideImage).toHaveBeenCalledOnce()
   expect(dataTransfer.getData('application/x-comfy-node')).toBe('A')
@@ -191,7 +249,7 @@ it('bookmarks a node and reflects external changes in the favorites panel', asyn
   await expect.element(bookmark).toHaveStyle({ opacity: '1' })
   await row.hover()
   await row.getByRole('button', { name: 'Bookmark node' }).click()
-  await expect.poll(() => page.getByText('Alpha', { exact: true }).elements().length).toBe(2)
+  await expect.poll(() => page.getByRole('treeitem', { name: /Alpha/ }).elements().length).toBe(2)
   await page.getByRole('treeitem', { name: /Zulu/ }).click({ button: 'right' })
   await expect.element(page.getByRole('menu').getByText('Bookmark node')).toBeVisible()
   await userEvent.keyboard('{Escape}')

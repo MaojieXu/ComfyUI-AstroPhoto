@@ -304,6 +304,8 @@
   "softwarePending": "Software controls are not connected yet. The node library reflects current host registrations.",
   "nodeFailure": "Could not load nodes",
   "nodeAddFailed": "Could not add the node to the canvas.",
+  "nodeInputs": "Inputs",
+  "nodeOutputs": "Outputs",
   "findProjects": "Search projects…",
   "Results": "Results",
   "all": "All types",

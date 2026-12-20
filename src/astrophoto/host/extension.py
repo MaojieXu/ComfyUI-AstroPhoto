@@ -16,6 +16,7 @@ from ..database.session import Database
 from ..mcp.discovery import Catalog
 from ..mcp.lifecycle import Listener
 from ..services.environment import Environment
+from ..services.workflow import WorkflowBridge
 from ..storage.layout import StorageLayout
 from .events import publish_activity, publish_change
 
@@ -85,6 +86,8 @@ def load_extension(
         publish_change=partial(publish_change, server.send_sync),
     )
     if listener_factory:
+        if trusted and services is None:
+            application.workflow = WorkflowBridge(server.send_sync, lambda sid: sid in server.sockets)
         # aiohttp runs startup callbacks before TCPSite binds the host socket.
         addresses = {address.strip().lower() for address in args.listen.split(",")}
         reserved_port = args.port if addresses.intersection({MCP_HOST, "localhost"}) else None

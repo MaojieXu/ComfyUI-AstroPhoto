@@ -1,6 +1,7 @@
 {
   "AstroPhotoCacheTest": {
     "display_name": "AstroPhoto 缓存测试",
+    "description": "原样输出输入的文本，用于测试画布中节点缓存目录的创建和清理。",
     "inputs": {
       "value": {
         "name": "文本"

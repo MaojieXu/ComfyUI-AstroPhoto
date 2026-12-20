@@ -9,6 +9,7 @@ class AstroPhotoCacheTest(io.ComfyNode):
         return io.Schema(
             node_id="AstroPhotoCacheTest",
             display_name="AstroPhoto Cache Test",
+            description="Passes text through unchanged to test how the canvas creates and removes node cache folders.",
             category="AstroPhoto",
             search_aliases=["AstroPhotoCacheTest", "缓存测试"],
             inputs=[io.String.Input("value", default="AstroPhoto")],

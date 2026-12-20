@@ -44,7 +44,7 @@
 正式包只公开[四个入口](../../src/astrophoto/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
 
 1. 调用 `usage_guide`，参数为 `{}`。核对使用说明和当前分类。
-2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment、assets 和 projects 三类。项目操作见[项目指南](../../src/astrophoto/mcp/skills/projects/SKILL.md)。校准只复用素材筛选及统计。替代装配或无可见操作时允许空目录，不据此判断设备数量。
+2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment、assets 和 projects，可信本机 ComfyUI 宿主还提供 [workflow](#实时画布)。项目操作见[项目指南](../../src/astrophoto/mcp/skills/projects/SKILL.md)。校准只复用素材筛选及统计。替代装配或无可见操作时允许空目录，不据此判断设备数量。
 3. 有业务需求和实际分类时，向 `list_category_tools` 传入 category，检查输入输出 Schema 和副作用。
 4. 通过 `call_tool` 传入 name 和 arguments。省略 arguments 等于空对象，显式 null 非法。
 
@@ -102,6 +102,16 @@
 - 公开结果是否足够完成下一步？若请求失败，Agent 能否判断应修正输入、重新确认还是只读核对？
 - 重复提交、过期版本和确认失效会产生什么后果？谁负责权限、事务和最终一致性？
 - 复用了哪些现有服务与规则？哪条测试能够发现本次新增的协议差异或真实副作用？
+
+## 实时画布
+
+通过 `list_category_tools({"category":"workflow"})` 查看[实时操作](../../src/astrophoto/mcp/operations/workflow.py)。先用 `call_tool({"name":"list_canvas","arguments":{}})` 查询已打开标签。多页面返回 SELECT_CLIENT，使用返回的 client_id 定向请求。canvas_id 是页面会话内的数字，刷新后重新查询。节点类型用 list_node 发现，实例用 list_workflow_nodes 查询。
+
+前端通过同源 POST /workflow/register 注册官方 WebSocket 客户端，宿主定向发送 astrophoto.workflow，前端编辑原生 Graph 并 POST /workflow/reply 回执。两个路径都使用运行实例身份和 /astrophoto/v1 前缀。服务仅关联在途请求。读取 get_workflow 可取得官方 JSON，未加载的后台标签在列表中节点数为 null。工作流由宿主管理，无需另存或提交执行。
+
+检查返回的 ok、data、error。FRONTEND_OFFLINE 时打开前端，RESULT_UNCONFIRMED 时先回读，禁止自动重放。写入激活目标标签，节点编辑针对根图，参数按控件名传标量。edit_workflow 按顺序执行，连接端点为 [实例编号或本批 ref, 零起端口]。失败时检查 completed 和零起 failed_index。整图替换使用官方 JSON，改名仅限临时画布。关闭含未保存内容的画布须经用户同意后传 discard_changes，关闭不删除文件。
+
+画布和请求 ID 使用正整数，宿主节点 ID 可为 0。刷新恢复的后台标签在关闭前先加载草稿。整图替换使用宿主的失败恢复路径。开启“变更后自动运行”时，可能触发执行的操作返回 AUTO_QUEUE_ON_CHANGE，仍可查询。经用户决定关闭自动运行后再编辑，Agent 不自动切换宿主设置。
 
 ## 设备操作
 

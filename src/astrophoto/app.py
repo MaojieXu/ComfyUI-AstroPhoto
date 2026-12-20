@@ -18,6 +18,7 @@ from .services.cache import CanvasCache
 from .services.environment import Environment
 from .services.media.recovery.startup import recover_startup
 from .services.media.runner import AssetOperationRunner
+from .services.workflow import WorkflowBridge
 from .storage.layout import StorageLayout
 from .storage.runtime import StorageRuntime
 
@@ -36,6 +37,7 @@ class Application[T]:
         self.settings = settings
         self.environment = environment
         self.listener = listener
+        self.workflow: WorkflowBridge | None = None
         self.production_services = services is None
         runtime_id = str(uuid4())
         self.media_operations = AssetOperationRunner(settings.media)
@@ -124,6 +126,8 @@ class Application[T]:
 
     def stop_accepting(self) -> None:
         self._stopping = True
+        if self.workflow:
+            self.workflow.close()
         self.media_operations.stop_accepting()
         if self.listener:
             self.listener.stop_accepting()
