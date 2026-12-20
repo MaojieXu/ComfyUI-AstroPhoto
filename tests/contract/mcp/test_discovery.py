@@ -26,11 +26,17 @@ def test_visibility_and_input_safety(tmp_path, caplog, capsys):
                 category = (await client.call_tool("list_tool_categories", {})).structured_content["categories"][0]["name"]
                 tools = (await client.call_tool("list_category_tools", {"category": category})).structured_content["tools"]
                 assert [t["name"] for t in tools] == ["probe_get", "probe_set"]
+                assert [t["readOnly"] for t in tools] == [True, False]
+                selection = {"category": category, "names": ["probe_get", "probe_set"], "include_output": True}
+                tools = (await client.call_tool("list_category_tools", selection)).structured_content["tools"]
                 assert tools[1]["inputSchema"] == ProbeUpdate.model_json_schema()
                 assert tools[1]["outputSchema"] == Record.model_json_schema(mode="serialization")
                 payload = {"name": "probe_set", "arguments": {"value": "after", "expected_version": 1}}
                 await failure(client, "probe_set", payload["arguments"], "UNKNOWN_TOOL")
                 rights["visible"] = False
+                rejected = await failure(client, "list_category_tools", selection, "UNKNOWN_TOOL")
+                missing = {**selection, "names": ["probe_get", "private-value"]}
+                assert rejected == await failure(client, "list_category_tools", missing, "UNKNOWN_TOOL")
                 hidden = await failure(client, "call_tool", payload, "UNKNOWN_TOOL")
                 unknown = await failure(client, "call_tool", {"name": "private-value"}, "UNKNOWN_TOOL")
                 assert hidden == unknown
@@ -103,6 +109,12 @@ def test_only_selected_domain_is_disclosed():
         async with Client(server.create_server(Catalog(categories, entries))) as client:
             listed = await client.list_tools()
             assert len(listed) == 4
+            for tool in listed:
+                assert tool.annotations.read_only_hint == (tool.name != "call_tool")
+                assert tool.annotations.open_world_hint is False
+            describe = next(tool for tool in listed if tool.name == "list_category_tools")
+            assert set(describe.input_schema["properties"]) == {"category", "names", "include_output"}
+            assert describe.input_schema["required"] == ["category"]
             assert {t.name for t in listed} == {"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"}
             assert "_action_" not in str(listed)
             guide = await client.call_tool("usage_guide", {})
@@ -113,6 +125,26 @@ def test_only_selected_domain_is_disclosed():
             details = (await client.call_tool("list_category_tools", {"category": "domain_2"})).structured_content
             assert [t["name"] for t in details["tools"]] == [f"domain_2_action_{j}" for j in range(20)]
             assert "domain_3_action_" not in str(details)
+            assert all(set(item) == {"name", "description", "readOnly"} for item in details["tools"])
+            base = {"category": "domain_2"}
+            names = ["domain_2_action_9", "domain_2_action_1"]
+            for invalid in (
+                {"names": []},
+                {"names": [" "]},
+                {"names": [1]},
+                {"names": names * 2},
+                {"include_output": True},
+                {"include_output": "false"},
+                {"names": None, "include_output": True},
+            ):
+                await failure(client, "list_category_tools", base | invalid, "INVALID_REQUEST")
+            await failure(client, "list_category_tools", base | {"names": [*names, "domain_3_action_1"]}, "UNKNOWN_TOOL")
+            selected = await client.call_tool("list_category_tools", base | {"names": names})
+            inputs = selected.structured_content["tools"]
+            assert [item["name"] for item in inputs] == names
+            assert all("inputSchema" in item and "outputSchema" not in item for item in inputs)
+            one = await client.call_tool("list_category_tools", base | {"names": names[:1]})
+            assert one.structured_content["tools"] == inputs[:1]
             await failure(client, "domain_2_action_0", {}, "UNKNOWN_TOOL")
             assert not calls
             result = await client.call_tool("call_tool", {"name": "domain_2_action_0"})

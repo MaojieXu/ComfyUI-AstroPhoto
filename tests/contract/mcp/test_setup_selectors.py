@@ -6,7 +6,7 @@ import pytest
 from fastmcp import Client
 from pydantic import ValidationError
 from tests.support.equipment import CAMERA, application, call, http_app, request
-from tests.support.mcp import failure
+from tests.support.mcp import category_definitions, failure
 
 from astrophoto.mcp.operations.equipment_inputs import SetupUpdateArguments
 from astrophoto.mcp.registry import build_catalog
@@ -52,7 +52,7 @@ def test_missing_camera_and_invalid_values(data):
 def test_progressive_discovery_and_real_mcp_writes(tmp_path):
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            tools = (await client.call_tool("list_category_tools", {"category": "equipment"})).structured_content["tools"]
+            tools = await category_definitions(client, "equipment")
             schemas = {op["name"]: op["inputSchema"] for op in tools}
             assert len(tools) == 14
             for action in ("equipment_setup_create", "equipment_setup_update"):

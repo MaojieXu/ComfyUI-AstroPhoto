@@ -11,6 +11,7 @@ MCP_HOST = "127.0.0.1"
 MCP_PATH = "/mcp"
 RETENTION = timedelta(minutes=30)
 MAX_CLIENTS = 10
+MAX_MCP_REFERENCES = 8192
 ACTIVITY_DEBOUNCE_SECONDS = 0.25
 
 # The host owns logging and the listener controls the SDK lifespan.

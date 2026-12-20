@@ -1,12 +1,16 @@
 """The four public protocol tools and their sanitized error boundary."""
 
 from collections.abc import Callable
+from typing import Annotated, Self
 from uuid import uuid4
 
 from fastmcp import FastMCP
-from fastmcp.server.middleware import Middleware
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
-from pydantic import Field
+from mcp_types import CallToolRequestParams, ToolAnnotations
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from pydantic import Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from ..core.concurrency import run_blocking
 from ..core.error_catalog import ErrorCode
@@ -15,10 +19,22 @@ from ..core.logging import current_request_id, fallback, get_logger, log_context
 from ..schemas.common import Empty, InputModel
 from .discovery import ENTRIES, Catalog, PublicTool, validate
 from .recovery import tool_error
+from .references import session_scope
 
 
 class CategoryRequest(InputModel):
     category: str = Field(pattern=r"\S")
+    names: list[Annotated[str, Field(pattern=r"\S")]] | None = Field(default=None, min_length=1)
+    include_output: bool = False
+
+    @model_validator(mode="after")
+    def check_selection(self) -> Self:
+        if self.names is None:
+            if self.include_output:
+                raise PydanticCustomError("names_required", "Output schemas require operation names")
+        elif len(set(self.names)) != len(self.names):
+            raise PydanticCustomError("duplicate_names", "Operation names must be unique")
+        return self
 
 
 class Call(InputModel):
@@ -39,11 +55,22 @@ async def failure(exc: AstroPhotoError, public_fields: frozenset[str] = frozense
 
 
 class PublicTools(Middleware):
-    async def on_call_tool(self, context, call_next) -> ToolResult:
+    async def on_call_tool(
+        self, context: MiddlewareContext[CallToolRequestParams], call_next: CallNext[CallToolRequestParams, ToolResult]
+    ) -> ToolResult:
         with log_context(request_id=str(uuid4())):
             if context.message.name not in ENTRIES:
                 return await failure(AstroPhotoError(ErrorCode.UNKNOWN_TOOL))
-            return await call_next(context)
+            ctx = context.fastmcp_context
+            # Modern HTTP is sessionless. Its request ID changes on every call.
+            scope = None
+            if ctx and (request := ctx.request_context) and request.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+                scope = ctx.session_id
+            token = session_scope.set(scope)
+            try:
+                return await call_next(context)
+            finally:
+                session_scope.reset(token)
 
 
 class Entry(Tool):
@@ -69,26 +96,32 @@ class Entry(Tool):
 def register_entrypoints(server: FastMCP, catalog: Catalog, guide: str) -> None:
     server.add_middleware(PublicTools())
 
-    def usage(args):
+    def usage(args: dict[str, object]) -> str:
         validate(Empty, args)
         categories = ", ".join(item["name"] for item in catalog.available())
         return guide + "\n\n" + ("Available categories: " + categories if categories else "No business operations are available.")
 
-    def categories(args):
+    def categories(args: dict[str, object]) -> dict[str, object]:
         validate(Empty, args)
         return {"categories": catalog.available()}
 
-    def describe(args):
-        return catalog.describe(validate(CategoryRequest, args).category)
+    def describe(args: dict[str, object]) -> dict[str, object]:
+        request = validate(CategoryRequest, args)
+        return catalog.describe(request.category, request.names, include_output=request.include_output)
 
-    def call(args):
+    def call(args: dict[str, object]) -> dict[str, object]:
         data = validate(Call, args)
         return catalog.call(data.name, data.arguments)
 
     for name, description, model, action in (
         (PublicTool.GUIDE, "Read the guide and current categories.", Empty, usage),
         (PublicTool.CATEGORIES, "List available operation categories.", Empty, categories),
-        (PublicTool.DESCRIBE, "Inspect a category and its operation schemas.", CategoryRequest, describe),
+        (
+            PublicTool.DESCRIBE,
+            "List operation summaries or pass unique names for input schemas. include_output requires names.",
+            CategoryRequest,
+            describe,
+        ),
         (PublicTool.CALL, "Call an available operation with its arguments.", Call, call),
     ):
         server.add_tool(
@@ -96,7 +129,7 @@ def register_entrypoints(server: FastMCP, catalog: Catalog, guide: str) -> None:
                 name=name,
                 description=description,
                 parameters=model.model_json_schema(),
-                annotations={"readOnlyHint": name != PublicTool.CALL, "openWorldHint": False},
+                annotations=ToolAnnotations(read_only_hint=name != PublicTool.CALL, open_world_hint=False),
                 invoke=action,
                 parameter_fields=catalog.parameter_fields,
             )

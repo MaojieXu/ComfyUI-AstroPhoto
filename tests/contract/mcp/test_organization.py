@@ -3,7 +3,7 @@ from functools import partial
 
 from fastmcp import Client
 from tests.support.equipment import application
-from tests.support.mcp import failure
+from tests.support.mcp import category_definitions, failure
 
 from astrophoto.database.models import Asset
 from astrophoto.mcp.registry import build_catalog
@@ -28,8 +28,7 @@ def test_organization_discovery_keeps_operations_private_and_declares_versions(t
             for category, prefix, extra in [
                 ("projects", "project", ["folder_create", "folder_update", "folder_delete", "add_assets", "remove_asset"]),
             ]:
-                result = await client.call_tool("list_category_tools", {"category": category})
-                tools = {t["name"]: t for t in result.structured_content["tools"]}
+                tools = {t["name"]: t for t in await category_definitions(client, category)}
                 assert set(tools) == {f"{prefix}_{op}" for op in ["list", "get", "create", "update", "delete", *extra]}
                 for name, tool in tools.items():
                     assert tool["annotations"]["readOnlyHint"] == name.endswith(("_list", "_get"))

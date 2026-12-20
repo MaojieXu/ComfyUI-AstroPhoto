@@ -7,11 +7,13 @@ description: Discover available AstroPhoto operations and safely inspect their r
 
 1. Call `usage_guide` with `{}` for current instructions and available categories.
 2. Call `list_tool_categories` with `{}`. If the list is empty, report that there are no available business operations. Do not try a write to verify the connection.
-3. Choose a returned category and call `list_category_tools` with `{"category":"<category>"}`. Replace placeholders with the actual names returned by discovery.
-4. Read the operation's inputSchema, outputSchema and annotations. For a requested operation use `call_tool` with `{"name":"<tool>","arguments":{}}`. Supply the required fields inside arguments. Never call a business tool directly.
+3. For summaries call `list_category_tools` with `{"category":"<category>"}`. Check readOnly and descriptions. For inputSchema and annotations add `"names":["<tool>"]`. Batch distinct names for one task. Add `"include_output":true` only if you need outputSchema.
+4. Skip discovery steps you already know. Execute via `call_tool` with `{"name":"<tool>","arguments":{}}`. Supply required fields inside arguments. Never call a business tool directly.
 5. Check the error flag and returned data before reporting success. For failures read error.code, message and any details. Check field, related_fields or fields against the inputSchema. Keep the request_id for troubleshooting. Never replay an uncertain write. Verify available references on the original instance. Matching data or an absent record alone cannot prove that this write succeeded.
 
 Refresh discovery after a permission, capability or connection change.
+
+Use returned integer references verbatim. Pass next_cursor as after with the same filters. On SELECT_CLIENT choose a returned client_id and list_canvas again. Refresh canvas IDs after reconnecting. Obtain temporary references through MCP. If a reference expires, refresh the original query or approval. For uncertain writes check the original operation first.
 
 For assets and calibration searches load `astrophoto-assets`. For folders and references load `astrophoto-projects` (category `projects`). Use only categories returned by discovery.
 

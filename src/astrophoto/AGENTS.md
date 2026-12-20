@@ -24,8 +24,9 @@
 ### MCP 渐进式工具发现
 
 新增或修改 MCP 操作前，先读 [MCP Tool 设计规范](../../docs/backend/mcp.md#mcp-tool-设计规范)，用一条真实用户请求走查参数、消歧、结果与失败恢复，再按[领域操作接入](../../docs/backend/mcp.md#领域操作接入)实施。
-- FastMCP 只公开 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool`。分类列表只返回分类信息，选定领域后才返回该域可见操作的 Schema。
+- FastMCP 只公开 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool`。遵循[分级发现契约](../../docs/backend/mcp.md#公开入口)，仅按选定操作生成 Schema。
 - 业务操作在 `mcp/operations/` 按领域声明，由 `registry.py` 显式装配。禁止将内部操作直接注册为公开 Tool，或将全量清单写进公共指南。
+- 需要模型连续回传的标识先查原始对象已有的身份与生命周期，再按[短编号契约](../../docs/backend/mcp.md#短编号与核账)判断是否需要协议适配。
 - 执行时重新核对可见性、权限与资源使用权，复用公共模型、Service、线程排空和提交回执。参见[领域接入与测试](../../docs/backend/mcp.md#领域操作接入)。
 
 ### 后端配置管理

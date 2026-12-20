@@ -2,7 +2,7 @@ import asyncio
 
 from fastmcp import Client
 from tests.support.equipment import application
-from tests.support.mcp import failure
+from tests.support.mcp import category_definitions, failure
 
 from astrophoto.mcp.operations import assets as asset_operations
 from astrophoto.mcp.registry import build_catalog
@@ -16,7 +16,7 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
             categories = (await client.call_tool("list_tool_categories", {})).structured_content["categories"]
             assert {item["name"] for item in categories} == {"equipment", "assets", "projects"}
 
-            tools = (await client.call_tool("list_category_tools", {"category": "assets"})).structured_content["tools"]
+            tools = await category_definitions(client, "assets")
             by_name = {item["name"]: item for item in tools}
             assert set(by_name) == {
                 "asset_search",

@@ -19,6 +19,7 @@ from astrophoto.app import Application
 from astrophoto.core.config import AppSettings
 from astrophoto.mcp.lifecycle import Listener
 from astrophoto.mcp.registry import build_catalog
+from astrophoto.services.workflow import WorkflowBridge
 from astrophoto.storage.runtime import StorageBinding
 
 
@@ -47,13 +48,15 @@ def _listener_with_port(port: int, holder: dict[str, Application[Any]]) -> Liste
 
 
 @asynccontextmanager
-async def application(root: Path, *, listener: bool = False, settings: AppSettings | None = None):
+async def application(root: Path, *, listener: bool = False, settings: AppSettings | None = None, workflow: WorkflowBridge | None = None):
     root = root.expanduser().resolve()
     settings = settings or AppSettings(data_home=root)
     settings.data_home.mkdir(parents=True, exist_ok=True)
     holder: dict[str, Application[Any]] = {}
     listener_obj = _listener_with_port(available_port(), holder) if listener else None
     app = Application(settings, trusted_local=True, listener=listener_obj)
+    if workflow is not None:
+        app.workflow = workflow
     holder["app"] = app
     await app.start()
     try:

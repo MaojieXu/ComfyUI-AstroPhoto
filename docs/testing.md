@@ -107,8 +107,9 @@
 ### 新后端 HTTP
 
 - [公共并发](../tests/integration/core/test_concurrency.py) 验证排队取消、实际工作线程结束和迟发错误来源。入口层验证各自的请求上下文及释放。
-- [MCP 单元测试](../tests/unit/mcp/) 直接验证目录、领域组合与权限复核。共享的虚拟操作及错误断言放在 [support/mcp.py](../tests/support/mcp.py)。多领域测试同时核对初始列表、分类摘要和单域 Schema，样本规模不是产品上限。
+- [MCP 单元测试](../tests/unit/mcp/) 直接验证目录、领域组合与权限复核。共享的虚拟操作及错误断言放在 [support/mcp.py](../tests/support/mcp.py)。多领域测试同时核对初始列表、操作摘要、按名输入和可选输出 Schema，样本规模不是产品上限。
 - [MCP 契约](../tests/contract/mcp/) 验证公开名称、发现、权限、错误脱敏和写入回执。[MCP 集成](../tests/integration/mcp/) 验证监听、活动及关闭。真实客户端可用于两层，按断言目的归属，不重复复制用例。
+- MCP 验收分别列出发现的操作数、实际调用的操作及完成回读的业务流程。注明传输方式、模拟部分、数据范围和未覆盖的故障。核账用例须指出回读依赖哪个已知标识，见[预检引用失效](../tests/contract/mcp/test_reference_recovery.py)。
 - [单元测试](../tests/unit/api/)覆盖本地部署、来源、请求解析、错误分类及公开信息筛选。
 - [集成测试](../tests/integration/api/)用 [TestServer](../tests/support/http.py) 在临时环回端口验证注册、分块预算、SQLite 回读、租约和真实日志。用服务端任务同步点单独验证取消、排队操作和迟发失败。测试服务器的断连取消设置不能替代真实宿主验证。
 - [契约测试](../tests/contract/http/)核对公开路径、身份头、字段错误、提交与回执失败、原生断流及 WebSocket 握手。含默认值时，对照前端解析器核对首次读取、部分保存、恢复默认及重读的实际 HTTP 响应，尤其是嵌套模型的 `exclude_unset`。完整模拟对象不能证明必返字段存在。按字段断言，排除随机请求编号干扰。
@@ -272,7 +273,7 @@
 
 #### 设备宿主验收
 
-[双协议集成](../tests/integration/runtime/test_equipment.py)使用真实 aiohttp、Streamable HTTP MCP 和临时 SQLite，替换宿主事件接收端。覆盖双向回读、共享游标与凭据、同版本竞争、删除与建组、历史保护标记及回执丢失。它不能验证工作台是否显示了结果。
+[双协议集成](../tests/integration/runtime/test_equipment.py)使用真实 aiohttp、Streamable HTTP MCP 和临时 SQLite，替换宿主事件接收端。覆盖双向回读、各协议的游标与确认编号、同版本竞争、删除与建组、历史保护标记及回执丢失。它不能验证工作台是否显示了结果。
 
 真实 ComfyUI 验收从仓库根运行 [verify_equipment](../tests/support/host/verify_equipment.py)。两种模式的证据分别保存在 `.artifact/tests/e2e/equipment-<模式>-<运行编号>/result.json`。
 

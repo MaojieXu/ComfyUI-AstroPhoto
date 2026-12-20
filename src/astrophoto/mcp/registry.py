@@ -32,7 +32,7 @@ def assemble(app: "Application[Services]", domains: Iterable[Domain]) -> Catalog
             if op.category != category:
                 raise ValueError(f"Operation belongs to another category: {op.name}")
             operations.append(op)
-    return Catalog(categories, operations)
+    return Catalog(categories, operations, instance=lambda: app.storage.instance_id)
 
 
 def build_catalog(app: "Application[Services]") -> Catalog:

@@ -121,6 +121,8 @@ async def mutate_isolated(http, mcp, data, evidence):
     assert (await tool(mcp, "deletion_impact", name="Main"))["blockers"] == ["equipment_setup"]
     copy = await tool(mcp, "setup_create", name="Copy", camera_id=ids["Main"])
     impact = await tool(mcp, "setup_deletion_impact", name="Copy")
+    assert type(impact["confirmation"]) is int
+    impact = (await http.get(base + "/equipment-setups/" + str(copy["id"]) + "/deletion-impact", headers=headers)).raise_for_status().json()
     deleted = await http.request(
         "DELETE",
         base + "/equipment-setups/" + str(copy["id"]),

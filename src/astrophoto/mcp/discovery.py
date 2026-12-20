@@ -3,6 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -11,6 +12,7 @@ from ..core.error_details import validation_failure
 from ..core.errors import AstroPhotoError
 from ..core.receipts import Committed
 from ..schemas.common import InputModel, OutputModel
+from .references import References, reference_schema
 
 
 class PublicTool(StrEnum):
@@ -37,36 +39,42 @@ class Operation[T: InputModel]:
 
 
 class Catalog:
-    def __init__(self, categories: dict[str, str], operations: Sequence[Operation]) -> None:
+    def __init__(
+        self, categories: dict[str, str], operations: Sequence[Operation[Any]], *, instance: Callable[[], str | None] = lambda: None
+    ) -> None:
+        self._instance = instance
+        self._references = References()
         self._categories = categories.copy()
-        self._operations: dict[str, Operation] = {}
+        self._operations: dict[str, Operation[Any]] = {}
         for op in operations:
             if not op.name.strip() or not op.category.strip() or op.category not in categories:
                 raise ValueError("Missing operation or category")
             if op.name in ENTRIES or op.name in self._operations:
                 raise ValueError(f"Duplicate or reserved operation name: {op.name}")
-            op.parameters.model_json_schema()
-            op.output.model_json_schema(mode="serialization")
             self._operations[op.name] = op
 
     def available(self) -> list[dict[str, str]]:
         visible = {op.category for op in self._operations.values() if op.visible()}
         return [{"name": name, "description": desc} for name, desc in self._categories.items() if name in visible]
 
-    def describe(self, category: str) -> dict[str, object]:
-        tools = [
-            {
-                "name": name,
-                "description": op.description,
-                "inputSchema": op.parameters.model_json_schema(),
-                "outputSchema": op.output.model_json_schema(mode="serialization"),
-                "annotations": {"readOnlyHint": op.read_only, "openWorldHint": False},
-            }
-            for name, op in self._operations.items()
-            if op.category == category and op.visible()
-        ]
-        if not tools:
+    def describe(self, category: str, names: list[str] | None = None, *, include_output: bool = False) -> dict[str, object]:
+        visible = {name: op for name, op in self._operations.items() if op.category == category and op.visible()}
+        if not visible:
             raise AstroPhotoError(ErrorCode.UNKNOWN_CATEGORY)
+        if names is not None and any(name not in visible for name in names):
+            raise AstroPhotoError(ErrorCode.UNKNOWN_TOOL)
+        tools = []
+        for name in visible if names is None else names:
+            op = visible[name]
+            item: dict[str, object] = {"name": name, "description": op.description}
+            if names is None:
+                item["readOnly"] = op.read_only
+            else:
+                item["inputSchema"] = reference_schema(op.parameters.model_json_schema(), output=False)
+                if include_output:
+                    item["outputSchema"] = reference_schema(op.output.model_json_schema(mode="serialization"), output=True)
+                item["annotations"] = {"readOnlyHint": op.read_only, "openWorldHint": False}
+            tools.append(item)
         return {"category": category, "tools": tools}
 
     def parameter_fields(self, name: str) -> frozenset[str]:
@@ -79,12 +87,14 @@ class Catalog:
             raise AstroPhotoError(ErrorCode.UNKNOWN_TOOL)
         if not op.allowed():
             raise AstroPhotoError(ErrorCode.UNAUTHORIZED_STORAGE_OPERATION)
-        params = validate(op.parameters, arguments)
+        instance = self._instance()
+        params = validate(op.parameters, self._references.decode(arguments, instance))
         result = op.execute(params)
         confirmed = result if isinstance(result, Committed) else None
         try:
             output = op.output.model_validate(confirmed.result if confirmed else result)
-            return output.model_dump(mode="json", by_alias=True, warnings="error")
+            data = output.model_dump(mode="json", by_alias=True, warnings="error")
+            return self._references.encode(data, instance)
         except Exception as exc:
             if confirmed:
                 raise confirmed.invalid_receipt() from exc

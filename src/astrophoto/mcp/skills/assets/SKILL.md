@@ -7,7 +7,11 @@ description: Search, update, export, delete, repair and import astronomical asse
 
 Use these tools only for a media task the user requested. Call `media_capabilities` when support for a format is unclear.
 
+For import parameters, request `list_category_tools` with `{"category":"assets","names":["asset_import_preview","asset_import_commit","asset_operation_get"]}` in one call.
+
 ## Asset library operations
+
+Use the returned integer preview_id, destination and confirmation in the same connection. Where required, choose a short unique idempotency_key for each new action and keep it for reconciliation. If a preview reference is lost after submission, inspect asset_operation_list and asset_operation_get on the original library. Report unresolved outcomes without resubmitting.
 
 For calibration material, use `asset_statistics` with `{"frame_type":["dark","flat","bias","dark_flat"],"role":["master","capture"],"group_by":"frame_type_role"}`. Open a group using `asset_search` with its frame_type and role arrays, omitting group_by. For exact matches, pass exposure_s (positive seconds per frame), gain, temperature_c or bin (positive integer) as numbers to both operations. Zero gain and negative temperatures are valid. Search also supports sorting by exposure_s, gain or temperature_c, with missing values last. Use asset_update with expected_version to reclassify the original asset, never copy it. Only single images can be masters. This view never binds or applies calibration.
 

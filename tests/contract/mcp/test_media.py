@@ -3,6 +3,7 @@ import asyncio
 from fastmcp import Client
 from pydantic import ValidationError
 from tests.support.equipment import application
+from tests.support.mcp import category_definitions
 
 from astrophoto.mcp.operations.media import FlatMediaImportInput, OperationResult
 from astrophoto.mcp.registry import build_catalog
@@ -16,8 +17,7 @@ def test_media_operations_share_assets_category_and_service(tmp_path):
             categories = (await client.call_tool("list_tool_categories", {})).structured_content["categories"]
             assert [item["name"] for item in categories].count("assets") == 1
 
-            result = await client.call_tool("list_category_tools", {"category": "assets"})
-            tools = {item["name"]: item for item in result.structured_content["tools"]}
+            tools = {item["name"]: item for item in await category_definitions(client, "assets")}
             expected = {
                 "media_capabilities",
                 "asset_import_preview",
@@ -42,6 +42,11 @@ def test_media_operations_share_assets_category_and_service(tmp_path):
             assert not {"source", "uploads"} & preview_fields.keys()
             commit_schema = tools["asset_import_commit"]["inputSchema"]
             assert set(commit_schema["properties"]) == {"preview_id"}
+            assert commit_schema["properties"]["preview_id"]["type"] == "integer"
+            assert tools["asset_import_preview"]["outputSchema"]["properties"]["preview_id"]["type"] == "integer"
+            assert tools["asset_export"]["inputSchema"]["properties"]["destination"]["type"] == "integer"
+            assert tools["asset_delete"]["inputSchema"]["properties"]["confirmation"]["type"] == "integer"
+            assert tools["asset_search"]["inputSchema"]["properties"]["after"]["type"] == "integer"
             assert set(tools["asset_export_destination"]["inputSchema"]["properties"]) == {"directory"}
             assert {"asset_id", "expected_version", "destination", "idempotency_key"} <= tools["asset_export"]["inputSchema"][
                 "properties"

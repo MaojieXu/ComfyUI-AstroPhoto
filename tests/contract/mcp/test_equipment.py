@@ -3,7 +3,7 @@ import json
 
 from fastmcp import Client
 from tests.support.equipment import CAMERA, application, call
-from tests.support.mcp import failure
+from tests.support.mcp import category_definitions, failure
 
 from astrophoto.mcp.discovery import Catalog
 from astrophoto.mcp.operations import equipment
@@ -27,7 +27,7 @@ def test_official_discovery_and_strict_arguments(tmp_path):
             categories = (await client.call_tool("list_tool_categories", {})).structured_content["categories"]
             assert {item["name"] for item in categories} == {"equipment", "assets", "projects"}
             assert all(set(item) == {"name", "description"} for item in categories)
-            tools = (await client.call_tool("list_category_tools", {"category": "equipment"})).structured_content["tools"]
+            tools = await category_definitions(client, "equipment")
             assert len(tools) == 14 and "MISSING" not in json.dumps(tools)
             by_name = {t["name"]: t for t in tools}
             for prefix in ("equipment_", "equipment_setup_"):
@@ -90,10 +90,14 @@ def test_crud_error_details_and_no_sensitive_logging(tmp_path, caplog):
             await call(client, "update", id=key, expected_version=1, status="inactive")
             inactive = await reject(client, "setup_create", {"camera_id": key, "name": "Copy"}, "EQUIPMENT_CONFLICT")
             assert inactive["details"] == {"reason": "inactive_member"}
+            spare = await call(client, "create", **{**CAMERA, "name": "Spare"})
+            other = await call(client, "deletion_impact", id=spare["id"])
             for prefix, target in (("setup_", group_id), ("", key)):
                 impact = await call(client, prefix + "deletion_impact", id=target)
                 args = {"id": target, "expected_version": impact["row_version"]}
-                error = await reject(client, prefix + "delete", {**args, "confirmation": "private-value"}, "EQUIPMENT_CONFLICT")
+                assert type(impact["confirmation"]) is int
+                await reject(client, prefix + "delete", {**args, "confirmation": "private-value"}, "INVALID_REQUEST")
+                error = await reject(client, prefix + "delete", {**args, "confirmation": other["confirmation"]}, "EQUIPMENT_CONFLICT")
                 assert error["details"] == {"reason": "confirmation_invalid"}
                 assert f"equipment_{prefix}deletion_impact" in error["message"]
                 assert await call(client, prefix + "delete", confirmation=impact["confirmation"], **args) == {"id": target}

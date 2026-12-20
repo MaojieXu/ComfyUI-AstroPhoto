@@ -29,7 +29,7 @@ class Reply(Browser):
 
 
 class Page(InputModel):
-    client_id: Text | None = Field(None, description="Required when several browser pages are online.")
+    client_id: ResourceId | None = Field(None, description="Page number from SELECT_CLIENT when multiple pages are online.")
 
 
 class Canvas(Page):

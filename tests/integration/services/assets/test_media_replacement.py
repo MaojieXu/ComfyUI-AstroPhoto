@@ -51,7 +51,12 @@ def test_replacement_is_scoped_to_a_failed_unit_then_a_missing_file(tmp_path, ag
                     )
                 source.unlink()
                 if agent:
+                    assert type(plan["preview_id"]) is int
+                    refreshed = await call("asset_import_plan", preview_id=plan["preview_id"])
+                    assert refreshed["preview_id"] == plan["preview_id"]
                     accepted = await call("asset_import_commit", preview_id=plan["preview_id"])
+                    lookup = await call("asset_operation_lookup", preview_id=plan["preview_id"])
+                    assert lookup["operation_id"] == accepted["operation_id"]
                 else:
                     accepted = await request(
                         http, headers, "POST", "/asset-imports", 202, json={"preview_id": plan["preview_id"], "idempotency_key": "initial"}
@@ -107,6 +112,7 @@ def test_replacement_is_scoped_to_a_failed_unit_then_a_missing_file(tmp_path, ag
                 check = await repair(200)
                 assert check["file_id"] == fid and not path.exists() and str(tmp_path) not in str(check)
                 body["confirmation"] = check["confirmation"]
+                assert type(check["confirmation"]) is (int if agent else str)
                 queued = await repair(202)
                 await wait(queued["operation_id"], "completed")
                 np.testing.assert_array_equal(fits.getdata(path), pixels)

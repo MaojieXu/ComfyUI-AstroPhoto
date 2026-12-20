@@ -45,3 +45,20 @@
 - 后端 20 项通过，其中新增 tests/contract/mcp/test_workflow.py。执行 `uv run --locked --no-sync pytest -q tests/contract/mcp/test_workflow.py tests/contract/mcp/test_equipment.py tests/integration/host/test_entrypoint.py tests/contract/http/test_canvas_cache.py tests/contract/mcp/test_discovery.py`。
 - 前端 33 项通过，新增 host/workflow/bridge.test.ts 与 workflow.test.ts。src/frontend 下运行 `pnpm exec vitest run src/host/workflow src/host/canvasCache src/app/registerExtension src/runtime/composables/useRuntimeStatus`、`pnpm typecheck`、`pnpm typecheck:test`。
 - 本批 Ruff、ESLint 和六文件增量 mypy 通过。配置位于 core/config/mcp.py，前端通信路径在 useRuntimeStatus.ts 注册。正式前端产物由 Vite watch 生成。操作语义见 docs/backend/mcp.md 的实时画布章节。
+
+## 评审修复与复测
+
+以下为提交 [3721d7f3](https://github.com/MaojieXu/ComfyUI-AstroPhoto/commit/3721d7f304a4d99012d4725da1fec8da40bbc2dd) 的修复批次。上方保留首次联合验收及当时的专项结果。
+
+| 编号 | 结果与证据 |
+| --- | --- |
+| CR01 | 关闭未加载的后台画布前先加载草稿。回归覆盖已保存和临时工作流的丢弃确认，以及加载失败时保留标签。 |
+| CR02 | 整图替换使用宿主支持失败恢复的加载方式。模拟宿主回归覆盖替换失败的调用参数与历史状态，以及成功替换后保留原保存基线。 |
+| CR03 | 宿主开启变更后自动运行时，拦截可能触发执行的 MCP 编辑。前端回归覆盖新旧界面的自动运行模式，并确认查询仍可用。 |
+| CR04 | Vue 样式作用域计算统一换行符。监听构建回归覆盖 LF 与 CRLF 切换。同路径重建 JS 和 CSS 与暂存产物逐字节一致。隔离目录重建的 CSS 一致，JS 差异仅来自复用依赖目录生成的路径注释。 |
+| CR05 | 按用户决定暂缓复杂节点预览适配。 |
+| CR06 | 支持原生节点编号 0。前端回归覆盖读、改、连线、删。后端验证单项和批量参数，8765 实际 MCP Schema 确认节点 ID 最小为 0，画布 ID 仍为正整数。 |
+
+本批前端专项 48 项、后端专项 21 项通过。源码与测试的 TypeScript 检查、ESLint、Ruff 和增量 mypy 通过。后端沿用上方专项命令，前端从 `src/frontend` 执行 `pnpm exec vitest run src/host/workflow src/host/canvasCache src/features/nodes tests/integration/scopedCss.test.ts`。
+
+草稿恢复、整图替换失败及自动运行保护的修复证据来自自动化模拟宿主。修复批次未重新做浏览器端到端验收或全量回归。

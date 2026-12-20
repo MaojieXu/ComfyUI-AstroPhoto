@@ -5,6 +5,9 @@ from ..core.error_details import public_error
 from ..core.errors import AstroPhotoError
 
 _INPUT_HELP = {
+    "names_required": "Provide names when requesting output schemas.",
+    "duplicate_names": "List each operation only once in names.",
+    "invalid_reference": "Reference unavailable. Refresh the original selection or query. Reconcile uncertain writes before retrying.",
     "target_required": "Supply id or the exact name.",
     "target_exclusive": "Keep only one of id and name.",
     "search_exclusive": "Search with either q or exact_name.",
@@ -20,7 +23,7 @@ def tool_error(exc: AstroPhotoError, public_fields: frozenset[str], operation: s
     details = error.get("details")
     facts = details if isinstance(details, dict) else {}
     if exc.code == ErrorCode.INVALID_REQUEST:
-        error["message"] = _INPUT_HELP.get(facts.get("validation_type"), "Check the inputSchema and correct the arguments.")
+        error["message"] = _INPUT_HELP.get(facts.get("validation_type", ""), "Check the inputSchema and correct the arguments.")
     elif exc.code == ErrorCode.WRITE_UNCONFIRMED:
         outcome = "Write committed but receipt unavailable." if error.get("reason_code") == "receipt_invalid" else "Outcome unknown."
         check = "Verify using available references"
@@ -47,13 +50,14 @@ def _equipment_help(code: ErrorCode, family: str, facts: dict[str, object]) -> s
             return "Keep the original setup. Confirm a new name and use equipment_setup_create for the changed configuration."
         return f"Read {family}_get by id and reconcile edits. Do not automatically replace expected_version."
     if code == ErrorCode.EQUIPMENT_CONFLICT:
-        return {
+        hints: dict[object, str] = {
             "name_taken": f"Check {family}_list with status=all and exact_name. Ask whether to use that record or choose another name.",
             "confirmation_invalid": f"Run {family}_deletion_impact again and obtain fresh approval before deleting.",
             "in_use": f"Check {family}_deletion_impact and {family}_usage. Preserve referenced records.",
             "type_locked": "Check equipment_get and equipment_usage. Keep the referenced equipment type.",
             "inactive_member": "Check equipment_list with status=all. Confirm an active replacement with the user.",
-        }.get(reason)
+        }
+        return hints.get(reason)
     if code == ErrorCode.RESOURCE_NOT_FOUND:
         return f"Check {family}_list with status=all and confirm the intended record before proceeding."
     if code == ErrorCode.EQUIPMENT_VALIDATION_FAILED:

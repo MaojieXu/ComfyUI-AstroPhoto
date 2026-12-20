@@ -83,7 +83,7 @@ def test_logging_exception_preserves_write_receipt(monkeypatch, capsys):
 def test_overlapping_calls_restore_context_after_cancellation():
     async def exercise():
         middleware = entrypoints.PublicTools()
-        context = SimpleNamespace(message=SimpleNamespace(name="call_tool"))
+        context = SimpleNamespace(message=SimpleNamespace(name="call_tool"), fastmcp_context=None)
         active = asyncio.Event()
         seen = []
 

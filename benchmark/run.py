@@ -308,9 +308,31 @@ def command_coverage(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_tokens(args: argparse.Namespace) -> int:
+    from benchmark.mcp.token_cost import measure
+
+    if args.runs < 1:
+        raise SystemExit("--runs must be positive")
+    report = measure(args.runs, args.encoding, args.tokenizer_site)
+    output = _fresh_output(args.output_dir or REPORT_ROOT / f"tokens-{uuid4().hex[:8]}")
+    write_json(output / "tokens.json", report)
+    print(output / "tokens.json")
+    for trial in report["trials"]:
+        print(json.dumps(trial["totals"]))
+        print(json.dumps(trial["assets_discovery"]))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    tokens = subparsers.add_parser("tokens", help="Measure isolated MCP request and response tokens")
+    tokens.add_argument("--runs", type=int, default=3)
+    tokens.add_argument("--encoding", default="o200k_base")
+    tokens.add_argument("--tokenizer-site", type=Path, help="Optional compatible site-packages containing tiktoken")
+    tokens.add_argument("--output-dir", type=Path)
+    tokens.set_defaults(handler=command_tokens)
 
     def filters(subparser: argparse.ArgumentParser) -> None:
         subparser.add_argument("--scenario", action="append", help="Scenario id or glob; repeatable")

@@ -23,6 +23,7 @@ async def opened(root, monkeypatch, send, *, isolated=False):
     settings = SimpleNamespace(listen="127.0.0.1", port=0, multi_user=False, enable_cors_header=None)
     monkeypatch.setitem(sys.modules, "server", SimpleNamespace(PromptServer=SimpleNamespace(instance=server)))
     monkeypatch.setitem(sys.modules, "comfy.cli_args", SimpleNamespace(args=settings))
+    monkeypatch.setitem(sys.modules, "folder_paths", SimpleNamespace(get_system_user_directory=lambda name: root / name))
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(root))
     port = available_port()
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(port))

@@ -35,7 +35,7 @@
 
 ## MCP 调用方式
 
-Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_tool_categories`。分类为空时报告暂无可用业务，不通过写入检查连接。选择 `equipment` 后用 `list_category_tools` 读取当前 Schema，再用 `call_tool` 调用授权操作。以下为查询设备的参数。
+Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_tool_categories`。分类为空时报告暂无可用业务，不通过写入检查连接。向 `list_category_tools` 传入 `{"category":"equipment","names":["equipment_list"]}` 读取查询参数定义，再用 `call_tool` 调用授权操作。以下为查询设备的参数。
 
 ```json
 {"name":"equipment_list","arguments":{"limit":10}}

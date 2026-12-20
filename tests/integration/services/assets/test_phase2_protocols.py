@@ -26,6 +26,7 @@ async def _verify_agent_export(http, headers, mcp, tmp_path, asset, source):
     assert denied.is_error
     authorized = await mcp.call_tool("call_tool", {"name": "asset_export_destination", "arguments": directory})
     args["destination"] = authorized.structured_content["destination"]
+    assert type(args["destination"]) is int and isinstance(workbench["destination"], str)
     accepted = await mcp.call_tool("call_tool", {"name": "asset_export", "arguments": args})
     operation_id = accepted.structured_content["operation_id"]
     key = {"kind": "export", "idempotency_key": args["idempotency_key"]}

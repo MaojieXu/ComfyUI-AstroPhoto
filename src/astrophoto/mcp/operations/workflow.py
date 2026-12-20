@@ -36,7 +36,7 @@ def operations[T](app: "Application[T]") -> list[Operation[InputModel]]:
         )
 
     return [
-        op("list_canvas", w.Page, "List open tabs and session IDs. On SELECT_CLIENT retry with client_id.", read=True),
+        op("list_canvas", w.Page, "List open tabs by short canvas_id. On SELECT_CLIENT retry with a returned integer client_id.", read=True),
         op("get_workflow", w.Canvas, "Read the official workflow JSON including unsaved edits.", read=True),
         op("create_workflow", w.Create, "Open a new temporary workflow, optionally from official JSON."),
         op("activate_workflow", w.Canvas, "Show a tab by canvas_id."),
