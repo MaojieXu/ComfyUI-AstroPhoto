@@ -73,8 +73,9 @@ def probe(path: Path, expected_media_type: AssetMediaType, *, original_name: str
         if source_format in STATIC_FORMATS or source_format in RAW_FORMATS or source_format == "fits":
             if expected_media_type not in ("image", "sequence"):
                 return blocked(source_format, "wrong_media_type")
+            copy = False
             if source_format == "fits":
-                facts = inspect_fits(source, size)
+                facts, copy = inspect_fits(source, size)
             elif source_format in RAW_FORMATS:
                 facts = probe_raw(source, source_format, size)
             else:
@@ -95,6 +96,7 @@ def probe(path: Path, expected_media_type: AssetMediaType, *, original_name: str
                 warnings,
                 (),
                 facts,
+                can_copy_fits=copy,
             )
 
         if source_format == "unknown":

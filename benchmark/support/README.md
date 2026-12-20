@@ -4,6 +4,7 @@
 
 当前公共模块：
 
+- `experiment.py` 负责[自动化实验](../README.md#自动化实验)的预算、续跑和工作树核对，`experiment_report.py` 汇总各阶段耗时、计数、热点与不确定性。
 - `common.py`：环境信息、单调计时、RSS 采样、分位数汇总和报告写入。
 - `runtime.py`：临时生产应用、真实 HTTP 路由和 Streamable HTTP MCP listener 的启动。
 - `equipment.py`：设备样本、筛选/排序/分页场景和结果核对。

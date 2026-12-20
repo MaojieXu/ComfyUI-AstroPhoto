@@ -9,8 +9,20 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...core.paths import checked_path
-from .identity import CHUNK_SIZE, FileIdentity, regular_file, remove_partial, unlink_owned_file, verify_open_identity, written_identity
-from .paths import ManagedMediaFiles, key_parts
+from .identity import (
+    CHUNK_SIZE,
+    DirectoryIdentity,
+    FileIdentity,
+    assert_directory_identity,
+    identity_from_stat,
+    regular_file,
+    remove_partial,
+    unlink_owned_file,
+    verify_open_identity,
+    verify_source_after_read,
+    written_identity,
+)
+from .paths import ManagedMediaFiles, key_parts, validate_asset_stage_parts
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,13 +40,19 @@ def _output_path(paths: ManagedMediaFiles, key: str) -> Path:
     return paths.staging_path(key)
 
 
-def write_image_payload(paths: ManagedMediaFiles, key: str, payload: bytes) -> StagedFile:
+def write_image_payload(
+    paths: ManagedMediaFiles,
+    key: str,
+    payload: bytes,
+    *,
+    stage_identity: DirectoryIdentity | None = None,
+) -> StagedFile:
     """Write the immutable converter output directly into the private stage."""
 
     def write(stream: BinaryIO) -> None:
         stream.write(payload)
 
-    return write_stage(paths, key, write, max_bytes=len(payload))
+    return write_stage(paths, key, write, max_bytes=len(payload), stage_identity=stage_identity)
 
 
 def write_stage(
@@ -43,16 +61,24 @@ def write_stage(
     writer: Callable[[BinaryIO], None],
     *,
     max_bytes: int,
+    stage_identity: DirectoryIdentity | None = None,
 ) -> StagedFile:
     """Let a trusted converter write directly to an exclusive budgeted stage file."""
     if max_bytes <= 0:
         raise ValueError("A positive byte budget is required")
-    destination = _output_path(paths, stage_key)
-    if len(key_parts(stage_key)) == 5:
-        paths.ensure_directory(destination.parent)
+    if stage_identity is not None:
+        parts = key_parts(stage_key)
+        validate_asset_stage_parts(parts[:-1])
+        target = paths.root.joinpath(*parts)
+        # This also checks every ancestor immediately before exclusive creation.
+        assert_directory_identity(target.parent, stage_identity)
+    else:
+        target = _output_path(paths, stage_key)
+        if len(key_parts(stage_key)) == 5:
+            paths.ensure_directory(target.parent)
     opened = None
     try:
-        with destination.open("xb") as stream:
+        with target.open("xb") as stream:
             opened = os.fstat(stream.fileno())
             bounded = _BudgetedWriter(stream, max_bytes)
             writer(bounded)  # type: ignore[arg-type]
@@ -63,11 +89,11 @@ def write_stage(
     except BaseException as exc:
         if opened is not None:
             try:
-                remove_partial(destination, opened)
+                remove_partial(target, opened)
             except (OSError, ValueError) as cleanup_error:
                 exc.add_note(f"Stage cleanup failed: {type(cleanup_error).__name__}")
         raise
-    identity = written_identity(destination, opened, bounded.size)
+    identity = written_identity(target, opened, bounded.size)
     return StagedFile(stage_key, identity.size_bytes, identity.as_json())
 
 
@@ -77,10 +103,14 @@ def stage_copy(
     *,
     stage_key: str,
     max_bytes: int,
+    expected_source: FileIdentity | None = None,
+    stage_identity: DirectoryIdentity | None = None,
 ) -> StagedFile:
     """Copy a caller-authorized source into an exclusive root-internal stage file."""
     path = checked_path(source) if isinstance(source, Path) else None
     before = regular_file(path) if path is not None else None
+    if expected_source is not None and (before is None or identity_from_stat(before) != expected_source):
+        raise ValueError("Source changed after preview")
 
     def copy(output: BinaryIO) -> None:
         with path.open("rb") if path is not None else source as stream:
@@ -90,11 +120,11 @@ def stage_copy(
                 output.write(chunk)
             if path is not None and before is not None:
                 verify_open_identity(before, os.fstat(stream.fileno()))
-                verify_open_identity(before, regular_file(path))
+                verify_source_after_read(path, identity_from_stat(before))
                 if output.tell() != before.st_size:
                     raise OSError("Incomplete source copy")
 
-    return write_stage(paths, stage_key, copy, max_bytes=max_bytes)
+    return write_stage(paths, stage_key, copy, max_bytes=max_bytes, stage_identity=stage_identity)
 
 
 def discard_staged(paths: ManagedMediaFiles, staged: StagedFile) -> None:

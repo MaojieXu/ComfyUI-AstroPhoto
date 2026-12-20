@@ -1,6 +1,6 @@
 # Phase 2 · 素材库验收矩阵
 
-[能力矩阵](plan.md#能力交付矩阵) · [详细实测](verification.md) · [媒体 Feature](verification.md#导入轻量化实测)
+[能力矩阵](plan.md#能力交付矩阵) · [详细实测](verification.md) · [媒体导入实际使用验收](#媒体导入实际使用验收)
 
 ## 当前结论
 
@@ -13,7 +13,7 @@
 | DB1～4、协议与业务 | [建库与查询](verification.md#数据库专项验收)、[业务装配](verification.md#后端业务与工作台接入)、[跨协议测试](verification.md#d-phase-2-联合验收实测记录) | 临时库、模拟探测和真实媒体分别判断 |
 | M1～4 | [单图贯穿与修复](verification.md#batch-ac-修复与原宿主复验)、[工作台接入](verification.md#素材工作台方案-b) | HTTP 与 MCP 回读通过不等同全部格式或用户操作已验 |
 | 素材浏览与操作 | [筛选](verification.md#工具栏多级筛选)、[建序列](verification.md#排序与从单图创建序列)、[详情与首帧](verification.md#统一资源详情) | M31 单图复制为独立单帧序列，原图保留。多帧与故障场景仍须补证 |
-| 预览 | [悬停摘要](verification.md#素材行悬停摘要)、[序列文件](verification.md#序列目录与详情占位) | 已展示元数据与占位。真实解码播放归 M5，分类影响不纳入 Phase 3 |
+| 预览 | [图像预览](../../../feature/2026-12-19_AstroPhoto图像预览/log.md) | 图片悬停与详情已接入，实拍画质和交互由预览专项跟踪。视频仍为占位 |
 
 | 仍须补证 | 最小通过条件 |
 |---|---|
@@ -23,6 +23,17 @@
 | 文件与能力 · SK13、MC01～14 | 对照[交付矩阵](plan.md#能力交付矩阵)逐项补缺。服务测试中的探测替身不能证明真实相机、视频或色彩保真 |
 
 [阶段计划](plan.md) · [协议模型](contracts.md) · [HTTP](http.md) · [MCP](mcp.md) · [UI](ui.md) · [媒体样本 MC01～MC14](../../../../../../docs/backend/media.md#当前格式边界)
+
+## 媒体导入实际使用验收
+
+两项存储实现已归档。实际使用验收仅在本页跟踪，实测记录写入[详细实测](verification.md#导入轻量化实测)，注明样本、环境、结果与用户确认。
+
+[多批次导入](ui.md)自动化证据（复用上轮结果）：前端专项 8 个文件、111 项通过。[模拟上传](../../../../../../src/frontend/src/features/assets/composables/useAssetImport.test.ts)先检查 200 张再补 5 张，累计上传 205 次，第二次预检包含 205 项。[Chromium](../../../../../../src/frontend/src/features/assets/components/AssetImportPage.browser.test.ts)用 1000 个合成文件验证上传前搜索及移除。8188 只核对构建产物，未测真实大文件传输量或耗时。
+
+- [ ] 实际补选 · 在同一草稿完成首批检查后返回，移除一项并跨目录补选。核对有效回执未重复上传、新增项传输量、最终成员顺序及原件保留。记录实际样本和用户确认。
+
+- [ ] FITS · [图像存储归档](../../../../completed/feature/2026-12-19_AstroPhoto图像导入与FITS存储/log.md)已有部分真实 RAW 逐像素比对与宿主导入证据。用实拍单图和多帧序列走完选择、整理、填写资料和导入，核对任务结果、素材数量、帧序及原件保留，由用户确认操作体验。
+- [ ] SER · [视频存储归档](../../../../completed/feature/2026-12-19_AstroPhoto视频导入与SER存储/log.md)已有合成视频与 Siril 互读证据。用真实相机录像按 AS68 导入，核对每段独立登记、帧数、顺序和外部读取结果，确认原件保留与导入体验。
 
 ## 数据库专项验收
 

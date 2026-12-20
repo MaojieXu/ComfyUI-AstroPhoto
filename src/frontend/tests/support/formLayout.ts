@@ -29,6 +29,14 @@ export function checkFormWidths(panel: HTMLElement) {
       }
       for (const field of fields) {
         const name = field.querySelector('label')?.textContent + ' at ' + width
+        const help = field.querySelector<HTMLButtonElement>('.caption .help')
+        if (help) {
+          const label = field.querySelector('label')!.getBoundingClientRect()
+          const icon = help.getBoundingClientRect()
+          expect(help.type).toBe('button')
+          expect(icon.left - label.right, name).toBeGreaterThanOrEqual(0)
+          expect(icon.left - label.right, name).toBeLessThanOrEqual(5)
+        }
         const control = field.querySelector<HTMLElement>('.control')!
         const rect = control.getBoundingClientRect()
         expect(rect.left, name).toBeGreaterThanOrEqual(bounds.left - 1)

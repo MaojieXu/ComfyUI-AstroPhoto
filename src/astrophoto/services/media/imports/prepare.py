@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from typing import BinaryIO
 
 from ....core.config.media import MediaSettings
-from ....storage.media import reading, staging
+from ....storage.media import DirectoryIdentity, reading, staging
+from ....storage.media.identity import verify_source_after_read
 from .. import decoding
 from ..decoding.video import convert_to_ser
 from ..operations import _OperationCancelled
@@ -19,12 +20,15 @@ type Converted = tuple[decoding.ConversionResult, bytes]
 type TakeConversion = Callable[[_Entry], Converted]
 
 
-def _convert(runtime: MediaRuntime, entry: _Entry, control: OperationControl) -> Converted:
+def _convert(settings: MediaSettings, entry: _Entry, control: OperationControl) -> Converted:
     if control.stopping:
         raise _OperationCancelled
-    if reading.source_fingerprint(entry.path) != entry.fingerprint:
+    fingerprint = reading.source_fingerprint(entry.path)
+    if fingerprint != entry.fingerprint:
         raise ValueError("Source changed after preview")
-    return decoding.convert_to_fits(entry.path, facts=entry.probe.facts, max_decoded_bytes=runtime.settings.max_decoded_bytes)
+    result = decoding.convert_to_fits(entry.path, facts=entry.probe.facts, max_decoded_bytes=settings.max_decoded_bytes)
+    verify_source_after_read(entry.path, fingerprint)
+    return result
 
 
 def conversion_slots(settings: MediaSettings, images) -> int:
@@ -37,12 +41,19 @@ def conversion_slots(settings: MediaSettings, images) -> int:
 
 
 @contextmanager
-def conversion_window(runtime: MediaRuntime, entries: tuple[_Entry, ...], control: OperationControl) -> Iterator[TakeConversion]:
+def conversion_window(
+    runtime: MediaRuntime,
+    entries: tuple[_Entry, ...],
+    control: OperationControl,
+    *,
+    settings: MediaSettings | None = None,
+) -> Iterator[TakeConversion]:
     """Only prefetch separate images or append frames. New sequences schedule whole writes."""
     images = [entry for entry in entries if entry.probe.action == "to_fits"]
-    slots = conversion_slots(runtime.settings, images)
+    settings = settings or runtime.settings
+    slots = conversion_slots(settings, images)
     if slots < 2:
-        yield lambda entry: _convert(runtime, entry, control)
+        yield lambda entry: _convert(settings, entry, control)
         return
     pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix="astrophoto-fits")
     pending: dict[int, Future[Converted]] = {}
@@ -62,7 +73,7 @@ def conversion_window(runtime: MediaRuntime, entries: tuple[_Entry, ...], contro
         while len(pending) < slots and cursor < len(images) and not control.stopping:
             item = images[cursor]
             cursor += 1
-            pending[item.item_index] = pool.submit(_convert, runtime, item, control)
+            pending[item.item_index] = pool.submit(_convert, settings, item, control)
         if control.stopping:
             raise _OperationCancelled
         return pending.pop(entry.item_index).result()
@@ -74,7 +85,15 @@ def conversion_window(runtime: MediaRuntime, entries: tuple[_Entry, ...], contro
         pending.clear()
 
 
-def prepare_file(runtime: MediaRuntime, entry: _Entry, stage_key: str, take: TakeConversion, control: OperationControl):
+def prepare_file(
+    runtime: MediaRuntime,
+    entry: _Entry,
+    stage_key: str,
+    take: TakeConversion,
+    control: OperationControl,
+    *,
+    stage_identity: DirectoryIdentity | None = None,
+):
     expected = entry.fingerprint
     if expected is None:
         raise ValueError("Missing source identity")
@@ -83,7 +102,7 @@ def prepare_file(runtime: MediaRuntime, entry: _Entry, stage_key: str, take: Tak
         if control.stopping:
             raise _OperationCancelled
 
-        staged = staging.write_image_payload(runtime.files, stage_key, payload)
+        staged = staging.write_image_payload(runtime.files, stage_key, payload, stage_identity=stage_identity)
         facts = converted.facts
         conversion = dict(converted.conversion)
     elif entry.probe.action == "to_ser":
@@ -97,13 +116,24 @@ def prepare_file(runtime: MediaRuntime, entry: _Entry, stage_key: str, take: Tak
             with reading.open_source(entry.path, expected) as source:
                 converted = convert_to_ser(source, output, size=expected.size_bytes, probe=entry.probe, check=check)
 
-        staged = staging.write_stage(runtime.files, stage_key, write_video, max_bytes=shutil.disk_usage(runtime.files.layout.root).free)
+        staged = staging.write_stage(
+            runtime.files,
+            stage_key,
+            write_video,
+            max_bytes=shutil.disk_usage(runtime.files.layout.root).free,
+            stage_identity=stage_identity,
+        )
         facts = converted.facts
         conversion = dict(converted.conversion)
     elif entry.probe.action == "copy":
-        if reading.source_fingerprint(entry.path) != expected:
-            raise ValueError("Source changed after preview")
-        staged = staging.stage_copy(runtime.files, entry.path, stage_key=stage_key, max_bytes=runtime.settings.max_upload_bytes)
+        staged = staging.stage_copy(
+            runtime.files,
+            entry.path,
+            stage_key=stage_key,
+            max_bytes=expected.size_bytes if entry.probe.can_copy_fits else runtime.settings.max_upload_bytes,
+            expected_source=expected,
+            stage_identity=stage_identity,
+        )
         facts = entry.probe.facts
         conversion = {"source_format": entry.probe.source_format, "conversion_method": "copy"}
     else:
@@ -112,7 +142,7 @@ def prepare_file(runtime: MediaRuntime, entry: _Entry, stage_key: str, take: Tak
         expected_size = expected.size_bytes if entry.probe.action == "copy" else facts.size_bytes
         if staged.size_bytes != expected_size:
             raise ValueError("Unexpected staged file size")
-        if reading.source_fingerprint(entry.path) != expected:
+        if entry.probe.action == "to_ser" and reading.source_fingerprint(entry.path) != expected:
             raise ValueError("Source changed during import")
     except Exception:
         staging.discard_staged(runtime.files, staged)

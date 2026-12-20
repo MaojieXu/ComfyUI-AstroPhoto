@@ -192,7 +192,7 @@ def inputs(tmp_path):
     files = []
     for i in range(4):
         path = tmp_path / f"{i}.fit"
-        fits.writeto(path, np.full((5, 7), i, dtype="uint16"))
+        fits.writeto(path, np.full((5, 7), i, dtype="uint16"), header=fits.Header({"OBJECT": "strip"}))
         files.append(path)
     return files
 
@@ -361,3 +361,72 @@ def test_interruption(tmp_path, make_media, monkeypatch, cancel, kind, expected)
     assert receipt.status == expected
     assert receipt.created_count == (3 if kind == "image" else 0)
     assert len(list(media.files.root.rglob("*.fits"))) == receipt.created_count
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "int8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"])
+def test_clean_fits_copy_preserves_exact_bytes_and_uses_fits_suffix(make_media, tmp_path, monkeypatch, dtype):
+    media, runner = make_media()
+    path = tmp_path / "clean.fit"
+    data = np.arange(15, dtype=dtype).reshape(3, 5)
+    fits.writeto(path, data)
+    assert decoding.probe(path, "image").can_copy_fits
+    monkeypatch.setattr(decoding, "convert_to_fits", lambda *args, **kwargs: pytest.fail("Clean FITS was encoded"))
+    result = submit(media, runner, MediaImportInput(media_type="image", source=paths(path)))
+    assert result.status == "completed"
+    product = media.files.asset_directory("image", "clean") / "clean.fits"
+    assert product.read_bytes() == path.read_bytes() and not product.samefile(path)
+    with media.database.read() as session:
+        assert session.scalar(select(ManagedFile)).conversion["conversion_method"] == "copy"
+
+
+@pytest.mark.parametrize("field,value", [("OBJECT", "remove"), ("BLANK", 1), ("BSCALE", 2), ("BZERO", 7), ("BAYERPAT", "RGGB")])
+def test_fits_with_nonstructural_cards_or_scaling_requires_conversion(tmp_path, field, value):
+    path = tmp_path / "metadata.fit"
+    hdu = fits.PrimaryHDU(np.ones((3, 7), dtype=np.int16))
+    hdu.header[field] = value
+    hdu.writeto(path)
+    assert not decoding.probe(path, "image").can_copy_fits
+
+
+def test_clean_fits_replacement_is_rejected_without_publishing(make_media, tmp_path):
+    media, runner = make_media()
+    path = tmp_path / "clean.fit"
+    fits.writeto(path, np.zeros((3, 7), dtype=np.uint16))
+    plan = preview(media, MediaImportInput(media_type="image", source=paths(path)))
+    assert plan.items[0].action == "copy"
+    op = commit(media, plan.preview_id, "replace-before-copy").operation_id
+    other = tmp_path / "replacement.fit"
+    fits.writeto(other, np.ones((3, 7), dtype=np.uint16))
+    other.replace(path)
+    runner.jobs[op](OperationControl(Event(), Event()))
+    assert import_receipt(media, op).failed_count == 1
+    assert not list(media.files.root.rglob("*.fits"))
+
+
+def test_reselect_clean_fits_keeps_normalized_filename(make_media, tmp_path):
+    media, _ = make_media()
+    path = tmp_path / "frame.fit"
+    fits.writeto(path, np.ones((3, 7), dtype=np.uint16))
+    first = preview(media, MediaImportInput(media_type="image", source=paths(path)))
+    selection = {"kind": "plan", "preview_id": first.preview_id, "indices": [0]}
+    second = preview(media, MediaImportInput(media_type="image", source=selection))
+    assert first.items[0].stored_filename == second.items[0].stored_filename == "frame.fits"
+    assert second.items[0].action == "copy"
+
+
+def test_extension_hdu_is_not_copied(tmp_path):
+    path = tmp_path / "extra.fits"
+    fits.HDUList([fits.PrimaryHDU(np.zeros((2, 2), dtype=np.uint16)), fits.ImageHDU()]).writeto(path)
+    assert not decoding.probe(path, "image").can_copy_fits
+
+
+def test_custom_structural_comment_requires_reencoding(make_media, tmp_path):
+    media, runner = make_media()
+    source = tmp_path / "private.fit"
+    hdu = fits.PrimaryHDU(np.ones((3, 7), dtype=np.int16))
+    hdu.header.comments["SIMPLE"] = "personal metadata"
+    hdu.writeto(source)
+    assert not decoding.probe(source, "image").can_copy_fits
+    result = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+    assert result.created_count == 1
+    assert b"personal metadata" not in (media.files.asset_directory("image", "private") / "private.fits").read_bytes()

@@ -1,6 +1,6 @@
 import { checkFormWidths } from '../../../../tests/support/formLayout'
 import { notifyKey } from '@/host/notifications'
-import { mount } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { afterEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import { createFrontendI18n } from '@/i18n'
@@ -101,7 +101,7 @@ async function setup(conflict = false, create = false, second = false) {
   const host = document.createElement('section')
   host.style.cssText = 'height: 600px; width: 380px; padding-inline: 1rem;'
   document.body.append(host)
-  const wrapper = mount(ProjectsPage, {
+  const wrapper = mountWithTooltips(ProjectsPage, {
     attachTo: host, props: { owner, sync }, global: { provide: { [notifyKey]: notify }, plugins: [createFrontendI18n('en')] },
   })
   dispose = () => { wrapper.unmount(); sync.dispose(); host.remove() }
@@ -164,6 +164,9 @@ it('protects the root, previews the complete subtree and commits only after conf
 it('uses the selected folder for additions and keeps a conflicted write from being replayed', async () => {
   const { changes, reads } = await setup(true)
   await menu('Add existing assets')
+  await button('Help for Add existing assets').click()
+  await expect.element(page.getByTestId('tooltip-text')).toHaveTextContent('Projects reference whole assets in the library. Adding a reference does not copy files.')
+  expect(changes).toHaveLength(0)
   await page.getByRole('checkbox').click()
   await button('Select assets').click()
   await button('Add existing assets').click()
@@ -204,12 +207,12 @@ it('creates a project, nests and renames a folder, then confirms project deletio
   await page.getByLabelText(/Project name/).fill('M 31')
   await button('Save').click()
   await menu('New folder')
-  await page.getByLabelText(/Folder name/).fill('Ha')
+  await page.getByRole('textbox', { name: /Folder name/ }).fill('Ha')
   await button('Save').click()
   await page.getByText('Data', { exact: true }).click()
   await button('More actions · Ha').click()
   await page.getByText('Rename folder', { exact: true }).click()
-  await page.getByLabelText(/Folder name/).fill('OIII')
+  await page.getByRole('textbox', { name: /Folder name/ }).fill('OIII')
   await button('Save').click()
   await expect.element(button('Add to OIII')).toBeVisible()
   await button('More actions · M 31').click()

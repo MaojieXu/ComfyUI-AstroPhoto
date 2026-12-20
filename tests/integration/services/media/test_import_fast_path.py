@@ -13,7 +13,7 @@ from astrophoto.core.config.media import MediaSettings
 from astrophoto.core.error_catalog import ErrorCode
 from astrophoto.core.errors import AstroPhotoError
 from astrophoto.database.models import AssetOperationItem, ManagedFile
-from astrophoto.schemas.media import HostDirectorySource, MediaImportInput
+from astrophoto.schemas.media import HostDirectorySource, HostPathsSource, MediaImportInput
 from astrophoto.services.media.imports.commit import commit
 from astrophoto.services.media.imports.preview import preview
 from astrophoto.services.media.receipts import import_receipt
@@ -27,7 +27,7 @@ def schedule(make_media, tmp_path, kind="sequence", count=5):
     folder = tmp_path / "sky"
     folder.mkdir()
     for i in range(count):
-        fits.writeto(folder / f"p{i}.fit", np.full((3, 7), i, dtype=np.uint16))
+        fits.writeto(folder / f"p{i}.fit", np.full((3, 7), i, dtype=np.uint16), header=fits.Header({"OBJECT": "strip"}))
     query = MediaImportInput(media_type=kind, source=HostDirectorySource(kind="host_directory", directory=str(folder)))
     plan = preview(media, query)
     op = commit(media, plan.preview_id, "fast-import").operation_id
@@ -67,12 +67,102 @@ def test_import_without_content_digest_and_durable_manifest(make_media, tmp_path
             assert np.all(fits.getdata(path) == i)
 
 
+def test_independent_image_batch_checks_each_read_once_and_batches_commits(make_media, tmp_path, monkeypatch):
+    from astrophoto.storage.media import reading
+
+    media, runner = make_media(MediaSettings(import_checkpoint_files=4, conversion_workers=4))
+    folder = tmp_path / "batch"
+    folder.mkdir()
+    for index in range(10):
+        fits.writeto(folder / f"p{index:02d}.fit", np.full((3, 7), index, dtype=np.uint16), header=fits.Header({"OBJECT": "strip"}))
+    request = MediaImportInput(media_type="image", source=HostDirectorySource(kind="host_directory", directory=str(folder)))
+    plan = preview(media, request)
+    operation_id = commit(media, plan.preview_id, "batched-images").operation_id
+    admitted = []
+    fingerprint = reading.source_fingerprint
+
+    def record_read(path):
+        admitted.append(path)
+        return fingerprint(path)
+
+    monkeypatch.setattr(reading, "source_fingerprint", record_read)
+    with patch.object(media.database, "write", wraps=media.database.write) as writes:
+        runner.jobs[operation_id](OperationControl(Event(), Event()))
+    result = import_receipt(media, operation_id)
+    assert result.status == "completed" and result.created_count == 10
+    assert sorted(admitted) == sorted(folder.glob("*.fit"))
+    assert writes.call_count <= 16
+
+
+def test_sequence_rejects_inaccessible_second_parent(make_media, tmp_path, monkeypatch):
+    from astrophoto.storage.media import reading
+
+    media, runner = make_media(MediaSettings())
+    paths = [tmp_path / "a" / "p0.fit", tmp_path / "b" / "p1.fit"]
+    for path in paths:
+        path.parent.mkdir()
+        fits.writeto(path, np.ones((3, 7), dtype=np.uint16), header=fits.Header({"OBJECT": "strip"}))
+    request = MediaImportInput(media_type="sequence", source=HostPathsSource(kind="host_paths", paths=list(map(str, paths))))
+    plan = preview(media, request)
+    op = commit(media, plan.preview_id, "mixed-parents").operation_id
+    check = reading.source_fingerprint
+
+    def deny_second(path):
+        if path.parent == paths[1].parent:
+            raise PermissionError("Second parent inaccessible")
+        return check(path)
+
+    monkeypatch.setattr(reading, "source_fingerprint", deny_second)
+    runner.jobs[op](OperationControl(Event(), Event()))
+    result = import_receipt(media, op)
+    assert result.status == "failed" and result.failed_count == 1
+    assert result.remaining_count == result.created_count == 0
+    assert not list(media.files.root.rglob("*.fits"))
+
+
+@pytest.mark.parametrize("failure", ["stage_identity", "publish_parent"])
+def test_batch_preparation_failure_discards_all_owned_stages(make_media, tmp_path, monkeypatch, failure):
+    from astrophoto.services.media.imports import publish
+
+    media, op, run = schedule(make_media, tmp_path, "image", 2)
+    staging_root = media.files.root_path("runtime", "staging", "operations", str(op))
+    observed = []
+    if failure == "stage_identity":
+        set_item = publish._set_item
+
+        def fail_identity(*args, **kwargs):
+            if "asset_stage_identity" in kwargs.get("intent", {}):
+                observed.append(len(list(staging_root.iterdir())))
+                raise OSError("Cannot save directory identity")
+            return set_item(*args, **kwargs)
+
+        monkeypatch.setattr(publish, "_set_item", fail_identity)
+    else:
+        parent = media.files.asset_directory("image", "p0").parent
+        ensure = type(media.files).ensure_directory
+
+        def deny_parent(files, path):
+            if path == parent:
+                observed.append(len(list(staging_root.rglob("*.fits"))))
+                raise PermissionError("Cannot prepare destination")
+            ensure(files, path)
+
+        monkeypatch.setattr(type(media.files), "ensure_directory", deny_parent)
+    run(OperationControl(Event(), Event()))
+    result = import_receipt(media, op)
+    assert observed == [2]
+    assert result.status == "failed" and result.failed_count == 2
+    assert not result.cleanup_pending and not result.created_count
+    assert not staging_root.exists()
+    assert len(list((tmp_path / "sky").glob("*.fit"))) == 2
+
+
 def test_source_replaced_after_preview_is_rejected_before_conversion(make_media, tmp_path):
     media, op, run = schedule(make_media, tmp_path, count=1)
     source = tmp_path / "sky" / "p0.fit"
     before = source.stat()
     replacement = tmp_path / "replacement.fit"
-    fits.writeto(replacement, np.ones((3, 7), dtype=np.uint16))
+    fits.writeto(replacement, np.ones((3, 7), dtype=np.uint16), header=fits.Header({"OBJECT": "strip"}))
     os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
     replacement.replace(source)
     after = source.stat()
@@ -167,7 +257,11 @@ def test_interruption_after_directory_rename_reconciles_from_checkpoints(make_me
 def test_truncated_image_is_discarded_before_publication(make_media, tmp_path, monkeypatch):
     media, op, run = schedule(make_media, tmp_path, count=1)
     write = staging.write_image_payload
-    monkeypatch.setattr(staging, "write_image_payload", lambda paths, key, payload: write(paths, key, payload[:-1]))
+    monkeypatch.setattr(
+        staging,
+        "write_image_payload",
+        lambda paths, key, payload, **kwargs: write(paths, key, payload[:-1], **kwargs),
+    )
     run(OperationControl(Event(), Event()))
     result = import_receipt(media, op)
     assert result.status == "failed" and not result.cleanup_pending

@@ -1,4 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Transport } from '@/api/types'
 import { confirmKey } from '@/host/types'
@@ -20,7 +21,7 @@ const group = { ...setup, components: [...setup.components, ...accessories], sum
 
 async function render(transport: Transport, original?: SetupDetail, copy = false) {
   const { owner, sync, target } = await connect(transport)
-  const wrapper = mount(EquipmentSetupForm, {
+  const wrapper = mountWithTooltips(EquipmentSetupForm, {
     props: { owner, sync, target, original, latest: original, ready: !!original, copy, devicesAvailable: true },
     global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: async () => true } },
     attachTo: document.body,

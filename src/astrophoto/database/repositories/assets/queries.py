@@ -17,6 +17,10 @@ from .types import AssetFileMatch, AssetListItem, AssetPageKey, AssetPageResult,
 type GroupBy = StatisticsGroup | None
 
 
+def registered_bytes(session: Session) -> int:
+    return session.scalar(select(func.sum(ManagedFile.size_bytes))) or 0
+
+
 @dataclass(frozen=True, slots=True)
 class _FileCounts:
     file_count: int

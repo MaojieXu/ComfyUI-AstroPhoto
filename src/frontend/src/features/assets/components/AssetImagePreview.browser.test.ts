@@ -18,7 +18,7 @@ it('renders a JPEG in place using storage headers and cancels a fly-by before re
   })
   const owner = {
     client: createApiClient(transport, { check: vi.fn(), rejected: vi.fn() }),
-    availableStorageTarget: () => target,
+    state: { value: { snapshot: { preview: { hover_enabled: true, max_edge: 512, hover_delay_ms: 120 } } } }, availableStorageTarget: () => target,
   } as unknown as Owner
   const asset = { name: 'A', id: 1, row_version: 1, media_type: 'image' } as AssetSummary
   const wrapper = mount(AssetPreviewCard, { attachTo: document.body, props: { asset, owner },

@@ -41,7 +41,7 @@ def _upload_sources(runtime: MediaRuntime, source: UploadSource, caller_scope: O
             if record is None or record[1] != caller_scope or record[0] <= now:
                 raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"})
             path = media_uploads.upload_path(runtime.files, item.upload_id)
-            sources.append(_Source(path, item.name, item.upload_id, fingerprint=record[2]))
+            sources.append(_Source(path, item.name, item.upload_id, fingerprint=record[2], path_admitted=True))
     return sources
 
 

@@ -1,4 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { computed, effectScope, ref } from 'vue'
 import { afterEach, expect, it } from 'vitest'
 import { createFrontendI18n } from '@/i18n'
@@ -61,7 +62,7 @@ async function edit(overrides: Partial<AssetDetail> = {}) {
   await flushPromises()
   library.edit()
   const editor = library.equipment
-  const wrapper = mount(AssetEquipmentFields, { props: { editor, disabled: false }, global: { plugins: [createFrontendI18n('en')] } })
+  const wrapper = mountWithTooltips(AssetEquipmentFields, { props: { editor, disabled: false }, global: { plugins: [createFrontendI18n('en')] } })
   cleanup.push(() => wrapper.unmount())
   async function expand() {
     const details = wrapper.get('details')
@@ -109,12 +110,14 @@ it('requires explicit history for a retired camera and clears the flag on anothe
   await expand()
   const select = wrapper.findAll('select')[1]
   expect(select.get('option[value="5"]').attributes('disabled')).toBeDefined()
-  await wrapper.get('input[type=checkbox]').setValue(true)
+  await wrapper.get('[aria-label="Help for Use historical equipment"]').trigger('click')
+  expect(editor.historical).toBe(false)
+  await wrapper.get('[role=switch]').trigger('click')
   await select.setValue('5')
-  await wrapper.get('input[type=checkbox]').setValue(false)
+  await wrapper.get('[role=switch]').trigger('click')
   await library.save()
   expect(writes).toEqual([])
-  await wrapper.get('input[type=checkbox]').setValue(true)
+  await wrapper.get('[role=switch]').trigger('click')
   await library.save()
   expect(writes).toEqual([{ expected_version: 8, historical: true, camera_id: 5, equipment_basis: { devices: [{ id: 5, row_version: 6 }] } }])
   library.edit()

@@ -3,6 +3,7 @@ import type { ImportInput, ImportPlan, MediaType, PlanItem } from '@/api/media/m
 import type { mediaService } from '@/api/media/mediaService'
 import { ApiError } from '@/api/errors'
 import { useAssetImportDetails } from './useAssetImportDetails'
+import { movedFiles, sortedFiles, useImportFiles } from './importFiles'
 
 export type ImportSourceKind = 'browser' | 'host_paths' | 'host_directory' | 'library_source'
 type MediaApi = ReturnType<typeof mediaService>
@@ -19,7 +20,9 @@ export function useAssetImportPlan(
 ) {
   const mediaType = ref<MediaType>(initialMediaType ?? (appendTarget ? 'sequence' : sourceOverride?.kind === 'sequence_frame' ? 'image' : 'sequence'))
   const sourceKind = ref<ImportSourceKind>(sourceOverride ? 'library_source' : 'browser')
-  const files = ref<File[]>([])
+  const selection = useImportFiles()
+  const { files } = selection
+  let indexedFiles: File[] = []
   const hostPaths = ref('')
   const hostDirectory = ref('')
   const plan = shallowRef<ImportPlan>()
@@ -27,6 +30,7 @@ export function useAssetImportPlan(
   const removed = ref<number[]>([])
   const phase = ref<'selecting' | 'review' | 'details' | 'accepted'>('selecting')
   const uploaded = new Set<string>()
+  const receipts = new Map<string, { file: File; expires: number }>()
   // Retain ownership even if returning to selection invalidates the displayed plan.
   let previewId: string | undefined
   const uploadedCount = ref(0)
@@ -51,30 +55,71 @@ export function useAssetImportPlan(
   const canCommit = computed(() => (phase.value === 'details' || (!!appendTarget && phase.value === 'review')) && canReview.value && !needsRecheck.value
     && plan.value?.allowed === true)
 
-  function clearPlan() {
+  function clearPlan(resetNames = true) {
     plan.value = undefined
     planItems.value = []
     removed.value = []
-    fields.itemNames.value = {}
-    fields.name.value = ''
+    if (resetNames) {
+      fields.itemNames.value = {}
+      fields.name.value = ''
+    }
     planEdited.value = false
   }
 
-  watch([mediaType, sourceKind, files, hostPaths, hostDirectory], () => {
-    if (plan.value && phase.value === 'selecting') clearPlan()
+  watch([mediaType, sourceKind, hostPaths, hostDirectory], () => {
+    if (phase.value === 'selecting') clearPlan()
   }, { flush: 'sync' })
 
+  // Review indices refer to the original upload order, even after a reorder.
+  function updateSelection(next: File[], previous: File[]) {
+    const original = plan.value ? indexedFiles : previous
+    const positions = new Map(original.map((file, index) => [file, index]))
+    const names: Record<number, string> = {}
+    next.forEach((file, index) => {
+      const prior = positions.get(file)
+      if (prior !== undefined && fields.itemNames.value[prior]) names[index] = fields.itemNames.value[prior]
+    })
+    fields.itemNames.value = names
+    if (!next.some(file => positions.has(file))) fields.name.value = ''
+    if (plan.value) clearPlan(false)
+  }
+
+  watch(files, (next, previous) => {
+    if (phase.value === 'selecting') updateSelection(next, previous)
+  }, { flush: 'sync' })
+
+  // Reuse only the actual File objects from this draft, never a duplicate hint.
+  function reusableIds() {
+    const ids = new Map<File, string[]>()
+    const now = Date.now()
+    for (const [id, receipt] of receipts) {
+      if (receipt.expires <= now || !Number.isFinite(receipt.expires)) continue
+      const bucket = ids.get(receipt.file)
+      if (bucket) bucket.push(id)
+      else ids.set(receipt.file, [id])
+    }
+    return files.value.map(file => ids.get(file)?.pop())
+  }
+
   async function uploadFiles(api: MediaApi, signal: AbortSignal) {
+    const reuse = reusableIds()
+    await releaseUploads(api, signal, new Set(reuse))
+    indexedFiles = files.value
     const items: { upload_id: string; name: string }[] = []
     uploadedCount.value = 0
     uploading.value = true
-    for (const file of files.value) {
+    for (const [index, file] of indexedFiles.entries()) {
       signal.throwIfAborted()
-      const uploadId = crypto.randomUUID()
-      uploaded.add(uploadId)
-      const receipt = await api.upload(file, signal, uploadId)
-      signal.throwIfAborted()
-      items.push({ upload_id: receipt.upload_id, name: file.name })
+      let id = reuse[index]
+      if (!id) {
+        const uploadId = crypto.randomUUID()
+        uploaded.add(uploadId)
+        const receipt = await api.upload(file, signal, uploadId)
+        signal.throwIfAborted()
+        id = receipt.upload_id
+        receipts.set(id, { file, expires: Date.parse(receipt.expires_at_utc) })
+      }
+      items.push({ upload_id: id, name: file.name })
       uploadedCount.value = items.length
     }
     uploading.value = false
@@ -82,7 +127,7 @@ export function useAssetImportPlan(
   }
 
   function input(source: ImportInput['source']) {
-    const data = draft(source)
+    const data = draft(source, phase.value === 'details')
     if (projectTarget) data.project_target = projectTarget
     return data
   }
@@ -117,6 +162,11 @@ export function useAssetImportPlan(
 
   async function check(mode: 'initial' | 'recheck' | 'refresh') {
     if (!api.value || !canInspect.value || busy.value || phase.value === 'accepted') return
+    if (mode === 'initial' && phase.value === 'selecting' && sourceKind.value === 'browser') {
+      selection.resolveDuplicates(false)
+      if (plan.value?.expires_at_utc && Date.parse(plan.value.expires_at_utc) <= Date.now())
+        updateSelection(files.value, indexedFiles)
+    }
     const previous = plan.value
     if (mode === 'initial') {
       if (phase.value !== 'selecting') return
@@ -138,7 +188,8 @@ export function useAssetImportPlan(
               indices: activeItems.value.map(item => item.source_index),
             }), signal)
         } else {
-          await releaseDraft(service, signal)
+          await revokePreview(service, signal)
+          if (sourceKind.value !== 'browser') await releaseUploads(service, signal)
           signal.throwIfAborted()
           const source = sourceWithoutUpload() ?? { kind: 'uploads' as const, items: await uploadFiles(service, signal) }
           signal.throwIfAborted()
@@ -150,7 +201,11 @@ export function useAssetImportPlan(
         plan.value = next
         planItems.value = []
         removed.value = []
-        planEdited.value = false
+        // Retained names are drafts until the user can edit them and confirm alternatives.
+        if (mode !== 'refresh') {
+          planEdited.value = phase.value !== 'details' && !appendTarget
+            && (!!fields.name.value.trim() || Object.values(fields.itemNames.value).some(name => name.trim()))
+        }
         if (!previous) phase.value = 'review'
         const items = await loadAllPlanPages(service, next, signal)
         signal.throwIfAborted()
@@ -159,39 +214,37 @@ export function useAssetImportPlan(
         if (sourceOverride) applyPrefill(next)
       } catch (cause) {
         uploading.value = false
-        if (!signal.aborted && !previewId) await releaseUploads(service, signal)
+        if (!signal.aborted && !previewId) {
+          // Keep successful transfers for retry but release unconfirmed upload IDs.
+          await releaseUploads(service, signal, new Set(receipts.keys()))
+        }
         throw cause
       }
     })
   }
 
   function removeItem(sourceIndex: number) {
+    if (phase.value === 'selecting' && !busy.value) {
+      if (files.value.length === 1) selection.clearFiles()
+      else files.value = files.value.filter((_, i) => i !== sourceIndex)
+      return
+    }
     if (phase.value === 'review' && canReview.value && !removed.value.includes(sourceIndex))
       removed.value = [...removed.value, sourceIndex]
   }
 
   function moveItem(sourceIndex: number, delta: number) {
-    if (phase.value !== 'review' || mediaType.value !== 'sequence' || !canReview.value) return
-    const visible = activeItems.value
-    const index = visible.findIndex(item => item.source_index === sourceIndex)
-    const targetIndex = index + delta
-    if (index < 0 || targetIndex < 0 || targetIndex >= visible.length) return
-    const next = [...visible]
-    const [moved] = next.splice(index, 1)
-    if (!moved) return
-    next.splice(targetIndex, 0, moved)
-    planItems.value = next
+    if (phase.value === 'selecting' && !busy.value) {
+      files.value = movedFiles(files.value, sourceIndex, delta)
+    } else if (mediaType.value === 'sequence' && canReview.value) {
+      const visible = activeItems.value
+      planItems.value = movedFiles(visible, visible.findIndex(item => item.source_index === sourceIndex), delta)
+    }
   }
 
   function sortItems(direction: 'ascending' | 'descending' | 'reverse') {
-    if (phase.value !== 'review' || mediaType.value !== 'sequence' || !canReview.value) return
-    const items = [...activeItems.value]
-    if (direction === 'reverse') items.reverse()
-    else {
-      const order = new Intl.Collator(undefined, { numeric: true })
-      items.sort((a, b) => order.compare(a.name, b.name) * (direction === 'ascending' ? 1 : -1))
-    }
-    planItems.value = items
+    if (phase.value === 'selecting' && !busy.value) files.value = sortedFiles(files.value, direction)
+    else if (mediaType.value === 'sequence' && canReview.value) planItems.value = sortedFiles(activeItems.value, direction)
   }
 
   function editPlanDetails() {
@@ -199,10 +252,14 @@ export function useAssetImportPlan(
   }
 
   function returnToSelection() {
-    if (phase.value === 'review' && !busy.value) phase.value = 'selecting'
+    if (phase.value !== 'review' || busy.value) return
+    if (sourceKind.value === 'browser' && activeItems.value.length && !plan.value?.next_cursor) {
+      files.value = activeItems.value.map(item => indexedFiles[item.source_index]!)
+    }
+    phase.value = 'selecting'
   }
 
-  async function releaseDraft(service: MediaApi, signal?: AbortSignal) {
+  async function revokePreview(service: MediaApi, signal?: AbortSignal) {
     if (previewId) {
       try {
         await service.cancelPreview(previewId, signal)
@@ -215,32 +272,32 @@ export function useAssetImportPlan(
         clearPlan()
         phase.value = 'selecting'
       }
-      if (!api.value || signal?.aborted) return
     }
-    await releaseUploads(service, signal)
   }
 
-  async function releaseUploads(api: MediaApi, signal?: AbortSignal) {
+  async function releaseDraft(service: MediaApi, signal?: AbortSignal) {
+    await revokePreview(service, signal)
+    if (api.value && !signal?.aborted) await releaseUploads(service, signal)
+  }
+
+  async function releaseUploads(api: MediaApi, signal?: AbortSignal, keep?: Set<string | undefined>) {
     // A failed selection can contain more uploads than a single plan permits.
-    const ids = [...uploaded]
+    const ids = [...uploaded].filter(id => !keep?.has(id))
     const batchSize = 1000
     for (let offset = 0; offset < ids.length; offset += batchSize) {
       const batch = ids.slice(offset, offset + batchSize)
       await api.releaseUploads(batch, signal)
-      for (const id of batch) uploaded.delete(id)
+      for (const id of batch) {
+        uploaded.delete(id)
+        receipts.delete(id)
+      }
     }
-  }
-
-  function setFiles(value: FileList | null) {
-    files.value = value
-      ? [...value].sort((left, right) => (left.webkitRelativePath || left.name).localeCompare(right.webkitRelativePath || right.name, undefined, { numeric: true }))
-      : []
   }
 
   return {
     releaseDraft,
     draft: {
-      ...fields, mediaType, sourceKind, files, hostPaths, hostDirectory, uploadedCount, uploading, setFiles,
+      ...fields, ...selection, mediaType, sourceKind, hostPaths, hostDirectory, uploadedCount, uploading,
       plan, activeItems, phase, canInspect, canCommit, canReview, needsRecheck, selectionEdited,
       inspect: () => check('initial'), refreshPlan: () => check('refresh'), rerecheck: () => check('recheck'),
       removeItem, moveItem, sortItems, editPlanDetails, returnToSelection,

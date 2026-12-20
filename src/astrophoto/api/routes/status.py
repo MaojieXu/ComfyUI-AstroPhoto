@@ -2,7 +2,7 @@ from collections.abc import Awaitable, Callable
 
 from ...app import Application
 from ...schemas.common import Empty
-from ...schemas.status import Capability, McpDetails, McpStatus, Status, StorageStatus
+from ...schemas.status import Capability, McpDetails, McpStatus, PreviewPreferences, Status, StorageStatus
 from ..dependencies import Scope
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..router import JsonRoute
@@ -30,7 +30,16 @@ def snapshot(app: Application, mcp: McpStatus, groups: tuple[str, ...] = ()) -> 
     capabilities = {
         key: Capability(available=True) if available else Capability(available=False, reason_code=unavailable) for key in groups
     }
-    return Status(status=overall, runtime_id=app.runtime.runtime_id, storage=storage, mcp=mcp, capabilities=capabilities)
+    preview = None
+    if app.environment:
+        current = app.environment.saved
+        preview = PreviewPreferences(
+            revision=current.revision,
+            hover_enabled=current.values.hover_enabled,
+            hover_delay_ms=current.values.hover_delay_ms,
+            max_edge=current.values.max_edge,
+        )
+    return Status(preview=preview, status=overall, runtime_id=app.runtime.runtime_id, storage=storage, mcp=mcp, capabilities=capabilities)
 
 
 def status_route(

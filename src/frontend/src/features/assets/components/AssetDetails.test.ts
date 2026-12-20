@@ -1,4 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { h } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createFrontendI18n } from '@/i18n'
@@ -51,7 +52,7 @@ async function openAsset() {
   }, ['GET /assets/:id', 'GET /assets/:id/files', 'GET /assets/:id/references', 'GET /assets/:id/provenance'])
   await owner.refresh()
   const sync = useRuntimeSync(undefined, owner)
-  const wrapper = mount(AssetLibrary, {
+  const wrapper = mountWithTooltips(AssetLibrary, {
     props: { owner, sync },
     slots: {
       browser: ({ library }: { library: ReturnType<typeof useAssetLibrary> }) =>

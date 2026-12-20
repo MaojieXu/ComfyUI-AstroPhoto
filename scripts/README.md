@@ -4,7 +4,7 @@
 
 | 入口 | 用途与边界 |
 |---|---|
-| [start_astrophoto_dev_host.ps1](start_astrophoto_dev_host.ps1) | 默认从项目回到原 ComfyUI 根，调用该宿主的 .venv 和 main.py。传入已有端口与设备参数，为子进程设置开发数据根及 MCP 端口。不会另建宿主，也不负责停止占用端口的进程。 |
+| [start_astrophoto_dev_host.ps1](start_astrophoto_dev_host.ps1) | [日常开发统一入口](../docs/development.md#日常开发启动)。复用或并行启动原 ComfyUI 与本工作树 Vite 监听，返回 URL、进程和耗时。冲突时退出，不停止进程。 |
 | [ci_tests.py](ci_tests.py) | 从仓库根按 `core`、`business` 或 `all` 运行公共后端，额外参数交给 pytest |
 | [release.py](release.py) | 同步依赖与发行元数据、检查和打包。构建授权不包含发布 |
 

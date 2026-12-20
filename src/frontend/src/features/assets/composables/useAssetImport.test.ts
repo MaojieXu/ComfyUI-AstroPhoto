@@ -55,8 +55,154 @@ describe('useAssetImport library prefill', () => {
     api.commit.mockResolvedValue({ operation_id: 7, kind: 'import', status: 'queued' })
     api.lookup.mockRejectedValue(new Error('not found'))
     api.cancelPreview.mockResolvedValue(undefined)
-    api.upload.mockImplementation(async (_file: File, _signal: AbortSignal, id: string) => ({ upload_id: id }))
+    api.upload.mockImplementation(async (_file: File, _signal: AbortSignal, id: string) => ({ upload_id: id, expires_at_utc: new Date(Date.now() + 60000).toISOString() }))
     api.releaseUploads.mockResolvedValue(undefined)
+  })
+
+  it.each(['image', 'sequence', 'video'] as const)('appends sorted batches without changing earlier %s selections', async type => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    flow.mediaType.value = type
+    const files = ['10.fit', '2.fit', '1.fit'].map(name => new File(['a'], name, { lastModified: 1 }))
+    flow.addFiles(files.slice(0, 2))
+    expect(flow.files.value.map(f => f.name)).toEqual(['2.fit', '10.fit'])
+    flow.moveItem(1, -1)
+    flow.addFiles([files[2], new File(['b'], '2.fit', { lastModified: 1 })])
+    expect(flow.files.value.map(f => f.name)).toEqual(['10.fit', '2.fit', '1.fit'])
+    expect(flow.duplicateCount.value).toBe(1)
+    flow.resolveDuplicates(true)
+    expect(flow.files.value).toHaveLength(4)
+    flow.sortItems('ascending')
+    expect(flow.files.value.map(f => f.name)).toEqual(['1.fit', '2.fit', '2.fit', '10.fit'])
+    flow.addFiles([], true)
+    expect(flow.files.value).toHaveLength(4)
+    flow.addFiles(files.slice(0, 1), true)
+    expect(flow.files.value).toHaveLength(1)
+    flow.removeItem(0)
+    expect(flow.canInspect.value).toBe(false)
+    expect(api.upload).not.toHaveBeenCalled()
+  })
+
+  it('uploads only five new files after checking a 200 frame sequence', async () => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    const batch = Array.from({ length: 200 }, (_, i) => new File(['x'], i + '.fit'))
+    api.preview.mockResolvedValueOnce({ ...plan('first'), total: 200,
+      items: batch.map((file, source_index) => ({ ...item, name: file.name, source_index })) })
+    flow.addFiles(batch)
+    await flow.inspect()
+    flow.returnToSelection()
+    flow.addFiles(Array.from({ length: 5 }, (_, i) => new File(['y'], 'extra' + i + '.fit')))
+    await flow.inspect()
+    expect(api.upload).toHaveBeenCalledTimes(205)
+    expect(api.preview.mock.calls[1][0].source.items).toHaveLength(205)
+    expect(api.releaseUploads).not.toHaveBeenCalled()
+  })
+
+  it('retains review order and uploads only added files after returning', async () => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    const files = ['a.fit', 'b.fit', 'c.fit'].map(name => new File(['a'], name))
+    api.preview.mockResolvedValueOnce({ ...plan('first'), total: 3,
+      items: files.map((file, source_index) => ({ ...item, name: file.name, source_index })) })
+    flow.addFiles(files)
+    await flow.inspect()
+    flow.removeItem(1)
+    flow.moveItem(2, -1)
+    flow.returnToSelection()
+    flow.addFiles([new File(['d'], '0.fit')])
+    await flow.inspect()
+    expect(api.cancelPreview).toHaveBeenCalledOnce()
+    expect(api.upload).toHaveBeenCalledTimes(4)
+    expect(api.releaseUploads.mock.calls[0][0]).toEqual([api.upload.mock.calls[1][2]])
+    expect(api.preview.mock.calls[1][0]).toMatchObject({ order: 'explicit', source: {
+      items: [2, 0, 3].map(i => ({ upload_id: api.upload.mock.calls[i][2] })),
+    } })
+  })
+
+  it('keeps custom image names with their files and never reuses a receipt for a lookalike', async () => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    flow.mediaType.value = 'image'
+    const file = new File(['x'], 'night.fit', { lastModified: 100 })
+    flow.addFiles([file])
+    await flow.inspect()
+    flow.editPlanDetails()
+    flow.setItemName(0, 'Orion')
+    flow.returnToPlan()
+    flow.returnToSelection()
+    flow.addFiles([new File(['y'], file.name, { lastModified: 100 })])
+    flow.resolveDuplicates(true)
+    flow.moveItem(0, 1)
+    await flow.inspect()
+    expect(api.upload).toHaveBeenCalledTimes(2)
+    expect(api.preview.mock.calls[1][0].names).toBeUndefined()
+    expect(flow.itemNames.value).toEqual({ 1: 'Orion' })
+    expect(api.preview.mock.calls[1][0].source.items.map((row: { upload_id: string }) => row.upload_id))
+      .toEqual([api.upload.mock.calls[1][2], api.upload.mock.calls[0][2]])
+  })
+
+  it.each(['Orion', 'M31:Light'])('rechecks a retained name in editable details: %s', async name => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    flow.mediaType.value = 'image'
+    const first = { ...plan('first'), media_type: 'image' }
+    const second = { ...first, preview_id: 'second', planned_asset_count: 2, total: 2, items: [
+      item, { ...item, source_index: 1, unit_index: 1, name: 'extra.fit', asset_name: 'extra' },
+    ] }
+    api.preview.mockResolvedValueOnce(first).mockImplementationOnce(async input => {
+      if (input.names && name.includes(':')) throw new Error('Invalid name')
+      return second
+    })
+    flow.addFiles([new File(['x'], item.name)])
+    await flow.inspect()
+    flow.editPlanDetails()
+    flow.setItemName(0, name)
+    flow.returnToPlan()
+    flow.returnToSelection()
+    flow.addFiles([new File(['y'], 'extra.fit')])
+    await flow.inspect()
+    flow.editPlanDetails()
+    expect(flow.phase.value).toBe('details')
+    expect(flow.itemNames.value[0]).toBe(name)
+    if (name.includes(':')) {
+      api.preview.mockRejectedValueOnce(new Error('Invalid name'))
+      await flow.confirmImport()
+      expect(flow.phase.value).toBe('details')
+      expect(api.commit).not.toHaveBeenCalled()
+      flow.setItemName(0, 'M31')
+    }
+    const finalName = name === 'Orion' ? 'Orion (2)' : 'M31'
+    api.preview.mockResolvedValueOnce({ ...second, preview_id: 'final',
+      items: [{ ...item, asset_name: finalName }, second.items[1]] })
+    await flow.confirmImport()
+    expect(api.preview.mock.calls.at(-1)![0].names).toEqual([{ source_index: 0, name: name === 'Orion' ? name : 'M31' }])
+    if (name === 'Orion') {
+      expect(api.commit).not.toHaveBeenCalled()
+      expect(flow.changedPlan.value).toBe(true)
+      expect(flow.activeItems.value[0]?.asset_name).toBe(finalName)
+      flow.editPlanDetails()
+      await flow.confirmImport()
+    }
+    expect(api.commit).toHaveBeenCalledOnce()
+    expect(api.upload).toHaveBeenCalledTimes(2)
+  })
+
+  it('retains successful transfers after failure and drops expired receipts', async () => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    const files = ['a.fit', 'b.fit', 'c.fit'].map(name => new File(['a'], name))
+    api.upload.mockImplementationOnce(async (_file, _signal, id) => ({ upload_id: id, expires_at_utc: '2000-01-01T00:00:00Z' }))
+      .mockImplementationOnce(async (_file, _signal, id) => ({ upload_id: id, expires_at_utc: '2099-01-01T00:00:00Z' }))
+      .mockRejectedValueOnce(new Error('offline'))
+    flow.addFiles(files)
+    await flow.inspect()
+    expect(api.preview).not.toHaveBeenCalled()
+    await flow.inspect()
+    expect(api.upload.mock.calls.map(([file]) => file.name)).toEqual(['a.fit', 'b.fit', 'c.fit', 'a.fit', 'c.fit'])
+    expect(api.preview.mock.calls[0][0].source.items[1].upload_id).toBe(api.upload.mock.calls[1][2])
+    await flow.cancel()
+    expect(api.releaseUploads.mock.calls.flatMap(([ids]) => ids).sort()).toEqual(api.upload.mock.calls.map(call => call[2]).sort())
   })
 
   it('rechecks once without committing a stale plan after an error or target change', async () => {
@@ -211,6 +357,23 @@ describe('useAssetImport library prefill', () => {
     await flow.cancel()
     expect(api.cancelPreview).toHaveBeenCalledExactlyOnceWith('replacement', undefined)
     expect(api.releaseUploads).toHaveBeenCalledTimes(1)
+  })
+
+  it('rechecks changed import settings without automatically resubmitting', async () => {
+    const { owner, sync } = dependencies()
+    const flow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    flow.files.value = [new File(['1'], 'M42.fit')]
+    await flow.inspect()
+    flow.editPlanDetails()
+    api.commit.mockRejectedValueOnce(new ApiError({
+      kind: 'http', status: 409, code: 'REVISION_CONFLICT', details: { reason: 'import_settings_changed' },
+    }))
+    await flow.commit()
+    expect(flow.phase.value).toBe('review')
+    expect(api.preview).toHaveBeenCalledTimes(2)
+    expect(api.commit).toHaveBeenCalledTimes(1)
+    expect(flow.files.value[0]?.name).toBe('M42.fit')
+    await flow.cancel()
   })
 
   it('clears a rejected submission without looking up a receipt or losing draft ownership', async () => {

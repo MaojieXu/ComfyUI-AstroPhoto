@@ -64,7 +64,13 @@ def _append_unit(
                     raise _OperationCancelled
                 if entry.source_asset_id is not None:
                     _verify_library_source(runtime, entry, checks)
-                staged, facts, conversion = prepare_file(runtime, entry, stage_key, take, control)
+                staged, facts, conversion = prepare_file(
+                    runtime,
+                    entry,
+                    stage_key,
+                    take,
+                    control,
+                )
                 staged_rows.append((entry, staged, facts, conversion))
 
             # A rename can finish before the next checkpoint. Persist both names and the identity first.

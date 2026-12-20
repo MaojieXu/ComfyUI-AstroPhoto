@@ -4,10 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from itertools import batched
 
+from ....core.config.media import MediaSettings
 from ....core.paths import validate_filename
 from ....database.repositories.assets import update_operation
 from ....storage.media import AssetDirectoryStage, FileIdentity
-from ....storage.media.identity import assert_directory_identity
 from ..decoding import MediaFacts
 from ..operations import _OperationCancelled, _set_item
 from ..runner import OperationControl
@@ -19,6 +19,7 @@ from .sources import _library_checks, _verify_library_source
 
 def stage_members(
     runtime: MediaRuntime,
+    settings: MediaSettings,
     operation_id: int,
     entries: list[_Entry],
     control: OperationControl,
@@ -26,18 +27,26 @@ def stage_members(
     stage: AssetDirectoryStage,
     manifest: dict[str, FileIdentity],
     converted: dict[int, tuple[MediaFacts, dict[str, object]]],
+    *,
+    persist_progress: bool = True,
 ) -> None:
-    directory = runtime.files.asset_stage_path(stage.stage_key)
 
     def write(entry: _Entry):
         if entry.source_asset_id is not None:
             _verify_library_source(runtime, entry, checks)
         filename = validate_filename(entry.stored_filename or entry.name)
-        assert_directory_identity(directory, stage.directory_identity)
-        staged, facts, conversion = prepare_file(runtime, entry, f"{stage.stage_key}/{filename}", take, control)
+        staged, facts, conversion = prepare_file(
+            runtime,
+            entry,
+            f"{stage.stage_key}/{filename}",
+            take,
+            control,
+            stage_identity=stage.directory_identity,
+        )
         return FileIdentity(**staged.fingerprint), facts, conversion
 
-    slots = conversion_slots(runtime.settings, entries) if entries[0].probe.action == "to_fits" else 1
+    first = entries[0].probe
+    slots = conversion_slots(settings, entries) if first.action == "to_fits" or first.can_copy_fits else 1
     # Image units use the outer prefetch window. A sequence owns its workers until rollback or publication.
     with ThreadPoolExecutor(max_workers=slots, thread_name_prefix="fits-stage") if slots > 1 else nullcontext() as pool:
         for batch in batched(entries, runtime.settings.import_checkpoint_files):
@@ -60,6 +69,8 @@ def stage_members(
                     converted[item.item_index] = (facts, conversion)
                 if error is not None:
                     raise error
+            if not persist_progress:
+                continue
             final = batch[-1] is entries[-1]
             with runtime.database.write() as tx:
                 if final:

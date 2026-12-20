@@ -13,9 +13,9 @@ from ....database.repositories.assets import get_operation, update_operation, up
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import AcceptedOperation, RetryImportInput
 from ....storage.media.reading import source_fingerprint
-from ..imports.commit import _run_import
+from ..imports.commit import _image_stage_keys, _run_import
 from ..imports.models import _Entry, _Plan, _with_consumed
-from ..imports.preview import _get_plan
+from ..imports.preview import _get_plan, check_settings
 from ..operations import _can_retry_import, _fingerprint_json, _import_units, _queue_blocked, _retryable_units
 from ..runner import OperationQueueFull, OperationRunnerStopped
 from ..runtime import MediaRuntime
@@ -86,11 +86,13 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
     # Bound previews already carry the operation's original write target, metadata and equipment.
     request_data = base_plan.request
     new_units: dict[int, list[_Entry]] = {}
+    settings = runtime.settings
     for preview_id, source_plan in plans.items():
         if source_plan.caller_scope != caller_scope or source_plan.consumed_operation_id not in (None, operation_id):
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
         if source_plan.consumed_operation_id and data.preview_id and not previous:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
+        check_settings(source_plan, settings)
         if source_plan.blockers or not source_plan.entries:
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
         binding = source_plan.request.retry_for
@@ -130,6 +132,7 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
             )
     retry_entries = tuple(retry_entries_list)
     retry_plan = replace(base_plan, entries=retry_entries, consumed_operation_id=operation_id)
+    stage_keys = _image_stage_keys(runtime, operation_id, retry_plan)
     retry_entries_by_index = {entry.item_index: entry for entry in retry_entries}
     with runtime.database.write() as tx:
         operation = get_operation(tx.session, operation_id)
@@ -154,6 +157,7 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
         for item in chain.from_iterable(selected.values()):
             entry = retry_entries_by_index[item.item_index]
             intent = {
+                **({"asset_stage_key": stage_keys[entry.unit_index]} if stage_keys else {}),
                 "source_index": entry.source_index,
                 "source_preview_id": preview_ids[entry.unit_index],
                 "asset_name": entry.asset_name,
@@ -198,7 +202,7 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
     if data.preview_id is not None:
         runtime._plans[data.preview_id] = _with_consumed(base_plan, operation_id)
     try:
-        runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, retry_plan, control))
+        runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, retry_plan, control, stage_keys))
     except (OperationQueueFull, OperationRunnerStopped, ValueError):
         with runtime.database.write() as tx:
             operation = get_operation(tx.session, operation_id)

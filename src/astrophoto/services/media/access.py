@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -76,6 +77,11 @@ def open_folder(runtime: MediaRuntime, asset_id: int) -> OpenFolderResult:
     if entries is None:
         raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "asset_directory_missing"})
     directory = runtime.files.asset_directory(media_type, name)
+    open_directory(directory)
+    return OpenFolderResult(asset_id=asset_id, opened=True)
+
+
+def open_directory(directory: Path) -> None:
     startfile = getattr(os, "startfile", None)
     if startfile is None:
         raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "folder_open_unavailable"})
@@ -83,4 +89,3 @@ def open_folder(runtime: MediaRuntime, asset_id: int) -> OpenFolderResult:
         startfile(str(directory))
     except OSError as exc:
         raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "folder_open_failed"}) from exc
-    return OpenFolderResult(asset_id=asset_id, opened=True)

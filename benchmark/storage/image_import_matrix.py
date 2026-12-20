@@ -33,7 +33,6 @@ _REQUIRED_STAGE_NODES = frozenset(
         "workflow.import.commit",
         "workflow.import.execute",
         "workflow.import.conversion_window",
-        "workflow.import.publish_unit",
         "workflow.import.stage_members",
         "workflow.import.prepare_file",
         "media.convert",
@@ -106,6 +105,8 @@ def _write_dataset(
     width: int,
     height: int,
     seed: int,
+    *,
+    clean_fits: bool,
 ) -> tuple[list[Path], np.ndarray, int, dict[str, tuple[int, int]]]:
     rng = np.random.default_rng(seed)
     base = rng.integers(0, 60_000, (height, width), dtype=np.uint16)
@@ -115,7 +116,7 @@ def _write_dataset(
         path = root / f"frame_{index:05d}{extension}"
         pixels = _expected_pixels(base, index)
         if file_format == "fits-uint16":
-            fits.writeto(path, pixels, header=fits.Header({"OBJECT": "remove"}), overwrite=False)
+            fits.writeto(path, pixels, header=None if clean_fits else fits.Header({"OBJECT": "remove"}), overwrite=False)
         elif file_format == "dng-uint16":
             _write_dng(path, pixels)
             if index == 0:
@@ -231,7 +232,12 @@ def _require_stage_profile(context: ScenarioContext, label: str, file_format: st
     assert not profile.get("truncated"), f"{label}: Profile exceeded max events"
     functions = profile.get("functions")
     assert isinstance(functions, dict), f"{label}: missing function timings"
-    required = _REQUIRED_STAGE_NODES.union(_FORMAT_STAGE_NODES[file_format])
+    workflow_node = "workflow.import.publish_unit" if label.endswith("-sequence") else "workflow.import.publish_image_batch"
+    required = _REQUIRED_STAGE_NODES.union(_FORMAT_STAGE_NODES[file_format], {workflow_node})
+    if context.scale_parameters.get("clean_fits"):
+        conversion = {name for name in required if name.startswith("media.")}
+        assert not conversion.intersection(functions), f"{label}: clean FITS was re-encoded"
+        required = required.difference(conversion).union({"file.stage_copy"})
     missing = sorted(required.difference(functions))
     assert not missing, f"{label}: missing stage nodes {missing}"
 
@@ -338,7 +344,8 @@ def run(context: ScenarioContext) -> None:
     available = shutil.disk_usage(artifact_root).free
     if available < required:
         raise RuntimeError(f"image import matrix requires {required} free bytes, found {available}")
-    for file_format in _FORMATS:
+    clean_fits = bool(params.get("clean_fits", False))
+    for file_format in ("fits-uint16",) if clean_fits else _FORMATS:
         with tempfile.TemporaryDirectory(prefix=f"image-matrix-{file_format}-", dir=artifact_root) as temporary:
             paths, base, input_bytes, source_stats = _write_dataset(
                 Path(temporary),
@@ -347,6 +354,7 @@ def run(context: ScenarioContext) -> None:
                 width,
                 height,
                 context.seed,
+                clean_fits=clean_fits,
             )
             for media_type in ("image", "sequence"):
                 label = f"{file_format}-{media_type}"
@@ -382,6 +390,9 @@ SCENARIOS = (
         runner=run,
         scales={
             "smoke": {"count": 2, "width": 128, "height": 128, "workers": 4, "checkpoint": 64},
+            "large-3": {"count": 3, "width": 6000, "height": 4000, "workers": 4, "checkpoint": 64},
+            "small-100": {"count": 100, "width": 512, "height": 512, "workers": 4, "checkpoint": 64},
+            "small-100-fits": {"count": 100, "width": 512, "height": 512, "workers": 4, "checkpoint": 64, "clean_fits": 1},
             "large-30": {"count": 30, "width": 6000, "height": 4000, "workers": 4, "checkpoint": 64},
             "small-1000": {"count": 1000, "width": 512, "height": 512, "workers": 4, "checkpoint": 64},
         },

@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from ....database.models.assets import Asset, ManagedFile
-from ....database.repositories.assets import get_operation, list_operation_items, update_operation
+from ....database.repositories.assets import get_operation, list_operation_items, update_operation, update_operation_item
 from ....domain.equipment import name_key
 from ....domain.operations import OperationStatus
 from ....storage.media import DirectoryIdentity, FileIdentity, StagedFile
@@ -45,6 +45,7 @@ def _recover_import_operation(runtime: MediaRuntime, operation_id: int) -> None:
                 raise ValueError("Inconsistent append registration")
             registered = set(session.scalars(select(ManagedFile.stored_name_key).where(ManagedFile.asset_id == operation.target_asset_id)))
 
+    recovered_items: list[int] = []
     if bool(receipt.get("append")):
         if committed:
             status: OperationStatus = "completed"
@@ -62,6 +63,7 @@ def _recover_import_operation(runtime: MediaRuntime, operation_id: int) -> None:
             if any(item.asset_id is not None for item in unit_items):
                 raise ValueError("Uncommitted import unit already has registered asset IDs")
             _recover_import_unit(runtime, operation_id, unit_items)
+            recovered_items.extend(item.item_index for item in unit_items if item.result and not item.error)
         created_count = len(created_units)
         failed_count = len({item.unit_index for item in items if item.error})
         if created_count and created_count == len(by_unit) and not failed_count:
@@ -84,6 +86,9 @@ def _recover_import_operation(runtime: MediaRuntime, operation_id: int) -> None:
         }
     )
     with runtime.database.write() as tx:
+        # Clear only compensated checkpoints. A fingerprint alone is not a committed result.
+        for index in recovered_items:
+            update_operation_item(tx.session, operation_id, index, {"result": None})
         update_operation(
             tx.session,
             operation_id,

@@ -125,7 +125,8 @@ function duplicate() {
       </SettingGroup>
       <SettingGroup responsive :title="t('setupMembers')">
         <div v-for="{ kind, rows } in members" :key="kind" class="role" :class="{ 'field-cell': pickerKind !== kind }">
-          <FormItem :id="'pick-' + kind" v-slot="{ control }" :label="t(kind)" :required="kind === 'camera'"
+          <FormItem :id="'pick-' + kind" v-slot="{ control }" :label="t(kind)"
+            :tooltip="kind === 'camera' ? undefined : t('helpMember_' + kind)" :required="kind === 'camera'"
             :error="fields[kind] && t(fields[kind]!)">
             <Button v-bind="control" type="button" variant="secondary" size="lg" :disabled="locked || !devicesAvailable"
               :aria-expanded="pickerKind === kind" :aria-label="t('chooseMember', { kind: t(kind) })"

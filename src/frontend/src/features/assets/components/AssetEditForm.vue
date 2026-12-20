@@ -67,7 +67,7 @@ function localDate(value: string) {
         <FormItem v-for="field in [
           { key: 'frame_type', label: 'frameType', options: choices(['','light','dark','dark_flat','flat','bias','unknown'], 'frame_') },
           { key: 'role', label: 'assetRole', options: choices(currentDetail.media_type === 'image' ? ['capture','master','intermediate','result','unknown'] : ['capture','intermediate','result','unknown'], 'role_') },
-        ]" :key="field.key" :id="prefix + field.key" v-slot="{ control }" :label="t(field.label)">
+        ]" :key="field.key" :id="prefix + field.key" v-slot="{ control }" :label="t(field.label)" :tooltip="t('help_' + field.label)">
           <SingleSelect v-bind="control" size="lg" :accessible-label="t(field.label)" :model-value="String(editor.draft.value[field.key] || 'none')" :disabled="editor.saving.value" :options="field.options" @update:model-value="value => editor.setField(field.key, value === 'none' ? '' : value)" />
         </FormItem>
         <AssetCalibrationField :disabled="editor.saving.value" :model-value="String(editor.draft.value.is_calibrated)"

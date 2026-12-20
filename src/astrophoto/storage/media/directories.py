@@ -20,14 +20,12 @@ def rename_directory_verified(
     expected_entries: Mapping[str, FileIdentity],
 ) -> None:
     def move(current: Path, target: Path) -> None:
-        assert_directory_identity(current, identity)
-        verify_manifest(current, expected_entries)
+        verify_manifest(current, expected_entries, expected_identity=identity)
         rename_noreplace(current, target)
 
     retry_file_operation(lambda: move(source, destination))
     try:
-        assert_directory_identity(destination, identity)
-        verify_manifest(destination, expected_entries)
+        verify_manifest(destination, expected_entries, expected_identity=identity)
     except BaseException as exc:
         try:
             if source.exists():
@@ -91,13 +89,11 @@ def rename_asset_directory(
         assert_directory_identity(source, identity)
         rename_noreplace(source, temporary)
         try:
-            assert_directory_identity(temporary, identity)
-            verify_manifest(temporary, expected_entries)
+            verify_manifest(temporary, expected_entries, expected_identity=identity)
             rename_noreplace(temporary, target)
         except BaseException as exc:
             try:
-                assert_directory_identity(temporary, identity)
-                verify_manifest(temporary, expected_entries)
+                verify_manifest(temporary, expected_entries, expected_identity=identity)
                 rename_noreplace(temporary, source)
             except Exception as recovery:
                 exc.add_note(f"Case-only directory rename recovery failed ({type(recovery).__name__})")
@@ -105,6 +101,5 @@ def rename_asset_directory(
     else:
         assert_directory_identity(source, identity)
         rename_noreplace(source, target)
-    assert_directory_identity(target, identity)
-    verify_manifest(target, expected_entries)
+    verify_manifest(target, expected_entries, expected_identity=identity)
     return paths.relative_key(source), paths.relative_key(target)

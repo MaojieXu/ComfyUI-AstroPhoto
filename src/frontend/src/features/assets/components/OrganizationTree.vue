@@ -247,7 +247,7 @@ watch(library.selectedId, async id => {
         </template>
       </template>
     </TreeExplorerV2>
-    <ResourcePreview v-if="preview" :anchor="preview.anchor" :panel="preview.panel" @close="preview = undefined">
+    <ResourcePreview v-if="preview && (preview.group || owner.state.value.snapshot?.preview?.hover_enabled !== false)" :anchor="preview.anchor" :panel="preview.panel" @close="preview = undefined">
       <slot v-if="preview.group" name="groupPreview" :group="preview.group" />
       <AssetPreviewCard v-else-if="preview.asset" :owner :asset="preview.asset" :frame="preview.frame" />
     </ResourcePreview>

@@ -13,6 +13,7 @@ from .database.session import ChangeScope, Database
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
 from .services import build_services
+from .services.environment import Environment
 from .services.media.recovery.startup import recover_startup
 from .services.media.runner import AssetOperationRunner
 from .storage.layout import StorageLayout
@@ -27,16 +28,20 @@ class Application[T]:
         trusted_local: bool,
         services: Callable[[Database, StorageLayout], T] | None = None,
         listener: Listener | None = None,
+        environment: Environment | None = None,
         publish_change: Callable[[str, str, ChangeScope], None] | None = None,
     ) -> None:
         self.settings = settings
+        self.environment = environment
         self.listener = listener
         self.production_services = services is None
         runtime_id = str(uuid4())
         self.media_operations = AssetOperationRunner(settings.media)
         self.storage = StorageRuntime(
             settings.data_home,
-            services if services is not None else partial(build_services, runtime_id=runtime_id, operation_runner=self.media_operations),
+            services
+            if services is not None
+            else partial(build_services, runtime_id=runtime_id, operation_runner=self.media_operations, environment=environment),
             database_settings=settings.database,
             on_change=partial(publish_change, runtime_id) if publish_change else None,
         )

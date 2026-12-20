@@ -90,6 +90,7 @@ const tasksAvailable = computed(() => !!props.owner.availableStorageTarget('task
 const supported = computed(() => !!props.sourceOverride || flow.supportedFor(flow.mediaType))
 const errorMessage = computed(() => {
   if (!(flow.error instanceof ApiError)) return t('assetRequestFailed')
+  if (flow.error.details?.reason === 'import_settings_changed') return t('envRecheck')
   if (combining && ['RESOURCE_NOT_FOUND', 'REVISION_CONFLICT'].includes(flow.error.code)) return t('assetSourceChanged')
   return t(operationMessage(flow.error))
 })

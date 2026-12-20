@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator, Callable, Sequence
 from functools import partial
+from pathlib import Path
 
 from aiohttp import web
 
@@ -14,6 +15,7 @@ from ..core.config.mcp import MCP_HOST
 from ..database.session import Database
 from ..mcp.discovery import Catalog
 from ..mcp.lifecycle import Listener
+from ..services.environment import Environment
 from ..storage.layout import StorageLayout
 from .events import publish_activity, publish_change
 
@@ -62,6 +64,7 @@ def load_extension(
     catalog: Callable[[Application], Catalog] = _production_catalog,
 ) -> Application:
     from comfy.cli_args import args
+    from folder_paths import get_system_user_directory
     from server import PromptServer
 
     server = PromptServer.instance
@@ -69,15 +72,27 @@ def load_extension(
     if existing is not None:
         return existing
     trusted = trusted_deployment(args.listen, multi_user=args.multi_user, enable_cors_header=args.enable_cors_header)
+    environment = (
+        Environment(Path(get_system_user_directory("astrophoto")) / "environment.json", load_config(), args.port)
+        if services is None
+        else None
+    )
     application = Application(
-        load_config(), trusted_local=trusted, services=services, publish_change=partial(publish_change, server.send_sync)
+        environment.settings if environment else load_config(),
+        environment=environment,
+        trusted_local=trusted,
+        services=services,
+        publish_change=partial(publish_change, server.send_sync),
     )
     if listener_factory:
         # aiohttp runs startup callbacks before TCPSite binds the host socket.
         addresses = {address.strip().lower() for address in args.listen.split(",")}
         reserved_port = args.port if addresses.intersection({MCP_HOST, "localhost"}) else None
         application.listener = listener_factory(
-            trusted_local=trusted, catalog_factory=partial(catalog, application), reserved_port=reserved_port
+            trusted_local=trusted,
+            catalog_factory=partial(catalog, application),
+            reserved_port=reserved_port,
+            **({"port": environment.startup.mcp_port} if environment and "mcp_port" not in environment.external else {}),
         )
         application.listener.on_activity = partial(publish_activity, server.send_sync, application.runtime.runtime_id)
     install(server.app, server.routes, application, build_routes(application, extra=routes))

@@ -3,23 +3,33 @@ import { onMounted, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/shared/ui'
 
-defineProps<{ software: boolean }>()
-defineEmits<{ back: [], openSoftware: [] }>()
+import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
+import EnvironmentPage from './EnvironmentPage.vue'
+
+defineProps<{ page: 'settings' | 'software' | 'environment'; owner: ReturnType<typeof useRuntimeStatus> }>()
+const environment = useTemplateRef('environment')
+defineExpose({ canLeave: () => environment.value?.canLeave() ?? true })
+defineEmits<{ back: []; cancel: []; openSoftware: []; openEnvironment: [] }>()
 const { t } = useI18n()
 const heading = useTemplateRef('heading')
 onMounted(() => heading.value?.focus({ preventScroll: true }))
 </script>
 
 <template>
-  <section class="ap-panel">
+  <EnvironmentPage v-if="page === 'environment'" ref="environment" :owner @back="$emit('back')" @cancel="$emit('cancel')" />
+  <section v-else class="ap-panel">
     <header ref="heading" class="ap-toolbar" tabindex="-1">
       <div class="ap-tools">
         <Button size="icon" variant="muted-textonly" icon="icon-[lucide--arrow-left]" :aria-label="t('back')" @click="$emit('back')" />
-        <h3 class="ap-heading">{{ t(software ? 'software' : 'settings') }}</h3>
+        <h3 class="ap-heading">{{ t(page) }}</h3>
       </div>
     </header>
-    <p v-if="software">{{ t('softwarePending') }}</p>
-    <button v-else class="row" @click="$emit('openSoftware')">
+    <p v-if="page === 'software'">{{ t('softwarePending') }}</p>
+    <button v-else class="row" @click="$emit('openEnvironment')">
+      <span>{{ t('environment') }}<small>{{ t('envHint') }}</small></span>
+      <i class="icon-[lucide--chevron-right]" aria-hidden="true" />
+    </button>
+    <button v-if="page === 'settings'" class="row" @click="$emit('openSoftware')">
       <span>{{ t('software') }}<small>{{ t('softwareHint') }}</small></span>
       <i class="icon-[lucide--chevron-right]" aria-hidden="true" />
     </button>

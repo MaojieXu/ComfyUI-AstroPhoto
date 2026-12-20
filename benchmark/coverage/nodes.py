@@ -45,6 +45,7 @@ NODE_INVENTORY = (
     _node("workflow.queue", "workflow", "formal queue wait and worker start", spans=("workflow.queue_wait", "thread.future_wait")),
     _node("workflow.convert_window", "workflow", "bounded conversion window", spans=("workflow.import.conversion_window",)),
     _node("workflow.stage_members", "workflow", "unit member staging", spans=("workflow.import.stage_members",)),
+    _node("workflow.publish_image_batch", "workflow", "image batch publication", spans=("workflow.import.publish_image_batch",)),
     _node("workflow.publish_unit", "workflow", "unit publication", spans=("workflow.import.publish_unit",)),
     _node("workflow.register", "workflow", "asset and managed-file registration", sql_tables=("assets", "managed_files")),
     _node("workflow.cancel", "workflow", "operation cancellation boundary", spans=("workflow.operation.cancel",)),

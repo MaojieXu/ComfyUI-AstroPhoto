@@ -14,7 +14,7 @@ const summary = (id: number, name: string): AssetSummary => ({
 
 function render(overrides: Partial<AssetSummary>, locale: 'zh' | 'en' = 'zh') {
   return mount(AssetPreviewCard, {
-    props: { owner: { availableStorageTarget: () => undefined } as unknown as Owner, asset: { ...summary(1, 'M31'), ...overrides } },
+    props: { owner: { state: { value: { snapshot: { preview: { hover_enabled: true, max_edge: 512, hover_delay_ms: 120 } } } }, availableStorageTarget: () => undefined } as unknown as Owner, asset: { ...summary(1, 'M31'), ...overrides } },
     global: { plugins: [createFrontendI18n(locale)] },
   })
 }

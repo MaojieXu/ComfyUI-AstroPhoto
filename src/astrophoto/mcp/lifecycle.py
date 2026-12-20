@@ -26,7 +26,12 @@ def _build_listener():
 
 class Listener:
     def __init__(
-        self, *, trusted_local: bool, reserved_port: int | None = None, catalog_factory: Callable[[], "Catalog"] | None = None
+        self,
+        *,
+        trusted_local: bool,
+        port: int | None = None,
+        reserved_port: int | None = None,
+        catalog_factory: Callable[[], "Catalog"] | None = None,
     ) -> None:
         self.on_activity: Callable[[], None] | None = None
         self._catalog_factory = catalog_factory
@@ -34,7 +39,7 @@ class Listener:
         self._reserved_port = reserved_port
         self._invalid_fields: list[ListenerConfigField] = []
         try:
-            self._settings = load_mcp_config()
+            self._settings = load_mcp_config() if port is None else load_mcp_config(port)
         except ConfigurationError as exc:
             self._settings = None
             fields = (exc.details or {}).get("fields")

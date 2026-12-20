@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import { ApiError } from '@/api/errors'
@@ -12,7 +12,7 @@ it('skips unchanged items, continues after conflicts and writes only classificat
   const json = vi.fn().mockRejectedValueOnce(new ApiError({ kind: 'http', code: 'REVISION_CONFLICT', status: 409 }))
     .mockResolvedValueOnce({})
   const invalidateScope = vi.fn()
-  const wrapper = mount(AssetBatchEdit, {
+  const wrapper = mountWithTooltips(AssetBatchEdit, {
     attachTo: document.body,
     props: {
       owner: { availableStorageTarget: () => target, client: { json } } as unknown as Owner,
@@ -25,6 +25,9 @@ it('skips unchanged items, continues after conflicts and writes only classificat
     wrapper.getComponent({ name: 'AssetPicker' }).vm.$emit('select', [
       row, { ...row, id: 2, name: 'Changed', frame_type: 'flat' }, { ...row, id: 3, media_type: 'sequence', frame_type: 'light' },
     ])
+    await page.getByRole('button', { name: 'Help for Frame type' }).click()
+    await expect.element(page.getByTestId('tooltip-text')).toHaveTextContent('Classify frames by capture type, such as light, dark, flat, bias or dark flat.')
+    expect(json).not.toHaveBeenCalled()
     await page.getByRole('combobox', { name: 'Frame type' }).click()
     await page.getByRole('option', { name: 'Dark', exact: true }).click()
     await page.getByRole('button', { name: 'Confirm changes' }).click()

@@ -76,12 +76,12 @@ async function save() {
       </template>
       <template v-else>
         <p>{{ t('calNotice', { count: rows.length }) }}</p>
-        <FormItem id="cal-frame" v-slot="{ control }" :label="t('frameType')">
+        <FormItem id="cal-frame" v-slot="{ control }" :label="t('frameType')" :tooltip="t('help_frameType')">
           <SingleSelect v-bind="control" :accessible-label="t('frameType')" :disabled="busy" :model-value="frame ?? 'none'"
             :options="[...(!frame ? [{ value: 'none', name: t('calRequired') }] : []), ...frames.map(value => ({ value, name: t('frame_' + value) }))]"
             @update:model-value="frame = frames.find(value => value === $event)" />
         </FormItem>
-        <FormItem id="cal-role" v-slot="{ control }" :label="t('assetRole')">
+        <FormItem id="cal-role" v-slot="{ control }" :label="t('assetRole')" :tooltip="t('help_assetRole')">
           <SingleSelect v-bind="control" :accessible-label="t('assetRole')" :model-value="role" :disabled="busy"
             :options="roles.map(value => ({ value, name: t('role_' + value) }))"
             @update:model-value="role = roles.find(value => value === $event) ?? role" />

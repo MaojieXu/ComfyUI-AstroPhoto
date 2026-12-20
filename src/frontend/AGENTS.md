@@ -15,6 +15,7 @@
 
 ## 宿主界面
 
+- 字段解释遵循[表单字段说明](../../docs/frontend/components.md#表单字段说明)。优先使用 FormItem 的 tooltip；特殊布局复用 FieldHelp。
 - 遵循[公共滚动区域](../../docs/frontend/design.md#公共滚动区域)。一个正文只设一个主滚动容器，沿用公共滚动条和虚拟树滚动节点，不用隐藏内容解决溢出。
 - 新增目录复用[公共树行](../../docs/frontend/components.md#资源树行对齐)，业务页不自行用空格、透明图标或特殊缩进补齐箭头。
 - [操作反馈](../../docs/frontend/feedback.md)由业务操作持有者负责。全局临时提示通过 [useHostNotifications](src/host/notifications.ts) 注入，禁止页面自建 Toast 或在 API 客户端统一弹窗。

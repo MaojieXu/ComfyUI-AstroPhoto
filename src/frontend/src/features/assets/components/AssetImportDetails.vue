@@ -8,7 +8,8 @@ import AssetCalibrationField from './AssetCalibrationField.vue'
 import AssetCaptureNumber from './AssetCaptureNumber.vue'
 import FormLayout from '@/shared/components/FormLayout.vue'
 import { extraFields } from '../model/captureFields'
-import { Button, Input, SingleSelect, Switch, Textarea } from '@/shared/ui'
+import AssetHistorySwitch from './AssetHistorySwitch.vue'
+import { Button, Input, SingleSelect, Textarea } from '@/shared/ui'
 import type { AssetImportFlow } from '../composables/useAssetImport'
 import type { useAssetEquipmentOptions } from '../composables/useAssetEquipmentOptions'
 
@@ -87,7 +88,7 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
           </SettingGroup>
         </details>
         <small v-if="plannedAssetCount > 1">{{ t('importShared', { count: plannedAssetCount }) }}</small>
-        <FormItem :id="prefix + '-frame'" v-slot="{ control }" :label="t('frameType')">
+        <FormItem :id="prefix + '-frame'" v-slot="{ control }" :label="t('frameType')" :tooltip="t('help_frameType')">
           <SingleSelect v-bind="control" size="lg" :accessible-label="t('frameType')" :model-value="flow.frameType || 'none'"
             :options="[{ value: 'none', name: t('notDeclared') }, ...choices(frames, 'frame_')]"
             @update:model-value="flow.frameType = frames.find(item => item === $event)" />
@@ -104,12 +105,13 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
         <details>
           <AssetSummaryRow>{{ t('assetDeviceFilter') }}</AssetSummaryRow>
           <SettingGroup responsive>
-            <FormItem v-for="[field, key, items] in equipmentFields" :key="field" :id="prefix + field" v-slot="{ control }" :label="t(key)">
+            <FormItem v-for="[field, key, items] in equipmentFields" :key="field" :id="prefix + field" v-slot="{ control }" :label="t(key)"
+              :tooltip="field === 'equipmentSetupId' ? t('helpAssetSetup') : undefined">
               <SingleSelect v-bind="control" size="lg" :accessible-label="t(key)" :model-value="flow[field] ?? 'none'" :options="equipmentChoices(items)"
                 :disabled="!!flow.equipmentSetupId && (field === 'cameraId' || field === 'primaryOpticsId')"
                 @update:model-value="setEquipmentId(field, $event)" />
             </FormItem>
-            <label class="ap-tools"><Switch v-model="flow.historical" :aria-label="t('historicalImport')" />{{ t('historicalImport') }}</label>
+            <AssetHistorySwitch v-model="flow.historical" />
           </SettingGroup>
         </details>
         <details>
@@ -124,7 +126,7 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
         <details>
           <AssetSummaryRow>{{ t('importAdvance') }}<small v-if="flow.role !== 'capture'"> · {{ t('role_' + flow.role) }}</small></AssetSummaryRow>
           <SettingGroup responsive>
-            <FormItem :id="prefix + '-role'" v-slot="{ control }" :label="t('assetRole')">
+            <FormItem :id="prefix + '-role'" v-slot="{ control }" :label="t('assetRole')" :tooltip="t('help_assetRole')">
               <SingleSelect v-bind="control" size="lg" :accessible-label="t('assetRole')" :model-value="flow.role" :options="choices(roles, 'role_')"
                 @update:model-value="flow.role = roles.find(item => item === $event) ?? flow.role" />
             </FormItem>
@@ -141,5 +143,5 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
 <style scoped>
 .fields { border: 0; margin: 0; min-width: 0; padding: 0; }
 .fields .optional { border-top: 1px solid var(--border); margin-top: .75rem; padding-block: .75rem; }
-label, small { color: var(--muted-foreground); }
+small { color: var(--muted-foreground); }
 </style>

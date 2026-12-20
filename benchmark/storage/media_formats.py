@@ -29,7 +29,7 @@ _REQUIRED_STAGE_NODES = frozenset(
         "workflow.import.commit",
         "workflow.import.execute",
         "workflow.import.conversion_window",
-        "workflow.import.publish_unit",
+        "workflow.import.publish_image_batch",
         "workflow.import.stage_members",
         "workflow.import.prepare_file",
         "media.convert",
@@ -83,11 +83,11 @@ def _write_samples(root: Path, width: int, height: int, frames: int, seed: int) 
     add("fits-uint16", "image", path, mono, "fits")
 
     path = root / "mono-int16.fits"
-    fits.writeto(path, mono_i16)
+    fits.writeto(path, mono_i16, header=fits.Header({"OBJECT": "remove"}))
     add("fits-int16", "image", path, mono_i16, "fits")
 
     path = root / "mono-float32.fits"
-    fits.writeto(path, mono_f32)
+    fits.writeto(path, mono_f32, header=fits.Header({"OBJECT": "remove"}))
     add("fits-float32", "image", path, mono_f32, "fits")
 
     path = root / "mono-extra-hdu.fits"

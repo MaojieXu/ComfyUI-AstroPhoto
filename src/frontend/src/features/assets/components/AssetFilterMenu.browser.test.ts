@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { ref } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
@@ -29,7 +29,7 @@ it('keeps multi-select open, loads equipment on demand and resets without losing
     capturedFrom: ref(), capturedBefore: ref(),
     clearFilters() { library.frameTypes.value = []; library.cameraId.value = undefined },
   }
-  const wrapper = mount(AssetFilterMenu, { attachTo: document.body, props: {
+  const wrapper = mountWithTooltips(AssetFilterMenu, { attachTo: document.body, props: {
     library: library as unknown as ReturnType<typeof useAssetLibrary>, media: [], open: false, disabled: false,
     owner: {} as Owner, sync: {} as Sync,
   }, global: { plugins: [createFrontendI18n('en')] } })
@@ -57,6 +57,11 @@ it('keeps multi-select open, loads equipment on demand and resets without losing
     expect(library.cameraId.value).toBeUndefined()
     expect(library.query.value).toBe('M31')
     await button('Filter assets').click()
+    await choose('Capture settings')
+    await button('Help for Gain').hover()
+    await expect.element(page.getByTestId('tooltip-text')).toHaveTextContent('The camera gain used during capture.')
+    expect(library.parameters.value).toEqual({})
+    await userEvent.keyboard('{Escape}')
     await choose('Capture time')
     await choose('Custom range')
     await wrapper.vm.$nextTick()

@@ -52,6 +52,19 @@ def validate_index(index: int) -> None:
         raise ValueError("Invalid operation item index")
 
 
+def validate_asset_stage_parts(parts: tuple[str, ...]) -> None:
+    if (
+        len(parts) != 5
+        or parts[:3] != ("runtime", "staging", "operations")
+        or not (parts[4].startswith("asset-") or parts[4].startswith("remove-asset-"))
+    ):
+        raise ValueError("Expected an operation-owned Asset directory key")
+    operation_id = int(parts[3])
+    validate_operation_id(operation_id)
+    if parts[3] != str(operation_id):
+        raise ValueError("Operation staging key is not canonical")
+
+
 class ManagedMediaFiles:
     """Resolve managed asset and staging paths within one verified storage layout."""
 
@@ -69,8 +82,11 @@ class ManagedMediaFiles:
         validate_filename(filename)
         return (Path("storage") / _MEDIA_DIRECTORIES[media_type] / validate_filename(name) / filename).as_posix()
 
+    def asset_parent(self, media_type: AssetMediaType) -> Path:
+        return self.root_path("storage", _MEDIA_DIRECTORIES[media_type])
+
     def directory_names(self, media_type: AssetMediaType) -> set[str]:
-        parent = self.root_path("storage", _MEDIA_DIRECTORIES[media_type])
+        parent = self.asset_parent(media_type)
         if not parent.exists():
             return set()
         check_directory(parent)
@@ -78,7 +94,7 @@ class ManagedMediaFiles:
 
     @staticmethod
     def directory_name(requested: str, *, occupied: set[str]) -> str:
-        base = validate_filename(requested)
+        base = validate_filename(requested.strip())
         names = occupied
         if base.casefold() not in names:
             return base
@@ -140,16 +156,7 @@ class ManagedMediaFiles:
 
     def asset_stage_path(self, relative_key: str) -> Path:
         parts = key_parts(relative_key)
-        if (
-            len(parts) != 5
-            or parts[:3] != ("runtime", "staging", "operations")
-            or not (parts[4].startswith("asset-") or parts[4].startswith("remove-asset-"))
-        ):
-            raise ValueError("Expected an operation-owned Asset directory key")
-        operation_id = int(parts[3])
-        validate_operation_id(operation_id)
-        if parts[3] != str(operation_id):
-            raise ValueError("Operation staging key is not canonical")
+        validate_asset_stage_parts(parts)
         return safe_join(self.root, relative_key)
 
     def ensure_directory(self, path: Path) -> None:

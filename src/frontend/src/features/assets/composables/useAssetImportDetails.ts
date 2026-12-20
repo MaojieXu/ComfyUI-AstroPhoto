@@ -44,11 +44,11 @@ export function useAssetImportDetails(
     if (plan.value) planEdited.value = true
   }, { flush: 'sync' })
 
-  function input(source: ImportInput['source']): ImportInput {
+  function input(source: ImportInput['source'], includeNames: boolean): ImportInput {
     const value: ImportInput = {
       media_type: mediaType.value,
       source,
-      order: source.kind === 'plan' || source.kind === 'images' ? 'explicit' : 'natural',
+      order: source.kind === 'plan' || source.kind === 'images' || source.kind === 'uploads' ? 'explicit' : 'natural',
       keep_duplicates: keepDuplicates.value,
     }
     if (appendTarget) return {
@@ -56,8 +56,8 @@ export function useAssetImportDetails(
       ...(source.kind === 'plan' && typeof isCalibrated.value === 'boolean' ? { is_calibrated: isCalibrated.value } : {}),
     }
     if (historical.value) value.historical = true
-    if (mediaType.value === 'sequence' && name.value.trim()) value.name = name.value.trim()
-    if (mediaType.value !== 'sequence' && source.kind === 'plan') {
+    if (includeNames && mediaType.value === 'sequence' && name.value.trim()) value.name = name.value.trim()
+    if (includeNames && mediaType.value !== 'sequence' && source.kind === 'plan') {
       const names = source.indices.flatMap(source_index => {
         const text = itemNames.value[source_index]?.trim()
         return text ? [{ source_index, name: text }] : []

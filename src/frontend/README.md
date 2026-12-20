@@ -26,19 +26,13 @@ pnpm install --frozen-lockfile
 
 ## 3. 日常开发
 
-### 终端一：持续构建
-
-日常前端实施默认使用 `pnpm watch`。按[监听规则](AGENTS.md#测试与收尾)复用或启动同一工作树的监听，首次构建后保持运行。此命令执行 `vite build --watch`，持续更新 js，不启动网页服务器或自动刷新浏览器。最后一次构建成功后由用户刷新。
-
-### 终端二：启动宿主
-
-已运行时先确认是 8188 新版开发实例。首次启动按[依赖与启动说明](../../docs/development.md#日常开发启动)准备环境，在 src/frontend 目录另开终端运行：
+首次启动按[依赖与启动说明](../../docs/development.md#日常开发启动)准备环境。在 src/frontend 目录执行以下命令即可启动或复用原宿主和前端监听，无需另开终端。
 
 ```powershell
 ..\..\scripts\start_astrophoto_dev_host.ps1 -Cpu
 ```
 
-打开启动输出中的地址，例如 [ComfyUI 开发实例](http://127.0.0.1:8188/)，点击左侧「天文」或「AstroPhoto」。
+打开启动输出中的地址，例如 [ComfyUI 开发实例](http://127.0.0.1:8188/)，点击左侧「天文」或「AstroPhoto」。按[监听规则](AGENTS.md#测试与收尾)保持单个 `pnpm watch`，持续构建成功后手动刷新浏览器。
 
 | 修改内容 | 生效方式 |
 | --- | --- |

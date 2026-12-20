@@ -1,5 +1,7 @@
 import { h, KeepAlive, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { TooltipProvider } from '@/shared/ui'
+import { mountWithTooltips } from '../../../tests/support/mountWithTooltips'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
@@ -21,7 +23,7 @@ async function render(transport: Transport) {
     if (route.includes('?')) return Response.json(route.includes('type=camera') ? pageOf(camera) : pageOf())
     return transport(route, init)
   })
-  const wrapper = mount(EquipmentPage, {
+  const wrapper = mountWithTooltips(EquipmentPage, {
     props: { owner, sync },
     global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: async () => true } },
     attachTo: document.body,
@@ -145,7 +147,7 @@ it('does not interrupt the shared status request and reads only enabled groups a
   const sync = useRuntimeSync(undefined, owner)
   const visible = ref(true)
   const pending = owner.refresh()
-  const wrapper = mount(() => h(KeepAlive, () => visible.value ? h(EquipmentPage, { owner, sync }) : null),
+  const wrapper = mount(() => h(TooltipProvider, () => h(KeepAlive, () => visible.value ? h(EquipmentPage, { owner, sync }) : null)),
     { global: { plugins: [createFrontendI18n('en')] } })
   cleanup.push(() => { wrapper.unmount(); sync.dispose() })
   visible.value = false
@@ -187,7 +189,7 @@ it.each([true, false])('requires explicit recovery and never submits to another 
   const owner = useRuntimeStatus(transport, ['GET /equipment', 'GET /equipment-setups', 'GET /equipment/:id', 'PATCH /equipment/:id'])
   const sync = useRuntimeSync(undefined, owner)
   await owner.refresh()
-  const wrapper = mount(EquipmentPage, {
+  const wrapper = mountWithTooltips(EquipmentPage, {
     props: { owner, sync },
     global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: async () => true } },
   })

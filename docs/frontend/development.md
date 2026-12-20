@@ -67,13 +67,14 @@
 
 - 源码、测试、注释和 Docstring 使用英文。用户文案维护中英文资源，保留多语言测试数据。见[代码语言规范](../development.md#代码语言规范)。
 
-下例展示字段标签和错误描述如何与输入框关联。业务模块负责提供校验结果。
+下例展示[字段说明](components.md#表单字段说明)与错误反馈如何独立呈现。业务模块维护含义和校验结果；不要把说明绑定到整组或给每个字段机械添加图标。
 
 ```vue
 <FormItem
   id="equipment-name"
   v-slot="{ control }"
   :label="t('name')"
+  :tooltip="t('helpDeviceName')"
   :error="nameError"
   required
 >
@@ -110,6 +111,8 @@
 
 ## 测试设计
 
+独立表单用 [mountWithTooltips](../../src/frontend/tests/support/mountWithTooltips.ts) 补齐侧栏提供的 TooltipProvider，完整侧栏直接复用。按角色和可访问名称区分帮助按钮与字段。用 [checkFormWidths](../../src/frontend/tests/support/formLayout.ts) 检查多宽度。
+
 按[测试所有权](../testing.md#测试所有权)确定落点，再按行为选择[验证环境](../testing.md#新版前端测试环境)。就近测试与源码同名，跨业务场景集中到 `tests/integration/`。具体 Software 的控件和集成用例归对应 Software。
 
 | 风险 | 文件归属与命名 |
@@ -120,7 +123,7 @@
 | 跨模块集成 | `tests/integration/`，按所需环境命名 |
 | 真实宿主关键流程 | `tests/e2e/*.spec.ts`，通过[专用配置](../../src/frontend/vitest.host.config.mts)显式选择，不随常规测试运行 |
 
-公共组件独立挂载，验证项目承担的风险，例如数值双向同步、窄栏折行、错误关联、卸载释放。避免依赖演示页的控件顺序、重复测试第三方内部行为或建立文档管理测试。
+嵌套交互从实际焦点验证。鼠标悬停时焦点可能仍在输入框，首次 Esc 应只关闭最内层提示、菜单或弹窗。验证键盘聚焦与点击不误提交、不切换相邻开关、不丢草稿，卸载后释放监听。独立组件按风险检查数值同步、折行与错误关联，避免依赖演示顺序或重复测试第三方内部行为。
 
 ### 分层断言示例
 

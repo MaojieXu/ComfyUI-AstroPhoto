@@ -71,7 +71,8 @@ export function useRuntimeStatus(
       if (disposed) throw new InvalidTargetError()
       if (route === 'GET /status' && !target) return
       if (!target) throw new InvalidTargetError()
-      if (route === 'GET /mcp' || route === 'POST /mcp/retry') {
+      if (route === 'GET /mcp' || route === 'POST /mcp/retry'
+        || route === 'GET /settings/environment' || route === 'PATCH /settings/environment') {
         if (target === runtime) return
       } else if (target === storage) {
         if (storageRoutes.some(template => matchesStorageRoute(route, template))) return
@@ -95,6 +96,9 @@ export function useRuntimeStatus(
       storage = undefined
     else if (storage?.runtimeId !== runtimeId || storage.instanceId !== store.instance_id)
       storage = Object.freeze({ scope: 'storage', runtimeId, instanceId: store.instance_id })
+    const previous = current.value.snapshot
+    if (previous?.runtime_id === runtimeId && previous.preview && snapshot.preview && previous.preview.revision > snapshot.preview.revision)
+      snapshot = { ...snapshot, preview: previous.preview }
     current.value = { phase: 'ready', snapshot }
   }
 
@@ -143,6 +147,11 @@ export function useRuntimeStatus(
   }
 
   return {
+    applyPreview(preview: NonNullable<RuntimeStatus['preview']>) {
+      const state = current.value
+      if (state.phase === 'ready' && (state.snapshot.preview?.revision ?? -1) <= preview.revision)
+        current.value = { ...state, snapshot: { ...state.snapshot, preview } }
+    },
     state: computed(() => current.value), client, refresh, runtimeTarget, storageTarget, availableStorageTarget,
     offline: computed(() => offline.value),
     setOffline(value: boolean) {

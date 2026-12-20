@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from ..app import Application
 from .router import Route
 from .routes import asset_preview, assets, equipment, equipment_setups, media, media_management, projects
+from .routes.environment import environment_routes
 from .routes.status import runtime_routes
 
 _GROUPS = {
@@ -36,4 +37,5 @@ def build_routes(app: Application, *, extra: Sequence[Route] = (), groups: Seque
     capabilities = selected
     if {"assets", "asset_import", "tasks"}.issubset(selected):
         capabilities += ("asset_append", "asset_library_copy")
-    return [*runtime_routes(app, capabilities), *business, *extra]
+    settings = environment_routes(app.environment) if app.environment else []
+    return [*runtime_routes(app, capabilities), *settings, *business, *extra]

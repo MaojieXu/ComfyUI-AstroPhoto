@@ -8,6 +8,7 @@ export type ProjectAction = { kind: 'createProject' } | RecordAction | FolderAct
 </script>
 
 <script setup lang="ts">
+import FieldHelp from '@/shared/components/FieldHelp.vue'
 import FormLayout from '@/shared/components/FormLayout.vue'
 import FormActions from '@/shared/components/FormActions.vue'
 import { computed, inject, ref, shallowRef, useId } from 'vue'
@@ -139,7 +140,9 @@ async function submit() {
 <template>
   <section class="action">
     <ResourceDetailHeader :title="t(action.kind)" @back="close" />
-    <p v-if="original">{{ original.name }}<template v-if="folder"> / {{ folder.label }}</template></p>
+    <p v-if="original">{{ original.name }}<template v-if="folder"> / {{ folder.label }}</template>
+      <FieldHelp v-if="action.kind === 'addAssets'" :label="t('addAssets')" :text="common('helpProjectReference')" />
+    </p>
     <p v-if="issue" role="alert">
       {{ issue === 'draftRestart' ? common(issue) : t(issue) }} <RequestReference :error="failure" />
       <Button v-if="issue === 'draftRestart'" variant="secondary" size="sm" :disabled="busy || disabled" @click="resume">{{ common('continueDraft') }}</Button>
@@ -148,7 +151,8 @@ async function submit() {
     <form v-else @submit.prevent="submit">
       <FormLayout>
         <SettingGroup v-if="named" responsive>
-          <FormItem size="text" :id="id + '-name'" v-slot="{ control }" :label="t(profile ? 'projectName' : 'folderName')" required>
+          <FormItem size="text" :id="id + '-name'" v-slot="{ control }" :label="t(profile ? 'projectName' : 'folderName')"
+            :tooltip="profile ? undefined : common('helpProjectFolder')" required>
             <Input v-model="name" v-bind="control" :disabled="locked" maxlength="128" required />
           </FormItem>
           <FormItem size="notes" v-if="profile" :id="id + '-notes'" v-slot="{ control }" :label="t('projectNotes')">

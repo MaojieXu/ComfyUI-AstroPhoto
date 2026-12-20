@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AssetHistorySwitch from './AssetHistorySwitch.vue'
 import AssetSummaryRow from './AssetSummaryRow.vue'
 import FormItem from '@/shared/components/FormItem.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
@@ -41,11 +42,9 @@ function load(event: Event) {
     <AssetSummaryRow>{{ t('devices') }}</AssetSummaryRow>
     <fieldset v-if="editor.opened" :disabled="disabled">
       <Input v-model="search" type="search" :placeholder="t('assetDeviceSearch')" :aria-label="t('assetDeviceSearch')" />
-      <label class="history">
-        <input v-model="editor.historical" type="checkbox">{{ t('assetHistoricalEquipment') }}
-      </label>
+      <AssetHistorySwitch v-model="editor.historical" :disabled />
       <SettingGroup class="equipment-fields" responsive>
-        <FormItem :id="prefix + '-setup'" v-slot="{ control }" :label="t('equipmentSetup')">
+        <FormItem :id="prefix + '-setup'" v-slot="{ control }" :label="t('equipmentSetup')" :tooltip="t('helpAssetSetup')">
           <select v-bind="control" v-model="editor.selection.equipment_setup_id" :class="selectClass" :aria-label="t('equipmentSetup')"
             :disabled="!editor.setups && !editor.selection.equipment_setup_id">
             <option :value="null">{{ t('notSet') }}</option>
@@ -96,6 +95,5 @@ fieldset { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; gap:
 /* Use the enclosing FormLayout for queries. Nested containment in a newly
    opened fieldset can leave the selectors at zero height in Chromium. */
 .asset-equipment .equipment-fields { container-type: normal; }
-.history { display: flex; align-items: center; }
 select { box-sizing: border-box; text-overflow: ellipsis; }
 </style>

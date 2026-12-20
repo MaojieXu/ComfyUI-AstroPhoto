@@ -230,7 +230,7 @@ onScopeDispose(disconnectSentinels)
             :aria-label="t('selectImage', { name: node.data.asset.name })" @click.stop @change="toggleImageSelection(node.data.asset)" />
         </template>
       </TreeExplorerV2>
-      <ResourcePreview v-if="preview" :anchor="preview.anchor" :panel="preview.panel" @close="preview = undefined">
+      <ResourcePreview v-if="preview && owner.state.value.snapshot?.preview?.hover_enabled !== false" :anchor="preview.anchor" :panel="preview.panel" @close="preview = undefined">
         <AssetPreviewCard :owner :asset="preview.asset" :frame="preview.frame" />
       </ResourcePreview>
       <div v-for="kind in shownTypes" :key="kind" class="asset-state">

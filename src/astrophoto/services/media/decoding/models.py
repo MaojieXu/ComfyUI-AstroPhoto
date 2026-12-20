@@ -49,6 +49,7 @@ class ProbeResult:
     warnings: tuple[str, ...]
     blockers: tuple[str, ...]
     facts: MediaFacts | None
+    can_copy_fits: bool = False
 
     @property
     def supported(self) -> bool:

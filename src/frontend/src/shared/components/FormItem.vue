@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import FieldHelp from './FieldHelp.vue'
 
 const props = defineProps<{
   id: string
   label: string
   size?: 'compact' | 'number' | 'standard' | 'slider' | 'text' | 'date' | 'notes'
   required?: boolean
+  tooltip?: string
   hint?: string
   error?: string
 }>()
@@ -15,7 +17,10 @@ const description = computed(() => props.error || props.hint ? props.id + '-desc
 
 <template>
   <div class="item" :class="size">
-    <label :for="id">{{ label }}<span v-if="required" aria-hidden="true"> *</span></label>
+    <span class="caption">
+      <label :for="id">{{ label }}<span v-if="required" aria-hidden="true"> *</span></label>
+      <FieldHelp v-if="tooltip" :label :text="tooltip" />
+    </span>
     <div class="control">
       <slot :control="{
         id,
@@ -63,6 +68,7 @@ const description = computed(() => props.error || props.hint ? props.id + '-desc
   .item.date { grid-template-columns: minmax(0, 1fr); }
   .date .control { max-width: 17.5rem; }
 }
+.caption { display: flex; align-items: center; gap: .25rem; min-width: 0; }
 label, p {
   color: var(--muted-foreground);
 }

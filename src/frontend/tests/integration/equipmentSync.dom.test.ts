@@ -1,4 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
+import { mountWithTooltips } from '../support/mountWithTooltips'
 import { afterEach, expect, it, vi } from 'vitest'
 import { confirmKey } from '@/host/types'
 import { createFrontendI18n } from '@/i18n'
@@ -16,7 +17,7 @@ afterEach(() => cleanup.splice(0).forEach(stop => stop()))
 
 async function render(transport: Transport) {
   const { owner, sync, events } = await connect(transport)
-  const page = mount(EquipmentPage, {
+  const page = mountWithTooltips(EquipmentPage, {
     props: { owner, sync }, attachTo: document.body,
     global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: async () => true } },
   })

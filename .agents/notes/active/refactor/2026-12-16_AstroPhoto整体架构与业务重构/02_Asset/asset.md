@@ -1,6 +1,6 @@
 # 素材管理 · 三种独立资源
 
-[范围](../overview.md) · [序列文件](sequence.md) · [导入](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/import.md) · [存储](storage.md) · [接口](contracts.md) · [访问与结果](access.md)
+[范围](../overview.md) · [序列文件](sequence.md) · [导入](plan.md#导入轻量化-0164) · [存储](storage.md) · [接口](contracts.md) · [访问与结果](access.md)
 
 ## 身份与所有权
 

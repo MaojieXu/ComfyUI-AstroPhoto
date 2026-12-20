@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 import shutil
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from pydantic import MISSING
 from sqlalchemy import select
 
+from ....core.config.media import MediaSettings
 from ....core.error_catalog import ErrorCode
 from ....core.errors import AstroPhotoError
 from ....database.models.assets import Asset, ManagedFile
@@ -55,6 +57,11 @@ from ..operations import _can_retry_import, _import_units, _retryable_units, _ut
 from ..runtime import MediaRuntime
 
 
+def check_settings(plan: _Plan, current: MediaSettings) -> None:
+    if plan.settings != current and any(entry.probe.action == "to_fits" or entry.probe.can_copy_fits for entry in plan.entries):
+        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "import_settings_changed"})
+
+
 def preview(
     runtime: MediaRuntime,
     data: MediaImportInput,
@@ -62,6 +69,7 @@ def preview(
     caller_scope: OperationCallerScope = "workbench",
 ) -> ImportPlan:
 
+    settings = runtime.settings
     ignored = 0
     plan_origin: AssetOrigin = "imported"
     plan_initial_values: ImportDefaults | None = None
@@ -109,6 +117,7 @@ def preview(
                 entry.source_index,
                 entry.fingerprint,
                 entry.probe,
+                path_admitted=entry.upload_id is not None,
             )
             for entry in selected_entries
         ]
@@ -202,11 +211,11 @@ def preview(
             item_blockers.append("source_changed")
         if probe.action == "to_ser":
             unknown_video_size |= probe.estimated_output_bytes is None
-            if probe.estimated_decoded_bytes is None or probe.estimated_decoded_bytes > runtime.settings.max_decoded_bytes:
+            if probe.estimated_decoded_bytes is None or probe.estimated_decoded_bytes > runtime.runner.settings.max_decoded_bytes:
                 item_blockers.append("decoded_memory_limit")
-        if probe.action == "to_fits" and (
+        if (probe.action == "to_fits" or probe.can_copy_fits) and (
             probe.estimated_decoded_bytes is None
-            or probe.estimated_decoded_bytes > min(runtime.settings.max_decoded_bytes, runtime.settings.import_pixel_budget)
+            or probe.estimated_decoded_bytes > min(settings.max_decoded_bytes, settings.import_pixel_budget)
         ):
             item_blockers.append("decoded_memory_limit")
         if duplicate_of is not None and not data.keep_duplicates:
@@ -218,7 +227,11 @@ def preview(
         output_bytes = probe.estimated_output_bytes
         if output_bytes is not None:
             estimated += output_bytes
-        target_extension = {"to_fits": _FITS_SUFFIX, "to_ser": ".ser"}.get(probe.action)
+        if probe.can_copy_fits:
+            probe = replace(probe, action="copy")
+            target_extension = _FITS_SUFFIX
+        else:
+            target_extension = {"to_fits": _FITS_SUFFIX, "to_ser": ".ser"}.get(probe.action)
         try:
             stored_filename = runtime.files.stored_filename(
                 source.path.name if source.source_asset_id is not None else source.name,
@@ -292,6 +305,7 @@ def preview(
     preview_id = uuid.uuid4().hex
     now = datetime.now(UTC)
     plan = _Plan(
+        settings=settings,
         preview_id=preview_id,
         caller_scope=caller_scope,
         created_at=now,
@@ -330,7 +344,11 @@ def _inspect_source(source: _Source, data: MediaImportInput):
         # The library checkpoint already verified the registered file and version.
         return source.fingerprint, source.probe
     try:
-        fingerprint = media_reading.source_fingerprint(source.path)
+        fingerprint = (
+            media_reading.fingerprint_authorized_source(source.path)
+            if source.path_admitted
+            else media_reading.source_fingerprint(source.path)
+        )
         if source.upload_id and source.fingerprint != fingerprint:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "source_changed"})
         if source.fingerprint == fingerprint and source.probe is not None:

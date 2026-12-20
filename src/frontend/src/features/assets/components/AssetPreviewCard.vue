@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AssetImagePreview from './AssetImagePreview.vue'
-import { formatSize } from '../model/formatSize'
+import { formatSize } from '@/shared/formatSize'
 import type { AssetFile, AssetSummary, Owner } from '../model/types'
 
 const props = defineProps<{ owner: Owner; asset: AssetSummary; frame?: { file: AssetFile; ordinal: number } }>()

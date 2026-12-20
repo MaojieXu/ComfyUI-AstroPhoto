@@ -29,7 +29,32 @@ _UNSIGNED_SHIFTS = {
 }
 
 
-def inspect_fits(source: Path, size: int) -> MediaFacts:
+def _can_copy_primary(header: fits.Header, shape: tuple[int, ...], bitpix: int, sample: str) -> bool:
+    # Only an unambiguous primary image may bypass metadata stripping.
+    mandatory = ["SIMPLE", "BITPIX", "NAXIS", *(f"NAXIS{i}" for i in range(1, len(shape) + 1))]
+    keys = list(header)
+    if header.get("SIMPLE") is not True or keys[: len(mandatory)] != mandatory or len(set(keys)) != len(keys):
+        return False
+    if any(type(header[key]) is not int for key in mandatory[1:]):
+        return False
+    if set(keys[len(mandatory) :]) - {"EXTEND", "BZERO", "BSCALE"}:
+        return False
+    standard_comments = {
+        "SIMPLE": "conforms to FITS standard",
+        "BITPIX": "array data type",
+        "NAXIS": "number of array dimensions",
+    }
+    if any(card.comment and card.comment != standard_comments.get(card.keyword) for card in header.cards):
+        return False
+    if "EXTEND" in header and type(header["EXTEND"]) is not bool:
+        return False
+    if header.get("BSCALE", 1) != 1:
+        return False
+    zero = header.get("BZERO", 0)
+    return zero == 0 or (bitpix == 8 and sample == "int8") or (bitpix in (16, 32, 64) and sample == f"uint{bitpix}")
+
+
+def inspect_fits(source: Path, size: int) -> tuple[MediaFacts, bool]:
     """Validate FITS structure and summarize the primary image without copying it."""
     with fits.open(source, mode="readonly", memmap=True, lazy_load_hdus=True, checksum=False, ignore_blank=True) as hdus:
         primary = hdus[0]
@@ -54,7 +79,9 @@ def inspect_fits(source: Path, size: int) -> MediaFacts:
         width, height, channels, representation = _fits_shape(shape)
 
         sample = _fits_sample_type(bitpix, header.get("BZERO", 0), header.get("BSCALE", 1))
-        return MediaFacts("fits", size, width, height, channels, representation, abs(bitpix), sample, {"array_shape": list(shape)})
+        facts = MediaFacts("fits", size, width, height, channels, representation, abs(bitpix), sample, {"array_shape": list(shape)})
+        copy = data_start == 2880 and size == data_start + data_span == estimated_fits_size(facts)
+        return facts, copy and _can_copy_primary(header, shape, bitpix, sample)
 
 
 def _fits_shape(shape):

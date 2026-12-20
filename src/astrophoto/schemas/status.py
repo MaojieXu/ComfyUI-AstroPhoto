@@ -25,7 +25,15 @@ class Capability(OutputModel):
     reason_code: str | None = None
 
 
+class PreviewPreferences(OutputModel):
+    revision: int
+    hover_enabled: bool
+    hover_delay_ms: int
+    max_edge: int
+
+
 class Status(OutputModel):
+    preview: PreviewPreferences | None = Field(default=None, exclude_if=lambda value: value is None)
     status: Literal["starting", "ready", "degraded", "stopping"]
     runtime_id: str
     storage: StorageStatus

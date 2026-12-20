@@ -2,6 +2,22 @@
 
 [前端导航](README.md) · [视觉规范](design.md) · [文件归属](architecture.md) · [功能接入](development.md)
 
+## 环境配置
+
+从 SettingsPage 组合 EnvironmentPage，统一走 Sidebar 的返回与关闭检查。沿用设备页 ResourceDetailHeader、FormLayout、SettingGroup、FormItem 和 FormActions，容量显示复用 shared/formatSize.ts。恢复默认仅改草稿，外部管理的启动项锁定；取消直接丢弃，返回或关闭时确认未保存修改。当前根与下次目录分别显示。复制和打开目录在同一操作组。正文独立滚动，表单行填满所在列。目录、导入参数、预览参数和 MCP 端口的说明随字段呈现。
+
+预览偏好随 runtimeStatus 到达，保存后按 revision 更新当前实例。保持素材库、项目引用中的素材预览一致，关闭悬停仍允许详情预览。设备和分组卡片不沿用此开关。
+
+## 表单字段说明
+
+- 需要解释含义、单位、生效时机或禁用原因时，给公共 `FormItem` 传可选的本地化 `tooltip`。沿用 ComfyUI 的 `SettingItem → FormItem` 方式，在名称后紧邻显示 `pi pi-info-circle`，不传时不占位。分组标题的 actions 插槽只放实际操作。
+- 普通字段直接使用 [FormItem](../../src/frontend/src/shared/components/FormItem.vue)。原生 legend、文件清单、项目引用位置等无法套用表单行的地方，在文字旁放同一个 [FieldHelp](../../src/frontend/src/shared/components/FieldHelp.vue)，传入本地化 label、text。按钮放在 label 外面，避免点击帮助切换选项。名称与控件区分，例如「Gain 说明」。
+- FieldHelp 使用 shared/ui 导出的官方 Tooltip、TooltipTrigger、TooltipContent 和侧栏已有的 TooltipProvider。按钮不提交，支持悬停、键盘聚焦和点击。提示打开时先用 Esc 关闭说明，保留当前页面和草稿。
+- 拍摄数值由 AssetCaptureNumber 统一解释，导入、编辑、筛选使用相同文案。校正状态由 AssetCalibrationField 说明，只有导入提供默认选项。历史设备使用 AssetHistorySwitch，停用设备的判定仍归现有业务流程。
+- 只对容易误解的字段增加说明。名称、备注等自解释项保持简洁。文件取舍、批量影响、数据丢失、不可逆操作与错误继续直接展示。长格式清单保留展开入口。
+- 每条提示只解释当前字段。校验错误和必须立即看到的反馈保留在字段下方。多宽度测试检查名称至图标间距、控件对齐和实际提示内容。
+
+
 ## 组件复用顺序
 
 1. 先从下表选用户认可的正式页面。复用其公共控件与交互，明确不能照搬的业务差异。用户要求官方一致时以指定基准为准。

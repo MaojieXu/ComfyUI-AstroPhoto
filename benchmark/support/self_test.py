@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import text
 
 from astrophoto.database import Database
 from astrophoto.database.schema import create_database
 
+from . import experiment
 from .common import prepare_output
 from .profiler import Profiler, sql_fingerprint
 from .reporting import compare_reports, summarize_rows, summarize_values
@@ -228,6 +231,143 @@ def _file_operation_categories() -> None:
         assert stage["boundaries"]["write_stage"]["calls"] == 1, stage
 
 
+def _journey_supplemental_rounds() -> None:
+    from benchmark.journeys import host_business
+
+    from .scenario import ScenarioContext
+
+    def simulate_host(command, **kwargs):
+        runs = int(command[command.index("--runs") + 1])
+        rows = [{"trial": i, "warmup": i == 0, "total_ms": 100 + i} for i in range(runs + 1)]
+        Path(command[-1]).write_text(json.dumps({"rows": rows}), encoding="utf8")
+
+    with patch.object(host_business.subprocess, "run", side_effect=simulate_host):
+        for scenario in host_business.SCENARIOS:
+            reports = []
+            for count in (3, 2):
+                context = ScenarioContext(scenario, "test", "benchmark", "smoke", count, 1, 1, Path(), [], {}, {})
+                scenario.runner(context)
+                reports.append({"mode": "benchmark", "validation": {"passed": True}, "protocol": {"rounds": count}, "rows": context.rows})
+            times, profiles = experiment.group_rows(reports)
+            assert [len(rows) for rows in times.values()] == [5] and not profiles
+
+
+def _experiment_resume_and_compare() -> None:
+    config = {
+        "scenario": "fixture",
+        "scale": "small",
+        "profile": True,
+        "max_runs": 7,
+        "threshold": 15,
+        "seed": 42,
+        "parameters": {"count": 10},
+    }
+    code = {"commit": "fixture"}
+    state = {"config": config, "environment": {}, "steps": []}
+    calls = []
+
+    def collect(root, state, step, mode, count):
+        calls.append((mode, count))
+        if len(calls) == 2:
+            raise InterruptedError
+        timed = mode == "benchmark"
+        rows = [
+            {
+                "label": "image",
+                "load": {"count": 10},
+                "warmup": False,
+                "failed": False,
+                "validation_passed": True,
+                "wall_ms": 12 if not index else 10,
+                "output_bytes": 100,
+            }
+            for index in range(count)
+        ]
+        if not timed:
+            rows[0]["profile"] = {"functions": {"db.sql": {"calls": 7, "exclusive_ms": 2}}}
+        report = {
+            "code": step["code"],
+            "scenario": "fixture",
+            "scale": "small",
+            "mode": mode,
+            "protocol": {"rounds": count, "warmup_runs": int(timed), "instrumentation": not timed},
+            "load": {
+                "seed": 42,
+                "scale_parameters": config["parameters"],
+                "cache_state": "warm-after-first-trial" if timed else "cold-or-script-defined",
+            },
+            "validation": {"passed": True, "checks": ["expected output"]},
+            "rows": rows,
+        }
+        path = root / f"fixture-{len(calls)}.json"
+        path.write_text(json.dumps(report), encoding="utf8")
+        return {"path": path.name, "rounds": count, "mode": mode}
+
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        patch.object(experiment, "_collect", collect),
+        patch.object(experiment, "_environment", return_value={}),
+        patch.object(experiment, "git_identity", return_value=code),
+    ):
+        root = Path(directory).resolve()
+        try:
+            experiment._measure(root, state, "baseline")
+        except InterruptedError:
+            state = json.loads((root / "manifest.json").read_text(encoding="utf8"))
+        else:
+            raise AssertionError("Failed to interrupt a partial experiment")
+        assert not state["steps"][0]["complete"]
+        experiment._measure(root, state, "baseline")
+        experiment._measure(root, state, "baseline")
+        assert calls == [("benchmark", 3), ("benchmark", 2), ("benchmark", 2), ("benchmark", 2), ("profile", 1)]
+        step = state["steps"][0]
+        reports = [experiment._load(root, config, step, item) for item in step["runs"]]
+        result = experiment.analyze(config, step, reports)
+        case = next(iter(result["cases"].values()))
+        assert case["n"] == 7 and case["unstable"] and case["median_ms"] == 10
+        assert case["counters"]["sql"] == 7 and case["counters"]["stat"] is None
+        experiment.render(root, state, [result])
+        csv_path = next(root.glob("reports/*/comparison.csv"))
+        assert "uncertain" in csv_path.read_text(encoding="utf8")
+        index = root / "report.md"
+        assert csv_path.parent.name in index.read_text(encoding="utf8")
+        with csv_path.open("rb"):
+            experiment.render(root, state, [result])
+        assert csv_path.parent.name not in index.read_text(encoding="utf8")
+        previous = index.read_bytes()
+        with patch("benchmark.support.experiment_report.csv.DictWriter", side_effect=PermissionError):
+            try:
+                experiment.render(root, state, [result])
+            except PermissionError:
+                assert index.read_bytes() == previous
+            else:
+                raise AssertionError("Failed publication was accepted")
+        with patch.object(experiment, "_collect", side_effect=InterruptedError):
+            try:
+                experiment._measure(root, state, "broken")
+            except InterruptedError:
+                experiment._discard(root, state, "broken")
+        assert state["discarded"][0]["name"] == "broken" and state["steps"] == [step]
+        with patch.object(experiment, "git_identity", return_value={"commit": "repaired"}):
+            experiment._measure(root, state, "fixed")
+            assert state["steps"][-1]["complete"] and state["steps"][0] == step
+        experiment._discard(root, state, "fixed")
+        with patch.object(experiment, "git_identity", return_value={"commit": "changed"}):
+            try:
+                experiment._measure(root, state, "baseline")
+            except ValueError as exc:
+                assert "revision" in str(exc)
+            else:
+                raise AssertionError("Stale step reused")
+        for field, value in (("output_bytes", 101), ("validation_passed", False), ("load", {})):
+            with patch.dict(reports[0]["rows"][0], {field: value}):
+                try:
+                    experiment.group_rows(reports)
+                except ValueError:
+                    continue
+                raise AssertionError(f"Accepted incompatible field {field}")
+
+
 def run() -> None:
     checks = (
         _nested_exclusive,
@@ -241,6 +381,8 @@ def run() -> None:
         _stop_iteration_is_not_an_error,
         _hotspot_rankings,
         _file_operation_categories,
+        _journey_supplemental_rounds,
+        _experiment_resume_and_compare,
     )
     for check in checks:
         check()

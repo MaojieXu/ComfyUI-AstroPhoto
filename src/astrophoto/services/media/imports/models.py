@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from ....core.config.media import MediaSettings
 from ....domain.assets import AssetOrigin
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
@@ -26,6 +27,7 @@ class _Source:
     source_index: int | None = None
     fingerprint: FileIdentity | None = None
     probe: decoding.ProbeResult | None = None
+    path_admitted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +50,7 @@ class _Entry:
 
 @dataclass(frozen=True, slots=True)
 class _Plan:
+    settings: MediaSettings
     preview_id: str
     caller_scope: OperationCallerScope
     created_at: datetime

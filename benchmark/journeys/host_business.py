@@ -40,7 +40,7 @@ def _run_journey(context: ScenarioContext, *, script: str, prefix: str) -> None:
                 "label": prefix,
                 "trial": row["trial"],
                 "warmup": row["warmup"],
-                "load": {"mode": prefix, "runs": context.runs},
+                "load": {"mode": prefix},
                 "wall_ms": row["total_ms"],
                 "failed": False,
                 "validation_passed": True,

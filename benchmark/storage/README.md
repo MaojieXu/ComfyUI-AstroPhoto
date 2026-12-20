@@ -2,7 +2,9 @@
 
 本目录属于公共性能评估的存储与媒体层，统一的实验归属、复现要求和指标口径见[基准总览](../README.md)。下述实验覆盖媒体转换、暂存、身份核验、发布和 SQLite 登记的完整存储链路；协议、前端和真实宿主成本不在本目录内。
 
-当前统一入口：`benchmark/run.py run --scenario storage.fits_import|storage.io_operations|storage.media_formats --mode benchmark|profile|trace`，以及 `storage.image_import_stages|storage.image_import_matrix --mode benchmark|profile`。`storage.image_import_stages` 用同尺寸样本逐格式导入 FITS、TIFF、PNG、JPEG 和 DNG，在 Profile 中记录每个阶段的节点耗时、数据库事务、文件操作和线程等待；`storage.image_import_matrix` 对 FITS、DNG、TIFF、PNG uint16 执行 `large-30` 和 `small-1000` 两档独立 Image/Sequence 矩阵；FITS Trace 同时导出独立 Image 与 Sequence，并生成 `*.trace-comparison.*`；历史 `import_batch.py`/`import_profile.py` 结果保留为旧口径参考。
+当前统一入口：`benchmark/run.py run --scenario storage.fits_import|storage.io_operations|storage.media_formats --mode benchmark|profile|trace`，以及 `storage.image_import_stages|storage.image_import_matrix --mode benchmark|profile`。`storage.image_import_stages` 用同尺寸样本逐格式导入 FITS、TIFF、PNG、JPEG 和 DNG，在 Profile 中记录每个阶段的节点耗时、数据库事务、文件操作和线程等待；`storage.image_import_matrix` 对 FITS、DNG、TIFF、PNG uint16 执行独立 Image/Sequence 矩阵，完整规模为 `large-30` 和 `small-1000`，10% 复测使用 `large-3` 和 `small-100`；FITS Trace 同时导出独立 Image 与 Sequence，并生成 `*.trace-comparison.*`；历史 `import_batch.py`/`import_profile.py` 结果保留为旧口径参考。
+
+单独用 `small-100-fits` 对照可直接复制的 FITS。与 `small-100` 使用相同种子、像素、尺寸、并发和批次，仅省去要求清除的 OBJECT 头卡。Profile 要求命中 `file.stage_copy`，并拒绝像素解码和重编码节点。原四格式矩阵保持不变。计时取 benchmark 的 `total_ms`，调用次数另取 profile 的 `functions.db.sql.calls`、`database.statement_actions.SAVEPOINT`、`functions.file.os.stat.calls`，不混用带探针的耗时。
 
 正式视频导入的阶段耗时、工作集和重复读取分析见 [SER 实测](ser_performance.md)。
 

@@ -91,8 +91,8 @@ def _public_details(exc: AstroPhotoError, public_fields: frozenset[str]) -> dict
             return {"reason": reason, "file_id": file_id}
     if exc.code == ErrorCode.EQUIPMENT_CONFLICT and isinstance(reason, str) and reason in _EQUIPMENT_REASONS:
         return {"reason": reason}
-    if exc.code == ErrorCode.REVISION_CONFLICT and reason == "save_as_required":
-        return {"reason": "save_as_required"}
+    if exc.code == ErrorCode.REVISION_CONFLICT and reason in ("save_as_required", "import_settings_changed"):
+        return {"reason": reason}
     if exc.code == ErrorCode.WRITE_UNCONFIRMED:
         return _public_reference(details)
     fields = details.get("fields")

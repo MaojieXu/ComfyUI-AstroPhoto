@@ -318,6 +318,7 @@ COVERAGE: dict[str, dict[str, tuple[str, ...]]] = {
         "workflow.queue": ("workflow.media_lifecycle",),
         "workflow.convert_window": ("storage.fits_import", "storage.image_import_matrix", "workflow.media_lifecycle"),
         "workflow.stage_members": ("storage.fits_import", "storage.image_import_matrix", "workflow.media_lifecycle"),
+        "workflow.publish_image_batch": ("storage.image_import_stages", "storage.image_import_matrix"),
         "workflow.publish_unit": ("storage.fits_import", "storage.image_import_matrix", "workflow.media_lifecycle"),
         "workflow.register": ("storage.fits_import", "storage.image_import_matrix", "workflow.media_lifecycle"),
         "workflow.cancel": ("workflow.media_lifecycle",),

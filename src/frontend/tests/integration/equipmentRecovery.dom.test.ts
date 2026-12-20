@@ -1,4 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises } from '@vue/test-utils'
+import { mountWithTooltips } from '../support/mountWithTooltips'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Transport } from '@/api/types'
 import { createFrontendI18n } from '@/i18n'
@@ -32,7 +33,7 @@ async function mountPage(request: Transport, confirm = async () => true) {
   ])
   const sync = useRuntimeSync(events, owner)
   await owner.refresh()
-  const page = mount(EquipmentPage, {
+  const page = mountWithTooltips(EquipmentPage, {
     props: { owner, sync }, global: { plugins: [createFrontendI18n('en')], provide: { [confirmKey]: confirm } },
   })
   cleanup.push(() => { page.unmount(); sync.dispose() })

@@ -3,6 +3,7 @@
 import asyncio
 import os
 from collections import OrderedDict
+from collections.abc import Callable
 from functools import partial
 
 from sqlalchemy import select
@@ -21,7 +22,15 @@ from ..media.preview import render_preview
 
 
 class AssetPreviewService:
-    def __init__(self, database: Database, files: ManagedMediaFiles, settings: PreviewSettings | None = None):
+    def __init__(
+        self,
+        database: Database,
+        files: ManagedMediaFiles,
+        settings: PreviewSettings | None = None,
+        *,
+        preferences: Callable[[], PreviewSettings] | None = None,
+    ):
+        self._preferences = preferences
         self.database = database
         self.files = files
         self.settings = settings if settings is not None else PreviewSettings()
@@ -72,13 +81,30 @@ class AssetPreviewService:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
         self._cache[key] = jpeg
         self._size += len(jpeg)
+        self._trim()
+        return jpeg
+
+    def _trim(self) -> None:
         while self._size > self.settings.cache_bytes:
             self._size -= len(self._cache.popitem(last=False)[1])
-        return jpeg
+
+    def _apply_settings(self) -> None:
+        if self._preferences:
+            updated = self._preferences()
+            if self.settings.max_edge != updated.max_edge:
+                self._cache.clear()
+                self._size = 0
+            self.settings = updated
+            self._trim()
+
+    async def refresh_settings(self) -> None:
+        async with self._slot:
+            self._apply_settings()
 
     async def preview(self, asset_id: int, version: int, file_id: int | None = None, *, connected=None) -> bytes:
         # Wait outside the worker pool. Followers of a miss then reuse the cached bytes.
         async with self._slot:
+            self._apply_settings()
             if connected and not connected():
                 raise asyncio.CancelledError
             return await run_blocking(partial(self._read, asset_id, version, file_id), source="http")

@@ -110,6 +110,7 @@ onMounted(() => form.value?.querySelector<HTMLInputElement>('#ap-product_name')?
           :key="key"
           v-slot="{ control }"
           :label="t(key === 'name' ? 'name' : 'model')"
+          :tooltip="t(key === 'name' ? 'helpDeviceName' : 'helpProductModel')"
           required
           :error="errors[key] && t(errors[key], { limit: limits[key] })"
         >
@@ -121,7 +122,7 @@ onMounted(() => form.value?.querySelector<HTMLInputElement>('#ap-product_name')?
             @update:model-value="update(key, String($event ?? ''))"
           />
         </FormItem>
-        <FormItem v-if="draft.equipment_type === 'camera'" id="ap-cfa" v-slot="{ control }" :label="t('cfa')" :error="errors.cfa_pattern && t(errors.cfa_pattern)">
+        <FormItem v-if="draft.equipment_type === 'camera'" id="ap-cfa" v-slot="{ control }" :label="t('cfa')" :tooltip="t('helpCfa')" :error="errors.cfa_pattern && t(errors.cfa_pattern)">
           <SingleSelect v-bind="control" size="lg" :disabled="locked" :accessible-label="t('cfa')" :options="arrays"
             :model-value="draft.cfa_pattern ?? 'unspecified'" @update:model-value="update('cfa_pattern', patterns.find(p => p === $event) ?? null)" />
         </FormItem>

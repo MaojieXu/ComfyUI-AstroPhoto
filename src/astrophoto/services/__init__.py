@@ -9,6 +9,7 @@ from ..storage.layout import StorageLayout
 from ..storage.media import ManagedMediaFiles
 from .assets import AssetService, AssetTokens
 from .assets.preview import AssetPreviewService
+from .environment import Environment
 from .equipment.devices import EquipmentService
 from .equipment.setups import EquipmentSetupService
 from .equipment.tokens import EquipmentTokens
@@ -33,6 +34,7 @@ def build_services(
     *,
     runtime_id: str,
     operation_runner: AssetOperationRunner,
+    environment: Environment | None = None,
 ) -> Services:
     tokens = EquipmentTokens(runtime_id, database.instance_id)
     files = ManagedMediaFiles(layout)
@@ -43,7 +45,7 @@ def build_services(
         assets=assets,
         files=files,
         runner=operation_runner,
-        settings=operation_runner.settings,
+        settings=environment.saved.values.media(operation_runner.settings) if environment else operation_runner.settings,
         runtime_id=runtime_id,
     )
     return Services(
@@ -52,5 +54,5 @@ def build_services(
         assets,
         media,
         ProjectService(database, assets.tokens),
-        AssetPreviewService(database, files),
+        AssetPreviewService(database, files, preferences=(lambda: environment.saved.values.preview()) if environment else None),
     )

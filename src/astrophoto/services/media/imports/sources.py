@@ -42,11 +42,11 @@ def _external_path(runtime: MediaRuntime, value: str | Path) -> Path:
 
 def _resolve_sources(runtime: MediaRuntime, source: HostPathsSource | HostDirectorySource) -> list[_Source]:
     if isinstance(source, HostPathsSource):
-        return [_Source(_external_path(runtime, value), Path(value).name, None) for value in source.paths]
+        return [_Source(_external_path(runtime, value), Path(value).name, None, path_admitted=True) for value in source.paths]
     directory = _external_path(runtime, source.directory)
     if not directory.is_dir():
         raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "source_directory_unavailable"})
-    return [_Source(item, item.name, None) for item in directory.iterdir() if not item.is_symlink() and item.is_file()]
+    return [_Source(item, item.name, None, path_admitted=True) for item in directory.iterdir() if not item.is_symlink() and item.is_file()]
 
 
 def _asset_names(data: MediaImportInput, sources: list[_Source], *, append_name: str | None = None) -> list[str]:
@@ -107,7 +107,7 @@ def _append_target(runtime: MediaRuntime, data: MediaImportInput):
 
 def _occupied_names(runtime: MediaRuntime, media_type: AssetMediaType) -> set[str]:
     with runtime.database.read() as session:
-        return {name.casefold() for name in session.scalars(select(Asset.name).where(Asset.media_type == media_type))}
+        return set(session.scalars(select(Asset.name_key).where(Asset.media_type == media_type)))
 
 
 def _library_checks(runtime: MediaRuntime, entries: tuple[_Entry, ...]) -> dict[int, tuple[str, dict]]:

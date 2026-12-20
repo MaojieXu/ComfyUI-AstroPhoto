@@ -11,6 +11,7 @@ from ....core.errors import AstroPhotoError
 from ....database.repositories.assets import (
     OperationCreate,
     OperationItemCreate,
+    add_operation_items,
     create_operation,
     find_operation,
     find_operation_by_preview,
@@ -23,12 +24,18 @@ from ....domain.operations import OperationCallerScope, OperationPhase, Operatio
 from ....schemas.media import AcceptedOperation
 from ..imports.models import _Entry, _Plan, _with_consumed
 from ..imports.prepare import conversion_window
-from ..imports.preview import _get_plan
-from ..imports.publish import _publish_unit
+from ..imports.preview import _get_plan, check_settings
+from ..imports.publish import _BatchRecoveryRequired, _publish_image_batch, _publish_unit
 from ..imports.uploads import _release_operation_uploads
 from ..operations import _fingerprint_json, _import_units, _OperationCancelled, _queue_blocked
 from ..runner import OperationControl, OperationQueueFull, OperationRunnerStopped
 from ..runtime import MediaRuntime
+
+
+def _image_stage_keys(runtime: MediaRuntime, operation_id: int, plan: _Plan) -> dict[int, str]:
+    if plan.request.media_type != "image" or plan.append_target_id is not None:
+        return {}
+    return {entry.unit_index: runtime.files.new_asset_stage_key(operation_id, entry.unit_index) for entry in plan.entries}
 
 
 def commit(
@@ -53,6 +60,7 @@ def commit(
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_requires_retry"})
         if plan.blockers or not plan.entries:
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
+        check_settings(plan, runtime.settings)
         digest = _plan_digest(plan)
         should_schedule = False
         with runtime.database.write() as tx:
@@ -64,6 +72,11 @@ def commit(
                 if not _queue_blocked(existing) or (existing.receipt or {}).get("pending_retry"):
                     return AcceptedOperation(operation_id=operation_id, kind="import", status=existing.status)
                 update_operation(tx.session, operation_id, {"status": "queued", "phase": "queued", "error": None})
+                stage_keys = {
+                    index: items[0].intent["asset_stage_key"]
+                    for index, items in _import_units(tx.session, operation_id).items()
+                    if (items[0].intent or {}).get("asset_stage_key")
+                }
                 should_schedule = True
             else:
                 if plan.consumed_operation_id is not None:
@@ -104,12 +117,18 @@ def commit(
                             ),
                         },
                     ),
+                )
+                stage_keys = _image_stage_keys(runtime, operation.id, plan)
+                add_operation_items(
+                    tx.session,
+                    operation.id,
                     [
                         OperationItemCreate(
                             item_index=entry.item_index,
                             unit_index=entry.unit_index,
                             stage="queued",
                             intent={
+                                **({"asset_stage_key": stage_keys[entry.unit_index]} if stage_keys else {}),
                                 "source_index": entry.source_index,
                                 "asset_name": entry.asset_name,
                                 "stored_filename": entry.stored_filename,
@@ -133,7 +152,7 @@ def commit(
         runtime._plans[preview_id] = _with_consumed(plan, operation_id)
     if should_schedule:
         try:
-            runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, plan, control))
+            runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, plan, control, stage_keys))
         except (OperationQueueFull, OperationRunnerStopped):
             with runtime.database.write() as tx:
                 update_operation(
@@ -154,7 +173,7 @@ def commit(
     return AcceptedOperation(operation_id=operation_id, kind="import", status="queued")
 
 
-def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: OperationControl) -> None:
+def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: OperationControl, stage_keys: dict[int, str]) -> None:
     with runtime.runner.acquire_storage() as binding:
         if binding.instance_id != runtime.database.instance_id:
             return
@@ -171,36 +190,83 @@ def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: 
         created_count = 0
         failed_count = 0
         prefetch = () if plan.request.media_type == "sequence" and plan.append_target_id is None else plan.entries
-        with conversion_window(runtime, prefetch, control) as take:
-            for members in units.values():
-                if control.stopping:
-                    _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
-                    return
-
-                try:
-                    _publish_unit(runtime, operation_id, plan, members, control, take)
-                except _OperationCancelled:
-                    _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
-                    return
-                except AstroPhotoError as exc:
-                    if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        with conversion_window(
+            runtime,
+            prefetch,
+            control,
+            settings=plan.settings,
+        ) as take:
+            valid_units = list(units.items())
+            if plan.request.media_type == "image" and plan.append_target_id is None:
+                batch_size = max(1, runtime.settings.import_checkpoint_files)
+                for start in range(0, len(valid_units), batch_size):
+                    batch_units = valid_units[start : start + batch_size]
+                    if control.stopping:
+                        _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
                         return
-                    failed_count += 1
-                    _fail_unit(runtime, operation_id, members, exc)
-                    continue
-                except Exception as exc:
-                    failed_count += 1
-                    _fail_unit(runtime, operation_id, members, exc)
-                    continue
-                created_count += 1
-                if control.stopping:
-                    _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
-                    return
+                    # Keep known item failures even if cancellation interrupts the batch.
+                    failures: dict[int, tuple[Exception, OperationPhase]] = {}
+                    cancelled = False
+                    try:
+                        created_count += _publish_image_batch(
+                            runtime,
+                            operation_id,
+                            plan,
+                            [members for _unit_index, members in batch_units],
+                            control,
+                            take,
+                            failures,
+                            stage_keys,
+                        )
+                    except _BatchRecoveryRequired:
+                        raise
+                    except _OperationCancelled:
+                        cancelled = True
+                    except Exception as exc:
+                        if isinstance(exc, AstroPhotoError) and exc.code == ErrorCode.WRITE_UNCONFIRMED:
+                            return
+                        for unit_index, members in batch_units:
+                            if unit_index not in failures:
+                                failed_count += 1
+                                _fail_unit(runtime, operation_id, members, exc)
+                    for unit_index, (error, phase) in failures.items():
+                        failed_count += 1
+                        _fail_unit(runtime, operation_id, units[unit_index], error, phase=phase)
+                    if cancelled or control.stopping:
+                        _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
+                        return
+            else:
+                for _unit_index, members in valid_units:
+                    if control.stopping:
+                        _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
+                        return
+
+                    try:
+                        _publish_unit(runtime, operation_id, plan, members, control, take)
+                    except _OperationCancelled:
+                        _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
+                        return
+                    except AstroPhotoError as exc:
+                        if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+                            return
+                        failed_count += 1
+                        _fail_unit(runtime, operation_id, members, exc)
+                        continue
+                    except Exception as exc:
+                        failed_count += 1
+                        _fail_unit(runtime, operation_id, members, exc)
+                        continue
+                    created_count += 1
+                    if control.stopping:
+                        _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
+                        return
         status: OperationStatus = "completed" if not failed_count else "partial" if created_count else "failed"
         _finish_operation(runtime, operation_id, status=status, phase="finished")
 
 
-def _fail_unit(runtime: MediaRuntime, operation_id: int, entries: list[_Entry], exc: BaseException) -> None:
+def _fail_unit(
+    runtime: MediaRuntime, operation_id: int, entries: list[_Entry], exc: BaseException, *, phase: OperationPhase | None = None
+) -> None:
     code = "insufficient_space" if isinstance(exc, OSError) and getattr(exc, "winerror", None) == 112 else "import_failed"
     request_id = None
     with runtime.database.write() as tx:
@@ -214,7 +280,13 @@ def _fail_unit(runtime: MediaRuntime, operation_id: int, entries: list[_Entry], 
                 entry.item_index,
                 {
                     "stage": "failed",
-                    "error": {"code": code, "stage": operation.phase, "reason_code": code, "request_id": request_id, "retryable": True},
+                    "error": {
+                        "code": code,
+                        "stage": phase or operation.phase,
+                        "reason_code": code,
+                        "request_id": request_id,
+                        "retryable": True,
+                    },
                 },
             )
 
@@ -253,6 +325,10 @@ def _finish_operation(runtime: MediaRuntime, operation_id: int, *, status: Opera
                     }
                 )
             else:
+                if status == "cancelled" and not operation.cleanup_pending:
+                    for item in items:
+                        if item.result and "fingerprint" in item.result:
+                            item.result = None
                 remaining.append(unit_index)
         planned = 0 if receipt.get("append") else len(groups)
         receipt.update({"planned_asset_count": planned, "created": created, "failed": failed, "remaining": remaining})

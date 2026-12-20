@@ -110,8 +110,8 @@ def test_recovery_preserves_stage_without_checkpointed_identity(queued_append):
     prepare = append.prepare_file
     staged = []
 
-    def interrupt(*args):
-        staged.append(prepare(*args)[0])
+    def interrupt(*args, **kwargs):
+        staged.append(prepare(*args, **kwargs)[0])
         raise AstroPhotoError(ErrorCode.WRITE_UNCONFIRMED)
 
     with patch.object(append, "prepare_file", interrupt):

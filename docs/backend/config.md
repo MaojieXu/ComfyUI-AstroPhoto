@@ -29,7 +29,7 @@ mcp_url = mcp_settings.url
 
 - 启动脚本显式 `-McpPort` 优先，其次为环境变量，最后取 Python 默认值。脚本和监听器共享 `ListenerPort` 校验。脚本预检失败时不会创建子进程。直接启动宿主时，在尝试绑定前保留宿主的本机 HTTP 端口，冲突仅令 MCP 失败。
 - `ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS` 为正整数，默认 5 秒。它只影响 Uvicorn 的关闭等待。重试沿用当前监听器的配置，环境变更需重启。
-- `load_config()` 只从环境读取数据根，启动不读取发行元数据。显式构造 `AppSettings` 不读取环境。数据库和日志模型通过构造参数注入，未开放 JSON 环境覆盖。没有额外的 .env、YAML 或热更新入口。
+- `load_config()` 只从环境读取数据根，启动不读取发行元数据。显式构造 `AppSettings` 不读取环境。数据库和日志模型通过构造参数注入，未开放 JSON 环境覆盖。正式宿主另由下述环境配置服务合并用户偏好。
 
 ## 定义位置与消费者
 
@@ -48,7 +48,16 @@ import_checkpoint_files（默认 64）控制新建、追加和库内复制的批
 
 [MediaSettings](../../src/astrophoto/core/config/media.py) 由 AppSettings.media 注入任务运行器和 MediaRuntime。max_workers 管理业务任务，默认 1。conversion_workers 管理单批图像转换窗口，默认 4，最大 8。多个业务任务按 max_workers 分摊并行名额，至少串行处理一张。单张直接在当前后台线程执行。
 
-conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor（默认 4）分摊，以批内最大解码尺寸计算同时驻留的图像数。max_decoded_bytes 默认 512 MiB，预检同时检查单张和分摊预算。该预算是工作集估算，不能当作进程 RSS 硬上限。max_upload_bytes 限制上传，FITS 暂存按实际编码长度写入。参数不对外开放。
+conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor（默认 4）分摊，以批内最大解码尺寸计算同时驻留的图像数。max_decoded_bytes 默认 512 MiB，预检同时检查单张和分摊预算。该预算是工作集估算，不能当作进程 RSS 硬上限。max_upload_bytes 限制上传，FITS 暂存按实际编码长度写入。公开范围见下节。
+
+## 环境配置
+
+工作台「设置 → 环境配置」属于本机 ComfyUI 实例。宿主从 `folder_paths.get_system_user_directory("astrophoto")` 下的 `environment.json` 读取用户覆盖和 revision，首次保存才创建。无新增数据库表。仅在宿主停止后维护此文件；文件损坏时先检查 JSON、字段和权限，保留原文件，避免误开其他库。
+
+- 启动脚本参数、非空环境变量、用户覆盖、内置默认值依次生效。开发脚本将开发根和最终端口传入进程，界面显示外部管理。直接启动且没有外部覆盖时可编辑。修改目录切换的是整套数据，重启后生效，不移动文件。新目录在开库时初始化，非空目录需通过身份及数据库校验。被占用时可改回原目录后重启。MCP 端口不可与本机宿主冲突，实际绑定结果见「连接 AI」。
+- 配置通过本机浏览器 GET/PATCH `/astrophoto/v1/settings/environment` 读取和保存。写请求携带 expected_revision 和 changes，省略保留、null 恢复，版本冲突先重读。POST 同路径下的 `/open-folder` 仅打开当前实例，禁止客户端传路径。统计使用所在卷容量和登记文件字节总和，不递归扫描。
+- 转换并发、内存预算和单张解码上限仅调整图像导入。预检保存不可变快照，参数变化后未提交的图像重新检查，已排队及执行中的任务继续沿用原值。视频帧保持内部上限。素材悬停开关、延迟、最大边长、缓存额度在保存后更新。缓存按尺寸失效、按容量驱逐。
+- 选项来自 [Preferences](../../src/astrophoto/core/config/environment.py)。接口只返回配置和存储统计，不采集主机系统信息。配置服务不暴露任意文件管理、清理或 MCP 写入入口。
 
 ## 新增和修改
 

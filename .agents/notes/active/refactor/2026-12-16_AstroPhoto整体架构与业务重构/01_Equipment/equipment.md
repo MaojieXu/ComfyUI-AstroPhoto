@@ -42,7 +42,7 @@
 
 ## 阵列声明
 
-可选 specifications.cfa_pattern 允许 Mono、RGGB、BGGR、GRBG、GBRG、X-Trans、其他和未指定。未指定可省略或清空。设备值仅供人或 Agent 参考，不能直接覆盖 Image 或 Video 的实际像素表示。原生彩色相机可输出已解 RGB 或未解阵列的单通道录像。文件转换和像素表示见[媒体契约](../../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/media_conversion.md)。
+可选 specifications.cfa_pattern 允许 Mono、RGGB、BGGR、GRBG、GBRG、X-Trans、其他和未指定。未指定可省略或清空。设备值仅供人或 Agent 参考，不能直接覆盖 Image 或 Video 的实际像素表示。原生彩色相机可输出已解 RGB 或未解阵列的单通道录像。文件转换和像素表示见[媒体契约](../../../../../../docs/backend/media.md#当前格式边界)。
 
 ## 消费级设备
 

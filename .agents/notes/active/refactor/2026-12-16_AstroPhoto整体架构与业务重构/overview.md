@@ -6,7 +6,7 @@
 
 **唯一核心是素材管理。** 用户要能把手机、微单、天文相机等来源的资料安全导入，找回、核对、预览、分组并跨项目复用，向节点交付所选素材，接收正式结果并查看必要来源。设备说明素材怎么拍，拍摄时间来自已填资料，校准说明可用哪些主帧，项目说明怎样组织和复用。
 
-Phase 2 由[素材库](02_Asset/plan.md#能力交付矩阵)维护身份、资料和引用，[媒体 Feature](../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/log.md)承接导入、转换、预览与任务。共同验证结果只看[素材验收](02_Asset/acceptance.md)。
+Phase 2 由[素材库](02_Asset/plan.md#能力交付矩阵)维护身份、资料、引用、导入与任务。[图像预览](../../feature/2026-12-19_AstroPhoto图像预览/log.md)独立跟踪。FITS 与 SER 的实际使用验收统一见[素材验收](02_Asset/acceptance.md#媒体导入实际使用验收)。
 
 当前范围以[产品决策](decisions.md)及[项目管理](03_AssetOrganization/plan.md)为准。
 
@@ -16,7 +16,7 @@ Phase 2 由[素材库](02_Asset/plan.md#能力交付矩阵)维护身份、资料
 
 | 阅读顺序 | 要完成的事 | 详细设计 |
 |---|---|---|
-| 1 | 指定类型、检查格式和正式导入 | [导入](../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/import.md) · [媒体标准化](../../feature/2026-12-18_AstroPhoto媒体导入转换预览与任务管理/media_conversion.md) · [受管存储](02_Asset/storage.md) |
+| 1 | 指定类型、检查格式和正式导入 | [导入](02_Asset/plan.md#导入轻量化-0164) · [媒体标准化](../../../../../docs/backend/media.md#从输入到受管文件) · [受管存储](02_Asset/storage.md) |
 | 2 | 找到 Image、Sequence、Video，浏览和整理 | [素材](02_Asset/asset.md) · [成员和顺序](02_Asset/sequence.md) · [工作台](02_Asset/ui.md) · [HTTP](02_Asset/http.md) · [MCP](02_Asset/mcp.md) |
 | 3 | 解释素材实拍条件 | [设备](01_Equipment/equipment.md) · [组合](01_Equipment/equipment_setup.md) · [消费级设备](01_Equipment/equipment.md) |
 | 4 | 从素材查找校准资源 | [素材筛选](02_Asset/ui.md) |

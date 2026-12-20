@@ -9,7 +9,7 @@ const asset = { id: 10, name: 'Night', row_version: 7, media_type: 'sequence' } 
 const jpeg = { blob: new Blob(['tiny'], { type: 'image/jpeg' }) }
 const target = { instanceId: 'db' }
 function render(binary: ReturnType<typeof vi.fn>, hover = false) {
-  const owner = { availableStorageTarget: () => target, client: { binary } } as unknown as Owner
+  const owner = { state: { value: { snapshot: { preview: { hover_enabled: true, max_edge: 512, hover_delay_ms: 120 } } } }, availableStorageTarget: () => target, client: { binary } } as unknown as Owner
   return mount(AssetImagePreview, {
     props: { asset, owner, hover },
     global: { plugins: [createFrontendI18n('en')] },

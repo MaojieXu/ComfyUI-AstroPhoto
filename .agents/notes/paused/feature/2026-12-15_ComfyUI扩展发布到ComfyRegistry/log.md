@@ -2,7 +2,11 @@
 
 ## 当前状态
 
-- 2026-12-15，活动中，发布分支已完成源码和发行物清理。用户首次要求「先创建 Feature，记录阻塞项和完整验收方案」。
+**已暂停。** 暂停 ComfyRegistry 发布及安装验收。以下保留当时的发布记录，恢复时重新核对版本、平台状态和发布授权。
+
+## 历史进度
+
+- 2026-12-15，发布分支已完成源码和发行物清理。用户首次要求「先创建 Feature，记录阻塞项和完整验收方案」。
 - 目标是把 AstroPhoto 作为一个 ComfyUI 扩展提交到 Comfy Registry，并验证用户能在 ComfyUI-Manager 找到、安装和加载同一版本。
 - 已核对本地 `main` 的 [5fb63867](https://github.com/MaojieXu/ComfyUI-AstroPhoto/commit/5fb638673d9fb557ae3b83c215590820d5d2b0ab)、对应 GitHub Actions 日志、发布脚本、锁定的 comfy-cli 1.26.0 和 Registry 公开查询结果。该提交仅为调查基线。发布分支基于该提交独立准备。
 - 发布分支 `codex/comfy-registry-release` 和标签 `v0.0.1` 已推送至 `87528a6eea30d3d009b17cd24082cb6047ed220b`。用户确认发布者 `maojiexu`，包 ID 为 `ComfyUI_AstroPhoto`。更换密钥后远端发布作业通过，已上传。公开 API 仍显示 Pending，Desktop Manager 已能按版本号安装。
@@ -129,7 +133,7 @@ S1 在 Windows、WSL Ubuntu 和 GitHub Actions 通过。S2 更换凭据后已通
 - 本地证据保存在 Git 忽略的 `.artifact/release-ci-1215/`，含 Windows 的 `final.xml`、`final.log` 与 Linux 的 `linux-final/results`、各组日志、`library-http-coverage.json` 和 `registry.zip`。
 
 - 2026-12-15 首轮 Windows 全量 pytest 1868 项通过、4 项跳过。WSL Ubuntu 的集成组 532 项通过，但覆盖率插件以 70/71 退出 1，唯一缺项为 `GET /fits/assets`。原有两处成功请求都在随处理扩展删除的测试文件中，路由仍由核心素材库注册。
-- 经用户确认，在 [通用 FITS 集成测试](../../../../../tests/integration/test_fits_assets.py) 中恢复访问限制、空列表和素材查询，使用真实导入流程验证名称、ID 和分页游标，另恢复预览设置的访问控制、修订号冲突与错误输入。未改动业务逻辑、HTTP 统计插件或通过标准。
+- 经用户确认，在 [通用 FITS 集成测试](https://github.com/MaojieXu/ComfyUI-AstroPhoto/blob/87528a6eea30d3d009b17cd24082cb6047ed220b/tests/integration/test_fits_assets.py) 中恢复访问限制、空列表和素材查询，使用真实导入流程验证名称、ID 和分页游标，另恢复预览设置的访问控制、修订号冲突与错误输入。未改动业务逻辑、HTTP 统计插件或通过标准。
 - Linux 集成组复测 534 项通过，按 `-m "not host"` 排除 1 项。覆盖报告 71/71，`GET /fits/assets` 的 200 回执归属 `test_fits_assets_lists_registered_frames_for_local_widgets`。
 
 ### S10 多版本发行兼容性（R7）
@@ -170,7 +174,7 @@ S1 在 Windows、WSL Ubuntu 和 GitHub Actions 通过。S2 更换凭据后已通
 
 ### P0、P1 测试简化与定向复测
 
-- 用户决定只实施 P0、P1。日常 pytest 沿用原收集配置。大规模和全组合检查通过 `uv run --frozen --group test-nodes pytest -q scripts/stress` 独立执行，入口见[专项用例](../../../../../scripts/stress/test_large_inputs.py)。
+- 用户决定只实施 P0、P1。日常 pytest 沿用原收集配置。大规模和全组合检查通过 `uv run --frozen --group test-nodes pytest -q scripts/stress` 独立执行，当时的入口为 `scripts/stress/test_large_inputs.py`。
 - P0 只在锁竞争用例内缩短 SQLite 等待并推进备份时钟，保留真实独占锁、未写入和自动重试断言。28 个节点全部验证原倍率，6 个代表节点额外验证二倍缩放。日常队列用 3 个任务，18 任务边界放入专项。背景模型直接验证全部 18 种数值组合，另选 3 种走 FITS 和完整节点。导入终点用 3 帧、3 次预览。
 - P1 保留 9 种裁剪几何验证，单图和批量各跑 3 种完整预览。日常 13 个批处理节点都做 3 帧对照，另选 3 个测单帧。初始化错误码独立验证，两个写入阶段都保留真实恢复。完整项目操作与导入串联移入专项，保留单独的项目回归。四种断连场景按分支准备必要数据。12 组非法请求共用一个 MCP 客户端并逐项断言未触达宿主。直连用例只创建实际需要的服务。
 - Windows Python 3.12.15。复测报告目录 `.artifact/test-performance/p0-p1-1797397912080/`。前值使用用户基线，并以第一轮 8 文件结果覆盖对应文件。下表为各文件 JUnit 用例累计秒数，包含准备和收尾，单轮对比。
@@ -213,13 +217,13 @@ S1 在 Windows、WSL Ubuntu 和 GitHub Actions 通过。S2 更换凭据后已通
 
 - 2026-12-15｜新增｜`tests/integration/test_fits_assets.py`｜恢复通用 FITS 列表与预览设置测试。同步更新 Feature 目录下的 `changes.tsv` 与本日志。
 
-- 2026-12-15｜本分支相对基线的逐文件清单见 [changes.tsv](changes.tsv)，A 为新增、M 为修改、D 为删除，包含前轮改动。
+- 当时的逐文件清单 `changes.tsv` 未随本记录保留。A 为新增、M 为修改、D 为删除，包含前轮改动。
 
 - 2026-12-15｜修改｜`__init__.py`、`src/frontend/frontend-entry.ts`｜移除两端装配。
 - 2026-12-15｜修改｜`.comfyignore`、`scripts/release.py`｜排除 Siril，限制发行源码为 astrophoto 包。
 - 2026-12-15｜重新构建｜`js/main.js`、`js/assets/main.css`｜更新发行前端。
 
-- 2026-12-15｜新增｜`.agents/features/active/feature/2026-12-15_ComfyUI扩展发布到ComfyRegistry/log.md`｜记录首轮需求、CI 失败证据、发布身份风险、现行流程和拟验收场景。
+- 2026-12-15｜新增｜本记录｜记录首轮需求、CI 失败证据、发布身份风险、现行流程和拟验收场景。
 
 ## 关键变化
 

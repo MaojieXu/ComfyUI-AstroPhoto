@@ -19,6 +19,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from benchmark.support.catalog import load_scenarios
+from benchmark.support.experiment import add_experiment_parser
 from benchmark.support.reporting import (
     SCHEMA_VERSION,
     compare_reports,
@@ -353,6 +354,7 @@ def build_parser() -> argparse.ArgumentParser:
     coverage_parser.add_argument("--output-dir", type=Path, help="Fresh output directory")
     coverage_parser.add_argument("--strict", action="store_true", help="Exit nonzero when gaps remain")
     coverage_parser.set_defaults(handler=command_coverage)
+    add_experiment_parser(subparsers)
     return parser
 
 

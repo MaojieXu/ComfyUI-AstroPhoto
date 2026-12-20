@@ -131,6 +131,12 @@ export function useAssetImport(
     const preview = plan.value
     if (!canCommit.value || !preview || !current) return
     await runRequest(signal => submit(current, preview.preview_id, signal))
+    if (error.value instanceof ApiError && error.value.details?.reason === 'import_settings_changed') {
+      const conflict = error.value
+      returnToPlan()
+      await draft.rerecheck()
+      if (!error.value) error.value = conflict
+    }
   }
 
   const changedPlan = ref(false)

@@ -57,9 +57,9 @@ class McpSettings(ListenerPort):
         return f"{self.origin}{MCP_PATH}"
 
 
-def load_mcp_config() -> McpSettings:
+def load_mcp_config(port: int | None = None) -> McpSettings:
     """Load independently so an invalid listener does not prevent application startup."""
     try:
-        return McpSettings()
+        return McpSettings() if port is None else McpSettings(port=port)
     except ValidationError as exc:
         raise _validation_failure("load_mcp_config", exc) from exc

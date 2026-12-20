@@ -14,6 +14,8 @@ export default defineConfig({
     include: [
       'reka-ui', '@comfyorg/design-system/lib/tree/treeStyles', '@comfyorg/design-system/message/Message',
       '@comfyorg/design-system/popover/PopoverContent',
+      '@comfyorg/design-system/tooltip/Tooltip', '@comfyorg/design-system/tooltip/TooltipTrigger',
+      '@comfyorg/design-system/tooltip/TooltipContent', '@comfyorg/design-system/tooltip/TooltipProvider',
     ],
   },
   test: {

@@ -1,0 +1,53 @@
+<script setup lang="ts">
+import { ref, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui'
+
+defineProps<{ label: string; text: string }>()
+const { t } = useI18n()
+const helpOpen = ref(false)
+const trigger = useTemplateRef('trigger')
+
+// Hover leaves focus on the previous input. Dismiss before the import wizard handles Escape.
+watch(helpOpen, (open, _, onCleanup) => {
+  if (!open || !trigger.value) return
+  const scope = trigger.value.closest<HTMLElement>('.astrophoto-ui, [role="menu"], [role="dialog"]') ?? trigger.value.closest<HTMLElement>('section') ?? trigger.value
+  function dismiss(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    helpOpen.value = false
+  }
+  scope.addEventListener('keydown', dismiss, true)
+  onCleanup(() => scope.removeEventListener('keydown', dismiss, true))
+})
+</script>
+
+<template>
+  <Tooltip v-model:open="helpOpen" open-on-click>
+    <TooltipTrigger as-child>
+      <button ref="trigger" type="button" class="help" :aria-label="t('fieldHelp', { label })">
+        <i class="pi pi-info-circle" aria-hidden="true" />
+      </button>
+    </TooltipTrigger>
+    <TooltipContent>{{ text }}</TooltipContent>
+  </Tooltip>
+</template>
+
+<style scoped>
+.help {
+  display: inline-grid;
+  vertical-align: middle;
+  place-items: center;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: help;
+}
+.help i { font-size: .875rem; }
+.help:hover, .help:focus-visible { color: var(--foreground); }
+</style>

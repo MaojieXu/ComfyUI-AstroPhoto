@@ -53,8 +53,11 @@ def assert_directory_identity(path: Path, expected: DirectoryIdentity) -> None:
         raise ValueError("Asset directory identity changed")
 
 
-def list_directory_entries(directory: Path) -> list[tuple[str, FileIdentity]]:
-    check_directory(directory)
+def list_directory_entries(directory: Path, *, expected_identity: DirectoryIdentity | None = None) -> list[tuple[str, FileIdentity]]:
+    if expected_identity is None:
+        check_directory(directory)
+    else:
+        assert_directory_identity(directory, expected_identity)
     entries: list[tuple[str, FileIdentity]] = []
     for item in directory.iterdir():
         validate_filename(item.name)
@@ -62,8 +65,8 @@ def list_directory_entries(directory: Path) -> list[tuple[str, FileIdentity]]:
     return sorted(entries, key=lambda entry: (entry[0].casefold(), entry[0]))
 
 
-def verify_manifest(directory: Path, expected: Mapping[str, FileIdentity]) -> None:
-    if dict(list_directory_entries(directory)) != expected:
+def verify_manifest(directory: Path, expected: Mapping[str, FileIdentity], *, expected_identity: DirectoryIdentity | None = None) -> None:
+    if dict(list_directory_entries(directory, expected_identity=expected_identity)) != expected:
         raise ValueError("Asset directory contents changed")
 
 
@@ -89,6 +92,15 @@ def regular_file(path: Path, *, single_link: bool = False):
     ):
         raise ValueError("Expected an owned regular file")
     return info
+
+
+def verify_source_after_read(path: Path, expected: FileIdentity) -> None:
+    # Full ancestry was checked at admission to this read. Detect direct parent redirection
+    # even when the link still resolves to the original file.
+    if path.parent.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("Source directory was redirected")
+    if file_identity(path, single_link=False) != expected:
+        raise ValueError("Source changed during read")
 
 
 def verify_open_identity(before, after) -> None:

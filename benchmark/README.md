@@ -40,6 +40,23 @@
 
 `run` 支持场景精确名或 glob、层筛选、规模、模式、正式轮数、预热轮数、事件上限和独立输出目录；已有报告目录拒绝覆盖。输出包含 `manifest.json`、每个场景的 JSON/Markdown、可选 Trace Event JSON 和 Trace 对照。报告不写用户绝对路径、令牌或 SQL 绑定参数。
 
+## 自动化实验
+
+从仓库根运行。首次 `start` 生成基线，完成一个已授权的改动并通过专项检查后用 `measure` 增加一行阶段记录。最后选择独立阶段名复测。相同代码的两次测量只用于观察波动。
+
+```powershell
+.venv/Scripts/python.exe benchmark/run.py experiment start --name image-import --scenario storage.image_import_matrix --scale small-100
+.venv/Scripts/python.exe benchmark/run.py experiment measure --name image-import --step B1
+.venv/Scripts/python.exe benchmark/run.py experiment measure --name image-import --step final
+.venv/Scripts/python.exe benchmark/run.py experiment report --name image-import
+```
+
+- 一次实验绑定一个已注册的精确场景、规模、随机种子、环境和预算。省略规模时依次匹配 small、small-100、smoke，无匹配须显式选择。实验和阶段名使用字母、数字、连字符和下划线，首位为字母或数字。初始阶段名 baseline。工具不会修改代码、切换版本或扩大授权负载。
+- 每次计时块预热一次。首块正式 3 轮，任一组的（最大值 − 最小值）/ 中位数超过 `--threshold`（默认 15%），整个场景追加 2 轮并合并统计。默认最多 7 轮，`--max-runs` 可限制为 3、5、7。达到预算后仍超限的组及其基线对照标为 uncertain。另跑一次无预热 Profile，场景不支持时相关列为 N/A。
+- 同一实验依次执行。重复同名命令复用校验通过的计时块和 Profile。中断或失败时保留原始目录，重新执行同名步骤只补未完成的块。已完成阶段绑定当时的工作树，改动后使用新阶段名。未完成阶段发生代码变化时，可恢复原版本继续。若修复失败实现后需重测，或结果与基线不兼容，运行 `experiment discard --name image-import --step B1` 将该步骤移出比较，再用 measure 记录修复版。原始证据保留在 discarded 清单和原目录。已完成的基线不可移除，放弃未完成基线后重新 start。
+- 每次完成自动更新 `.artifact/benchmark/experiments/<name>/` 下的 manifest.json 和 report.md。每次生成独立的 `reports/<批次号>/comparison.json` 和 `comparison.csv`，两份写完才切换 report.md 的链接。已打开的旧 CSV 保持原样。report 从原始报告重建，不运行场景。完成前上一次报告仅代表已完成步骤。校验失败、探针截断、负载分组或输出大小变化时停止比较，保留已有证据。输出等价依据场景断言，未声明的业务属性不作保证。
+- 正式时间优先用 total_ms，无该字段时用 wall_ms。吞吐量使用每组 load.count，未提供时不推断。CSV 含阶段中位数、资源指标、调用数及相对基线差值。JSON 保留节点及热点，Markdown 链接每次运行。SQL 包含保存点语句，SAVEPOINT 只计建立。分开看各组及其波动，同一工作树按步骤累加的对照不能独立证明因果。
+
 ## 场景覆盖矩阵
 
 | 场景 ID | 层 | 规模 | 模式 | 主要对照与正确性证据 |
@@ -48,7 +65,7 @@
 | `storage.io_operations` | storage | smoke、standard、large、stress 声明 | benchmark/profile/trace | 同卷顺序 write/flush/fsync/read/copy，SHA-256 核对 |
 | `storage.media_formats` | storage | smoke、standard、large | benchmark/profile/trace | FITS/TIFF/PNG/JPEG/DNG/SER/MP4、位深与 RGB、额外 HDU、时间戳、截断拒绝 |
 | `storage.image_import_stages` | storage/workflow | smoke、standard、detail | benchmark/profile | FITS/TIFF/PNG/JPEG/DNG 逐格式正式导入；记录 preview、转换、FITS 编码、staging、fsync、发布/登记与数据库节点耗时 |
-| `storage.image_import_matrix` | storage/workflow | smoke、large-30、small-1000 | benchmark/profile | FITS/DNG/TIFF/PNG uint16、30 张 6000×4000 与 1000 张 512×512；独立 Image/Sequence 对照，逐像素校验并记录全节点 Profile |
+| `storage.image_import_matrix` | storage/workflow | smoke、large-3、small-100、small-100-fits、large-30、small-1000 | benchmark/profile | FITS/DNG/TIFF/PNG uint16、大图 6000×4000 与小图 512×512；独立 Image/Sequence 对照，逐像素校验并记录全节点 Profile；`large-3`/`small-100` 为 10% 复测负载 |
 | `database.transactions` | database | smoke、standard、large | benchmark/profile/trace | 建库/重开/身份、读写、批量插入、锁等待、忙超时、版本冲突 |
 | `database.equipment` | database | smoke、standard、large | benchmark/profile/trace | 设备/组合分页、筛选、排序、末页、详情和使用引用 |
 | `database.library` | database | smoke、standard、large | benchmark/profile/trace | 素材 Unicode/多筛选、帧定位、详情、来源、引用、统计和项目 |

@@ -41,6 +41,11 @@ def source_fingerprint(source: Path) -> FileIdentity:
     return file_identity(checked_path(source), single_link=False)
 
 
+def fingerprint_authorized_source(source: Path, *, single_link: bool = False) -> FileIdentity:
+    """Read identity metadata after the caller validated source path ancestry."""
+    return file_identity(source, single_link=single_link)
+
+
 @contextmanager
 def open_source(source: Path, expected: FileIdentity) -> Iterator[BinaryIO]:
     """Open a caller-authorized source and reject replacement or metadata changes."""

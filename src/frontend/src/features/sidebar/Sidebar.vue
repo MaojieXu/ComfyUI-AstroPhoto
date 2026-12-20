@@ -22,6 +22,7 @@ const storageRoutes = ['/equipment', '/equipment-setups'].flatMap(base => [
   'DELETE ' + base + '/:id', 'GET ' + base + '/:id/usage', 'GET ' + base + '/:id/deletion-impact',
 ])
 storageRoutes.push(
+  'POST /settings/environment/open-folder',
   'GET /projects', 'POST /projects', 'GET /projects/:id', 'PATCH /projects/:id', 'DELETE /projects/:id',
   'POST /projects/:id/folders', 'PATCH /projects/:id/folders/:id', 'DELETE /projects/:id/folders/:id',
   'POST /projects/:id/folders/:id/assets', 'DELETE /projects/:id/folders/:id/assets/:id',
@@ -67,7 +68,8 @@ const tabs = ['nodes', 'projects', 'assets', 'devices'] as const
 type TabId = typeof tabs[number]
 const active = ref<TabId>('nodes')
 const taskRefreshKey = ref(0)
-const settings = ref<'settings' | 'software' | null>(null)
+const settingsPage = useTemplateRef('settingsPage')
+const settings = ref<'environment' | 'settings' | 'software' | null>(null)
 const equipment = useTemplateRef('equipment')
 const panels = useTemplateRef('panels')
 let trigger: HTMLElement | null = null
@@ -91,7 +93,8 @@ async function navigate(target: string) {
 }
 
 async function back(close = false) {
-  if (!close && settings.value === 'software') {
+  if (settingsPage.value && !await settingsPage.value.canLeave()) return
+  if (!close && (settings.value === 'software' || settings.value === 'environment')) {
     settings.value = 'settings'
     return
   }
@@ -147,7 +150,8 @@ function operationAccepted() {
           />
         </KeepAlive>
       </div>
-      <SettingsPage v-if="settings" :key="settings" :software="settings === 'software'" @back="back()" @open-software="settings = 'software'" />
+      <SettingsPage v-if="settings" :key="settings" ref="settingsPage" :owner="connection" :page="settings"
+        @open-environment="settings = 'environment'" @cancel="settings = 'settings'" @back="back()" @open-software="settings = 'software'" />
       <template #footer><TaskBar :owner="connection" :sync :refresh-key="taskRefreshKey" /></template>
     </SidebarLayout>
   </TooltipProvider>

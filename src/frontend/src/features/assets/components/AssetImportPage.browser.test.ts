@@ -1,6 +1,6 @@
 import { checkFormWidths } from '../../../../tests/support/formLayout'
 import { computed, nextTick, ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { createFrontendI18n } from '@/i18n'
@@ -60,7 +60,7 @@ function openPage(librarySource: boolean, instanceId = ref('store'), previousOwn
     }) },
   } as unknown as Owner
   const sync = useRuntimeSync(undefined, previousOwner ?? owner)
-  return mount(AssetImportPage, {
+  return mountWithTooltips(AssetImportPage, {
     attachTo: document.body,
     props: {
       owner: previousOwner ?? owner, sync, ...options, initialMediaType: 'sequence', sourceSummary: 'Combine selected images',
@@ -97,7 +97,11 @@ it('keeps the copy scope and checks edited metadata automatically before submitt
     expect(document.activeElement).toBe(gain)
     await page.getByRole('spinbutton', { name: 'Gain', exact: true }).fill('0')
     await userEvent.keyboard('{Tab}')
-    expect(wrapper.findAll('.calibration button')).toHaveLength(4)
+    expect(wrapper.findAll('.calibration > div button')).toHaveLength(4)
+    await page.getByRole('button', { name: 'Help for Gain', exact: true }).hover()
+    await expect.element(page.getByTestId('tooltip-text')).toHaveTextContent('The camera gain used during capture.')
+    await userEvent.keyboard('{Escape}')
+    expect(commit).not.toHaveBeenCalled()
     const offset = page.getByRole('spinbutton', { name: 'Offset', exact: true })
     await offset.fill('')
     await userEvent.keyboard('{Enter}')
@@ -117,6 +121,86 @@ it('keeps the copy scope and checks edited metadata automatically before submitt
   }
 })
 
+it('keeps a thousand browser selections editable before the first upload', async () => {
+  upload.mockClear()
+  const wrapper = openPage(false)
+  try {
+    const el = wrapper.element as HTMLElement
+    Object.assign(el.style, { width: '332px', height: '650px' })
+    const transfer = new DataTransfer()
+    for (let i = 0; i < 1000; i++) transfer.items.add(new File(['x'], 'frame-' + i + '.fit'))
+    await wrapper.get('.drop').trigger('drop', { dataTransfer: transfer })
+    const search = wrapper.get<HTMLInputElement>('.file-tools input')
+    await search.setValue('frame-999.fit')
+    await page.getByRole('button', { name: 'Remove frame-999.fit' }).click()
+    await expect.poll(() => wrapper.get('.filled').text()).toContain('999')
+    expect(upload).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('combines picker batches and drops, resolves duplicates, filters and clears before upload', async () => {
+  const wrapper = openPage(false)
+  const el = wrapper.element as HTMLElement
+  const data = (...names: string[]) => {
+    const transfer = new DataTransfer()
+    for (const name of names) transfer.items.add(new File(['x'], name, { lastModified: 123 }))
+    return transfer
+  }
+  const picker = wrapper.get<HTMLInputElement>('input[type=file]')
+  const pick = async (...names: string[]) => {
+    picker.element.files = data(...names).files
+    await picker.trigger('change')
+  }
+  const names = () => wrapper.findAll('.file-name').map(row => row.text())
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  try {
+    upload.mockClear()
+    Object.assign(el.style, { width: '420px', height: '720px' })
+    await pick('file10.fit', 'file2.fit')
+    await pick('file1.fit', 'file2.fit')
+    await expect.element(button('Add files')).toBeVisible()
+    await expect.poll(names).toEqual(['file2.fit', 'file10.fit', 'file1.fit'])
+    await button('Add anyway').click()
+    await wrapper.get('.drop').trigger('drop', { dataTransfer: data('third.fit') })
+    await pick()
+    await expect.poll(names).toEqual(['file2.fit', 'file10.fit', 'file1.fit', 'file2.fit', 'third.fit'])
+    await button('Remove file10.fit').click()
+    await expect.poll(names).toEqual(['file2.fit', 'file1.fit', 'file2.fit', 'third.fit'])
+    const rows = wrapper.findAll('[role=treeitem]')
+    const transfer = data()
+    await rows[3].get('[draggable=true]').trigger('dragstart', { dataTransfer: transfer })
+    await rows[0].get('.file-name').trigger('drop', { dataTransfer: transfer })
+    await expect.poll(() => names()[0]).toBe('third.fit')
+    for (const width of [280, 360, 440, 760]) {
+      el.style.width = width + 'px'
+      for (const block of el.querySelectorAll<HTMLElement>('.drop, .source, .file-tools'))
+        expect(block.scrollWidth).toBeLessThanOrEqual(block.clientWidth + 1)
+    }
+    const dialog = vi.spyOn(picker.element, 'click').mockImplementation(() => {})
+    await button('More actions').click()
+    await page.getByRole('menuitem', { name: 'Choose again' }).click()
+    expect(dialog).toHaveBeenCalledOnce()
+    await pick()
+    expect(names()).toHaveLength(4)
+    await button('More actions').click()
+    await page.getByRole('menuitem', { name: 'Choose again' }).click()
+    await pick('new.fit')
+    await expect.poll(names).toEqual(['new.fit'])
+    await button('Add files').click()
+    await pick('another.fit')
+    await expect.poll(names).toEqual(['new.fit', 'another.fit'])
+    await button('More actions').click()
+    await page.getByRole('menuitem', { name: 'Clear list' }).click()
+    await expect.element(button('Choose files')).toBeVisible()
+    expect(upload).not.toHaveBeenCalled()
+    await expect.poll(names).toEqual([])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('uploads only on request and retains ordered files when rechecking the final sequence name', async () => {
   const names = ['Light1.fit', 'Light2.fit', 'Light10.fit']
   const base = importPlan('first', null)
@@ -129,6 +213,9 @@ it('uploads only on request and retains ordered files when rechecking the final 
     .mockResolvedValueOnce({ ...changed, preview_id: 'renamed', items: changed.items.map(item => ({ ...item, asset_name: 'Lights' })) })
   const wrapper = openPage(false)
   try {
+    await page.getByRole('button', { name: 'Help for Import as', exact: true }).click()
+    await expect.element(page.getByTestId('tooltip-text')).toHaveTextContent('A sequence groups images into one asset. Single images are registered separately.')
+    await userEvent.keyboard('{Escape}')
     const files = new DataTransfer()
     for (const name of [...names].reverse()) files.items.add(new File(['1'], name))
     const picker = wrapper.get<HTMLInputElement>('input[type=file]')
@@ -137,6 +224,7 @@ it('uploads only on request and retains ordered files when rechecking the final 
     expect(upload).not.toHaveBeenCalled()
     await page.getByRole('button', { name: 'Check files' }).click()
     await expect.element(page.getByText(/1 affected file/)).toBeVisible()
+    expect(wrapper.find('.file-tools .pi-info-circle').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('first TIFF page')
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     await page.getByRole('button', { name: 'Remove Light2.fit' }).click()
@@ -287,6 +375,32 @@ it('displays upload progress without disabled fields and cancels the active uplo
   }
 })
 
+it('keeps duplicate selection explicit when reading help and pressing Escape', async () => {
+  const base = importPlan('duplicate', null)
+  const duplicate = { ...base.items[0], source_index: 1, duplicate_of: 0, blockers: ['duplicate_requires_selection'] }
+  preview.mockReset().mockResolvedValue({ ...base, allowed: false, state: 'blocked', prefill_sources: [],
+    items: [base.items[0], duplicate], total: 2, input_file_count: 2, blockers: duplicate.blockers })
+  const wrapper = openPage(false)
+  try {
+    const data = new DataTransfer()
+    for (let index = 0; index < 2; index++) data.items.add(new File(['a'], 'M42.fit'))
+    await wrapper.get('.drop').trigger('drop', { dataTransfer: data })
+    await page.getByRole('button', { name: 'Check files' }).click()
+    const toggle = page.getByRole('switch')
+    await expect.element(toggle).not.toBeChecked()
+    await page.getByRole('button', { name: /Help for Keep duplicate/ }).click()
+    await expect.element(page.getByTestId('tooltip-text')).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(toggle).not.toBeChecked()
+    await expect.element(page.getByRole('alert')).toBeVisible()
+    await toggle.click()
+    await expect.element(toggle).toBeChecked()
+    expect(commit).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('uses a single row per frame and drag order in the checked plan', async () => {
   const base = importPlan('drag', null)
   const items = Array.from({ length: 5 }, (_, source_index) => ({
@@ -311,7 +425,7 @@ it('uses a single row per frame and drag order in the checked plan', async () =>
     expect(boxes.every((box, i) => box.height === 36 && (!i || box.top >= boxes[i - 1]!.bottom))).toBe(true)
     expect(boxes[4]!.bottom).toBeLessThanOrEqual(wrapper.get('footer').element.getBoundingClientRect().top)
     expect(wrapper.text()).not.toContain('Convert to FITS')
-    expect(wrapper.find('input[type=checkbox]').exists()).toBe(false)
+    expect(wrapper.find('[role=switch]').exists()).toBe(false)
     const transfer = new DataTransfer()
     await rows[0]!.get('[draggable=true]').trigger('dragstart', { dataTransfer: transfer })
     await rows[3]!.get('.file-name').trigger('drop', { dataTransfer: transfer })

@@ -90,12 +90,13 @@ def create_asset_stage(
     asset_name: str,
     *,
     stage_key: str | None = None,
+    parent_ready: bool = False,
 ) -> AssetDirectoryStage:
     validate_operation_id(operation_id)
     validate_index(unit_index)
     validate_filename(asset_name)
-    parent = paths.root_path("runtime", "staging", "operations", str(operation_id))
-    paths.ensure_directory(parent)
+    if not parent_ready:
+        paths.ensure_directory(paths.root_path("runtime", "staging", "operations", str(operation_id)))
     stage_key = stage_key or paths.new_asset_stage_key(operation_id, unit_index)
     parts = key_parts(stage_key)
     if (
@@ -142,8 +143,7 @@ def verify_asset_stage(
     expected_entries: Mapping[str, FileIdentity],
 ) -> AssetDirectoryStage:
     directory = paths.asset_stage_path(stage.stage_key)
-    assert_directory_identity(directory, stage.directory_identity)
-    verify_manifest(directory, expected_entries)
+    verify_manifest(directory, expected_entries, expected_identity=stage.directory_identity)
     manifest = tuple(sorted(expected_entries.items()))
     if dict(stage.entries) != dict(manifest):
         raise ValueError("Asset stage manifest changed")
@@ -154,12 +154,15 @@ def publish_asset_stage(
     paths: ManagedMediaFiles,
     stage: AssetDirectoryStage,
     expected_entries: Mapping[str, FileIdentity],
+    *,
+    parent_ready: bool = False,
 ) -> PublishedAssetDirectory:
     source = paths.asset_stage_path(stage.stage_key)
     if dict(stage.entries) != expected_entries:
         raise ValueError("Asset stage manifest changed")
     destination = paths.asset_directory(stage.media_type, stage.asset_name)
-    paths.ensure_directory(destination.parent)
+    if not parent_ready:
+        paths.ensure_directory(destination.parent)
     if destination.exists():
         check_directory(destination)
         raise FileExistsError(destination.name)
@@ -181,8 +184,7 @@ def discard_asset_stage(
 ) -> int:
     """Remove an unpublished operation-owned directory only after exact manifest verification."""
     directory = paths.asset_stage_path(stage.stage_key)
-    assert_directory_identity(directory, stage.directory_identity)
-    verify_manifest(directory, expected_entries)
+    verify_manifest(directory, expected_entries, expected_identity=stage.directory_identity)
     total = 0
     for name, identity in expected_entries.items():
         path = checked_path(directory / validate_filename(name))

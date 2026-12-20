@@ -6,7 +6,7 @@ import ResourceDetailFields from '@/shared/components/ResourceDetailFields.vue'
 import SettingGroup from '@/shared/components/SettingGroup.vue'
 import { Button } from '@/shared/ui'
 import type { AssetDetail, AssetFile, FilePage, Owner, Sync } from '../model/types'
-import { formatSize } from '../model/formatSize'
+import { formatSize } from '@/shared/formatSize'
 import type { useAssetLibrary } from '../composables/useAssetLibrary'
 import AssetFrameActions from './AssetFrameActions.vue'
 

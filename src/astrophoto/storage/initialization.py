@@ -45,6 +45,11 @@ def prepare_root(layout: StorageLayout, settings: DatabaseSettings = DEFAULT_DAT
         if empty:
             _initialize(layout, settings, empty=True)
 
+    return validate_root(layout, settings)
+
+
+def validate_root(layout: StorageLayout, settings: DatabaseSettings = DEFAULT_DATABASE) -> str:
+    """Read-only admission for a populated library."""
     identity = checked_path(layout.identity)
     if identity.stat().st_nlink != 1:
         raise ValueError("Shared identity file")

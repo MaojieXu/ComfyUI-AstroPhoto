@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import FieldHelp from '@/shared/components/FieldHelp.vue'
+import { computed, ref, useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Input, Menu, Textarea, ToggleGroup, ToggleGroupItem } from '@/shared/ui'
 import AssetSummaryRow from './AssetSummaryRow.vue'
@@ -10,6 +11,8 @@ const props = defineProps<{ flow: AssetImportFlow; append: boolean; selectedSize
 const flow = computed(() => props.flow)
 const { t } = useI18n()
 const uploadLabel = computed(() => t('importUpload', { done: flow.value.uploadedCount, total: flow.value.files.length }))
+const pathId = useId()
+const pathLabel = computed(() => t(flow.value.sourceKind === 'host_paths' ? 'hostPaths' : 'hostDirectory'))
 const picker = useTemplateRef('picker')
 const dragging = ref(false)
 const media = [
@@ -24,9 +27,18 @@ const choices = computed(() => sources.map(([value, label]) => ({
 })))
 const supported = computed(() => flow.value.capabilityFor(flow.value.mediaType).filter(item => item.import !== 'unsupported')
   .map(item => item.source_format.toUpperCase()).join(' · '))
-function select(files?: FileList | null) {
+const replacing = ref(false)
+function choose(replace = false) {
+  replacing.value = replace
+  picker.value?.click()
+}
+const fileActions = computed(() => [
+  { label: t('importReplace'), command: () => choose(true) },
+  { label: t('importClearFiles'), command: () => flow.value.clearFiles() },
+])
+function select(files?: FileList | null, replace = false) {
   dragging.value = false
-  if (files?.length && !flow.value.busy) flow.value.setFiles(files)
+  if (files?.length && !flow.value.busy) flow.value.addFiles(files, replace)
   if (picker.value) picker.value.value = ''
 }
 </script>
@@ -43,7 +55,10 @@ function select(files?: FileList | null) {
   <template v-else>
     <section class="source">
       <div v-if="!append" class="modes">
-        <span class="text-muted-foreground">{{ t('importAs') }}</span>
+        <span class="text-muted-foreground">
+          {{ t('importAs') }}
+          <FieldHelp :label="t('importAs')" :text="t('helpImportAs')" />
+        </span>
         <ToggleGroup class="options" type="single" :allow-empty="false" :aria-label="t('importAs')" :model-value="flow.mediaType"
           @update:model-value="value => flow.mediaType = media.find(([type]) => type === value)?.[0] ?? flow.mediaType">
           <ToggleGroupItem v-for="[value, label, icon] in media" :key="value" :value="value">
@@ -54,25 +69,34 @@ function select(files?: FileList | null) {
       <p v-if="!flow.capabilities && !flow.error" role="status">{{ t('loadingMediaCapabilities') }}</p>
       <p v-else-if="flow.capabilities && !supported" role="alert">{{ t('mediaTypeUnsupported') }}</p>
       <template v-if="flow.sourceKind === 'browser'">
-        <input ref="picker" type="file" multiple hidden :aria-label="t('importSelect')" @change="select(picker?.files)" />
+        <input ref="picker" type="file" multiple hidden :aria-label="t('importSelect')" @change="select(picker?.files, replacing)" />
         <div class="drop" :class="{ dragging, filled: flow.files.length }"
           @dragover.prevent.stop="dragging = true" @dragleave.self="dragging = false" @drop.prevent.stop="select($event.dataTransfer?.files)">
           <i class="icon-[lucide--upload] text-muted-foreground" aria-hidden="true" />
           <span v-if="flow.files.length">{{ t('sourceFileCount', { count: flow.files.length }) }} · {{ selectedSize }}</span>
           <span v-else>{{ t('importDrop') }}</span>
-          <Button type="button" variant="secondary" size="md" @click="picker?.click()">
-            {{ t(flow.files.length ? 'importReplace' : 'importSelect') }}
+          <Button type="button" variant="secondary" size="md" @click="choose()">
+            {{ t(flow.files.length ? 'importAddFiles' : 'importSelect') }}
           </Button>
+          <Menu v-if="flow.files.length" :items="fileActions">
+            <template #trigger>
+              <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--ellipsis]" :aria-label="t('moreActions')" />
+            </template>
+          </Menu>
+        </div>
+        <div v-if="flow.duplicateCount" role="status" class="ap-tools">
+          <span>{{ t('importSkippedDuplicates', { count: flow.duplicateCount }) }}</span>
+          <Button type="button" size="sm" variant="secondary" @click="flow.resolveDuplicates(true)">{{ t('importAddAnyway') }}</Button>
+          <Button type="button" size="sm" variant="muted-textonly" @click="flow.resolveDuplicates(false)">{{ t('importDismiss') }}</Button>
         </div>
       </template>
       <template v-else>
-        <label v-if="flow.sourceKind === 'host_paths'">{{ t('hostPaths') }}
-          <Textarea v-model="flow.hostPaths" rows="4" :placeholder="t('onePathPerLine')" />
-        </label>
-        <label v-else>{{ t('hostDirectory') }}
-          <Input v-model="flow.hostDirectory" :placeholder="t('absoluteLocalDirectory')" />
-        </label>
-        <small>{{ t('assetPathHelp') }}</small>
+        <div>
+          <label :for="pathId">{{ pathLabel }}</label>
+          <FieldHelp :label="pathLabel" :text="t('assetPathHelp')" />
+        </div>
+        <Textarea v-if="flow.sourceKind === 'host_paths'" :id="pathId" v-model="flow.hostPaths" rows="4" :placeholder="t('onePathPerLine')" />
+        <Input v-else :id="pathId" v-model="flow.hostDirectory" :placeholder="t('absoluteLocalDirectory')" />
       </template>
       <Menu :items="choices">
         <template #trigger>
@@ -92,7 +116,7 @@ function select(files?: FileList | null) {
 </template>
 
 <style scoped>
-.source, .upload, .modes, label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.source, .upload, .modes { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
 .source { padding-bottom: 1rem; }
 .source > button { justify-self: start; }
 .modes { gap: .5rem; }
@@ -103,7 +127,7 @@ function select(files?: FileList | null) {
 .drop > i { width: 1.75rem; height: 1.75rem; }
 .drop.filled { flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .75rem; border-style: solid; }
 .filled > i { width: 1rem; height: 1rem; }
-.filled > span { flex: 1; }
+.filled > span { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; }
 .drop.dragging { background: var(--secondary); border-color: var(--foreground); }
 .drop.dragging > * { pointer-events: none; }
 .upload { padding-block: 1rem; }

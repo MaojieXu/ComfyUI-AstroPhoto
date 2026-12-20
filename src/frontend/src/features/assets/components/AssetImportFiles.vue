@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldHelp from '@/shared/components/FieldHelp.vue'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import TreeExplorerV2 from '@/shared/components/comfyui/TreeExplorerV2.vue'
@@ -21,7 +22,8 @@ const infoPanel = useTemplateRef('infoPanel')
 watch(info, () => infoPanel.value?.scrollIntoView({ block: 'nearest' }), { flush: 'post' })
 const items = computed(() => review ? flow.activeItems : flow.files)
 const sequence = computed(() => review && flow.mediaType === 'sequence')
-const canMove = computed(() => sequence.value && flow.canReview && !query.value && !issuesOnly.value)
+const sortable = computed(() => !review || sequence.value)
+const canMove = computed(() => sortable.value && (!review || flow.canReview) && !query.value && !issuesOnly.value)
 const issues = computed(() => review && flow.activeItems.some(item => item.blockers.length))
 const names = ['importAscending', 'importDescending', 'importReverse'] as const
 const sorts = computed(() => (['ascending', 'descending', 'reverse'] as const).map((direction, index) => ({
@@ -40,11 +42,10 @@ const root = computed<TreeEntry<number>>(() => {
   return { key: 'files', label: t('files'), type: 'folder', icon: '', children }
 })
 function move(index: number, to: number) {
-  const item = flow.activeItems[index]
-  if (item && canMove.value) flow.moveItem(item.source_index, to - index)
+  if (canMove.value) flow.moveItem(review ? flow.activeItems[index]!.source_index : index, to - index)
 }
 function actions(index: number): MenuItem[] {
-  const item = flow.activeItems[index]!
+  const item = items.value[index]!
   const last = items.value.length - 1
   const menu: MenuItem[] = []
   if (canMove.value) menu.push(
@@ -53,7 +54,7 @@ function actions(index: number): MenuItem[] {
     { label: t('importTop'), disabled: index === 0, command: () => move(index, 0) },
     { label: t('importBottom'), disabled: index === last, command: () => move(index, last) },
   )
-  menu.push({ label: t('assetFileInfo'), command: () => { info.value = item } })
+  if (review) menu.push({ label: t('assetFileInfo'), command: () => { info.value = flow.activeItems[index] } })
   return menu
 }
 function drop(index: number) {
@@ -70,12 +71,15 @@ function message(index: number) {
   <div class="file-tools">
     <ResourceToolbar v-if="items.length > 12 || query" v-model:query="query" :placeholder="t('search')" />
     <div class="ap-line">
-      <span>{{ t('files') }}</span>
+      <span>
+        {{ t('files') }} <small v-if="!review">{{ items.length }}</small>
+        <FieldHelp v-if="flow.mediaType === 'sequence' && items.length > 1" :label="t('files')" :text="t('helpFrameOrder')" />
+      </span>
       <div class="ap-tools">
         <Button v-if="issues" variant="muted-textonly" size="sm" :aria-pressed="issuesOnly" @click="issuesOnly = !issuesOnly">
           {{ t(issuesOnly ? 'importShowAll' : 'importOnlyIssues') }}
         </Button>
-        <Menu v-if="sequence && items.length > 1" :items="sorts">
+        <Menu v-if="sortable && items.length > 1" :items="sorts">
           <template #trigger>
             <Button size="icon" variant="muted-textonly" icon="icon-[lucide--arrow-up-down]" :disabled="!canMove" :aria-label="t('sort')" :title="t('sort')" />
           </template>
@@ -104,19 +108,19 @@ function message(index: number) {
       <span class="file-name" :class="{ over: over === node.data }"
         @dragover.prevent.stop="dragIndex !== undefined && (over = node.data)" @dragleave="over = undefined" @drop.prevent.stop="drop(node.data!)">{{ node.label }}<small v-if="review && flow.changedPlan && !sequence"> → {{ flow.activeItems[node.data!]?.asset_name }}</small></span>
     </template>
-    <template v-if="review" #actions="{ node }">
+    <template #actions="{ node }">
       <div class="row-actions" @click.stop>
         <Button v-if="message(node.data!)" class="issue" :class="flow.activeItems[node.data!]?.blockers.length ? 'text-destructive' : 'text-muted-foreground'" size="icon" variant="muted-textonly" icon="icon-[lucide--triangle-alert]"
           :title="message(node.data!)" :aria-label="message(node.data!)" @click="info = flow.activeItems[node.data!]" />
-        <Menu :items="actions(node.data!)">
+        <Menu v-if="review || (canMove && items.length > 1)" :items="actions(node.data!)">
           <template #trigger>
-            <Button size="icon" variant="muted-textonly" icon="icon-[lucide--ellipsis]" :disabled="!flow.canReview"
+            <Button size="icon" variant="muted-textonly" icon="icon-[lucide--ellipsis]" :disabled="review && !flow.canReview"
               :title="t('moreActions')" :aria-label="t('importMore', { name: node.label })" />
           </template>
         </Menu>
-        <Button size="icon" variant="muted-textonly" icon="icon-[lucide--x]" :disabled="!flow.canReview || items.length === 1"
+        <Button size="icon" variant="muted-textonly" icon="icon-[lucide--x]" :disabled="review && (!flow.canReview || items.length === 1)"
           :title="t('removeFromPlan')" :aria-label="t('importRemove', { name: node.label })"
-          @click="flow.removeItem(flow.activeItems[node.data!]!.source_index)" />
+          @click="flow.removeItem(review ? flow.activeItems[node.data!]!.source_index : node.data!)" />
       </div>
     </template>
   </TreeExplorerV2>

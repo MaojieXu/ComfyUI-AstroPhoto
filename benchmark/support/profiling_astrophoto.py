@@ -185,6 +185,13 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
             static_attributes={"stage": stage} if stage else None,
             after=after,
         )
+    profiler.patch_callable(
+        stack,
+        reading.fingerprint_authorized_source,
+        "file.source_fingerprint",
+        category="file",
+        static_attributes={"stage": "source"},
+    )
     for name, stage, after in (
         ("create_asset_stage", "staging", None),
         ("add_staged_file", "final", None),
@@ -329,6 +336,12 @@ def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
     profiler.patch_callable(stack, import_commit._run_import, "workflow.import.execute", category="workflow")
     profiler.patch_callable(stack, import_generated.stage_members, "workflow.import.stage_members", category="workflow")
     profiler.patch_callable(stack, import_publish._publish_unit, "workflow.import.publish_unit", category="workflow")
+    profiler.patch_callable(
+        stack,
+        import_publish._publish_image_batch,
+        "workflow.import.publish_image_batch",
+        category="workflow",
+    )
     profiler.patch_callable(stack, import_prepare.prepare_file, "workflow.import.prepare_file", category="workflow")
     profiler.patch_callable(stack, import_prepare._convert, "media.convert", category="media")
     profiler.patch_callable(

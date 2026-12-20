@@ -17,8 +17,9 @@ export function useAssetPreview(input: PreviewInput) {
   const url = ref<string>()
   const failed = ref(false)
   const attempt = ref(0)
-  watch([target, () => input.asset.id, () => input.asset.row_version, () => input.fileId, attempt],
-    ([bound, id, version, fileId], _, cleanup) => {
+  const preferences = computed(() => input.owner.state.value.snapshot?.preview)
+  watch([() => preferences.value?.max_edge, () => input.hover && preferences.value?.hover_delay_ms, target, () => input.asset.id, () => input.asset.row_version, () => input.fileId, attempt],
+    ([, , bound, id, version, fileId], _, cleanup) => {
       url.value = undefined
       failed.value = false
       if (!bound) return
@@ -39,7 +40,7 @@ export function useAssetPreview(input: PreviewInput) {
           if (!controller.signal.aborted) failed.value = true
         }
       }
-      const timer = input.hover ? setTimeout(load, 120) : undefined
+      const timer = input.hover ? setTimeout(load, preferences.value?.hover_delay_ms ?? 120) : undefined
       if (!input.hover) void load()
       cleanup(() => {
         clearTimeout(timer)

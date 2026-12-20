@@ -25,7 +25,8 @@ function commitEmpty(event: Event) {
 </script>
 
 <template>
-  <FormItem :id v-slot="{ control }" size="number" :label="t(field)">
+  <FormItem :id v-slot="{ control }" size="number" :label="t(field)"
+    :tooltip="t('helpCapture_' + (field === 'exposureSeconds' ? 'exposure' : field))">
     <NumberField :model-value="modelValue === '' ? NaN : Number(modelValue)" :disabled :min :step="1" :step-snapping="false"
       :format-options="{ maximumFractionDigits: integer ? 0 : 12, useGrouping: false }"
       @blur.capture="commitEmpty" @keydown.enter.capture="commitEmpty"

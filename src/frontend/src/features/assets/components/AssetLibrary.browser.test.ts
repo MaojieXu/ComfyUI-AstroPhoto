@@ -1,5 +1,5 @@
 import { computed, shallowRef } from 'vue'
-import { mount } from '@vue/test-utils'
+import { mountWithTooltips } from '../../../../tests/support/mountWithTooltips'
 import { expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import { ApiError } from '@/api/errors'
@@ -89,7 +89,7 @@ it.each([
     provenance: async id => ({ asset_id: id, items: [], total: 0, next_cursor: null }),
     setup: vi.fn(), update: vi.fn(), setExcluded: vi.fn(),
   })
-  const wrapper = mount(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
+  const wrapper = mountWithTooltips(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
   try {
     await expect.poll(() => json.mock.calls.length).toBe(1)
     expect(json).toHaveBeenCalledWith('/storage/operations/31', expect.anything())
@@ -128,7 +128,7 @@ it('pages only expanded groups and temporarily reveals search hits', async () =>
     },
     setup: vi.fn(), detail: vi.fn(), files: vi.fn(), references: vi.fn(), provenance: vi.fn(), update: vi.fn(), setExcluded: vi.fn(),
   })
-  const wrapper = mount(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
+  const wrapper = mountWithTooltips(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
   try {
     const panel = wrapper.element as HTMLElement
     panel.style.height = '420px'
@@ -213,7 +213,7 @@ it('auto-pages assets and exposes the same summary to pointer and keyboard users
   // Keep the narrow tree and allow room for the detached card outside its right edge.
   const viewport = [window.innerWidth, window.innerHeight] as const
   await page.viewport(800, 900)
-  const wrapper = mount(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
+  const wrapper = mountWithTooltips(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
   try {
     const panel = wrapper.element as HTMLElement
     panel.style.width = '224px'
@@ -350,7 +350,7 @@ it.each(['local', 'external', 'offline'])('handles %s disappearance without repl
   else json.mockResolvedValueOnce({ ...done, status: 'running' })
   json.mockResolvedValue(done)
   if (mode !== 'external') receipts.finish(receipts.begin(binding, record, 'delete'), 12)
-  const wrapper = mount(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
+  const wrapper = mountWithTooltips(AssetLibrary, { attachTo: document.body, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
   try {
     await page.getByRole('tree').getByText('Orion', { exact: true }).click()
     if (mode === 'offline') await page.getByRole('button', { name: 'Check operation status' }).click()
@@ -385,7 +385,7 @@ it.each([224, 388, 560])('keeps the asset scrollbar at the panel edge at %ipx', 
   panel.style.cssText = 'height: 460px; padding-bottom: 0; box-sizing: border-box; width:' + width + 'px'
   document.body.append(root)
   root.append(panel)
-  const wrapper = mount(AssetsPage, { attachTo: panel, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
+  const wrapper = mountWithTooltips(AssetsPage, { attachTo: panel, props: { owner, sync }, global: { plugins: [createFrontendI18n('en')] } })
   try {
     // Vue Test Utils inserts a mount element between the panel and the page.
     wrapper.element.parentElement!.style.height = '100%'

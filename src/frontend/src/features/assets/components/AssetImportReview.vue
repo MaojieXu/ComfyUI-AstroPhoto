@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import FormItem from '@/shared/components/FormItem.vue'
+import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Switch } from '@/shared/ui'
 import AssetSummaryRow from './AssetSummaryRow.vue'
@@ -12,6 +13,7 @@ const props = defineProps<{
   reason: (code: string) => string
   size: (bytes: number) => string
 }>()
+const duplicatesId = useId()
 const { t } = useI18n()
 const flow = computed(() => props.flow)
 const affected = computed(() => flow.value.activeItems.filter(item => item.blockers.length))
@@ -52,10 +54,10 @@ const warnings = computed(() => {
         </div>
         <p v-for="warning in warnings" :key="warning">{{ warning }}</p>
       </template>
-      <label v-if="duplicates">
-        <Switch v-model="flow.keepDuplicates" :aria-label="t('keepDuplicates')" :disabled="flow.busy" />
-        {{ t('keepDuplicates') }}
-      </label>
+      <FormItem v-if="duplicates" :id="duplicatesId" v-slot="{ control }" size="compact"
+        :label="t('keepDuplicates')" :tooltip="t('helpDuplicates')">
+        <Switch v-bind="control" v-model="flow.keepDuplicates" :aria-label="t('keepDuplicates')" :disabled="flow.busy" />
+      </FormItem>
       <details v-if="combining && flow.plan.prefill_sources?.length" :open="flow.plan.prefill_sources.length <= 3">
         <AssetSummaryRow>{{ t('copiedValuesFrom', { count: flow.plan.prefill_sources.length }) }}</AssetSummaryRow>
         <span v-for="source in flow.plan.prefill_sources" :key="source.asset_id">
@@ -71,6 +73,5 @@ const warnings = computed(() => {
 .notices { display: grid; gap: .5rem; font-size: .875rem; color: var(--muted-foreground); }
 .notices:not(:empty) { margin-bottom: .75rem; }
 .notices span { display: block; }
-label { display: flex; align-items: center; gap: .5rem; color: var(--foreground); }
 [role=alert] { color: var(--destructive); }
 </style>
