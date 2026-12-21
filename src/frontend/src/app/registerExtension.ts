@@ -67,8 +67,9 @@ export function registerExtension(host: Host, client: ApiClient) {
       ])
       const sync = useRuntimeSync(host.api, runtime)
       watch(() => runtime.state.value.snapshot?.preview, (preview, previous) => {
-        automatic.value = preview?.node_auto_preview ?? false
-        if (preview && previous && preview.max_edge !== previous.max_edge)
+        if (!preview) return
+        automatic.value = preview.node_auto_preview
+        if (previous && preview.max_edge !== previous.max_edge)
           for (const node of host.rootGraphOrUndefined?.nodes ?? []) displayNodePreview(node)
       })
       sync.checkIdentity()

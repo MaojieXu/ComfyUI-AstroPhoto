@@ -8,7 +8,7 @@ from astrophoto.api.registry import build_routes
 from astrophoto.app import Application
 from astrophoto.core.config import load_config
 from astrophoto.core.errors import ConfigurationError
-from astrophoto.host.sdk_examples import examples
+from tests.support.node_sdk.examples import examples
 from astrophoto.node_sdk import register
 from astrophoto.schemas.software import Toggle
 from astrophoto.services.environment import Environment

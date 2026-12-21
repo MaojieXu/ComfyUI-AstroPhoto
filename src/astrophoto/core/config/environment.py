@@ -29,7 +29,7 @@ class Preferences(BaseModel):
     conversion_memory_bytes: int = _MEDIA.conversion_memory_bytes
     max_decoded_bytes: int = _MEDIA.max_decoded_bytes
     hover_enabled: bool = True
-    node_auto_preview: bool = False
+    node_auto_preview: bool = True
     hover_delay_ms: int = 120
     max_edge: int = _PREVIEW.max_edge
     cache_bytes: int = _PREVIEW.cache_bytes

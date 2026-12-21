@@ -67,7 +67,7 @@ it('accepts a populated node.type when the host did not supply comfyClass', () =
 
 it('keeps cache scope working for a node without a declared editor', async () => {
   const node = {
-    type: '', comfyClass: 'AstroPhotoCacheTest', widgets: [createWidget('astrophoto_canvas_id', 0), createWidget('value', 'text')],
+    type: '', comfyClass: 'AstroPhotoFixture', widgets: [createWidget('astrophoto_canvas_id', 0), createWidget('value', 'text')],
   } as unknown as LGraphNode
   expect(bindNodeWidgets(node, new Map(), async () => 8)).toBeUndefined()
   expect(node.widgets?.[0]).toMatchObject({ hidden: true, serialize: false })

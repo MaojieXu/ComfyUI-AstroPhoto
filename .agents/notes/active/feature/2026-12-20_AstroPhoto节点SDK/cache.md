@@ -1,5 +1,7 @@
 # AstroPhoto 节点缓存设计
 
+缓存测试节点退役后，实机验收使用正式文件来源和图像处理链，原测试节点的联调记录仅代表当时版本。见[退役计划](plan.md)。
+
 ## 方案 B（已确认，替代早期跨重启保留方案）
 
 仅为打开且含 AstroPhoto 节点的画布维护目录。宿主退出和下次启动清理。正式素材独立保护，画布间不共享计算文件。保留最新正式结果和试算，使用期间延迟释放，不维护历史库。
@@ -83,8 +85,8 @@
 - P5 已完成。实测移除生产节点、清空画布、重开分配新编号及关闭清理。中途删除、退出和启动残留使用隔离测试，未强杀运行中的业务任务作为验收手段。
 - P6 已完成。匹配预览复用第 2 批，不生成试算文件。调整输入后第 6 批为 16×16 独立试算。故意失败未替换正式图，随后第 10 批正式图为 32×32，移除测试文件后重新生成第 12 批。
 - P7 已完成。小配额和模拟剩余空间覆盖写入前拒绝、低估后拒绝、保护在读文件、回收闲置预览。开发宿主共 8 次排队，含一次预期失败，临时验收画布均已清理。
-- 专项回归通过。后端 14 项，前端 12 项。独立的[实机用例](../../../../../tests/integration/host/live_node_cache.py) 1 项通过。宿主实际返回 JS、CSS 与磁盘构建逐字节一致。页面观察器用前端测试，实机请求直接提交相同的画布快照及执行输入，未手动操作浏览器。
-- 复测使用 `uv run --no-sync pytest tests/contract/http/test_canvas_cache.py tests/integration/host/test_node_results.py tests/integration/host/test_entrypoint.py tests/integration/host/test_shutdown.py -q`。前端在 src/frontend 运行 `pnpm exec vitest run src/host/canvasCache.test.ts src/host/canvasCache.dom.test.ts`。实际开发实例联调需单独授权，命令为 `uv run --no-sync pytest tests/integration/host/live_node_cache.py -qs`。
+- 专项回归通过。后端 14 项，前端 12 项。独立的实机用例（已退役） 1 项通过。宿主实际返回 JS、CSS 与磁盘构建逐字节一致。页面观察器用前端测试，实机请求直接提交相同的画布快照及执行输入，未手动操作浏览器。
+- 复测使用 `uv run --no-sync pytest tests/contract/http/test_canvas_cache.py tests/integration/host/test_node_results.py tests/integration/host/test_entrypoint.py tests/integration/host/test_shutdown.py -q`。前端在 src/frontend 运行 `pnpm exec vitest run src/host/canvasCache.test.ts src/host/canvasCache.dom.test.ts`。后续实机命令见[基础节点测试](../../../../../src/astrophoto_software/basic_nodes/tests/README.md)。
 
 ## 本轮范围外
 

@@ -10,7 +10,7 @@ import SettingsPage from './SettingsPage.vue'
 
 const values = {
   conversion_workers: 4, conversion_memory_bytes: 2 ** 31, max_decoded_bytes: 2 ** 29,
-  hover_enabled: true, node_auto_preview: false, hover_delay_ms: 120, max_edge: 512, cache_bytes: 2 ** 25,
+  hover_enabled: true, node_auto_preview: true, hover_delay_ms: 120, max_edge: 512, cache_bytes: 2 ** 25,
   data_home: 'D:/' + 'TestFolder'.repeat(18), mcp_port: 8765,
 }
 const data = {
@@ -32,7 +32,7 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     if (init.method === 'PATCH') {
       writes.push(JSON.parse(String(init.body)))
       if (remote.revision) return Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
-      remote = { ...data, revision: 1, values: { ...values, hover_enabled: false, node_auto_preview: true, max_edge: 0 } }
+      remote = { ...data, revision: 1, values: { ...values, hover_enabled: false, node_auto_preview: false, max_edge: 0 } }
       return Response.json(remote)
     }
     return Response.json(remote)
@@ -93,7 +93,9 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     const save = root.querySelector<HTMLButtonElement>('button[type=submit]')!
     expect(save.disabled).toBe(true)
     root.querySelector<HTMLElement>('#env-hover')!.click()
-    root.querySelector<HTMLElement>('#env-node-auto-preview')!.click()
+    const automatic = root.querySelector<HTMLElement>('#env-node-auto-preview')!
+    expect(automatic.getAttribute('aria-checked')).toBe('true')
+    automatic.click()
     await page.elementLocator(root.querySelector<HTMLElement>('#env-max_edge')!).click()
     for (const edge of ['2048 px', '4096 px', '8192 px'])
       await expect.element(page.getByRole('option', { name: edge, exact: true })).toBeVisible()
@@ -102,8 +104,8 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     expect(save.disabled).toBe(false)
     save.click()
     await vi.waitFor(() => expect(owner.state.value.snapshot?.preview?.hover_enabled).toBe(false))
-    expect(owner.state.value.snapshot?.preview).toMatchObject({ node_auto_preview: true, max_edge: 0 })
-    expect(writes).toEqual([{ expected_revision: 0, changes: { hover_enabled: false, node_auto_preview: true, max_edge: 0 } }])
+    expect(owner.state.value.snapshot?.preview).toMatchObject({ node_auto_preview: false, max_edge: 0 })
+    expect(writes).toEqual([{ expected_revision: 0, changes: { hover_enabled: false, node_auto_preview: false, max_edge: 0 } }])
     expect(save.disabled).toBe(true)
     const port = root.querySelector<HTMLInputElement>('#env-port')!
     port.value = '65536'
@@ -114,6 +116,7 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     root.querySelector<HTMLButtonElement>('header button:last-child')!.click()
     await nextTick()
     expect(port.value).toBe('8765')
+    expect(automatic.getAttribute('aria-checked')).toBe('true')
     expect(save.disabled).toBe(false)
     expect(writes).toHaveLength(1)
     remote = { ...data, revision: 2 }
@@ -123,6 +126,7 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     await vi.waitFor(() => expect(owner.state.value.snapshot?.preview?.revision).toBe(2))
     expect(owner.state.value.snapshot?.preview?.hover_enabled).toBe(true)
     expect(writes).toHaveLength(2)
+    expect(writes[1]).toMatchObject({ changes: { node_auto_preview: null } })
   } finally {
     app.unmount()
     owner.dispose()

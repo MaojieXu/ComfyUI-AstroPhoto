@@ -1,4 +1,4 @@
-"""Development software installed alongside the SDK examples."""
+"""Software bundles installed in the development host."""
 
 from ..node_sdk import SoftwareBundle
 

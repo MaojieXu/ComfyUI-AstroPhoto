@@ -24,6 +24,24 @@ from astrophoto.services.media.runner import OperationControl
 from astrophoto.storage.media import publication
 
 
+def test_node_preview_keeps_explicit_opt_out_until_reset(tmp_path):
+    path = tmp_path / "environment.json"
+    settings = load_config()
+    env = Environment(path, settings, 8188)
+    env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}), None)
+    env = Environment(path, settings, 8188)
+    assert env.snapshot().effective.node_auto_preview is True
+    env.save(EnvironmentPatch(expected_revision=1, changes={"node_auto_preview": False}), None)
+    env.save(EnvironmentPatch(expected_revision=2, changes={"max_edge": 2048}), None)
+    env = Environment(path, settings, 8188)
+    assert env.snapshot().effective.node_auto_preview is False
+    assert env.snapshot().sources["node_auto_preview"] == "user"
+    env.save(EnvironmentPatch(expected_revision=3, changes={"node_auto_preview": None}), None)
+    restored = Environment(path, settings, 8188).snapshot()
+    assert restored.effective.node_auto_preview is True
+    assert restored.sources["node_auto_preview"] == "default"
+
+
 def test_environment_restart_and_restore(tmp_path, monkeypatch):
     monkeypatch.delenv("ASTROPHOTO_DATA_HOME", raising=False)
     monkeypatch.delenv("ASTROPHOTO_MCP_PORT", raising=False)

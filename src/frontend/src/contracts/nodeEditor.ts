@@ -35,6 +35,11 @@ export type Definition = {
 }
 export type ResourceControl = 'file-source' | 'folder-source' | 'member' | 'members' | 'image-catalog' | 'folder-catalog'
 export const resourceControls: readonly string[] = ['file-source', 'folder-source', 'member', 'members', 'image-catalog', 'folder-catalog']
+
+export function isResettable(field: Control) {
+  return field.default !== undefined && !resourceControls.includes(field.kind)
+}
+
 export type NamedSource = Source & { label: string }
 export type Field = Control & { label: string; value: unknown; disabled: boolean }
 export type DisplayMode = 'none' | 'normal' | 'strong'

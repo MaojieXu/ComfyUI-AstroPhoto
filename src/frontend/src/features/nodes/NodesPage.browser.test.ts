@@ -108,14 +108,14 @@ it('shows the same definition in the catalog and bookmarks and dismisses it on l
 })
 
 it('localizes the hover description and fields using the host node translations', async () => {
-  setup(0, [{ id: 'AstroPhotoCacheTest', title: 'Cache', categories: [], aliases: [] }], 'zh')
-  const nodeData = { inputs: { value: { type: 'STRING' } }, outputs: ['STRING'] }
-  vi.stubGlobal('LiteGraph', { registered_node_types: { AstroPhotoCacheTest: { nodeData } } })
-  await page.getByRole('treeitem', { name: /缓存测试/ }).hover()
+  setup(0, [{ id: 'AstroPhotoFileSource', title: 'Import File', categories: [], aliases: [] }], 'zh')
+  const nodeData = { inputs: { source: { type: 'STRING' } }, outputs: ['IMAGE_PATH'] }
+  vi.stubGlobal('LiteGraph', { registered_node_types: { AstroPhotoFileSource: { nodeData } } })
+  await page.getByRole('treeitem', { name: /导入文件/ }).hover()
   const tip = page.getByRole('tooltip')
   await expect.element(tip).toBeVisible()
-  expect(tip.element().querySelector('p')?.textContent).toBe('原样输出输入的文本，用于测试画布中节点缓存目录的创建和清理。')
-  expect(tip.element().querySelector('.spec span')?.textContent).toBe('value')
+  expect(tip.element().querySelector('p')?.textContent).toBe('读取本地文件、素材库单图或视频。')
+  expect(tip.element().querySelector('.spec span')?.textContent).toBe('source')
   await expect.element(tip.getByRole('heading', { name: '输入' })).toBeVisible()
   await expect.element(tip.getByRole('heading', { name: '输出' })).toBeVisible()
 })
@@ -317,7 +317,7 @@ it('shares one page scroll between large favorites and catalog windows', async (
   await expect.element(last).toBeVisible()
   expect(last.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(body.getBoundingClientRect().bottom)
   expect(body.querySelectorAll('[role="treeitem"]').length).toBeLessThan(100)
-  await page.getByRole('tab', { name: 'Projects' }).click()
+  await page.getByRole('tab', { name: 'Assets' }).click()
   await page.getByRole('tab', { name: 'Nodes' }).click()
   await expect.element(last).toBeVisible()
   expect(body.scrollTop).toBeGreaterThan(30000)

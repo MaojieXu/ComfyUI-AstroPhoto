@@ -40,7 +40,7 @@
 
 | 操作 | 调用与结果 |
 | --- | --- |
-| 创建、更新 | `POST /cache/sync` 提交完整快照，如 `{"canvas":"M31","nodes":[{"type":"AstroPhotoCacheTest","name":"测试","id":"1"}]}`。按原生编号创建、改名或移除节点目录，成功返回 200 和 `canvas_id`（当前宿主会话内的整数，未建目录时为 `null`）。无 AstroPhoto 节点的完整快照会清理该目录，传 `null` 表示尚未加载，不创建或删除目录 |
+| 创建、更新 | `POST /cache/sync` 提交完整快照，如 `{"canvas":"M31","nodes":[{"type":"AstroPhotoFileSource","name":"导入文件","id":"1"}]}`。按原生编号创建、改名或移除节点目录，成功返回 200 和 `canvas_id`（当前宿主会话内的整数，未建目录时为 `null`）。无 AstroPhoto 节点的完整快照会清理该目录，传 `null` 表示尚未加载，不创建或删除目录 |
 | 画布改名 | 同一请求附带原名 `previous`。重命名目录保留内部文件，目标已存在且与原目录冲突时返回 409 |
 | 关闭或删除画布 | `POST /cache/close` 提交 `{"canvas":"M31"}`，移除对应缓存树，成功返回 204 |
 | 查询磁盘 | `GET /cache` 返回画布名及编号到标题的映射，例如 `{"canvases":{"M31":{"1":"测试"}}}`，另带请求编号 |

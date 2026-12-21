@@ -16,7 +16,7 @@ from astrophoto.core.config.cache import CacheSettings
 from astrophoto.core.errors import AstroPhotoError
 from astrophoto.database.models.assets import Asset, ManagedFile
 from astrophoto.host.node_views import receipt, view_schema
-from astrophoto.host.sdk_examples import examples, transform
+from tests.support.node_sdk.examples import examples, transform
 from astrophoto.node_sdk import register
 from astrophoto.node_sdk.core_nodes import core_nodes
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RetryImportInput

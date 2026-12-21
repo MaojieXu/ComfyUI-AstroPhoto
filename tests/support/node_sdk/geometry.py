@@ -10,7 +10,18 @@ from astropy.io import fits
 from astropy.io.fits.header import Header
 from numpy.typing import NDArray
 
-from ..node_sdk import Input, NodeContext, NodeDefinition, Output, Parameter, PointsSelector, Preview, RectSelector, SoftwareBundle, Text
+from astrophoto.node_sdk import (
+    Input,
+    NodeContext,
+    NodeDefinition,
+    Output,
+    Parameter,
+    PointsSelector,
+    Preview,
+    RectSelector,
+    SoftwareBundle,
+    Text,
+)
 
 type Pixels = NDArray[np.number[Any]]
 

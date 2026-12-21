@@ -1,4 +1,4 @@
-import type { Definition } from '@/contracts/nodeEditor'
+import type { Control, Definition } from '@/contracts/nodeEditor'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
@@ -45,6 +45,7 @@ it('binds Vue native callbacks once, debounces edits and detaches on removal', a
   expect(node.addDOMWidget).toHaveBeenCalledTimes(1)
   expect(document.querySelector('[role="switch"]')).toBeNull()
   expect(document.querySelector('button.preview-toggle')).toBeTruthy()
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Reset all parameters"]')!.disabled).toBe(true)
   const before = vi.getTimerCount()
   field.callback()
   field.callback()
@@ -56,12 +57,13 @@ it('binds Vue native callbacks once, debounces edits and detaches on removal', a
   expect(document.querySelector('button')).toBeNull()
 })
 
-function mountFixture() {
-  const graph = { isRootGraph: true, getNodeById: (id: number) => nodes.get(Number(id)) }
+function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[] = []) {
+  const graph = { isRootGraph: true, getNodeById: (id: number) => nodes.get(Number(id)),
+    beforeChange: vi.fn(), afterChange: vi.fn(), change: vi.fn() }
   const nodes = new Map<number, LGraphNode>()
   const scope = vi.fn(async () => 1)
   const graphToPrompt = vi.fn(async () => ({ output: {
-    '1': { class_type: 'Source', inputs: {} },
+    '1': { class_type: 'Source', inputs: { factor: nodes.get(1)?.widgets?.[0].value } },
     '2': { class_type: 'Multiply', inputs: { image: ['1', 0] } },
   } }))
   vi.stubGlobal('app', { graphToPrompt })
@@ -69,7 +71,8 @@ function mountFixture() {
     if (path === '/prompt') return Response.json({ prompt_id: 'job' })
     const output = (node_id: string, type: string) => ({ astrophoto_result: [{
       canvas_id: 1, node_id, type, generation: 1, kind: 'preview', trial: true,
-      parameters: {}, parents: {}, ports: [{ id: 'image', sequence: false, count: 1 }],
+      parameters: node_id === '1' ? { factor: nodes.get(1)?.widgets?.[0].value } : {},
+      parents: {}, ports: [{ id: 'image', sequence: false, count: 1 }],
     }] })
     return Response.json({ job: { outputs: {
       astrophoto_preview_target: { generation: [1] }, '1': output('1', 'Source'), '2': output('2', 'Multiply'),
@@ -85,21 +88,89 @@ function mountFixture() {
     const view = { onRemove: vi.fn() }
     const node = {
       type: id === 1 ? 'Source' : 'Multiply', title: 'Fixture', id, graph, size: [200, 100], outputs: [{ name: 'image' }],
-      widgets: [field, { name: 'astrophoto_preview' }], getOutputNodes: () => children,
+      widgets: [field, ...extra.map(item => ({ name: item.id, value: item.value, disabled: item.disabled })),
+        { name: 'astrophoto_preview' }], getOutputNodes: () => children,
       computeSize: () => [280, 300], setSize: vi.fn(),
       addDOMWidget: (_name: string, _type: string, element: HTMLElement) => { document.body.append(element); return view },
     } as unknown as LGraphNode
     nodes.set(id, node)
-    mountNode(NodeView, host, node, scope, definitions, read, undefined, autoPreview)
+    const layout = new Map(definitions)
+    const spec = definitions.get(node.type)!
+    layout.set(node.type, { ...spec, controls: [...spec.controls, ...extra] })
+    mountNode(NodeView, host, node, scope, layout, read, undefined, autoPreview)
     return { node, field, view }
   }
   return {
-    add, scope, graphToPrompt, fetchApi,
+    add, scope, graphToPrompt, fetchApi, graph,
     setAutoPreview(value: boolean) {
       autoPreview.value = value
     },
   }
 }
+
+it.each([false, true])('resets edited fields in one graph change with automatic preview %s', async automatic => {
+  vi.useFakeTimers()
+  const { add, graph, graphToPrompt, fetchApi, setAutoPreview } = mountFixture([
+    { id: 'black_point', kind: 'slider', default: 0, value: .0137 },
+    { id: 'midtone', kind: 'slider', default: .5, value: .41 },
+    { id: 'area', kind: 'rect', default: null, value: '[1,2,3,4]' },
+    { id: 'samples', kind: 'points', default: null, value: '[[1,2]]' },
+    { id: 'source', kind: 'file-source', default: '', value: 'asset:library:37' },
+    { id: 'locked', kind: 'toggle', default: false, value: true, disabled: true },
+  ])
+  const { node, field, view } = add(1, [])
+  const reset = document.querySelector<HTMLButtonElement>('[aria-label="重置全部参数"]')!
+  expect(reset.title).toBe('重置全部参数')
+  expect(reset.disabled).toBe(false)
+  field.value = 9
+  field.callback()
+  document.querySelector<HTMLButtonElement>('button.preview-toggle')!.click()
+  await vi.advanceTimersByTimeAsync(100)
+  graphToPrompt.mockClear()
+  fetchApi.mockClear()
+  setAutoPreview(automatic)
+  reset.click()
+  await vi.advanceTimersByTimeAsync(450)
+  expect(node.widgets!.slice(0, 7).map(w => w.value)).toEqual([2, 0, .5, 'null', 'null', 'asset:library:37', true])
+  expect(reset.disabled).toBe(true)
+  reset.click()
+  expect(graph.beforeChange).toHaveBeenCalledExactlyOnceWith(node)
+  expect(graph.afterChange).toHaveBeenCalledExactlyOnceWith(node)
+  expect(graph.change).toHaveBeenCalledOnce()
+  expect(graphToPrompt).toHaveBeenCalledTimes(automatic ? 1 : 0)
+  expect(fetchApi.mock.calls.filter(([path]) => path === '/prompt')).toHaveLength(automatic ? 1 : 0)
+  if (!automatic) expect(document.body.textContent).toContain('预览已过期')
+  view.onRemove()
+})
+
+it('shares reset state with the inspector and resets while collapsed', async () => {
+  vi.useFakeTimers()
+  const { add } = mountFixture()
+  const { field, view } = add(1, [])
+  const reset = document.querySelector<HTMLButtonElement>('.reset-parameters')!
+  expect(reset.disabled).toBe(true)
+  field.value = 4
+  field.callback()
+  await nextTick()
+  reset.click()
+  expect(field.value).toBe(2)
+  expect(document.querySelector('.preview-content')).toBeNull()
+  document.querySelector<HTMLButtonElement>('button.preview-toggle')!.click()
+  await vi.advanceTimersByTimeAsync(100)
+  document.querySelector<HTMLButtonElement>('[aria-label="打开检查器"]')!.click()
+  await nextTick()
+  const inspector = document.querySelector<HTMLButtonElement>('dialog .parameters button')!
+  expect(inspector.disabled).toBe(true)
+  field.value = 7
+  field.callback()
+  await nextTick()
+  expect(inspector.disabled).toBe(false)
+  inspector.click()
+  await nextTick()
+  expect(field.value).toBe(2)
+  expect(reset.disabled && inspector.disabled).toBe(true)
+  view.onRemove()
+})
 
 it('invalidates through virtual reroutes and schedules each reachable SDK node once', async () => {
   vi.useFakeTimers()

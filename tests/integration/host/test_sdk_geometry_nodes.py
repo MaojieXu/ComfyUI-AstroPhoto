@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from astrophoto.core.config.cache import CacheSettings
-from astrophoto.host.sdk_examples import examples, image, new_header, read, write
-from astrophoto.host.sdk_geometry import geometry_examples
+from tests.support.node_sdk.examples import examples, image, new_header, read, write
+from tests.support.node_sdk.geometry import geometry_examples
 from astrophoto.node_sdk import NodeContext, NodeDefinition, Registration, Text, register
 from astrophoto.services.cache import CacheNode, CanvasCache, CanvasSnapshot
 from astrophoto.services.node_execution import execute_node

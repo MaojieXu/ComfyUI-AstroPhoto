@@ -17,7 +17,7 @@
 
 单图逐像素运算参见 [乘法](../../src/astrophoto_software/basic_nodes/nodes/multiply.py) 和 [线性拉伸](../../src/astrophoto_software/basic_nodes/nodes/linear_stretch.py)。[transform.py](../../src/astrophoto_software/basic_nodes/nodes/transform.py) 绑定输入、输出、预览、批量来源与计算函数。函数接收像素数组和具名参数，返回新数组。输入值由 SDK 按声明提供。跨字段关系由算法判断，例如线性拉伸要求白场大于黑场。
 
-其他输入输出组合直接声明 NodeDefinition，参考 [SDK 测试源](../../src/astrophoto/host/sdk_examples.py)。节点类型保持稳定，画布内的实例由宿主数字编号定位。界面标题更改不影响类型。分类按 AstroPhoto、软件英文名称、分组英文名称组织。
+其他输入输出组合直接声明 NodeDefinition，参考 [SDK 测试源](../../tests/support/node_sdk/examples.py)。节点类型保持稳定，画布内的实例由宿主数字编号定位。界面标题更改不影响类型。分类按 AstroPhoto、软件英文名称、分组英文名称组织。
 
 ### 参数与控件
 
@@ -37,7 +37,7 @@
 
 ### 画布、查看器和几何编辑
 
-下面是[几何示例](../../src/astrophoto/host/sdk_geometry.py)的声明核心，输入、输出和参数保持对象绑定。普通节点可以直接复用 image_node，只有特定编辑需要追加声明。
+下面是[几何示例](../../tests/support/node_sdk/geometry.py)的声明核心，输入、输出和参数保持对象绑定。普通节点可以直接复用 image_node，只有特定编辑需要追加声明。
 
 ```python
 area = Parameter.rect("area", label=Text("Crop area", "裁剪区域"), relative_to=image)
@@ -68,4 +68,4 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 ## 测试结构
 
-[独立测试说明](../../src/astrophoto_software/basic_nodes/tests/README.md) 列出已接入用例。具体软件的算法、注册和跨端用例保留在所属软件目录。公共 SDK、HTTP 和页面用独立测试包验证。
+[独立测试说明](../../src/astrophoto_software/basic_nodes/tests/README.md) 列出已接入用例。具体软件的算法、注册和跨端用例保留在所属软件目录。公共 SDK、HTTP 和页面用独立测试包验证。SDK 示例和测试节点只在测试目录装配，日常宿主只注册业务节点及运行所需的内部节点。

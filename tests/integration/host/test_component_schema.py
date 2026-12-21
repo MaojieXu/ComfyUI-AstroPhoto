@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from astrophoto.host.sdk_examples import examples, transform
+from tests.support.node_sdk.examples import examples, transform
 from astrophoto.node_sdk import (
     Batch,
     Geometry,

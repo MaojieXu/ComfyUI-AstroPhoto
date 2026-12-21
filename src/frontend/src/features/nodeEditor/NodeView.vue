@@ -3,7 +3,7 @@ import { computed, ref, useId } from 'vue'
 import ImageInspector from '@/shared/components/image/ImageInspector.vue'
 import { Button, SingleSelect } from '@/shared/ui'
 import type { ViewProps } from '@/contracts/nodeEditor'
-import { resourceControls } from '@/contracts/nodeEditor'
+import { isResettable, resourceControls } from '@/contracts/nodeEditor'
 import GeometryEditor from './GeometryEditor.vue'
 import ParameterControl from './ParameterControl.vue'
 import PreviewToolbar from './PreviewToolbar.vue'
@@ -13,6 +13,11 @@ const contentId = useId()
 const activeFieldId = ref<string>()
 const unavailable = computed(() => props.disabled || props.subgraph)
 const source = computed(() => props.state.sources[props.state.selected])
+const resetFields = computed(() => props.fields.filter(isResettable))
+const canReset = computed(() => !props.disabled && resetFields.value.some(field =>
+  !field.disabled && !Object.is(field.value, field.default),
+))
+const resetLabel = computed(() => props.zh ? '重置全部参数' : 'Reset all parameters')
 const parameters = computed(() => props.fields.filter(field => field.kind !== 'rect' && field.kind !== 'points' && !resourceControls.includes(field.kind)))
 const geometry = computed(() => {
   const selected = source.value
@@ -68,6 +73,9 @@ function selectGeometry(value: string | number | undefined) {
         {{ zh ? '预览' : 'Preview' }}
       </Button>
       <small v-if="!state.expanded && compactStatus" role="status">{{ compactStatus }}</small>
+      <Button v-if="resetFields.length" class="reset-parameters" type="button" size="unset" variant="textonly"
+        icon="icon-[lucide--rotate-ccw]" :aria-label="resetLabel" :title="resetLabel"
+        :disabled="!canReset" @click="actions.reset()" />
     </div>
     <div v-if="state.expanded" :id="contentId" class="preview-content">
       <PreviewToolbar v-if="!unavailable" :zh :state :actions />
@@ -103,9 +111,9 @@ function selectGeometry(value: string | number | undefined) {
         <small v-if="!state.status && (unavailable || !state.image || overlayStatus)" role="status">
           {{ unavailable || !state.image ? placeholder : overlayStatus }}
         </small>
-        <div>
-          <Button type="button" size="sm" variant="secondary" :disabled
-            @click="actions.reset()">{{ zh ? '重置参数' : 'Reset parameters' }}</Button>
+        <div v-if="resetFields.length">
+          <Button type="button" size="sm" variant="secondary" :disabled="!canReset"
+            @click="actions.reset()">{{ resetLabel }}</Button>
         </div>
         <ParameterControl v-for="field in parameters" :key="field.id" :field :zh :disabled
           :write="actions.write" />
@@ -145,17 +153,25 @@ function selectGeometry(value: string | number | undefined) {
   min-width: 0;
 }
 .node-actions small {
-  margin-inline-start: auto;
   min-width: 0;
   color: var(--muted-foreground);
   text-align: end;
   overflow-wrap: anywhere;
 }
 .preview-toggle {
+  margin-inline-end: auto;
   display: inline-flex;
   align-items: center;
   gap: .25rem;
 }
+.reset-parameters {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.reset-parameters :deep(i) { font-size: 16px; }
+.reset-parameters:active { transform: scale(.94); }
 .chevron {
   flex: none;
   transition: transform .12s ease;

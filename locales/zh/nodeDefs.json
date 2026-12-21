@@ -1,76 +1,4 @@
 {
-  "AstroPhotoSdkSource": {
-    "display_name": "SDK 测试源",
-    "description": "生成单张图像和两帧序列。",
-    "inputs": {
-      "level": {
-        "name": "亮度"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "图像"
-      },
-      "1": {
-        "name": "序列"
-      }
-    }
-  },
-  "AstroPhotoSdkMultiply": {
-    "display_name": "SDK 像素乘法",
-    "description": "按系数缩放像素值。",
-    "inputs": {
-      "image": {
-        "name": "图像"
-      },
-      "factor": {
-        "name": "乘法系数"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "结果"
-      }
-    }
-  },
-  "AstroPhotoSdkMultiplyBatch": {
-    "display_name": "批量SDK 像素乘法",
-    "description": "按系数缩放像素值。",
-    "inputs": {
-      "image": {
-        "name": "图像"
-      },
-      "factor": {
-        "name": "乘法系数"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "结果"
-      }
-    }
-  },
-  "AstroPhotoCacheRead": {
-    "display_name": "AstroPhoto 缓存读取测试",
-    "description": "按引用读取测试图像，返回计算批次、图像尺寸和像素值。",
-    "inputs": {
-      "image": {
-        "name": "图像"
-      }
-    }
-  },
-  "AstroPhotoCacheTest": {
-    "display_name": "AstroPhoto 缓存测试",
-    "description": "原样输出文本，生成测试 FITS 和文本文件，验证正式计算与预览缓存。",
-    "inputs": {
-      "mode": {
-        "name": "计算模式"
-      },
-      "value": {
-        "name": "文本"
-      }
-    }
-  },
   "AstroPhotoFileSource": {
     "display_name": "导入文件",
     "description": "读取本地文件、素材库单图或视频。",
@@ -1225,40 +1153,6 @@
       "2": {
         "name": "高度",
         "tooltip": "图像高度，单位为像素。"
-      }
-    }
-  },
-  "AstroPhotoSdkCrop": {
-    "display_name": "SDK 裁剪",
-    "description": "保留所选矩形区域。",
-    "inputs": {
-      "image": {
-        "name": "图像"
-      },
-      "area": {
-        "name": "裁剪区域"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "结果"
-      }
-    }
-  },
-  "AstroPhotoSdkPoints": {
-    "display_name": "SDK 减去采样均值",
-    "description": "从每个通道减去该通道的采样点均值。",
-    "inputs": {
-      "image": {
-        "name": "图像"
-      },
-      "sample_points": {
-        "name": "采样点"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "结果"
       }
     }
   }

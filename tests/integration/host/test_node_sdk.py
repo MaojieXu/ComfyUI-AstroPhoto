@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from astrophoto.core.config.cache import CacheSettings
-from astrophoto.host.sdk_examples import examples, frames, image, read, result, source, transform
+from tests.support.node_sdk.examples import examples, frames, image, read, result, source, transform
 from astrophoto.node_sdk import Batch, Input, NodeDefinition, Output, Parameter, Preview, Text, register
 from astrophoto.node_sdk.locales import export_locales
 from astrophoto.services.cache import CacheNode, CanvasCache, CanvasSnapshot
@@ -29,7 +29,7 @@ def test_registration_and_translations(tmp_path):
     assert generated["Existing"] == {}
     for entry in entries:
         assert generated[entry.node.node_id] == entry.locale()
-        assert labels[entry.node.node_id] == entry.locale()
+        assert entry.node.node_id not in labels
     label = Text("Test", "Test")
     with pytest.raises(ValueError):
         register(examples, examples)

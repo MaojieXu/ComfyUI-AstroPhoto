@@ -4,8 +4,8 @@ from pathlib import Path
 
 from astrophoto.core.config.cache import CacheSettings
 from astrophoto.host.node_views import receipt, view_schema
-from astrophoto.host.sdk_examples import examples, frames
-from astrophoto.host.sdk_geometry import geometry_examples
+from tests.support.node_sdk.examples import examples, frames
+from tests.support.node_sdk.geometry import geometry_examples
 from astrophoto.node_sdk import register
 from astrophoto.services.node_execution import execute_node
 from astrophoto.services.node_results import NodeResults

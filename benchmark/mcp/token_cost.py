@@ -32,7 +32,7 @@ def _browser() -> WorkflowBridge:
             data = dict(tab)
         else:
             assert args["canvas_id"] == tab["canvas_id"]
-            node: dict[str, object] = {"id": 1, "type": "AstroPhotoCacheTest", "pos": [100, 200]}
+            node: dict[str, object] = {"id": 1, "type": "AstroPhotoFileSource", "pos": [100, 200]}
             if operation == "update_node":
                 assert args["node_id"] == node["id"]
                 node["title"] = args["title"]
@@ -161,7 +161,7 @@ async def _trial(root: Path, encode: Callable[[str], list[int]]) -> dict[str, ob
 
             tab = await call("workflow", "create_workflow", name="Benchmark")
             canvas = tab["data"]["canvas_id"]
-            added = await call("workflow", "add_node", canvas_id=canvas, type="AstroPhotoCacheTest", position=[100, 200])
+            added = await call("workflow", "add_node", canvas_id=canvas, type="AstroPhotoFileSource", position=[100, 200])
             updated = await call("workflow", "update_node", canvas_id=canvas, node_id=added["data"]["node_id"], title="Test")
             assert updated["data"]["node"]["title"] == "Test"
 

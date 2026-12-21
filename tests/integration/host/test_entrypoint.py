@@ -83,6 +83,32 @@ def test_project_entry_registers_core_nodes(tmp_path, monkeypatch, fake_host):
     asyncio.run(exercise())
 
 
+def test_dev_entry_registers_only_core_preview_and_installed_software(tmp_path, monkeypatch, fake_host):
+    from dataclasses import replace
+
+    from astrophoto.host import bundles, extension as host_extension
+    from astrophoto.node_sdk import register
+    from astrophoto.node_sdk.core_nodes import core_nodes
+    from tests.support.node_sdk.examples import examples, source
+
+    entry = load_entry(Path(__file__).parents[3] / "__init__.py")
+    monkeypatch.setattr(entry, "__file__", str(tmp_path / "__init__.py"))
+    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / ".artifact/dev-home/.astrophoto"))
+    installed = replace(examples, id="fixture", nodes=(replace(source, node_id="FixtureSource"),))
+    monkeypatch.setattr(bundles, "installed_bundles", lambda: (installed,))
+    app = host_extension.load_extension()
+    expected = {item.node.node_id for item in register(core_nodes, installed)}
+
+    async def exercise():
+        extension = await entry.comfy_entrypoint()
+        await extension.on_load()
+        assert app.node_types == expected
+        assert set(app.software.items) == {"fixture"}
+        assert {node.__name__ for node in await extension.get_node_list()} == expected | {"PreviewTarget"}
+
+    asyncio.run(exercise())
+
+
 def test_project_entry_reserves_host_port_before_site_start(tmp_path, monkeypatch, fake_host):
     server, args = fake_host
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))

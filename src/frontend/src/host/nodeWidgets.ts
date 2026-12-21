@@ -1,7 +1,7 @@
 import { available } from '@/api/software'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { createApp, h, ref, watch, type Component, type Ref } from 'vue'
-import { resourceControls, type Control, type Definition, type Field, type ViewProps } from '@/contracts/nodeEditor'
+import { isResettable, resourceControls, type Control, type Definition, type Field, type ViewProps } from '@/contracts/nodeEditor'
 import { createFrontendI18n } from '@/i18n'
 import type { Host } from './types'
 import { previewSession, remember, forgetResult, forgetResults, inputMembers } from './nodePreviewSession'
@@ -153,7 +153,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
     try {
       for (const { field, widget } of controls) {
         if ((id && id !== field.id) || widget.disabled) continue
-        if (!id && resourceControls.includes(field.kind)) continue
+        if (!id && !isResettable(field)) continue
         const next = id ? value : field.default
         const serialized = geometry(field) ? JSON.stringify(next) : next
         if (serialized === undefined || Object.is(widget.value, serialized)) continue

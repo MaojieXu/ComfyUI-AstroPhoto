@@ -16,13 +16,11 @@ def export_locales(target: Path, *bundles: SoftwareBundle) -> None:
 
 if __name__ == "__main__":
     from ..host.bundles import installed_bundles
-    from ..host.sdk_examples import examples
-    from ..host.sdk_geometry import geometry_examples
     from .core_nodes import core_nodes
 
     target = Path(__file__).resolve().parents[3] / "locales/zh"
     bundles = installed_bundles()
-    export_locales(target / "nodeDefs.json", core_nodes, examples, geometry_examples, *bundles)
+    export_locales(target / "nodeDefs.json", core_nodes, *bundles)
     path = target / "main.json"
     messages = json.loads(path.read_text(encoding="utf-8"))
     categories = {

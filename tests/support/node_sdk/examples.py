@@ -9,7 +9,7 @@ from astropy.io import fits
 from astropy.io.fits.header import Header
 from numpy.typing import NDArray
 
-from ..node_sdk import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, SoftwareBundle, Text
+from astrophoto.node_sdk import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, SoftwareBundle, Text
 
 write: Callable[[Path, NDArray[np.float32], Header], None] = fits.writeto
 read: Callable[[Path], tuple[NDArray[np.float32], Header]] = partial(fits.getdata, header=True)
