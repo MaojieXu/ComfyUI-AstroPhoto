@@ -26,6 +26,12 @@ function render(width: number, locale: string, capabilities: Record<string, { av
   const client = createApiClient(async (route, init) => {
     headers.push(new Headers(init.headers))
     requests.push(route)
+    if (route.includes('/software')) return Response.json({
+      revision: init.method === 'PUT' ? 1 : 0,
+      items: [{ id: 'demo', enabled: init.method !== 'PUT', node_ids: ['node-18'],
+        name: { en: 'Test Bundle', zh: 'Test' }, description: { en: 'Sample', zh: 'Sample' },
+        groups: [{ name: { en: 'Tools', zh: 'Tools' }, count: 1 }] }],
+    })
     if (route.endsWith('/mcp')) return Response.json({
       status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null,
       recent_clients: [], transport: 'streamable_http',
@@ -171,7 +177,12 @@ it('opens software only from settings and restores searches on return', async ()
   await expect.poll(() => requests.at(-1)).toContain('q=ASI')
   await button('Settings').click()
   await page.getByRole('button', { name: /Software/ }).click()
-  await expect.element(page.getByText(/Software controls/)).toBeVisible()
+  await page.getByRole('button', { name: /Test Bundle/ }).click()
+  await expect.element(page.getByText('Base nodes')).toBeVisible()
+  await button('Back').click()
+  await page.getByRole('switch', { name: 'Test Bundle' }).click()
+  await expect.element(page.getByText(/Disabled · 1/)).toBeVisible()
+  expect(requests.at(-1)).toContain('/software/demo/enabled')
   await button('Back').click()
   await button('Back').click()
   await expect.element(page.getByPlaceholder('Search equipment…')).toHaveValue('ASI')

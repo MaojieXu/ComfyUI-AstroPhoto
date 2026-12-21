@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 
 from ....core.error_catalog import ErrorCode
@@ -44,6 +46,7 @@ def commit(
     idempotency_key: str,
     *,
     caller_scope: OperationCallerScope = "workbench",
+    on_scheduled: Callable[[Future[None]], None] | None = None,
 ) -> AcceptedOperation:
     with runtime._plans_lock:
         with runtime.database.read() as session:
@@ -152,7 +155,7 @@ def commit(
         runtime._plans[preview_id] = _with_consumed(plan, operation_id)
     if should_schedule:
         try:
-            runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, plan, control, stage_keys))
+            job = runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, plan, control, stage_keys))
         except (OperationQueueFull, OperationRunnerStopped):
             with runtime.database.write() as tx:
                 update_operation(
@@ -170,6 +173,8 @@ def commit(
                     },
                 )
             return AcceptedOperation(operation_id=operation_id, kind="import", status="blocked")
+        if on_scheduled:
+            on_scheduled(job)
     return AcceptedOperation(operation_id=operation_id, kind="import", status="queued")
 
 

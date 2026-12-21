@@ -7,10 +7,30 @@
 | 任务 | 调用与结果 |
 | --- | --- |
 | 首次连接或重连 | 带 `X-AstroPhoto-Local: 1` 调用 `GET /status`，取得运行时身份、存储状态、MCP 摘要和能力。缺失的能力未装配，已装配时检查 `available` |
+| 软件管理 | 运行时身份访问 `GET /software`。同源浏览器携相同身份向 `PUT /software/{id}/enabled` 提交布尔值 `enabled` 和整数 `expected_revision`。两者均返回 `revision` 和完整 `items`，包括双语名称与说明、状态、实际类型列表和基础节点分组数量。与环境设置共用版本，冲突或结果不明时重读。停用后 MCP 在分页前过滤，并对指定类型的定义、添加和工作流写入返回 `SOFTWARE_DISABLED` |
 | 查看 Agent 连接信息 | 加当前运行时身份调用 `GET /mcp`，读取实际监听 URL 和最近活动 |
 | 重试监听 | 同源浏览器携运行时身份向 `POST /mcp/retry` 提交 `{}`。检查返回状态中的 `mcp.status`，成功后重读详情 |
 | 管理[设备与组合](../modules/equipment.md) | 带本机标记及当前运行时、存储双身份访问 `/equipment` 和 `/equipment-setups`。见[方法与参数](../backend/http.md#设备与组合) |
 | 管理素材及查看任务 | 从 [HTTP 组和来源](../backend/http.md#已注册接口)或 [MCP 素材操作](../backend/mcp.md#素材操作)进入。先查运行时能力或可见目录，回执未知按[原动作核账](../contracts.md#长任务核账) |
+
+## 节点图像显示
+
+基础节点用 `POST /nodes/members` 读取现有代次的成员名称。请求使用与节点渲染相同的引用对象。响应只包含有序成员名称及公共请求编号，目录扫描与预览均不提交素材任务。`POST /nodes/pick-source` 可让同源本机工作台的用户打开 Windows 文件或目录选择器，取消时保留当前选择。
+
+`POST /nodes/render` 属于 canvas_cache，使用同源浏览器、本机标记、运行时和存储身份。仅按当前已发布的引用渲染，不接收文件路径，不调度节点。
+
+```json
+{
+  "source": {"canvas_id": 2, "node_id": "4", "generation": 16, "port": "result.1"},
+  "mode": "normal",
+  "linked": true
+}
+```
+
+1. `source` 为回执指定的精确引用，序列端口的成员后缀从 0 起。可选 `baseline` 同形且必须同画布。通道兼容时对照图与结果图共用基准曲线。引用过期或不存在返回 404，前端提示刷新。
+2. `mode` 取 none、normal 或 strong，`linked` 控制通道联动。默认长边上限来自 preview_display_edge。Inspector 显式请求 `native: true` 时按当前 FITS 实际尺寸编码，试算结果仍为试算分辨率。
+3. 返回 image/png。以 X-AstroPhoto- 开头的 Width、Height 是当前 FITS 尺寸，Original-Width、Original-Height 是对应原始尺寸，Independent 为 1 表示独立拉伸，Placement 可选，表示相对输入原图左上角的 x,y,w,h。8 位 PNG 只用于显示，下游仍读 FITS。
+4. `astrophoto_result` 由 V3 节点交付，包含当前画布、节点、类型、代次、种类、试算标记、端口、参数与直接上游引用。每个序列端口记录成员总数，单帧试算另记原始帧号。临时预览目标仅回传代次，取图不依赖 History 内嵌图片。
 
 ## 画布缓存目录
 

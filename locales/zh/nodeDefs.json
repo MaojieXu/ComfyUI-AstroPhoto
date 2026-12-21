@@ -53,13 +53,19 @@
   "AstroPhotoCacheRead": {
     "display_name": "AstroPhoto 缓存读取测试",
     "description": "按引用读取测试图像，返回计算批次、图像尺寸和像素值。",
-    "inputs": { "image": { "name": "图像" } }
+    "inputs": {
+      "image": {
+        "name": "图像"
+      }
+    }
   },
   "AstroPhotoCacheTest": {
     "display_name": "AstroPhoto 缓存测试",
     "description": "原样输出文本，生成测试 FITS 和文本文件，验证正式计算与预览缓存。",
     "inputs": {
-      "mode": { "name": "计算模式" },
+      "mode": {
+        "name": "计算模式"
+      },
       "value": {
         "name": "文本"
       }
@@ -67,7 +73,7 @@
   },
   "AstroPhotoFileSource": {
     "display_name": "导入文件",
-    "description": "选择本地文件或已登记的素材，向下游提供文件路径。",
+      "description": "读取本地文件、素材库单图或视频。",
     "inputs": {
       "source": {
         "name": "文件"
@@ -75,14 +81,13 @@
     },
     "outputs": {
       "0": {
-        "name": "来源 · 文件路径",
-        "tooltip": "所选文件的路径。"
+        "name": "来源 · 文件路径"
       }
     }
   },
   "AstroPhotoFolderSource": {
     "display_name": "导入文件夹",
-    "description": "读取本地文件夹或素材库集合，浏览单帧不改变输出范围。",
+    "description": "读取本地文件夹或素材库序列。",
     "inputs": {
       "source": {
         "name": "文件夹"
@@ -90,14 +95,13 @@
     },
     "outputs": {
       "0": {
-        "name": "目录路径",
-        "tooltip": "所选目录的路径。"
+        "name": "目录路径"
       }
     }
   },
   "AstroPhotoAggregate": {
     "display_name": "汇集文件",
-    "description": "汇集文件和目录首层成员，保留原件，同名文件增加后缀。",
+    "description": "汇集文件和目录首层成员。",
     "inputs": {
       "files": {
         "name": "文件"
@@ -108,14 +112,13 @@
     },
     "outputs": {
       "0": {
-        "name": "汇集目录",
-        "tooltip": "汇集文件的目录路径。"
+        "name": "汇集目录"
       }
     }
   },
   "AstroPhotoExtractFile": {
     "display_name": "提取单图",
-    "description": "从输入目录中选择一张图并返回原路径。",
+    "description": "引用输入目录中所选的一张图。",
     "inputs": {
       "folder_path": {
         "name": "输入目录"
@@ -126,14 +129,13 @@
     },
     "outputs": {
       "0": {
-        "name": "文件路径",
-        "tooltip": "所选文件的原路径。"
+        "name": "文件路径"
       }
     }
   },
   "AstroPhotoExtractFiles": {
     "display_name": "筛选文件",
-    "description": "把所选文件复制到新目录，单选仍输出目录。",
+    "description": "将所选文件发布为一个目录。",
     "inputs": {
       "folder_path": {
         "name": "输入目录"
@@ -144,8 +146,7 @@
     },
     "outputs": {
       "0": {
-        "name": "选集目录",
-        "tooltip": "所选文件副本的目录路径。"
+        "name": "选集目录"
       }
     }
   },
@@ -159,11 +160,12 @@
       "catalog": {
         "name": "入库设置"
       }
-    }
+    },
+    "outputs": {}
   },
   "AstroPhotoCollectFolder": {
     "display_name": "目录入库",
-    "description": "将输入目录作为一个子帧集合导入素材库。",
+    "description": "将输入目录作为一个序列导入素材库。",
     "inputs": {
       "source": {
         "name": "输入目录"
@@ -171,7 +173,8 @@
       "catalog": {
         "name": "入库设置"
       }
-    }
+    },
+    "outputs": {}
   },
   "AstroPhotoCrop": {
     "display_name": "裁剪",
@@ -599,7 +602,7 @@
   },
   "AstroPhotoMultiplyPixels": {
     "display_name": "像素乘法",
-    "description": "将 FITS 图像中的每个像素乘以指定系数。",
+    "description": "对 FITS 图像进行像素乘法。",
     "inputs": {
       "image": {
         "name": "输入图像"
@@ -611,14 +614,13 @@
     },
     "outputs": {
       "0": {
-        "name": "处理结果",
-        "tooltip": "各像素乘以指定系数后的图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoMultiplyPixelsBatch": {
     "display_name": "批量像素乘法",
-    "description": "将 FITS 图像中的每个像素乘以指定系数。",
+    "description": "对 FITS 图像进行像素乘法。",
     "inputs": {
       "image": {
         "name": "输入图像"
@@ -626,15 +628,11 @@
       "factor": {
         "name": "乘法系数",
         "tooltip": "设置像素值的缩放系数。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "处理结果",
-        "tooltip": "各像素乘以指定系数后的图像。"
+        "name": "处理结果"
       }
     }
   },
@@ -682,10 +680,10 @@
   },
   "AstroPhotoLinearStretch": {
     "display_name": "线性拉伸",
-    "description": "线性拉伸",
+    "description": "对 FITS 图像进行线性拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "black": {
         "name": "黑场",
@@ -698,17 +696,16 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "线性拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoLinearStretchBatch": {
     "display_name": "批量线性拉伸",
-    "description": "线性拉伸",
+    "description": "对 FITS 图像进行线性拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "black": {
         "name": "黑场",
@@ -717,24 +714,20 @@
       "white": {
         "name": "白场",
         "tooltip": "提高以保留高光。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "线性拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoAsinhStretch": {
     "display_name": "反双曲正弦拉伸",
-    "description": "反双曲正弦拉伸",
+    "description": "对 FITS 图像进行反双曲正弦拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "strength": {
         "name": "强度",
@@ -743,39 +736,34 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "反双曲正弦拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoAsinhStretchBatch": {
     "display_name": "批量反双曲正弦拉伸",
-    "description": "反双曲正弦拉伸",
+    "description": "对 FITS 图像进行反双曲正弦拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "strength": {
         "name": "强度",
         "tooltip": "提高以提亮暗部，输入需归一化。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "反双曲正弦拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoLogStretch": {
     "display_name": "对数拉伸",
-    "description": "对数拉伸",
+    "description": "对 FITS 图像进行对数拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "strength": {
         "name": "强度",
@@ -784,39 +772,34 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "对数拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoLogStretchBatch": {
     "display_name": "批量对数拉伸",
-    "description": "对数拉伸",
+    "description": "对 FITS 图像进行对数拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "strength": {
         "name": "强度",
         "tooltip": "提高以提亮暗部，输入需归一化。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "对数拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoGammaStretch": {
     "display_name": "伽马拉伸",
-    "description": "伽马拉伸",
+    "description": "对 FITS 图像进行伽马拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "gamma": {
         "name": "伽马",
@@ -825,30 +808,25 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "伽马拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
   "AstroPhotoGammaStretchBatch": {
     "display_name": "批量伽马拉伸",
-    "description": "伽马拉伸",
+    "description": "对 FITS 图像进行伽马拉伸。",
     "inputs": {
       "image": {
-        "name": "图像"
+        "name": "输入图像"
       },
       "gamma": {
         "name": "伽马",
         "tooltip": "提高以提亮暗部，输入需归一化。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "伽马拉伸输出的 FITS 图像。"
+        "name": "处理结果"
       }
     }
   },
@@ -1231,6 +1209,40 @@
       "2": {
         "name": "高度",
         "tooltip": "图像高度，单位为像素。"
+      }
+    }
+  },
+  "AstroPhotoSdkCrop": {
+    "display_name": "SDK 裁剪",
+    "description": "保留所选矩形区域。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "area": {
+        "name": "裁剪区域"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
+      }
+    }
+  },
+  "AstroPhotoSdkPoints": {
+    "display_name": "SDK 减去采样均值",
+    "description": "从每个通道减去该通道的采样点均值。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "sample_points": {
+        "name": "采样点"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
       }
     }
   }

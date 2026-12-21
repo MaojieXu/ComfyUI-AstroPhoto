@@ -125,7 +125,7 @@
 | 大图、视频与音频预览 | `src/components/common/ImageLightbox.vue`、`src/renderer/extensions/vueNodes/VideoPreview.vue` |
 | 图像平移缩放与裁剪坐标 | `src/components/ui/ZoomPane.vue`、`src/composables/element/useCanvasPositionConversion.ts` |
 | 图像比较、分割与同步缩放 | `src/renderer/extensions/vueNodes/widgets/components/WidgetImageCompare.vue`、`src/lib/litegraph/src/widgets/ImageCompareWidget.ts` |
-| 从素材或节点目录拖入画布 | `src/platform/assets/utils/assetDragUtil.ts`、`src/components/graph/NodeDragPreview.vue`、`src/lib/litegraph/src/LGraphCanvas.ts` |
+| 从素材或节点目录拖入画布 | `src/composables/node/useNodeDragToCanvas.ts`、`src/components/graph/NodeDragPreview.vue`、`src/services/litegraphService.ts`。AstroPhoto 两个侧栏入口共用 [拖放适配](../../src/frontend/src/host/nodeDrag.ts) |
 | 节点目录树、书签与键盘 | `src/components/common/TreeExplorerV2.vue`、`src/components/sidebar/tabs/nodeLibrary/NodeBookmarkTreeExplorer.vue` |
 | 自动补全、异步搜索与输入法 | `src/components/searchbox/v2/NodeSearchInput.vue`、`src/components/ui/select/useSelectSearch.ts` |
 | 工作流保存、未保存状态与撤销 | 宿主内部 `src/components/widgetHistory/WidgetHistoryButtons.vue` 仅作行为参考 |

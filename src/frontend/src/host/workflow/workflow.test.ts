@@ -1,8 +1,9 @@
+import { managedNodeTypes, parseSoftware, software } from '@/api/software'
 import type { ComfyApp } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { controller } from './workflow'
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { software.value = undefined; managedNodeTypes.clear(); vi.unstubAllGlobals() })
 
 async function setup() {
   const previous = { id: 'live', nodes: [{ id: 7 }], links: [[9, 7, 0, 8, 0, 'STRING']] }
@@ -182,4 +183,29 @@ it('requires confirmation to close and cannot rename a saved file', async () => 
   await expect(run('close_workflow', { canvas_id })).rejects.toThrow('DISCARD_CONFIRMATION_REQUIRED')
   await expect(run('update_workflow', { canvas_id: other, name: 'New' })).rejects.toThrow('SAVED_WORKFLOW')
   expect(store.closeWorkflow).not.toHaveBeenCalled()
+})
+
+it('keeps managed software unavailable during a failed status refresh and allows reads of the open graph', async () => {
+  const { run, nodes, canvas_id } = await setup()
+  const name = { en: 'Demo', zh: 'Demo' }
+  managedNodeTypes.add('Demo')
+  software.value = parseSoftware({ revision: 1, items: [
+    { id: 'demo', name, description: name, enabled: false, node_ids: ['Demo'], groups: [] },
+  ] })
+  expect(await run('list_node', { limit: 1 })).toMatchObject({ data: { total: 0, types: [] } })
+  await expect(run('get_node_definition', { type: 'Demo' })).rejects.toThrow('SOFTWARE_DISABLED')
+  await expect(run('add_node', { canvas_id, type: 'Demo' })).rejects.toThrow('SOFTWARE_DISABLED')
+  const workflow = { version: 1, nodes: [{ id: 3, type: 'Demo' }], links: [] }
+  await expect(run('create_workflow', { workflow })).rejects.toThrow('SOFTWARE_DISABLED')
+  await expect(run('update_workflow', { canvas_id, workflow: { ...workflow, nodes: [],
+    definitions: { subgraphs: [workflow] } } })).rejects.toThrow('SOFTWARE_DISABLED')
+  expect(nodes).toHaveLength(1)
+  expect(await run('list_workflow_nodes', { canvas_id })).toMatchObject({ ok: true })
+  software.value = undefined
+  expect(await run('list_node', {})).toMatchObject({ data: { total: 0 } })
+  await expect(run('get_node_definition', { type: 'Demo' })).rejects.toThrow('SOFTWARE_DISABLED')
+  software.value = parseSoftware({ revision: 2, items: [
+    { id: 'demo', name, description: name, enabled: true, node_ids: ['Demo'], groups: [] },
+  ] })
+  expect(await run('list_node', {})).toMatchObject({ data: { total: 1 } })
 })

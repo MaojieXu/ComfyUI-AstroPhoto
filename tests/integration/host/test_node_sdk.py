@@ -5,14 +5,14 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from astropy.io import fits
 
 from astrophoto.core.config.cache import CacheSettings
-from astrophoto.host.sdk_examples import examples, frames, image, result, source, transform
-from astrophoto.node_sdk import Batch, Input, Output, Parameter, Preview, Text, register
-from astrophoto.services.cache import CacheNode, CanvasCache, CanvasSnapshot
+from astrophoto.host.sdk_examples import examples, frames, image, read, result, source, transform
+from astrophoto.node_sdk import Batch, Input, NodeDefinition, Output, Parameter, Preview, Text, register
 from astrophoto.node_sdk.locales import export_locales
-from astrophoto.services.node_execution import execute_node
+from astrophoto.services.cache import CacheNode, CanvasCache, CanvasSnapshot
+from astrophoto.services.node_execution import Publication, execute_node
+from astrophoto.services.node_results import NodeResult
 
 entries = register(examples)
 
@@ -36,7 +36,7 @@ def test_registration_and_translations(tmp_path):
     with pytest.raises(ValueError):
         replace(source, outputs=(image, image))
     with pytest.raises(ValueError):
-        replace(transform, preview=Preview(image))
+        replace(transform, components=(Preview(image),))
     with pytest.raises(ValueError):
         replace(transform, execution=Batch(Input.image("missing", label=label)))
     with pytest.raises(ValueError):
@@ -62,14 +62,17 @@ def results(tmp_path):
 
 
 def test_trial_chain_formal_reuse_and_batch(results):
-    def run(i, preview=True, **kwargs):
+    def run(i: int, preview: bool = True, **kwargs: object) -> Publication:
         return execute_node(entries[1 if i == 4 else i - 1], results, 1, str(i), kwargs, preview)
 
     trial = run(1)
     first = run(2, image=trial.output(image))
     second = run(4, image=first.output(result))
     with results.acquire(second.output(result), formal=False) as path:
-        assert fits.getdata(path).shape == (16, 16)
+        pixels, header = read(path)
+        assert pixels.shape == (16, 16)
+        assert (header["APORIGW"], header["APORIGH"]) == (32, 32)
+        assert header["ROWORDER"] == "TOP-DOWN"
     with pytest.raises(RuntimeError):
         run(2, False, image=trial.output(image))
     full = run(1, False)
@@ -78,17 +81,19 @@ def test_trial_chain_formal_reuse_and_batch(results):
     assert run(2, image=full.output(image)) == processed
     other = run(2, image=full.output(image), factor=3)
     with results.acquire(other.output(result), formal=False) as path:
-        assert fits.getdata(path).shape == (16, 16)
+        assert read(path)[0].shape == (16, 16)
     with results.acquire(processed.output(result)) as path:
-        assert fits.getdata(path).shape == (32, 32)
+        assert read(path)[0].shape == (32, 32)
     batch = run(3, False, image=full.output(frames))
     members = batch.output(entries[2].outputs[0])
-    assert len(members) == 2
+    assert isinstance(members, tuple) and len(members) == 2
     for i, ref in enumerate(members):
         with results.acquire(ref) as path:
-            assert fits.getdata(path)[0, 0] == (2 + i) * 2
+            assert read(path)[0][0, 0] == (2 + i) * 2
+    full_image = full.output(image)
+    assert isinstance(full_image, NodeResult)
     with pytest.raises(ValueError, match="canvas"):
-        run(2, image=replace(full.output(image), canvas_id=99))
+        run(2, image=replace(full_image, canvas_id=99))
 
 
 def test_failed_batch_keeps_complete_generation(results):
@@ -120,11 +125,19 @@ def test_trial_invalidated_when_reused_formal_disappears(results):
     assert execute_node(entries[0], results, 1, "1", {}, True).kind == "preview"
 
 
+def test_readonly_resource_preview_can_only_reuse_formal_image_result(results):
+    with pytest.raises(ValueError, match="Run the upstream"):
+        execute_node(entries[0], results, 1, "1", {}, True, readonly=True)
+    assert results.used == 0
+    formal = execute_node(entries[0], results, 1, "1", {}, False)
+    assert execute_node(entries[0], results, 1, "1", {}, True, readonly=True) == formal
+
+
 def test_queued_source_cannot_replace_another_type(tmp_path):
     cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
     cache.start(frozenset(e.node.node_id for e in entries))
 
-    def sync(first):
+    def sync(first: NodeDefinition) -> int | None:
         return cache.sync(
             CanvasSnapshot(
                 canvas="SDK",

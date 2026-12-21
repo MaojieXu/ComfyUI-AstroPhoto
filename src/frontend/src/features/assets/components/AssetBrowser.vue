@@ -2,6 +2,9 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, toRefs, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Menu, type MenuItem } from '@/shared/ui'
+import { useNodeDrag } from '@/host/nodeDrag'
+import NodeDragPreview from '@/host/components/NodeDragPreview.vue'
+import { useHostNotifications } from '@/host/notifications'
 import type { TreeEntry } from '@/shared/components/comfyui/treeTypes'
 
 import ResourcePreview from '@/shared/components/comfyui/ResourcePreview.vue'
@@ -15,12 +18,15 @@ import TreeExplorerV2 from '@/shared/components/comfyui/TreeExplorerV2.vue'
 import RuntimeFeedback from '@/runtime/components/RuntimeFeedback.vue'
 import type { AssetFile, AssetSummary, MediaType, Owner, Sync } from '../model/types'
 import type { useAssetLibrary } from '../composables/useAssetLibrary'
+import { assetSource } from '../model/nodeSource'
 
 const props = defineProps<{
   owner: Owner; sync: Sync; library: ReturnType<typeof useAssetLibrary>; active: boolean; importOpen: boolean
 }>()
 const emit = defineEmits<{ batchEdit: []; startImport: []; combineImages: [] }>()
 const { t } = useI18n()
+const notify = useHostNotifications()
+const { start: startDrag, cancel: cancelDrag, preview: dragPreview } = useNodeDrag(() => notify?.('error', t('nodeSourceUnavailable')))
 const { active, importOpen } = toRefs(props)
 const { library } = props
 const { selectedId: selected, visibleTypes, categories: media } = library
@@ -102,10 +108,19 @@ function openNode(node: TreeEntry<LibraryRow>) {
   library.open(node.data.asset)
 }
 
+function dragAsset(node: TreeEntry<LibraryRow>, event: DragEvent) {
+  const asset = node.data?.asset
+  const target = props.owner.availableStorageTarget('assets')
+  if (!asset || selectingImages.value || !target) return event.preventDefault()
+  const id = asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource'
+  preview.value = undefined
+  startDrag(event, { id, title: asset.name, source: assetSource(target.instanceId, asset.id) })
+}
+
 function updatePreview(node: TreeEntry<LibraryRow> | undefined, anchor: EventTarget | null) {
   if (!node && preview.value?.anchor !== anchor) return
   const asset = node?.data?.asset ?? node?.data?.parent
-  if (!asset || !(anchor instanceof HTMLElement) || !active.value || !supported.value || filtersOpen.value || importOpen.value) {
+  if (dragPreview.value || !asset || !(anchor instanceof HTMLElement) || !active.value || !supported.value || filtersOpen.value || importOpen.value) {
     preview.value = undefined
     return
   }
@@ -115,6 +130,7 @@ function updatePreview(node: TreeEntry<LibraryRow> | undefined, anchor: EventTar
 watch([active, supported, selected, filtersOpen, importOpen, library.expanded, tree], () => {
   preview.value = undefined
 })
+watch([active, supported, selected, importOpen, selectingImages, library.instance], cancelDrag)
 
 const listElement = useTemplateRef('listElement')
 let listOffset = 0
@@ -186,6 +202,7 @@ onScopeDispose(disconnectSentinels)
 </script>
 
 <template>
+  <NodeDragPreview v-if="dragPreview" v-bind="dragPreview" />
   <div v-show="!selected" class="asset-tools">
     <ResourceToolbar v-model:query="library.query.value" :placeholder="t('assetSearchShort')" :disabled="!supported">
       <template #filter>
@@ -219,6 +236,7 @@ onScopeDispose(disconnectSentinels)
     <p v-if="!supported" class="px-3 py-2 text-muted-foreground">{{ t('assetUnavailable') }}</p>
     <div v-else ref="listElement" class="asset-tree resource-browser" data-tree-scroll>
       <TreeExplorerV2 v-model:expanded-keys="library.expanded.value" :root :aria-label="t('assetLibrary')" @node-click="openNode"
+        :drag-node="selectingImages ? undefined : dragAsset" :can-drag="node => !!node.data?.asset"
         @preview="updatePreview">
         <template #label="{ node }">
           <span :data-asset-key="node.key" :class="{ 'text-muted-foreground': node.data?.frame?.file.excluded }">{{ node.label }}</span>
@@ -265,6 +283,8 @@ onScopeDispose(disconnectSentinels)
 .asset-tools :deep(.ap-toolbar) { padding-inline: 0; }
 .asset-tools { flex: none; min-width: 0; }
 .asset-tree.resource-browser { margin-inline: 0; min-height: 0; flex: 1; overflow: auto; }
+.asset-tree :deep([draggable="true"]) { cursor: grab; }
+.asset-tree :deep([draggable="true"]:active) { cursor: grabbing; }
 .asset-state { padding-inline: 1rem; color: var(--muted-foreground); }
 .page-sentinel { height: 1px; }
 </style>

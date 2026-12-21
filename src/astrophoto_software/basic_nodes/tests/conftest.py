@@ -7,8 +7,6 @@ import pytest
 from astropy.io import fits
 from scipy.ndimage import gaussian_filter
 
-from tests.support.host_doubles import extension  # noqa: F401
-
 
 @pytest.fixture
 def graph(tmp_path):
@@ -33,8 +31,9 @@ def execute(graph):
     svc, _ = graph
 
     def run(name, *, key="4", checkpoint=lambda: None, **inputs):
-        return execute_node(svc.registry[name], inputs, svc.storage, node_id=key,
-                            metadata={"workflow": {"id": "astro"}}, checkpoint=checkpoint).values
+        return execute_node(
+            svc.registry[name], inputs, svc.storage, node_id=key, metadata={"workflow": {"id": "astro"}}, checkpoint=checkpoint
+        ).values
 
     return run
 

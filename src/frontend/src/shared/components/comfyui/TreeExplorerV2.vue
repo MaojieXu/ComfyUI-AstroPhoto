@@ -21,7 +21,7 @@
         >
           <TreeExplorerV2Node
             :style="{ height: rowHeight + 'px', boxSizing: 'border-box' }"
-            :draggable="dragNode && item.value.type === 'node' ? true : undefined"
+            :draggable="dragNode && item.value.type === 'node' && (canDrag?.(item.value as TreeEntry<T>) ?? true) ? true : undefined"
             @dragstart="dragNode?.(item.value as TreeEntry<T>, $event)"
             @pointerenter="preview(item.value as TreeEntry<T>, $event)"
             @focusin="preview(item.value as TreeEntry<T>, $event)"
@@ -60,6 +60,7 @@ import TreeExplorerV2Node from './TreeExplorerV2Node.vue'
 defineProps<{
   root: TreeEntry<T>
   dragNode?: (node: TreeEntry<T>, event: DragEvent) => void
+  canDrag?: (node: TreeEntry<T>) => boolean
 }>()
 const expandedKeys = defineModel<string[]>('expandedKeys', { required: true })
 const emit = defineEmits<{

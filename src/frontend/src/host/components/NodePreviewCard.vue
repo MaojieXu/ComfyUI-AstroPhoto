@@ -2,8 +2,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { nodePreview } from '@/host/nodePreview'
-import zhDefinitions from '../../../../../../../locales/zh/nodeDefs.json'
+import { nodePreview } from '../nodePreview'
+import zhDefinitions from '../../../../../locales/zh/nodeDefs.json'
 
 const props = defineProps<{ id: string; title: string; details?: boolean }>()
 const { locale, t } = useI18n()

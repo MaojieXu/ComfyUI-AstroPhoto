@@ -1,6 +1,7 @@
 // Adapted from Comfy-Org/ComfyUI_frontend c62d747 workflowService.openWorkflow
 // and ChangeTracker (GPL-3.0). The host owns tabs, graph snapshots and history.
 import type { ComfyApp } from '@comfyorg/comfyui-frontend-types'
+import { available } from '@/api/software'
 import { isRecord } from '@/api/errors'
 import { applyEdits, catalog, required, type Args } from './graph'
 
@@ -93,6 +94,10 @@ export function controller(app: ComfyApp) {
     if (state != null && !official(state)) throw new Error('INVALID_WORKFLOW')
     if (state) {
       const types = required(window.LiteGraph?.registered_node_types, 'REGISTRY_UNAVAILABLE')
+      if (state.nodes.some(node => !available(node.type))
+        || state.definitions?.subgraphs?.some(group => isRecord(group) && Array.isArray(group.nodes)
+          && group.nodes.some((node: unknown) => isRecord(node) && typeof node.type === 'string' && !available(node.type))))
+        throw new Error('SOFTWARE_DISABLED')
       const subgraphs = new Set(state.definitions?.subgraphs?.map(subgraph => subgraph.id))
       if (state.nodes.some(node => !Object.hasOwn(types, node.type) && !subgraphs.has(node.type)))
         throw new Error('UNKNOWN_NODE_TYPE')

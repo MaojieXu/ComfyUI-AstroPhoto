@@ -109,13 +109,17 @@ export function useAssetImportDetails(
     if (prefillLoaded || appendTarget || value.state === 'checking') return
     // The backend projects these values separately from the request it will commit.
     prefillLoaded = true
-    prefilled = value.initial_values
-    const initial = prefilled
+    loadFields(value.initial_values)
+  }
+
+  function loadFields(initial: ImportPlan['initial_values']) {
+    prefilled = initial
     if (!initial) {
       role.value = 'unknown'
       return
     }
     if (initial.frame_type !== undefined) frameType.value = initial.frame_type ?? ''
+    historical.value = initial.historical === true
     role.value = initial.role ?? 'unknown'
     if (initial.notes !== undefined) notes.value = initial.notes ?? ''
     if (initial.capture_fields) {
@@ -143,7 +147,7 @@ export function useAssetImportDetails(
   }
 
   return {
-    input, applyPrefill, planEdited,
+    input, applyPrefill, loadFields, planEdited,
     fields: {
       name, frameType, role, targetName, capturedAt, notes, exposure, gain, offset, iso, temperature, bin,
       focalLength, fNumber, cameraId, primaryOpticsId, equipmentSetupId, filterId, isCalibrated,

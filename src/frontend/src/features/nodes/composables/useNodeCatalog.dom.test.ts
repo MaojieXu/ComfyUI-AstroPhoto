@@ -1,3 +1,4 @@
+import { parseSoftware, software } from '@/api/software'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue'
 import { expect, it, vi } from 'vitest'
@@ -111,4 +112,23 @@ it('retries a failed first load on return and supersedes a pending read on recon
   expect(load.mock.calls[1][0].aborted).toBe(true)
   await flushPromises()
   expect(catalog.visible.value).toHaveLength(2)
+})
+
+it('updates search and favorite candidates without changing the source or query', async () => {
+  const load = vi.fn(async () => items)
+  const { catalog } = await render(load)
+  catalog.searchQuery.value = 'first'
+  const name = { en: 'Demo', zh: 'Demo' }
+  try {
+    software.value = parseSoftware({ revision: 1, items: [
+      { id: 'demo', enabled: false, name, description: name, groups: [], node_ids: ['A'] },
+    ] })
+    expect(catalog.visible.value).toEqual([])
+    software.value = parseSoftware({ revision: 2, items: [] })
+    expect(catalog.visible.value.map(node => node.id)).toEqual(['A'])
+    expect(catalog.searchQuery.value).toBe('first')
+    expect(load).toHaveBeenCalledOnce()
+  } finally {
+    software.value = undefined
+  }
 })

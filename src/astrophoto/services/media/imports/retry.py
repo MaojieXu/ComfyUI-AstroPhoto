@@ -83,6 +83,13 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
     preview_ids = {unit: data.preview_id or rows[0][1].get("source_preview_id") or original_preview for unit, rows in retry_rows.items()}
     plans = {key: _retry_source_plan(runtime, key) for key in dict.fromkeys(preview_ids.values())}
     base_plan = plans[preview_ids[data.unit_indices[0]]]
+    # These sources were pinned only for the original scheduled job. Re-running
+    # the node obtains fresh references rather than queuing paths from an old canvas.
+    if not data.preview_id and any(
+        plan.origin == "workflow" and any(entry.path.is_relative_to(runtime.files.layout.root / "cache") for entry in plan.entries)
+        for plan in plans.values()
+    ):
+        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"})
     # Bound previews already carry the operation's original write target, metadata and equipment.
     request_data = base_plan.request
     new_units: dict[int, list[_Entry]] = {}

@@ -87,8 +87,14 @@ export function createApiClient(transport: Transport, guard?: RequestGuard) {
     }, { timeoutMs: null, ...options }, options.parse)
   }
 
-  function binary(path: string, options: RequestOptions = {}) {
-    return request(path, options, 'GET', () => send(transport, path, { method: 'GET' }, options, async response => {
+  function binary(path: string, options: RequestOptions & { body?: object } = {}) {
+    const method = options.body === undefined ? 'GET' : 'POST'
+    const init: RequestInit = { method }
+    if (options.body !== undefined) {
+      init.headers = { 'Content-Type': 'application/json' }
+      init.body = JSON.stringify(options.body)
+    }
+    return request(path, options, method, () => send(transport, path, init, options, async response => {
       try {
         return { blob: await response.blob(), headers: response.headers }
       } catch (cause) {

@@ -136,6 +136,9 @@ export function observeCanvases(
   schedule()
   return {
     schedule,
+    owner(id: number) {
+      return store.openWorkflows.find(workflow => tracked.get(workflow)?.id === id)
+    },
     async scope() {
       const workflow = store.activeWorkflow
       if (!workflow || store.isBusy || host.configuringGraph) throw new Error('Canvas unavailable')

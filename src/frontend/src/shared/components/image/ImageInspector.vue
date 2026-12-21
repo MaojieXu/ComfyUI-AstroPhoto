@@ -1,0 +1,471 @@
+<script setup lang="ts">
+import { computed, ref, useId, watch, type CSSProperties } from 'vue'
+import type { Picture, ViewProps } from '@/contracts/nodeEditor'
+import { Button } from '@/shared/ui'
+
+const props = defineProps<ViewProps>()
+defineSlots<{
+  parameters(): unknown
+  toolbar(): unknown
+  editor(props: { zoom: number }): unknown
+}>()
+
+type Mode = 'side' | 'wipe' | 'single'
+type Side = 'before' | 'after'
+const modes: Mode[] = ['side', 'wipe', 'single']
+const labels = {
+  side: ['并排', 'Side by side'], wipe: ['滑动对比', 'Wipe'], single: ['单图', 'Single'],
+  before: ['处理前', 'Before'], after: ['处理后', 'After'], close: ['关闭', 'Close'],
+  fit: ['适应窗口', 'Fit'], native: ['预览原始像素大小', 'Native preview pixels'],
+  zoomIn: ['放大', 'Zoom in'], zoomOut: ['缩小', 'Zoom out'],
+  resize: ['调整窗口大小', 'Resize window'], split: ['调整预览与参数区大小', 'Resize preview and parameters'],
+  empty: ['暂无预览图像', 'No preview image'], loading: ['正在加载预览…', 'Loading preview…'],
+  unaligned: ['图像未对齐，可并排比较。', 'Images are unaligned. Side-by-side comparison is available.'],
+  parameters: ['参数', 'Parameters'],
+}
+const label = (key: keyof typeof labels) => labels[key][props.zh ? 0 : 1]
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+const titleId = useId()
+const stageId = useId()
+const dialog = ref<HTMLDialogElement>()
+const layout = ref<HTMLElement>()
+const stage = ref<HTMLElement>()
+const narrow = ref(false)
+const stageSize = ref({ width: 0, height: 0 })
+const windowSize = ref<{ width: number; height: number }>()
+const share = ref(73)
+const narrowShare = ref(58)
+const split = computed({
+  get: () => narrow.value ? narrowShare.value : share.value,
+  set: value => {
+    if (narrow.value) narrowShare.value = value
+    else share.value = value
+  },
+})
+const mode = ref<Mode>('side')
+const single = ref<Side>('after')
+const divider = ref(50)
+const native = ref(false)
+const zoom = ref(1)
+const pan = ref({ x: 0, y: 0 })
+const space = ref(false)
+const selected = computed(() => props.state.sources[props.state.selected])
+const input = computed(() => selected.value?.direction === 'input')
+const after = computed(() => props.state.image)
+const before = computed(() => input.value ? undefined : props.state.before)
+const paired = computed(() => !!(before.value && after.value))
+const aligned = computed(() => {
+  const first = before.value
+  const second = after.value
+  return !!(first && second && (second.placement ||
+    (!first.independent && !second.independent &&
+      first.original[0] === second.original[0] && first.original[1] === second.original[1])))
+})
+const activeMode = computed<Mode>(() => !paired.value ? 'single' : mode.value === 'wipe' && !aligned.value ? 'side' : mode.value)
+const panes = computed(() => {
+  const sides: Side[] = activeMode.value !== 'single' ? ['before', 'after'] : [paired.value ? single.value : 'after']
+  return sides.map(side => ({ side, image: side === 'before' ? before.value : after.value }))
+})
+
+function fit() {
+  native.value = false
+  zoom.value = 1
+  pan.value = { x: 0, y: 0 }
+}
+
+function scale(factor: number) {
+  zoom.value = clamp(zoom.value * factor, 0.1, 50)
+}
+
+function sideLabel(side: Side) {
+  if (side === 'after') return selected.value?.label ?? label(side)
+  const source = props.state.sources[props.state.comparison]
+  if (source) return source.label
+  return props.state.mode === 'none' ? (props.zh ? '标准拉伸' : 'Normal stretch') : (props.zh ? '无拉伸' : 'Linear')
+}
+
+function planeStyle(image: Picture): CSSProperties {
+  const basis = (activeMode.value !== 'single' && aligned.value ? before.value : image) ?? image
+  const availableWidth = stageSize.value.width / (activeMode.value === 'side' ? 2 : 1)
+  const fitScale = Math.min(availableWidth / basis.width, stageSize.value.height / basis.height)
+  const factor = zoom.value * (native.value ? 1 : fitScale)
+  return {
+    width: basis.width * factor + 'px',
+    height: basis.height * factor + 'px',
+    transform: `translate(calc(-50% + ${pan.value.x}px), calc(-50% + ${pan.value.y}px))`,
+  }
+}
+
+const placement = computed<CSSProperties | undefined>(() => {
+  const rectangle = after.value?.placement
+  if (!rectangle || !before.value || activeMode.value === 'single') return
+  const [x, y, width, height] = rectangle
+  const [originalWidth, originalHeight] = before.value.original
+  return {
+    left: x / originalWidth * 100 + '%', top: y / originalHeight * 100 + '%',
+    width: width / originalWidth * 100 + '%', height: height / originalHeight * 100 + '%',
+  }
+})
+
+type Drag = {
+  id: number
+  target: HTMLElement
+  move: (event: PointerEvent) => void
+}
+let drag: Drag | undefined
+
+function stopDrag(event?: PointerEvent) {
+  if (!drag || (event && event.pointerId !== drag.id)) return
+  const { id, target } = drag
+  drag = undefined
+  if (target.hasPointerCapture(id)) target.releasePointerCapture(id)
+}
+
+function startDrag(event: PointerEvent, move: Drag['move']) {
+  if (drag || !event.isPrimary || (event.button !== 0 && event.button !== 1)) return
+  const target = event.currentTarget as HTMLElement
+  event.preventDefault()
+  target.setPointerCapture(event.pointerId)
+  drag = { id: event.pointerId, target, move }
+}
+
+function moveDrag(event: PointerEvent) {
+  if (drag?.id === event.pointerId) drag.move(event)
+}
+
+function startPan(event: PointerEvent) {
+  if (event.target instanceof Element &&
+    event.target.closest('.wipe-handle, button, input, select, textarea')) return
+  if (event.target instanceof Element && event.target.closest('.editor') &&
+    event.button !== 1 && !space.value) return
+  const { clientX, clientY } = event
+  const origin = pan.value
+  startDrag(event, next => {
+    pan.value = { x: origin.x + next.clientX - clientX, y: origin.y + next.clientY - clientY }
+  })
+  if (drag?.target === event.currentTarget) event.stopPropagation()
+}
+
+function startWipe(event: PointerEvent) {
+  const bounds = stage.value?.getBoundingClientRect()
+  if (!bounds?.width) return
+  const handle = event.currentTarget as HTMLElement
+  handle.focus()
+  startDrag(event, next => {
+    divider.value = clamp((next.clientX - bounds.left) / bounds.width * 100, 0, 100)
+  })
+}
+
+function resizeSplit(event: PointerEvent) {
+  const bounds = layout.value?.getBoundingClientRect()
+  if (!bounds) return
+  const handle = event.currentTarget as HTMLElement
+  handle.focus()
+  const vertical = narrow.value
+  const value = split.value
+  startDrag(event, next => {
+    const delta = vertical ? next.clientY - event.clientY : next.clientX - event.clientX
+    split.value = clamp(value + delta / (vertical ? bounds.height : bounds.width) * 100, 25, 80)
+  })
+}
+
+function sliderKey(event: KeyboardEvent, value: number, step: number, min: number, max: number, vertical = false) {
+  if (event.key === 'Home') value = min
+  else if (event.key === 'End') value = max
+  else if (event.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) value -= step
+  else if (event.key === (vertical ? 'ArrowDown' : 'ArrowRight')) value += step
+  else return
+  event.preventDefault()
+  return clamp(value, min, max)
+}
+
+function nativeSize() {
+  fit()
+  native.value = true
+  props.actions.native()
+}
+
+function resizeWindow(event: PointerEvent) {
+  const bounds = dialog.value?.getBoundingClientRect()
+  if (!bounds) return
+  startDrag(event, next => {
+    windowSize.value = {
+      width: bounds.width + next.clientX - event.clientX,
+      height: bounds.height + next.clientY - event.clientY,
+    }
+  })
+}
+
+function close() {
+  props.actions.inspect(false)
+}
+
+function keydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+  }
+  if (event.code === 'Space' && event.target instanceof Element &&
+    !event.target.closest('button, input, select, textarea, [contenteditable], [role="slider"]')) {
+    event.preventDefault()
+    space.value = true
+  }
+}
+
+watch(stage, (element, _, cleanup) => {
+  if (!element) return
+  const observer = new ResizeObserver(([entry]) => {
+    stageSize.value = { width: entry.contentRect.width, height: entry.contentRect.height }
+  })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
+watch(dialog, (element, _, cleanup) => {
+  if (!element) return
+  const previous = document.activeElement
+  const media = window.matchMedia('(max-width: 600px)')
+  const updateNarrow = () => { narrow.value = media.matches }
+  const keyup = (event: KeyboardEvent) => { if (event.code === 'Space') space.value = false }
+  const blur = () => { space.value = false; stopDrag() }
+  updateNarrow()
+  media.addEventListener('change', updateNarrow)
+  window.addEventListener('keyup', keyup)
+  window.addEventListener('blur', blur)
+  element.show()
+  cleanup(() => {
+    blur()
+    media.removeEventListener('change', updateNarrow)
+    window.removeEventListener('keyup', keyup)
+    window.removeEventListener('blur', blur)
+    element.close()
+    if (previous instanceof HTMLElement && previous.isConnected && !element.contains(previous)) previous.focus()
+  })
+}, { flush: 'post' })
+
+watch(() => props.state.selected, () => {
+  fit()
+  single.value = 'after'
+})
+</script>
+
+<template>
+  <Teleport to="body">
+    <dialog
+      v-if="state.inspector" ref="dialog" class="astrophoto-ui image-inspector"
+      :aria-labelledby="titleId"
+      :style="windowSize && !narrow ? { width: windowSize.width + 'px', height: windowSize.height + 'px' } : undefined"
+      @cancel.prevent="close" @keydown.stop="keydown" @keyup.stop="event => { if (event.code === 'Space') space = false }"
+      @pointerdown.stop @pointermove.stop="moveDrag" @pointerup.stop="stopDrag"
+      @pointercancel.stop="stopDrag" @lostpointercapture="stopDrag" @wheel.stop
+    >
+      <header class="inspector-header">
+        <strong :id="titleId">{{ title }}</strong>
+        <Button type="button" variant="secondary" size="icon" autofocus :aria-label="label('close')" @click="close">
+          <i class="icon-[lucide--x]" aria-hidden="true" />
+        </Button>
+      </header>
+      <div ref="layout" class="layout" :class="{ narrow }" :style="{ '--preview-share': split + '%' }">
+        <section class="view">
+          <div class="toolbar">
+            <template v-if="paired">
+              <Button
+                v-for="item in modes" :key="item" type="button" size="sm"
+                :variant="activeMode === item ? 'primary' : 'secondary'" :aria-pressed="activeMode === item"
+                :disabled="item === 'wipe' && !aligned" @click="mode = item"
+              >{{ label(item) }}</Button>
+              <Button v-if="activeMode === 'single'" type="button" size="sm" variant="secondary"
+                @click="single = single === 'before' ? 'after' : 'before'"
+              >{{ label(single === 'before' ? 'after' : 'before') }}</Button>
+            </template>
+            <slot name="toolbar" />
+          </div>
+          <div
+            :id="stageId" ref="stage" class="stage" :class="{ side: activeMode === 'side' }"
+            @pointerdown.capture="startPan" @dragstart.prevent
+            @wheel.prevent="event => { if (event.deltaY) scale(event.deltaY < 0 ? 1.12 : 1 / 1.12) }"
+          >
+            <div v-for="{ side, image } in panes" :key="side" class="pane"
+              :class="{ 'wipe-layer': activeMode === 'wipe' && side === 'after' }"
+              :style="activeMode === 'wipe' && side === 'after' ? { clipPath: 'inset(0 0 0 ' + divider + '%)' } : undefined"
+            >
+              <template v-if="image">
+                <div class="plane" :style="planeStyle(image)">
+                  <img v-if="side === 'after' && placement" :src="before?.url" alt="" draggable="false" />
+                  <img :src="image.url" :alt="input ? selected?.label : sideLabel(side)"
+                    :style="side === 'after' ? placement : undefined" draggable="false"
+                  >
+                  <div v-if="side === 'after' && input && $slots.editor" class="editor">
+                    <slot name="editor" :zoom="zoom" />
+                  </div>
+                </div>
+                <span v-if="paired" class="image-label" :class="{ end: activeMode === 'wipe' && side === 'after' }">{{ sideLabel(side) }}</span>
+              </template>
+              <span v-else class="empty">{{ state.busy ? label('loading') : label('empty') }}</span>
+            </div>
+            <div v-if="activeMode === 'wipe'" class="wipe-handle" :style="{ left: divider + '%' }"
+              role="slider" tabindex="0" :aria-label="label('wipe')" :aria-valuenow="Math.round(divider)"
+              :aria-valuemin="0" :aria-valuemax="100" :aria-controls="stageId"
+              @pointerdown="startWipe" @keydown="divider = sliderKey($event, divider, 2, 0, 100) ?? divider"
+            />
+          </div>
+          <div class="view-footer">
+            <small v-if="paired && !aligned">{{ label('unaligned') }}</small>
+            <div class="zoom">
+              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomOut')" @click="scale(0.8)">−</Button>
+              <Button type="button" size="sm" :variant="native ? 'primary' : 'secondary'"
+                :aria-label="label('native')" :title="label('native')" :aria-pressed="native"
+                @click="nativeSize"
+              >{{ Math.round(zoom * 100) }}%</Button>
+              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomIn')" @click="scale(1.25)">+</Button>
+              <Button type="button" size="sm" variant="secondary" @click="fit">{{ label('fit') }}</Button>
+            </div>
+          </div>
+        </section>
+        <div class="split" role="separator" tabindex="0" :aria-label="label('split')"
+          :aria-orientation="narrow ? 'horizontal' : 'vertical'" :aria-controls="stageId"
+          :aria-valuemin="25" :aria-valuemax="80" :aria-valuenow="Math.round(split)"
+          @pointerdown="resizeSplit" @keydown="split = sliderKey($event, split, 3, 25, 80, narrow) ?? split"
+        />
+        <section class="parameters" :aria-label="label('parameters')">
+          <slot name="parameters" />
+          <small v-if="state.status" role="status">{{ state.status }}</small>
+        </section>
+      </div>
+      <button v-if="!narrow" type="button" class="window-resize" tabindex="-1" :aria-label="label('resize')"
+        @pointerdown="resizeWindow" @dblclick="windowSize = undefined"
+      />
+    </dialog>
+  </Teleport>
+</template>
+
+<style scoped>
+.image-inspector {
+  position: fixed;
+  inset: 2dvh auto auto 2vw;
+  z-index: 1500;
+  box-sizing: border-box;
+  width: 96vw;
+  height: 96dvh;
+  min-width: min(480px, 96vw);
+  min-height: min(360px, 96dvh);
+  max-width: 96vw;
+  max-height: 96dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border, #555);
+  border-radius: 12px;
+  color: var(--foreground, #eee);
+  background: var(--background, #202020);
+  box-shadow: 0 12px 48px #0008;
+}
+.image-inspector[open] { display: flex; flex-direction: column; }
+.inspector-header, .toolbar, .view-footer, .zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.inspector-header {
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border, #555);
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, var(--preview-share)) 10px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+}
+.layout.narrow {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, var(--preview-share)) 10px minmax(0, 1fr);
+}
+.view {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.toolbar, .view-footer { flex-wrap: wrap; }
+.zoom { margin-inline-start: auto; }
+.stage {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: 6px;
+  background: #101010;
+  color: #eee;
+  touch-action: none;
+  user-select: none;
+}
+.stage.side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pane { position: relative; overflow: hidden; cursor: grab; }
+.pane:active { cursor: grabbing; }
+.side .pane + .pane { box-shadow: inset 1px 0 var(--border, #555); }
+.wipe-layer { position: absolute; inset: 0; background: #101010; }
+.plane { position: absolute; top: 50%; left: 50%; }
+.plane img, .editor { position: absolute; inset: 0; }
+.plane img { width: 100%; height: 100%; max-width: none; pointer-events: none; }
+.image-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #000b;
+  pointer-events: none;
+}
+.image-label.end { left: auto; right: 8px; }
+.empty { display: grid; height: 100%; place-items: center; }
+.wipe-handle {
+  position: absolute;
+  inset-block: 0;
+  width: 18px;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+}
+.wipe-handle::before {
+  display: block;
+  width: 2px;
+  height: 100%;
+  margin: auto;
+  background: #fff;
+  content: '';
+}
+.split { cursor: col-resize; touch-action: none; }
+.split::before {
+  display: block;
+  width: 2px;
+  height: 100%;
+  margin: auto;
+  background: var(--border, #555);
+  content: '';
+}
+.narrow .split { display: flex; cursor: row-resize; }
+.narrow .split::before { width: 100%; height: 2px; }
+.split:focus-visible, .wipe-handle:focus-visible { outline: 2px solid var(--ring, #8bc1ff); outline-offset: -2px; }
+.parameters {
+  min-width: 0;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border, #555);
+  border-radius: 6px;
+}
+.window-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(135deg, transparent 50%, var(--border, #555) 50%);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+</style>

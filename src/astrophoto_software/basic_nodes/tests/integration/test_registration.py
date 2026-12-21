@@ -1,56 +1,44 @@
-"""Check the software registration and declared astronomy controls."""
+"""Match SDK projections to the installed bundle and generated host locales."""
+
+import json
+from pathlib import Path
 
 import pytest
 
-from astrophoto.software.bundles import get_software_bundles
+from astrophoto.host.bundles import installed_bundles
+from astrophoto.node_sdk import Preview, register
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-from astrophoto_software.basic_nodes.registry import GROUPS, NAME
+from astrophoto_software.basic_nodes.registry import GROUPS
 
-from ..cases import ALL, AUX, DEFAULTS
+from ..cases import DEFAULTS
 
-
-def test_single_bundle_inventory():
-    assert BasicNodesBundle in get_software_bundles()
-    entries = BasicNodesBundle.registrations
-    assert {entry.bundle_id for entry in entries} == {"basic_nodes"}
-    assert len(BasicNodesBundle.nodes) == 25
-    assert len({entry.node_id for entry in entries}) == 43
-    assert set(ALL) == {entry.node_id for entry in entries if entry.node.node_id in DEFAULTS}
+entries = register(BasicNodesBundle)
+locales = Path(__file__).resolve().parents[5] / "locales/zh"
+definitions = json.loads((locales / "nodeDefs.json").read_text(encoding="utf-8"))
 
 
-def test_registry_controls_order_and_batch_categories(extension):
-    assert BasicNodesBundle.category_labels == (NAME, *((en, zh) for en, zh, _ in GROUPS))
+def test_registry_controls_order_and_batch_categories():
+    assert BasicNodesBundle in installed_bundles()
+    labels = json.loads((locales / "main.json").read_text(encoding="utf-8"))["nodeCategories"]
     expected = []
-    for en, zh, nodes in GROUPS:
-        assert en and zh and nodes
+    for category, nodes in GROUPS:
+        assert labels[category.en] == category.zh
         for node in nodes:
-            path = f"AstroPhoto/{NAME[0]}/{en}"
-            expected.append((node.node_id, path))
-            if node.execution:
-                expected.append((node.execution.node_id or node.node_id + "Batch", path))
-    schemas = [entry.node_type.define_schema() for entry in BasicNodesBundle.registrations]
-    assert [(schema.node_id, schema.category) for schema in schemas] == expected
+            expected.extend([(node.node_id, category), (node.node_id + "Batch", category)])
+    assert [(entry.node.node_id, entry.node.category) for entry in entries] == expected
 
 
-@pytest.mark.parametrize("name", ALL)
-def test_schema(extension, name):
-    entry = next(item for item in BasicNodesBundle.registrations if item.node_id == name)
-    base = name.removesuffix("Batch")
-    batch = name != base
-    schema = entry.node_type.define_schema()
-    info = entry.describe()
-    zh = entry.describe("zh-CN")
-    assert schema.node_id == name
-    expected = ["result"] + ([AUX[base]] if base in AUX else [])
-    assert [p["id"] for p in info["outputs"]] == expected
-    assert all(p["type"] == ("FOLDER_PATH" if batch else "IMAGE_PATH") for p in info["outputs"])
-    assert info["inputs"][0]["type"] == ("FOLDER_PATH" if batch or base.endswith("Stack") else "IMAGE_PATH")
-    if base == "AstroPhotoStarAlignment":
-        assert info["inputs"][1]["type"] == "IMAGE_PATH"
-    assert tuple(p.default for p in entry.node.parameters) == DEFAULTS[base]
-    fields = {field.id for field in schema.inputs}
-    for field in entry.node.parameters:
-        assert field.id in fields
-        en_field, zh_field = (next(p for p in desc["parameters"] if p["id"] == field.id) for desc in (info, zh))
-        assert zh_field["tuning"] and zh_field["tuning"] != en_field["tuning"]
-    assert info["components"]
+@pytest.mark.parametrize("entry", entries, ids=lambda e: e.node.node_id)
+def test_schema(entry):
+    name = entry.node.node_id
+    assert entry.bundle.id == "basic_nodes"
+    assert definitions[name] == entry.locale()
+    kind = "sequence" if entry.batch else "image"
+    assert [(p.id, p.kind) for p in entry.inputs] == [("image", kind)]
+    assert [(p.id, p.kind) for p in entry.outputs] == [("result", kind)]
+    assert tuple(p.default for p in entry.node.parameters) == {**DEFAULTS, "AstroPhotoMultiplyPixels": (2.0,)}[name.removesuffix("Batch")]
+    assert all(p.description.en and p.description.zh for p in entry.node.parameters)
+    preview = next(component for component in entry.components if isinstance(component, Preview))
+    assert preview.sources == (entry.node.inputs[0], entry.node.outputs[0])
+    assert preview.default is entry.node.outputs[0]
+    assert entry.node.outputs[0].display_range == (None if name.startswith("AstroPhotoMultiplyPixels") else (0.0, 1.0))

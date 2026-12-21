@@ -27,6 +27,7 @@ export { default as MenuRadioGroup } from '@comfyorg/design-system/menu/MenuRadi
 export { menuContentClass, menuItemClass } from '@comfyorg/design-system/lib/menu/menuStyles'
 export type { MenuItem } from '@comfyorg/design-system/lib/menu/types'
 export {
+  DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
   DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuSeparator,
   ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger, ContextMenuContent,

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@/shared/ui'
 
 import type { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
+import SoftwarePage from './SoftwarePage.vue'
 import EnvironmentPage from './EnvironmentPage.vue'
 
 defineProps<{ page: 'settings' | 'software' | 'environment'; owner: ReturnType<typeof useRuntimeStatus> }>()
@@ -17,6 +18,7 @@ onMounted(() => heading.value?.focus({ preventScroll: true }))
 
 <template>
   <EnvironmentPage v-if="page === 'environment'" ref="environment" :owner @back="$emit('back')" @cancel="$emit('cancel')" />
+  <SoftwarePage v-else-if="page === 'software'" :owner @back="$emit('back')" />
   <section v-else class="ap-panel">
     <header ref="heading" class="ap-toolbar" tabindex="-1">
       <div class="ap-tools">
@@ -24,8 +26,7 @@ onMounted(() => heading.value?.focus({ preventScroll: true }))
         <h3 class="ap-heading">{{ t(page) }}</h3>
       </div>
     </header>
-    <p v-if="page === 'software'">{{ t('softwarePending') }}</p>
-    <button v-else class="row" @click="$emit('openEnvironment')">
+    <button class="row" @click="$emit('openEnvironment')">
       <span>{{ t('environment') }}<small>{{ t('envHint') }}</small></span>
       <i class="icon-[lucide--chevron-right]" aria-hidden="true" />
     </button>

@@ -6,11 +6,13 @@ from ..app import Application
 from .router import Route
 from .routes import asset_preview, assets, cache, equipment, equipment_setups, media, media_management, projects
 from .routes.environment import environment_routes
+from .routes.node_preview import routes as node_preview_routes
+from .routes.software import software_routes
 from .routes.status import runtime_routes
 from .routes.workflow import workflow_routes
 
 _GROUPS = {
-    "canvas_cache": cache.routes,
+    "canvas_cache": lambda: [*cache.routes(), *node_preview_routes()],
     "equipment": equipment.routes,
     "equipment_setups": equipment_setups.routes,
     "asset_statistics": assets.statistics_routes,
@@ -30,7 +32,7 @@ _GROUPS = {
 }
 
 
-def build_routes(app: Application, *, extra: Sequence[Route] = (), groups: Sequence[str] | None = None) -> list[Route]:
+def build_routes[T](app: Application[T], *, extra: Sequence[Route] = (), groups: Sequence[str] | None = None) -> list[Route]:
     """Publish capabilities only for complete groups installed in this batch."""
     selected = tuple(_GROUPS) if groups is None else tuple(groups)
     if not app.production_services:
@@ -40,5 +42,7 @@ def build_routes(app: Application, *, extra: Sequence[Route] = (), groups: Seque
     if {"assets", "asset_import", "tasks"}.issubset(selected):
         capabilities += ("asset_append", "asset_library_copy")
     settings = environment_routes(app.environment) if app.environment else []
+    if app.environment:
+        settings.extend(software_routes(app.software))
     bridge = workflow_routes(app.workflow) if app.workflow else []
     return [*runtime_routes(app, capabilities), *settings, *business, *bridge, *extra]

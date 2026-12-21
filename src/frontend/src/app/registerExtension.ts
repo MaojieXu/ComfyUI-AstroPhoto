@@ -1,10 +1,20 @@
+import { loadSoftware, managedNodeTypes, software } from '@/api/software'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
-import { mountNode } from '@/host/nodeWidgets'
-import { isRecord } from '@/api/errors'
+import NodeResourceControls from '@/features/nodeEditor/NodeResourceControls.vue'
+import NodeSourcePicker from '@/features/assets/components/NodeSourcePicker.vue'
+import NodeImportSettings from '@/features/assets/components/NodeImportSettings.vue'
+import TaskDetailDialog from '@/features/tasks/components/TaskDetailDialog.vue'
+import { mountNode, restoreViews, bindReceipts, invalidateLibraryViews, type ResourceAccess } from '@/host/nodeWidgets'
+import { nodeDefinition } from '@/host/nodeBindings'
+import type { Definition } from '@/contracts/nodeEditor'
+import type { ReadImage } from '@/host/nodeRender'
 import { hostNotifications } from '@/host/notifications'
 import { installBridge } from '@/host/workflow/bridge'
 import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
+import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
+import { isRecord } from '@/api/errors'
+import { shallowRef, watch } from 'vue'
 import type { ApiClient } from '@/api/client'
 import type { Host } from '@/host/types'
 import { catalogSource, nodeCatalog } from '@/host/nodeCatalog'
@@ -16,30 +26,27 @@ const id = 'astrophoto.sidebar'
 export function registerExtension(host: Host, client: ApiClient) {
   const catalog = catalogSource(nodeCatalog(client.transport))
   let cache: ReturnType<typeof observeCanvases> | undefined
-  const producers = new Map<string, number[]>()
+  let restoreReceipts: (() => void) | undefined
+  const producers = new Map<string, Definition>()
+  let read: ReadImage | undefined
+  const resources = shallowRef<ResourceAccess>()
   const ownedTypes = new Set<string>()
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
-    afterConfigureGraph() { cache?.schedule() },
+    afterConfigureGraph() { cache?.schedule(); restoreViews(host, restoreReceipts) },
     beforeRegisterNodeDef(_, data) {
-      const marker = data.input?.optional?.astrophoto_preview?.[1]
-      if (isRecord(marker) && Array.isArray(marker.astrophoto_ports))
-        producers.set(data.name, marker.astrophoto_ports.filter(Number.isInteger))
+      const definition = nodeDefinition(data.input)
+      if (definition) producers.set(data.name, definition)
+      if (definition?.managedSoftware) managedNodeTypes.add(data.name)
     },
     nodeCreated(node) {
-      const scope = node.widgets?.find(widget => widget.name === 'astrophoto_canvas_id')
-      if (scope) {
-        scope.hidden = true
-        scope.serialize = false
-        scope.serializeValue = async () => {
-          if (!cache) throw new Error('Canvas cache unavailable')
-          return cache.scope()
-        }
-      }
       mountNode(NodeView, host, node, async () => {
         if (!cache) throw new Error('Canvas cache unavailable')
         return cache.scope()
-      }, producers)
+      }, producers, (...args) => {
+        if (!read) throw new Error('Renderer unavailable')
+        return read(...args)
+      }, () => resources.value)
       cache?.schedule()
     },
     beforeRegisterVueAppNodeDefs(defs) {
@@ -51,7 +58,33 @@ export function registerExtension(host: Host, client: ApiClient) {
     setup() {
       const manager = host.extensionManager
       if (manager.getSidebarTabs().some(tab => tab.id === id)) return
-      const runtime = useRuntimeStatus(client.transport, ['POST /cache/sync', 'POST /cache/close'])
+      const runtime = useRuntimeStatus(client.transport, [
+        'POST /cache/sync', 'POST /cache/close', 'POST /nodes/render', 'POST /nodes/members', 'POST /nodes/pick-source',
+        'GET /assets', 'GET /assets/:id', 'GET /asset-imports/:id', 'GET /equipment', 'GET /equipment-setups',
+      ])
+      const sync = useRuntimeSync(host.api, runtime)
+      watch(() => sync.changeCount('library'), () => invalidateLibraryViews(host))
+      resources.value = {
+        component: NodeResourceControls,
+        props: { owner: runtime, sync, sourcePicker: NodeSourcePicker, importSettings: NodeImportSettings, taskDetail: TaskDetailDialog },
+        async names(ref, signal) {
+          if (runtime.state.value.phase !== 'ready') await runtime.refresh()
+          const target = runtime.availableStorageTarget('canvas_cache')
+          if (!target) throw new Error('Canvas cache unavailable')
+          const result = await runtime.client.json('/nodes/members', { target, signal, method: 'POST', body: ref })
+          if (!isRecord(result) || !Array.isArray(result.names) || !result.names.every(name => typeof name === 'string'))
+            throw new TypeError('Invalid member list')
+          return result.names
+        },
+      }
+      read = async (source, baseline, mode, linked, signal, native) => {
+        if (runtime.state.value.phase !== 'ready') await runtime.refresh()
+        const target = runtime.availableStorageTarget('canvas_cache')
+        if (!target) throw new Error('Canvas cache unavailable')
+        return runtime.client.binary('/nodes/render', {
+          target, signal, body: { source, baseline, mode, linked, native }, timeoutMs: native ? null : 30000, cache: 'no-store',
+        })
+      }
       cache = observeCanvases(host, async body => {
         if (runtime.state.value.phase !== 'ready') await runtime.refresh()
         const target = runtime.availableStorageTarget('canvas_cache')
@@ -59,14 +92,18 @@ export function registerExtension(host: Host, client: ApiClient) {
         const path = 'nodes' in body ? '/cache/sync' : '/cache/close'
         return runtime.client.json(path, { method: 'POST', target, body })
       }, ownedTypes)
+      restoreReceipts = bindReceipts(host, id => cache?.owner(id))
       observeTitleCommits(document, cache.schedule)
       host.api.addEventListener('reconnected', () => {
+        software.value = undefined
         runtime.invalidate()
         cache?.reconnect()
       })
       // The extension outlives the sidebar, including reconnects while it is closed.
       host.api.addEventListener('reconnected', catalog.invalidate)
-      installBridge(host.api, runtime, cache.schedule)
+      const refreshSoftware = () => loadSoftware(runtime).catch(error => console.warn('AstroPhoto software', error))
+      host.api.addCustomEventListener('astrophoto.software', refreshSoftware)
+      installBridge(host.api, runtime, cache.schedule, refreshSoftware)
       const getLocale = () => manager.setting.get('Comfy.Locale') || navigator.language
       const title = sidebarLabel(getLocale())
       let mounted: { container: HTMLElement; unmount: () => void } | undefined

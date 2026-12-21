@@ -67,6 +67,7 @@ def preview(
     data: MediaImportInput,
     *,
     caller_scope: OperationCallerScope = "workbench",
+    workflow_sources: list[_Source] | None = None,
 ) -> ImportPlan:
 
     settings = runtime.settings
@@ -75,7 +76,10 @@ def preview(
     plan_initial_values: ImportDefaults | None = None
     plan_prefill_sources: tuple[ImportPrefillSource, ...] = ()
     previous = None
-    if isinstance(data.source, UploadSource):
+    if workflow_sources is not None:
+        sources = workflow_sources
+        plan_origin = "workflow"
+    elif isinstance(data.source, UploadSource):
         sources = _upload_sources(runtime, data.source, caller_scope)
     elif isinstance(data.source, (LibraryImagesSource, SequenceFrameSource)):
         sources = _library_sources(runtime, data.source)
@@ -371,7 +375,9 @@ def _retry_request(runtime: MediaRuntime, data: MediaImportInput, caller_scope: 
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
         count = len(groups[target.unit_index])
         receipt = operation.receipt
-        if origin != receipt["origin"] or data.media_type != receipt["request_metadata"]["media_type"]:
+        saved_origin = (receipt or {}).get("origin")
+        allowed_origin = origin == saved_origin or (origin == "imported" and saved_origin == "workflow")
+        if not allowed_origin or data.media_type != receipt["request_metadata"]["media_type"]:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
         request = MediaImportInput.model_validate(
             {

@@ -233,7 +233,7 @@
 | 新后端全量验证，警告视为错误 | `uv run pytest tests -W error --tb=short -rs` |
 | 新后端扩展静态检查 | `uv run ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto tests` |
 | 新后端格式检查 | `uv run ruff format --check src/astrophoto tests` |
-| Basic Nodes 常规测试 | `uv run pytest src/astrophoto_software/basic_nodes/tests` |
+| Basic Nodes 首批节点 | [独立专项命令](../src/astrophoto_software/basic_nodes/tests/README.md) |
 | 新版前端常规测试 | `pnpm -C src/frontend test` |
 | 前端单模块或单文件 | `pnpm -C src/frontend test EquipmentPage` 或 `pnpm -C src/frontend test src/api/client.test.ts` |
 | 前端类型检查 | `pnpm -C src/frontend typecheck` 和 `pnpm -C src/frontend typecheck:test` |
@@ -314,7 +314,7 @@
 | L1 开发 | 按影响运行专项，前端保持一个 watch。仅在获准时执行本地全量 |
 | L2 Standard | main、PR 或手动默认。Quality、Python 3.13 Core 和 Business、Frontend 四个作业并行。前端在同一作业内安装锁定依赖，执行两套类型检查、ESLint、Node、Component、无头 Chromium 和构建，检查 Git 中的 js 产物 |
 | L3 Full | 手动选择 full 或由标签调用。增加 Python 3.12、3.14 全量，各版本先在独立运行环境验证依赖。复用前端产物，校验 Registry ZIP、解压入口及正式 MCP 目录。手动运行不发布 |
-| L4 实机 | 独立选择宿主、真实相机、性能和压力测试，不由云端自动运行。Basic Nodes 暂未接入，恢复正式注册时同步独立 Software 作业 |
+| L4 实机 | 独立选择宿主、真实相机、性能和压力测试，不由云端自动运行。Basic Nodes 仅接入开发实例，正式发行与独立 CI 作业暂缓 |
 
 [后端分组](../scripts/ci_tests.py)中 Business 运行 integration 下的 services、host、mcp、runtime，Core 运行 tests 的补集。新增目录默认归 Core。更改分组时比较 `all`、`core`、`business` 的 `--collect-only` 用例 ID，要求两组无交集且并集等于 all。无头 Chromium 不连接本机 ComfyUI。恢复实机测试仍使用独立入口。
 

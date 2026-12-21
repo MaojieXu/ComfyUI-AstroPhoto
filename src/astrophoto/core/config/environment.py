@@ -36,7 +36,7 @@ class Preferences(BaseModel):
     mcp_port: int = Field(default=DEFAULT_MCP_PORT, ge=1, le=65535)
 
     @model_validator(mode="after")
-    def validate_options(self):
+    def validate_options(self) -> "Preferences":
         for name, choices in self.choices.items():
             if getattr(self, name) not in choices:
                 raise ValueError(name)
@@ -54,3 +54,4 @@ class SavedEnvironment(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     revision: int = Field(default=0, ge=0)
     values: Preferences = Field(default_factory=Preferences)
+    software: dict[str, bool] = Field(default_factory=dict)

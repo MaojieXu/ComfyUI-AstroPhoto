@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Callable, Sequence
 from functools import partial
 from pathlib import Path
+from typing import cast
 
 from aiohttp import web
 
@@ -36,7 +37,7 @@ async def _shutdown(host: web.Application) -> None:
     host[_APPLICATION].stop_accepting()
 
 
-def install(host: web.Application, table: web.RouteTableDef, application: Application, routes: Sequence[Route] = ()) -> None:
+def install(host: web.Application, table: web.RouteTableDef, application: Application[object], routes: Sequence[Route] = ()) -> None:
     previous = host.get(_APPLICATION)
     if previous is not None and previous is not application:
         raise RuntimeError("Another application owns this host")
@@ -50,11 +51,13 @@ def install(host: web.Application, table: web.RouteTableDef, application: Applic
         host.on_shutdown.append(_shutdown)
 
 
-def _production_catalog(app: Application) -> Catalog:
+def _production_catalog(app: Application[object]) -> Catalog:
     # Domain import failures belong to the listener, not the HTTP application.
     from ..mcp.registry import build_catalog
 
-    return build_catalog(app)
+    from ..services import Services
+
+    return build_catalog(cast(Application[Services], app))
 
 
 def load_extension(
@@ -62,16 +65,16 @@ def load_extension(
     services: Callable[[Database, StorageLayout], object] | None = None,
     listener_factory: Callable[..., Listener] | None = Listener,
     routes: Sequence[Route] = (),
-    catalog: Callable[[Application], Catalog] = _production_catalog,
-) -> Application:
+    catalog: Callable[[Application[object]], Catalog] = _production_catalog,
+) -> Application[object]:
     from comfy.cli_args import args
     from folder_paths import get_system_user_directory
     from server import PromptServer
 
-    server = PromptServer.instance
+    server: PromptServer = getattr(PromptServer, "instance")
     existing = server.app.get(_APPLICATION)
     if existing is not None:
-        return existing
+        return cast(Application[object], existing)
     trusted = trusted_deployment(args.listen, multi_user=args.multi_user, enable_cors_header=args.enable_cors_header)
     environment = (
         Environment(Path(get_system_user_directory("astrophoto")) / "environment.json", load_config(), args.port)
@@ -85,6 +88,7 @@ def load_extension(
         services=services,
         publish_change=partial(publish_change, server.send_sync),
     )
+    application.software.notify = partial(server.send_sync, "astrophoto.software", {})
     if listener_factory:
         if trusted and services is None:
             application.workflow = WorkflowBridge(server.send_sync, lambda sid: sid in server.sockets)

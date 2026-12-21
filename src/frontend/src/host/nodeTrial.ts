@@ -1,24 +1,40 @@
+import type { Definition } from '@/contracts/nodeEditor'
+import { readReceipt, type Results } from './nodeRender'
+import { available } from '@/api/software'
 import { isRecord } from '@/api/errors'
 import type { Host } from './types'
 
-type Operation = { class_type: string; inputs: Record<string, unknown> }
+export type Operation = { class_type: string; inputs: Record<string, unknown> }
 const sink = 'astrophoto_preview_target'
 
 /** Only SDK producers can enter a trial. Never send a saved graph or downstream outputs. */
 export function trialPrompt(graph: Record<string, Operation>, target: string, port: number, scope: number,
-  producers: ReadonlySet<string>) {
+  definitions: ReadonlyMap<string, Definition>, frame = 0, readonly = false) {
   const prompt: Record<string, Operation> = {}
-  function collect(id: string) {
+  function collect(id: string, selected: number) {
     if (Object.hasOwn(prompt, id)) return
     const op = graph[id]
-    if (!op || !producers.has(op.class_type)) throw new Error('UNSUPPORTED_PREVIEW_INPUT')
-    prompt[id] = { class_type: op.class_type, inputs: { ...op.inputs,
+    const definition = op && definitions.get(op.class_type)
+    if (!definition) throw new Error('UNSUPPORTED_PREVIEW_INPUT')
+    if (definition.importSink) throw new Error('IMPORT_REQUIRES_FORMAL_RUN')
+    if (!available(op.class_type)) throw new Error('SOFTWARE_DISABLED')
+    const selection = definition.batch ? { astrophoto_frame: selected } : {}
+    prompt[id] = { class_type: op.class_type, inputs: { ...op.inputs, ...selection,
+      ...(readonly && !definition.dynamicInputs ? { astrophoto_readonly: true } : {}),
       astrophoto_preview: true, astrophoto_canvas_id: scope } }
-    for (const value of Object.values(op.inputs)) {
-      if (Array.isArray(value) && typeof value[0] === 'string') collect(value[0])
+    for (const name of definition.inputs) {
+      if (definition.dynamicInputs?.includes(name)) {
+        for (const [key, value] of Object.entries(op.inputs)) {
+          if (key.startsWith(name + '.') && Array.isArray(value) && typeof value[0] === 'string') collect(value[0], -1)
+        }
+        continue
+      }
+      const value = op.inputs[name]
+      if (Array.isArray(value) && typeof value[0] === 'string') collect(value[0], definition.batch === name ? selected : -1)
+      else throw new Error('MISSING_INPUT ' + name)
     }
   }
-  collect(target)
+  collect(target, frame)
   prompt[sink] = { class_type: 'AstroPhotoPreviewTarget', inputs: { image: [target, port], canvas_id: scope } }
   return { prompt, partial_execution_targets: [sink] }
 }
@@ -51,11 +67,14 @@ export async function runTrial(api: Host['api'], body: ReturnType<typeof trialPr
       continue
     }
     const value = isRecord(item.outputs) && item.outputs[sink]
-    if (!isRecord(value) || !Array.isArray(value.png) || typeof value.png[0] !== 'string'
-      || !Array.isArray(value.size) || !Array.isArray(value.kind) || !Array.isArray(value.generation))
+    if (!isRecord(value) || !Array.isArray(value.generation) || !isRecord(item.outputs))
       throw new Error('PREVIEW_FAILED')
-    return { url: 'data:image/png;base64,' + value.png[0], size: String(value.size[0]),
-      formal: value.kind[0] === 'output', generation: Number(value.generation[0]) }
+    const results: Results = new Map()
+    for (const [node, output] of Object.entries(item.outputs)) {
+      const entry = readReceipt(output)
+      if (entry && entry.node_id === node) results.set(node, entry)
+    }
+    return { results, generation: Number(value.generation[0]) }
   }
   throw new Error('CANCELLED')
 }

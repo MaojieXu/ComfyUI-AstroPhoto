@@ -9,10 +9,12 @@ from typing import Any
 from ..core.error_catalog import ErrorCode
 from ..core.errors import AstroPhotoError
 from ..database.repositories.assets.files import node_members
-from ..node_sdk import Input, NodeContext, Output, Parameter, Registration
+from ..node_sdk import Geometry, Input, NodeContext, Output, Parameter, Rect, RectSelector, Registration
 from ..storage.media.reading import inspect
 from .media.runtime import MediaRuntime
-from .node_results import Kind, NodeResult, NodeResults
+from .node_preview.frames import default_display_range, image_size, open_image, reduce_fits
+from .node_preview.geometry import map_points, map_rect, parse_selection
+from .node_results import Kind, NodeResult, NodeResults, ResultInfo
 
 
 @dataclass(frozen=True)
@@ -54,9 +56,69 @@ class Publication:
     refs: tuple[NodeResult, ...]
 
     def output(self, port: Output) -> NodeResult | tuple[NodeResult, ...]:
-        if port.kind == "sequence":
+        if port.kind in ("sequence", "folder"):
             return tuple(r for r in self.refs if r.port.startswith(port.id + "."))
         return next(r for r in self.refs if r.port == port.id)
+
+
+def _frame_indices(results: NodeResults, refs: tuple[NodeResult | AssetMember, ...]) -> tuple[tuple[int, ...], int]:
+    first = refs[0]
+    if isinstance(first, NodeResult) and "." in first.port:
+        prefix = first.port.rpartition(".")[0] + "."
+        indices = []
+        for ref in refs:
+            if (
+                not isinstance(ref, NodeResult)
+                or (ref.node_id, ref.generation) != (first.node_id, first.generation)
+                or not ref.port.startswith(prefix)
+                or not ref.port[len(prefix) :].isdecimal()
+            ):
+                break
+            indices.append(int(ref.port[len(prefix) :]))
+        else:
+            if len(set(indices)) == len(indices):
+                return tuple(indices), max(results.info(first).frame_count, max(indices) + 1)
+    return tuple(range(len(refs))), len(refs)
+
+
+@dataclass(frozen=True)
+class _InputFrame:
+    path: Path
+    kind: Kind
+    info: ResultInfo
+
+    def prepare(self, target: Path, scale: int) -> tuple[Path, Geometry, tuple[float, float]]:
+        original = self.info.original_size
+        full = self.kind == "output" or self.info.unscaled_source
+        bounds = self.info.display_range
+        if full and original and bounds:
+            current = original
+        else:
+            with open_image(self.path) as hdu:
+                height, width = hdu.shape[-2:]
+                current = (width, height)
+                bounds = bounds or default_display_range(hdu.header)
+        if full and scale > 1:
+            reduce_fits(self.path, target, scale)
+            return target, Geometry(original or current, image_size(target)), bounds
+        return self.path, Geometry(original or current, current), bounds
+
+
+def _original_size(size: tuple[int, int], reference: Geometry | None) -> tuple[int, int]:
+    if reference:
+        if reference.current_size == size:
+            return reference.original_size
+        return max(1, round(size[0] / reference.scale_x)), max(1, round(size[1] / reference.scale_y))
+    return size
+
+
+def _source_size(path: Path, factor: int) -> tuple[int, int]:
+    with open_image(path) as hdu:
+        height, width = hdu.shape[-2:]
+        original_width, original_height = hdu.header.get("APORIGW"), hdu.header.get("APORIGH")
+        if type(original_width) is int and type(original_height) is int and original_width >= width and original_height >= height:
+            return original_width, original_height
+    return int(width) * factor, int(height) * factor
 
 
 def execute_node(
@@ -68,8 +130,14 @@ def execute_node(
     preview: bool,
     interrupt: Callable[[], None] | None = None,
     media: MediaRuntime | None = None,
+    readonly: bool = False,
 ) -> Publication:
     definition = entry.node
+    backend = definition.backend
+    if backend is None:
+        raise ValueError("Expected an image computation")
+    policy = definition.execution if entry.batch else None
+    batch = policy.source if policy else None
     params: dict[Input[Any] | Parameter[Any], object] = {p: supplied.get(p.id, p.default) for p in definition.parameters}
     sources: dict[Input[Any], tuple[NodeResult | AssetMember, ...]] = {}
     for field, actual in zip(definition.inputs, entry.inputs, strict=True):
@@ -82,11 +150,34 @@ def execute_node(
         ):
             raise ValueError("Invalid input or canvas")
         sources[field] = refs
-    key = (definition.node_id, tuple(sources.values()), tuple(params.values()))
+    parameter_key = tuple(params.values())
+    full_key = (definition.node_id, tuple(sources.values()), parameter_key)
+    key: object = full_key
+    selection = supplied.get("astrophoto_frame", -1) if batch is not None and preview else -1
+    if type(selection) is not int or selection < -1:
+        raise ValueError("Invalid Batch trial frame")
+    indices, frame_count = _frame_indices(results, sources[batch]) if batch is not None else ((0,), 1)
+    if selection >= 0 and batch is not None:
+        if selection not in indices:
+            raise ValueError("Batch trial frame is unavailable")
+        sources[batch] = (sources[batch][indices.index(selection)],)
+        indices = (selection,)
+        key = (definition.node_id, tuple(sources.values()), parameter_key, selection, frame_count)
+    elif len(indices) != frame_count:
+        raise ValueError("Complete Batch execution requires the whole input sequence")
     members_to_read = {ref for group in sources.values() for ref in group if isinstance(ref, AssetMember)}
     if members_to_read and not media:
         raise ValueError("Managed storage unavailable")
     managed = resolve_members(media, members_to_read) if members_to_read and media else {}
+    if selection >= 0:
+        full = results.lookup(canvas, node, full_key, node_type=definition.node_id, formal_only=True)
+        if full:
+            return Publication(*full)
+    if readonly:
+        found = results.lookup(canvas, node, full_key, node_type=definition.node_id, formal_only=True)
+        if found:
+            return Publication(*found)
+        raise ValueError("Run the upstream image operation before previewing its files")
     hit = results.lookup(canvas, node, key, node_type=definition.node_id, formal_only=not preview)
     if hit:
         return Publication(*hit)
@@ -95,14 +186,15 @@ def execute_node(
     factor = results.settings.preview_compute_factor if preview and not sources else 1
     with ExitStack() as resources:
         inputs = {
-            f: tuple(
-                managed[r] if isinstance(r, AssetMember) else resources.enter_context(results.acquire(r, formal=not preview)) for r in refs
+            field: tuple(
+                _InputFrame(managed[ref], "output", ResultInfo())
+                if isinstance(ref, AssetMember)
+                else _InputFrame(*resources.enter_context(results.acquire_with_info(ref, formal=not preview)))
+                for ref in refs
             )
-            for f, refs in sources.items()
+            for field, refs in sources.items()
         }
-        batch = definition.execution.source if entry.batch and definition.execution else None
-        count = len(inputs[batch]) if batch else 1
-        estimate = sum(p.stat().st_size for paths in inputs.values() for p in paths)
+        estimate = sum(frame.path.stat().st_size for frames in inputs.values() for frame in frames)
         with results.begin(canvas, node, kind, key, estimate, node_type=definition.node_id) as run:
 
             def checkpoint() -> None:
@@ -111,28 +203,27 @@ def execute_node(
                 if interrupt:
                     interrupt()
 
-            env = entry.get_env()
-            if preview and factor == 1 and results.settings.preview_compute_factor > 1:
-                # A reused full-resolution upstream result enters the trial at this boundary.
-                from astropy.io import fits
+            env = entry.bundle.get_env()
+            scale = results.settings.preview_compute_factor if preview else 1
+            prepared: dict[Input[Any], tuple[tuple[Path, Geometry, tuple[float, float]], ...]] = {}
+            for field, members in inputs.items():
+                prepared_members = []
+                for position, member in enumerate(members):
+                    checkpoint()
+                    prepared_members.append(member.prepare(run.work.root / f"{field.id}.{position}.fits", scale))
+                prepared[field] = tuple(prepared_members)
+            if policy and policy.require_same_size and len({g.original_size for _, g, _ in prepared[policy.source]}) > 1:
+                raise ValueError("Batch input original dimensions differ")
 
-                for source, members in inputs.items():
-                    prepared = list(members)
-                    for i, (ref, member) in enumerate(zip(sources[source], members, strict=True)):
-                        if isinstance(ref, AssetMember) or results.is_formal(ref):
-                            reduced = run.work.root / f"{source.id}.{i}.fits"
-                            scale = results.settings.preview_compute_factor
-                            load: Callable[..., tuple[Any, Any]] = fits.getdata
-                            save: Callable[[Path, Any, Any], None] = fits.writeto
-                            pixels, header = load(member, header=True)
-                            save(reduced, pixels[..., ::scale, ::scale], header)
-                            prepared[i] = reduced
-                    inputs[source] = tuple(prepared)
-            for index in range(count):
+            for position, index in enumerate(indices):
                 checkpoint()
-                values: dict[Input[Any] | Parameter[Any], object] = params.copy()
-                for field, paths in inputs.items():
-                    values[field] = paths[index] if field is batch else paths if field.kind == "sequence" else paths[0]
+                values = params.copy()
+                geometry: dict[Input[Any], Geometry] = {}
+                for field, frames in prepared.items():
+                    current = position if field is batch else 0
+                    path, geometry[field], _ = frames[current]
+                    values[field] = tuple(p for p, _, _ in frames) if field.kind == "sequence" else path
+                crops = _geometry_parameters(entry, values, geometry)
                 outputs: dict[Output, tuple[Path, ...]] = {}
                 for port in definition.outputs:
                     names = (
@@ -141,6 +232,50 @@ def execute_node(
                         else [f"{port.id}.{index}" if batch else port.id]
                     )
                     outputs[port] = tuple(run.work.output(name, name + ".fits") for name in names)
-                definition.backend(NodeContext(values, outputs, env, factor, checkpoint))
+                backend(NodeContext(values, outputs, env, factor, checkpoint, geometry=geometry))
                 checkpoint()
+                reference = batch or next(iter(inputs), None)
+                inherited = prepared[reference][position if reference is batch else 0][2] if reference else None
+                for port, paths in outputs.items():
+                    for path in paths:
+                        placement, mapped = crops.get(port, (None, None))
+                        if placement is not None:
+                            size = image_size(path)
+                            if mapped != size:
+                                raise ValueError(f"Crop output {port.id} has dimensions {size}, expected {mapped}")
+                            original_size = (placement[2], placement[3])
+                        elif factor > 1:
+                            original_size = _source_size(path, factor)
+                        else:
+                            original_size = _original_size(image_size(path), geometry.get(reference) if reference else None)
+                        run.metadata[path.stem] = ResultInfo(
+                            original_size, port.display_range or inherited, placement, frame_count if batch else len(paths)
+                        )
         return Publication(kind, tuple(run.ref(name) for name in run.work.ports))
+
+
+def _geometry_parameters(
+    entry: Registration, values: dict[Input[Any] | Parameter[Any], object], geometry: dict[Input[Any], Geometry]
+) -> dict[Output, tuple[Rect, tuple[int, int]]]:
+    rectangles: dict[Parameter[Any], tuple[Rect, tuple[int, int]]] = {}
+    for field in entry.node.parameters:
+        relative = field.relative_to
+        if relative is None:
+            continue
+        grid = geometry[relative]
+        if field.geometry == "rect":
+            rect = parse_selection("rect", values[field])
+            mapped = map_rect(rect, grid) if rect is not None else None
+            values[field] = mapped
+            if rect is None or mapped is None:
+                rectangles[field] = ((0, 0, *grid.original_size), grid.current_size)
+            else:
+                rectangles[field] = (rect, (mapped[2], mapped[3]))
+        elif field.geometry == "points":
+            points = parse_selection("points", values[field])
+            values[field] = map_points(points, grid) if points is not None else None
+    return {
+        component.crop_output: rectangles[component.bind]
+        for component in entry.components
+        if isinstance(component, RectSelector) and component.crop_output is not None
+    }

@@ -1,0 +1,130 @@
+"""Exercise frame demand, FITS geometry, and published metadata through execution."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from numpy.typing import NDArray
+
+from astrophoto.core.config.cache import CacheSettings
+from astrophoto.node_sdk import Batch, Geometry, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, RectSelector
+from astrophoto.node_sdk import SoftwareBundle, Text, register
+from astrophoto.services.node_execution import execute_node
+from astrophoto.services.node_preview.frames import image_size
+from astrophoto.services.node_results import NodeResults, ResultInfo
+
+label = Text("Image", "图像")
+frames = Output.sequence("frames", label=label, members=3, display_range=(0.0, 10.0))
+image = Input.image("image", label=label)
+result = Output.image("result", label=label)
+rect = Parameter.rect("rect", label=label, relative_to=image)
+points = Parameter.points("points", label=label, relative_to=image)
+read: Callable[[Path], NDArray[np.float32]] = fits.getdata
+write: Callable[..., None] = fits.writeto
+
+
+def generate(ctx: NodeContext) -> None:
+    header = fits.Header({"APORIGW": 9, "APORIGH": 7})
+    for index in range(frames.members):
+        pixels = np.full((7, 9), index, dtype=np.float32)
+        write(ctx.output_path(frames, index), pixels[:: ctx.compute_factor, :: ctx.compute_factor], header=header)
+
+
+@pytest.fixture
+def sample(tmp_path: Path):
+    calls: list[int] = []
+    selections = []
+
+    def copy_frame(ctx: NodeContext) -> None:
+        pixels = read(ctx[image])
+        calls.append(int(pixels[0, 0]))
+        write(ctx.output_path(result), pixels)
+
+    def crop_frame(ctx: NodeContext) -> None:
+        pixels = read(ctx[image])
+        area = ctx[rect]
+        selections.append((area, ctx[points], ctx.geometry[image]))
+        if area is not None:
+            left, top, width, height = area
+            pixels = pixels[top : top + height, left : left + width]
+        write(ctx.output_path(result), pixels)
+
+    source = NodeDefinition("Source", label, (frames,), generate)
+    batch = NodeDefinition("Copy", label, (result,), copy_frame, inputs=(image,), execution=Batch(image))
+    view = Preview(image, result)
+    crop = NodeDefinition(
+        "Crop",
+        label,
+        (result,),
+        crop_frame,
+        inputs=(image,),
+        parameters=(rect, points),
+        components=(view, RectSelector(view, rect, result)),
+    )
+    source_entry, _, batch_entry, crop_entry = register(SoftwareBundle("test", label, label, (source, batch, crop)))
+    results = NodeResults(CacheSettings(minimum_free_bytes=0, preview_compute_factor=2))
+    for node, entry in (("1", source_entry), ("2", batch_entry), ("3", batch_entry), ("4", crop_entry)):
+        path = tmp_path / node
+        path.mkdir()
+        results.attach(1, node, path, entry.node.node_id)
+    return results, source_entry, batch_entry, crop_entry, calls, selections
+
+
+def test_trial_batch_preserves_sparse_suffix_through_two_nodes(sample):
+    results, source, batch, _, calls, _ = sample
+    generated = execute_node(source, results, 1, "1", {"astrophoto_frame": 2}, True)
+    assert tuple(ref.port for ref in generated.refs) == ("frames.0", "frames.1", "frames.2")
+    assert results.info(generated.refs[2]).original_size == (9, 7)
+
+    first = execute_node(batch, results, 1, "2", {"image": generated.refs, "astrophoto_frame": 2}, True)
+    second = execute_node(batch, results, 1, "3", {"image": first.refs, "astrophoto_frame": 2}, True)
+    assert calls == [2, 2]
+    assert tuple(ref.port for ref in first.refs) == tuple(ref.port for ref in second.refs) == ("result.2",)
+    ref = second.refs[0]
+    assert results.describe(1, "3", ref.generation, "result.2") == (ref, "preview")
+    assert results.info(ref) == ResultInfo((9, 7), (0.0, 10.0), frame_count=3)
+    with pytest.raises(KeyError):
+        results.describe(1, "3", ref.generation, "result.0")
+    with pytest.raises(ValueError, match="unavailable"):
+        execute_node(batch, results, 1, "3", {"image": first.refs, "astrophoto_frame": 0}, True)
+
+    all_frames = execute_node(batch, results, 1, "2", {"image": generated.refs, "astrophoto_frame": -1}, True)
+    assert calls == [2, 2, 0, 1, 2]
+    assert tuple(r.port for r in all_frames.refs) == ("result.0", "result.1", "result.2")
+    with pytest.raises(RuntimeError, match="Stale"):
+        results.describe(1, "2", first.refs[0].generation, "result.2")
+
+
+def test_selected_trial_reuses_complete_formal_batch_chain(sample):
+    results, source, batch, _, calls, _ = sample
+    generated = execute_node(source, results, 1, "1", {}, False)
+    full_first = execute_node(batch, results, 1, "2", {"image": generated.refs}, False)
+    full_second = execute_node(batch, results, 1, "3", {"image": full_first.refs}, False)
+    trial_source = execute_node(source, results, 1, "1", {"astrophoto_frame": 2}, True)
+    trial_first = execute_node(batch, results, 1, "2", {"image": trial_source.refs, "astrophoto_frame": 2}, True)
+    trial_second = execute_node(batch, results, 1, "3", {"image": trial_first.refs, "astrophoto_frame": 2}, True)
+    assert trial_first == full_first
+    assert trial_second == full_second
+    assert calls == [0, 1, 2, 0, 1, 2]
+
+
+def test_odd_fits_geometry_and_crop_metadata(sample):
+    results, source, _, crop, _, selections = sample
+    generated = execute_node(source, results, 1, "1", {}, False)
+    supplied = {"image": generated.refs[0], "rect": "[3,2,4,3]", "points": "[[0,0],[8,6]]"}
+    trial = execute_node(crop, results, 1, "4", supplied, True)
+    assert selections == [((1, 1, 3, 2), ((0, 0), (3, 3)), Geometry((9, 7), (4, 4)))]
+    assert results.info(trial.refs[0]) == ResultInfo((4, 3), (0.0, 10.0), (3, 2, 4, 3), 1)
+    with results.acquire(trial.refs[0], formal=False) as path:
+        assert image_size(path) == (3, 2)
+
+    with pytest.raises(ValueError, match="outside"):
+        execute_node(crop, results, 1, "4", {**supplied, "rect": "[8,0,2,1]"}, True)
+    with pytest.raises(ValueError, match="outside"):
+        execute_node(crop, results, 1, "4", {**supplied, "points": "[[9,6]]"}, True)
+    assert execute_node(crop, results, 1, "4", supplied, True) == trial
+    formal = execute_node(crop, results, 1, "4", supplied, False)
+    assert selections[-1] == ((3, 2, 4, 3), ((0, 0), (8, 6)), Geometry((9, 7), (9, 7)))
+    assert results.info(formal.refs[0]) == results.info(trial.refs[0])

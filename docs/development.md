@@ -73,10 +73,10 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 ## CodeGraph 索引
 
-从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只排除旧前后端、旧测试、旧构建产物和暂未接入新版的 Basic Nodes。规则锚定仓库根，保留新版源码、相邻测试、`tests/`、工程工具及未来新增的 Software。已由 Git 忽略的开发产物无需重复列出。
+从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只排除旧前后端、旧测试和旧构建产物。规则锚定仓库根，保留新版源码、相邻测试、`tests/`、工程工具及未来新增的 Software。已由 Git 忽略的开发产物无需重复列出。
 
 - 首次使用由用户决定是否运行 `codegraph init`。已有索引时用 `codegraph sync` 同步范围变化，`codegraph status` 查看状态。若仍召回排除目录的旧符号，用 `codegraph index` 重新索引后复查。
-- 用新版入口及其测试做正向检查，再用旧工程独有的符号核对返回路径。对照 [Agent 检索规则](../AGENTS.md#codegraph) 处理索引盲区。接入 Basic Nodes 时，先调整对应排除项。
+- 用新版入口及其测试做正向检查，再用旧工程独有的符号核对返回路径。对照 [Agent 检索规则](../AGENTS.md#codegraph) 处理索引盲区。Basic Nodes 已纳入索引范围。
 - Git 共享根配置，本机数据库留在 `.codegraph/`。两者均不进入 Registry 包。索引排除不改变 Git 跟踪、运行时注册或测试收集。
 
 查到正式调用路径、字段或方法声明、异常处理和对应测试即可进入实施。只有依赖或文件变化、上下文缺失、动态注册需核实、出现新消费者或实际结果与预期冲突时才补查对应部分。多人协作共用已核实的入口索引，各自核对受影响的最新声明，避免全员重复扫描。

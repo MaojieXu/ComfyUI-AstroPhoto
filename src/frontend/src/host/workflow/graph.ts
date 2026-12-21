@@ -1,3 +1,4 @@
+import { available } from '@/api/software'
 import { writeParameter } from '../nodeParameters'
 import type { ComfyApp, LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { isRecord } from '@/api/errors'
@@ -13,6 +14,7 @@ export function required<T>(value: T | null | undefined, reason: string): T {
 function registered(type: unknown) {
   const registry = required(window.LiteGraph?.registered_node_types, 'REGISTRY_UNAVAILABLE')
   if (typeof type !== 'string' || !Object.hasOwn(registry, type)) throw new Error('UNKNOWN_NODE_TYPE')
+  if (!available(type)) throw new Error('SOFTWARE_DISABLED')
   return type
 }
 
@@ -25,7 +27,7 @@ export function catalog(operation: string, args: Args) {
   }
   const search = String(args.search ?? '').toLowerCase()
   const start = Number(args.offset ?? 0)
-  const types = Object.keys(registry).filter(id => id.toLowerCase().includes(search)).sort()
+  const types = Object.keys(registry).filter(id => available(id) && id.toLowerCase().includes(search)).sort()
   return { total: types.length, types: types.slice(start, start + Number(args.limit ?? 100)) }
 }
 

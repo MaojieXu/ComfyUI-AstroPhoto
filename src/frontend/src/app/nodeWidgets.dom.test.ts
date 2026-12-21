@@ -1,9 +1,21 @@
+import type { Definition } from '@/contracts/nodeEditor'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
-import { mountNode } from '@/host/nodeWidgets'
+import { bindReceipts, mountNode } from '@/host/nodeWidgets'
 import type { Host } from '@/host/types'
+
+const definitions = new Map<string, Definition>(['Source', 'Multiply'].map(type => [type, {
+  inputs: type === 'Source' ? [] : ['image'],
+  viewers: [{ id: '0', default: 0, sources: [{ direction: 'output', port: 'image', slot: 0, sequence: false }] }],
+  controls: [{ id: 'factor', kind: 'number', default: 2 }],
+}]))
+const read = async () => ({
+  blob: new Blob(['pixels'], { type: 'image/png' }),
+  headers: new Headers({ 'X-AstroPhoto-Width': '16', 'X-AstroPhoto-Height': '16',
+    'X-AstroPhoto-Original-Width': '32', 'X-AstroPhoto-Original-Height': '32' }),
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -18,24 +30,24 @@ it('binds Vue native callbacks once, debounces edits and detaches on removal', a
   const field = { name: 'factor', value: 2, callback }
   const view = { onRemove: vi.fn() }
   const node = {
-    type: 'Multiply', id: 2, size: [200, 100], outputs: [{ name: 'image' }],
+    type: 'Multiply', title: 'Multiply', id: 2, size: [200, 100], outputs: [{ name: 'image' }],
     widgets: [field, { name: 'astrophoto_preview' }],
     getOutputNodes: () => [], computeSize: () => [280, 300], setSize: vi.fn(),
     addDOMWidget: vi.fn((_name, _type, element) => { document.body.append(element); return view }),
   } as unknown as LGraphNode
   const host = { api: new EventTarget(), ui: { settings: new EventTarget() },
     extensionManager: { setting: { get: () => 'en' }, workflow: {} } } as unknown as Host
-  const setup = () => mountNode(NodeView, host, node, vi.fn(), new Map())
+  const setup = () => mountNode(NodeView, host, node, vi.fn(), definitions, read)
   setup()
   setup()
   expect(node.addDOMWidget).toHaveBeenCalledTimes(1)
-  document.querySelector('input')!.click()
+  document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
   await nextTick()
   const before = vi.getTimerCount()
   field.callback()
   field.callback()
   expect(callback).toHaveBeenCalledTimes(2)
-  expect(vi.getTimerCount()).toBe(before + 1)
+  expect(vi.getTimerCount()).toBe(before)
   view.onRemove()
   expect(field.callback).toBe(callback)
   expect(vi.getTimerCount()).toBe(before)
@@ -43,7 +55,7 @@ it('binds Vue native callbacks once, debounces edits and detaches on removal', a
 })
 
 function mountFixture() {
-  const graph = { isRootGraph: true, getNodeById: (id: number) => nodes.get(id) }
+  const graph = { isRootGraph: true, getNodeById: (id: number) => nodes.get(Number(id)) }
   const nodes = new Map<number, LGraphNode>()
   const scope = vi.fn(async () => 1)
   const graphToPrompt = vi.fn(async () => ({ output: {
@@ -53,8 +65,13 @@ function mountFixture() {
   vi.stubGlobal('app', { graphToPrompt })
   const fetchApi = vi.fn(async (path: string) => {
     if (path === '/prompt') return Response.json({ prompt_id: 'job' })
-    const target = { png: ['AA=='], size: ['16×16'], generation: [1], kind: ['preview'] }
-    return Response.json({ job: { outputs: { astrophoto_preview_target: target } } })
+    const output = (node_id: string, type: string) => ({ astrophoto_result: [{
+      canvas_id: 1, node_id, type, generation: 1, kind: 'preview', trial: true,
+      parameters: {}, parents: {}, ports: [{ id: 'image', sequence: false, count: 1 }],
+    }] })
+    return Response.json({ job: { outputs: {
+      astrophoto_preview_target: { generation: [1] }, '1': output('1', 'Source'), '2': output('2', 'Multiply'),
+    } } })
   })
   const host = { api: Object.assign(new EventTarget(), { fetchApi }), ui: { settings: new EventTarget() },
     extensionManager: { setting: { get: () => 'zh' }, workflow: {} }, rootGraphOrUndefined: graph } as unknown as Host
@@ -62,13 +79,13 @@ function mountFixture() {
     const field = { name: 'factor', value: 2, callback: vi.fn() }
     const view = { onRemove: vi.fn() }
     const node = {
-      type: id === 1 ? 'Source' : 'Multiply', id, graph, size: [200, 100], outputs: [{ name: 'image' }],
+      type: id === 1 ? 'Source' : 'Multiply', title: 'Fixture', id, graph, size: [200, 100], outputs: [{ name: 'image' }],
       widgets: [field, { name: 'astrophoto_preview' }], getOutputNodes: () => children,
       computeSize: () => [280, 300], setSize: vi.fn(),
       addDOMWidget: (_name: string, _type: string, element: HTMLElement) => { document.body.append(element); return view },
     } as unknown as LGraphNode
     nodes.set(id, node)
-    mountNode(NodeView, host, node, scope, new Map([['Source', [0]], ['Multiply', [0]]]))
+    mountNode(NodeView, host, node, scope, definitions, read)
     return { node, field, view }
   }
   return { add, scope, graphToPrompt, fetchApi }
@@ -87,10 +104,14 @@ it('invalidates through virtual reroutes and schedules each reachable SDK node o
   await vi.advanceTimersByTimeAsync(400)
   expect(document.querySelector('img')).toBeNull()
   expect(graphToPrompt).toHaveBeenCalledTimes(1)
-  document.querySelector('input')!.click()
+  document.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')[1].click()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(graphToPrompt).toHaveBeenCalledTimes(2)
+  document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
+  await nextTick()
   upstream.field.callback()
   await vi.advanceTimersByTimeAsync(400)
-  expect(graphToPrompt).toHaveBeenCalledTimes(3)
+  expect(graphToPrompt).toHaveBeenCalledTimes(4)
   expect(document.querySelectorAll('img')).toHaveLength(2)
   upstream.view.onRemove()
   downstream.view.onRemove()
@@ -104,9 +125,59 @@ it('explains unavailable subgraph preview even when added after mounting', async
   await nextTick()
   expect(document.querySelector('button')!.disabled).toBe(true)
   expect(document.body.textContent).toContain('子图内暂不支持预览')
-  document.querySelector('input')!.click()
+  document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
   field.callback()
   await vi.advanceTimersByTimeAsync(400)
   expect(scope).not.toHaveBeenCalled()
   view.onRemove()
+})
+
+it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s before graph attachment and keeps import receipts on their own canvas', async type => {
+  const tabs = [{ path: 'A.json' }, { path: 'B.json' }]
+  const workflow = { openWorkflows: tabs, activeWorkflow: tabs[0] }
+  const api = new EventTarget()
+  const state = { api, ui: { settings: new EventTarget() }, extensionManager: { setting: { get: () => 'en' }, workflow },
+    rootGraphOrUndefined: {} }
+  const host = state as unknown as Host
+  const layout = new Map<string, Definition>([[type, {
+    controls: [{ id: 'catalog', kind: 'image-catalog', default: '' }], inputs: ['source'], viewers: [], importSink: true,
+  }]])
+  const Controls = defineComponent({ props: ['task', 'upstream'], setup: props => () => h('span', props.upstream + ':' + (props.task ?? '')) })
+  const restore = bindReceipts(host, id => host.extensionManager.workflow.openWorkflows[id - 1])
+  const nodes = tabs.map(tab => {
+    const view = { onRemove: vi.fn() }
+    const element = document.createElement('div')
+    document.body.append(element)
+    const raw = {
+      id: '1', type, graph: null as LGraphNode['graph'], size: [280, 150], widgets: [{ name: 'catalog', value: '' }],
+      getInputNode: () => {
+        if (!raw.graph) throw new Error('NullGraphError')
+        return { title: tab.path }
+      },
+      addDOMWidget: (_name: string, _type: string, content: HTMLElement) => { element.append(content); return view },
+      computeSize: () => [280, 150], setSize: vi.fn(),
+    }
+    const node = raw as unknown as LGraphNode
+    mountNode(NodeView, host, node, async () => 1, layout, read, () => ({
+      component: Controls, props: {}, names: async () => [],
+    }))
+    const graph = { id: tab.path, isRootGraph: true, getNodeById: () => node }
+    raw.graph = graph as unknown as NonNullable<LGraphNode['graph']>
+    node.onAdded?.(raw.graph)
+    return { element, graph, view }
+  })
+  workflow.activeWorkflow = tabs[1]
+  state.rootGraphOrUndefined = nodes[1].graph
+  api.dispatchEvent(new CustomEvent('executed', {
+    detail: { node: '1', output: { astrophoto_import_task: [{ id: 42, canvas_id: 1, node_id: '1' }] } },
+  }))
+  api.dispatchEvent(new Event('execution_success'))
+  await nextTick()
+  expect(nodes[1].element.textContent).toBe('B.json:')
+  workflow.activeWorkflow = tabs[0]
+  state.rootGraphOrUndefined = nodes[0].graph
+  restore()
+  await nextTick()
+  expect(nodes[0].element.textContent).toBe('A.json:42')
+  nodes.forEach(({ view }) => view.onRemove())
 })

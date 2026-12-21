@@ -5,10 +5,10 @@ import RuntimeFeedback from '@/runtime/components/RuntimeFeedback.vue'
 import ResourceToolbar from '@/shared/components/ResourceToolbar.vue'
 import ResourceSortMenu from '@/shared/components/ResourceSortMenu.vue'
 import { Button } from '@/shared/ui'
-import type { AssetPage, AssetSort, AssetSummary, Owner, Sync } from '../model/types'
+import type { AssetPage, AssetSort, AssetSummary, MediaType, Owner, Sync } from '../model/types'
 import { assetService } from '../services/assetService'
 
-const props = defineProps<{ owner: Owner; sync: Sync }>()
+const props = defineProps<{ owner: Owner; sync: Sync; single?: boolean; mediaTypes?: MediaType[] }>()
 const emit = defineEmits<{ select: [assets: AssetSummary[]]; cancel: [] }>()
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value === 'zh')
@@ -21,6 +21,7 @@ const supported = computed(() => !!props.owner.availableStorageTarget('assets'))
 const observer = props.sync.observe<AssetPage>('library', (target, signal) =>
   assetService(props.owner.client, target).list({
     q: query.value.trim(), limit: 50, after: cursors.value.at(-1), sort: sort.value, direction: direction.value,
+    media_type: props.mediaTypes,
   }, signal), { capability: 'assets' })
 const { state } = observer
 const page = computed(() => state.value.phase === 'ready' ? state.value.data : undefined)
@@ -49,7 +50,9 @@ function turn(next: boolean) {
   observer.refresh()
 }
 function toggle(asset: AssetSummary) {
-  if (!selected.delete(asset.id)) selected.set(asset.id, asset)
+  if (selected.delete(asset.id)) return
+  if (props.single) selected.clear()
+  selected.set(asset.id, asset)
 }
 </script>
 

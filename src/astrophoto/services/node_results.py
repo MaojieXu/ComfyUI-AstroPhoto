@@ -1,8 +1,8 @@
 """Session-only node outputs. Hold the lock for bookkeeping, never for computation."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field, replace
 from itertools import count
 from pathlib import Path
 from shutil import disk_usage
@@ -13,6 +13,8 @@ from ..core.config.cache import CacheSettings
 from ..core.logging import fallback
 from ..core.paths import checked_path
 from ..storage.cache import remove
+from ..storage.media import FileIdentity
+from ..storage.media.reading import fingerprint_authorized_source
 from ..storage.node_results import Work
 
 Kind = Literal["output", "preview"]
@@ -26,6 +28,30 @@ class NodeResult:
     port: str
 
 
+@dataclass(frozen=True, slots=True)
+class SourceFile:
+    path: Path
+    identity: FileIdentity
+    managed: bool = False
+
+    def read_path(self) -> Path:
+        path = checked_path(self.path)
+        if fingerprint_authorized_source(path, single_link=self.managed) != self.identity:
+            raise ValueError("Node source changed. Refresh the source.")
+        return path
+
+
+@dataclass(frozen=True, slots=True)
+class ResultInfo:
+    original_size: tuple[int, int] | None = None
+    display_range: tuple[float, float] | None = None
+    placement: tuple[int, int, int, int] | None = None
+    frame_count: int = 1
+    name: str | None = None
+    origin: Path | NodeResult | None = None
+    unscaled_source: bool = False
+
+
 @dataclass
 class Run:
     work: Work
@@ -33,6 +59,7 @@ class Run:
     node_id: str
     generation: int
     cancelled: Event
+    metadata: dict[str, ResultInfo] = field(default_factory=dict)
 
     def ref(self, port: str) -> NodeResult:
         return NodeResult(self.canvas_id, self.node_id, self.generation, port)
@@ -44,7 +71,9 @@ class _Version:
     ports: dict[str, str]
     size: int
     inputs: object
+    metadata: dict[str, ResultInfo]
     readers: int = 0
+    references: dict[str, SourceFile | NodeResult] = field(default_factory=dict)
 
 
 @dataclass
@@ -107,7 +136,8 @@ class NodeResults:
 
     def _drop(self, state: _Node, kind: Kind, version: _Version) -> None:
         try:
-            remove(state.directory(kind, version))
+            if version.ports:
+                remove(state.directory(kind, version))
         except (OSError, ValueError) as error:
             fallback(f"stage=retire_result exception={type(error).__name__}")
         else:
@@ -166,7 +196,8 @@ class NodeResults:
             state.users += 1
             self._reserved += expected_bytes
         try:
-            yield Run(work, canvas, node, generation, state.cancelled)
+            run = Run(work, canvas, node, generation, state.cancelled)
+            yield run
             size = work.size()
             with self.lock:
                 if self.nodes.get((canvas, node)) is not state:
@@ -174,7 +205,7 @@ class NodeResults:
                 self._reserved -= expected_bytes
                 expected_bytes = 0
                 self._capacity(state, size, staged=True)
-                item = _Version(generation, work.ports.copy(), size, inputs)
+                item = _Version(generation, work.ports.copy(), size, inputs, run.metadata.copy())
                 work.publish(state.directory(kind, item))
                 old = state.current.get(kind)
                 state.current[kind] = item
@@ -197,10 +228,74 @@ class NodeResults:
         state.users -= 1
         self.lock.notify_all()
 
+    def publish_references(
+        self,
+        canvas: int,
+        node: str,
+        kind: Kind,
+        references: dict[str, SourceFile | NodeResult],
+        metadata: dict[str, ResultInfo],
+        *,
+        node_type: str,
+    ) -> tuple[Kind, tuple[NodeResult, ...]]:
+        with self.lock:
+            state = self._node(canvas, node, node_type)
+            for candidate in ("output", "preview") if kind == "preview" else ("output",):
+                saved = state.current.get(candidate)
+                if saved and saved.references == references:
+                    return candidate, tuple(NodeResult(canvas, node, saved.generation, port) for port in references)
+            generation = next(self._numbers)
+            previous = state.current.get(kind)
+            state.current[kind] = _Version(generation, {}, 0, None, metadata, references=references.copy())
+            if previous and not previous.readers:
+                self._drop(state, kind, previous)
+            return kind, tuple(NodeResult(canvas, node, generation, port) for port in references)
+
     def is_formal(self, ref: NodeResult) -> bool:
         with self.lock:
             item = self._node(ref.canvas_id, ref.node_id).current.get("output")
             return item is not None and item.generation == ref.generation
+
+    @staticmethod
+    def _published(state: _Node, ref: NodeResult, *, formal: bool = False) -> tuple[Kind, _Version, Path | SourceFile | NodeResult]:
+        for kind, item in state.current.items():
+            if item.generation == ref.generation and (not formal or kind == "output"):
+                if ref.port in item.references:
+                    return kind, item, item.references[ref.port]
+                relative = item.ports.get(ref.port)
+                if relative is None:
+                    raise KeyError(ref.port)
+                return kind, item, checked_path(state.directory(kind, item) / relative)
+        raise RuntimeError("Stale or incompatible result")
+
+    def describe(self, canvas: int, node: str, generation: int, port: str) -> tuple[NodeResult, Kind]:
+        ref = NodeResult(canvas, node, generation, port)
+        with self.acquire_with_info(ref, formal=False) as (_, kind, _):
+            pass
+            return ref, kind
+
+    def info(self, ref: NodeResult) -> ResultInfo:
+        with self.lock:
+            _, item, _ = self._published(self._node(ref.canvas_id, ref.node_id), ref)
+            return item.metadata.get(ref.port, ResultInfo())
+
+    def origin(self, ref: NodeResult) -> Path | NodeResult:
+        with self.lock:
+            _, item, source = self._published(self._node(ref.canvas_id, ref.node_id), ref)
+            info = item.metadata.get(ref.port)
+            if info and info.origin is not None:
+                return info.origin
+            if isinstance(source, SourceFile):
+                return source.path
+            return self.origin(source) if isinstance(source, NodeResult) else ref
+
+    def member_names(self, ref: NodeResult) -> list[str]:
+        with self.lock:
+            _, item, _ = self._published(self._node(ref.canvas_id, ref.node_id), ref)
+            stem, sep, _ = ref.port.rpartition(".")
+            if not sep:
+                return [item.metadata.get(ref.port, ResultInfo()).name or ref.port]
+            return [info.name or key + ".fits" for key, info in item.metadata.items() if key.startswith(stem + ".")]
 
     def lookup(
         self, canvas: int, node: str, inputs: object, *, node_type: str, formal_only: bool
@@ -234,23 +329,33 @@ class NodeResults:
 
     @contextmanager
     def acquire(self, ref: NodeResult, *, formal: bool = True) -> Iterator[Path]:
-        with self.lock:
-            state = self._node(ref.canvas_id, ref.node_id)
-            for kind, item in state.current.items():
-                if item.generation == ref.generation and (not formal or kind == "output"):
-                    path = checked_path(state.directory(kind, item) / item.ports[ref.port])
+        with self.acquire_with_info(ref, formal=formal) as (path, _, _):
+            yield path
+
+    @contextmanager
+    def acquire_with_info(self, ref: NodeResult, *, formal: bool = True) -> Iterator[tuple[Path, Kind, ResultInfo]]:
+        with ExitStack() as leases:
+            with self.lock:
+                state = self._node(ref.canvas_id, ref.node_id)
+                kind, item, value = self._published(state, ref, formal=formal)
+                info = item.metadata.get(ref.port, ResultInfo())
+                if isinstance(value, NodeResult):
+                    path, _, inherited = leases.enter_context(self.acquire_with_info(value, formal=formal))
+                    info = replace(inherited, frame_count=info.frame_count, name=info.name)
+                elif isinstance(value, SourceFile):
+                    path = value.read_path()
+                    info = replace(info, unscaled_source=True)
+                else:
+                    path = value
                     if not path.is_file():
                         raise FileNotFoundError("Missing node output")
-                    break
-            else:
-                raise RuntimeError("Stale or incompatible result")
-            item.readers += 1
-            state.users += 1
-        try:
-            yield path
-        finally:
-            with self.lock:
-                item.readers -= 1
-                if not item.readers and state.current.get(kind) is not item:
-                    self._drop(state, kind, item)
-                self._release(state)
+                item.readers += 1
+                state.users += 1
+            try:
+                yield path, kind, info
+            finally:
+                with self.lock:
+                    item.readers -= 1
+                    if not item.readers and state.current.get(kind) is not item:
+                        self._drop(state, kind, item)
+                    self._release(state)

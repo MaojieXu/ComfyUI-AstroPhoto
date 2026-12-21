@@ -62,6 +62,27 @@ def test_v3_entrypoint_requires_explicit_home_and_loads_once(tmp_path, monkeypat
     asyncio.run(exercise())
 
 
+def test_project_entry_registers_core_nodes(tmp_path, monkeypatch, fake_host):
+    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
+    entry = load_entry(Path(__file__).parents[3] / "__init__.py")
+
+    async def exercise():
+        extension = await entry.comfy_entrypoint()
+        await extension.on_load()
+        assert [node.__name__ for node in await extension.get_node_list()] == [
+            "AstroPhotoFileSource",
+            "AstroPhotoFolderSource",
+            "AstroPhotoAggregate",
+            "AstroPhotoExtractFile",
+            "AstroPhotoExtractFiles",
+            "AstroPhotoCollectResult",
+            "AstroPhotoCollectFolder",
+            "PreviewTarget",
+        ]
+
+    asyncio.run(exercise())
+
+
 def test_project_entry_reserves_host_port_before_site_start(tmp_path, monkeypatch, fake_host):
     server, args = fake_host
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
@@ -72,7 +93,6 @@ def test_project_entry_reserves_host_port_before_site_start(tmp_path, monkeypatc
     async def exercise():
         extension = await entry.comfy_entrypoint()
         await extension.on_load()
-        assert await extension.get_node_list() == []
         await (await entry.comfy_entrypoint()).on_load()
         assert len(server.app.cleanup_ctx) == 1
         server.app.add_routes(server.routes)

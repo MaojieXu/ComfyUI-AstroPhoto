@@ -114,13 +114,27 @@ class Environment:
                     _check_home(self.settings.data_home, Path(values.data_home))
             except (ValueError, OSError, SQLAlchemyError, AstroPhotoError) as exc:
                 raise AstroPhotoError(ErrorCode.INVALID_REQUEST) from exc
-            updated = SavedEnvironment(revision=self.saved.revision + 1, values=values)
-            try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                write_json_atomic(self.path, updated.model_dump(exclude_unset=True), max_bytes=65536)
-            except (ValueError, OSError) as exc:
-                raise ConfigurationError(diagnostic=FailureEvidence("environment", "write_failed")) from exc
-            self.saved = updated
+            self._commit(self.saved.model_copy(update={"values": values}))
             if media:
                 media.settings = values.media(self.settings.media)
             return self.snapshot()
+
+    def set_software(self, key: str, enabled: bool, default: bool, revision: int) -> SavedEnvironment:
+        with self._lock:
+            if revision != self.saved.revision:
+                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            if self.saved.software.get(key, default) != enabled:
+                overrides = {**self.saved.software, key: enabled}
+                if enabled == default:
+                    overrides.pop(key)
+                self._commit(self.saved.model_copy(update={"software": overrides}))
+            return self.saved
+
+    def _commit(self, snapshot: SavedEnvironment) -> None:
+        updated = snapshot.model_copy(update={"revision": self.saved.revision + 1})
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(self.path, updated.model_dump(exclude_unset=True), max_bytes=65536)
+        except (ValueError, OSError) as exc:
+            raise ConfigurationError(diagnostic=FailureEvidence("environment", "write_failed")) from exc
+        self.saved = updated

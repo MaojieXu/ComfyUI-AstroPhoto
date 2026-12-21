@@ -1,11 +1,34 @@
+import { available } from '@/api/software'
+import { onDeactivated, onScopeDispose, shallowRef } from 'vue'
+
 // Adapted from Comfy-Org/ComfyUI_frontend c62d747 (GPL-3.0):
 // useNodePreviewAndDrag, useNodeDragToCanvas and litegraphService.addNodeOnGraph.
 const nodeMime = 'application/x-comfy-node'
 
-export function startNodeDrag(event: DragEvent, id: string, title: string, failed: () => void) {
+type NodeDragItem = { id: string; title: string; source?: string }
+
+export function useNodeDrag(failed: () => void) {
+  const preview = shallowRef<{ id: string; title: string; x: number; y: number }>()
+  let drag: AbortController | undefined
+  const cancel = () => drag?.abort()
+  onScopeDispose(cancel)
+  onDeactivated(cancel)
+
+  function start(event: DragEvent, item: NodeDragItem) {
+    cancel()
+    drag = startNodeDrag(event, item, failed)
+    if (!drag) return
+    preview.value = { id: item.id, title: item.title, x: event.clientX, y: event.clientY }
+    drag.signal.addEventListener('abort', () => { preview.value = undefined }, { once: true })
+  }
+
+  return { start, cancel, preview }
+}
+
+function startNodeDrag(event: DragEvent, { id, title, source }: NodeDragItem, failed: () => void) {
   const transfer = event.dataTransfer
   const app = window.app
-  if (!transfer || !app?.isGraphReady || !app.canvas.graph || app.canvas.state.readOnly) {
+  if (!transfer || !app?.isGraphReady || !app.canvas.graph || app.canvas.state.readOnly || app.canvas.selectOnly) {
     event.preventDefault()
     return
   }
@@ -28,7 +51,7 @@ export function startNodeDrag(event: DragEvent, id: string, title: string, faile
   window.addEventListener('blur', cancel, { signal: controller.signal })
 
   function overCanvas(e: DragEvent) {
-    if (canvas.graph !== graph || canvas.state.readOnly) return false
+    if (canvas.graph !== graph || canvas.state.readOnly || canvas.selectOnly) return false
     const rect = canvas.canvas.getBoundingClientRect()
     return e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom
       && e.target instanceof Element && (e.target === canvas.canvas ||
@@ -46,9 +69,15 @@ export function startNodeDrag(event: DragEvent, id: string, title: string, faile
     if (!overCanvas(e) || e.dataTransfer?.getData(nodeMime) !== id) return
     e.preventDefault()
     e.stopPropagation()
+    if (!available(id)) return failed()
     const pos = canvas.convertEventToCanvasOffset(e)
     const node = window.LiteGraph?.createNode(id, title, { pos })
     if (!node || !graph) return failed()
+    if (source !== undefined) {
+      const widget = node.widgets?.find(item => item.name === 'source')
+      if (!widget) return failed()
+      widget.value = source
+    }
     graph.add(node)
     canvas.selectItems([node])
     // Native drag completion does not fire the host's mouseup history listener.

@@ -1,3 +1,4 @@
+import { available } from '@/api/software'
 import { computed, inject, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { catalogKey, type CatalogNode } from '@/host/nodeCatalog'
@@ -67,7 +68,7 @@ export function useNodeCatalog() {
   const visible = computed<NodeLibraryItem[]>(() => {
     const term = searchQuery.value.trim().toLowerCase()
     return nodes.value.flatMap(node => {
-      if (!nodeFilters.value[source(node)]) return []
+      if (!available(node.id) || !nodeFilters.value[source(node)]) return []
       const label = locale.value === 'zh' ? labels[node.id]?.display_name || node.title : node.title
       const path = node.categories.map(categoryLabel)
       if (term && ![label, node.title, node.id, ...path, ...node.categories, ...node.aliases]

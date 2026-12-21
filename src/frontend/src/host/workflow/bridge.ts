@@ -11,7 +11,7 @@ interface BridgeRuntime {
   runtimeTarget(): RequestTarget
 }
 
-export function installBridge(api: HostEvents & { clientId?: string }, runtime: BridgeRuntime, changed: () => void) {
+export function installBridge(api: HostEvents & { clientId?: string }, runtime: BridgeRuntime, changed: () => void, onReady?: () => Promise<void>) {
   // GraphCanvas exposes window.app only after extension setup has returned.
   let run: ReturnType<typeof controller> | undefined
   let pending = Promise.resolve()
@@ -25,6 +25,7 @@ export function installBridge(api: HostEvents & { clientId?: string }, runtime: 
     registered = sid
     try {
       await runtime.refresh()
+      await onReady?.()
       await runtime.client.json('/workflow/register', {
         method: 'POST', target: runtime.runtimeTarget(), body: { client_id: sid },
       })

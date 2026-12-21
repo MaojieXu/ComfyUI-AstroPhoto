@@ -1,73 +1,116 @@
 """Adapt a bundle to native ComfyUI V3 nodes and a prompt-only preview target."""
 
-from base64 import b64encode
+from __future__ import annotations
+
+import json
 from collections.abc import Callable
-from pathlib import Path
-from io import BytesIO
 from typing import Any, cast
 
-import numpy as np
-from astropy.io import fits
 from comfy_api.latest import io
-from PIL import Image
 
 from ..app import Application
-from ..node_sdk import Parameter, Registration
+from ..node_sdk import Input, Parameter, Registration
 from ..services import Services
 from ..services.node_execution import execute_node
 from ..services.node_results import NodeResult
+from ..services.node_resources import execute_resources
+from .node_views import receipt, view_schema
 
 
-def _widget(field: Parameter[Any]) -> io.Input:
+def _widget(field: Parameter[Any], kind: str) -> io.Input:
     options: dict[str, Any] = {"display_name": field.label.en, "default": field.default, "socketless": True}
     if field.description:
         options["tooltip"] = field.description.en
+    if field.geometry:
+        options["default"] = json.dumps(field.default, separators=(",", ":"))
+        return io.String.Input(field.id, **options)
+    if field.resource:
+        return io.String.Input(field.id, **options)
     if field.options:
         return io.Combo.Input(field.id, options=list(field.options), **options)
     if isinstance(field.default, bool):
         return io.Boolean.Input(field.id, **options)
-    if field.min is not None and field.max is not None:
+    if kind == "slider":
         options["display_mode"] = io.NumberDisplay.slider
     numeric = io.Int if isinstance(field.default, int) else io.Float
     options.update(min=field.min, max=field.max, step=field.step)
     return numeric.Input(field.id, **options)
 
 
+def _input(field: Input[Any], legacy: bool) -> io.Input:
+    image = field.kind == "image"
+    old = io.Custom("IMAGE_PATH" if image else "FOLDER_PATH")
+    modern = io.Custom("ASTROPHOTO_IMAGE" if image else "ASTROPHOTO_SEQUENCE")
+    types = (old, modern) if legacy else (modern, old)
+    if field.prefix:
+        template = io.MultiType.Input(field.prefix, list(types), optional=True, display_name=field.label.en)
+        return io.Autogrow.Input(field.id, io.Autogrow.TemplatePrefix(template, prefix=field.prefix, max=100), display_name=field.label.en)
+    return io.MultiType.Input(field.id, list(types), display_name=field.label.en)
+
+
 def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNode]:
     definition = entry.node
     ports = entry.outputs
-    preview = definition.preview
-    choices = [definition.outputs.index(p) for p in preview.ports] if preview else list(range(len(ports)))
-    if preview:
-        choices.sort(key=lambda i: definition.outputs[i] is not preview.default)
+    layout = view_schema(entry)
+    resource = definition.resource is not None
+
+    # ComfyUI skips native widget checks for every argument accepted by **kwargs.
+    def validate_software(cls: type[io.ComfyNode], astrophoto_canvas_id: int = 0) -> bool | str:
+        return app.software.enabled(entry.bundle) or f"Software disabled: {entry.bundle.id}"
 
     class DeclaredNode(io.ComfyNode):
         @classmethod
         def define_schema(cls) -> io.Schema:
-            inputs: list[io.Input] = [io.Custom("ASTROPHOTO_" + p.kind.upper()).Input(p.id, display_name=p.label.en) for p in entry.inputs]
-            inputs.extend(_widget(p) for p in definition.parameters)
+            components = {**layout, "managedSoftware": entry.bundle.id in app.software.items}
+            inputs = [_input(p, resource) for p in entry.inputs]
+            inputs.extend(_widget(p, spec["kind"]) for p, spec in zip(definition.parameters, layout["controls"], strict=True))
             inputs.extend(
                 [
                     io.Int.Input("astrophoto_canvas_id", default=0, socketless=True),
                     io.Boolean.Input(
-                        "astrophoto_preview", default=False, optional=True, socketless=True, extra_dict={"astrophoto_ports": choices}
+                        "astrophoto_preview",
+                        default=False,
+                        optional=True,
+                        socketless=True,
+                        extra_dict={"astrophoto_components": components},
                     ),
                 ]
             )
+            if entry.batch:
+                inputs.append(io.Int.Input("astrophoto_frame", default=-1, min=-1, optional=True, socketless=True))
+            if not resource:
+                inputs.append(io.Boolean.Input("astrophoto_readonly", default=False, optional=True, socketless=True))
             return io.Schema(
                 node_id=definition.node_id,
+                has_intermediate_output=True,
+                is_output_node=definition.terminal,
                 display_name=definition.title.en,
-                category="AstroPhoto/SDK",
+                category="/".join(["AstroPhoto", entry.bundle.name.en] + ([definition.category.en] if definition.category else [])),
                 description=definition.description.en,
                 inputs=inputs,
                 hidden=[io.Hidden.unique_id],
                 search_aliases=[definition.title.zh],
-                outputs=[io.Custom("ASTROPHOTO_" + p.kind.upper()).Output(id=p.id, display_name=p.label.en) for p in ports],
+                outputs=[
+                    io.Custom(
+                        ("FOLDER_PATH" if p.kind == "folder" else "IMAGE_PATH") if resource else "ASTROPHOTO_" + p.kind.upper()
+                    ).Output(id=p.id, display_name=p.label.en)
+                    for p in ports
+                ],
             )
 
+        validate_inputs = classmethod(cast(Callable[..., bool | str], validate_software))
+
         @classmethod
-        def fingerprint_inputs(cls, **kwargs: Any) -> int:
+        def fingerprint_inputs(cls, **kwargs: Any) -> int | str | None:
+            if definition.resource in ("file", "folder", "collect_image", "collect_folder"):
+                from comfy_execution.utils import current_prompt_id
+
+                return current_prompt_id.get()
             params = tuple(kwargs.get(p.id, p.default) for p in definition.parameters)
+            if kwargs.get("astrophoto_readonly"):
+                params += ("readonly",)
+            if kwargs.get("astrophoto_preview") and entry.batch:
+                params += (kwargs.get("astrophoto_frame", -1),)
             return app.node_cache.results.fingerprint(
                 kwargs["astrophoto_canvas_id"],
                 cls.hidden.unique_id.replace(":", "."),
@@ -80,20 +123,45 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
         def execute(cls, **kwargs: Any) -> io.NodeOutput:
             from comfy.model_management import throw_exception_if_processing_interrupted
 
+            if not app.software.enabled(entry.bundle):
+                raise RuntimeError(f"Software disabled: {entry.bundle.id}")
             with app.storage.acquire() as binding:
-                result = execute_node(
-                    entry,
-                    app.node_cache.results,
-                    kwargs["astrophoto_canvas_id"],
-                    cls.hidden.unique_id.replace(":", "."),
-                    kwargs,
-                    kwargs.get("astrophoto_preview", False),
-                    throw_exception_if_processing_interrupted,
-                    cast(Services, binding.services).media,
-                )
-            return io.NodeOutput(
-                *(result.output(port) for port in ports), ui={"generation": [result.refs[0].generation], "kind": [result.kind]}
-            )
+                media = cast(Services, binding.services).media
+                results = app.node_cache.results
+                canvas, node = kwargs["astrophoto_canvas_id"], cls.hidden.unique_id.replace(":", ".")
+                trial = kwargs.get("astrophoto_preview", False)
+                if resource:
+                    from comfy_execution.utils import current_prompt_id
+
+                    if not app.runtime.trusted_local:
+                        raise RuntimeError("Resource nodes require the local workbench")
+                    result = execute_resources(
+                        entry,
+                        results,
+                        media,
+                        canvas,
+                        node,
+                        kwargs,
+                        trial,
+                        throw_exception_if_processing_interrupted,
+                        current_prompt_id.get(),
+                    )
+                    if isinstance(result, int):
+                        return io.NodeOutput(ui={"astrophoto_import_task": [{"id": result, "canvas_id": canvas, "node_id": node}]})
+                else:
+                    result = execute_node(
+                        entry,
+                        results,
+                        canvas,
+                        node,
+                        kwargs,
+                        trial,
+                        throw_exception_if_processing_interrupted,
+                        media,
+                        readonly=bool(trial and kwargs.get("astrophoto_readonly")),
+                    )
+                data = receipt(entry, app.node_cache.results, result, kwargs)
+            return io.NodeOutput(*(result.output(port) for port in ports), ui={"astrophoto_result": [data]})
 
     DeclaredNode.__name__ = definition.node_id
     return DeclaredNode
@@ -117,27 +185,6 @@ def preview_target(app: Application[object]) -> type[io.ComfyNode]:
             ref: NodeResult = image[0] if isinstance(image, tuple) else image
             if not isinstance(ref, NodeResult) or ref.canvas_id != kwargs["canvas_id"]:
                 raise ValueError("Invalid preview reference")
-            results = app.node_cache.results
-            with results.acquire(ref, formal=False) as path:
-                read: Callable[[Path], Any] = fits.getdata
-                pixels = read(path)
-                height, width = pixels.shape[-2:]
-                stride = max(1, (max(width, height) - 1) // results.settings.preview_display_edge + 1)
-                view = np.asarray(pixels[..., ::stride, ::stride], dtype=np.float32)
-                if view.ndim == 3:
-                    view = np.moveaxis(view[:3], 0, -1) if len(view) >= 3 else view[0]
-                low, high = np.nanpercentile(view, [0.5, 99.8])
-                if high > low:
-                    view = (view - low) * (255 / (high - low))
-                stream = BytesIO()
-                Image.fromarray(np.nan_to_num(view).clip(0, 255).astype(np.uint8)).save(stream, "PNG")
-                return io.NodeOutput(
-                    ui={
-                        "png": [b64encode(stream.getvalue()).decode("ascii")],
-                        "generation": [ref.generation],
-                        "size": [f"{width}×{height}"],
-                        "kind": ["output" if results.is_formal(ref) else "preview"],
-                    }
-                )
+            return io.NodeOutput(ui={"generation": [ref.generation]})
 
     return PreviewTarget

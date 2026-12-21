@@ -2,7 +2,6 @@
   "exclude": [
     "/src/astrophoto_old/",
     "/src/frontend_old/",
-    "/src/astrophoto_software/basic_nodes/",
     "/tests_old/",
     "/scripts_old/",
     "/js_old/",

@@ -1,8 +1,8 @@
 <!-- Bookmark actions from ComfyUI_frontend c62d747 TreeExplorerV2 and TreeExplorerV2Node (GPL-3.0). -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { computed, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { startNodeDrag } from '@/host/nodeDrag'
+import { useNodeDrag } from '@/host/nodeDrag'
 import { useHostNotifications } from '@/host/notifications'
 import TreeExplorerV2 from '@/shared/components/comfyui/TreeExplorerV2.vue'
 import {
@@ -10,8 +10,8 @@ import {
   MenuItems, menuContentClass, type MenuItem,
 } from '@/shared/ui'
 import { useNodeBookmarks } from '../composables/useNodeBookmarks'
-import NodeDragPreview from './comfyui/NodeDragPreview.vue'
-import NodePreviewCard from './comfyui/NodePreviewCard.vue'
+import NodeDragPreview from '@/host/components/NodeDragPreview.vue'
+import NodePreviewCard from '@/host/components/NodePreviewCard.vue'
 import ResourcePreview from '@/shared/components/comfyui/ResourcePreview.vue'
 import type { NodeLibraryItem, TreeNode } from '../model/types'
 
@@ -19,8 +19,7 @@ const props = defineProps<{ root: TreeNode; label: string }>()
 const expandedKeys = defineModel<string[]>('expandedKeys', { required: true })
 const { t } = useI18n()
 const notify = useHostNotifications()
-const preview = shallowRef<{ id: string; title: string; x: number; y: number }>()
-let drag: AbortController | undefined
+const { start, preview } = useNodeDrag(() => notify?.('error', t('nodeAddFailed')))
 const hover = shallowRef<{ anchor: HTMLElement; panel?: HTMLElement; id: string; title: string }>()
 function clearHover() { hover.value = undefined }
 function showHover(node: TreeNode | undefined, anchor: EventTarget | null) {
@@ -32,14 +31,9 @@ function showHover(node: TreeNode | undefined, anchor: EventTarget | null) {
 function dragNode(node: TreeNode, event: DragEvent) {
   if (!node.data || node.type !== 'node') return
   clearHover()
-  drag?.abort()
-  drag = startNodeDrag(event, node.data.id, node.label, () => notify?.('error', t('nodeAddFailed')))
-  if (!drag) return
-  preview.value = { id: node.data.id, title: node.label, x: event.clientX, y: event.clientY }
-  drag.signal.addEventListener('abort', () => { preview.value = undefined }, { once: true })
+  start(event, { id: node.data.id, title: node.label })
 }
-onBeforeUnmount(() => drag?.abort())
-onDeactivated(() => { clearHover(); drag?.abort() })
+onDeactivated(clearHover)
 const { isBookmarked, toggleBookmark } = useNodeBookmarks()
 const menuOpen = ref(false)
 watch([() => props.root, expandedKeys, menuOpen], clearHover)

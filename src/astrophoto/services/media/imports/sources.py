@@ -30,7 +30,7 @@ _EXPLICIT_NONMEDIA_SUFFIXES = frozenset({".json", ".log", ".txt", ".csv", ".xml"
 _FITS_SUFFIX = ".fits"
 
 
-def _external_path(runtime: MediaRuntime, value: str | Path) -> Path:
+def external_path(runtime: MediaRuntime, value: str | Path) -> Path:
     try:
         path = checked_path(Path(value))
         if path.is_relative_to(runtime.files.layout.root):
@@ -42,8 +42,8 @@ def _external_path(runtime: MediaRuntime, value: str | Path) -> Path:
 
 def _resolve_sources(runtime: MediaRuntime, source: HostPathsSource | HostDirectorySource) -> list[_Source]:
     if isinstance(source, HostPathsSource):
-        return [_Source(_external_path(runtime, value), Path(value).name, None, path_admitted=True) for value in source.paths]
-    directory = _external_path(runtime, source.directory)
+        return [_Source(external_path(runtime, value), Path(value).name, None, path_admitted=True) for value in source.paths]
+    directory = external_path(runtime, source.directory)
     if not directory.is_dir():
         raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "source_directory_unavailable"})
     return [_Source(item, item.name, None, path_admitted=True) for item in directory.iterdir() if not item.is_symlink() and item.is_file()]

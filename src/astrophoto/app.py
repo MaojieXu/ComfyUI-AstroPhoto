@@ -16,6 +16,7 @@ from .runtime import Runtime
 from .services import Services, build_services
 from .services.cache import CanvasCache
 from .services.environment import Environment
+from .services.software import Software
 from .services.media.recovery.startup import recover_startup
 from .services.media.runner import AssetOperationRunner
 from .services.workflow import WorkflowBridge
@@ -36,6 +37,7 @@ class Application[T]:
     ) -> None:
         self.settings = settings
         self.environment = environment
+        self.software = Software(environment)
         self.listener = listener
         self.workflow: WorkflowBridge | None = None
         self.production_services = services is None

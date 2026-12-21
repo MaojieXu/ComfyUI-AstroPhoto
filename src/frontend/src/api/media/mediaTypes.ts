@@ -98,6 +98,7 @@ export interface ImportPlan {
   expires_at_utc?: string | null
   append_to?: { asset_id: number; expected_version: number; before_count: number; added_count: number; after_count: number } | null
   initial_values?: {
+    historical?: boolean
     frame_type?: FrameType | null
     role?: Role
     notes?: string | null
