@@ -233,6 +233,50 @@ def test_video_asset_resolves_as_a_single_file_node_source(tmp_path):
     asyncio.run(exercise())
 
 
+def test_file_source_resolves_the_selected_sequence_member(tmp_path):
+    files = [_fits(tmp_path / name, value) for name, value in (("A.fit", 11), ("B.fit", 29))]
+
+    async def exercise():
+        app = _app(tmp_path)
+        await app.start()
+        try:
+            with app.storage.acquire() as binding:
+                media = binding.services.media
+                plan = preview(
+                    media,
+                    MediaImportInput(
+                        media_type="sequence", name="Frames", source=HostPathsSource(kind="host_paths", paths=list(map(str, files)))
+                    ),
+                )
+                jobs = []
+                operation = commit(media, plan.preview_id, "sequence-member", on_scheduled=jobs.append)
+                await asyncio.wrap_future(jobs[0])
+                outcome = import_receipt(media, operation.operation_id)
+                assert outcome.status == "completed"
+                asset_id = outcome.created[0].asset_id
+                with media.database.read() as session:
+                    members = session.scalars(
+                        select(ManagedFile).where(ManagedFile.asset_id == asset_id).order_by(ManagedFile.position)
+                    ).all()
+                    first, second = (row.id for row in members)
+                value = f"asset:{binding.instance_id}:{asset_id}"
+                run, results, _ = _runner(app, media)
+                for file_id, expected in ((second, 29), (first, 11)):
+                    for trial in (True, False):
+                        picked = run(1, trial, source=f"{value}:{file_id}")
+                        assert len(picked.refs) == 1
+                        with results.acquire(picked.refs[0], formal=not trial) as path:
+                            assert np.all(fits.getdata(path) == expected)
+                with pytest.raises(AstroPhotoError):
+                    run(1, source=f"{value}:0")
+                with pytest.raises(AstroPhotoError):
+                    run(2, source=f"{value}:{second}")
+        finally:
+            await app.close()
+
+    asyncio.run(exercise())
+
+
 def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path):
     directory = tmp_path / "frames"
     directory.mkdir()

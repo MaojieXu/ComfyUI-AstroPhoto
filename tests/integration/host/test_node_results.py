@@ -86,6 +86,7 @@ def test_scopes_fingerprints_and_lost_output(cache):
 
 def test_preview_isolation_and_budget(cache):
     preview = publish(cache, kind="preview")
+    stamp = cache.results.fingerprint(1, "1", "preview", "preview inputs", node_type="Test")
     assert cache.results.view(1, "1", b"one", "image", node_type="Test") == preview
     with pytest.raises(RuntimeError, match="incompatible"):
         with cache.results.acquire(preview):
@@ -98,6 +99,9 @@ def test_preview_isolation_and_budget(cache):
     with pytest.raises(OSError, match="Insufficient"):
         publish(cache, b"1234567890")
     assert not list(cache.root.rglob("preview/*"))
+    assert cache.results.fingerprint(1, "1", "preview", "preview inputs", node_type="Test") != stamp
+    with pytest.raises(RuntimeError, match="Stale"):
+        cache.results.describe(preview.canvas_id, preview.node_id, preview.generation, preview.port)
     assert cache.results.view(1, "1", b"one", "image", node_type="Test") == formal
     assert cache.results.used == 3
     with pytest.raises(OSError, match="Insufficient"):

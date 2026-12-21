@@ -11,7 +11,8 @@ interface BridgeRuntime {
   runtimeTarget(): RequestTarget
 }
 
-export function installBridge(api: HostEvents & { clientId?: string }, runtime: BridgeRuntime, changed: () => void, onReady?: () => Promise<void>) {
+export function installBridge(api: HostEvents & { clientId?: string }, runtime: BridgeRuntime, changed: () => void,
+  onReady?: () => Promise<void>, preview?: Parameters<typeof controller>[1]) {
   // GraphCanvas exposes window.app only after extension setup has returned.
   let run: ReturnType<typeof controller> | undefined
   let pending = Promise.resolve()
@@ -42,7 +43,7 @@ export function installBridge(api: HostEvents & { clientId?: string }, runtime: 
     const target = runtime.runtimeTarget()
     pending = pending.then(async () => {
       if (client_id !== api.clientId || runtime.runtimeTarget() !== target) return
-      if (window.app) run ??= controller(window.app)
+      if (window.app) run ??= controller(window.app, preview)
       const result = run ? await run(operation, args).catch(error => ({ ok: false, error: message(error) }))
         : { ok: false, error: 'GRAPH_BUSY' }
       changed()

@@ -108,13 +108,19 @@ function openNode(node: TreeEntry<LibraryRow>) {
   library.open(node.data.asset)
 }
 
+function canDragAsset(node: TreeEntry<LibraryRow>) {
+  const row = node.data
+  return !!(row?.asset || (row?.parent && row.frame && !row.frame.file.excluded))
+}
+
 function dragAsset(node: TreeEntry<LibraryRow>, event: DragEvent) {
-  const asset = node.data?.asset
+  const asset = node.data?.asset ?? node.data?.parent
+  const file = node.data?.frame?.file
   const target = props.owner.availableStorageTarget('assets')
-  if (!asset || selectingImages.value || !target) return event.preventDefault()
-  const id = asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource'
+  if (!asset || file?.excluded || selectingImages.value || !target) return event.preventDefault()
+  const id = !file && asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource'
   preview.value = undefined
-  startDrag(event, { id, title: asset.name, source: assetSource(target.instanceId, asset.id) })
+  startDrag(event, { id, title: file?.name ?? asset.name, source: assetSource(target.instanceId, asset.id, file?.file_id) })
 }
 
 function updatePreview(node: TreeEntry<LibraryRow> | undefined, anchor: EventTarget | null) {
@@ -236,7 +242,7 @@ onScopeDispose(disconnectSentinels)
     <p v-if="!supported" class="px-3 py-2 text-muted-foreground">{{ t('assetUnavailable') }}</p>
     <div v-else ref="listElement" class="asset-tree resource-browser" data-tree-scroll>
       <TreeExplorerV2 v-model:expanded-keys="library.expanded.value" :root :aria-label="t('assetLibrary')" @node-click="openNode"
-        :drag-node="selectingImages ? undefined : dragAsset" :can-drag="node => !!node.data?.asset"
+        :drag-node="selectingImages ? undefined : dragAsset" :can-drag="canDragAsset"
         @preview="updatePreview">
         <template #label="{ node }">
           <span :data-asset-key="node.key" :class="{ 'text-muted-foreground': node.data?.frame?.file.excluded }">{{ node.label }}</span>

@@ -1,5 +1,6 @@
 """The four public protocol tools and their sanitized error boundary."""
 
+from base64 import b64encode
 from collections.abc import Callable
 from typing import Annotated, Self
 from uuid import uuid4
@@ -7,7 +8,7 @@ from uuid import uuid4
 from fastmcp import FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
-from mcp_types import CallToolRequestParams, ToolAnnotations
+from mcp_types import CallToolRequestParams, ImageContent, ToolAnnotations
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import Field, model_validator
 from pydantic_core import PydanticCustomError
@@ -17,7 +18,7 @@ from ..core.error_catalog import ErrorCode
 from ..core.errors import AstroPhotoError
 from ..core.logging import current_request_id, fallback, get_logger, log_context
 from ..schemas.common import Empty, InputModel
-from .discovery import ENTRIES, Catalog, PublicTool, validate
+from .discovery import ENTRIES, Catalog, ImageReply, PublicTool, validate
 from .recovery import tool_error
 from .references import session_scope
 
@@ -74,7 +75,7 @@ class PublicTools(Middleware):
 
 
 class Entry(Tool):
-    invoke: Callable[[dict[str, object]], str | dict[str, object]] = Field(exclude=True)
+    invoke: Callable[[dict[str, object]], str | dict[str, object] | ImageReply] = Field(exclude=True)
     parameter_fields: Callable[[str], frozenset[str]] = Field(exclude=True)
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
@@ -82,6 +83,9 @@ class Entry(Tool):
             result = await run_blocking(lambda: self.invoke(arguments), source="mcp")
             if isinstance(result, str):
                 return ToolResult(content=result)
+            if isinstance(result, ImageReply) and isinstance(result.metadata, dict):
+                image = ImageContent(type="image", mime_type="image/png", data=b64encode(result.png).decode("ascii"))
+                return ToolResult(content=[image], structured_content=result.metadata)
             return ToolResult(structured_content=result)
         except AstroPhotoError as exc:
             name = arguments.get("name") if self.name == PublicTool.CALL else None
@@ -109,7 +113,7 @@ def register_entrypoints(server: FastMCP, catalog: Catalog, guide: str) -> None:
         request = validate(CategoryRequest, args)
         return catalog.describe(request.category, request.names, include_output=request.include_output)
 
-    def call(args: dict[str, object]) -> dict[str, object]:
+    def call(args: dict[str, object]) -> dict[str, object] | ImageReply:
         data = validate(Call, args)
         return catalog.call(data.name, data.arguments)
 

@@ -23,6 +23,10 @@ const mounted = new WeakMap<LGraphNode, Mount>()
 const owned = new WeakSet<Element>()
 const translations: Record<string, { inputs?: Record<string, { name?: string }>; outputs?: Record<string, { name?: string }> }> = labels
 
+export function displayNodePreview(node: LGraphNode) {
+  mounted.get(node)?.display()
+}
+
 function notify(node: LGraphNode, upstream = false, seen = new Set<LGraphNode>(), invalidate = false) {
   if (seen.has(node)) return
   seen.add(node)

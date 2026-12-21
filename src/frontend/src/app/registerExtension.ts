@@ -4,12 +4,13 @@ import NodeResourceControls from '@/features/nodeEditor/NodeResourceControls.vue
 import NodeSourcePicker from '@/features/assets/components/NodeSourcePicker.vue'
 import NodeImportSettings from '@/features/assets/components/NodeImportSettings.vue'
 import TaskDetailDialog from '@/features/tasks/components/TaskDetailDialog.vue'
-import { mountNode, restoreViews, bindReceipts, invalidateLibraryViews, type ResourceAccess } from '@/host/nodeWidgets'
+import { mountNode, restoreViews, bindReceipts, invalidateLibraryViews, displayNodePreview, type ResourceAccess } from '@/host/nodeWidgets'
 import { nodeDefinition } from '@/host/nodeBindings'
 import type { Definition } from '@/contracts/nodeEditor'
 import type { ReadImage } from '@/host/nodeRender'
 import { hostNotifications } from '@/host/notifications'
 import { installBridge } from '@/host/workflow/bridge'
+import { nodePreviewBridge } from '@/host/workflow/preview'
 import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
@@ -103,7 +104,10 @@ export function registerExtension(host: Host, client: ApiClient) {
       host.api.addEventListener('reconnected', catalog.invalidate)
       const refreshSoftware = () => loadSoftware(runtime).catch(error => console.warn('AstroPhoto software', error))
       host.api.addCustomEventListener('astrophoto.software', refreshSoftware)
-      installBridge(host.api, runtime, cache.schedule, refreshSoftware)
+      installBridge(host.api, runtime, cache.schedule, refreshSoftware, nodePreviewBridge(host, producers, cache.scope, id => {
+        const node = host.rootGraphOrUndefined?.getNodeById(id as LGraphNode['id'])
+        if (node) displayNodePreview(node)
+      }))
       const getLocale = () => manager.setting.get('Comfy.Locale') || navigator.language
       const title = sidebarLabel(getLocale())
       let mounted: { container: HTMLElement; unmount: () => void } | undefined
@@ -147,3 +151,4 @@ export function registerExtension(host: Host, client: ApiClient) {
     },
   })
 }
+import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'

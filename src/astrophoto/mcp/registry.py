@@ -38,9 +38,9 @@ def assemble(app: "Application[Services]", domains: Iterable[Domain]) -> Catalog
 def build_catalog(app: "Application[Services]") -> Catalog:
     if not app.production_services:
         return assemble(app, ())
-    from .operations import assets, equipment, projects, workflow
+    from .operations import assets, equipment, node_preview, projects, workflow
 
     domains: list[Domain] = [equipment, assets, projects]
     if app.workflow:
-        domains.append(workflow)
+        domains.extend((workflow, node_preview))
     return assemble(app, domains)

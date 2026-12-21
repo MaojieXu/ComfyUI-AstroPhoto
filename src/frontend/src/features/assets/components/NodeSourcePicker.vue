@@ -20,8 +20,9 @@ let native: AbortController | undefined
 watch([() => props.value, () => props.owner.state.value.snapshot?.storage.instance_id], ([value], _, cleanup) => {
   const raw = String(value ?? '')
   const source = readAssetSource(raw)
+  const member = source?.fileId === undefined ? '' : ` · #${source.fileId}`
   error.value = ''
-  text.value = source ? '#' + source.id : raw
+  text.value = source ? '#' + source.id + member : raw
   if (!raw.startsWith('asset:')) return
   library.value = true
   if (!source) {
@@ -37,7 +38,7 @@ watch([() => props.value, () => props.owner.state.value.snapshot?.storage.instan
       if (target && !controller.signal.aborted) {
         if (target.instanceId !== source.instanceId) throw new Error('SOURCE_UNAVAILABLE')
         const asset = await assetService(props.owner.client, target).detail(source.id, controller.signal)
-        if (!controller.signal.aborted) text.value = asset.name
+        if (!controller.signal.aborted) text.value = asset.name + member
       }
     } catch {
       if (!controller.signal.aborted) error.value = t('nodeSourceUnavailable')

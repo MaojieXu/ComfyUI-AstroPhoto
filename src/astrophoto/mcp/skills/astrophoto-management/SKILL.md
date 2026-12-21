@@ -13,6 +13,14 @@ description: Discover available AstroPhoto operations and safely inspect their r
 
 Refresh discovery after a permission, capability or connection change.
 
+## Node image previews
+
+Find the active canvas with `list_canvas` and the native node ID with `list_workflow_nodes`. Discover `node_preview` for full images, local crops, center and corner inspection, and before/after comparisons. PNG results arrive as image content with dimensions and generation metadata.
+
+Use `matched` to compare the same field, `native` to inspect pixels at the cached resolution, and `shared` to apply the same curve after each image is mapped into its own display range. Choose `independent` to reveal faint detail in each panel. Reuse the returned `port` and `frame`, and pass its generation in `expected_generation` to inspect the same result.
+
+For a missing or stale result, explicitly call `refresh_preview` on the active canvas. After a running reply, read again when ready. A preview request does not run the workflow or write assets.
+
 Use returned integer references verbatim. Pass next_cursor as after with the same filters. On SELECT_CLIENT choose a returned client_id and list_canvas again. Refresh canvas IDs after reconnecting. Obtain temporary references through MCP. If a reference expires, refresh the original query or approval. For uncertain writes check the original operation first.
 
 For assets and calibration searches load `astrophoto-assets`. For folders and references load `astrophoto-projects` (category `projects`). Use only categories returned by discovery.

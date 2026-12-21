@@ -25,6 +25,12 @@ class PublicTool(StrEnum):
 ENTRIES = frozenset(PublicTool)
 
 
+@dataclass(frozen=True)
+class ImageReply:
+    png: bytes
+    metadata: OutputModel | dict[str, object]
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Operation[T: InputModel]:
     name: str
@@ -32,10 +38,11 @@ class Operation[T: InputModel]:
     description: str
     parameters: type[T]
     output: type[OutputModel]
-    execute: Callable[[T], OutputModel | Committed]
+    execute: Callable[[T], OutputModel | Committed | ImageReply]
     read_only: bool
     visible: Callable[[], bool]
     allowed: Callable[[], bool]
+    raw_fields: frozenset[str] = frozenset()
 
 
 class Catalog:
@@ -70,7 +77,7 @@ class Catalog:
             if names is None:
                 item["readOnly"] = op.read_only
             else:
-                item["inputSchema"] = reference_schema(op.parameters.model_json_schema(), output=False)
+                item["inputSchema"] = reference_schema(op.parameters.model_json_schema(), output=False, raw_fields=op.raw_fields)
                 if include_output:
                     item["outputSchema"] = reference_schema(op.output.model_json_schema(mode="serialization"), output=True)
                 item["annotations"] = {"readOnlyHint": op.read_only, "openWorldHint": False}
@@ -81,20 +88,23 @@ class Catalog:
         op = self._operations.get(name)
         return frozenset(op.parameters.model_fields) if op is not None else frozenset()
 
-    def call(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
+    def call(self, name: str, arguments: dict[str, object]) -> dict[str, object] | ImageReply:
         op = self._operations.get(name)
         if op is None or not op.visible():
             raise AstroPhotoError(ErrorCode.UNKNOWN_TOOL)
         if not op.allowed():
             raise AstroPhotoError(ErrorCode.UNAUTHORIZED_STORAGE_OPERATION)
         instance = self._instance()
-        params = validate(op.parameters, self._references.decode(arguments, instance))
+        params = validate(op.parameters, self._references.decode(arguments, instance, raw_fields=op.raw_fields))
         result = op.execute(params)
         confirmed = result if isinstance(result, Committed) else None
         try:
-            output = op.output.model_validate(confirmed.result if confirmed else result)
+            output = op.output.model_validate(
+                result.metadata if isinstance(result, ImageReply) else confirmed.result if confirmed else result
+            )
             data = output.model_dump(mode="json", by_alias=True, warnings="error")
-            return self._references.encode(data, instance)
+            encoded = self._references.encode(data, instance)
+            return ImageReply(result.png, encoded) if isinstance(result, ImageReply) else encoded
         except Exception as exc:
             if confirmed:
                 raise confirmed.invalid_receipt() from exc

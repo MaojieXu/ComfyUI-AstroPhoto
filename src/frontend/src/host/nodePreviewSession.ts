@@ -53,6 +53,38 @@ export async function inputMembers(ctx: Pick<Context, 'host' | 'node' | 'scope' 
   return read(ref, signal)
 }
 
+export function hasPreviewReceipt(node: LGraphNode) {
+  return published.has(node)
+}
+
+export function readGraph(host: Pick<Host, 'rootGraphOrUndefined'>, definitions: ReadonlyMap<string, Definition>, graph: Graph, canvas: number, target: Link) {
+  const results: Results = new Map()
+  const visiting = new Set<string>()
+  function visit(key: string): Receipt | undefined {
+    if (results.has(key)) return results.get(key)
+    if (visiting.has(key)) return
+    visiting.add(key)
+    const current = host.rootGraphOrUndefined?.getNodeById(key as LGraphNode['id'])
+    const saved = current && published.get(current)
+    const op = graph[key]
+    if (!op || !saved || saved.canvas_id !== canvas || saved.type !== op.class_type) return
+    if (Object.entries(saved.parameters).some(([name, value]) => value !== op.inputs[name])) return
+    const dynamic = definitions.get(op.class_type)?.dynamicInputs ?? []
+    if (Object.keys(op.inputs).some(name => dynamic.some(group => name.startsWith(group + '.'))
+      && link(op, name) && !Object.hasOwn(saved.parents, name))) return
+    for (const [name, [parent, generation, port]] of Object.entries(saved.parents)) {
+      const edge = link(op, name)
+      if (!edge || edge[0] !== parent) return
+      const previous = visit(parent)
+      if (!previous || previous.generation !== generation || previous.ports[edge[1]]?.id !== port) return
+    }
+    results.set(key, saved)
+    return saved
+  }
+  visit(target[0])
+  return results
+}
+
 function release(image?: Picture) {
   if (image) URL.revokeObjectURL(image.url)
 }
@@ -93,34 +125,6 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     state.stale = false
   }
 
-  function readGraph(graph: Graph, canvas: number, target: Link) {
-    const results: Results = new Map()
-    const visiting = new Set<string>()
-    function visit(key: string): Receipt | undefined {
-      if (results.has(key)) return results.get(key)
-      if (visiting.has(key)) return
-      visiting.add(key)
-      const current = host.rootGraphOrUndefined?.getNodeById(key as LGraphNode['id'])
-      const saved = current && published.get(current)
-      const op = graph[key]
-      if (!op || !saved || saved.canvas_id !== canvas || saved.type !== op.class_type) return
-      if (Object.entries(saved.parameters).some(([name, value]) => value !== op.inputs[name])) return
-      const dynamic = definitions.get(op.class_type)?.dynamicInputs ?? []
-      if (Object.keys(op.inputs).some(name => dynamic.some(group => name.startsWith(group + '.'))
-        && link(op, name) && !Object.hasOwn(saved.parents, name))) return
-      for (const [name, [parent, generation, port]] of Object.entries(saved.parents)) {
-        const edge = link(op, name)
-        if (!edge || edge[0] !== parent) return
-        const previous = visit(parent)
-        if (!previous || previous.generation !== generation || previous.ports[edge[1]]?.id !== port) return
-      }
-      results.set(key, saved)
-      return saved
-    }
-    visit(target[0])
-    return results
-  }
-
   async function load(compute: boolean, refresh = false) {
     stop()
     const app = window.app
@@ -148,7 +152,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       const [key, slot] = target
       producer = node.graph?.getNodeById(key as LGraphNode['id'])
       const frame = selected.sequence ? state.frame : 0
-      let results = readGraph(graph, canvas, target)
+      let results = readGraph(host, definitions, graph, canvas, target)
       let entry = results.get(key)
       if ((refresh || !entry || !reference(entry, slot, frame)) && compute) {
         const body = trialPrompt(graph, key, slot, canvas, definitions, frame, !!definitions.get(node.type)?.dynamicInputs)

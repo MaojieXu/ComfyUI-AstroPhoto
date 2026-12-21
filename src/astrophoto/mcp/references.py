@@ -15,12 +15,12 @@ _INPUT = ("preview_id", "destination", "confirmation", "after")
 _OUTPUT = ("preview_id", "destination", "confirmation", "next_cursor")
 
 
-def reference_schema(schema: dict[str, Any], *, output: bool) -> dict[str, Any]:
+def reference_schema(schema: dict[str, Any], *, output: bool, raw_fields: frozenset[str] = frozenset()) -> dict[str, Any]:
     # RootModel unions (repair and operation receipts) place their variants in $defs.
     for model in (schema, *schema.get("$defs", {}).values()):
         fields = model.get("properties", {})
         for name in _OUTPUT if output else _INPUT:
-            if name not in fields:
+            if name not in fields or name in raw_fields:
                 continue
             old = fields[name]
             number = {"type": "integer", "minimum": 1}
@@ -60,11 +60,13 @@ class References:
                 data[field] = key
         return data
 
-    def decode(self, arguments: dict[str, object], instance: str | None) -> dict[str, object]:
+    def decode(
+        self, arguments: dict[str, object], instance: str | None, *, raw_fields: frozenset[str] = frozenset()
+    ) -> dict[str, object]:
         result = arguments.copy()
         for field in _INPUT:
             key = arguments.get(field)
-            if key is None:
+            if key is None or field in raw_fields:
                 continue
             kind = "next_cursor" if field == "after" else field
             if type(key) is int:

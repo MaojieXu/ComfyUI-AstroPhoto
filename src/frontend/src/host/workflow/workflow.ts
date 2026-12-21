@@ -20,7 +20,7 @@ function filename(name: unknown) {
   return name.trim().replace(/\.json$/i, '') + '.json'
 }
 
-export function controller(app: ComfyApp) {
+export function controller(app: ComfyApp, preview?: (op: string, args: Args) => Promise<{ ok: boolean; data: unknown }>) {
   const store = app.extensionManager.workflow
   function requireManualEdits() {
     // The host's ChangeTracker can enqueue a prompt even without a queuePrompt call.
@@ -109,6 +109,10 @@ export function controller(app: ComfyApp) {
     }
 
     const w = required(store.openWorkflows.find(tab => id(tab) === args.canvas_id), 'CANVAS_NOT_FOUND')
+    if (preview && ['get_preview', 'crop_preview', 'inspect_preview', 'compare_preview', 'refresh_preview'].includes(op)) {
+      if (!active(w) || store.isSubgraphActive) throw new Error('ROOT_GRAPH_REQUIRED')
+      return preview(op, args)
+    }
     if (op === 'close_workflow') {
       // Restored background tabs only know their draft state after load().
       if (!w.isLoaded) {

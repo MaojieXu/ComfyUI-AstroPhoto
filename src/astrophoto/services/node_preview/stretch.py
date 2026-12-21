@@ -62,12 +62,16 @@ def statistics(planes: Pixels, samples: SampleScale, linked: bool, target: float
     return (_curve(sample, target),) if linked else tuple(_curve(plane, target) for plane in sample)
 
 
-def render_plane(plane: Pixels, curve: ChannelStretch, size: tuple[int, int], top_down: bool, samples: SampleScale) -> Image.Image:
+def render_plane(
+    plane: Pixels, curve: ChannelStretch, size: tuple[int, int], top_down: bool, samples: SampleScale, *, float32: bool = False
+) -> Image.Image:
     height, width = plane.shape
     display = np.empty((height, width), dtype=np.uint8)
     for start in range(0, height, 64):
         end = min(height, start + 64)
         values = samples.apply(plane[start:end])
+        if float32:
+            values = values.astype(np.float32)
         values[~np.isfinite(values)] = curve.black
         with np.errstate(over="ignore"):
             values -= curve.black

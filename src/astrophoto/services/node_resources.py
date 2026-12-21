@@ -50,20 +50,31 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
                 if not item.is_symlink() and item.is_file()
             )
         raise FileNotFoundError("Selected source is unavailable")
-    instance, _, number = value[6:].partition(":")
-    if instance != media.database.instance_id or not number.isascii() or not number.isdecimal():
+    instance, _, source = value[6:].partition(":")
+    number, separator, member = source.partition(":")
+    if (
+        instance != media.database.instance_id
+        or not number.isascii()
+        or not number.isdecimal()
+        or (separator and (folder or not member.isascii() or not member.isdecimal()))
+    ):
         raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
     asset_id = int(number)
     with media.database.read() as session:
         asset = get_asset(session, asset_id)
-        accepted = ("sequence",) if folder else ("image", "video")
+        accepted = ("sequence",) if folder or separator else ("image", "video")
         if asset is None or asset.media_type not in accepted:
             raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
-        rows = session.scalars(
+        query = (
             select(ManagedFile)
             .where(ManagedFile.asset_id == asset.id, ManagedFile.excluded.is_(False))
             .order_by(ManagedFile.position, ManagedFile.id)
         )
+        if separator:
+            query = query.where(ManagedFile.id == int(member))
+        rows = session.scalars(query).all()
+        if separator and not rows:
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
         return tuple(
             Member(
                 row.stored_filename,

@@ -29,12 +29,12 @@ function fixture(media_type: MediaType) {
   return { wrapper, tree, group, row: group.children![0] }
 }
 
-function host() {
+function host(source = 'asset:test:12') {
   const canvas = document.body.appendChild(document.createElement('canvas'))
   canvas.getBoundingClientRect = () => new DOMRect(0, 0, 200, 200)
   const node = { widgets: [{ name: 'source', value: '' }] }
   const createNode = vi.fn(() => node)
-  const graph = { add: vi.fn((item: typeof node) => expect(item.widgets[0].value).toBe('asset:test:12')) }
+  const graph = { add: vi.fn((item: typeof node) => expect(item.widgets[0].value).toBe(source)) }
   const selectItems = vi.fn()
   const captureCanvasState = vi.fn()
   vi.stubGlobal('LiteGraph', { createNode })
@@ -79,6 +79,28 @@ it.each([
     await nextTick()
     expect(wrapper.findComponent(NodeDragPreview).exists()).toBe(false)
   } finally { canvas.remove() }
+})
+
+it('drops a sequence member as a native file node pinned to that file ID', async () => {
+  const { canvas, createNode, graph, node } = host('asset:test:12:37')
+  const { wrapper, tree } = fixture('sequence')
+  try {
+    const row = {
+      type: 'node' as const, key: 'frame-12-37', label: 'B.fit', icon: 'icon-[lucide--image]',
+      data: { parent: { id: 12, name: 'NGC7000', media_type: 'sequence' }, frame: { file: { file_id: 37, name: 'B.fit' }, ordinal: 2 } },
+    }
+    const event = dragEvents()
+    expect(tree.canDrag!(row)).toBe(true)
+    tree.dragNode!(row, event('dragstart'))
+    await nextTick()
+    expect(wrapper.getComponent(NodeDragPreview).props()).toMatchObject({ id: 'AstroPhotoFileSource', title: 'B.fit' })
+    canvas.dispatchEvent(event('drop'))
+    expect(createNode).toHaveBeenCalledExactlyOnceWith('AstroPhotoFileSource', 'B.fit', { pos: [30, 50] })
+    expect(graph.add).toHaveBeenCalledExactlyOnceWith(node)
+  } finally {
+    wrapper.unmount()
+    canvas.remove()
+  }
 })
 
 it('clears the floating preview and leaves the graph untouched on Escape', async () => {
