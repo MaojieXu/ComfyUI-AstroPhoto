@@ -3,7 +3,7 @@ from tests.integration.services.media.helpers import create_two_frame_sequence
 
 from astrophoto.core.errors import AstroPhotoError
 from astrophoto.database.models import ManagedFile
-from astrophoto.services.node_execution import AssetMember, resolve_members
+from astrophoto.services.nodes.execution import AssetMember, resolve_members
 
 
 def test_managed_node_inputs(make_media):

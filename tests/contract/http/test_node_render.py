@@ -17,8 +17,8 @@ from astrophoto.app import Application
 from astrophoto.core.config import AppSettings
 from astrophoto.core.config.cache import CacheSettings
 from astrophoto.services import Services
-from astrophoto.services.cache import CacheNode, CanvasSnapshot
-from astrophoto.services.node_results import Kind, NodeResult, NodeResults, ResultInfo
+from astrophoto.services.nodes.cache import CacheNode, CanvasSnapshot
+from astrophoto.services.nodes.results import Kind, NodeResult, NodeResults, ResultInfo
 
 _PATH = "/nodes/render"
 _write_fits: Callable[[Path, NDArray[np.float32]], None] = fits.writeto

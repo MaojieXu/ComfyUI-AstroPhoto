@@ -12,6 +12,7 @@
 | 操作结果、通知与恢复入口 | [反馈规范 F01～F06](feedback.md) |
 | 排查刷新、断线、换库和草稿恢复 | [运行时与状态同步](runtime.md) |
 | 选控件、适配官方源码 | [组件选择速查](components.md#组件选择速查) · [官方源码复用与适配](components.md#官方源码复用与适配) |
+| 开发画布节点组件、绑定参数或注册 Widget | [节点组件开发指南](node-widgets.md) |
 | 调整资源页、表单、浮层及键盘操作 | [视觉与交互](design.md) |
 | 编写测试、评审和交付 | [测试设计](development.md#测试设计) · [选择验证范围](../testing.md#选择验证范围) · [评审技能](../../.agents/skills/code_review/SKILL.md) |
 

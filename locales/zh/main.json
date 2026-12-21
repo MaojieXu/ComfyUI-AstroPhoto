@@ -2,16 +2,18 @@
   "nodeCategories": {
     "Common Nodes": "公用节点",
     "Basic Nodes": "基础节点",
-    "Geometry": "几何变换",
+    "Geometry": "几何处理",
     "Registration": "配准",
     "Integration": "叠加",
     "Background": "背景处理",
     "Channels": "通道",
     "Pixel Math": "像素运算",
     "Stretch": "拉伸",
-    "Color": "色彩",
+    "Color": "色彩处理",
     "Denoise": "降噪",
     "Detail": "细节",
-    "Output": "输出"
+    "Output": "输出",
+    "Sharpen": "锐化",
+    "Stacking": "叠加"
   }
 }

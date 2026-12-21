@@ -16,8 +16,8 @@ from ...schemas.node_preview import (
     RefreshPreview,
 )
 from ...schemas.workflow import Result
-from ...services.node_preview.observation import observe
-from ...services.node_results import NodeResult
+from ...services.nodes.preview.observation import observe
+from ...services.nodes.results import NodeResult
 from ..discovery import ImageReply, Operation
 
 if TYPE_CHECKING:

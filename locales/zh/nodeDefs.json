@@ -112,13 +112,13 @@
         "name": "输入"
       },
       "area": {
-        "name": "裁剪区域"
+        "name": "裁剪区域",
+        "tooltip": "保留的区域，留空时保留整张图像。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "保留所选矩形区域，未选区域时保留整张图像。"
+        "name": "结果"
       }
     }
   },
@@ -130,16 +130,13 @@
         "name": "输入"
       },
       "area": {
-        "name": "裁剪区域"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
+        "name": "裁剪区域",
+        "tooltip": "保留的区域，留空时保留整张图像。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "保留所选矩形区域，未选区域时保留整张图像。"
+        "name": "结果"
       }
     }
   },
@@ -168,12 +165,10 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "星点对齐输出的 FITS 图像。"
+        "name": "结果"
       },
       "1": {
-        "name": "无覆盖区域",
-        "tooltip": "星点对齐生成的无覆盖区域。"
+        "name": "无覆盖区域"
       }
     }
   },
@@ -198,25 +193,20 @@
       "min_area": {
         "name": "最小面积",
         "tooltip": "增大以忽略热像素。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "星点对齐输出的 FITS 图像。"
+        "name": "结果"
       },
       "1": {
-        "name": "无覆盖区域",
-        "tooltip": "星点对齐生成的无覆盖区域。"
+        "name": "无覆盖区域"
       }
     }
   },
   "AstroPhotoAverage": {
     "display_name": "均值叠加",
-    "description": "对文件夹中的 FITS 帧逐像素求平均。",
+    "description": "对输入序列中的 FITS 帧逐像素求平均。",
     "inputs": {
       "frames": {
         "name": "序列"
@@ -224,8 +214,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "所有输入帧的平均图像。"
+        "name": "结果"
       }
     }
   },
@@ -239,8 +228,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "中值叠加输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -266,12 +254,10 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "Sigma 剔除叠加输出的 FITS 图像。"
+        "name": "结果"
       },
       "1": {
-        "name": "剔除比例",
-        "tooltip": "Sigma 剔除叠加生成的剔除比例。"
+        "name": "剔除比例"
       }
     }
   },
@@ -308,17 +294,15 @@
       },
       "sample_points": {
         "name": "采样点",
-        "tooltip": "清空后自动采样。"
+        "tooltip": "留空自动采样，采样点应避开恒星和星云。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "背景提取输出的 FITS 图像。"
+        "name": "结果"
       },
       "1": {
-        "name": "背景模型",
-        "tooltip": "背景提取生成的背景模型。"
+        "name": "背景模型"
       }
     }
   },
@@ -355,20 +339,15 @@
       },
       "sample_points": {
         "name": "采样点",
-        "tooltip": "清空后自动采样。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
+        "tooltip": "留空自动采样，采样点应避开恒星和星云。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "背景提取输出的 FITS 图像。"
+        "name": "结果"
       },
       "1": {
-        "name": "背景模型",
-        "tooltip": "背景提取生成的背景模型。"
+        "name": "背景模型"
       }
     }
   },
@@ -380,13 +359,13 @@
         "name": "输入"
       },
       "sample_points": {
-        "name": "采样点"
+        "name": "采样点",
+        "tooltip": "用于测量各通道水平的采样位置。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "从每个通道减去该通道所选采样点的均值。"
+        "name": "结果"
       }
     }
   },
@@ -398,16 +377,13 @@
         "name": "输入"
       },
       "sample_points": {
-        "name": "采样点"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
+        "name": "采样点",
+        "tooltip": "用于测量各通道水平的采样位置。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "从每个通道减去该通道所选采样点的均值。"
+        "name": "结果"
       }
     }
   },
@@ -419,13 +395,13 @@
         "name": "输入"
       },
       "background_reference": {
-        "name": "参考区域"
+        "name": "参考区域",
+        "tooltip": "用于测量各通道平均水平的参考区域。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "从每个通道减去该通道参考区域的均值。"
+        "name": "结果"
       }
     }
   },
@@ -437,16 +413,13 @@
         "name": "输入"
       },
       "background_reference": {
-        "name": "参考区域"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
+        "name": "参考区域",
+        "tooltip": "用于测量各通道平均水平的参考区域。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "从每个通道减去该通道参考区域的均值。"
+        "name": "结果"
       }
     }
   },
@@ -460,20 +433,16 @@
     },
     "outputs": {
       "0": {
-        "name": "红色",
-        "tooltip": "RGGB 中红色位置的采样值。"
+        "name": "红色"
       },
       "1": {
-        "name": "绿色 1",
-        "tooltip": "RGGB 中绿色 1位置的采样值。"
+        "name": "绿色 1"
       },
       "2": {
-        "name": "绿色 2",
-        "tooltip": "RGGB 中绿色 2位置的采样值。"
+        "name": "绿色 2"
       },
       "3": {
-        "name": "蓝色",
-        "tooltip": "RGGB 中蓝色位置的采样值。"
+        "name": "蓝色"
       }
     }
   },
@@ -483,27 +452,20 @@
     "inputs": {
       "image": {
         "name": "图像"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "红色",
-        "tooltip": "RGGB 中红色位置的采样值。"
+        "name": "红色"
       },
       "1": {
-        "name": "绿色 1",
-        "tooltip": "RGGB 中绿色 1位置的采样值。"
+        "name": "绿色 1"
       },
       "2": {
-        "name": "绿色 2",
-        "tooltip": "RGGB 中绿色 2位置的采样值。"
+        "name": "绿色 2"
       },
       "3": {
-        "name": "蓝色",
-        "tooltip": "RGGB 中蓝色位置的采样值。"
+        "name": "蓝色"
       }
     }
   },
@@ -523,8 +485,7 @@
     },
     "outputs": {
       "0": {
-        "name": "RGB",
-        "tooltip": "由红、绿、蓝三个通道合成的彩色图像。"
+        "name": "RGB"
       }
     }
   },
@@ -577,8 +538,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "两张图像逐像素相加的结果。"
+        "name": "结果"
       }
     }
   },
@@ -590,19 +550,21 @@
         "name": "图像"
       },
       "level": {
-        "name": "阈值"
+        "name": "阈值",
+        "tooltip": "选择高于该阈值的像素。"
       },
       "mode": {
-        "name": "模式"
+        "name": "模式",
+        "tooltip": "输出二值掩膜或保留通过筛选的像素值。"
       },
       "inclusive": {
-        "name": "包含等于阈值的像素"
+        "name": "包含等于阈值的像素",
+        "tooltip": "包含等于阈值的像素。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "二值掩膜或通过阈值筛选的原始像素值。"
+        "name": "结果"
       }
     }
   },
@@ -796,8 +758,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "色彩平衡输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -819,15 +780,11 @@
       "blue_gain": {
         "name": "蓝增益",
         "tooltip": "增大以补偿通道偏弱。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "色彩平衡输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -845,8 +802,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "饱和度输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -860,15 +816,11 @@
       "saturation": {
         "name": "饱和度",
         "tooltip": "零为灰度，一保持原色。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "饱和度输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -890,8 +842,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "对比度输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -909,15 +860,11 @@
       "pivot": {
         "name": "支点",
         "tooltip": "保持不变的亮度。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "对比度输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -939,8 +886,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "高斯降噪输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -958,15 +904,11 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "高斯降噪输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -988,8 +930,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "中值降噪输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -1007,15 +948,11 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "中值降噪输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -1041,8 +978,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "双边滤波降噪输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -1064,15 +1000,11 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "双边滤波降噪输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -1098,8 +1030,7 @@
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "反锐化掩模输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },
@@ -1121,15 +1052,11 @@
       "threshold": {
         "name": "阈值",
         "tooltip": "增大以减少噪声增强。"
-      },
-      "on_error": {
-        "name": "帧处理失败时"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果",
-        "tooltip": "反锐化掩模输出的 FITS 图像。"
+        "name": "结果"
       }
     }
   },

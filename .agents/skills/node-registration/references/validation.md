@@ -1,0 +1,26 @@
+# 节点专项验证
+
+选择和本次变化相关的行。具体 Software 的测试和样本留在所属软件 tests/，公共机制用隔离夹具。命令见[基础节点专项](../../../../src/astrophoto_software/basic_nodes/tests/README.md)。
+
+| 风险 | 最小反例与断言 |
+|---|---|
+| 注册与旧工作流 | 对照原 ID、端口槽位、组件和参数顺序，回读一组非默认值。核对单图与派生分类、翻译及数量变化。新增节点同步检查现有目录断言和默认值夹具 |
+| 展示项泄漏 | 用非默认值重载，检查端口、widgets_values 顺序和 Prompt。分别核对 MCP 的 get_node_definition 与实例参数，纯展示项在两处都应缺席 |
+| 挂载与卸载 | 创建、复制、删除再撤销，同 ID 重建后每实例仅一个容器。操作副本不影响原节点，移除后原回调恢复、观察器断开、迟到响应不更新新实例 |
+| 参数与撤销 | 两级预览展开，在检查器重置上游并关闭。刷新后一次撤销恢复整组值，重做回到默认值。确认加载时的高度变化未额外占用撤销记录 |
+| 几何与显示 | 在缩小预览上编辑矩形或点，按原图像素回读。切换输出或过期图时不可误写选区。只改显示拉伸时算法参数保持不变 |
+| 算法接线 | 值全部大于 1 的输入可能让错误的全白输出通过。用包含中间值的渐变，选非默认参数，按独立公式或已知像素断言 |
+| 精度与头信息 | 处理整数范围时用 UInt16 梯度，比较暗部与亮部。涉及负值、RGB 或头信息时分别验证预期符号、通道顺序和有效观测字段 |
+| 批量与归约 | 两帧使用不同内容，逐帧检查结果顺序。叠加用已知合成值排除只读取第一帧的实现 |
+| 多输出 | 让不同端口产生可区分的值，按端口和成员逐项回读。涉及发布时验证失败不发布半组结果 |
+| 资源 | 同序列选两张不同子图，核对文件引用。区分试算只读、正式输出目录与入库回执 |
+
+## 按改动选入口
+
+- 组件按需查[扩展注册](../../../../src/frontend/src/app/registerExtension.dom.test.ts)、[挂载与重置](../../../../src/frontend/src/app/nodeWidgets.dom.test.ts)、[几何与多宽度](../../../../src/frontend/src/features/nodeEditor/components/PreviewToolbar.browser.test.ts)及 [MCP 定义](../../../../src/frontend/src/host/workflow/workflow.test.ts)。
+
+- 算法或参数改动先核对[注册与组件](../../../../src/astrophoto_software/basic_nodes/tests/contract/test_registration.py)、对应算法单测和[FITS 执行](../../../../src/astrophoto_software/basic_nodes/tests/integration/test_execution.py)。新增算法要补独立期望值，不能只增加注册计数。
+- 内置节点查[资源专项](../../../../tests/integration/host/test_core_resource_nodes.py)。共享注册或软件开关变化再查[宿主装配](../../../../tests/integration/host/test_entrypoint.py)和[软件契约](../../../../tests/contract/http/test_software.py)。
+- 实机按[宿主验证](../../../../docs/development.md#宿主验证)和本次授权执行。联合验收时核对宿主注册、软件启用状态、新页面可见性及 MCP 返回类型。使用独立临时画布，先选对客户端，再连接来源和目标。回读参数并按同一输出端口、帧和代次核对预览。验证算法本身时关闭额外显示拉伸。只清理本次创建的临时画布。
+
+分别记录静态核对、专项测试、实机结果。未获准的步骤仅列出待验内容。

@@ -9,8 +9,8 @@ import pytest
 from numpy.typing import NDArray
 from PIL import Image
 
-from astrophoto.services.node_preview.display import render_png
-from astrophoto.services.node_preview.frames import image_size, reduce_fits
+from astrophoto.services.nodes.preview.display import render_png
+from astrophoto.services.nodes.preview.frames import image_size, reduce_fits
 
 fits = import_module("astropy.io.fits")
 WCS = import_module("astropy.wcs").WCS

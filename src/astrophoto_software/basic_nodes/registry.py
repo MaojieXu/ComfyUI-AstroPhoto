@@ -1,14 +1,38 @@
-"""Only publish migrated SDK nodes."""
+"""Publish Basic Nodes in sidebar order."""
 
-from dataclasses import replace
+from .nodes.background import background_extraction, subtract_point_mean, subtract_region_mean
+from .nodes.color import color_balance, contrast, merge_rgb, saturation, split_planes
+from .nodes.denoise import bilateral_denoise, gaussian_denoise, median_denoise
+from .nodes.geometry import crop
+from .nodes.pixel_math import add, average, multiply, threshold
+from .nodes.registration import star_alignment
+from .nodes.sharpen import unsharp_mask
+from .nodes.stacking import median_stack, sigma_stack
+from .nodes.stretch import asinh_stretch, gamma_stretch, linear_stretch, log_stretch
 
-from astrophoto.node_sdk import Text
-
-from .nodes import asinh_stretch, gamma_stretch, linear_stretch, log_stretch, multiply
-
-GROUPS = (
-    (Text("Pixel Math", "像素运算"), (multiply.NODE,)),
-    (Text("Stretch", "拉伸"), (linear_stretch.NODE, asinh_stretch.NODE, log_stretch.NODE, gamma_stretch.NODE)),
+NODES = (
+    add.NODE,
+    multiply.NODE,
+    average.NODE,
+    threshold.NODE,
+    linear_stretch.NODE,
+    asinh_stretch.NODE,
+    log_stretch.NODE,
+    gamma_stretch.NODE,
+    color_balance.NODE,
+    contrast.NODE,
+    saturation.NODE,
+    merge_rgb.NODE,
+    split_planes.NODE,
+    crop.NODE,
+    background_extraction.NODE,
+    subtract_point_mean.NODE,
+    subtract_region_mean.NODE,
+    gaussian_denoise.NODE,
+    median_denoise.NODE,
+    bilateral_denoise.NODE,
+    unsharp_mask.NODE,
+    star_alignment.NODE,
+    median_stack.NODE,
+    sigma_stack.NODE,
 )
-
-NODES = tuple(replace(node, category=label) for label, nodes in GROUPS for node in nodes)

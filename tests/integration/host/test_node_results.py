@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from astrophoto.core.config.cache import CacheSettings
-from astrophoto.services.cache import CacheNode, CanvasCache, CanvasSnapshot
+from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
 
 
 def snapshot(canvas="M31", title="Stretch", previous=None, node_type="Test"):
@@ -124,7 +124,7 @@ def test_delete_while_writing(cache):
 
 
 def test_free_space_and_path_boundary(cache, monkeypatch):
-    monkeypatch.setattr("astrophoto.services.node_results.disk_usage", lambda path: type("Usage", (), {"free": 1}))
+    monkeypatch.setattr("astrophoto.services.nodes.results.disk_usage", lambda path: type("Usage", (), {"free": 1}))
     with pytest.raises(OSError, match="Insufficient"):
         publish(cache)
     with pytest.raises(ValueError):

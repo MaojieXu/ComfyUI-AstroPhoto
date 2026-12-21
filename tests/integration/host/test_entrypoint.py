@@ -86,9 +86,10 @@ def test_project_entry_registers_core_nodes(tmp_path, monkeypatch, fake_host):
 def test_dev_entry_registers_only_core_preview_and_installed_software(tmp_path, monkeypatch, fake_host):
     from dataclasses import replace
 
-    from astrophoto.host import bundles, extension as host_extension
+    from astrophoto.host import extension as host_extension
+    from astrophoto_software import registry as bundles
     from astrophoto.node_sdk import register
-    from astrophoto.node_sdk.core_nodes import core_nodes
+    from astrophoto.nodes.bundle import core_nodes
     from tests.support.node_sdk.examples import examples, source
 
     entry = load_entry(Path(__file__).parents[3] / "__init__.py")

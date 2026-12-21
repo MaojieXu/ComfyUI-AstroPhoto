@@ -81,6 +81,10 @@ ComfyUI → 节点入口 ────────────┘           └�
 | [core/receipts.py](../../src/astrophoto/core/receipts.py) · [error_details.py](../../src/astrophoto/core/error_details.py) | 写入回执、校验事实和公共错误投影 | 业务提交与协议封装 |
 | [app.py](../../src/astrophoto/app.py) | 装配、运行身份与关闭顺序 | 宿主 API 适配 |
 | [host/](../../src/astrophoto/host/) | V3 接入、事件投递 | 业务决策 |
+| [host/nodes/](../../src/astrophoto/host/nodes/) | 按环境注册节点、投影 V3 控件与回执、内部试算目标 | 图像算法与素材写入 |
+| [node_sdk/](../../src/astrophoto/node_sdk/) | 声明契约、参数工厂、组件绑定、批量派生 | 具体算法与宿主加载 |
+| [nodes/](../../src/astrophoto/nodes/) | 七个内置资源节点声明及中文资源生成入口 | 外部软件节点与事务 |
+| [services/nodes/](../../src/astrophoto/services/nodes/) | 执行编排、资源操作、缓存发布和预览 | [软件节点](../modules/software.md)的算法实现 |
 | [storage/](../../src/astrophoto/storage/) | 根锁、初始化、绑定与租约 | SQLite 事务 |
 | [api/routes/status.py](../../src/astrophoto/api/routes/status.py) | 概览、详情和重试 | 监听生命周期 |
 | [MCP 协议入口](../../src/astrophoto/mcp/entrypoints.py) | 四入口、请求编号和[工具恢复指导](../../src/astrophoto/mcp/recovery.py) | 正式业务注册 |

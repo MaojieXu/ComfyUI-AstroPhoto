@@ -39,6 +39,57 @@ function setupHost() {
 }
 
 describe('registerExtension', () => {
+  it('constructs the display through the host only and binds parameters after construction', () => {
+    const { extension } = setupHost()
+    const controls = [{ id: 'factor', kind: 'slider' }]
+    const viewers = [{ id: '0', default: 0, sources: [{ direction: 'output', port: 'image', slot: 0, sequence: false }] }]
+    const layout = { controls, viewers, inputs: [] }
+    const required = { factor: ['FLOAT', { default: 2 }] }
+    const data = { name: 'TestView', input: { required, optional: {
+      astrophoto_preview: ['BOOLEAN', { astrophoto_components: layout }],
+    } } }
+    extension.beforeRegisterNodeDef({}, data)
+    extension.beforeRegisterNodeDef({}, data)
+    expect(Object.keys(required)).toEqual(['factor', 'astrophoto_view'])
+    expect(required).toHaveProperty('astrophoto_view', ['ASTROPHOTO_VIEW', { socketless: true }])
+
+    const element = document.createElement('div')
+    const remove = vi.fn()
+    const addDOMWidget = vi.fn((name, type, el, options) => {
+      element.append(el)
+      return { name, type, options, onRemove: remove }
+    })
+    const node = { comfyClass: data.name, id: 1, size: [280, 120], addDOMWidget, outputs: [{}],
+      computeSize: () => [280, 120], setSize: vi.fn(), widgets: [] as object[] }
+    const { widget } = extension.getCustomWidgets().ASTROPHOTO_VIEW(node, 'astrophoto_view')
+    expect(widget).toMatchObject({ serialize: false, options: { serialize: false, socketless: true } })
+    expect(element.querySelector('button')).toBeNull()
+    const field = { name: 'factor', value: 3, callback: vi.fn() }
+    const original = field.callback
+    node.widgets.push(field, widget, { name: 'astrophoto_preview' })
+    extension.nodeCreated(node)
+    extension.nodeCreated(node)
+    expect(addDOMWidget).toHaveBeenCalledOnce()
+    expect(element.querySelectorAll('.preview-toggle')).toHaveLength(1)
+    expect(element.querySelector<HTMLButtonElement>('.reset-parameters')?.disabled).toBe(false)
+    widget.onRemove()
+    expect(remove).toHaveBeenCalledOnce()
+    expect(field.callback).toBe(original)
+    expect(element.querySelector('button')).toBeNull()
+  })
+
+  it('leaves ordinary and opted-out nodes untouched', () => {
+    const { extension } = setupHost()
+    const required = { factor: ['FLOAT', { default: 2 }] }
+    extension.beforeRegisterNodeDef({}, { name: 'Native', input: { required } })
+    extension.beforeRegisterNodeDef({}, { name: 'NoView', input: { required, optional: {
+      astrophoto_preview: ['BOOLEAN', { astrophoto_components: {
+        controls: [{ id: 'factor', kind: 'number' }], viewers: [], inputs: [],
+      } }],
+    } } })
+    expect(Object.keys(required)).toEqual(['factor'])
+  })
+
   it('delegates to the host without repeating a write if presentation fails', () => {
     const { tabs: [tab], toast } = setupHost()
     const mount = vi.spyOn(sidebar, 'mountSidebar')

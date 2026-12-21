@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
-import ImageInspector from '@/shared/components/image/ImageInspector.vue'
+import ImagePreview from './components/ImagePreview.vue'
+import NodeInspector from './components/NodeInspector.vue'
 import { Button, SingleSelect } from '@/shared/ui'
 import type { ViewProps } from '@/contracts/nodeEditor'
-import { isResettable, resourceControls } from '@/contracts/nodeEditor'
-import GeometryEditor from './GeometryEditor.vue'
-import ParameterControl from './ParameterControl.vue'
-import PreviewToolbar from './PreviewToolbar.vue'
+import { isResettable } from '@/contracts/nodeEditor'
+import GeometryEditor from './components/GeometryEditor.vue'
+import PreviewToolbar from './components/PreviewToolbar.vue'
 
 const props = defineProps<ViewProps>()
 const contentId = useId()
@@ -18,7 +18,6 @@ const canReset = computed(() => !props.disabled && resetFields.value.some(field 
   !field.disabled && !Object.is(field.value, field.default),
 ))
 const resetLabel = computed(() => props.zh ? '重置全部参数' : 'Reset all parameters')
-const parameters = computed(() => props.fields.filter(field => field.kind !== 'rect' && field.kind !== 'points' && !resourceControls.includes(field.kind)))
 const geometry = computed(() => {
   const selected = source.value
   if (unavailable.value || selected?.direction !== 'input') return []
@@ -30,10 +29,6 @@ const geometry = computed(() => {
 const geometryOptions = computed(() => geometry.value.map(field => ({ value: field.id, name: field.label })))
 const activeField = computed(() => geometry.value.find(field => field.id === activeFieldId.value) ?? geometry.value[0])
 const editablePicture = computed(() => !props.state.busy && !props.state.stale ? props.state.image : undefined)
-const pictureMaxWidth = computed(() => {
-  const image = props.state.image
-  return image ? (320 * image.width / image.height) + 'px' : '100%'
-})
 const placeholder = computed(() => {
   const { zh, state } = props
   if (props.disabled) return zh ? '软件已停用，请在软件管理中启用。' : 'Enable this software in Software settings to preview.'
@@ -82,17 +77,13 @@ function selectGeometry(value: string | number | undefined) {
       <SingleSelect v-if="editablePicture && geometryOptions.length > 1" :options="geometryOptions"
         :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
         @update:model-value="selectGeometry" />
-      <div v-if="state.image && !unavailable" class="viewport" :aria-busy="state.busy">
-        <div class="picture">
-          <img :src="state.image.url" :alt="source?.label || title" :width="state.image.width"
-            :height="state.image.height" draggable="false">
-          <div v-if="activeField && editablePicture" class="geometry-layer">
-            <GeometryEditor :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh
-              :write="actions.write" />
-          </div>
-        </div>
-        <span v-if="overlayStatus" class="progress" role="status">{{ overlayStatus }}</span>
-      </div>
+      <ImagePreview v-if="state.image && !unavailable" :image="state.image" :alt="source?.label || title"
+        :busy="state.busy" :status="overlayStatus">
+        <template v-if="activeField && editablePicture" #editor>
+          <GeometryEditor :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh
+            :write="actions.write" />
+        </template>
+      </ImagePreview>
       <div v-else class="placeholder" role="status">{{ placeholder }}</div>
       <small v-if="state.image && !unavailable && state.status" role="status">{{ state.status }}</small>
       <template v-if="editablePicture">
@@ -102,39 +93,25 @@ function selectGeometry(value: string | number | undefined) {
     </div>
   </section>
 
-  <ImageInspector v-if="state.inspector" v-bind="props">
-    <template #toolbar>
-      <PreviewToolbar :zh :state :actions :disabled="unavailable" inspector />
-    </template>
-    <template #parameters>
-      <div class="parameters">
-        <small v-if="!state.status && (unavailable || !state.image || overlayStatus)" role="status">
-          {{ unavailable || !state.image ? placeholder : overlayStatus }}
-        </small>
-        <div v-if="resetFields.length">
-          <Button type="button" size="sm" variant="secondary" :disabled="!canReset"
-            @click="actions.reset()">{{ resetLabel }}</Button>
-        </div>
-        <ParameterControl v-for="field in parameters" :key="field.id" :field :zh :disabled
-          :write="actions.write" />
-        <template v-if="editablePicture">
-          <SingleSelect v-if="geometryOptions.length > 1" :options="geometryOptions"
-            :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
-            @update:model-value="selectGeometry" />
-          <GeometryEditor v-for="field in geometry" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
-            :write="actions.write" fields-only />
-        </template>
-      </div>
+  <NodeInspector v-if="state.inspector" :view="props" :can-reset="canReset"
+    :reset-label="resetFields.length ? resetLabel : undefined"
+    :status="state.status ? '' : unavailable || !state.image ? placeholder : overlayStatus">
+    <template v-if="editablePicture" #geometry>
+      <SingleSelect v-if="geometryOptions.length > 1" :options="geometryOptions"
+        :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
+        @update:model-value="selectGeometry" />
+      <GeometryEditor v-for="field in geometry" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
+        :write="actions.write" fields-only />
     </template>
     <template v-if="activeField && editablePicture" #editor="{ zoom }">
       <GeometryEditor :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom :zh
         :write="actions.write" />
     </template>
-  </ImageInspector>
+  </NodeInspector>
 </template>
 
 <style scoped>
-.ap-node-view, .preview-content, .parameters {
+.ap-node-view, .preview-content {
   display: grid;
   min-width: 0;
   gap: .375rem;
@@ -180,29 +157,7 @@ function selectGeometry(value: string | number | undefined) {
 @media (prefers-reduced-motion: reduce) {
   .chevron { transition: none; }
 }
-.viewport {
-  position: relative;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  background: var(--secondary, var(--comfy-input-bg, #333));
-  border-radius: .25rem;
-}
-.parameters { container-type: inline-size; }
-.picture {
-  position: relative;
-  width: min(100%, v-bind(pictureMaxWidth));
-}
-.picture img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.geometry-layer {
-  position: absolute;
-  inset: 0;
-}
-.progress, small {
+small {
   overflow-wrap: anywhere;
 }
 .placeholder {
@@ -210,13 +165,5 @@ function selectGeometry(value: string | number | undefined) {
   color: var(--muted-foreground);
   font-size: var(--text-xs, .75rem);
   line-height: 1rem;
-}
-.progress {
-  position: absolute;
-  inset: .375rem .375rem auto auto;
-  padding: .25rem .5rem;
-  border-radius: .25rem;
-  background: var(--background, #222);
-  pointer-events: none;
 }
 </style>

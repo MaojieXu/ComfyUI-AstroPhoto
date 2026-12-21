@@ -1,6 +1,6 @@
 import type { Definition } from '@/contracts/nodeEditor'
 import { describe, expect, it, vi } from 'vitest'
-import { nodeDefinition } from './nodeBindings'
+import { nodeDefinition } from './widgets/bindings'
 import { readImportTask, reference } from './nodeRender'
 import { runTrial, trialPrompt } from './nodeTrial'
 import type { Host } from './types'

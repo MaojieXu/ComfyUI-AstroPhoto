@@ -1,5 +1,6 @@
 import { available } from '@/api/software'
-import { writeParameter } from '../nodeParameters'
+import { writeParameter } from '../widgets/parameters'
+import { viewName, viewType } from '../widgets/registration'
 import type { ComfyApp, LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { isRecord } from '@/api/errors'
 
@@ -23,7 +24,14 @@ export function catalog(operation: string, args: Args) {
   if (operation === 'get_node_definition') {
     const type = registered(args.type)
     const info: unknown = registry[type]?.nodeData
-    return { type, ...(isRecord(info) ? { inputs: info.inputs, outputs: info.outputs } : {}) }
+    if (!isRecord(info)) return { type }
+    const { inputs, outputs } = info
+    if (isRecord(inputs) && isRecord(inputs[viewName]) && inputs[viewName].type === viewType) {
+      const editable = { ...inputs }
+      delete editable[viewName]
+      return { type, inputs: editable, outputs }
+    }
+    return { type, inputs, outputs }
   }
   const search = String(args.search ?? '').toLowerCase()
   const start = Number(args.offset ?? 0)

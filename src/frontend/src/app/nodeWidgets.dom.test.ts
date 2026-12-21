@@ -3,7 +3,8 @@ import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
-import { bindReceipts, mountNode } from '@/host/nodeWidgets'
+import { bindReceipts, mountNode } from '@/host/widgets/mount'
+import { createViewWidget, takeContainer, viewName } from '@/host/widgets/registration'
 import type { Host } from '@/host/types'
 
 const definitions = new Map<string, Definition>(['Source', 'Multiply'].map(type => [type, {
@@ -24,11 +25,38 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('does not commit a loading placeholder as a graph resize between two previews', () => {
+  let measure!: (height: number) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: (entries: { contentRect: { height: number } }[]) => void) {
+      measure = height => callback([{ contentRect: { height } }])
+    }
+    observe() {}
+    disconnect() {}
+  })
+  const node = {
+    graph: {}, size: [280, 140], setSize: vi.fn(), computeSize: () => [280, 300],
+    addDOMWidget: () => ({ options: {} }),
+  } as unknown as LGraphNode
+  createViewWidget(node, viewName)
+  let refreshing = false
+  const observer = takeContainer(node)!.observe(() => refreshing)
+  measure(300)
+  refreshing = true
+  measure(80)
+  refreshing = false
+  measure(300)
+  expect(node.setSize).toHaveBeenCalledOnce()
+  measure(36)
+  expect(node.setSize).toHaveBeenCalledTimes(2)
+  observer.disconnect()
+})
+
 it('binds Vue native callbacks once, debounces edits and detaches on removal', async () => {
   vi.useFakeTimers()
   const callback = vi.fn()
   const field = { name: 'factor', value: 2, callback }
-  const view = { onRemove: vi.fn() }
+  const view = { options: {}, onRemove: vi.fn() }
   const node = {
     type: 'Multiply', title: 'Multiply', id: 2, size: [200, 100], outputs: [{ name: 'image' }],
     widgets: [field, { name: 'astrophoto_preview' }],
@@ -40,6 +68,9 @@ it('binds Vue native callbacks once, debounces edits and detaches on removal', a
       setting: { get: (id: string) => id === 'Comfy.Locale' ? 'en' : undefined }, workflow: {},
     } } as unknown as Host
   const setup = () => mountNode(NodeView, host, node, vi.fn(), definitions, read)
+  const { widget } = createViewWidget(node, viewName)
+  expect(widget).toMatchObject({ serialize: false, options: { serialize: false, socketless: true } })
+  expect(document.querySelector('button.preview-toggle')).toBeNull()
   setup()
   setup()
   expect(node.addDOMWidget).toHaveBeenCalledTimes(1)
@@ -85,7 +116,7 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
     extensionManager: { setting, workflow: {} }, rootGraphOrUndefined: graph } as unknown as Host
   function add(id: number, children: object[]) {
     const field = { name: 'factor', value: 2, callback: vi.fn() }
-    const view = { onRemove: vi.fn() }
+    const view = { options: {}, onRemove: vi.fn() }
     const node = {
       type: id === 1 ? 'Source' : 'Multiply', title: 'Fixture', id, graph, size: [200, 100], outputs: [{ name: 'image' }],
       widgets: [field, ...extra.map(item => ({ name: item.id, value: item.value, disabled: item.disabled })),
@@ -97,6 +128,7 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
     const layout = new Map(definitions)
     const spec = definitions.get(node.type)!
     layout.set(node.type, { ...spec, controls: [...spec.controls, ...extra] })
+    createViewWidget(node, viewName)
     mountNode(NodeView, host, node, scope, layout, read, undefined, autoPreview)
     return { node, field, view }
   }
@@ -224,7 +256,7 @@ it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s befor
   const Controls = defineComponent({ props: ['task', 'upstream'], setup: props => () => h('span', props.upstream + ':' + (props.task ?? '')) })
   const restore = bindReceipts(host, id => host.extensionManager.workflow.openWorkflows[id - 1])
   const nodes = tabs.map(tab => {
-    const view = { onRemove: vi.fn() }
+    const view = { options: {}, onRemove: vi.fn() }
     const element = document.createElement('div')
     document.body.append(element)
     const raw = {
@@ -237,6 +269,7 @@ it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s befor
       computeSize: () => [280, 150], setSize: vi.fn(),
     }
     const node = raw as unknown as LGraphNode
+    createViewWidget(node, viewName)
     mountNode(NodeView, host, node, async () => 1, layout, read, () => ({
       component: Controls, props: {}, names: async () => [],
     }))

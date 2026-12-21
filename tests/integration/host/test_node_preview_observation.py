@@ -5,9 +5,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.schemas.node_preview import ComparePreview, CropPreview, InspectPreview
-from astrophoto.services.node_preview.frames import open_image
-from astrophoto.services.node_preview.observation import Frame, _observe
-from astrophoto.services.node_results import NodeResult, ResultInfo
+from astrophoto.services.nodes.preview.frames import open_image
+from astrophoto.services.nodes.preview.observation import Frame, _observe
+from astrophoto.services.nodes.results import NodeResult, ResultInfo
 
 
 def test_preview_panel_geometry_and_pixels(tmp_path):

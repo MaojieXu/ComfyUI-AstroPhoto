@@ -233,7 +233,7 @@
 | 新后端全量验证，警告视为错误 | `uv run pytest tests -W error --tb=short -rs` |
 | 新后端扩展静态检查 | `uv run ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto tests` |
 | 新后端格式检查 | `uv run ruff format --check src/astrophoto tests` |
-| Basic Nodes 首批节点 | [独立专项命令](../src/astrophoto_software/basic_nodes/tests/README.md) |
+| Basic Nodes 独立专项 | [专项命令](../src/astrophoto_software/basic_nodes/tests/README.md) |
 | 新版前端常规测试 | `pnpm -C src/frontend test` |
 | 前端单模块或单文件 | `pnpm -C src/frontend test EquipmentPage` 或 `pnpm -C src/frontend test src/api/client.test.ts` |
 | 前端类型检查 | `pnpm -C src/frontend typecheck` 和 `pnpm -C src/frontend typecheck:test` |

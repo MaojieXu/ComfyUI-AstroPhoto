@@ -14,10 +14,10 @@ from ...core.errors import AstroPhotoError
 from ...host.source_dialog import pick_source
 from ...schemas.common import InputModel, OutputModel
 from ...schemas.node_preview import NodeRenderRequest, NodeResultReference
-from ...services.cache import CanvasCache
-from ...services.node_preview.display import render_png
+from ...services.nodes.cache import CanvasCache
+from ...services.nodes.preview.display import render_png
 from ...services.environment import Environment
-from ...services.node_results import NodeResult, NodeResults, ResultInfo
+from ...services.nodes.results import NodeResult, NodeResults, ResultInfo
 from ..dependencies import RequestContext, Scope, require_services
 from ..middleware.security import AccessPolicy, BrowserTarget, CallerKind
 from ..request import RequestData, read_json_body

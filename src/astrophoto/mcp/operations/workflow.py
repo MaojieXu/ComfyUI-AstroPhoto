@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ...schemas import workflow as w
 from ...schemas.common import InputModel
-from ...services.node_resources import asset_node_source
+from ...services.nodes.resources import asset_node_source
 from ..discovery import Operation
 
 if TYPE_CHECKING:

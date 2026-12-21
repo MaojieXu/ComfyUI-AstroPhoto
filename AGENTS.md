@@ -72,6 +72,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 
 - 文档涵盖各级 AGENTS.md、README、docs、项目 Skill、当前 Feature。按需选取，规则只定义一次。运行时 MCP Skill 属产品契约，单独核实。变更同步受影响的消费者和说明。
 - 设计用 [feature-design](.agents/skills/feature-design/SKILL.md)，明确性能分析用 [performance-analysis](.agents/skills/performance-analysis/SKILL.md)。简单问答不串联加载。已有设计只核对变化。
+- 新增、迁移、注册节点或修改节点实现用 [node-registration](.agents/skills/node-registration/SKILL.md)。在画布使用已有节点不触发。
 - 按 [feature-lifespan](.agents/skills/feature-lifespan/SKILL.md) 维护获准记录，重构从[当前状态](.agents/notes/active/refactor/2026-12-16_AstroPhoto整体架构与业务重构/log.md)进入。notes 仅 Markdown，不主动检索历史或归档。
 - [项目复盘](.agents/skills/project-retrospective/SKILL.md)仅用户本人明确调用 `$project-retrospective` 时执行。禁止自动触发、提醒、为复盘额外读取历史或派工。
 

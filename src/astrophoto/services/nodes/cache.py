@@ -1,0 +1,158 @@
+"""Synchronize one host's disposable canvas and node directories."""
+
+import atexit
+from itertools import count
+from pathlib import Path
+from threading import Lock
+from typing import Annotated
+from urllib.parse import unquote
+
+from pydantic import Field, field_validator
+
+from ...core.config.cache import CacheSettings
+from ...core.error_catalog import ErrorCode
+from ...core.errors import AstroPhotoError
+from ...core.logging import fallback
+from ...schemas.common import InputModel, OutputModel
+from ...storage.cache import ensure, inventory, label, node_directories, remove
+from .results import NodeResults
+
+Name = Annotated[str, Field(min_length=1)]
+
+
+class CacheNode(InputModel):
+    name: Name
+    type: Name
+    id: str = Field(pattern=r"^[0-9]+(?:\.[0-9]+)*$")
+
+
+class CanvasName(InputModel):
+    canvas: Name
+
+
+class CanvasSnapshot(CanvasName):
+    previous: Name | None = None
+    # A restored tab may have no graph yet. Only [] means a known empty graph.
+    nodes: list[CacheNode] | None
+
+    @field_validator("nodes")
+    @classmethod
+    def distinct_ids(cls, nodes: list[CacheNode] | None) -> list[CacheNode] | None:
+        if nodes is not None and len({node.id for node in nodes}) != len(nodes):
+            raise ValueError("Duplicate node ID")
+        return nodes
+
+
+class CacheInventory(OutputModel):
+    canvases: dict[str, dict[str, str]]
+
+
+class CanvasScope(OutputModel):
+    canvas_id: int | None
+
+
+class CanvasCache:
+    def __init__(self, root: Path, settings: CacheSettings = CacheSettings()) -> None:
+        self.results = NodeResults(settings)
+        self._ids = count(1)
+        self._canvases: dict[Path, int] = {}
+        self.root = root / "cache"
+        self._lock = Lock()
+        self.available = False
+        self._node_types: frozenset[str] = frozenset()
+
+    def start(self, node_types: frozenset[str]) -> None:
+        try:
+            remove(self.root)
+            ensure(self.root)
+        except (OSError, ValueError) as exc:
+            fallback(f"stage=initialize_canvas_cache exception={type(exc).__name__}")
+            return
+        self._node_types = node_types
+        self.available = True
+        # ComfyUI's main loop may exit without calling aiohttp cleanup.
+        atexit.register(self.close)
+
+    def close(self) -> None:
+        atexit.unregister(self.close)
+        with self._lock:
+            if not self.available:
+                return
+            self.available = False
+            with self.results.lock:
+                for scope in self._canvases.values():
+                    self.results.drain(scope, {}, set())
+                self._canvases.clear()
+            try:
+                remove(self.root)
+            except (OSError, ValueError) as exc:
+                fallback(f"stage=clear_canvas_cache exception={type(exc).__name__}")
+
+    def _require_available(self) -> None:
+        if not self.available:
+            raise AstroPhotoError(ErrorCode.CACHE_UNAVAILABLE)
+
+    def read(self) -> CacheInventory:
+        with self._lock:
+            self._require_available()
+            return CacheInventory(canvases=inventory(self.root))
+
+    def _discard(self, path: Path) -> None:
+        scope = self._canvases.pop(path, None)
+        if scope is not None:
+            self.results.drain(scope, {}, set())
+        remove(path)
+
+    def discard(self, canvas: str) -> None:
+        with self._lock, self.results.lock:
+            self._require_available()
+            self._discard(self.root / label(canvas))
+
+    def sync(self, snapshot: CanvasSnapshot) -> CanvasScope:
+        with self._lock, self.results.lock:
+            self._require_available()
+            canvas = self.root / label(snapshot.canvas)
+            previous = self.root / label(snapshot.previous) if snapshot.previous else canvas
+            if not previous.is_dir():
+                previous = canvas
+            scope = self._canvases.get(previous)
+            nodes = snapshot.nodes
+            if nodes is None:
+                if scope is None or previous.name == canvas.name:
+                    return CanvasScope(canvas_id=scope)
+                nodes = [
+                    CacheNode(name=unquote(state.path.name.rsplit(" #", 1)[0]), id=key[1], type=state.node_type)
+                    for key, state in self.results.nodes.items()
+                    if key[0] == scope
+                ]
+            if not any(node.type in self._node_types for node in nodes):
+                self._discard(previous)
+                return CanvasScope(canvas_id=None)
+            if previous != canvas and canvas.exists():
+                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            if scope is None:
+                scope = next(self._ids)
+            targets = {node.id: canvas / f"{label(node.name)} #{node.id}" for node in nodes}
+            existing = node_directories(previous) if previous.is_dir() else {}
+            moving = {key for key, path in existing.items() if key in targets and str(path) != str(targets[key])}
+            replaced = {node.id for node in nodes if (state := self.results.nodes.get((scope, node.id))) and state.node_type != node.type}
+            self.results.drain(scope, {node.id: node.type for node in nodes}, moving)
+            try:
+                ensure(canvas, previous)
+                self._canvases.pop(previous, None)
+                self._canvases[canvas] = scope
+                for node in nodes:
+                    target = targets[node.id]
+                    old = existing.pop(node.id, None)
+                    current = canvas / old.name if old else None
+                    if current and node.id in replaced:
+                        remove(current)
+                        current = None
+                    if current is None or current.name != target.name:
+                        ensure(target, current)
+                    self.results.attach(scope, node.id, target, node.type)
+                for obsolete in existing.values():
+                    remove(canvas / obsolete.name)
+            except FileExistsError as exc:
+                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT) from exc
+            return CanvasScope(canvas_id=scope)

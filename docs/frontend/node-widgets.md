@@ -1,0 +1,34 @@
+# 节点组件开发指南
+
+从[节点声明](../modules/software.md#节点结构)找到参数与预览来源，再决定是否需要前端改动。开发步骤见 [Node Registration](../../.agents/skills/node-registration/SKILL.md)。
+
+## 组件选择
+
+| 用户操作 | 优先复用 | 示例与边界 |
+|---|---|---|
+| 调整数值、开关或选项 | Slider、NumberField、Toggle、Select | [反双曲正弦](../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)用 Slider，[线性拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/linear_stretch.py)用 NumberField。画布使用宿主控件，检查器用 [ParameterControl](../../src/frontend/src/features/nodeEditor/components/ParameterControl.vue) 编辑同一值。 |
+| 观察输入、结果或序列帧 | Preview | [NodeView](../../src/frontend/src/features/nodeEditor/NodeView.vue) 组合工具栏、[图像区域](../../src/frontend/src/features/nodeEditor/components/ImagePreview.vue)和[检查器](../../src/frontend/src/features/nodeEditor/components/NodeInspector.vue)。只读图层优先用现有视图或插槽。 |
+| 框选区域 | Parameter.rect + RectSelector | [矩形样例](../../tests/support/node_sdk/geometry.py)将参数、预览和相对输入关联。仅有对应裁切输出时指定 crop_output。 |
+| 选取多个采样点 | Parameter.points + PointsSelector | [多点样例](../../tests/support/node_sdk/geometry.py)与框选共用 [GeometryEditor](../../src/frontend/src/features/nodeEditor/components/GeometryEditor.vue)。若要选择带额外属性的星点，先确认坐标集合是否足够。 |
+| 选择文件或目录来源 | Parameter 的 resource 与 [NodeResourceControls](../../src/frontend/src/features/nodeEditor/components/NodeResourceControls.vue) | [导入文件](../../src/astrophoto/nodes/file_source.py)经注入的 [NodeSourcePicker](../../src/frontend/src/features/assets/components/NodeSourcePicker.vue) 写回来源引用。 |
+| 选择序列成员 | member 或 members | [筛选文件](../../src/astrophoto/nodes/extract_files.py)通过 relative_to 关联上游，[NodeFileSelection](../../src/frontend/src/features/nodeEditor/components/NodeFileSelection.vue) 写回所选成员，保留顺序。 |
+
+如需新交互，先按[公共组件复用顺序](components.md#组件复用顺序)选型。预览旁的直方图、编辑曲线的面板都可以先评估嵌入现有容器。只有需要宿主独立布局或独立值绑定且现有机制无法承载时，才评估单独注册 Widget。以上两例是选型示例，尚未提供对应的 SDK 声明。
+
+## 声明与绑定
+
+按变化选取以下位置，普通节点只使用已有声明。
+
+1. **节点作者需要新语义**。检查 [Parameter](../../src/astrophoto/node_sdk/parameters.py) 能否承载数据。新增绑定时同步[组件类型](../../src/astrophoto/node_sdk/components.py)、[声明约束](../../src/astrophoto/node_sdk/definition.py)及 [SDK 导出](../../src/astrophoto/node_sdk/__init__.py)。绑定复用同一字段对象。
+2. **前端需要新信息**。[views.py](../../src/astrophoto/host/nodes/views.py) 将组件投影为 viewers 和 controls。[factory.py](../../src/astrophoto/host/nodes/factory.py) 经 astrophoto_preview 的 astrophoto_components 传递布局。仅改变显示方式时保留底层参数类型与顺序。前端对应修改[契约](../../src/frontend/src/contracts/nodeEditor.ts)和 [nodeDefinition](../../src/frontend/src/host/widgets/bindings.ts)。
+3. **需要写回值**。以原生 Widget 为参数来源。组件通过 actions.write 或注入的 write 提交，[参数适配](../../src/frontend/src/host/widgets/parameters.ts)处理值转换、回调与重置。MCP 编辑沿用 writeParameter 和已有工作流历史边界。缩放、显示拉伸等临时状态由[预览会话](../../src/frontend/src/host/nodePreviewSession.ts)或检查器持有。
+
+以框选为例，控件按预览 ID 和输入端口定位。只有对应输入图可编辑时才展示编辑层。[坐标转换](../../src/frontend/src/features/nodeEditor/geometry/coordinates.ts)使用原图尺寸，编辑器提交矩形数组，参数适配写入原有字符串 Widget。重新打开时由同一字段还原，检查器和画布无需各存一份。
+
+## 挂载与释放
+
+1. [扩展入口](../../src/frontend/src/app/registerExtension.ts) 用 getCustomWidgets 注册 ASTROPHOTO_VIEW。beforeRegisterNodeDef 仅为有预览或资源编辑器的定义追加 astrophoto_view。普通算法不按节点名添加分支。
+2. [Widget 构造器](../../src/frontend/src/host/widgets/registration.ts) 用 addDOMWidget 创建容器。纯展示项通过 socketless 禁止新增端口，分别关闭 widget.serialize 和 widget.options.serialize，避免进入工作流与执行 Prompt。[MCP 定义读取](../../src/frontend/src/host/workflow/graph.ts)另行排除展示项。内部试算字段保留原有执行语义。
+3. nodeCreated 时原生参数已创建，[绑定层](../../src/frontend/src/host/widgets/bindings.ts)优先使用 comfyClass。[挂载层](../../src/frontend/src/host/widgets/mount.ts)按实例接管容器、挂载 Vue、创建预览会话，移除时释放并恢复原回调。一个容器可承载多个视图。刷新期间避免把临时占位高度当作用户调整。
+
+官方 ImageCropV2 可参考其声明与交互，扩展注册参考 [AudioWidget](../../reference/ComfyUI_frontend/src/extensions/core/uploadAudio.ts)。宿主版本与公开接口核对见[宿主扩展与节点](development.md#宿主扩展与节点)。交付时按[专项验证](../../.agents/skills/node-registration/references/validation.md)选择适用反例。

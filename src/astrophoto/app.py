@@ -14,7 +14,7 @@ from .database.session import ChangeScope, Database
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
 from .services import Services, build_services
-from .services.cache import CanvasCache
+from .services.nodes.cache import CanvasCache
 from .services.environment import Environment
 from .services.software import Software
 from .services.media.recovery.startup import recover_startup

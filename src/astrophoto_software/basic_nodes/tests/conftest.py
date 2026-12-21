@@ -1,41 +1,9 @@
-"""Synthetic images and on-demand execution fixtures for basic nodes."""
-
-from uuid import uuid4
+"""Synthetic images for basic nodes."""
 
 import numpy as np
 import pytest
 from astropy.io import fits
 from scipy.ndimage import gaussian_filter
-
-
-@pytest.fixture
-def graph(tmp_path):
-    from astrophoto.app import AstroPhotoRuntime
-    from astrophoto.nodes.registry import NODE_DEFINITIONS
-    from astrophoto.workflow.preview.service import PreviewService
-    from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-
-    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
-    try:
-        tab = str(uuid4())
-        runtime.node_results.sync_page("page", 1, {tab: list("123456789")})
-        yield PreviewService(runtime, (*NODE_DEFINITIONS, *BasicNodesBundle.registrations)), tab
-    finally:
-        runtime.close()
-
-
-@pytest.fixture
-def execute(graph):
-    from astrophoto.workflow.execution.executor import execute_node
-
-    svc, _ = graph
-
-    def run(name, *, key="4", checkpoint=lambda: None, **inputs):
-        return execute_node(
-            svc.registry[name], inputs, svc.storage, node_id=key, metadata={"workflow": {"id": "astro"}}, checkpoint=checkpoint
-        ).values
-
-    return run
 
 
 @pytest.fixture

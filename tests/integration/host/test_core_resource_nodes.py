@@ -15,22 +15,22 @@ from astrophoto.core.config import AppSettings
 from astrophoto.core.config.cache import CacheSettings
 from astrophoto.core.errors import AstroPhotoError
 from astrophoto.database.models.assets import Asset, ManagedFile
-from astrophoto.host.node_views import receipt, view_schema
+from astrophoto.host.nodes.views import receipt, view_schema
 from tests.support.node_sdk.examples import examples, transform
 from astrophoto.node_sdk import register
-from astrophoto.node_sdk.core_nodes import core_nodes
+from astrophoto.nodes.bundle import core_nodes
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RetryImportInput
 from astrophoto.services import Services
-from astrophoto.services.cache import CacheNode, CanvasSnapshot
+from astrophoto.services.nodes.cache import CacheNode, CanvasSnapshot
 from astrophoto.services.media.decoding.ser import Layout, write_ser
 from astrophoto.services.media.imports.commit import commit
 from astrophoto.services.media.imports.preview import preview
 from astrophoto.services.media.imports.retry import retry_import
 from astrophoto.services.media.receipts import import_receipt
 from astrophoto.services.media.runner import OperationQueueFull
-from astrophoto.services.node_execution import execute_node
-from astrophoto.services.node_preview.display import render_png
-from astrophoto.services.node_resources import asset_node_source, execute_resources, source_members
+from astrophoto.services.nodes.execution import execute_node
+from astrophoto.services.nodes.preview.display import render_png
+from astrophoto.services.nodes.resources import asset_node_source, execute_resources, source_members
 
 entries = register(core_nodes)
 

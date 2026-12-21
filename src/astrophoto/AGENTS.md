@@ -5,6 +5,7 @@
 ## 从用户操作定位代码
 
 从 HTTP、MCP 或节点追到实际读写和回读。首次接入看[所有权](../../docs/backend/architecture.md)和[装配](../../docs/backend/development.md)。
+- 节点实现按[节点结构](../../docs/modules/software.md#节点结构)区分软件算法与内置资源动作。先查所属清单，涉及共享机制时再按[后端归属](../../docs/backend/architecture.md)定位 SDK、宿主适配或执行服务。
 - 协议差异留在 `api/`、`mcp/` 或宿主适配层。先查 `domain/` 和 `schemas/` 已有类型，再按[模型选择](../../docs/backend/schemas.md#何时新增模型)决定是否拆分。
 - 业务判断和事务编排归 `services/`，查询与关系写入归 `database/repositories/`，表和约束归 `database/models/`。按[职责边界](../../docs/backend/services.md#3-分层边界)复用现有会话、回执和通知机制。配置先查 `core/config/`。
 

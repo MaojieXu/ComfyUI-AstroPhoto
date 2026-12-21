@@ -2,7 +2,7 @@
 
 from typing import cast
 
-from ...services.cache import CacheInventory, CanvasName, CanvasScope, CanvasSnapshot
+from ...services.nodes.cache import CacheInventory, CanvasName, CanvasScope, CanvasSnapshot
 from ..dependencies import require_services
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..router import JsonRoute

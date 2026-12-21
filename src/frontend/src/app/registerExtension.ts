@@ -1,13 +1,14 @@
 import { loadSoftware, managedNodeTypes, software } from '@/api/software'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
-import NodeResourceControls from '@/features/nodeEditor/NodeResourceControls.vue'
+import NodeResourceControls from '@/features/nodeEditor/components/NodeResourceControls.vue'
 import NodeSourcePicker from '@/features/assets/components/NodeSourcePicker.vue'
 import NodeImportSettings from '@/features/assets/components/NodeImportSettings.vue'
 import TaskDetailDialog from '@/features/tasks/components/TaskDetailDialog.vue'
 import {
   mountNode, restoreViews, bindReceipts, invalidateLibraryViews, displayNodePreview, type ResourceAccess,
-} from '@/host/nodeWidgets'
-import { nodeDefinition } from '@/host/nodeBindings'
+} from '@/host/widgets/mount'
+import { nodeDefinition } from '@/host/widgets/bindings'
+import { createViewWidget, needsView, viewName, viewType } from '@/host/widgets/registration'
 import type { Definition } from '@/contracts/nodeEditor'
 import type { ReadImage } from '@/host/nodeRender'
 import { hostNotifications } from '@/host/notifications'
@@ -36,10 +37,14 @@ export function registerExtension(host: Host, client: ApiClient) {
   const ownedTypes = new Set<string>()
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
+    getCustomWidgets: () => ({ [viewType]: createViewWidget }),
     afterConfigureGraph() { cache?.schedule(); restoreViews(host, restoreReceipts) },
     beforeRegisterNodeDef(_, data) {
       const definition = nodeDefinition(data.input)
       if (definition) producers.set(data.name, definition)
+      if (definition && needsView(definition)) {
+        data.input.required[viewName] = [viewType, { socketless: true }]
+      }
       if (definition?.managedSoftware) managedNodeTypes.add(data.name)
     },
     nodeCreated(node) {

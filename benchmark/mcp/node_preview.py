@@ -10,9 +10,9 @@ from astropy.io import fits
 from PIL import Image
 
 from astrophoto.schemas.node_preview import CropPreview, FullPreview, InspectPreview
-from astrophoto.services.node_preview.frames import open_image
-from astrophoto.services.node_preview.observation import Frame, _observe
-from astrophoto.services.node_results import NodeResult, ResultInfo
+from astrophoto.services.nodes.preview.frames import open_image
+from astrophoto.services.nodes.preview.observation import Frame, _observe
+from astrophoto.services.nodes.results import NodeResult, ResultInfo
 
 
 def run(tmp_path: Path) -> None:

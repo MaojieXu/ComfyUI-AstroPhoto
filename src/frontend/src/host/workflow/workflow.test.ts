@@ -209,6 +209,17 @@ it('requires confirmation to close and cannot rename a saved file', async () => 
   expect(store.closeWorkflow).not.toHaveBeenCalled()
 })
 
+it('omits the display widget from MCP without changing the host definition', async () => {
+  const { run } = await setup()
+  const factor = { type: 'FLOAT' }
+  const inputs = { factor, astrophoto_view: { type: 'ASTROPHOTO_VIEW' } }
+  const registry = { Demo: { nodeData: { inputs, outputs: [] } } }
+  vi.stubGlobal('window', { LiteGraph: { registered_node_types: registry } })
+  const result = await run('get_node_definition', { type: 'Demo' })
+  expect(result.data).toEqual({ type: 'Demo', inputs: { factor }, outputs: [] })
+  expect(registry.Demo.nodeData.inputs.astrophoto_view.type).toBe('ASTROPHOTO_VIEW')
+})
+
 it('keeps managed software unavailable during a failed status refresh and allows reads of the open graph', async () => {
   const { run, nodes, canvas_id } = await setup()
   const name = { en: 'Demo', zh: 'Demo' }

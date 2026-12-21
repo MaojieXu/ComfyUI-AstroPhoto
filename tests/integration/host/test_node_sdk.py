@@ -10,11 +10,18 @@ from astrophoto.core.config.cache import CacheSettings
 from tests.support.node_sdk.examples import examples, frames, image, read, result, source, transform
 from astrophoto.node_sdk import Batch, Input, NodeDefinition, Output, Parameter, Preview, Text, register
 from astrophoto.node_sdk.locales import export_locales
-from astrophoto.services.cache import CacheNode, CanvasCache, CanvasSnapshot
-from astrophoto.services.node_execution import Publication, execute_node
-from astrophoto.services.node_results import NodeResult
+from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
+from astrophoto.services.nodes.execution import Publication, execute_node
+from astrophoto.services.nodes.results import NodeResult
 
 entries = register(examples)
+
+
+@pytest.mark.parametrize("field", ["inputs", "parameters"])
+def test_view_widget_name_is_reserved(field):
+    declaration = transform.inputs[0] if field == "inputs" else transform.parameters[0]
+    with pytest.raises(ValueError, match="^astrophoto_view$"):
+        replace(transform, **{field: (replace(declaration, id="astrophoto_view"),)})
 
 
 def test_registration_and_translations(tmp_path):

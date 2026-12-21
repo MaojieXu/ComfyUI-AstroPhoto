@@ -10,7 +10,7 @@ from ..storage.layout import StorageLayout
 from ..storage.media import ManagedMediaFiles
 from .assets import AssetService, AssetTokens
 from .assets.preview import AssetPreviewService
-from .cache import CanvasCache
+from .nodes.cache import CanvasCache
 from .environment import Environment
 from .equipment.devices import EquipmentService
 from .equipment.setups import EquipmentSetupService
