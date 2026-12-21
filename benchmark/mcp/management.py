@@ -139,36 +139,6 @@ async def _exercise(
         )
     phases["catalog_ms"] = (time.perf_counter() - started) * 1000
 
-    org_started = time.perf_counter()
-    project = await _call(client, "project_create", {"name": f"MCP Project {index}"})
-    await _call(client, "project_list", {"limit": 50})
-    await _call(client, "project_get", {"target": project["id"]})
-    project = await _call(
-        client,
-        "project_update",
-        {"project_id": project["id"], "expected_version": project["row_version"], "notes": "mcp"},
-    )
-    folder = await _call(
-        client,
-        "project_folder_create",
-        {
-            "project_id": project["id"],
-            "expected_version": project["row_version"],
-            "parent_id": project["root_folder_id"],
-            "name": "MCP Folder",
-        },
-    )
-    folder = await _call(
-        client,
-        "project_folder_update",
-        {
-            "project_id": project["id"],
-            "folder_id": folder["folder_id"],
-            "expected_version": folder["row_version"],
-            "name": "MCP Folder Renamed",
-        },
-    )
-    phases["organization_ms"] = (time.perf_counter() - org_started) * 1000
 
     media_started = time.perf_counter()
     await _call(client, "media_capabilities", {})
@@ -225,42 +195,7 @@ async def _exercise(
         },
     )
     detail = await _call(client, "asset_get", {"asset_id": asset_id})
-    added = await _call(
-        client,
-        "project_add_assets",
-        {
-            "project_id": project["id"],
-            "folder_id": folder["folder_id"],
-            "expected_version": folder["row_version"],
-            "asset_ids": [asset_id],
-        },
-    )
-    await _call(client, "asset_references", {"asset_id": asset_id, "relation": "project"})
-    removed = await _call(
-        client,
-        "project_remove_asset",
-        {
-            "project_id": project["id"],
-            "folder_id": folder["folder_id"],
-            "asset_id": asset_id,
-            "expected_version": added["row_version"],
-        },
-    )
-    deleted_folder = await _call(
-        client,
-        "project_folder_delete",
-        {
-            "project_id": project["id"],
-            "folder_id": folder["folder_id"],
-            "expected_version": removed["row_version"],
-            "confirmed": True,
-        },
-    )
-    await _call(
-        client,
-        "project_delete",
-        {"project_id": project["id"], "expected_version": deleted_folder["row_version"], "confirmed": True},
-    )
+    await _call(client, "asset_references", {"asset_id": asset_id, "relation": "derived_result"})
     phases["asset_ms"] = (time.perf_counter() - asset_started) * 1000
 
     cleanup_started = time.perf_counter()
@@ -338,7 +273,7 @@ async def _exercise(
 
 
 def _validate_phases(result: dict[str, float]) -> None:
-    for key in ("catalog_ms", "organization_ms", "import_ms", "asset_ms", "cleanup_ms"):
+    for key in ("catalog_ms", "import_ms", "asset_ms", "cleanup_ms"):
         assert key in result and result[key] >= 0, (key, result)
 
 
@@ -365,7 +300,7 @@ def run(context: ScenarioContext) -> None:
                     "mcp-management",
                     index,
                     warmup=index < context.warmup,
-                    load={"sequence_files": len(sources), "operations": "equipment+organization+media"},
+                    load={"sequence_files": len(sources), "operations": "equipment+media"},
                     database=database,
                 )
                 phases: dict[str, float] = {}
@@ -377,7 +312,7 @@ def run(context: ScenarioContext) -> None:
                 trial.measure(
                     operation,
                     validate=_validate_phases,
-                    check="MCP catalog, organization, media, export and deletion operations complete",
+                    check="MCP catalog, media, export and deletion operations complete",
                     metrics=phases,
                 )
             finally:
@@ -391,12 +326,12 @@ SCENARIOS = (
         id="mcp.management",
         layer="mcp",
         business="management_operations",
-        title="MCP equipment, setup, organization and media management",
-        description="Real Streamable HTTP MCP writes for equipment/setup/project, import, export and deletion.",
+        title="MCP equipment, setup and media management",
+        description="Real Streamable HTTP MCP writes for equipment/setup, import, export and deletion.",
         owner="benchmark/mcp",
         entry="benchmark/mcp/management.py",
         runner=run,
         scales={"smoke": {}, "standard": {}},
-        tags=("mcp", "management", "equipment", "organization", "media"),
+        tags=("mcp", "management", "equipment", "media"),
     ),
 )

@@ -30,7 +30,7 @@ from astrophoto.services.media.receipts import import_receipt
 from astrophoto.services.media.runner import OperationQueueFull
 from astrophoto.services.node_execution import execute_node
 from astrophoto.services.node_preview.display import render_png
-from astrophoto.services.node_resources import execute_resources, source_members
+from astrophoto.services.node_resources import asset_node_source, execute_resources, source_members
 
 entries = register(core_nodes)
 
@@ -194,7 +194,9 @@ def test_video_asset_resolves_as_a_single_file_node_source(tmp_path):
                 outcome = import_receipt(media, operation.operation_id)
                 assert outcome.status == "completed"
                 asset = media.assets.get(outcome.created[0].asset_id)
-                value = f"asset:{binding.instance_id}:{asset.id}"
+                selected = asset_node_source(media, asset.id, None)
+                assert (selected.node_type, selected.title) == ("AstroPhotoFileSource", asset.name)
+                value = selected.source
                 run, results, _ = _runner(app, media)
                 published = run(1, source=value)
                 receipt_output = receipt(entries[0], results, published, {"source": value})
@@ -259,18 +261,28 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
                         select(ManagedFile).where(ManagedFile.asset_id == asset_id).order_by(ManagedFile.position)
                     ).all()
                     first, second = (row.id for row in members)
-                value = f"asset:{binding.instance_id}:{asset_id}"
                 run, results, _ = _runner(app, media)
-                for file_id, expected in ((second, 29), (first, 11)):
+                folder = asset_node_source(media, asset_id, None)
+                assert (folder.node_type, folder.title) == ("AstroPhotoFolderSource", "Frames")
+                folder_result = run(2, source=folder.source)
+                assert results.member_names(folder_result.refs[0]) == ["A.fits", "B.fits"]
+                for file_id, title, expected in ((second, "B.fit", 29), (first, "A.fit", 11)):
+                    selected = asset_node_source(media, asset_id, file_id)
+                    assert (selected.node_type, selected.title) == ("AstroPhotoFileSource", title)
                     for trial in (True, False):
-                        picked = run(1, trial, source=f"{value}:{file_id}")
+                        picked = run(1, trial, source=selected.source)
                         assert len(picked.refs) == 1
                         with results.acquire(picked.refs[0], formal=not trial) as path:
                             assert np.all(fits.getdata(path) == expected)
+                with media.database.write() as tx:
+                    tx.session.get_one(ManagedFile, first).excluded = True
+                with pytest.raises(AstroPhotoError) as rejected:
+                    asset_node_source(media, asset_id, first)
+                assert rejected.value.code == "RESOURCE_NOT_FOUND"
                 with pytest.raises(AstroPhotoError):
-                    run(1, source=f"{value}:0")
+                    run(1, source=f"{folder.source}:0")
                 with pytest.raises(AstroPhotoError):
-                    run(2, source=f"{value}:{second}")
+                    run(2, source=f"{folder.source}:{second}")
         finally:
             await app.close()
 

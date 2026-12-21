@@ -88,8 +88,6 @@ it('keeps low-frequency actions compact and discards cancelled and stale confirm
     asset_id: 9, row_version: 2, allowed: true, managed_file_count: 1, estimated_bytes: 512,
     blockers: [], affected_results: [15],
     references: [
-      { relation: 'project', reference_id: 1, project_id: 5, folder_id: 12, name: 'Orion', folder_path: ['Raw', 'Ha'] },
-      { relation: 'project', reference_id: 2, project_id: 5, folder_id: 13, name: 'Orion', folder_path: ['Alternate'] },
       { relation: 'derived_result', id: 15, name: 'Stack' },
     ],
     missing_file_ids: [], confirmation: 'delete-token',
@@ -108,8 +106,6 @@ it('keeps low-frequency actions compact and discards cancelled and stale confirm
     expect(wrapper.text()).not.toContain('Opened the folder containing this asset.')
     expect(wrapper.find('dialog[open]').exists()).toBe(false)
     await chooseAction('Delete asset')
-    await expect.element(page.getByText('Orion / Raw / Ha')).toBeVisible()
-    await expect.element(page.getByText('Orion / Alternate')).toBeVisible()
     await expect.element(page.getByText('Stack · #15')).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect.element(page.getByRole('button', { name: 'More actions' })).toHaveFocus()
@@ -118,39 +114,6 @@ it('keeps low-frequency actions compact and discards cancelled and stale confirm
     await expect.element(page.getByRole('button', { name: 'Confirm permanent delete' })).toBeDisabled()
     expect(api.deletionImpact).toHaveBeenCalledTimes(2)
     expect(api.deleteAsset).not.toHaveBeenCalled()
-  } finally {
-    wrapper.unmount()
-  }
-})
-
-it('requires a new impact check when a project position changes after confirmation', async () => {
-  resetApi()
-  const impact = {
-    asset_id: 9, row_version: 2, allowed: true, managed_file_count: 1, estimated_bytes: 512, blockers: [],
-    affected_results: [], missing_file_ids: [], confirmation: 'first',
-  }
-  const project = { relation: 'project', project_id: 4, name: 'Orion' }
-  api.deletionImpact.mockResolvedValueOnce({
-    ...impact, references: [{ ...project, reference_id: 7, folder_id: 3, folder_path: ['Before'] }],
-  }).mockResolvedValueOnce({
-    ...impact, confirmation: 'second', references: [{ ...project, reference_id: 8, folder_id: 5, folder_path: ['After'] }],
-  })
-  api.deleteAsset.mockRejectedValue(new ApiError({ kind: 'http', status: 409, code: 'REVISION_CONFLICT', requestId: 'a1234567-0123-4567-89ab-1234567890ab' }))
-  const wrapper = mountActions()
-  try {
-    await chooseAction('Delete asset')
-    await expect.element(page.getByText('Orion / Before')).toBeVisible()
-    await page.getByRole('button', { name: 'Confirm permanent delete' }).click()
-    expect(page.getByRole('button', { name: 'Confirm permanent delete' }).query()).toBeNull()
-    await expect.element(page.getByText(/This record changed/)).toBeVisible()
-    expect(wrapper.text()).not.toContain('REVISION_CONFLICT')
-    expect(wrapper.text()).not.toContain('a1234567')
-    await page.getByRole('button', { name: 'Technical details' }).click()
-    expect(wrapper.text()).toContain('REVISION_CONFLICT')
-    expect(wrapper.text()).toContain('a1234567')
-    await page.getByRole('button', { name: 'Review whole-asset deletion' }).click()
-    await expect.element(page.getByText('Orion / After')).toBeVisible()
-    expect(api.deleteAsset).toHaveBeenCalledTimes(1)
   } finally {
     wrapper.unmount()
   }
@@ -330,7 +293,7 @@ it('keeps asset details open when delete receipt reports deletion is still pendi
   api.deletionImpact.mockResolvedValue({
     asset_id: 9, row_version: 2, allowed: true, managed_file_count: 1, estimated_bytes: 512,
     blockers: [], affected_results: [], missing_file_ids: [], confirmation: 'delete-token',
-    references: [{ relation: 'project', reference_id: 1, project_id: 5, folder_id: 12, name: 'Orion', folder_path: ['Raw'] }],
+    references: [],
   })
   api.deleteAsset.mockResolvedValue({ operation_id: 31, id: 9, deleted: false, managed_file_count: 1, cleanup_pending: false })
   const target = { scope: 'storage' as const, runtimeId: 'runtime', instanceId: 'store' }
@@ -346,7 +309,6 @@ it('keeps asset details open when delete receipt reports deletion is still pendi
     await page.getByRole('button', { name: 'More actions · M42.fit' }).click()
     await page.getByRole('menuitem', { name: 'Delete frame' }).click()
     await page.getByRole('button', { name: 'Review whole-asset deletion' }).click()
-    await expect.element(page.getByText('Orion / Raw')).toBeVisible()
     await page.getByRole('button', { name: 'Confirm permanent delete' }).click()
     expect(wrapper.text()).not.toContain('Operation #31 was accepted')
     expect(wrapper.text()).not.toContain('Check operation status')

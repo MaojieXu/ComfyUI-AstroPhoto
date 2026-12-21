@@ -14,7 +14,7 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
             assert len(asset_operations.operations(app)) == 27
             categories = (await client.call_tool("list_tool_categories", {})).structured_content["categories"]
-            assert {item["name"] for item in categories} == {"equipment", "assets", "projects"}
+            assert {item["name"] for item in categories} == {"equipment", "assets"}
 
             tools = await category_definitions(client, "assets")
             by_name = {item["name"]: item for item in tools}

@@ -21,6 +21,7 @@ def image_node(
     controls: tuple[Parameter[float], ...],
     *,
     display_range: tuple[float, float] | None = None,
+    pass_input_range: bool = False,
 ) -> NodeDefinition:
     image = Input.image("image", label=Text("Image", "输入图像"))
     result = Output.image("result", label=Text("Result", "处理结果"), display_range=display_range)
@@ -30,7 +31,10 @@ def image_node(
 
     def run(ctx: NodeContext) -> None:
         pixels, header = ctx.env.load(ctx[image])
-        data = operation(pixels, **{field.id: ctx[field] for field in controls})
+        parameters: dict[str, float | tuple[float, float]] = {field.id: ctx[field] for field in controls}
+        if pass_input_range:
+            parameters["input_range"] = ctx.input_ranges[image]
+        data = operation(pixels, **parameters)
         ctx.env.save(data, header, ctx.output_path(result))
 
     return NodeDefinition(

@@ -6,12 +6,12 @@
 
 从 SettingsPage 组合 EnvironmentPage，统一走 Sidebar 的返回与关闭检查。沿用设备页 ResourceDetailHeader、FormLayout、SettingGroup、FormItem 和 FormActions，容量显示复用 shared/formatSize.ts。恢复默认仅改草稿，外部管理的启动项锁定；取消直接丢弃，返回或关闭时确认未保存修改。当前根与下次目录分别显示。复制和打开目录在同一操作组。正文独立滚动，表单行填满所在列。目录、导入参数、预览参数和 MCP 端口的说明随字段呈现。
 
-预览偏好随 runtimeStatus 到达，保存后按 revision 更新当前实例。保持素材库、项目引用中的素材预览一致，关闭悬停仍允许详情预览。设备和分组卡片不沿用此开关。
+预览偏好随 runtimeStatus 到达，保存后按 revision 更新当前实例。关闭悬停仍允许素材详情预览。设备和分组卡片不沿用此开关。
 
 ## 表单字段说明
 
 - 需要解释含义、单位、生效时机或禁用原因时，给公共 `FormItem` 传可选的本地化 `tooltip`。沿用 ComfyUI 的 `SettingItem → FormItem` 方式，在名称后紧邻显示 `pi pi-info-circle`，不传时不占位。分组标题的 actions 插槽只放实际操作。
-- 普通字段直接使用 [FormItem](../../src/frontend/src/shared/components/FormItem.vue)。原生 legend、文件清单、项目引用位置等无法套用表单行的地方，在文字旁放同一个 [FieldHelp](../../src/frontend/src/shared/components/FieldHelp.vue)，传入本地化 label、text。按钮放在 label 外面，避免点击帮助切换选项。名称与控件区分，例如「Gain 说明」。
+- 普通字段直接使用 [FormItem](../../src/frontend/src/shared/components/FormItem.vue)。原生 legend、文件清单等无法套用表单行的地方，在文字旁放同一个 [FieldHelp](../../src/frontend/src/shared/components/FieldHelp.vue)，传入本地化 label、text。按钮放在 label 外面，避免点击帮助切换选项。名称与控件区分，例如「Gain 说明」。
 - FieldHelp 使用 shared/ui 导出的官方 Tooltip、TooltipTrigger、TooltipContent 和侧栏已有的 TooltipProvider。按钮不提交，支持悬停、键盘聚焦和点击。提示打开时先用 Esc 关闭说明，保留当前页面和草稿。
 - 拍摄数值由 AssetCaptureNumber 统一解释，导入、编辑、筛选使用相同文案。校正状态由 AssetCalibrationField 说明，只有导入提供默认选项。历史设备使用 AssetHistorySwitch，停用设备的判定仍归现有业务流程。
 - 只对容易误解的字段增加说明。名称、备注等自解释项保持简洁。文件取舍、批量影响、数据丢失、不可逆操作与错误继续直接展示。长格式清单保留展开入口。
@@ -75,11 +75,11 @@
 
 [ResourceToolbar](../../src/frontend/src/shared/components/ResourceToolbar.vue) 组合 SidebarTopArea、SearchInput 与 filter、sort、add 三个插槽。保留搜索框的 focus 和 search 事件。多操作新增用官方 Menu，单操作直接触发。未交付的业务不提供虚假操作。
 
-- [ResourceSortMenu](../../src/frontend/src/shared/components/ResourceSortMenu.vue) 接收可选字段 fields、当前 sort 与 direction。原始顺序无方向，名称默认 A → Z，时间默认最新在前。 项目素材数量默认从多到少。曝光、增益和温度用数值方向，默认从大到小，未知值双向置后。数值筛选复用 AssetCaptureNumber，空值清除，0 是有效的增益和温度。分页列表由查询端按排序值和 ID 排序，切换条件丢弃旧游标。
+- [ResourceSortMenu](../../src/frontend/src/shared/components/ResourceSortMenu.vue) 接收可选字段 fields、当前 sort 与 direction。原始顺序无方向，名称默认 A → Z，时间默认最新在前。曝光、增益和温度用数值方向，默认从大到小，未知值双向置后。数值筛选复用 AssetCaptureNumber，空值清除，0 是有效的增益和温度。分页列表由查询端按排序值和 ID 排序，切换条件丢弃旧游标。
 - 单维度用 [FilterDropdown](../../src/frontend/src/shared/components/comfyui/FilterDropdown.vue)，少于两个选项时隐藏。多维度使用 [ResourceFilterMenu](../../src/frontend/src/shared/components/ResourceFilterMenu.vue)，传入分组、选项、勾选和清除动作。业务通过默认插槽处理设备搜索与日期输入。
 - [ResourceFilterTags](../../src/frontend/src/shared/components/ResourceFilterTags.vue) 接收 key、label、remove。前两项常显，余项按需展开。仅多维筛选使用。
 
-素材库加号提供导入、从单图组合序列、批量修改资料。按能力开放操作。项目通过 groupActions 提供目录操作，AssetImportContext 只传项目目标。空目录可新增但不显示展开箭头。悬停参数来自列表摘要和设备快照，避免逐行读取详情。
+素材库加号提供导入、从单图组合序列、批量修改资料。按能力开放操作。悬停参数来自列表摘要和设备快照，避免逐行读取详情。
 
 ## 资源悬停卡片
 
@@ -92,7 +92,7 @@
 | 从哪里读 | 职责与边界 |
 | --- | --- |
 | [NodesPage.vue](../../src/frontend/src/features/nodes/NodesPage.vue) | 组合工具栏、收藏区与节点树，呈现加载、失败和空状态。 |
-| [shared/components/comfyui/](../../src/frontend/src/shared/components/comfyui/) | 节点页与[项目目录](../../src/frontend/src/features/assets/projects/ProjectsPage.vue)共用工具栏、树、缩进、虚拟滚动与键盘交互。通过图标、标签和操作插槽接收业务内容，不导入业务模块。 |
+| [shared/components/comfyui/](../../src/frontend/src/shared/components/comfyui/) | 节点页与素材库复用工具栏、树、缩进、虚拟滚动与键盘交互。通过图标、标签和操作插槽接收业务内容，不导入业务模块。 |
 | [节点专属组件](../../src/frontend/src/features/nodes/components/comfyui/) 与 [NodeTree.vue](../../src/frontend/src/features/nodes/components/NodeTree.vue) | 节点来源筛选使用共享 FilterDropdown。NodeTree 提供书签按钮和右键菜单，其他目录不读取或修改节点收藏。 |
 | [useNodeCatalog.ts](../../src/frontend/src/features/nodes/composables/useNodeCatalog.ts) | 管理请求取消、搜索、来源筛选、排序偏好和展开状态。搜索临时展开匹配路径，清空后恢复手动展开状态。 |
 | [nodeTree.ts](../../src/frontend/src/features/nodes/model/nodeTree.ts) 与 [types.ts](../../src/frontend/src/features/nodes/model/types.ts) | 纯函数建树和同级排序。用原始分类路径标识目录，翻译只影响显示。保留来源一级文件夹和注册顺序。 |
@@ -143,8 +143,8 @@
 [TreeExplorerV2Node](../../src/frontend/src/shared/components/comfyui/TreeExplorerV2Node.vue) 统一提供固定 20px 展开区，内置 16px Lucide Chevron。沿用 treeItemIndent 的 24px 层级缩进及 36px 虚拟行高。无子项时保留空白区，不绘制箭头、不增加焦点和按钮，不挤动图标、名称与尾部操作。
 
 - 目录行按原有交互切换。序列箭头仅展开帧，名称仍开详情。备注、添加和移除等独立操作不得连带折叠。
-- 由实际子项决定展开能力。已知直属成员为零时跳过该成员查询，仍保留子目录和可用操作。项目的去重总数与根目录直属数分别使用。未知成员允许按需读取，失败时保留重试。不要为对齐伪造业务行。
-- [公共几何测试](../../src/frontend/src/shared/components/comfyui/TreeExplorerV2.browser.test.ts)对比同级坐标、空与非空转换、键盘和行高。[组织树测试](../../src/frontend/src/features/assets/components/OrganizationTree.browser.test.ts)核对请求次数、子目录和重试。业务页只补各自语义。
+- 由实际子项决定展开能力。已知直属成员为零时跳过该成员查询，仍保留子目录和可用操作。未知成员允许按需读取，失败时保留重试。不要为对齐伪造业务行。
+- [公共几何测试](../../src/frontend/src/shared/components/comfyui/TreeExplorerV2.browser.test.ts)对比同级坐标、空与非空转换、键盘和行高。业务页只补各自语义。
 
 ## 共享目录的滚动视口
 

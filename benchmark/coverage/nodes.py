@@ -81,7 +81,7 @@ NODE_INVENTORY = (
     _node("journey.startup", "journeys", "isolated host startup to ready", metrics=("startup_ms",)),
     _node("journey.ready", "journeys", "host status and capability readiness", metrics=("ready_ms",)),
     _node(
-        "journey.request", "journeys", "cross-entry HTTP/MCP request", metrics=("project_setup_ms", "import_preview_ms", "mcp_readback_ms")
+        "journey.request", "journeys", "cross-entry HTTP/MCP request", metrics=("import_preview_ms", "mcp_readback_ms")
     ),
     _node("journey.task", "journeys", "background task completion", metrics=("import_wait_ms", "export_ms")),
     _node("journey.notify", "journeys", "notification and UI refresh", metrics=("notify_ms",)),

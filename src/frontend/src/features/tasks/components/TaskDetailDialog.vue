@@ -52,7 +52,6 @@ function isExportReceipt(value: unknown): value is ExportReceipt {
       <p v-else-if="selected.error" role="alert">{{ t(operationMessage(selected.error.code, 'taskProblem')) }}</p>
       <p v-if="selected.cleanup_pending" role="status">{{ t('cleanupPending') }}</p>
       <p v-if="isImportReceipt(receipt)" role="status">{{ t('importReceiptSummary', { created: receipt.created_count, failed: receipt.failed_count, remaining: receipt.remaining_count }) }}</p>
-      <p v-if="isImportReceipt(receipt) && receipt.project_skipped_count" role="alert">{{ t('projectSkipped', { count: receipt.project_skipped_count }) }}</p>
       <p v-else-if="isAppendReceipt(receipt) && receipt.added_count !== null && receipt.file_count !== null" role="status">{{ t('appendReceiptSummary', { added: receipt.added_count, asset: receipt.asset_id, files: receipt.file_count }) }}</p>
       <p v-else-if="isExportReceipt(receipt)" role="status">{{ t('exportReceiptSummary', { copied: receipt.copied_count, files: receipt.file_count, bytes: receipt.verified_bytes }) }}</p>
       <slot name="pending" />

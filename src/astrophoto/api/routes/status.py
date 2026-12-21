@@ -40,6 +40,7 @@ def snapshot[T](app: Application[T], mcp: McpStatus, groups: tuple[str, ...] = (
         preview = PreviewPreferences(
             revision=current.revision,
             hover_enabled=current.values.hover_enabled,
+            node_auto_preview=current.values.node_auto_preview,
             hover_delay_ms=current.values.hover_delay_ms,
             max_edge=current.values.max_edge,
         )

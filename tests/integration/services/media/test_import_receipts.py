@@ -6,7 +6,7 @@ from sqlalchemy import event, select
 
 from astrophoto.core.errors import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFile
-from astrophoto.database.repositories.assets import update_operation_item
+from astrophoto.database.repositories.assets import get_operation, update_operation_item
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RetryImportInput
 from astrophoto.services.media.deletion import deletion_impact
 from astrophoto.services.media.imports.commit import commit
@@ -15,6 +15,35 @@ from astrophoto.services.media.imports.retry import retry_import
 from astrophoto.services.media.receipts import import_receipt, lookup_operation, operation_detail
 from astrophoto.services.media.runner import OperationControl, OperationQueueFull
 from astrophoto.storage.media import publication as media_publication
+
+
+def test_historical_project_import_receipt_is_readable_but_cannot_retry_to_retired_destination(
+    make_media, tmp_path, fits_probe
+):
+    source = tmp_path / "Light.fit"
+    source.write_bytes(b"FITS-CONTENT")
+    media, runner = make_media()
+    request = MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source)]))
+    accepted = commit(media, preview(media, request).preview_id, "historic-import")
+    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
+    with media.database.write() as tx:
+        operation = get_operation(tx.session, accepted.operation_id)
+        saved = dict(operation.receipt)
+        saved["request_metadata"] = {**saved["request_metadata"], "project_target": {"project_id": 1, "folder_id": 2}}
+        operation.receipt = saved
+    old = import_receipt(media, accepted.operation_id)
+    assert old.status == "completed" and old.created_count == 1
+    assert media.assets.get(old.created[0].asset_id).name == "Light"
+
+    with media.database.write() as tx:
+        operation = get_operation(tx.session, accepted.operation_id)
+        operation.status = "failed"
+    with pytest.raises(AstroPhotoError) as retry:
+        retry_import(
+            media, accepted.operation_id, RetryImportInput(unit_indices=[0], idempotency_key="retired-target"),
+            caller_scope="workbench",
+        )
+    assert retry.value.details == {"reason": "project_target_retired"}
 
 
 def test_simultaneous_same_preview_commit_returns_one_operation(make_media, tmp_path, fits_probe, monkeypatch):

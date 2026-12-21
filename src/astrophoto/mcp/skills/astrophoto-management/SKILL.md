@@ -13,6 +13,8 @@ description: Discover available AstroPhoto operations and safely inspect their r
 
 Refresh discovery after a permission, capability or connection change.
 
+To add a library source to an open canvas, use `asset_search`, `list_canvas`, then `workflow.add_asset_node` through `call_tool`. For a single image in a sequence, pass a selected `file_id` from `asset_files` or the search match. Omit it for the entire asset. Use the returned `node_id` for edits or previews.
+
 ## Node image previews
 
 Find the active canvas with `list_canvas` and the native node ID with `list_workflow_nodes`. Discover `node_preview` for full images, local crops, center and corner inspection, and before/after comparisons. PNG results arrive as image content with dimensions and generation metadata.
@@ -21,9 +23,11 @@ Use `matched` to compare the same field, `native` to inspect pixels at the cache
 
 For a missing or stale result, explicitly call `refresh_preview` on the active canvas. After a running reply, read again when ready. A preview request does not run the workflow or write assets.
 
+For parameter tuning across preview trials, load `skill://astrophoto-node-tuning/SKILL.md`.
+
 Use returned integer references verbatim. Pass next_cursor as after with the same filters. On SELECT_CLIENT choose a returned client_id and list_canvas again. Refresh canvas IDs after reconnecting. Obtain temporary references through MCP. If a reference expires, refresh the original query or approval. For uncertain writes check the original operation first.
 
-For assets and calibration searches load `astrophoto-assets`. For folders and references load `astrophoto-projects` (category `projects`). Use only categories returned by discovery.
+For assets and calibration searches load `astrophoto-assets`. Use only categories returned by discovery.
 
 ## Equipment
 

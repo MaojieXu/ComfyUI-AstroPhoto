@@ -23,7 +23,7 @@ def _scope(trial):
 
 
 def _validate_phases(result: dict[str, float]) -> None:
-    for key in ("catalog_ms", "organization_ms", "import_ms", "asset_ms", "cleanup_ms"):
+    for key in ("catalog_ms", "import_ms", "asset_ms", "cleanup_ms"):
         assert key in result and result[key] >= 0, (key, result)
 
 
@@ -195,46 +195,6 @@ async def _exercise(
         )
     phases["catalog_ms"] = (time.perf_counter() - started) * 1000
 
-    org_started = time.perf_counter()
-    _s, project, _b = await _request(
-        client,
-        headers,
-        "POST",
-        "/projects",
-        {"name": f"HTTP Project {index}"},
-        {200, 201},
-    )
-    await _request(client, headers, "GET", "/projects?limit=50", expected={200})
-    await _request(client, headers, "GET", f"/projects/{project['id']}", expected={200})
-    _s, project, _b = await _request(
-        client,
-        headers,
-        "PATCH",
-        f"/projects/{project['id']}",
-        {"expected_version": project["row_version"], "notes": "http benchmark"},
-        {200},
-    )
-    _s, folder, _b = await _request(
-        client,
-        headers,
-        "POST",
-        f"/projects/{project['id']}/folders",
-        {
-            "expected_version": project["row_version"],
-            "parent_id": project["root_folder_id"],
-            "name": "HTTP Folder",
-        },
-        {200, 201},
-    )
-    _s, folder, _b = await _request(
-        client,
-        headers,
-        "PATCH",
-        f"/projects/{project['id']}/folders/{folder['folder_id']}",
-        {"expected_version": folder["row_version"], "name": "HTTP Folder Renamed"},
-        {200},
-    )
-    phases["organization_ms"] = (time.perf_counter() - org_started) * 1000
 
     # Capabilities, upload release, preview read/revoke and import commit/receipt.
     media_started = time.perf_counter()
@@ -331,7 +291,7 @@ async def _exercise(
     )
     phases["import_ms"] = (time.perf_counter() - media_started) * 1000
 
-    # Asset reads/updates, project references and frame editing.
+    # Asset reads/updates, derived references and frame editing.
     asset_started = time.perf_counter()
     _s, detail, _b = await _request(client, headers, "GET", f"/assets/{asset_id}", expected={200})
     _s, files, _b = await _request(
@@ -344,7 +304,7 @@ async def _exercise(
     assert files["total"] == 2
     file_id = files["items"][0]["file_id"]
     await _request(client, headers, "GET", "/assets/statistics", expected={200})
-    await _request(client, headers, "GET", f"/assets/{asset_id}/references?relation=project", expected={200})
+    await _request(client, headers, "GET", f"/assets/{asset_id}/references?relation=derived_result", expected={200})
     await _request(client, headers, "GET", f"/assets/{asset_id}/provenance", expected={200})
     _s, detail, _b = await _request(
         client,
@@ -363,39 +323,6 @@ async def _exercise(
         {200},
     )
     _s, detail, _b = await _request(client, headers, "GET", f"/assets/{asset_id}", expected={200})
-    _s, added, _b = await _request(
-        client,
-        headers,
-        "POST",
-        f"/projects/{project['id']}/folders/{folder['folder_id']}/assets",
-        {"expected_version": folder["row_version"], "asset_ids": [asset_id]},
-        {200, 201},
-    )
-    await _request(client, headers, "GET", f"/assets/{asset_id}/references?relation=project", expected={200})
-    _s, removed, _b = await _request(
-        client,
-        headers,
-        "DELETE",
-        f"/projects/{project['id']}/folders/{folder['folder_id']}/assets/{asset_id}",
-        {"expected_version": added["row_version"]},
-        {200},
-    )
-    _s, folder_deleted, _b = await _request(
-        client,
-        headers,
-        "DELETE",
-        f"/projects/{project['id']}/folders/{folder['folder_id']}",
-        {"expected_version": removed["row_version"], "confirmed": True},
-        {200},
-    )
-    await _request(
-        client,
-        headers,
-        "DELETE",
-        f"/projects/{project['id']}",
-        {"expected_version": folder_deleted["row_version"], "confirmed": True},
-        {200, 204},
-    )
     phases["asset_ms"] = (time.perf_counter() - asset_started) * 1000
 
     # Export routes, frame delete and asset delete cleanup.
@@ -583,7 +510,7 @@ SCENARIOS = (
         id="http.management",
         layer="http",
         business="management_routes",
-        title="HTTP equipment, setup, project and media management routes",
+        title="HTTP equipment, setup and media management routes",
         description="Authenticated end-to-end route coverage with real HTTP persistence, import, export, frame deletion and cleanup.",
         owner="benchmark/http",
         entry="benchmark/http/management.py",

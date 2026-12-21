@@ -15,7 +15,6 @@ from ...core.error_catalog import ErrorCode
 from ...core.errors import AstroPhotoError
 from ...database.repositories.assets.types import AssetPageKey
 from ...schemas.assets import AssetFilters, AssetQuery, OpaqueToken
-from ...schemas.projects import ProjectQuery
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +23,7 @@ class AssetTokens:
     instance_id: str
     _key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
 
-    def _scope(self, purpose: str, query: AssetFilters | ProjectQuery, extra: tuple[object, ...] = ()) -> tuple[object, ...]:
+    def _scope(self, purpose: str, query: AssetFilters, extra: tuple[object, ...] = ()) -> tuple[object, ...]:
         # Bind the effective query, excluding protocol-only name selectors and display options.
         fields = AssetQuery.model_fields if isinstance(query, AssetFilters) else type(query).model_fields
         values = query.model_dump(mode="json", include=set(fields), exclude={"after"})
@@ -44,7 +43,7 @@ class AssetTokens:
             raise ValueError("invalid cursor")
         return base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
 
-    def list_key(self, query: AssetQuery | ProjectQuery, *, purpose: str = "list") -> AssetPageKey | None:
+    def list_key(self, query: AssetQuery, *, purpose: str = "list") -> AssetPageKey | None:
         if query.after is MISSING:
             return None
         try:
@@ -60,7 +59,7 @@ class AssetTokens:
         except (ValueError, TypeError, json.JSONDecodeError):
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
 
-    def list_cursor(self, query: AssetQuery | ProjectQuery, key: AssetPageKey | None, *, purpose: str = "list") -> str | None:
+    def list_cursor(self, query: AssetQuery, key: AssetPageKey | None, *, purpose: str = "list") -> str | None:
         if key is None:
             return None
         payload = json.dumps((key.sort_value, key.asset_id), separators=(",", ":")).encode("utf-8")

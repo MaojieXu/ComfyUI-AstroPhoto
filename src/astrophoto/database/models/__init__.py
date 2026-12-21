@@ -8,7 +8,6 @@ from .base import Base, TimestampMixin
 from .equipment import Equipment, EquipmentSetup, EquipmentSetupMember
 from .identity import StorageIdentity
 from .media_operations import AssetOperation, AssetOperationItem
-from .projects import Project, ProjectAsset, ProjectFolder
 
 __all__ = [
     "Asset",
@@ -20,9 +19,6 @@ __all__ = [
     "EquipmentSetup",
     "EquipmentSetupMember",
     "ManagedFile",
-    "Project",
-    "ProjectAsset",
-    "ProjectFolder",
     "StorageIdentity",
     "TimestampMixin",
 ]

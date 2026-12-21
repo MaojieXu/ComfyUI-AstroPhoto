@@ -65,7 +65,7 @@ def _page_fp(value):
 
 
 def _item_identity(item):
-    for attribute in ("id", "file_id", "source_asset_id", "reference_id"):
+    for attribute in ("id", "file_id", "source_asset_id"):
         if hasattr(item, attribute):
             return getattr(item, attribute)
         if isinstance(item, dict) and attribute in item:
@@ -294,9 +294,9 @@ def run_library(context: ScenarioContext) -> None:
                 ),
                 (
                     "asset-references",
-                    lambda: assets.references(first.id, RelationQuery(relation="project", limit=50)),
+                    lambda: assets.references(first.id, RelationQuery(relation="derived_result", limit=50)),
                     "asset_references",
-                    {"asset_id": first.id, "relation": "project", "limit": 50},
+                    {"asset_id": first.id, "relation": "derived_result", "limit": 50},
                     "page",
                 ),
             ]
@@ -372,7 +372,7 @@ SCENARIOS = (
         layer="mcp",
         business="asset_library",
         title="MCP asset search, projection and references",
-        description="call_tool search compact/summary, detail, files, statistics, provenance and project references.",
+        description="call_tool search compact/summary, detail, files, statistics, provenance and derived references.",
         owner="benchmark/mcp",
         entry="benchmark/mcp/business.py",
         runner=run_library,

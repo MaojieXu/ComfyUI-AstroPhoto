@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import ImageInspector from '@/shared/components/image/ImageInspector.vue'
-import { Button, SingleSelect, Switch } from '@/shared/ui'
+import { Button, SingleSelect } from '@/shared/ui'
 import type { ViewProps } from '@/contracts/nodeEditor'
 import { resourceControls } from '@/contracts/nodeEditor'
 import GeometryEditor from './GeometryEditor.vue'
@@ -46,6 +46,13 @@ const overlayStatus = computed(() => {
   if (state.stale) return zh ? '预览已过期' : 'Preview out of date'
   return ''
 })
+const compactStatus = computed(() => {
+  const { zh, state } = props
+  if (props.disabled || props.subgraph) return placeholder.value
+  if (state.busy) return zh ? '正在加载…' : 'Loading…'
+  if (state.stale) return zh ? '预览已过期' : 'Preview out of date'
+  return state.status
+})
 
 function selectGeometry(value: string | number | undefined) {
   if (typeof value === 'string') activeFieldId.value = value
@@ -55,47 +62,36 @@ function selectGeometry(value: string | number | undefined) {
 <template>
   <section class="astrophoto-ui ap-node-view" @pointerdown.stop @wheel.stop @keydown.stop>
     <div class="node-actions">
-      <Button type="button" size="sm" variant="secondary" :disabled="unavailable && !state.expanded" :aria-expanded="state.expanded"
+      <Button class="preview-toggle" type="button" size="sm" variant="secondary" :disabled="unavailable && !state.expanded" :aria-expanded="state.expanded"
         :aria-controls="state.expanded ? contentId : undefined" @click="actions.expand(!state.expanded)">
-        <span aria-hidden="true">{{ state.expanded ? '▾' : '▸' }}</span>
+        <i class="chevron icon-[lucide--chevron-right]" :class="{ open: state.expanded }" aria-hidden="true" />
         {{ zh ? '预览' : 'Preview' }}
       </Button>
-      <Button v-if="state.expanded" type="button" size="sm" variant="secondary" :disabled="unavailable"
-        @click="actions.inspect(true)">{{ zh ? '打开检查器' : 'Open inspector' }}</Button>
-      <Button type="button" size="sm" variant="secondary" :disabled
-        @click="actions.reset()">{{ zh ? '重置参数' : 'Reset parameters' }}</Button>
-      <label class="auto">
-        <Switch :aria-label="zh ? '全局自动预览' : 'Auto preview (all nodes)'" :model-value="automatic"
-          @update:model-value="actions.auto" />
-        {{ zh ? '自动预览（全局）' : 'Auto preview (all)' }}
-      </label>
+      <small v-if="!state.expanded && compactStatus" role="status">{{ compactStatus }}</small>
     </div>
     <div v-if="state.expanded" :id="contentId" class="preview-content">
       <PreviewToolbar v-if="!unavailable" :zh :state :actions />
       <SingleSelect v-if="editablePicture && geometryOptions.length > 1" :options="geometryOptions"
         :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
         @update:model-value="selectGeometry" />
-      <div class="viewport" :aria-busy="state.busy">
-        <template v-if="state.image && !unavailable">
-          <div class="picture">
-            <img :src="state.image.url" :alt="source?.label || title" :width="state.image.width"
-              :height="state.image.height" draggable="false">
-            <div v-if="activeField && editablePicture" class="geometry-layer">
-              <GeometryEditor :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh
-                :write="actions.write" />
-            </div>
+      <div v-if="state.image && !unavailable" class="viewport" :aria-busy="state.busy">
+        <div class="picture">
+          <img :src="state.image.url" :alt="source?.label || title" :width="state.image.width"
+            :height="state.image.height" draggable="false">
+          <div v-if="activeField && editablePicture" class="geometry-layer">
+            <GeometryEditor :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh
+              :write="actions.write" />
           </div>
-          <span v-if="overlayStatus" class="progress" role="status">{{ overlayStatus }}</span>
-        </template>
-        <div v-else class="placeholder" role="status">{{ placeholder }}</div>
+        </div>
+        <span v-if="overlayStatus" class="progress" role="status">{{ overlayStatus }}</span>
       </div>
+      <div v-else class="placeholder" role="status">{{ placeholder }}</div>
       <small v-if="state.image && !unavailable && state.status" role="status">{{ state.status }}</small>
       <template v-if="editablePicture">
         <GeometryEditor v-for="field in geometry" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
           :write="actions.write" fields-only />
       </template>
     </div>
-    <small v-if="!state.expanded && unavailable" role="status">{{ placeholder }}</small>
   </section>
 
   <ImageInspector v-if="state.inspector" v-bind="props">
@@ -140,21 +136,43 @@ function selectGeometry(value: string | number | undefined) {
   padding: .25rem;
   color: var(--foreground, var(--input-text, #eee));
   font-size: .8125rem;
+  container-type: inline-size;
 }
-.node-actions, .auto {
+.node-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: .375rem;
+  gap: .5rem;
+  min-width: 0;
+}
+.node-actions small {
+  margin-inline-start: auto;
+  min-width: 0;
+  color: var(--muted-foreground);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.preview-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+}
+.chevron {
+  flex: none;
+  transition: transform .12s ease;
+}
+.chevron.open { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) {
+  .chevron { transition: none; }
 }
 .viewport {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 7rem;
+  overflow: hidden;
   background: var(--secondary, var(--comfy-input-bg, #333));
   border-radius: .25rem;
 }
+.parameters { container-type: inline-size; }
 .picture {
   position: relative;
   width: min(100%, v-bind(pictureMaxWidth));
@@ -168,13 +186,14 @@ function selectGeometry(value: string | number | undefined) {
   position: absolute;
   inset: 0;
 }
-.placeholder, .progress, small {
+.progress, small {
   overflow-wrap: anywhere;
 }
 .placeholder {
-  padding: .75rem;
-  text-align: center;
+  padding: .125rem 0;
   color: var(--muted-foreground);
+  font-size: var(--text-xs, .75rem);
+  line-height: 1rem;
 }
 .progress {
   position: absolute;

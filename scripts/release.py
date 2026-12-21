@@ -18,9 +18,10 @@ REQUIRED_FILES = {
     "__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
     "locales/zh/nodeDefs.json", "src/astrophoto/__init__.py", "src/astrophoto/host/extension.py",
-    "src/astrophoto/mcp/operations/projects.py", "src/astrophoto/mcp/operations/assets.py", "src/astrophoto/mcp/operations/equipment.py",
+    "src/astrophoto/mcp/operations/assets.py", "src/astrophoto/mcp/operations/equipment.py",
     "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md",
-    "src/astrophoto/mcp/skills/assets/SKILL.md", "src/astrophoto/mcp/skills/projects/SKILL.md",
+    "src/astrophoto/mcp/skills/assets/SKILL.md",
+    "src/astrophoto/mcp/skills/node-tuning/SKILL.md",
 }
 STABLE_SEMVER = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
 

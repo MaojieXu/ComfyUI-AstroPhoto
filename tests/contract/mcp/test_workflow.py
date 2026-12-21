@@ -5,6 +5,7 @@ from queue import Queue
 import pytest
 from fastmcp import Client
 from pydantic import ValidationError
+from tests.integration.services.media.helpers import create_asset_file, create_two_frame_sequence
 from tests.support.equipment import LOCAL, RUNTIME, application, request
 from tests.support.http import client_for
 from tests.support.mcp import category_definitions
@@ -29,7 +30,7 @@ def test_live_contract(tmp_path):
             headers = {**LOCAL, RUNTIME: app.runtime.runtime_id, "Sec-Fetch-Site": "same-origin"}
             async with client_for(*routes, runtime=app.runtime) as http, Client(create_server(build_catalog(app))) as client:
                 listed = {x["name"]: x for x in await category_definitions(client, "workflow")}
-                assert len(listed) == 20
+                assert len(listed) == 21
                 args = {"name": "list_canvas", "arguments": {}}
                 offline = await client.call_tool("call_tool", args)
                 assert offline.structured_content["error"] == "FRONTEND_OFFLINE"
@@ -51,6 +52,63 @@ def test_live_contract(tmp_path):
                 receipt["result"] = {"ok": True, "data": {"canvas_id": 7, "workflow": {"id": "native"}}}
                 await request(http, headers, "POST", "/workflow/reply", 204, json=receipt)
                 assert (await task).structured_content["data"] == {"canvas_id": canvas, "workflow": {"id": "native"}}
+
+    asyncio.run(exercise())
+
+
+def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
+    async def exercise():
+        async with application(tmp_path) as app:
+            with app.storage.acquire() as binding:
+                media = binding.services.media
+                asset_id, first, second, version, _ = create_two_frame_sequence(media.database, media)
+                image_id, image_file, _ = create_asset_file(media.database, media.files, name="Single")
+                instance_id = binding.instance_id
+            sent = []
+
+            def send(_event, msg, sid):
+                sent.append((sid, msg["operation"], msg["arguments"]))
+                data = {"workflows": [{"canvas_id": 7}]} if msg["operation"] == "list_canvas" else {"node_id": 0}
+                bridge.reply(
+                    Reply.model_validate({"client_id": sid, "request_id": msg["request_id"], "result": {"ok": True, "data": data}})
+                )
+
+            bridge = app.workflow = WorkflowBridge(send, lambda sid: True)
+            bridge.register("page")
+            async with Client(create_server(build_catalog(app))) as client:
+
+                async def call(name, **args):
+                    reply = await client.call_tool("call_tool", {"name": name, "arguments": args}, raise_on_error=False)
+                    return reply.structured_content
+
+                listed = {item["name"]: item for item in await category_definitions(client, "workflow")}
+                operation = listed["add_asset_node"]
+                assert operation["annotations"]["readOnlyHint"] is False
+                assert set(operation["inputSchema"]["required"]) == {"canvas_id", "asset_id"}
+                canvas_id = (await call("list_canvas"))["data"]["workflows"][0]["canvas_id"]
+                files = (await call("asset_files", asset_id=asset_id, expected_version=version))["items"]
+                for item, file_id in zip(files, (first, second), strict=True):
+                    assert item["file_id"] == file_id
+                    reply = await call("add_asset_node", canvas_id=canvas_id, asset_id=asset_id, file_id=file_id, position=[4, 5])
+                    assert reply["data"] == {
+                        "node_id": 0,
+                        "node_type": "AstroPhotoFileSource",
+                        "title": item["name"],
+                        "asset_id": asset_id,
+                        "file_id": file_id,
+                    }
+                    page, name, args = sent[-1]
+                    assert (page, name, args["canvas_id"], args["position"]) == ("page", "add_node", 7, [4, 5])
+                    assert args["parameters"] == {"source": f"asset:{instance_id}:{asset_id}:{file_id}"}
+                image = await call("add_asset_node", canvas_id=canvas_id, asset_id=image_id)
+                assert image["data"] == {"node_id": 0, "node_type": "AstroPhotoFileSource", "title": "Single", "asset_id": image_id}
+                assert sent[-1][2]["parameters"] == {"source": f"asset:{instance_id}:{image_id}"}
+
+                sent.clear()
+                rejected = await call("add_asset_node", canvas_id=canvas_id, asset_id=asset_id, file_id=image_file)
+                assert rejected["error"]["code"] == "RESOURCE_NOT_FOUND"
+                assert (await call("add_asset_node", canvas_id=canvas_id + 1, asset_id=asset_id))["error"] == "CANVAS_NOT_FOUND"
+                assert not sent
 
     asyncio.run(exercise())
 

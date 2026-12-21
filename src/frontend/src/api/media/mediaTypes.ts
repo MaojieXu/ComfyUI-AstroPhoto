@@ -23,14 +23,7 @@ export interface CaptureFields {
   f_number?: number | null
 }
 
-export interface ProjectDestination {
-  project_id: number
-  folder_id: number
-  path: string
-}
-
 export interface ImportInput {
-  project_target?: Pick<ProjectDestination, 'project_id' | 'folder_id'>
   retry_for?: { operation_id: number; unit_index: number }
   media_type: MediaType
   source: ImportSource
@@ -83,7 +76,6 @@ export interface PlanItem {
 }
 
 export interface ImportPlan {
-  project_target?: ImportInput['project_target'] | null
   preview_id: string
   state: 'checking' | 'ready' | 'blocked'
   media_type: MediaType
@@ -188,7 +180,6 @@ export interface ImportUnitResult {
 export interface ImportReceipt extends OperationSummary {
   retryable_units: number[]
   planned_asset_count: number
-  project_skipped_count?: number
   created_count: number
   failed_count: number
   remaining_count: number
@@ -218,9 +209,7 @@ export interface ExportReceipt extends OperationSummary {
   output_name?: string | null
 }
 
-export type AssetReference =
-  | { relation: 'derived_result'; id: number; name: string }
-  | { relation: 'project'; project_id: number; reference_id: number; folder_id: number; name: string; folder_path: string[] }
+export type AssetReference = { relation: 'derived_result'; id: number; name: string }
 
 export interface AssetDeletionImpact {
   asset_id: number

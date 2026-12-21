@@ -28,7 +28,7 @@
 ```
 
 1. `source` 为回执指定的精确引用，序列端口的成员后缀从 0 起。可选 `baseline` 同形且必须同画布。通道兼容时对照图与结果图共用基准曲线。引用过期或不存在返回 404，前端提示刷新。
-2. `mode` 取 none、normal 或 strong，`linked` 控制通道联动。默认长边上限来自 preview_display_edge。Inspector 显式请求 `native: true` 时按当前 FITS 实际尺寸编码，试算结果仍为试算分辨率。
+2. `mode` 取 none、normal 或 strong，`linked` 控制通道联动。宿主有环境配置时，显示长边上限来自 max_edge，0 表示保留当前 FITS 尺寸。未装配环境配置时沿用 preview_display_edge。Inspector 显式请求 `native: true` 时按当前 FITS 实际尺寸编码，试算结果仍为试算分辨率。
 3. 返回 image/png。以 X-AstroPhoto- 开头的 Width、Height 是当前 FITS 尺寸，Original-Width、Original-Height 是对应原始尺寸，Independent 为 1 表示独立拉伸，Placement 可选，表示相对输入原图左上角的 x,y,w,h。8 位 PNG 只用于显示，下游仍读 FITS。
 4. `astrophoto_result` 由 V3 节点交付，包含当前画布、节点、类型、代次、种类、试算标记、端口、参数与直接上游引用。每个序列端口记录成员总数，单帧试算另记原始帧号。临时预览目标仅回传代次，取图不依赖 History 内嵌图片。
 

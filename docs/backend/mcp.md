@@ -44,7 +44,7 @@
 正式包只公开[四个入口](../../src/astrophoto/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
 
 1. 调用 `usage_guide`，参数为 `{}`。核对使用说明和当前分类。
-2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment、assets 和 projects，可信本机 ComfyUI 宿主还提供 [workflow](#实时画布)。项目操作见[项目指南](../../src/astrophoto/mcp/skills/projects/SKILL.md)。校准只复用素材筛选及统计。替代装配或无可见操作时允许空目录，不据此判断设备数量。
+2. 调用 `list_tool_categories`，参数为 `{}`。正式装配提供 equipment 和 assets，可信本机 ComfyUI 宿主还提供 [workflow](#实时画布)。校准只复用素材筛选及统计。替代装配或无可见操作时允许空目录，不据此判断设备数量。
 3. 用 `list_category_tools` 按需发现。仅传 `{"category":"assets"}` 按声明顺序返回可见操作的 name、description、readOnly。增加 `"names":["asset_search","asset_get"]` 按请求顺序返回 name、description、annotations 和 inputSchema。仅需检查返回结构时再加 `"include_output":true` 获取 outputSchema。已知操作可跳过摘要，已知参数可直接执行。
 4. 通过 `call_tool` 传入 name 和 arguments。省略 arguments 等于空对象，显式 null 非法。
 
@@ -128,6 +128,16 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 检查返回的 ok、data、error。FRONTEND_OFFLINE 时打开前端，RESULT_UNCONFIRMED 时先回读，禁止自动重放。写入激活目标标签，节点编辑针对根图，参数按控件名传标量。edit_workflow 按顺序执行，连接端点为 [实例编号或本批 ref, 零起端口]。失败时检查 completed 和零起 failed_index。整图替换使用官方 JSON，改名仅限临时画布。关闭含未保存内容的画布须经用户同意后传 discard_changes，关闭不删除文件。
 
 画布和请求 ID 使用正整数，宿主节点 ID 可为 0。刷新恢复的后台标签在关闭前先加载草稿。整图替换使用宿主的失败恢复路径。开启“变更后自动运行”时，可能触发执行的操作返回 AUTO_QUEUE_ON_CHANGE，仍可查询。经用户决定关闭自动运行后再编辑，Agent 不自动切换宿主设置。
+
+### 从素材库添加节点
+
+先用 `asset_search` 选素材，再用 `list_canvas` 选目标画布。添加序列中的一张时，从搜索的 `match.file_id` 或按当前版本查询的 `asset_files` 取得子图 ID。整组序列省略 `file_id`。
+
+```json
+{"name":"add_asset_node","arguments":{"canvas_id":101,"asset_id":12,"file_id":27,"position":[320,180]}}
+```
+
+单图、序列子图和视频生成「导入文件」，整组序列生成「导入文件夹」。节点标题来自素材名或子图文件名。工具沿用画布编辑回执，成功后用 `data.node_id` 继续查询、连线或预览。无效归属或已排除的子图在发出画布命令前返回 RESOURCE_NOT_FOUND。素材引用只在读取时打开文件。
 
 ## 设备操作
 

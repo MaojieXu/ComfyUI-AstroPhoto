@@ -12,8 +12,6 @@ describe('asset query serialization', () => {
       camera_id: 4,
       primary_optics_id: 6,
       equipment_setup_id: 3,
-      project_id: 6,
-      project_folder_id: 9,
       filter_id: [7, 8],
       captured_from: '2026-12-18T00:00:00.000Z',
       captured_before: '2026-12-19T00:00:00.000Z',
@@ -33,8 +31,6 @@ describe('asset query serialization', () => {
     expect(params.get('camera_id')).toBe('4')
     expect(params.get('primary_optics_id')).toBe('6')
     expect(params.get('equipment_setup_id')).toBe('3')
-    expect(params.get('project_id')).toBe('6')
-    expect(params.get('project_folder_id')).toBe('9')
     expect(params.get('filter_id')).toBe('7,8')
     expect(params.get('captured_from')).toBe('2026-12-18T00:00:00.000Z')
     expect(params.get('captured_before')).toBe('2026-12-19T00:00:00.000Z')

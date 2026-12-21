@@ -9,16 +9,13 @@ from pathlib import Path
 
 from astrophoto.database import ChangeScope
 from astrophoto.database.models import Asset, ManagedFile
-from astrophoto.schemas.assets import AssetPatch, FramePatch, RelationQuery
+from astrophoto.schemas.assets import AssetPatch, FramePatch
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto.schemas.equipment_common import DeleteInput
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
-from astrophoto.schemas.organization import ConfirmDelete
-from astrophoto.schemas.projects import AddAssets, FolderCreate, ProjectCreate, Version
 from astrophoto.services.equipment.devices import EquipmentService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokens
-from astrophoto.services.projects import ProjectService
 from astrophoto.database.models import Equipment, EquipmentSetup, EquipmentSetupMember
 from benchmark.support.media import create_media
 from benchmark.support.scenario import Scenario, ScenarioContext
@@ -104,7 +101,6 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
         tokens = EquipmentTokens("bench", "bench")
         equipment = EquipmentService(media.database, tokens)
         setups = EquipmentSetupService(media.database, tokens)
-        projects = ProjectService(media.database, media.runtime.assets.tokens)
         phases: dict[str, int | float] = {}
 
         if label == "equipment-crud":
@@ -219,61 +215,6 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             trial.measure(operation, validate=validate, check="frame exclusion updates counts and versions", metrics=phases)
             return
 
-        if label == "project-reference":
-            asset_id, _first, _second = _seed_asset(media, notifications)
-
-            def operation():
-                with _scope(trial):
-                    started = time.perf_counter()
-                    project = projects.create(ProjectCreate(name="Bench Project")).result
-                    child = projects.folder_create(
-                        project.id,
-                        FolderCreate(
-                            expected_version=project.row_version,
-                            parent_id=project.root_folder_id,
-                            name="Bench Folder",
-                        ),
-                    ).result
-                    # Refresh because folder creation bumped the project row version.
-                    project = projects.get(project.id)
-                    in_root = projects.add_assets(
-                        project.id,
-                        project.root_folder_id,
-                        AddAssets(expected_version=project.row_version, asset_ids=[asset_id]),
-                    ).result
-                    in_child = projects.add_assets(
-                        project.id,
-                        child.folder_id,
-                        AddAssets(expected_version=in_root.row_version, asset_ids=[asset_id]),
-                    ).result
-                    references = media.runtime.assets.references(asset_id, RelationQuery(relation="project", limit=50))
-                    phases["reference_count"] = references.total
-                    removed_child = projects.remove_asset(
-                        project.id,
-                        child.folder_id,
-                        asset_id,
-                        Version(expected_version=in_child.row_version),
-                    ).result
-                    removed_root = projects.remove_asset(
-                        project.id,
-                        project.root_folder_id,
-                        asset_id,
-                        Version(expected_version=removed_child.row_version),
-                    ).result
-                    projects.delete(
-                        project.id,
-                        ConfirmDelete(expected_version=removed_root.row_version, confirmed=True),
-                    )
-                    phases["total_ms"] = (time.perf_counter() - started) * 1000
-                    return references.total, list(notifications)
-
-            def validate(outcome) -> None:
-                total, changes = outcome
-                assert total == 2 and changes.count(ChangeScope.LIBRARY) == 7
-
-            trial.measure(operation, validate=validate, check="project positions keep asset row version", metrics=phases)
-            return
-
         raise AssertionError(label)
     finally:
         media.close()
@@ -287,10 +228,9 @@ def run(context: ScenarioContext) -> None:
         "setup-crud",
         "asset-edit",
         "asset-frame-exclusion",
-        "project-reference",
     )
     if context.mode == "trace":
-        variants = ("project-reference",)
+        variants = ("asset-edit",)
     for label in variants:
         for index in range(context.warmup + context.runs):
             warmup = index < context.warmup
@@ -304,7 +244,7 @@ SCENARIOS = (
         layer="workflow",
         business="service_writes",
         title="Service write actions, transaction counts and notifications",
-        description="Equipment/setup CRUD, asset edit/exclusion, project references through production services.",
+        description="Equipment/setup CRUD, and asset edit/exclusion through production services.",
         owner="benchmark/workflow",
         entry="benchmark/workflow/service_actions.py",
         runner=run,

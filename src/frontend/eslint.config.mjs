@@ -19,7 +19,7 @@ const forbidden = {
 const views = {
   'sidebar/Sidebar.vue': [
     'assets/AssetsPage.vue', 'equipment/EquipmentPage.vue', 'mcp/components/McpConnectionPopover.vue',
-    'nodes/NodesPage.vue', 'assets/projects/ProjectsPage.vue', 'settings/SettingsPage.vue', 'tasks/TaskBar.vue',
+    'nodes/NodesPage.vue', 'settings/SettingsPage.vue', 'tasks/TaskBar.vue',
   ],
 }
 

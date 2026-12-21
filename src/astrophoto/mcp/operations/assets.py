@@ -213,7 +213,7 @@ def operations(
         ),
         op(
             "asset_references",
-            "Use asset_id or exact name. Set relation to project for folder locations, or omit it for derived results.",
+            "Read direct derived results by asset_id or exact name.",
             AssetReferencesArguments,
             ReferencePage,
             lambda services, data: services.assets.references(data.target, data),

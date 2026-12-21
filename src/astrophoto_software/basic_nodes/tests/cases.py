@@ -6,7 +6,7 @@ DEFAULTS = {
     "AstroPhotoSigmaClippingStack": (3., 3., 5),
     "AstroPhotoBackgroundExtraction": (12, 8, 2, 2.5, 1., True, None),
     "AstroPhotoLinearStretch": (0., 1.),
-    "AstroPhotoAsinhStretch": (10.,),
+    "AstroPhotoAsinhStretch": (10., 0., 0.5),
     "AstroPhotoLogStretch": (10.,),
     "AstroPhotoGammaStretch": (2.2,),
     "AstroPhotoColorBalance": (1., 1., 1.),

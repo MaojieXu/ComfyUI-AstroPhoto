@@ -4,19 +4,19 @@ import { createFrontendI18n } from '@/i18n'
 import { confirmKey } from '@/host/types'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import '@/styles/index.css'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { TooltipProvider } from '@/shared/ui'
 import SettingsPage from './SettingsPage.vue'
 
 const values = {
   conversion_workers: 4, conversion_memory_bytes: 2 ** 31, max_decoded_bytes: 2 ** 29,
-  hover_enabled: true, hover_delay_ms: 120, max_edge: 512, cache_bytes: 2 ** 25,
+  hover_enabled: true, node_auto_preview: false, hover_delay_ms: 120, max_edge: 512, cache_bytes: 2 ** 25,
   data_home: 'D:/' + 'TestFolder'.repeat(18), mcp_port: 8765,
 }
 const data = {
   revision: 0, values, effective: values, defaults: values, pixel_limit: 2 ** 29,
   sources: Object.fromEntries(Object.keys(values).map(k => [k, 'default'])),
-  choices: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, [v]])),
+  choices: { ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, [v]])), max_edge: [512, 2048, 4096, 8192, 0] },
   restart_required: [], storage: { free: 1234, total: 3456, registered: 0 },
 }
 
@@ -32,7 +32,7 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     if (init.method === 'PATCH') {
       writes.push(JSON.parse(String(init.body)))
       if (remote.revision) return Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
-      remote = { ...data, revision: 1, values: { ...values, hover_enabled: false } }
+      remote = { ...data, revision: 1, values: { ...values, hover_enabled: false, node_auto_preview: true, max_edge: 0 } }
       return Response.json(remote)
     }
     return Response.json(remote)
@@ -69,11 +69,11 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
       }
       const rows = panel.querySelectorAll('.env-row')
       const right = (index: number) => rows[index].getBoundingClientRect().right
-      expect(right(0)).toBeCloseTo(right(8))
+      expect(right(0)).toBeCloseTo(right(9))
       expect(right(1)).toBeCloseTo(right(4))
       expect(right(2)).toBeCloseTo(right(5))
-      expect(right(2)).toBeCloseTo(right(8))
-      if (width <= 560) expect(right(1)).toBeCloseTo(right(8))
+      expect(right(2)).toBeCloseTo(right(9))
+      if (width <= 560) expect(right(1)).toBeCloseTo(right(9))
       expect(panel.clientWidth).toBeGreaterThan(200)
       expect(panel.querySelector('footer')!.getBoundingClientRect().bottom).toBeLessThanOrEqual(panel.getBoundingClientRect().bottom + 1)
     }
@@ -92,12 +92,18 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     await vi.waitFor(() => expect(tooltip()).toBeUndefined())
     const save = root.querySelector<HTMLButtonElement>('button[type=submit]')!
     expect(save.disabled).toBe(true)
-    root.querySelector<HTMLElement>('[role=switch]')!.click()
+    root.querySelector<HTMLElement>('#env-hover')!.click()
+    root.querySelector<HTMLElement>('#env-node-auto-preview')!.click()
+    await page.elementLocator(root.querySelector<HTMLElement>('#env-max_edge')!).click()
+    for (const edge of ['2048 px', '4096 px', '8192 px'])
+      await expect.element(page.getByRole('option', { name: edge, exact: true })).toBeVisible()
+    await page.getByRole('option', { name: locale === 'zh' ? '全分辨率' : 'Full resolution', exact: true }).click()
     await nextTick()
     expect(save.disabled).toBe(false)
     save.click()
     await vi.waitFor(() => expect(owner.state.value.snapshot?.preview?.hover_enabled).toBe(false))
-    expect(writes).toEqual([{ expected_revision: 0, changes: { hover_enabled: false } }])
+    expect(owner.state.value.snapshot?.preview).toMatchObject({ node_auto_preview: true, max_edge: 0 })
+    expect(writes).toEqual([{ expected_revision: 0, changes: { hover_enabled: false, node_auto_preview: true, max_edge: 0 } }])
     expect(save.disabled).toBe(true)
     const port = root.querySelector<HTMLInputElement>('#env-port')!
     port.value = '65536'

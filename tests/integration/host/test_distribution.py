@@ -9,19 +9,19 @@ from scripts.release import REQUIRED_FILES, check_registry, check_versions, meta
 ROOT = Path(__file__).resolve().parents[3]
 
 
-@pytest.mark.parametrize("change", ["missing-guide", "filtered-projects", "legacy", "stale-js", "empty-css", "extra-probe"])
+@pytest.mark.parametrize("change", ["missing-guide", "filtered-assets", "legacy", "stale-js", "empty-css", "extra-probe"])
 def test_registry_rejects_invalid_content(change, tmp_path, monkeypatch):
     import tomli_w
 
     paths = sorted(REQUIRED_FILES)
-    if change == "filtered-projects":
-        paths.remove("src/astrophoto/mcp/operations/projects.py")
+    if change == "filtered-assets":
+        paths.remove("src/astrophoto/mcp/operations/assets.py")
     monkeypatch.setattr("scripts.release.registry_files", lambda root: paths)
     archive = tmp_path / "invalid.zip"
     config = metadata()
     with zipfile.ZipFile(archive, "w") as output:
         for name in paths:
-            if change == "missing-guide" and name.endswith("projects/SKILL.md"):
+            if change == "missing-guide" and name.endswith("assets/SKILL.md"):
                 continue
             data = (ROOT / name).read_bytes()
             if name == "pyproject.toml":

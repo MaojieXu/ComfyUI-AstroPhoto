@@ -20,6 +20,9 @@ def _sample(pixels: np.ndarray, edge: int) -> np.ndarray:
     if pixels.ndim not in (2, 3) or not pixels.size:
         raise ValueError("Unsupported primary image")
     height, width = pixels.shape[-2:]
+    if edge == 0 or edge >= max(height, width):
+        full = pixels.astype(np.float64)
+        return np.moveaxis(full, 0, -1) if full.ndim == 3 else full
     factor = min(1.0, edge / max(height, width))
     h, w = max(1, round(height * factor)), max(1, round(width * factor))
     # Sample up to four locations per output pixel; never cast the entire sensor buffer.

@@ -10,7 +10,6 @@ it.each([
   ['runtime/feedback.ts', '@/features/mcp/services/mcpConnection'],
   ['features/assets/AssetsPage.vue', '../equipment/composables/useEquipmentList'],
   ['features/tasks/TaskBar.vue', '@/features/assets/captureSessions/services/captureSessionService'],
-  ['features/equipment/EquipmentPage.vue', '@/features/assets/projects/composables/useProjects'],
   ['app/registerExtension.ts', '../../tests/support/runtimeFixtures'],
   ['app/registerExtension.ts', '../../../frontend_old/src/main'],
   ['app/registerExtension.ts', '../../../../reference/ComfyUI_frontend/src/main'],

@@ -43,8 +43,8 @@ let target: ReturnType<typeof props.owner.runtimeTarget>
 function applySettings(result: ReturnType<typeof parseDetails>) {
   info.value = result
   draft.value = { ...result.values }
-  const { hover_enabled, hover_delay_ms, max_edge } = result.values
-  props.owner.applyPreview({ revision: result.revision, hover_enabled, hover_delay_ms, max_edge })
+  const { hover_enabled, node_auto_preview, hover_delay_ms, max_edge } = result.values
+  props.owner.applyPreview({ revision: result.revision, hover_enabled, node_auto_preview, hover_delay_ms, max_edge })
 }
 
 async function load() {
@@ -161,11 +161,15 @@ onUnmounted(() => controller.abort())
             <FormItem class="env-row" v-if="group.fields === previewKeys" id="env-hover" v-slot="{ control }" size="compact" :label="t('envHover')">
               <Switch v-bind="control" v-model="draft.hover_enabled" :disabled="busy" :aria-label="t('envHover')" />
             </FormItem>
+            <FormItem v-if="group.fields === previewKeys" class="env-row" id="env-node-auto-preview"
+              v-slot="{ control }" size="compact" :label="t('envNodeAutoPreview')">
+              <Switch v-bind="control" v-model="draft.node_auto_preview" :disabled="busy" :aria-label="t('envNodeAutoPreview')" />
+            </FormItem>
             <FormItem class="env-row" v-for="key in group.fields" :id="'env-' + key" :key="key" v-slot="{ control }" :label="t('env_' + key)"
               :tooltip="t('envHelp_' + key, { size: size(info.pixel_limit) })">
               <SingleSelect v-bind="control" size="lg" :accessible-label="t('env_' + key)"
                 :disabled="busy || (key === 'hover_delay_ms' && !draft.hover_enabled)" :model-value="String(draft[key])"
-                :options="info.choices[key].map(n => ({ name: optionName(key, n), value: String(n) }))"
+                :options="info.choices[key].map(n => ({ name: key === 'max_edge' && n === 0 ? t('envFullResolution') : optionName(key, n), value: String(n) }))"
                 @update:model-value="draft[key] = Number($event)" />
             </FormItem>
           </SettingGroup>

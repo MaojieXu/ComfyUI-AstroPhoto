@@ -40,11 +40,6 @@ function render(width: number, locale: string, capabilities: Record<string, { av
       runtime_id: 'runtime', mcp: { status: 'running' }, status: 'ready',
       storage: { status: 'ready', instance_id: 'library' }, capabilities,
     })
-    if (route.split('?')[0].endsWith('/projects')) return Response.json({
-      items: [{ id: 1, name: 'M31', notes: null, row_version: 1, asset_count: 0,
-        created_at_utc: '2026-12-19T00:00:00.000000Z', updated_at_utc: '2026-12-19T00:00:00.000000Z' }],
-      total: 1, next_cursor: null,
-    })
     return Response.json({ items: [], total: 0, next_cursor: null })
   })
   const load = vi.fn(async () => Array.from({ length: 50 }, (_, i) => ({
@@ -80,11 +75,12 @@ it('keeps missing storage capabilities idle and binds MCP to the runtime only', 
 it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at %ipx', async width => {
   for (const locale of ['zh', 'en']) {
     const { panel, requests, load } = render(width, locale, {
-      equipment: { available: true }, projects: { available: true }, assets: { available: true },
+      equipment: { available: true }, assets: { available: true },
       asset_statistics: { available: true },
     })
     const tabs = panel.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-    expect(tabs).toHaveLength(4)
+    expect([...tabs].map(tab => tab.id)).toEqual(['tab-nodes', 'tab-assets', 'tab-devices'])
+    expect(panel.querySelector('#tabpanel-projects')).toBeNull()
     await expect.poll(() => panel.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
     await page.getByText('Tools', { exact: true }).click()
     await expect.poll(() => panel.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(1)
@@ -101,9 +97,6 @@ it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at 
     const bottom = footer.getBoundingClientRect().bottom
     const toolbar = nodePanel.querySelector('.ap-toolbar')!
     const toolbarTop = toolbar.getBoundingClientRect().top
-    const nodeSearch = toolbar.querySelector('input')!.parentElement!.getBoundingClientRect()
-    const nodeLeft = nodePanel.getBoundingClientRect().left
-    const nodeFolder = nodePanel.querySelector('[role="treeitem"]')!.getBoundingClientRect()
     nodePanel.scrollTop = 180
     expect(nodePanel.scrollTop).toBeGreaterThan(0)
     expect(toolbar.getBoundingClientRect().top).toBeCloseTo(toolbarTop)
@@ -117,14 +110,6 @@ it.each([220, 320, 480])('preserves navigation, toolbar sizing and scrolling at 
       expect(target.scrollWidth, target.id).toBe(target.clientWidth)
       expect(header.getBoundingClientRect().top).toBe(top)
       expect(footer.getBoundingClientRect().bottom).toBeCloseTo(bottom)
-      if (target.id === 'tabpanel-projects') {
-        const search = target.querySelector('input')!.parentElement!.getBoundingClientRect()
-        const projectLeft = target.getBoundingClientRect().left
-        expect(search.left - projectLeft).toBeCloseTo(nodeSearch.left - nodeLeft)
-        expect(search.height).toBeCloseTo(nodeSearch.height)
-        await expect.poll(() => target.querySelector('[role="treeitem"]')?.getBoundingClientRect().left)
-          .toBeCloseTo(projectLeft + nodeFolder.left - nodeLeft)
-      }
       if (target.id === 'tabpanel-assets' || target.id === 'tabpanel-devices') {
         if (target.id === 'tabpanel-assets') {
           expect(target.querySelector('.views')).toBeNull()

@@ -16,7 +16,6 @@ export function useAssetImportPlan(
   appendTarget?: ImportInput['append_to'],
   sourceOverride?: ImportInput['source'],
   initialMediaType?: MediaType,
-  projectTarget?: ImportInput['project_target'],
 ) {
   const mediaType = ref<MediaType>(initialMediaType ?? (appendTarget ? 'sequence' : sourceOverride?.kind === 'sequence_frame' ? 'image' : 'sequence'))
   const sourceKind = ref<ImportSourceKind>(sourceOverride ? 'library_source' : 'browser')
@@ -128,7 +127,6 @@ export function useAssetImportPlan(
 
   function input(source: ImportInput['source']) {
     const data = draft(source, phase.value === 'details')
-    if (projectTarget) data.project_target = projectTarget
     return data
   }
 

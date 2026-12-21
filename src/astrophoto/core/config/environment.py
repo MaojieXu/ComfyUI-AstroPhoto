@@ -22,13 +22,14 @@ class Preferences(BaseModel):
         "conversion_memory_bytes": [n * 1024**3 for n in (1, 2, 4, 8, 16)],
         "max_decoded_bytes": [n * _MIB for n in (256, 512, 1024, 2048)],
         "hover_delay_ms": [0, 120, 300, 500],
-        "max_edge": [256, 512, 1024],
+        "max_edge": [256, 512, 1024, 2048, 4096, 8192, 0],
         "cache_bytes": [n * _MIB for n in (32, 64, 128, 256)],
     }
     conversion_workers: int = _MEDIA.conversion_workers
     conversion_memory_bytes: int = _MEDIA.conversion_memory_bytes
     max_decoded_bytes: int = _MEDIA.max_decoded_bytes
     hover_enabled: bool = True
+    node_auto_preview: bool = False
     hover_delay_ms: int = 120
     max_edge: int = _PREVIEW.max_edge
     cache_bytes: int = _PREVIEW.cache_bytes

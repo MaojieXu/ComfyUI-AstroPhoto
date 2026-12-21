@@ -31,7 +31,6 @@ from astrophoto.services.media.imports import preview as import_preview
 from astrophoto.services.media.imports import publish as import_publish
 from astrophoto.services.media.imports import retry as import_retry
 from astrophoto.services.media import repair as media_repair
-from astrophoto.services.projects import ProjectService
 from astrophoto.storage.media import deletions as storage_deletions
 from astrophoto.storage.media import directories, identity, paths, publication, reading, staging
 from astrophoto.storage.media import uploads as uploads_module
@@ -432,7 +431,6 @@ def instrument_astrophoto(profiler: Any, stack: ExitStack, *, include_services: 
             EquipmentService,
             EquipmentSetupService,
             asset_service.AssetService,
-            ProjectService,
             asset_preview.AssetPreviewService,
         ):
             module_name = class_.__module__.split("astrophoto.")[-1]

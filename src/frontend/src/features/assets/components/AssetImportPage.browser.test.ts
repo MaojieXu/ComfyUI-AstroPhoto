@@ -43,7 +43,7 @@ function importPlan(id: string, initialValues: Record<string, unknown> | null) {
 }
 
 function openPage(librarySource: boolean, instanceId = ref('store'), previousOwner?: Owner,
-  options: { destination?: { project_id: number; folder_id: number; path: string }; appendTarget?: { asset_id: number; expected_version: number } } = {}) {
+  options: { appendTarget?: { asset_id: number; expected_version: number } } = {}) {
   if (!previousOwner) commit.mockReset().mockResolvedValue({ operation_id: 21, kind: 'import', status: 'queued' })
 
   const target = computed(() => ({ scope: 'storage' as const, runtimeId: 'runtime', instanceId: instanceId.value }))

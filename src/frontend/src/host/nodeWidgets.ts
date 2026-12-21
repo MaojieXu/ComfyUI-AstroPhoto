@@ -1,6 +1,6 @@
 import { available } from '@/api/software'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
-import { createApp, h, ref, watch, type Component } from 'vue'
+import { createApp, h, ref, watch, type Component, type Ref } from 'vue'
 import { resourceControls, type Control, type Definition, type Field, type ViewProps } from '@/contracts/nodeEditor'
 import { createFrontendI18n } from '@/i18n'
 import type { Host } from './types'
@@ -10,8 +10,6 @@ import { writeParameter } from './nodeParameters'
 import { bindNodeWidgets } from './nodeBindings'
 import labels from '../../../../locales/zh/nodeDefs.json'
 
-const setting = 'AstroPhoto.Node.AutoPreview'
-const automatic = ref(false)
 type Mount = {
   element: HTMLElement
   update(upstream: boolean): void
@@ -124,7 +122,7 @@ export type ResourceAccess = {
 }
 
 export function mountNode(NodeView: Component, host: Host, node: LGraphNode, scope: () => Promise<number>,
-  definitions: Map<string, Definition>, read: ReadImage, resources?: () => ResourceAccess | undefined) {
+  definitions: Map<string, Definition>, read: ReadImage, resources?: () => ResourceAccess | undefined, automatic: Ref<boolean> = ref(false)) {
   if (mounted.has(node)) return
   const binding = bindNodeWidgets(node, definitions, scope)
   if (!binding) return
@@ -144,7 +142,6 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   const revision = ref(0)
   const upstream = ref<string>()
   const importTask = ref<number>()
-  automatic.value = localStorage.getItem(setting) === 'true'
   const disabled = () => !available(type)
   const subgraph = ref(node.graph?.isRootGraph === false)
   const fields = ref<Field[]>([])
@@ -167,10 +164,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
       if (started) { graph.afterChange(node); graph.change() }
     }
   }
-  const actions = {
-    write: apply, reset: () => apply(),
-    auto(value: boolean) { automatic.value = value; localStorage.setItem(setting, String(value)) },
-  }
+  const actions = { write: apply, reset: () => apply() }
   const sessions = definition.viewers.map(viewer => previewSession({
     node, host, definitions, scope, read, zh, automatic, actions, disabled: () => disabled() || subgraph.value,
   }, viewer))
@@ -244,7 +238,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
         members: (port: string, signal: AbortSignal) => inputMembers({ node, host, scope, definitions }, port, resource.names, signal),
       }) : undefined,
       ...sessions.map(({ state, actions }, i) => h(NodeView, {
-        title: node.title, viewerId: definition.viewers[i].id, zh: zh.value, automatic: automatic.value,
+        title: node.title, viewerId: definition.viewers[i].id, zh: zh.value,
         disabled: disabled(), subgraph: subgraph.value, state, actions, fields: fields.value,
       } satisfies ViewProps)),
     ])

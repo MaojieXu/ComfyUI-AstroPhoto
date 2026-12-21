@@ -82,7 +82,6 @@ export function parseImportPlan(value: unknown): ImportPlan {
   if (!isRecord(value) || typeof value.preview_id !== 'string' || !value.preview_id
     || !planStates.includes(String(value.state)) || !mediaTypes.includes(value.media_type as MediaType)
     || !count(value.ignored_count) || !count(value.input_file_count)
-    || (value.project_target != null && (!isRecord(value.project_target) || !id(value.project_target.project_id) || !id(value.project_target.folder_id)))
     || !count(value.planned_asset_count)
     || !optionalBytes(value.estimated_peak_bytes) || !optionalBytes(value.available_bytes)
     || typeof value.allowed !== 'boolean' || !strings(value.blockers) || !strings(value.warnings)
@@ -150,7 +149,6 @@ export function parseImportReceipt(value: unknown): ImportReceipt {
   parseOperationSummary(value)
   if (!isRecord(value) || value.kind !== 'import' || !validRetryUnits(value.retryable_units)
     || !count(value.planned_asset_count) || !count(value.created_count)
-    || (value.project_skipped_count !== undefined && !count(value.project_skipped_count))
     || !count(value.failed_count) || !count(value.remaining_count)
     || !Array.isArray(value.created) || !Array.isArray(value.failed) || !Array.isArray(value.remaining)
     || !value.remaining.every(count)
@@ -184,9 +182,7 @@ export function parseExportReceipt(value: unknown): ExportReceipt {
 
 export function isAssetReference(value: unknown): value is AssetReference {
   if (!isRecord(value) || typeof value.name !== 'string' || !value.name.trim()) return false
-  if (value.relation === 'derived_result') return id(value.id)
-  return value.relation === 'project' && id(value.project_id) && id(value.reference_id) && id(value.folder_id)
-    && strings(value.folder_path) && value.folder_path.every(part => !!part.trim())
+  return value.relation === 'derived_result' && id(value.id)
 }
 
 export function parseAssetDeletionImpact(value: unknown): AssetDeletionImpact {

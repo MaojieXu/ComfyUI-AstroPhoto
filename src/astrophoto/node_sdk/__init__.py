@@ -223,6 +223,7 @@ class NodeContext:
     compute_factor: int
     checkpoint: Callable[[], None]
     geometry: dict[Input[Any], Geometry] = field(default_factory=dict)
+    input_ranges: dict[Input[Any], tuple[float, float]] = field(default_factory=dict)
 
     def __getitem__[T](self, field: Input[T] | Parameter[T]) -> T:
         return cast(T, self.values[field])

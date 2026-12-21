@@ -39,7 +39,7 @@ function fixture(previewable = true) {
       'X-AstroPhoto-Original-Width': '8', 'X-AstroPhoto-Original-Height': '8' }),
   }))
   const session = previewSession({ host, scope: async () => 1, node: nodes.get('3')!, definitions, read, zh: ref(false),
-    automatic: ref(false), disabled: () => false, actions: { auto: vi.fn(), write: vi.fn(), reset: vi.fn() } },
+    automatic: ref(false), disabled: () => false, actions: { write: vi.fn(), reset: vi.fn() } },
   { id: '0', default: 1, sources: [input, output], compareInputs: false })
   session.state.sources = [input, output]
   return { session, fetchApi, read }

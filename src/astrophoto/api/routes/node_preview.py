@@ -16,6 +16,7 @@ from ...schemas.common import InputModel, OutputModel
 from ...schemas.node_preview import NodeRenderRequest, NodeResultReference
 from ...services.cache import CanvasCache
 from ...services.node_preview.display import render_png
+from ...services.environment import Environment
 from ...services.node_results import NodeResult, NodeResults, ResultInfo
 from ..dependencies import RequestContext, Scope, require_services
 from ..middleware.security import AccessPolicy, BrowserTarget, CallerKind
@@ -47,10 +48,11 @@ def _lease(results: NodeResults, reference: NodeResultReference, leases: ExitSta
     return path, info
 
 
-def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[bytes, dict[str, str]]:
+def _render(cache: CanvasCache, data: NodeRenderRequest, edge: int | None = None) -> tuple[bytes, dict[str, str]]:
     if not cache.available:
         raise AstroPhotoError(ErrorCode.CACHE_UNAVAILABLE)
     results = cache.results
+    display_edge = results.settings.preview_display_edge if edge is None else edge
     with ExitStack() as leases:
         baseline = None
         baseline_range = None
@@ -67,7 +69,7 @@ def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[bytes, dict[st
             path,
             mode=data.mode,
             linked=data.linked,
-            edge=0 if data.native else results.settings.preview_display_edge,
+            edge=0 if data.native else display_edge,
             baseline=baseline,
             display_range=info.display_range,
             baseline_range=baseline_range,
@@ -85,11 +87,16 @@ def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[bytes, dict[st
     return png, headers
 
 
-async def render(request: web.Request, ctx: RequestContext, response: NativeResponse) -> web.Response:
+async def render(
+    request: web.Request, ctx: RequestContext, response: NativeResponse, *, environment: Environment | None = None
+) -> web.Response:
     data = RequestData(dict(request.match_info), tuple(request.query.items()), await read_json_body(request, DEFAULT_JSON_LIMIT)).parse(
         path_model=None, query_model=None, body_model=NodeRenderRequest, required=True, agent=ctx.caller.agent
     )
-    png, headers = await run_blocking(partial(_render, require_services(ctx).cache, cast(NodeRenderRequest, data.body)), source="http")
+    edge = environment.saved.values.max_edge if environment is not None else None
+    png, headers = await run_blocking(
+        partial(_render, require_services(ctx).cache, cast(NodeRenderRequest, data.body), edge), source="http"
+    )
     return web.Response(body=png, content_type="image/png", headers=headers)
 
 
@@ -102,12 +109,12 @@ def _names(cache: CanvasCache, data: NodeResultReference) -> MemberNames:
         raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND) from exc
 
 
-def routes() -> list[NativeRoute | JsonRoute]:
+def routes(environment: Environment | None = None) -> list[NativeRoute | JsonRoute]:
     return [
         NativeRoute(
             method="POST",
             path="/nodes/render",
-            action=render,
+            action=partial(render, environment=environment),
             policy=AccessPolicy.LIBRARY,
             target=BrowserTarget.STORAGE,
             scope=Scope.STORAGE,

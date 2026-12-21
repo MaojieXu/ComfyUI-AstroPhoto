@@ -36,6 +36,7 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                     "data_home",
                     "mcp_port",
                     "hover_enabled",
+                    "node_auto_preview",
                     "hover_delay_ms",
                     "max_edge",
                     "cache_bytes",
@@ -49,7 +50,10 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                 assert not env.path.exists()
                 await request(http, {**headers, RUNTIME: "stale"}, "GET", path, 409)
                 await request(http, {**headers, "X-AstroPhoto-Agent": "1"}, "GET", path, 403)
-                payload = {"expected_revision": 0, "changes": {"hover_enabled": False, "conversion_workers": 2, "max_edge": 256}}
+                payload = {
+                    "expected_revision": 0,
+                    "changes": {"hover_enabled": False, "node_auto_preview": True, "conversion_workers": 2, "max_edge": 256},
+                }
                 await request(http, {**LOCAL, RUNTIME: app.runtime.runtime_id}, "PATCH", path, 403, json=payload)
                 with app.storage.acquire() as binding:
                     service = binding.services
@@ -75,7 +79,13 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                     assert (await request(http, headers, "GET", path))["storage"]["registered"] == file.stat().st_size
                     await request(http, headers, "PATCH", path, 409, json=payload)
                     status = await request(http, LOCAL, "GET", "/status")
-                    assert not status["preview"]["hover_enabled"]
+                    assert not status["preview"]["hover_enabled"] and status["preview"]["node_auto_preview"]
+                    for edge in (2048, 4096, 8192, 0):
+                        saved = await request(
+                            http, headers, "PATCH", path, json={"expected_revision": saved["revision"], "changes": {"max_edge": edge}}
+                        )
+                        assert saved["values"]["max_edge"] == edge
+                        assert await size() == (1024, 1024)
                     await request(
                         http, {**headers, INSTANCE: app.storage.instance_id}, "POST", path + "/open-folder", 422, json={"path": "other"}
                     )

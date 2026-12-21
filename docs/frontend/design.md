@@ -23,7 +23,7 @@
 
 ## 资源浏览框架
 
-- 目录树对齐项目页，正式交互按[标准实现索引](components.md#标准实现索引)选取，复用 ResourceToolbar、TreeExplorerV2 默认标题和数量插槽。筛选、导入等操作走插槽。不要在业务页复制搜索框与排序布局。
+- 目录树正式交互按[标准实现索引](components.md#标准实现索引)选取，复用 ResourceToolbar、TreeExplorerV2 默认标题和数量插槽。筛选、导入等操作走插槽。不要在业务页复制搜索框与排序布局。
 - 树行实际边框高度与虚拟列表的 rowHeight 共用同一来源。操作区不得撑高行，摘要由行悬停和键盘焦点触发。核对相邻行边界和展开后的末行，注意独立测试与宿主样式差异。
 - 素材编辑、筛选等可折叠区域使用原生 details，首个子元素由 AssetSummaryRow 渲染为 summary。隐藏原生标记，16px 次级色 Chevron 随开合旋转，数量靠右。整行可点击，保留键盘和减少动画偏好。
 - 面向用户写操作和结果，例如「打开所在文件夹」。手动输入路径要说明在哪台电脑上并给出示例，删除前说明影响哪些文件和哪些副本会保留。
@@ -32,10 +32,10 @@
 
 以下为当前实现，对应资源接口的目标能力以当前任务契约为准。
 
-- [ResourceToolbar](../../src/frontend/src/shared/components/ResourceToolbar.vue) 复用官方 SidebarTopArea。公共组件负责工具栏布局、树形缩进和键盘导航，通过插槽与事件交给业务模块处理节点收藏、项目引用、设备分类和素材导入。
+- [ResourceToolbar](../../src/frontend/src/shared/components/ResourceToolbar.vue) 复用官方 SidebarTopArea。公共组件负责工具栏布局、树形缩进和键盘导航，通过插槽与事件交给业务模块处理节点收藏、设备分类和素材导入。
 - [设备页](../../src/frontend/src/features/equipment/EquipmentPage.vue) 在数据不可用时仍显示工具栏、设备组合和五种设备分类。分别判断设备与组合能力，禁用依赖缺失能力的操作，不发送相应请求，不用示例记录填充。两者均不可用时只给一条原因提示。
 - [设备树](../../src/frontend/src/features/equipment/components/EquipmentTree.vue) 仅在完整读取对应查询后统计分类。未知数量显示 `—`，确认没有记录才显示 `0`。搜索时临时展开匹配分类，清空后恢复手动状态。组合只读，组合失败不阻断可用的单件设备操作。
-- [素材库](../../src/frontend/src/features/assets/AssetsPage.vue)与[项目](../../src/frontend/src/features/assets/projects/ProjectsPage.vue)使用正式接口，独立保存视图状态。
+- [素材库](../../src/frontend/src/features/assets/AssetsPage.vue)使用正式接口并维护浏览状态。
 - 组织入口共享素材行、序列展开、悬停预览和详情，返回时恢复原目录、滚动和焦点。素材身份用 Asset ID，目录内的树节点按位置区分。
 
 ## 详情、编辑与快速创建
@@ -86,7 +86,7 @@
 
 ### 侧栏响应式表单
 
-素材导入资料、素材编辑、设备、设备组合和项目共用 [FormLayout](../../src/frontend/src/shared/components/FormLayout.vue) 和 [FormActions](../../src/frontend/src/shared/components/FormActions.vue)。参照[设备表单](../../src/frontend/src/features/equipment/components/DeviceForm.vue)。只读详情保留原布局。
+素材导入资料、素材编辑、设备和设备组合共用 [FormLayout](../../src/frontend/src/shared/components/FormLayout.vue) 和 [FormActions](../../src/frontend/src/shared/components/FormActions.vue)。参照[设备表单](../../src/frontend/src/features/equipment/components/DeviceForm.vue)。只读详情保留原布局。
 
 - 由页面持有草稿、校验、返回、提交与唯一的正文滚动容器。FormLayout 只负责内容限宽、垂直间距与焦点滚动留白。放在原生 form 或已有步骤正文内，内嵌快速创建不再嵌套 form。标题用 ResourceDetailHeader，忙时按原业务条件禁用返回。
 - [SettingGroup](../../src/frontend/src/shared/components/SettingGroup.vue) 启用 responsive 后负责分列。外部已有折叠行时省略组标题，素材折叠沿用原生 details 与 AssetSummaryRow，不额外包装折叠组件。
@@ -104,7 +104,7 @@
 - 从资源浏览进入多步操作时，沿用[公共详情标题与表单](components.md#素材与任务的状态归属)，在原侧栏内切页。标题保留返回、当前步骤和进度，底部固定一个主动作。只让正文滚动，切换步骤回到顶部，返回后保留来源视图状态。
 - 三种媒体用分段按钮。文件选择区支持键盘、拖放与重新选择，显式开始后才上传。上传进度按完成文件数显示，不能把文件比例标成字节比例。
 - 清单只显示一次类型、数量和预估空间。正常行保留序号、图标与原始文件名，使用公共 36px 虚拟行。操作随悬停或焦点出现，触屏可直接操作。排序只影响序列，筛选时禁用会改变完整清单次序的操作。异常原因可在摘要和文件信息中核对。
-- 只有发生重复、空间不足、略过文件或实际格式限制时才展示对应信息。不得隐藏影响导入结果的限制。项目定向导入显示目标路径，普通导入无归属步骤。
+- 只有发生重复、空间不足、略过文件或实际格式限制时才展示对应信息。不得隐藏影响导入结果的限制。
 - 基本信息和拍摄信息常开。设备、更多参数和高级信息按需展开，特殊角色收起时可见。区分未设置和显式未声明。提交前复核变更，遇到意外改名、文件变化或目标冲突不得静默继续。
 
 ## 公共滚动区域
@@ -126,7 +126,7 @@
 
 六个页面共用[资源工具栏](components.md#资源工具栏)。顺序为搜索、筛选、排序、新增。按钮 32px、图标 16px、间距 8px。用官方次级按钮和激活态，保留键盘焦点、按钮名称和菜单视口避让。搜索占剩余空间。无业务入口时省略，暂不可用时限制相关操作。
 
-设备和素材使用多维筛选与条件标签。设备默认全部类型、启用中，清除后恢复默认且保留搜索。按业务定义判断非默认条件。节点以实际来源数控制筛选入口，只持久化节点排序偏好。项目默认按更新时间降序，筛选作用于项目，不截断项目内部素材。项目和文件夹行在悬停或键盘聚焦时显示新增与管理菜单，新增只放添加操作，移除和删除放在更多菜单。分组预览通过 OrganizationTree 的 groupPreview 插槽消费已加载摘要，打开菜单时收起，悬停不请求详情。
+设备和素材使用多维筛选与条件标签。设备默认全部类型、启用中，清除后恢复默认且保留搜索。按业务定义判断非默认条件。节点以实际来源数控制筛选入口，只持久化节点排序偏好。
 
 ## 素材筛选菜单
 

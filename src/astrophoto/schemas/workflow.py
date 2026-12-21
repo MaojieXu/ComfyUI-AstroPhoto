@@ -95,6 +95,12 @@ class Add(Canvas, Fields):
     type: Text
 
 
+class AddAsset(Canvas):
+    asset_id: ResourceId = Field(description="Asset ID returned by asset_search.")
+    file_id: ResourceId | None = Field(None, description="Sequence member ID. Omit to use the whole asset.")
+    position: Point | None = Field(None, description="Optional [x, y] in canvas coordinates.")
+
+
 class Change(Node, Fields):
     pass
 

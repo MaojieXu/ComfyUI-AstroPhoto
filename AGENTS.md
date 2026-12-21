@@ -81,7 +81,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 
 ## 用户可见前端改动
 
-主 Chat 按[前端分级](docs/frontend/development.md#任务分级)裁决体验，复用正式页面和组件，保留确认过的导航与能力边界。素材统一从素材库进入，项目只引用整份素材。前端实施按[监听规则](src/frontend/AGENTS.md#测试与收尾)保持单个 pnpm watch，用户刷新。
+主 Chat 按[前端分级](docs/frontend/development.md#任务分级)裁决体验，复用正式页面和组件，保留确认过的导航与能力边界。素材统一从素材库进入，工作流由 ComfyUI 管理。前端实施按[监听规则](src/frontend/AGENTS.md#测试与收尾)保持单个 pnpm watch，用户刷新。
 界面操作需明确授权，优先内置浏览器，未指定不启动或接管外部浏览器，不用全局桌面替代。暂停后等明确恢复。预览先给地址与路线，区分截图、自动化和实机。
 
 ## 命令与验证

@@ -25,8 +25,6 @@ class AssetFilterQuery(QueryModel):
         "camera_id",
         "primary_optics_id",
         "equipment_setup_id",
-        "project_id",
-        "project_folder_id",
         mode="before",
         check_fields=False,
     )

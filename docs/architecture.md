@@ -27,5 +27,5 @@ AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一�
 
 - [SDK](../src/astrophoto/node_sdk/__init__.py) 定义参数、端口、文案和执行函数。[宿主工厂](../src/astrophoto/host/sdk_nodes.py) 为每种注册项生成 V3 Schema。中文静态资源由 Registration.locale 投影。更新示例声明后可从仓库根用 `uv run --no-sync --directory src python -m astrophoto.node_sdk.locales` 更新中文 nodeDefs，测试核对生成内容。
 - [执行服务](../src/astrophoto/services/node_execution.py) 接收有序的受管素材成员或 NodeResult，分配临时输出、注入软件环境并在成功后整组发布。序列端口用成员编号保持顺序。单帧变换派生的批量节点对指定输入逐帧执行，任一失败整组放弃。素材选择和入库通过公用节点接入。
-- [节点组件](../src/frontend/src/features/nodeEditor/NodeView.vue) 使用原生参数和[宿主绑定](../src/frontend/src/host/nodeWidgets.ts)。全局自动预览默认关闭，浏览器本地保存开关，开启后等待 300 ms 合并连续编辑。已启用的根画布节点支持手动预览。当前只支持根画布 SDK 计算链。试算只在[临时 Prompt](../src/frontend/src/host/nodeTrial.ts) 中加入内部输出，前端从对应任务读取端口和代次回执。取消等待不打断其他任务。正式执行通过宿主中间输出事件交付回执。
+- [节点组件](../src/frontend/src/features/nodeEditor/NodeView.vue) 使用宿主原生参数和[宿主绑定](../src/frontend/src/host/nodeWidgets.ts)。全局自动预览默认关闭，由宿主设置项 `AstroPhoto.Node.AutoPreview` 保存；开启后等待 300 ms 合并连续编辑。已启用的根画布节点支持手动预览。当前只支持根画布 SDK 计算链。试算只在[临时 Prompt](../src/frontend/src/host/nodeTrial.ts) 中加入内部输出，前端从对应任务读取端口和代次回执。取消等待不打断其他任务。正式执行通过宿主中间输出事件交付回执。
 - [预览会话](../src/frontend/src/host/nodePreviewSession.ts) 处理来源、选帧和失效，画布与 [Inspector](../src/frontend/src/shared/components/image/ImageInspector.vue) 共享参数和预览状态。按有效代次调用[只读渲染](api/README.md#节点图像显示)，显示设置不写进工作流。

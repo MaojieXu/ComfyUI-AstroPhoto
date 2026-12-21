@@ -19,10 +19,10 @@ const { t: label } = useI18n({
   useScope: 'local',
   messages: {
     en: {
-      project: 'Project locations', derived_result: 'Derived assets',
+      derived_result: 'Derived assets',
     },
     zh: {
-      project: '项目位置', derived_result: '派生素材',
+      derived_result: '派生素材',
     },
   },
 })
@@ -30,7 +30,6 @@ const library = props.library
 const selected = computed(() => props.asset.id)
 const groups = [
   { kind: 'references', relation: 'derived_result', observer: library.referencesObserver },
-  { kind: 'projects', relation: 'project', observer: library.projectsObserver },
 ] as const
 type RelationKind = typeof groups[number]['kind'] | 'provenance'
 const usage = computed(() => groups.map(group => {
@@ -125,9 +124,8 @@ const relations = computed(() => !!props.owner.availableStorageTarget('asset_rel
     <section v-for="group in usage" :key="group.kind" class="usage">
       <strong>{{ label(group.relation) }}<template v-if="group.page"> ({{ group.page.total }})</template></strong>
       <template v-if="group.page">
-        <template v-for="item in group.page.items" :key="item.relation === 'project' ? item.reference_id : item.id">
-          <p v-if="item.relation === 'project'">{{ [item.name, ...item.folder_path].join(' / ') }}</p>
-          <button v-else type="button" class="link" @click="$emit('navigate', item.id)">
+        <template v-for="item in group.page.items" :key="item.id">
+          <button type="button" class="link" @click="$emit('navigate', item.id)">
             <span>{{ item.name }}</span><i class="icon-[lucide--chevron-right] size-4 shrink-0" />
           </button>
         </template>

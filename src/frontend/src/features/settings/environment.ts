@@ -6,12 +6,12 @@ export const performanceKeys = ['conversion_workers', 'conversion_memory_bytes',
 export const previewKeys = ['hover_delay_ms', 'max_edge', 'cache_bytes'] as const
 const numeric = [...performanceKeys, ...previewKeys] as const
 type Numeric = typeof numeric[number]
-export const keys = [...numeric, 'hover_enabled', 'data_home', 'mcp_port'] as const
+export const keys = [...numeric, 'hover_enabled', 'node_auto_preview', 'data_home', 'mcp_port'] as const
 export type Key = typeof keys[number]
-export type Values = Record<Numeric, number> & { hover_enabled: boolean; data_home: string; mcp_port: number }
+export type Values = Record<Numeric, number> & { hover_enabled: boolean; node_auto_preview: boolean; data_home: string; mcp_port: number }
 
 function validValues(v: unknown): v is Values {
-  return isRecord(v) && typeof v.hover_enabled === 'boolean' && typeof v.data_home === 'string'
+  return isRecord(v) && typeof v.hover_enabled === 'boolean' && typeof v.node_auto_preview === 'boolean' && typeof v.data_home === 'string'
     && typeof v.mcp_port === 'number' && numeric.every(k => Number.isSafeInteger(v[k]))
 }
 

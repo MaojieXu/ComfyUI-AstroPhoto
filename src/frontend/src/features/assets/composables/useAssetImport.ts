@@ -17,7 +17,6 @@ export function useAssetImport(
   appendTarget?: ImportInput['append_to'],
   sourceOverride?: ImportInput['source'],
   initialMediaType?: MediaType,
-  projectTarget?: ImportInput['project_target'],
 ) {
   const capabilities = shallowRef<MediaCapabilities>()
   const busy = ref(false)
@@ -40,7 +39,7 @@ export function useAssetImport(
   const draftApi = computed(() => target.value && mediaService(owner.client, target.value))
   const enabled = computed(() => !pendingCommit.value && !!target.value && !!taskTarget.value)
   const { draft, releaseDraft } = useAssetImportPlan(
-    draftApi, enabled, busy, runRequest, appendTarget, sourceOverride, initialMediaType, projectTarget,
+    draftApi, enabled, busy, runRequest, appendTarget, sourceOverride, initialMediaType,
   )
   const { phase, plan } = draft
   const canCommit = computed(() => draft.canCommit.value && !otherImportPending.value)

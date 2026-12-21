@@ -37,7 +37,7 @@ async function setup() {
   const run = controller(app as unknown as ComfyApp)
   const listing = await run('list_canvas', {})
   const tabs = (listing.data as { workflows: { canvas_id: number }[] }).workflows
-  return { run, app, node, store, canvas, tracker, widget, nodes, background: other,
+  return { run, app, node, store, canvas, tracker, widget, nodes, lite, background: other,
     canvas_id: tabs[0]!.canvas_id, other: tabs[1]!.canvas_id }
 }
 
@@ -165,6 +165,30 @@ it('fits the first node without waiting for an animation frame', async () => {
   await run('add_node', { canvas_id, type: 'Demo', position: [200, 300] })
   expect(canvas.ds.fitToBounds).toHaveBeenCalledOnce()
   expect(nodes[0]?.pos).toEqual([200, 300])
+})
+
+it('stores each library member in its own source widget and records each addition in host history', async () => {
+  const { run, canvas_id, tracker, lite, node, nodes } = await setup()
+  const type = 'AstroPhotoFileSource'
+  Object.assign(lite.registered_node_types, { [type]: {} })
+  lite.createNode = () => {
+    const source = { name: 'source', value: '', callback: vi.fn() }
+    const added = { ...node, id: String(nodes.length + 10), widgets: [source], title: '', type }
+    added.serialize = () => ({
+      id: Number(added.id), pos: added.pos, widgets_values: [source.value], title: added.title, type,
+    })
+    return added
+  }
+  for (const [index, source] of ['asset:library:8:21', 'asset:library:8:22'].entries()) {
+    const title = `Member ${index + 1}.fit`
+    const args = { canvas_id, type, title, parameters: { source } }
+    expect(await run('add_node', args)).toMatchObject({ ok: true, data: { node_id: 11 + index, parameters: { source } } })
+    expect(await run('get_node', { canvas_id, node_id: 11 + index }))
+      .toMatchObject({ ok: true, data: { node: { title, type, widgets_values: [source] } } })
+  }
+  expect(nodes[1]?.widgets[0]?.value).toBe('asset:library:8:21')
+  expect(tracker.beforeChange).toHaveBeenCalledTimes(2)
+  expect(tracker.afterChange).toHaveBeenCalledTimes(2)
 })
 
 it('rejects unavailable types, occupied inputs and unknown parameters before mutation', async () => {

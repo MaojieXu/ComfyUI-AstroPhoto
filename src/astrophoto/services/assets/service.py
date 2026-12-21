@@ -22,7 +22,6 @@ from ...database.repositories.assets import (
     list_sources,
 )
 from ...database.repositories.equipment.devices import get_devices_by_ids
-from ...database.repositories.projects import folder, positions
 from ...database.session import ChangeScope, Database
 from ...domain.equipment import name_key
 from ...schemas.assets import (
@@ -92,8 +91,6 @@ class AssetService:
     def list(self, query: AssetQuery) -> AssetPage:
         after = self.tokens.list_key(query)
         with self.database.read() as session:
-            if query.project_id is not MISSING and query.project_folder_id is not MISSING:
-                folder(session, query.project_id, query.project_folder_id)
             page = list_assets(session, query, sort=query.sort, direction=query.direction, after=after, limit=query.limit)
             summaries = []
             for item in page.items:
@@ -164,17 +161,6 @@ class AssetService:
             asset = _asset(session, selector)
             relation = "derived_result" if query.relation is MISSING else query.relation
             after = self.tokens.scoped_key("references", AssetFilters(), query.after, (asset.id, relation))
-            if relation == "project":
-                refs, total = positions(session, asset.id, query.limit + 1, after)
-                key = refs[query.limit - 1].reference_id if len(refs) > query.limit else None
-                return ReferencePage(
-                    asset_id=asset.id,
-                    row_version=asset.row_version,
-                    counts={relation: total},
-                    items=refs[: query.limit],
-                    total=total,
-                    next_cursor=self.tokens.scoped_cursor("references", AssetFilters(), key, (asset.id, relation)),
-                )
             page = list_references(session, asset.id, relation, after=after, limit=query.limit)
             if page is None:
                 raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "relation_not_available"})
@@ -223,8 +209,6 @@ class AssetService:
 
     def statistics(self, query: AssetStatisticsQuery) -> AssetStatistics:
         with self.database.read() as session:
-            if query.project_id is not MISSING and query.project_folder_id is not MISSING:
-                folder(session, query.project_id, query.project_folder_id)
             totals, groups = asset_statistics(session, query, group_by=None if query.group_by is MISSING else query.group_by)
             ids = [row.filter_id for row in groups if row.filter_id is not None]
             devices = get_devices_by_ids(session, ids)

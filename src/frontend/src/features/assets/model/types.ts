@@ -5,13 +5,12 @@ import type { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 export type StorageTarget = Extract<RequestTarget, { scope: 'storage' }>
 export type Owner = ReturnType<typeof useRuntimeStatus>
 export type Sync = ReturnType<typeof useRuntimeSync>
-import type { ProjectDestination, AssetReference, MediaType, FrameType, Role } from '@/api/media/mediaTypes'
+import type { AssetReference, MediaType, FrameType, Role } from '@/api/media/mediaTypes'
 export type { MediaType, FrameType, Role } from '@/api/media/mediaTypes'
 export type CalibrationState = 'calibrated' | 'uncalibrated' | 'undeclared'
 export type AssetSort = 'name' | 'captured' | 'created' | 'updated' | 'exposure_s' | 'gain' | 'temperature_c'
 
 export interface AssetImportContext {
-  project?: ProjectDestination
 }
 
 export interface AssetSummary {
@@ -110,8 +109,6 @@ export interface AssetFilters {
   temperature_c?: number
   bin?: number
   asset_ids?: number[]
-  project_id?: number
-  project_folder_id?: number
   media_type?: MediaType[]
   frame_type?: FrameType[]
   role?: Role[]

@@ -230,7 +230,6 @@ def build_inventory() -> dict[str, Any]:
     add_business("business.import", "asset_import" in route_groups, "api/registry.py#asset_import")
     add_business("business.export", "asset_export" in route_groups, "api/registry.py#asset_export")
     add_business("business.preview", "asset_preview" in route_groups, "api/registry.py#asset_preview")
-    add_business("business.projects", "projects" in route_groups, "api/registry.py#projects")
     add_business("business.tasks", "tasks" in route_groups, "api/registry.py#tasks")
     tasks = [
         {"key": f"task.{kind}", "source": "src/astrophoto/domain/operations.py"} for kind in MEDIA_OPERATION_KINDS if kind != "publish"

@@ -5,18 +5,18 @@ import { createFrontendI18n } from '@/i18n'
 import '@/styles/index.css'
 import InputSlider from './InputSlider.vue'
 
-function renderSliders(...labels: string[]) {
+function renderSliders(labels: string[], { step = 0.01, initial = 0.35, max = 1 } = {}) {
   const root = document.createElement('div')
   root.className = 'astrophoto-ui'
   root.style.width = '216px'
   document.body.append(root)
-  const values = ref(labels.map(() => 0.35))
+  const values = ref(labels.map(() => initial))
   const app = createApp(() => labels.map((label, index) => h(InputSlider, {
     key: label,
     label,
     min: 0,
-    max: 1,
-    step: 0.01,
+    max,
+    step,
     modelValue: values.value[index],
     'onUpdate:modelValue': (next: number) => { values.value[index] = next },
   })))
@@ -30,7 +30,7 @@ function renderSliders(...labels: string[]) {
 
 describe('InputSlider', () => {
   it.each(['Enter', 'Tab', 'blur'])('restores an empty edit on %s', async action => {
-    const { values } = renderSliders('Strength')
+    const { values } = renderSliders(['Strength'])
     const input = page.getByRole('spinbutton', { name: 'Strength' })
     await input.click()
     await userEvent.keyboard('{Control>}a{/Control}{Backspace}')
@@ -45,7 +45,7 @@ describe('InputSlider', () => {
   })
 
   it('identifies each thumb by its field name', async () => {
-    const { values } = renderSliders('Strength', 'Radius')
+    const { values } = renderSliders(['Strength', 'Radius'])
     const strength = page.getByRole('slider', { name: 'Strength' })
     const radius = page.getByRole('slider', { name: 'Radius' })
     await expect.element(strength).toBeVisible()
@@ -56,7 +56,7 @@ describe('InputSlider', () => {
   })
 
   it('keeps pointer, keyboard, stepper and numeric input in sync without a preview page', async () => {
-    const { root, values } = renderSliders('Strength')
+    const { root, values } = renderSliders(['Strength'])
     const input = page.getByRole('spinbutton', { name: 'Strength' })
     const thumb = page.getByRole('slider', { name: 'Strength' })
     const bar = root.querySelector<HTMLElement>('[data-slot="slider-track"]')!
@@ -76,5 +76,25 @@ describe('InputSlider', () => {
     await userEvent.keyboard('{Enter}')
     await expect.element(thumb).toHaveAttribute('aria-valuenow', '1')
     await expect.element(page.getByRole('button', { name: 'Increase Strength' })).toBeDisabled()
+  })
+
+  it('preserves the black point precision in the thumb, number input and submitted value', async () => {
+    const { values } = renderSliders(['Black Point'], { step: 0.0001, initial: 0, max: 0.99 })
+    const input = page.getByRole('spinbutton', { name: 'Black Point' })
+    const thumb = page.getByRole('slider', { name: 'Black Point' })
+    await expect.element(input).toHaveValue('0')
+    const handle = thumb.element() as HTMLElement
+    handle.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    await expect.element(input).toHaveValue('0.0001')
+    expect(values.value[0]).toBe(0.0001)
+
+    for (const [text, commit] of [['0.0004', 'Tab'], ['0.001', 'Enter'], ['0.99', 'Tab']]) {
+      await input.fill(text)
+      await userEvent.keyboard(`{${commit}}`)
+      await expect.element(input).toHaveValue(text)
+      await expect.element(thumb).toHaveAttribute('aria-valuenow', text)
+      expect(values.value[0]).toBe(Number(text))
+    }
   })
 })

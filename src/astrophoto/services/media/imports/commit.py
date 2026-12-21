@@ -21,7 +21,6 @@ from ....database.repositories.assets import (
     update_operation,
     update_operation_item,
 )
-from ....database.repositories.projects import folder as project_folder
 from ....domain.operations import OperationCallerScope, OperationPhase, OperationStatus
 from ....schemas.media import AcceptedOperation
 from ..imports.models import _Entry, _Plan, _with_consumed
@@ -67,8 +66,6 @@ def commit(
         digest = _plan_digest(plan)
         should_schedule = False
         with runtime.database.write() as tx:
-            if (target := plan.request.project_target) is not None:
-                project_folder(tx.session, target.project_id, target.folder_id)
             existing = find_operation_by_preview(tx.session, caller_scope, preview_id)
             if existing is not None:
                 operation_id = existing.id
@@ -360,7 +357,6 @@ def _plan_digest(plan: _Plan) -> str:
     values = {
         "preview_id": plan.preview_id,
         "media_type": plan.request.media_type,
-        "project_target": plan.request.project_target.model_dump() if plan.request.project_target else None,
         "entries": [
             {
                 "source_index": row.source_index,

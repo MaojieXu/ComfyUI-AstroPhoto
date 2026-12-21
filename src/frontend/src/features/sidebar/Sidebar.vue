@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, useTemplateRef } from 'vue'
+import { nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ApiClient } from '@/api/client'
 import { Button, Tab, TabList, TooltipProvider } from '@/shared/ui'
@@ -10,22 +10,19 @@ import type { HostEvents } from '@/host/types'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import NodesPage from '../nodes/NodesPage.vue'
-import ProjectsPage from '../assets/projects/ProjectsPage.vue'
 import SettingsPage from '../settings/SettingsPage.vue'
 import TaskBar from '../tasks/TaskBar.vue'
+import type { PreviewPreferences } from '@/runtime/services/runtimeStatus'
 import SidebarLayout from './SidebarLayout.vue'
 
 defineOptions({ name: 'AstroPhotoSidebar' })
-const props = defineProps<{ client: ApiClient; events?: HostEvents }>()
+const props = defineProps<{ client: ApiClient; events?: HostEvents; previewChanged?: (value: PreviewPreferences) => void }>()
 const storageRoutes = ['/equipment', '/equipment-setups'].flatMap(base => [
   'GET ' + base, 'POST ' + base, 'GET ' + base + '/:id', 'PATCH ' + base + '/:id',
   'DELETE ' + base + '/:id', 'GET ' + base + '/:id/usage', 'GET ' + base + '/:id/deletion-impact',
 ])
 storageRoutes.push(
   'POST /settings/environment/open-folder',
-  'GET /projects', 'POST /projects', 'GET /projects/:id', 'PATCH /projects/:id', 'DELETE /projects/:id',
-  'POST /projects/:id/folders', 'PATCH /projects/:id/folders/:id', 'DELETE /projects/:id/folders/:id',
-  'POST /projects/:id/folders/:id/assets', 'DELETE /projects/:id/folders/:id/assets/:id',
   'GET /assets',
   'GET /assets/:id',
   'GET /assets/:id/preview',
@@ -61,10 +58,13 @@ storageRoutes.push(
 )
 const connection = useRuntimeStatus(props.client.transport, storageRoutes)
 const sync = useRuntimeSync(props.events, connection)
+watch(() => connection.state.value.snapshot?.preview, preview => {
+  if (preview) props.previewChanged?.(preview)
+})
 sync.checkIdentity()
 onUnmounted(sync.dispose)
 const { t } = useI18n()
-const tabs = ['nodes', 'projects', 'assets', 'devices'] as const
+const tabs = ['nodes', 'assets', 'devices'] as const
 type TabId = typeof tabs[number]
 const active = ref<TabId>('nodes')
 const taskRefreshKey = ref(0)
@@ -143,7 +143,6 @@ function operationAccepted() {
       >
         <KeepAlive>
           <NodesPage v-if="!settings && active === key && key === 'nodes'" />
-          <ProjectsPage v-else-if="!settings && active === key && key === 'projects'" :owner="connection" :sync @operation-accepted="operationAccepted" />
           <AssetsPage v-else-if="!settings && active === key && key === 'assets'" :owner="connection" :sync @operation-accepted="operationAccepted" />
           <EquipmentPage v-else-if="!settings && active === key && key === 'devices'"
             ref="equipment" :owner="connection" :sync @top="scrollToTop"

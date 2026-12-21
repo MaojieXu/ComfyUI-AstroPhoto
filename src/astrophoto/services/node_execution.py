@@ -219,9 +219,10 @@ def execute_node(
                 checkpoint()
                 values = params.copy()
                 geometry: dict[Input[Any], Geometry] = {}
+                input_ranges: dict[Input[Any], tuple[float, float]] = {}
                 for field, frames in prepared.items():
                     current = position if field is batch else 0
-                    path, geometry[field], _ = frames[current]
+                    path, geometry[field], input_ranges[field] = frames[current]
                     values[field] = tuple(p for p, _, _ in frames) if field.kind == "sequence" else path
                 crops = _geometry_parameters(entry, values, geometry)
                 outputs: dict[Output, tuple[Path, ...]] = {}
@@ -232,7 +233,7 @@ def execute_node(
                         else [f"{port.id}.{index}" if batch else port.id]
                     )
                     outputs[port] = tuple(run.work.output(name, name + ".fits") for name in names)
-                backend(NodeContext(values, outputs, env, factor, checkpoint, geometry=geometry))
+                backend(NodeContext(values, outputs, env, factor, checkpoint, geometry=geometry, input_ranges=input_ranges))
                 checkpoint()
                 reference = batch or next(iter(inputs), None)
                 inherited = prepared[reference][position if reference is batch else 0][2] if reference else None

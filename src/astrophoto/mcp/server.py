@@ -35,6 +35,7 @@ from .entrypoints import register_entrypoints
 
 GUIDE = Path(__file__).parent / "skills/astrophoto-management/SKILL.md"
 ASSET_GUIDE = Path(__file__).parent / "skills/assets/SKILL.md"
+NODE_TUNING_GUIDE = Path(__file__).parent / "skills/node-tuning/SKILL.md"
 
 
 class GuideInvalid(Exception):
@@ -135,16 +136,16 @@ def create_server(catalog: Catalog | None = None) -> FastMCP:
     try:
         text = checked_path(GUIDE).read_text(encoding="utf-8")
         asset_text = checked_path(ASSET_GUIDE).read_text(encoding="utf-8")
+        tuning_text = checked_path(NODE_TUNING_GUIDE).read_text(encoding="utf-8")
         skill = Skill.from_files({"SKILL.md": text})
         asset_skill = Skill.from_files({"SKILL.md": asset_text})
+        tuning_skill = Skill.from_files({"SKILL.md": tuning_text})
         body = text.partition("\n---\n")[2].strip()
         if skill.name != "astrophoto-management" or asset_skill.name != "astrophoto-assets" or not body:
             raise ValueError("Invalid management guide")
-        page = checked_path(GUIDE.parent.parent / "projects" / "SKILL.md").read_text(encoding="utf-8")
-        project_skill = Skill.from_files({"SKILL.md": page})
-        if project_skill.name != "astrophoto-projects" or not page.partition("\n---\n")[2].strip():
-            raise ValueError("Invalid project guide")
-        guides = [skill, asset_skill, project_skill]
+        if tuning_skill.name != "astrophoto-node-tuning" or not tuning_text.partition("\n---\n")[2].strip():
+            raise ValueError("Invalid node tuning guide")
+        guides = [skill, asset_skill, tuning_skill]
         provider = SkillCatalogProvider(guides)
     except (OSError, ValueError) as exc:
         raise GuideInvalid from exc

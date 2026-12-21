@@ -1,7 +1,7 @@
 import type { Definition } from '@/contracts/nodeEditor'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
 import { bindReceipts, mountNode } from '@/host/nodeWidgets'
 import type { Host } from '@/host/types'
@@ -36,13 +36,15 @@ it('binds Vue native callbacks once, debounces edits and detaches on removal', a
     addDOMWidget: vi.fn((_name, _type, element) => { document.body.append(element); return view }),
   } as unknown as LGraphNode
   const host = { api: new EventTarget(), ui: { settings: new EventTarget() },
-    extensionManager: { setting: { get: () => 'en' }, workflow: {} } } as unknown as Host
+    extensionManager: {
+      setting: { get: (id: string) => id === 'Comfy.Locale' ? 'en' : undefined }, workflow: {},
+    } } as unknown as Host
   const setup = () => mountNode(NodeView, host, node, vi.fn(), definitions, read)
   setup()
   setup()
   expect(node.addDOMWidget).toHaveBeenCalledTimes(1)
-  document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
-  await nextTick()
+  expect(document.querySelector('[role="switch"]')).toBeNull()
+  expect(document.querySelector('button.preview-toggle')).toBeTruthy()
   const before = vi.getTimerCount()
   field.callback()
   field.callback()
@@ -73,8 +75,11 @@ function mountFixture() {
       astrophoto_preview_target: { generation: [1] }, '1': output('1', 'Source'), '2': output('2', 'Multiply'),
     } } })
   })
-  const host = { api: Object.assign(new EventTarget(), { fetchApi }), ui: { settings: new EventTarget() },
-    extensionManager: { setting: { get: () => 'zh' }, workflow: {} }, rootGraphOrUndefined: graph } as unknown as Host
+  const autoPreview = ref(false)
+  const settings = new EventTarget()
+  const setting = { get: (id: string) => id === 'Comfy.Locale' ? 'zh' : undefined }
+  const host = { api: Object.assign(new EventTarget(), { fetchApi }), ui: { settings },
+    extensionManager: { setting, workflow: {} }, rootGraphOrUndefined: graph } as unknown as Host
   function add(id: number, children: object[]) {
     const field = { name: 'factor', value: 2, callback: vi.fn() }
     const view = { onRemove: vi.fn() }
@@ -85,30 +90,34 @@ function mountFixture() {
       addDOMWidget: (_name: string, _type: string, element: HTMLElement) => { document.body.append(element); return view },
     } as unknown as LGraphNode
     nodes.set(id, node)
-    mountNode(NodeView, host, node, scope, definitions, read)
+    mountNode(NodeView, host, node, scope, definitions, read, undefined, autoPreview)
     return { node, field, view }
   }
-  return { add, scope, graphToPrompt, fetchApi }
+  return {
+    add, scope, graphToPrompt, fetchApi,
+    setAutoPreview(value: boolean) {
+      autoPreview.value = value
+    },
+  }
 }
 
 it('invalidates through virtual reroutes and schedules each reachable SDK node once', async () => {
   vi.useFakeTimers()
-  const { add, graphToPrompt } = mountFixture()
+  const { add, graphToPrompt, setAutoPreview } = mountFixture()
   const downstream = add(2, [])
   const virtual = { isVirtualNode: true, outputs: [{}], getOutputNodes: () => [downstream.node] }
   const upstream = add(1, [virtual, virtual])
-  document.querySelector('button')!.click()
+  document.querySelector<HTMLButtonElement>('button.preview-toggle')!.click()
   await vi.advanceTimersByTimeAsync(100)
   expect(document.querySelector('img')).toBeTruthy()
   upstream.field.callback()
   await vi.advanceTimersByTimeAsync(400)
   expect(document.querySelector('img')).toBeNull()
   expect(graphToPrompt).toHaveBeenCalledTimes(1)
-  document.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')[1].click()
+  document.querySelectorAll<HTMLButtonElement>('button.preview-toggle')[1].click()
   await vi.advanceTimersByTimeAsync(100)
   expect(graphToPrompt).toHaveBeenCalledTimes(2)
-  document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
-  await nextTick()
+  setAutoPreview(true)
   upstream.field.callback()
   await vi.advanceTimersByTimeAsync(400)
   expect(graphToPrompt).toHaveBeenCalledTimes(4)
@@ -123,9 +132,8 @@ it('explains unavailable subgraph preview even when added after mounting', async
   const { node, field, view } = add(1, [])
   node.onAdded?.({ isRootGraph: false } as NonNullable<LGraphNode['graph']>)
   await nextTick()
-  expect(document.querySelector('button')!.disabled).toBe(true)
+  expect(document.querySelector<HTMLButtonElement>('button.preview-toggle')!.disabled).toBe(true)
   expect(document.body.textContent).toContain('子图内暂不支持预览')
-  document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
   field.callback()
   await vi.advanceTimersByTimeAsync(400)
   expect(scope).not.toHaveBeenCalled()

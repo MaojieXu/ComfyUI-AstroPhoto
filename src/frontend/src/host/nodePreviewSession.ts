@@ -16,7 +16,7 @@ type Context = {
   zh: Ref<boolean>
   automatic: Ref<boolean>
   disabled: () => boolean
-  actions: Pick<ViewerActions, 'write' | 'reset' | 'auto'>
+  actions: Pick<ViewerActions, 'write' | 'reset'>
 }
 
 // A receipt describes the actual inputs the producer consumed, including their exact generations.

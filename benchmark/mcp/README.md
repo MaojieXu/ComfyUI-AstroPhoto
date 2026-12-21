@@ -14,7 +14,7 @@
 ## 适合的场景
 
 - `usage_guide`、`list_tool_categories`、`list_category_tools`
-- 通过 `call_tool` 调用设备、素材、导入、项目操作
+- 通过 `call_tool` 调用设备、素材和导入操作
 - 分页、筛选、错误响应和输出 Schema 校验
 - 并发发现和并发业务调用
 - 大结果集、长任务受理和工具错误的序列化成本
@@ -38,6 +38,22 @@
 - 服务端 RSS 与事件循环等待
 
 报告应声明 MCP 客户端版本和连接模式，避免把不同传输方式或客户端初始化的耗时混为一组。
+
+## 节点预览基准
+
+从仓库根运行独立的[渲染基准](node_preview.py)。
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path src).Path
+uv run --no-sync python -m benchmark.mcp.node_preview
+```
+
+| 口径 | 样本与操作 | 指标 |
+| --- | --- | --- |
+| 本地渲染 | 临时生成 6652 × 5008 的 Float32 单通道 FITS。打开一次后，依次测全图、512 × 512 裁切和九宫格。每项 3 次 | 渲染与 PNG 编码分别取中位数，附最后一次 PNG 字节数。渲染包含像素读取和显示处理，计时从打开 FITS 后开始 |
+| 真实 MCP | 使用运行中的 ComfyUI 和同一 NGC7000 画布。测全图、裁切、九宫格、`matched` 与 `native` 对比，每项 3 次 | 预览调用端到端耗时中位数，附最后一次 PNG 字节数。首次连接、工具发现和试算另行记录 |
+
+独立脚本只测本地渲染。真实 MCP 首轮实测及其版本边界见 [Feature 性能记录](../../.agents/notes/active/feature/2026-12-20_AstroPhoto节点SDK/mcp-preview.md#评审修复前的性能结果)。比较时对齐素材、观察参数、采样次数和计时边界。PNG 字节与模型视觉 Token、宿主峰值内存分别计量。
 
 ## Token 基准
 

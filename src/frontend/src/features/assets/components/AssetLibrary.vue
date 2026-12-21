@@ -237,7 +237,7 @@ function saveFrameAsImage(file: { file_id: number; name: string }) {
     </section>
     </div>
     <AssetImportPage v-if="importOpen" :owner="props.owner" :sync="props.sync"
-      :destination="context?.project" :append-target="appendTarget" :source-override="sourceOverride"
+      :append-target="appendTarget" :source-override="sourceOverride"
       :initial-media-type="initialMediaType" :source-summary="sourceSummary" @close="closeImport"
       @accepted="importAccepted" />
   </section>

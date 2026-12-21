@@ -4,7 +4,9 @@ import NodeResourceControls from '@/features/nodeEditor/NodeResourceControls.vue
 import NodeSourcePicker from '@/features/assets/components/NodeSourcePicker.vue'
 import NodeImportSettings from '@/features/assets/components/NodeImportSettings.vue'
 import TaskDetailDialog from '@/features/tasks/components/TaskDetailDialog.vue'
-import { mountNode, restoreViews, bindReceipts, invalidateLibraryViews, displayNodePreview, type ResourceAccess } from '@/host/nodeWidgets'
+import {
+  mountNode, restoreViews, bindReceipts, invalidateLibraryViews, displayNodePreview, type ResourceAccess,
+} from '@/host/nodeWidgets'
 import { nodeDefinition } from '@/host/nodeBindings'
 import type { Definition } from '@/contracts/nodeEditor'
 import type { ReadImage } from '@/host/nodeRender'
@@ -15,7 +17,7 @@ import { observeCanvases, observeTitleCommits } from '@/host/canvasCache'
 import { useRuntimeStatus } from '@/runtime/composables/useRuntimeStatus'
 import { useRuntimeSync } from '@/runtime/composables/useRuntimeSync'
 import { isRecord } from '@/api/errors'
-import { shallowRef, watch } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import type { ApiClient } from '@/api/client'
 import type { Host } from '@/host/types'
 import { catalogSource, nodeCatalog } from '@/host/nodeCatalog'
@@ -23,7 +25,6 @@ import { sidebarLabel } from '@/i18n'
 import { mountSidebar } from '@/features/sidebar/mountSidebar'
 
 const id = 'astrophoto.sidebar'
-
 export function registerExtension(host: Host, client: ApiClient) {
   const catalog = catalogSource(nodeCatalog(client.transport))
   let cache: ReturnType<typeof observeCanvases> | undefined
@@ -31,6 +32,7 @@ export function registerExtension(host: Host, client: ApiClient) {
   const producers = new Map<string, Definition>()
   let read: ReadImage | undefined
   const resources = shallowRef<ResourceAccess>()
+  const automatic = ref(false)
   const ownedTypes = new Set<string>()
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
@@ -47,7 +49,7 @@ export function registerExtension(host: Host, client: ApiClient) {
       }, producers, (...args) => {
         if (!read) throw new Error('Renderer unavailable')
         return read(...args)
-      }, () => resources.value)
+      }, () => resources.value, automatic)
       cache?.schedule()
     },
     beforeRegisterVueAppNodeDefs(defs) {
@@ -64,6 +66,12 @@ export function registerExtension(host: Host, client: ApiClient) {
         'GET /assets', 'GET /assets/:id', 'GET /asset-imports/:id', 'GET /equipment', 'GET /equipment-setups',
       ])
       const sync = useRuntimeSync(host.api, runtime)
+      watch(() => runtime.state.value.snapshot?.preview, (preview, previous) => {
+        automatic.value = preview?.node_auto_preview ?? false
+        if (preview && previous && preview.max_edge !== previous.max_edge)
+          for (const node of host.rootGraphOrUndefined?.nodes ?? []) displayNodePreview(node)
+      })
+      sync.checkIdentity()
       watch(() => sync.changeCount('library'), () => invalidateLibraryViews(host))
       resources.value = {
         component: NodeResourceControls,
@@ -83,7 +91,7 @@ export function registerExtension(host: Host, client: ApiClient) {
         const target = runtime.availableStorageTarget('canvas_cache')
         if (!target) throw new Error('Canvas cache unavailable')
         return runtime.client.binary('/nodes/render', {
-          target, signal, body: { source, baseline, mode, linked, native }, timeoutMs: native ? null : 30000, cache: 'no-store',
+          target, signal, body: { source, baseline, mode, linked, native }, timeoutMs: native || runtime.state.value.snapshot?.preview?.max_edge === 0 ? null : 30000, cache: 'no-store',
         })
       }
       cache = observeCanvases(host, async body => {
@@ -132,6 +140,7 @@ export function registerExtension(host: Host, client: ApiClient) {
             catalog,
             setting: manager.setting,
             events: host.api,
+            previewChanged: runtime.applyPreview,
           })
           mounted = { container, unmount }
         },

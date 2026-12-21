@@ -6,6 +6,7 @@ import { createFrontendI18n, normalizeLocale } from '@/i18n'
 import { catalogKey, type catalogSource } from '@/host/nodeCatalog'
 import Sidebar from './Sidebar.vue'
 import { nodeBookmarks, nodeBookmarksKey } from '@/host/nodeBookmarks'
+import type { PreviewPreferences } from '@/runtime/services/runtimeStatus'
 import type { Host } from '@/host/types'
 
 interface SidebarDependencies {
@@ -17,6 +18,7 @@ interface SidebarDependencies {
   notify?: Notify
   setting?: Host['extensionManager']['setting']
   events?: HostEvents
+  previewChanged?: (value: PreviewPreferences) => void
   onUnmount?: () => void
 }
 
@@ -27,7 +29,7 @@ export function mountSidebar(container: HTMLElement, dependencies: SidebarDepend
   root.className = 'astrophoto-ui'
   container.classList.add('astrophoto-host-container')
   container.append(root)
-  const app = createApp(Sidebar, { client, events }).use(i18n)
+  const app = createApp(Sidebar, { client, events, previewChanged: dependencies.previewChanged }).use(i18n)
     .provide(confirmKey, confirm)
     .provide(catalogKey, dependencies.catalog)
   if (dependencies.notify) app.provide(notifyKey, dependencies.notify)

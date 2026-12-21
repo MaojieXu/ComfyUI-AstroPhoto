@@ -11,7 +11,6 @@ from ....domain.assets import sequence_exposure
 from ....schemas.assets import AssetFilters, AssetSort, StatisticsGroup
 from ....schemas.common import SortDirection
 from ...models.assets import Asset, ManagedFile
-from ...models.projects import ProjectAsset, ProjectFolder
 from .types import AssetFileMatch, AssetListItem, AssetPageKey, AssetPageResult, AssetStatisticsRow
 
 type GroupBy = StatisticsGroup | None
@@ -40,15 +39,6 @@ def _filtered_assets(filters: AssetFilters) -> Select[tuple[Asset]]:
     statement = select(Asset)
     if filters.asset_ids is not MISSING:
         statement = statement.where(Asset.id.in_(filters.asset_ids))
-    if filters.project_id is not MISSING or filters.project_folder_id is not MISSING:
-        positions = select(ProjectAsset.id).where(ProjectAsset.asset_id == Asset.id)
-        if filters.project_id is not MISSING:
-            positions = positions.join(ProjectFolder, ProjectFolder.id == ProjectAsset.folder_id).where(
-                ProjectFolder.project_id == filters.project_id
-            )
-        if filters.project_folder_id is not MISSING:
-            positions = positions.where(ProjectAsset.folder_id == filters.project_folder_id)
-        statement = statement.where(positions.exists())
     for field, column in (
         ("media_type", Asset.media_type),
         ("frame_type", Asset.frame_type),

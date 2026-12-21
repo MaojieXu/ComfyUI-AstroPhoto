@@ -22,7 +22,6 @@ from benchmark.support.scenario import Scenario, ScenarioContext
 from astrophoto.api.router import BASE
 from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery
 from astrophoto.schemas.equipment import EquipmentListInput
-from astrophoto.schemas.projects import ProjectQuery
 from astrophoto.services.assets import AssetService
 
 
@@ -197,7 +196,7 @@ def run_library(context: ScenarioContext) -> None:
         manager, app, client_manager, client, headers = _open_http(
             root,
             bridge,
-            ("assets", "asset_statistics", "projects"),
+            ("assets", "asset_statistics"),
         )
         headers = {**headers, "Sec-Fetch-Site": "same-origin"}
         try:
@@ -240,12 +239,6 @@ def run_library(context: ScenarioContext) -> None:
                     "assets-files",
                     lambda: assets.files(sequence.id, FileQuery(expected_version=sequence.row_version, limit=50)),
                     BASE + f"/assets/{sequence.id}/files?expected_version={sequence.row_version}&limit=50",
-                    "page",
-                ),
-                (
-                    "projects-list",
-                    lambda: state["projects"].list(ProjectQuery(limit=50)),
-                    BASE + "/projects?limit=50",
                     "page",
                 ),
             ]
@@ -501,7 +494,7 @@ SCENARIOS = (
         id="http.asset_library",
         layer="http",
         business="asset_library",
-        title="HTTP asset library, files, projects",
+        title="HTTP asset library and files",
         description="Real HTTP routes against a seeded library with direct service expected results.",
         owner="benchmark/http",
         entry="benchmark/http/business.py",

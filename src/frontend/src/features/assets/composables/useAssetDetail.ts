@@ -37,7 +37,6 @@ export function useAssetDetail(owner: Owner, sync: Sync, active: Ref<boolean>) {
     }, { capability: 'asset_relations' })
   }
   const referencesObserver = observeReferences('derived_result')
-  const projectsObserver = observeReferences('project')
   const provenanceObserver = sync.observe<SourcePage>('library', (target, signal) => {
     if (!selectedId.value) return Promise.reject(new Error('No asset selected'))
     return assetService(owner.client, target).provenance(selectedId.value, signal)
@@ -59,7 +58,6 @@ export function useAssetDetail(owner: Owner, sync: Sync, active: Ref<boolean>) {
     filesObserver.refresh()
   }
   const references = referencesObserver.state
-  const projects = projectsObserver.state
   const provenance = provenanceObserver.state
   const currentDetail = computed(() => detail.value.phase === 'ready' && detail.value.data.id === selectedId.value
     ? detail.value.data : undefined)
@@ -74,13 +72,11 @@ export function useAssetDetail(owner: Owner, sync: Sync, active: Ref<boolean>) {
     const loaded = visible && !!asset
     filesObserver.setVisible(loaded)
     referencesObserver.setVisible(loaded)
-    projectsObserver.setVisible(loaded)
     provenanceObserver.setVisible(loaded)
   }, { immediate: true })
   onScopeDispose(detailObserver.dispose)
   onScopeDispose(filesObserver.dispose)
   onScopeDispose(referencesObserver.dispose)
-  onScopeDispose(projectsObserver.dispose)
   onScopeDispose(provenanceObserver.dispose)
 
   async function loadFilePage(after: string) {
@@ -126,7 +122,7 @@ export function useAssetDetail(owner: Owner, sync: Sync, active: Ref<boolean>) {
   }
 
   return {
-    selectedId, selectedMatch, detail, files, references, projects, projectsObserver, provenance, currentDetail, currentFiles,
+    selectedId, selectedMatch, detail, files, references, provenance, currentDetail, currentFiles,
     referencesObserver, provenanceObserver, acceptDetail: detailObserver.accept,
     retryDetail: detailObserver.refresh, retryFiles: filesObserver.refresh, matchedFileId, matchMissing, showAllFiles,
     filePageBusy, filePageError, retryFilePage, loadFilePage,

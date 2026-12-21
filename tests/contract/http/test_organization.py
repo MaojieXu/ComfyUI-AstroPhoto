@@ -65,69 +65,45 @@ def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path
     asyncio.run(exercise())
 
 
-def test_project_writes_round_trip_through_registered_routes(tmp_path):
+def test_project_routes_are_retired(tmp_path):
     async def exercise():
-        async with library(tmp_path) as (app, send):
+        async with application(tmp_path) as app, client_for(*build_routes(app), runtime=app.runtime) as http:
+            async with http.get("/astrophoto/v1/projects") as response:
+                assert response.status == 404
+
+    asyncio.run(exercise())
+
+
+def test_library_reopens_with_legacy_project_tables_and_asset_references(tmp_path):
+    async def exercise():
+        async with application(tmp_path) as app:
             with app.storage.acquire() as binding:
                 media = binding.services.media
-                key, _, _ = create_asset_file(media.database, media.files)
-            batch = await send("GET", f"/assets?asset_ids={key},9999")
-
-            assert batch["total"] == 1 and "capture_session" not in batch["items"][0]
-            project = await send("POST", "/projects", json={"name": "First", "notes": "keep"})
-            pid = project["id"]
-            assert (await send("GET", "/projects?has_assets=false&sort=asset_count&direction=asc"))["total"] == 1
-            base = f"/projects/{pid}"
-            updated = await send("PATCH", base, json={"name": "Second", "expected_version": 1})
-            assert updated["name"] == "Second" and updated["notes"] == "keep"
-            folder = await send(
-                "POST", base + "/folders", json={"name": "Ha", "parent_id": project["root_folder_id"], "expected_version": 2}
-            )
-            directory = f"{base}/folders/{folder['folder_id']}"
-            await send("PATCH", directory, json={"expected_version": 3, "name": "Raw"})
-            positions = directory + "/assets"
-            source = {"expected_version": 4, "asset_ids": [key]}
-            await send("POST", positions, 422, json={**source, "capture_session_id": 1})
-            await send("POST", positions, 422, json={"expected_version": 4, "asset_ids": [key, key]})
-            added = await send("POST", positions, json=source)
-            assert added == {"added_count": 1, "skipped_count": 0, "row_version": 5}
-            scope = {"project_id": pid, "project_folder_id": folder["folder_id"]}
-            assert (await send("GET", "/assets/statistics", params=scope))["totals"]["asset_count"] == 1
-            assert [a["id"] for a in (await send("GET", "/assets", params=scope))["items"]] == [key]
-            refs = await send("GET", f"/assets/{key}/references?relation=project")
-            assert refs["items"][0]["relation"] == "project"
-            impact = await send("GET", f"/assets/{key}/deletion-impact")
-            assert impact["references"] == refs["items"] and "capture_session" not in impact
-            assert refs["items"][0]["folder_path"] == ["Raw"] and refs["items"][0]["project_id"] == pid
-            await send("DELETE", directory, 422, json={"expected_version": 5, "confirmed": False})
-            assert (await send("GET", base))["asset_count"] == 1
-            await send("DELETE", f"{positions}/{key}", json={"expected_version": 5})
-            await send("DELETE", directory, json={"expected_version": 6, "confirmed": True})
-            await send("DELETE", base, json={"expected_version": 7, "confirmed": True})
-            await send("GET", base, 404)
+                asset_id, _, _ = create_asset_file(media.database, media.files)
+                with media.database.write() as tx:
+                    connection = tx.session.connection()
+                    connection.exec_driver_sql("CREATE TABLE projects (id INTEGER PRIMARY KEY)")
+                    connection.exec_driver_sql(
+                        "CREATE TABLE project_folders (id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id))"
+                    )
+                    connection.exec_driver_sql(
+                        "CREATE TABLE project_assets (folder_id INTEGER REFERENCES project_folders(id), "
+                        "asset_id INTEGER REFERENCES assets(id) ON DELETE CASCADE)"
+                    )
+                    connection.exec_driver_sql("INSERT INTO projects (id) VALUES (1)")
+                    connection.exec_driver_sql("INSERT INTO project_folders (id, project_id) VALUES (1, 1)")
+                    connection.exec_driver_sql("INSERT INTO project_assets (folder_id, asset_id) VALUES (1, ?)", (asset_id,))
+        async with library(tmp_path) as (app, send):
+            asset = await send("GET", f"/assets/{asset_id}")
+            assert asset["id"] == asset_id
+            assert (await send("GET", f"/assets/{asset_id}/references"))["items"] == []
+            with app.storage.acquire() as binding, binding.services.assets.database.read() as session:
+                assert session.connection().exec_driver_sql("SELECT asset_id FROM project_assets").scalar_one() == asset_id
 
     asyncio.run(exercise())
 
 
-def test_organization_paging_binds_scope_and_search(tmp_path):
-    path = "/projects"
-
-    async def exercise():
-        async with library(tmp_path) as (_, send):
-            for name in ("Night 1", "Day", "Night 2"):
-                await send("POST", path, json={"name": name})
-            page = await send("GET", path, params={"limit": 1, "q": "night"})
-            assert page["total"] == 2 and len(page["items"]) == 1
-            params = {"limit": 1, "q": "night", "after": page["next_cursor"]}
-            tail = await send("GET", path, params=params)
-            assert tail["next_cursor"] is None and tail["total"] == 2
-            assert {row["name"] for row in page["items"] + tail["items"]} == {"Night 1", "Night 2"}
-            await send("GET", path, 422, params={**params, "q": "Day"})
-
-    asyncio.run(exercise())
-
-
-@pytest.mark.parametrize("path", ["/assets?capture_session_id=1&unassigned=true", "/assets/statistics?unassigned=null"])
+@pytest.mark.parametrize("path", ["/assets?capture_session_id=1&unassigned=true", "/assets/statistics?unassigned=null", "/assets?project_id=1"])
 def test_invalid_organization_filters_are_client_errors(tmp_path, path):
     async def exercise():
         async with library(tmp_path) as (_, send):

@@ -15,6 +15,7 @@ from ..core.errors import AstroPhotoError
 from ..core.paths import validate_filename
 from ..database.models.assets import ManagedFile
 from ..database.repositories.assets import get_asset
+from ..database.repositories.assets.files import node_members
 from ..node_sdk import Registration
 from ..schemas.media import HostPathsSource, MediaImportInput
 from ..storage.media.reading import fingerprint_authorized_source
@@ -35,6 +36,35 @@ _FITS = frozenset({".fit", ".fits", ".fts"})
 class Member:
     name: str
     ref: SourceFile | NodeResult
+
+
+@dataclass(frozen=True)
+class AssetNodeSource:
+    node_type: str
+    title: str
+    source: str
+
+
+def asset_node_source(media: MediaRuntime, asset_id: int, file_id: int | None) -> AssetNodeSource:
+    """Bind a library selection as the sidebar does, without opening the media."""
+    with media.database.read() as session:
+        if file_id is None:
+            asset = get_asset(session, asset_id)
+            if asset is None:
+                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            title = asset.name
+            folder = asset.media_type == "sequence"
+        else:
+            match = node_members(session, {asset_id}, {file_id}).get(file_id)
+            if match is None or match[0].media_type != "sequence" or match[1].excluded:
+                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            title = match[1].original_filename
+            folder = False
+
+    source = f"asset:{media.database.instance_id}:{asset_id}"
+    if file_id is not None:
+        source += f":{file_id}"
+    return AssetNodeSource("AstroPhotoFolderSource" if folder else "AstroPhotoFileSource", title, source)
 
 
 def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Member, ...]:

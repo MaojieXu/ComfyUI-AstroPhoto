@@ -29,6 +29,7 @@ class Capability(OutputModel):
 class PreviewPreferences(OutputModel):
     revision: int
     hover_enabled: bool
+    node_auto_preview: bool
     hover_delay_ms: int
     max_edge: int
 

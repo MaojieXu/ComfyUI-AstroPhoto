@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Button, SingleSelect, Switch } from '@/shared/ui'
+import {
+  Button, PopoverContent, PopoverRoot, PopoverTrigger, SingleSelect, Switch, ToggleGroup, ToggleGroupItem,
+} from '@/shared/ui'
 import type { DisplayMode, ViewerActions, ViewState } from '@/contracts/nodeEditor'
 
 const props = defineProps<{
@@ -28,31 +30,77 @@ const modes: { id: DisplayMode; en: string; zh: string }[] = [
   { id: 'strong', en: 'Strong', zh: '增强' },
 ]
 
-function select(value: string | number | undefined) {
-  if (value !== undefined && Number(value) !== props.state.selected) props.actions.select(Number(value))
+function selectSource(value: unknown) {
+  if (typeof value !== 'string' && typeof value !== 'number') return
+  const index = Number(value)
+  if (Number.isInteger(index) && index !== props.state.selected) props.actions.select(index)
 }
 
 function compare(value: string | number | undefined) {
   if (value !== undefined && Number(value) !== props.state.comparison) props.actions.compare(Number(value))
 }
 
-function frame(value: string | number | undefined) {
+function selectFrame(value: string | number | undefined) {
   if (value !== undefined && Number(value) !== props.state.frame) props.actions.frame(Number(value))
+}
+
+function selectDisplay(value: unknown) {
+  if (value === 'none' || value === 'normal' || value === 'strong') props.actions.display(value, props.state.linked)
+}
+
+function setLinked(value: boolean) {
+  props.actions.display(props.state.mode, value)
 }
 </script>
 
 <template>
   <div class="preview-toolbar">
-    <div class="row">
-      <div v-if="sources.length === 2" class="row" role="group" :aria-label="zh ? '预览来源' : 'Preview source'">
-        <Button v-for="option in sources" :key="option.value" type="button" size="sm"
-          :disabled :variant="state.selected === option.value ? 'primary' : 'secondary'"
-          :aria-pressed="state.selected === option.value" @click="select(option.value)">{{ option.name }}</Button>
+    <div class="row primary">
+      <div v-if="sources.length" class="source-nav">
+        <ToggleGroup v-if="sources.length === 2" class="source-toggle" type="single" :allow-empty="false" :disabled
+          :aria-label="zh ? '预览来源' : 'Preview source'" :model-value="String(state.selected)"
+          @update:model-value="selectSource">
+          <ToggleGroupItem v-for="option in sources" :key="option.value" :value="String(option.value)">
+            {{ option.name }}
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <SingleSelect v-else-if="sources.length > 2" :accessible-label="zh ? '预览来源' : 'Preview source'"
+          :model-value="state.selected" :options="sources" :disabled @update:model-value="selectSource" />
       </div>
-      <SingleSelect v-else-if="sources.length > 2" :accessible-label="zh ? '预览来源' : 'Preview source'"
-        :model-value="state.selected" :options="sources" :disabled @update:model-value="select" />
-      <Button type="button" size="sm" variant="secondary" :disabled="disabled || !current || state.busy"
-        @click="actions.refresh()">{{ zh ? '刷新预览' : 'Refresh preview' }}</Button>
+      <div class="actions">
+        <Button type="button" size="icon-sm" variant="secondary" icon="icon-[lucide--refresh-cw]"
+          :disabled="disabled || !current || state.busy" :aria-label="zh ? '刷新预览' : 'Refresh preview'"
+          :title="zh ? '刷新预览' : 'Refresh preview'" @click="actions.refresh()" />
+        <PopoverRoot :modal="false">
+          <PopoverTrigger as-child>
+            <Button type="button" size="icon-sm" variant="secondary" icon="icon-[lucide--sliders-horizontal]"
+              :disabled="disabled || !current" :aria-label="zh ? '显示设置' : 'Display settings'"
+              :title="zh ? '显示设置' : 'Display settings'" />
+          </PopoverTrigger>
+          <PopoverContent side="bottom" align="end" :side-offset="4" :collision-padding="8"
+            class="astrophoto-node-display-popover astrophoto-scroll-surface"
+            :aria-label="zh ? '显示设置' : 'Display settings'">
+            <div class="display-field">
+              <span>{{ zh ? '显示拉伸' : 'Stretch' }}</span>
+              <ToggleGroup class="mode-toggle" type="single" :allow-empty="false" :disabled="disabled"
+                :aria-label="zh ? '显示拉伸' : 'Display stretch'" :model-value="state.mode"
+                @update:model-value="selectDisplay">
+                <ToggleGroupItem v-for="mode in modes" :key="mode.id" :value="mode.id">
+                  {{ zh ? mode.zh : mode.en }}
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+            <label class="display-field">
+              <span>{{ zh ? '联动通道' : 'Link channels' }}</span>
+              <Switch :aria-label="zh ? '联动通道' : 'Link channels'" :disabled="disabled || state.mode === 'none'"
+                :model-value="state.linked" @update:model-value="setLinked" />
+            </label>
+          </PopoverContent>
+        </PopoverRoot>
+        <Button v-if="!inspector" type="button" size="icon-sm" variant="secondary" icon="icon-[lucide--maximize-2]"
+          :disabled="disabled" :aria-label="zh ? '打开检查器' : 'Open inspector'"
+          :title="zh ? '打开检查器' : 'Open inspector'" @click="actions.inspect(true)" />
+      </div>
     </div>
     <label v-if="inspector && current?.direction === 'output' && state.comparison >= 0 && inputs.length > 1" class="row">
       {{ zh ? '对照输入' : 'Compare with' }}
@@ -61,25 +109,14 @@ function frame(value: string | number | undefined) {
     </label>
     <div v-if="frames.length > 1" class="row" role="group" :aria-label="zh ? '序列帧' : 'Sequence frames'">
       <SingleSelect :accessible-label="zh ? '序列帧' : 'Sequence frame'" :model-value="state.frame"
-        :options="frames" :disabled @update:model-value="frame" />
-      <Button type="button" size="sm" variant="secondary" :disabled="disabled || state.frame <= 0"
-        :aria-label="zh ? '上一帧' : 'Previous frame'" @click="actions.frame(state.frame - 1)">◀</Button>
-      <span>{{ state.frame + 1 }} / {{ frames.length }}</span>
-      <Button type="button" size="sm" variant="secondary" :disabled="disabled || state.frame >= frames.length - 1"
-        :aria-label="zh ? '下一帧' : 'Next frame'" @click="actions.frame(state.frame + 1)">▶</Button>
-    </div>
-    <div v-if="current" class="row">
-      <div class="row" role="group" :aria-label="zh ? '显示拉伸' : 'Display stretch'">
-        <span>{{ zh ? '显示拉伸' : 'Stretch' }}</span>
-        <Button v-for="mode in modes" :key="mode.id" type="button" size="sm" :disabled
-          :variant="state.mode === mode.id ? 'primary' : 'secondary'" :aria-pressed="state.mode === mode.id"
-          @click="state.mode !== mode.id && actions.display(mode.id, state.linked)">{{ zh ? mode.zh : mode.en }}</Button>
-      </div>
-      <label class="row">
-        <Switch :aria-label="zh ? '联动通道' : 'Link channels'" :disabled="disabled || state.mode === 'none'"
-          :model-value="state.linked" @update:model-value="actions.display(state.mode, $event)" />
-        {{ zh ? '联动通道' : 'Link channels' }}
-      </label>
+        :options="frames" :disabled @update:model-value="selectFrame" />
+      <Button type="button" size="icon-sm" variant="secondary" icon="icon-[lucide--chevron-left]"
+        :disabled="disabled || state.frame <= 0" :aria-label="zh ? '上一帧' : 'Previous frame'"
+        :title="zh ? '上一帧' : 'Previous frame'" @click="actions.frame(state.frame - 1)" />
+      <span class="frame-count">{{ state.frame + 1 }} / {{ frames.length }}</span>
+      <Button type="button" size="icon-sm" variant="secondary" icon="icon-[lucide--chevron-right]"
+        :disabled="disabled || state.frame >= frames.length - 1" :aria-label="zh ? '下一帧' : 'Next frame'"
+        :title="zh ? '下一帧' : 'Next frame'" @click="actions.frame(state.frame + 1)" />
     </div>
   </div>
 </template>
@@ -96,5 +133,55 @@ function frame(value: string | number | undefined) {
   flex-wrap: wrap;
   gap: .375rem;
   min-width: 0;
+}
+.primary { justify-content: space-between; }
+.source-nav { min-width: 0; max-width: 100%; }
+.source-toggle, .mode-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  height: auto;
+  max-width: 100%;
+  padding: .125rem;
+  border-radius: .375rem;
+  background: var(--secondary, var(--comfy-input-bg, #333));
+}
+.source-toggle :deep(button), .mode-toggle :deep(button) {
+  flex: 1 1 auto;
+  height: auto;
+  min-width: 0;
+  padding: .25rem .5rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  margin-inline-start: auto;
+}
+.frame-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs, .75rem);
+  white-space: nowrap;
+}
+/* The Design System portal forwards the class to its content, outside the scoped root. */
+:global(.astrophoto-node-display-popover) {
+  box-sizing: border-box;
+  width: min(16rem, calc(100vw - 16px));
+  display: grid;
+  gap: .5rem;
+  padding: .625rem .75rem;
+  font: 400 var(--text-sm, .875rem)/1.25rem Inter, Arial, sans-serif;
+}
+.display-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  min-width: 0;
+}
+.display-field > span {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs, .75rem);
 }
 </style>

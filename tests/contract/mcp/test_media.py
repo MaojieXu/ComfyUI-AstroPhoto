@@ -37,7 +37,7 @@ def test_media_operations_share_assets_category_and_service(tmp_path):
             assert tools["asset_export_destination"]["annotations"]["readOnlyHint"] is False
             assert tools["asset_export"]["annotations"]["readOnlyHint"] is False
             preview_fields = tools["asset_import_preview"]["inputSchema"]["properties"]
-            assert "project_target" in preview_fields
+            assert "project_target" not in preview_fields
             assert {"media_type", "paths", "directory", "images", "sequence_frame", "preview_id", "indices"} <= preview_fields.keys()
             assert not {"source", "uploads"} & preview_fields.keys()
             commit_schema = tools["asset_import_commit"]["inputSchema"]

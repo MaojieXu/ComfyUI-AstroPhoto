@@ -17,6 +17,8 @@ function setupHost() {
   const api = new RuntimeEventApi()
   const confirm = vi.fn().mockResolvedValue(false)
   const toast = { info: vi.fn(), error: vi.fn() }
+  const settingValues: Record<string, unknown> = { 'Comfy.Locale': 'zh-CN' }
+  const setSetting = vi.fn((id: string, value: unknown) => { settingValues[id] = value })
   const host = {
     api,
     ui: { settings },
@@ -26,14 +28,14 @@ function setupHost() {
       toast, dialog: { confirm },
       getSidebarTabs: () => tabs,
       registerSidebarTab: (tab: typeof tabs[number]) => tabs.push(tab),
-      setting: { get: () => 'zh-CN' },
+      setting: { get: (id: string) => settingValues[id], set: setSetting },
     },
   }
   const transport = vi.fn(async () => Response.json({}))
   registerExtension(host as unknown as Host, createApiClient(transport))
   const [extension] = host.registerExtension.mock.calls[0]
   extension.setup()
-  return { settings, tabs, extension, api, confirm, transport, toast }
+  return { settings, tabs, extension, api, confirm, transport, toast, setSetting }
 }
 
 describe('registerExtension', () => {
@@ -99,14 +101,14 @@ describe('registerExtension', () => {
       expect(other.isConnected).toBe(true)
       api.dispatchEvent(new Event('reconnecting'))
       api.dispatchEvent(new Event('reconnected'))
-      expect(transport).toHaveBeenCalledOnce()
+      expect(transport).toHaveBeenCalledTimes(3)
       slot.replaceChildren(container)
       tab.render(container)
       expect(container.querySelectorAll('.astrophoto-ui')).toHaveLength(1)
-      expect(transport).toHaveBeenCalledTimes(2)
+      expect(transport).toHaveBeenCalledTimes(4)
       api.dispatchEvent(new Event('reconnecting'))
       api.dispatchEvent(new Event('reconnected'))
-      expect(transport).toHaveBeenCalledTimes(3)
+      expect(transport).toHaveBeenCalledTimes(6)
       tab.destroy()
       tab.destroy()
       expect(remove).toHaveBeenCalledTimes(2)
@@ -123,6 +125,11 @@ describe('registerExtension', () => {
     expect(tabs[0]).toMatchObject({ title: '天文', tooltip: '天文' })
     settings.dispatchEvent(new CustomEvent('Comfy.Locale.change', { detail: { value: 'en' } }))
     expect(tabs[0]).toMatchObject({ title: 'AstroPhoto', tooltip: 'AstroPhoto' })
+  })
+
+  it('does not register a duplicate ComfyUI setting for automatic preview', () => {
+    const { extension } = setupHost()
+    expect(extension.settings).toBeUndefined()
   })
 
   it('preserves a repeated mount and releases each container on replacement or close', () => {

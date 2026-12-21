@@ -47,7 +47,7 @@ CalibrationState = Literal["calibrated", "uncalibrated", "undeclared"]
 AssetSort = Literal["name", "captured", "created", "updated", "exposure_s", "gain", "temperature_c"]
 AssetSearchView = Literal["compact", "summary"]
 AssetReadState = Literal["unchecked", "readable", "partial", "missing", "unavailable", "changed"]
-AssetRelation = Literal["derived_result", "project"]
+AssetRelation = Literal["derived_result"]
 StatisticsGroup = Literal["filter", "frame_type_role"]
 SampleType = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
 AssetName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256), AfterValidator(_single_line)]
@@ -85,8 +85,6 @@ class AssetFilters(InputModel):
     filter_id: list[ResourceId] | MISSING = MISSING
     captured_from: OffsetTimestamp | MISSING = MISSING
     captured_before: OffsetTimestamp | MISSING = MISSING
-    project_id: ResourceId | MISSING = MISSING
-    project_folder_id: ResourceId | MISSING = MISSING
 
     @model_validator(mode="after")
     def validate_filters(self) -> Self:
@@ -350,20 +348,11 @@ class AssetReference(OutputModel):
     name: AssetName
 
 
-class ProjectReference(OutputModel):
-    relation: Literal["project"]
-    project_id: ResourceId
-    reference_id: ResourceId
-    folder_id: ResourceId
-    name: str
-    folder_path: list[str]
-
-
 class ReferencePage(OutputModel):
     asset_id: ResourceId
     row_version: RowVersion
     counts: dict[AssetRelation, NonNegativeInt]
-    items: list[AssetReference | ProjectReference]
+    items: list[AssetReference]
     total: NonNegativeInt
     next_cursor: str | None
 
@@ -422,7 +411,7 @@ class AssetDeletionImpact(OutputModel):
     estimated_bytes: NonNegativeInt
     blockers: list[str]
     affected_results: list[ResourceId]
-    references: list[AssetReference | ProjectReference]
+    references: list[AssetReference]
     missing_file_ids: list[ResourceId]
     confirmation: Confirmation | MISSING = MISSING
 

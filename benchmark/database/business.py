@@ -29,18 +29,15 @@ from astrophoto.schemas.assets import (
     AssetQuery,
     AssetStatisticsQuery,
     FileQuery,
-    RelationQuery,
     SourceQuery,
 )
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto.schemas.equipment_common import EquipmentUsageInput, PageInput
 from astrophoto.schemas.equipment_setup import SetupListInput, SetupUsageInput
-from astrophoto.schemas.projects import AddAssets, ProjectCreate, ProjectQuery
 from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.equipment.devices import EquipmentService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokens
-from astrophoto.services.projects import ProjectService
 from astrophoto.storage.layout import StorageLayout
 from astrophoto.storage.media import ManagedMediaFiles
 from benchmark.support.equipment import build_scenarios, seed_equipment, validate_page
@@ -402,7 +399,6 @@ def _seed_library(database: Database, storage_root: Path, count: int):
     files = ManagedMediaFiles(StorageLayout(storage_root))
     tokens = AssetTokens("bench", "bench")
     assets_service = AssetService(database, tokens, files)
-    projects_service = ProjectService(database, tokens)
 
     with database.write() as tx:
         camera = Equipment(name="Camera A", name_key="camera a", equipment_type="camera", product_name="ASI 2600")
@@ -530,29 +526,15 @@ def _seed_library(database: Database, storage_root: Path, count: int):
     for _file_id, _position, stored_filename, size_bytes in sequence_files:
         (first_actual / stored_filename).write_bytes(b"x" * min(size_bytes, 1024))
 
-
-    project = projects_service.create(ProjectCreate(name="M31 项目")).result
-    child = next(folder.id for folder in project.folders if folder.name == "原始素材")
-    projects_service.add_assets(project.id, project.root_folder_id, AddAssets(expected_version=1, asset_ids=ids[:20]))
-    project = projects_service.get(project.id)
-    projects_service.add_assets(project.id, child, AddAssets(expected_version=project.row_version, asset_ids=[ids[0]]))
-    other_project = projects_service.create(ProjectCreate(name="M42")).result
-    projects_service.add_assets(other_project.id, other_project.root_folder_id, AddAssets(expected_version=1, asset_ids=[ids[0]]))
-    project = projects_service.get(project.id)
-    other_project = projects_service.get(other_project.id)
     first_asset = assets_service.get(ids[0])
     first_sequence = assets_service.get(first_sequence_id)
     combo_asset = assets_service.get(ids[min(5, count - 1)])
     return {
         "assets": assets_service,
-        "projects": projects_service,
         "first_asset": first_asset,
         "first_sequence": first_sequence,
         "sequence_files": sequence_files,
         "combo_asset": combo_asset,
-        "project": project,
-        "other_project": other_project,
-        "child": child,
         "source_id": source_id,
         "result_id": result_id,
         "source_file_id": source_file_id,
@@ -574,13 +556,9 @@ def run_library(context: ScenarioContext) -> None:
         try:
             state = _seed_library(database, root / ".astrophoto", count)
             service = state["assets"]
-            projects = state["projects"]
             first = state["first_asset"]
             combo = state["combo_asset"]
             sequence = state["first_sequence"]
-            project = state["project"]
-            other_project = state["other_project"]
-            child = state["child"]
             query = AssetQuery(limit=50)
             last_after = None
             cursor_query = query
@@ -606,8 +584,6 @@ def run_library(context: ScenarioContext) -> None:
                     captured_before="2026-12-19T00:10:00Z",
                 ),
                 "sort-name": AssetQuery(limit=50, sort="name", direction="asc"),
-                "project": AssetQuery(limit=50, project_id=project.id),
-                "project-folder": AssetQuery(limit=50, project_folder_id=child),
             }
             if last_after is not None:
                 list_queries["last-page"] = AssetQuery(limit=50, after=last_after)
@@ -644,11 +620,6 @@ def run_library(context: ScenarioContext) -> None:
                         lambda page: (page.total, tuple(item.source_asset_id for item in page.items)),
                     ),
                     (
-                        "project-references",
-                        lambda: service.references(first.id, RelationQuery(relation="project", limit=50)),
-                        lambda page: (page.total, tuple(item.reference_id for item in page.items)),
-                    ),
-                    (
                         "statistics-total",
                         lambda: service.statistics(AssetStatisticsQuery()),
                         lambda value: (value.totals.asset_count, value.totals.file_count, value.totals.size_bytes),
@@ -663,14 +634,6 @@ def run_library(context: ScenarioContext) -> None:
                         lambda: service.statistics(AssetStatisticsQuery(group_by="frame_type_role")),
                         lambda value: tuple((item.frame_type, item.role, item.asset_count) for item in value.groups),
                     ),
-                    (
-                        "statistics-project",
-                        lambda: service.statistics(AssetStatisticsQuery(project_id=project.id)),
-                        lambda value: value.totals.asset_count,
-                    ),
-                    ("projects-list", lambda: projects.list(ProjectQuery(limit=50)), lambda page: (page.total, tuple(i.id for i in page.items))),
-                    ("project-get", lambda: projects.get(project.id), lambda value: (value.id, value.asset_count, value.row_version)),
-                    ("project-other-get", lambda: projects.get(other_project.id), lambda value: value.asset_count),
                 ]
             )
 
@@ -748,7 +711,7 @@ SCENARIOS = (
         layer="database",
         business="asset_library",
         title="Asset library, organization and statistics queries",
-        description="Unicode/multi-filter search, detail, sparse frame positions, provenance, references, projects and statistics.",
+        description="Unicode/multi-filter search, detail, sparse frame positions, provenance, references and statistics.",
         owner="benchmark/database",
         entry="benchmark/database/business.py",
         runner=run_library,
@@ -757,6 +720,6 @@ SCENARIOS = (
             "standard": {"rows": 10000},
             "large": {"rows": 100000},
         },
-        tags=("assets", "organization", "project", "sql"),
+        tags=("assets", "organization", "sql"),
     ),
 )

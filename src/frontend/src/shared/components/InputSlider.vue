@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { numberFormatForStep } from '@/shared/numberFormatForStep'
 import {
   NumberField,
   NumberFieldDecrement,
@@ -12,9 +14,10 @@ import {
 } from '@/shared/ui'
 
 defineOptions({ inheritAttrs: false })
-defineProps<{ label: string; min: number; max: number; step: number }>()
+const props = defineProps<{ label: string; min: number; max: number; step: number; disabled?: boolean }>()
 const value = defineModel<number>({ required: true })
 const { t } = useI18n()
+const format = computed(() => numberFormatForStep(props.step))
 
 function updateSlider(next: number[] | undefined) {
   if (next?.length) value.value = next[0]
@@ -30,6 +33,7 @@ function updateSlider(next: number[] | undefined) {
       :min
       :max
       :step
+      :disabled
       @update:model-value="updateSlider"
     >
       <SliderTrack data-slot="slider-track">
@@ -42,8 +46,9 @@ function updateSlider(next: number[] | undefined) {
       :min
       :max
       :step
+      :disabled
       step-snapping
-      :format-options="{ maximumFractionDigits: 3, useGrouping: false }"
+      :format-options="format"
     >
       <NumberFieldDecrement :aria-label="t('decrease', { field: label })" />
       <NumberFieldInput v-bind="$attrs" :aria-label="label" />

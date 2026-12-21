@@ -62,3 +62,23 @@
 本批前端专项 48 项、后端专项 21 项通过。源码与测试的 TypeScript 检查、ESLint、Ruff 和增量 mypy 通过。后端沿用上方专项命令，前端从 `src/frontend` 执行 `pnpm exec vitest run src/host/workflow src/host/canvasCache src/features/nodes tests/integration/scopedCss.test.ts`。
 
 草稿恢复、整图替换失败及自动运行保护的修复证据来自自动化模拟宿主。修复批次未重新做浏览器端到端验收或全量回归。
+
+## MCP 从素材添加节点
+
+用户已确认。Agent 复用 `asset_search` 和 `asset_files` 选中素材，再从 `list_canvas` 获取目标画布。新增 `workflow.add_asset_node` 接受 `canvas_id`、`asset_id`，以及可选的 `file_id`、`client_id` 和 `position`。单图、视频和序列子图使用导入文件节点，整组图像序列使用导入文件夹节点。子图以原文件名为标题，其他节点以素材名为标题。
+
+当前素材库生成既有节点来源引用，Agent 只传整数 ID。子图必须属于指定序列且未排除。沿现有宿主编辑路径实时创建，回传原生节点 ID。节点添加只编辑画布。预览与运行走现有入口，遇到结果未确认时回读原画布。
+
+| 批次 | 交付与验收 |
+| --- | --- |
+| P1 | 从素材记录生成来源绑定。验证整组、单图、视频和指定子图，拒绝跨序列或已排除的子图。 |
+| P2 | 在 workflow 分类注册操作，沿现有画布桥接调用 add_node，返回紧凑回执。验证发现、参数、目标页及失败行为。 |
+| P3 | 校验既有前端组件、来源参数和撤销路径。最小反例为同一序列的两张子图各自绑定并读取正确文件。 |
+| P4 | 更新 MCP 使用说明，运行专项回归，使用实际 MCP 和 8188 临时画布完成联合验收。 |
+
+### 素材节点验收
+
+- P1～P2 已通过专项。后端 17 项通过，覆盖 MCP 渐进发现、真实素材服务、指定子图、跨素材拒绝、已排除文件、错误画布、独立单图和 SER 视频。两张隔离 FITS 分别写入像素值 11 和 29，正式节点及试算分别读回两组预期像素；整组引用保持成员顺序。运行 `uv run --locked --no-sync pytest -q tests/contract/mcp/test_workflow.py tests/contract/mcp/test_assets.py tests/integration/host/test_core_resource_nodes.py`。
+- P3 已通过专项。前端 25 项通过，新增回归确认两次宿主添加保留不同的来源控件值，分别进入宿主变更历史。前端生产代码沿用已有实现。从 `src/frontend` 运行 `pnpm exec vitest run src/host/workflow/workflow.test.ts src/host/nodeBindings.test.ts`、`pnpm typecheck:test`。
+- P4 已完成 NGC7000 联合验收。在 8765 实际发现操作，通过素材搜索和文件页选定 `file_id=27`（Gdrz31x300.fit）与 `file_id=28`（Hdrz57x600.fit）。未保存画布收到两个「导入文件」和一个整组「导入文件夹」。回读官方 JSON 核对了两条独立的子图绑定。MCP 取得两张不同的 1024×771 PNG，原图均为 6652×5008。8188 上实际展开两个节点的预览，显示对应的 #27 与 #28，图像分别呈现不同的星云细节。
+- 验收后关闭临时画布并回读标签列表。本机素材库当时只有序列，独立单图与视频使用隔离专项验证。操作说明见[从素材库添加节点](../../../../../docs/backend/mcp.md#从素材库添加节点)。

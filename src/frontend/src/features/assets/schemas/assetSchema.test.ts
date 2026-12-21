@@ -14,7 +14,6 @@ const detail = {
   ...summary, notes: null, camera_id: null, primary_optics_id: null,
   equipment_setup_id: null, capture_fields: {}, equipment_snapshot: null, read_state: 'unchecked', size_bytes: 8,
 }
-const position = { relation: 'project', project_id: 5, folder_id: 6, reference_id: 12, name: 'Orion', folder_path: ['Raw'] }
 
 describe('Asset schemas', () => {
   it('keeps a false calibration state and null capture time', () => {
@@ -28,17 +27,15 @@ describe('Asset schemas', () => {
     expect(() => parseAssetDetail(detail, 8)).toThrow()
   })
 
-  it('keeps project positions distinct from derived assets in references and deletion impacts', () => {
-    const page = { asset_id: 7, row_version: 2, items: [position], total: 1, counts: { project: 1 }, next_cursor: null }
-    expect(parseReferencePage(page, 7, 'project').items).toEqual([position])
-    expect(() => parseReferencePage({ ...page, counts: { derived_result: 1 } }, 7, 'derived_result')).toThrow()
-    expect(() => parseReferencePage({ ...page, items: [{ ...position, reference_id: undefined, id: 12 }] }, 7, 'project')).toThrow()
+  it('accepts derived references and rejects legacy project positions', () => {
+    const item = { relation: 'derived_result', id: 9, name: 'Stack' }
+    const page = { asset_id: 7, row_version: 2, items: [item], total: 1, counts: { derived_result: 1 }, next_cursor: null }
+    expect(parseReferencePage(page, 7, 'derived_result').items).toEqual([item])
     const impact = {
       asset_id: 7, row_version: 2, allowed: true, managed_file_count: 2, estimated_bytes: 8, blockers: [],
-      missing_file_ids: [], affected_results: [9],
-      references: [position, { relation: 'derived_result', id: 9, name: 'Stack' }], confirmation: 'token',
+      missing_file_ids: [], affected_results: [9], references: [item], confirmation: 'token',
     }
-    expect(parseAssetDeletionImpact(impact).references).toEqual(impact.references)
-    expect(() => parseAssetDeletionImpact({ ...impact, references: [{ ...position, folder_path: [1] }] })).toThrow()
+    expect(parseAssetDeletionImpact(impact).references).toEqual([item])
+    expect(() => parseAssetDeletionImpact({ ...impact, references: [{ relation: 'project', id: 9, name: 'Old' }] })).toThrow()
   })
 })

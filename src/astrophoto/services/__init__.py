@@ -17,7 +17,6 @@ from .equipment.setups import EquipmentSetupService
 from .equipment.tokens import EquipmentTokens
 from .media import MediaRuntime
 from .media.runner import AssetOperationRunner
-from .projects import ProjectService
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,7 +25,6 @@ class Services:
     equipment_setups: EquipmentSetupService
     assets: AssetService
     media: MediaRuntime
-    projects: ProjectService
     preview: AssetPreviewService
     cache: CanvasCache
 
@@ -57,7 +55,6 @@ def build_services(
         EquipmentSetupService(database, tokens),
         assets,
         media,
-        ProjectService(database, assets.tokens),
         AssetPreviewService(database, files, preferences=(lambda: environment.saved.values.preview()) if environment else None),
         CanvasCache(layout.root, cache_settings),
     )

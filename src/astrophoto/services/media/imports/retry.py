@@ -69,6 +69,8 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
                 raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
             if not _queue_blocked(operation) or (operation.receipt or {}).get("pending_retry") != data.idempotency_key:
                 return AcceptedOperation(operation_id=operation.id, kind="import", status=operation.status)
+        if ((operation.receipt or {}).get("request_metadata") or {}).get("project_target") is not None:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "project_target_retired"})
         if not _can_retry_import(operation):
             raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
         by_unit = _import_units(session, operation_id, data.unit_indices)

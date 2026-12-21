@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 from ..app import Application
 from .router import Route
-from .routes import asset_preview, assets, cache, equipment, equipment_setups, media, media_management, projects
+from .routes import asset_preview, assets, cache, equipment, equipment_setups, media, media_management
 from .routes.environment import environment_routes
 from .routes.node_preview import routes as node_preview_routes
 from .routes.software import software_routes
@@ -12,12 +12,11 @@ from .routes.status import runtime_routes
 from .routes.workflow import workflow_routes
 
 _GROUPS = {
-    "canvas_cache": lambda: [*cache.routes(), *node_preview_routes()],
+    "canvas_cache": cache.routes,
     "equipment": equipment.routes,
     "equipment_setups": equipment_setups.routes,
     "asset_statistics": assets.statistics_routes,
     "asset_preview": asset_preview.routes,
-    "projects": projects.routes,
     "assets": assets.query_routes,
     "asset_edit": assets.edit_routes,
     "asset_frame_exclusion": assets.frame_exclusion_routes,
@@ -38,6 +37,8 @@ def build_routes[T](app: Application[T], *, extra: Sequence[Route] = (), groups:
     if not app.production_services:
         selected = ()
     business = [route for key in selected for route in _GROUPS[key]()]
+    if "canvas_cache" in selected:
+        business.extend(node_preview_routes(app.environment))
     capabilities = selected
     if {"assets", "asset_import", "tasks"}.issubset(selected):
         capabilities += ("asset_append", "asset_library_copy")

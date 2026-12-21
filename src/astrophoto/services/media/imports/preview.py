@@ -16,7 +16,6 @@ from ....core.error_catalog import ErrorCode
 from ....core.errors import AstroPhotoError
 from ....database.models.assets import Asset, ManagedFile
 from ....database.repositories.assets import get_asset, get_file, get_operation
-from ....database.repositories.projects import folder as project_folder
 from ....domain.assets import AssetOrigin
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
@@ -93,11 +92,8 @@ def preview(
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
         if data.retry_for is not None and data.retry_for != previous.request.retry_for:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
-        if data.project_target is None:
-            data = data.model_copy(update={"project_target": previous.request.project_target})
         if (
-            data.project_target != previous.request.project_target
-            or data.media_type != previous.request.media_type
+            data.media_type != previous.request.media_type
             or (previous.request.retry_for is None and data.append_to != previous.request.append_to)
         ):
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_target_changed"})
@@ -136,10 +132,6 @@ def preview(
 
     if data.retry_for is not None:
         data, equipment_basis, retry_count = _retry_request(runtime, data, caller_scope, plan_origin)
-    if data.project_target is not None:
-        with runtime.database.read() as db:
-            if data.project_target is not None and data.retry_for is None:
-                project_folder(db, data.project_target.project_id, data.project_target.folder_id)
     blockers: list[str] = []
     append_target = _append_target(runtime, data)
     if (
@@ -379,20 +371,18 @@ def _retry_request(runtime: MediaRuntime, data: MediaImportInput, caller_scope: 
         allowed_origin = origin == saved_origin or (origin == "imported" and saved_origin == "workflow")
         if not allowed_origin or data.media_type != receipt["request_metadata"]["media_type"]:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+        metadata = dict(receipt["request_metadata"])
+        if metadata.pop("project_target", None) is not None:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "project_target_retired"})
         request = MediaImportInput.model_validate(
             {
-                **receipt["request_metadata"],
+                **metadata,
                 "source": data.source,
                 "retry_for": target,
                 "order": data.order,
             }
         )
-        if (
-            data.append_to is not None
-            and data.append_to != request.append_to
-            or data.project_target is not None
-            and data.project_target != request.project_target
-        ):
+        if data.append_to is not None and data.append_to != request.append_to:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
         basis = receipt["equipment_basis"]
         return request, EquipmentBasis.model_validate(basis) if basis else None, count
@@ -443,7 +433,6 @@ def _project_plan(runtime: MediaRuntime, plan: _Plan, *, start: int = 0, end: in
         }
         planned_asset_count = 0
     return ImportPlan(
-        project_target=plan.request.project_target,
         preview_id=plan.preview_id,
         state=state,
         media_type=plan.request.media_type,

@@ -100,13 +100,7 @@ class RetryTarget(InputModel):
     unit_index: NonNegativeInt
 
 
-class ProjectTarget(InputModel):
-    project_id: ResourceId
-    folder_id: ResourceId
-
-
 class MediaImportInput(InputModel):
-    project_target: ProjectTarget | None = None
     retry_for: RetryTarget | None = None
     media_type: AssetMediaType
     source: MediaSource
@@ -134,8 +128,6 @@ class MediaImportInput(InputModel):
         if self.name is not None and self.names is not None:
             raise PydanticCustomError("name_exclusive", "Use name or names, not both", {"related_fields": ("name", "names")})
         if self.append_to is not None:
-            if self.project_target is not None:
-                raise ValueError("Append cannot change project membership")
             if self.media_type != "sequence" or self.name is not None or self.names is not None or self.directory_name is not None:
                 raise PydanticCustomError("append_target_shape", "Append is only for an existing sequence and cannot rename it")
             if (
@@ -229,7 +221,6 @@ class ImportPrefillSource(OutputModel):
 
 
 class ImportPlan(OutputModel):
-    project_target: ProjectTarget | None = None
     preview_id: PreviewId
     state: Literal["checking", "ready", "blocked"]
     media_type: AssetMediaType
@@ -314,7 +305,6 @@ class ImportUnitResult(OutputModel):
 
 
 class ImportReceipt(OperationSummary):
-    project_skipped_count: NonNegativeInt = 0
     retryable_units: list[NonNegativeInt] = Field(default_factory=list)
     planned_asset_count: NonNegativeInt
     created_count: NonNegativeInt

@@ -20,7 +20,6 @@ from ....database.repositories.assets import (
     update_operation,
     update_operation_item,
 )
-from ....database.repositories.projects import link_new_asset
 from ....database.session import ChangeScope
 from ....domain.assets import AssetMediaType
 from ....domain.equipment import name_key
@@ -118,10 +117,7 @@ def _register_asset(
             if value is not MISSING:
                 patch_fields[field_name] = value
         apply_equipment_change(session, asset, AssetPatch.model_validate(patch_fields))
-    target = plan.request.project_target
-    skipped = target is not None and not link_new_asset(session, target.project_id, target.folder_id, asset.id)
     created_result = {
-        **({"project_skipped": True} if skipped else {}),
         "asset_id": asset.id,
         "media_type": asset.media_type,
         "file_count": len(entries),

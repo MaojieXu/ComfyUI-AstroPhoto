@@ -38,7 +38,6 @@ from ...schemas.media import (
     OperationPage,
     PlanSelectionSource,
     PreviewId,
-    ProjectTarget,
     RetryImportInput,
     RetryTarget,
     SequenceFrameSource,
@@ -118,7 +117,6 @@ class FlatMediaImportInput(InputModel):
     retry_for: RetryTarget | None = None
     media_type: AssetMediaType
     paths: list[SourcePath] | None = None
-    project_target: ProjectTarget | None = None
     directory: SourcePath | None = None
     images: list[LibraryAssetInput] | None = None
     sequence_frame: SequenceFrameSource | None = None

@@ -134,11 +134,6 @@ async def measure(
             suffix = uuid4().hex[:8]
             name = f"Journey {trial} {suffix}"
             frames = _write_frames(run / "sources", f"journey_{trial}_{suffix}", 3)
-            setup_started = time.perf_counter()
-            project = await _expect(
-                await http.post(BASE + "/projects", json={"name": name + " project"}),
-                {200, 201},
-            )
             preview_started = time.perf_counter()
             plan = await _expect(
                 await http.post(
@@ -174,17 +169,6 @@ async def measure(
             assert detail["id"] == asset_id and detail["file_count"] == len(frames)
             readback_ms = (time.perf_counter() - readback_started) * 1000
 
-            project_started = time.perf_counter()
-            added = await _expect(
-                await http.post(
-                    BASE + f"/projects/{project['id']}/folders/{project['root_folder_id']}/assets",
-                    json={"expected_version": project["row_version"], "asset_ids": [asset_id]},
-                ),
-                {200, 201},
-            )
-            references = await _mcp_call(mcp, "asset_references", {"asset_id": asset_id, "relation": "project"})
-            assert references["total"] >= 1, references
-            project_ms = (time.perf_counter() - project_started) * 1000
 
             preview_image_started = time.perf_counter()
             image_response = await http.get(BASE + f"/assets/{asset_id}/preview?expected_version={detail['row_version']}")
@@ -217,22 +201,6 @@ async def measure(
             export_ms = (time.perf_counter() - export_started) * 1000
 
             cleanup_started = time.perf_counter()
-            removed = await _expect(
-                await http.request(
-                    "DELETE",
-                    BASE + f"/projects/{project['id']}/folders/{project['root_folder_id']}/assets/{asset_id}",
-                    json={"expected_version": added["row_version"]},
-                ),
-                {200},
-            )
-            await _expect(
-                await http.request(
-                    "DELETE",
-                    BASE + f"/projects/{project['id']}",
-                    json={"expected_version": removed["row_version"], "confirmed": True},
-                ),
-                {200, 204},
-            )
             impact = await _expect(await http.get(BASE + f"/assets/{asset_id}/deletion-impact"), {200})
             assert impact["allowed"], impact
             deleted_receipt = await _expect(
@@ -252,19 +220,17 @@ async def measure(
             assert deleted["result"] and deleted["result"].get("deleted") is True, deleted
             cleanup_ms = (time.perf_counter() - cleanup_started) * 1000
             host = psutil.Process(process.pid)
-            total_ms = (import_done - setup_started) * 1000 + readback_ms + project_ms + preview_image_ms + export_ms + cleanup_ms
+            total_ms = (import_done - preview_started) * 1000 + readback_ms + preview_image_ms + export_ms + cleanup_ms
             rows.append(
                 {
                     "trial": trial,
                     "warmup": warmup,
                     "startup_ms": startup_ms,
                     "ready_ms": ready_ms,
-                    "project_setup_ms": (preview_started - setup_started) * 1000,
                     "import_preview_ms": preview_ms,
                     "import_commit_ms": commit_ms,
                     "import_wait_ms": (import_done - commit_started) * 1000,
                     "mcp_readback_ms": readback_ms,
-                    "project_reference_ms": project_ms,
                     "preview_image_ms": preview_image_ms,
                     "export_ms": export_ms,
                     "cleanup_ms": cleanup_ms,
@@ -312,12 +278,10 @@ def main() -> int:
         metrics = (
             "startup_ms",
             "ready_ms",
-            "project_setup_ms",
             "import_preview_ms",
             "import_commit_ms",
             "import_wait_ms",
             "mcp_readback_ms",
-            "project_reference_ms",
             "preview_image_ms",
             "export_ms",
             "cleanup_ms",

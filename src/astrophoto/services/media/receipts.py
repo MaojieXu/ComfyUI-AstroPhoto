@@ -94,7 +94,7 @@ def _import_receipt(
     created: list[ImportUnitResult] = []
     failed: list[ImportUnitResult] = []
     remaining: list[int] = []
-    created_count = failed_count = project_skipped_count = 0
+    created_count = failed_count = 0
     total_units = len(by_unit)
     end = min(offset + limit, total_units)
     for position, unit_index in enumerate(sorted(by_unit)):
@@ -103,8 +103,6 @@ def _import_receipt(
         success = next((item for item in items if item.result and item.result.get("asset_id")), None)
         if success is not None:
             created_count += 1
-            if (success.result or {}).get("project_skipped"):
-                project_skipped_count += 1
             if not on_page:
                 continue
             result = success.result or {}
@@ -149,7 +147,6 @@ def _import_receipt(
         retryable_units=retryable,
         **summary,
         planned_asset_count=int((operation.receipt or {}).get("planned_asset_count", total_units)),
-        project_skipped_count=project_skipped_count,
         created_count=created_count,
         failed_count=failed_count,
         remaining_count=total_units - created_count - failed_count,

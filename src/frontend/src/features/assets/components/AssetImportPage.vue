@@ -13,7 +13,7 @@ import { Button } from '@/shared/ui'
 import type { Owner, Sync, MediaType } from '../model/types'
 import { useAssetImport } from '../composables/useAssetImport'
 import { useAssetEquipmentOptions } from '../composables/useAssetEquipmentOptions'
-import type { ImportInput, ProjectDestination } from '@/api/media/mediaTypes'
+import type { ImportInput } from '@/api/media/mediaTypes'
 
 const props = defineProps<{
   owner: Owner
@@ -21,7 +21,6 @@ const props = defineProps<{
   appendTarget?: { asset_id: number; expected_version: number }
   sourceOverride?: ImportInput['source']
   initialMediaType?: MediaType
-  destination?: ProjectDestination
   sourceSummary?: string
 }>()
 const emit = defineEmits<{ close: []; accepted: [operationId: number, creatingSequence: boolean] }>()
@@ -44,7 +43,6 @@ const { t: label } = useI18n({
 const flow = reactive(useAssetImport(
   props.owner, props.sync, () => emit('close'), id => emit('accepted', id, flow.creatingSequence),
   props.appendTarget, props.sourceOverride, props.initialMediaType,
-  props.destination && { project_id: props.destination.project_id, folder_id: props.destination.folder_id },
 ))
 const showDraft = computed(() => !flow.draftExpired && !flow.pendingCommit)
 const canCheck = computed(() => flow.canInspect)
@@ -159,7 +157,6 @@ const action = computed(() => {
         {{ errorMessage }} <RequestReference :error="flow.error" />
         <Button v-if="!props.sourceOverride && !flow.capabilities" size="sm" variant="secondary" @click="flow.loadCapabilities()">{{ t('retry') }}</Button>
       </p>
-      <p v-if="destination" class="text-muted-foreground">{{ t('projectDestination', { path: destination.path }) }}</p>
       <template v-if="showDraft">
         <p v-if="props.appendTarget && selecting" class="hint">{{ t('appendSequence', { id: props.appendTarget.asset_id }) }}</p>
         <AssetImportSource v-if="selecting && !props.sourceOverride" :flow :append="!!props.appendTarget" :selected-size="size(selectedBytes)" />

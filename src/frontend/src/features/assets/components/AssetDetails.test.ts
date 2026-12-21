@@ -41,12 +41,6 @@ async function openAsset() {
       if (searchParams.get('relation') === 'derived_result') return Response.json({
         ...base, total: 1, counts: { derived_result: 1 }, items: [{ relation: 'derived_result', id: 42, name: 'Stack' }],
       })
-      const more = searchParams.get('after') === 'p+2'
-      return Response.json({
-        ...base, total: 2, counts: { project: 2 }, next_cursor: more ? null : 'p+2',
-        items: [{ relation: 'project', project_id: 5, name: 'Orion', reference_id: more ? 43 : 42,
-          folder_id: more ? 2 : 1, folder_path: more ? ['Raw', 'Dark'] : [] }],
-      })
     }
     throw new Error('Unexpected route')
   }, ['GET /assets/:id', 'GET /assets/:id/files', 'GET /assets/:id/references', 'GET /assets/:id/provenance'])
@@ -72,11 +66,9 @@ async function openAsset() {
   return { wrapper, click, navigate }
 }
 
-it('pages project locations separately and navigates only to derived assets', async () => {
+it('shows and navigates to derived assets without querying project locations', async () => {
   const { wrapper, click, navigate } = await openAsset()
-  expect(wrapper.text()).toContain('Project locations (2)')
-  await click('Load more')
-  expect(wrapper.findAll('.usage p').map(item => item.text())).toEqual(['Orion', 'Orion / Raw / Dark'])
+  expect(wrapper.text()).not.toContain('Project locations')
   expect(wrapper.findAll('.usage button')).toHaveLength(1)
   await click('Stack')
   expect(navigate).toHaveBeenCalledExactlyOnceWith(42)

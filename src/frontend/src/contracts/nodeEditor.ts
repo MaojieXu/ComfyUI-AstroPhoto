@@ -77,14 +77,12 @@ export type ViewerActions = {
   refresh(): void
   reset(): void
   write(id: string, value: unknown): void
-  auto(value: boolean): void
 }
 export type ViewProps = {
   title: string
   zh: boolean
   disabled: boolean
   subgraph: boolean
-  automatic: boolean
   fields: Field[]
   viewerId: string
   state: ViewState
