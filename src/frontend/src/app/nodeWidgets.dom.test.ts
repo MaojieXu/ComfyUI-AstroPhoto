@@ -2,11 +2,14 @@ import type { Control, Definition } from '@/contracts/nodeEditor'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
+import { createApiClient } from '@/api/client'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
 import { parameterActions } from '@/host/widgets/parameters'
-import { bindReceipts, mountNode, restoreViews } from '@/host/widgets/mount'
+import { bindReceipts, invalidateNodePreviews, mountNode, restoreViews } from '@/host/widgets/mount'
 import { createViewWidget, takeContainer, viewName } from '@/host/widgets/registration'
 import type { Host } from '@/host/types'
+import { readyStatus } from '../../tests/support/runtimeFixtures'
+import { registerExtension } from './registerExtension'
 
 const definitions = new Map<string, Definition>(['Source', 'Multiply'].map(type => [type, {
   inputs: type === 'Source' ? [] : ['image'],
@@ -14,9 +17,12 @@ const definitions = new Map<string, Definition>(['Source', 'Multiply'].map(type 
   controls: [{ id: 'factor', kind: 'number', default: 2 }],
 }]))
 const read = async () => ({
-  blob: new Blob(['pixels'], { type: 'image/png' }),
-  headers: new Headers({ 'X-AstroPhoto-Width': '16', 'X-AstroPhoto-Height': '16',
-    'X-AstroPhoto-Original-Width': '32', 'X-AstroPhoto-Original-Height': '32' }),
+  buffer: new ArrayBuffer(16 * 16),
+  headers: new Headers({
+    'Content-Type': 'application/octet-stream',
+    'X-AstroPhoto-Width': '16', 'X-AstroPhoto-Height': '16', 'X-AstroPhoto-Channels': '1',
+    'X-AstroPhoto-Original-Width': '32', 'X-AstroPhoto-Original-Height': '32',
+  }),
 })
 
 afterEach(() => {
@@ -99,8 +105,12 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
     '2': { class_type: 'Multiply', inputs: { image: ['1', 0] } },
   } }))
   vi.stubGlobal('app', { graphToPrompt })
+  const events = new EventTarget()
   const fetchApi = vi.fn(async (path: string) => {
-    if (path === '/prompt') return Response.json({ prompt_id: 'job' })
+    if (path === '/prompt') {
+      events.dispatchEvent(new CustomEvent('status', { detail: { exec_info: { queue_remaining: 0 } } }))
+      return Response.json({ prompt_id: 'job' })
+    }
     const output = (node_id: string, type: string) => ({ astrophoto_result: [{
       canvas_id: 1, node_id, type, generation: 1, kind: 'preview', trial: true,
       parameters: node_id === '1' ? { factor: nodes.get(1)?.widgets?.[0].value } : {},
@@ -113,8 +123,22 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
   const autoPreview = ref(false)
   const settings = new EventTarget()
   const setting = { get: (id: string) => id === 'Comfy.Locale' ? 'zh' : undefined }
-  const host = { api: Object.assign(new EventTarget(), { fetchApi }), ui: { settings },
-    extensionManager: { setting, workflow: {} }, rootGraphOrUndefined: graph } as unknown as Host
+  const api = Object.assign(events, {
+    fetchApi,
+    addCustomEventListener: (type: string, callback: ((event: CustomEvent<unknown>) => void) | null) =>
+      events.addEventListener(type, callback as EventListener | null),
+    removeCustomEventListener: (type: string, callback: ((event: CustomEvent<unknown>) => void) | null) =>
+      events.removeEventListener(type, callback as EventListener | null),
+  })
+  const tabs: { id: string }[] = []
+  const host = {
+    api, ui: { settings }, registerExtension: vi.fn(),
+    extensionManager: {
+      setting, workflow: {}, getSidebarTabs: () => tabs, registerSidebarTab: (tab: { id: string }) => tabs.push(tab),
+      toast: { info: vi.fn(), error: vi.fn() }, dialog: { confirm: vi.fn() },
+    },
+    rootGraphOrUndefined: graph,
+  } as unknown as Host
   function add(id: number, children: object[]) {
     const field = { name: 'factor', value: 2, hidden: false, serialize: true, options: {}, callback: vi.fn() }
     const view = { options: {}, onRemove: vi.fn() }
@@ -282,10 +306,10 @@ it('invalidates through virtual reroutes and schedules each reachable SDK node o
   const upstream = add(1, [virtual, virtual])
   document.querySelector<HTMLButtonElement>('button.preview-toggle')!.click()
   await vi.advanceTimersByTimeAsync(100)
-  expect(document.querySelector('img')).toBeTruthy()
+  expect(document.querySelector('canvas')).toBeTruthy()
   upstream.field.callback()
   await vi.advanceTimersByTimeAsync(400)
-  expect(document.querySelector('img')).toBeNull()
+  expect(document.querySelector('canvas')).toBeNull()
   expect(graphToPrompt).toHaveBeenCalledTimes(1)
   document.querySelectorAll<HTMLButtonElement>('button.preview-toggle')[1].click()
   await vi.advanceTimersByTimeAsync(100)
@@ -294,7 +318,7 @@ it('invalidates through virtual reroutes and schedules each reachable SDK node o
   upstream.field.callback()
   await vi.advanceTimersByTimeAsync(400)
   expect(graphToPrompt).toHaveBeenCalledTimes(4)
-  expect(document.querySelectorAll('img')).toHaveLength(2)
+  expect(document.querySelectorAll('canvas')).toHaveLength(2)
   upstream.view.onRemove()
   downstream.view.onRemove()
 })
@@ -311,6 +335,78 @@ it('explains unavailable subgraph preview even when added after mounting', async
   await vi.advanceTimersByTimeAsync(400)
   expect(scope).not.toHaveBeenCalled()
   view.onRemove()
+})
+
+it('recomputes an open automatic preview on resolution change', async () => {
+  vi.useFakeTimers()
+  const { add, host, fetchApi, setAutoPreview } = mountFixture()
+  const { view, node } = add(1, [])
+  Object.assign(host.rootGraphOrUndefined!, { nodes: [node] })
+  const prompts = () => fetchApi.mock.calls.filter(([path]) => path === '/prompt')
+  const toggle = document.querySelector<HTMLButtonElement>('button.preview-toggle')!
+  toggle.click()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(prompts()).toHaveLength(1)
+  setAutoPreview(true)
+  invalidateNodePreviews(host)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(prompts()).toHaveLength(2)
+  view.onRemove()
+})
+
+it('revalidates mounted previews only for matching software program changes', async () => {
+  vi.useFakeTimers()
+  const { add, host, graphToPrompt, setAutoPreview } = mountFixture()
+  const { node } = add(1, [])
+  Object.assign(host.rootGraphOrUndefined!, { nodes: [node] })
+  document.querySelector<HTMLButtonElement>('button.preview-toggle')!.click()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(graphToPrompt).toHaveBeenCalledTimes(1)
+  setAutoPreview(true)
+
+  const status = readyStatus()
+  let softwareLoads = 0
+  const transport = async (route: string) => {
+    if (route.endsWith('/status')) return Response.json(status)
+    if (route === '/astrophoto/v1/software') {
+      softwareLoads++
+      return Response.json({ revision: softwareLoads, items: [] })
+    }
+    return Response.json({})
+  }
+  registerExtension(host, createApiClient(transport))
+  const register = host.registerExtension as unknown as ReturnType<typeof vi.fn>
+  const extension = register.mock.calls[0][0] as { setup(): void }
+  extension.setup()
+  const notify = (programChanged: boolean, runtimeId = status.runtime_id) =>
+    (host.api as unknown as EventTarget).dispatchEvent(new CustomEvent('astrophoto.software', {
+      detail: { runtime_id: runtimeId, program_changed: programChanged },
+    }))
+  const flush = async () => {
+    for (let index = 0; index < 6; index++) await Promise.resolve()
+  }
+  await flush()
+  for (let attempt = 0; attempt < 5 && softwareLoads === 0; attempt++) {
+    notify(false)
+    await flush()
+  }
+  expect(softwareLoads).toBeGreaterThan(0)
+
+  const beforeRefresh = softwareLoads
+  notify(false)
+  await flush()
+  expect(softwareLoads).toBe(beforeRefresh + 1)
+  expect(graphToPrompt).toHaveBeenCalledTimes(1)
+
+  notify(true, 'another-runtime')
+  await flush()
+  expect(softwareLoads).toBe(beforeRefresh + 1)
+  expect(graphToPrompt).toHaveBeenCalledTimes(1)
+
+  notify(true)
+  await flush()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(graphToPrompt).toHaveBeenCalledTimes(2)
 })
 
 it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s before graph attachment and keeps import receipts on their own canvas', async type => {

@@ -8,6 +8,7 @@ from numpy.typing import NDArray
 
 from astrophoto.node_sdk import Input, NodeContext
 from astrophoto.node_sdk.fits import first_image
+from astrophoto.node_sdk.samples import working_scale
 
 from .environment import Pixels, open_fits
 
@@ -41,6 +42,10 @@ def _finite_minmax(pixels: Pixels) -> tuple[float, float] | None:
     return float(np.min(array, where=finite, initial=np.inf)), float(np.max(array, where=finite, initial=-np.inf))
 
 
+def _sample_indices(size: int) -> NDArray[np.int64]:
+    return np.linspace(0, size - 1, _SAMPLE_LIMIT, dtype=np.int64)
+
+
 def _sample_values(pixels: Pixels) -> NDArray[np.float32] | None:
     array = np.asarray(pixels)
     if array.size == 0:
@@ -48,7 +53,7 @@ def _sample_values(pixels: Pixels) -> NDArray[np.float32] | None:
     if array.size <= _SAMPLE_LIMIT:
         sample = np.array(array, copy=True).reshape(-1)
     else:
-        indices: NDArray[np.int64] = np.linspace(0, array.size - 1, _SAMPLE_LIMIT, dtype=np.int64)
+        indices = _sample_indices(array.size)
         if array.flags.c_contiguous:
             sample = array.reshape(-1)[indices]
         else:
@@ -127,10 +132,15 @@ def image_range(
     if source is None:
         bounds = resolve_range(pixels, None, mode, lower=lower, upper=upper)
     else:
-        with open_fits(source) as hdus:
+        with open_fits(source, do_not_scale_image_data=True) as hdus:
             image = first_image(hdus)
             data = image.data if channel is None else image.data[channel]
-            bounds = resolve_range(data, None, mode, lower=lower, upper=upper)
+            scale = working_scale(image.header)
+            if mode == "percentile" and data.size > _SAMPLE_LIMIT:
+                # Decode only the positions that resolve_range would sample.
+                data = data.flat[_sample_indices(data.size)].reshape(1, -1)
+            values = scale.working_pixels(data)
+            bounds = resolve_range(values, None, mode, lower=lower, upper=upper)
     if mode == "input" and channel is None:
         ctx.input_ranges[field] = bounds
     return bounds

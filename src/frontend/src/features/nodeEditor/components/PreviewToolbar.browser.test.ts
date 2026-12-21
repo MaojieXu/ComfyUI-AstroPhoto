@@ -8,11 +8,11 @@ import PreviewToolbar from './PreviewToolbar.vue'
 function actions(): ViewerActions {
   return {
     expand() {}, inspect() {}, select() {}, compare() {}, frame() {},
-    display() {}, native() {}, refresh() {}, reset() {}, write() {},
+    display() {}, refresh() {}, reset() {}, write() {},
   }
 }
 
-function render(width: number, fields?: Field[], edit?: ViewerActions) {
+function render(width: number, fields?: Field[], edit?: ViewerActions, imageSize: [number, number] = [100, 50]) {
   const root = document.createElement('div')
   root.className = 'astrophoto-ui'
   root.style.cssText = `width:${width}px;padding:4px;box-sizing:border-box`
@@ -24,8 +24,9 @@ function render(width: number, fields?: Field[], edit?: ViewerActions) {
       { direction: 'output', port: 'result', slot: 0, sequence: false, label: '处理结果' },
     ],
     selected: edit ? 0 : 1, comparison: -1, frame: 0, count: 1, mode: 'normal', linked: true,
-    image: edit ? { url: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E',
-      width: 100, height: 50, original: [1000, 500], formal: false, generation: 1, independent: false } : undefined,
+    image: edit ? { channels: 1, data: new Uint8Array(imageSize[0] * imageSize[1]),
+      width: imageSize[0], height: imageSize[1], original: [imageSize[0] * 10, imageSize[1] * 10],
+      formal: false, generation: 1, independent: false } : undefined,
     busy: false, status: '', stale: false,
   })
   if (edit) edit.inspect = open => { state.inspector = open }
@@ -65,6 +66,34 @@ it('shares a region selection between the input overlay and its parameter panel'
   expect(canvas.querySelectorAll('.region-handle')).toHaveLength(8)
   canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
   expect(write).toHaveBeenCalledExactlyOnceWith('sample_regions', [])
+})
+
+it('redraws an existing frame after canvas failure and keeps narrow tall retry visible', async () => {
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  try {
+    const viewerActions = { ...actions(), refresh: vi.fn() }
+    const root = render(320, [], viewerActions, [10, 1000])
+    await nextTick()
+    const viewport = root.querySelector<HTMLElement>('.viewport')!
+    const alert = viewport.querySelector<HTMLElement>('[role="alert"]')!
+    const button = alert.querySelector<HTMLButtonElement>('button')!
+    expect(alert.textContent).toContain('预览图像显示失败')
+    expect(getComputedStyle(viewport).overflow).toBe('visible')
+    const viewportRect = viewport.getBoundingClientRect()
+    const buttonRect = button.getBoundingClientRect()
+    expect(buttonRect.left).toBeGreaterThanOrEqual(viewportRect.left)
+    expect(buttonRect.right).toBeLessThanOrEqual(viewportRect.right)
+
+    getContext.mockRestore()
+    button.click()
+    await nextTick()
+    await nextTick()
+    expect(viewport.querySelector('[role="alert"]')).toBeNull()
+    expect(viewport.querySelector('canvas')).toBeTruthy()
+    expect(viewerActions.refresh).not.toHaveBeenCalled()
+  } finally {
+    getContext.mockRestore()
+  }
 })
 
 it.each([

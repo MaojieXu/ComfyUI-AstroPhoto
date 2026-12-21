@@ -10,12 +10,14 @@ from .ports import Input, Output
 class Preview:
     sources: tuple[Input[Any] | Output, ...]
     default: Input[Any] | Output
+    linear_display: bool
 
-    def __init__(self, *sources: Input[Any] | Output, default: Input[Any] | Output | None = None) -> None:
+    def __init__(self, *sources: Input[Any] | Output, default: Input[Any] | Output | None = None, linear_display: bool = False) -> None:
         if not sources or len(set(sources)) != len(sources) or (default is not None and default not in sources):
             raise ValueError("Invalid preview sources")
         object.__setattr__(self, "sources", sources)
         object.__setattr__(self, "default", sources[0] if default is None else default)
+        object.__setattr__(self, "linear_display", linear_display)
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)

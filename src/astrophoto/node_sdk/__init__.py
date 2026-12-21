@@ -6,11 +6,12 @@ from .definition import Batch, NodeDefinition, ResourceAction, resolve_component
 from .locales import Text
 from .parameters import Parameter, Points, Rect, Region, Regions, ResourceControl
 from .ports import Input, Output
-from .registration import Registration, SoftwareBundle, register
+from .registration import ExternalProgram, Registration, SoftwareBundle, register
 
 __all__ = [
     "Batch",
     "Component",
+    "ExternalProgram",
     "Geometry",
     "Input",
     "NodeContext",

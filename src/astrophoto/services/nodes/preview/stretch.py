@@ -6,23 +6,9 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from ....node_sdk.samples import SampleScale
+
 Pixels = NDArray[np.generic]
-
-
-@dataclass(frozen=True, slots=True)
-class SampleScale:
-    scale: float
-    zero: float
-    blank: int | None
-
-    def apply(self, pixels: Pixels) -> NDArray[np.float64]:
-        values = pixels.astype(np.float64)
-        with np.errstate(invalid="ignore", over="ignore"):
-            values *= self.scale
-            values += self.zero
-        if self.blank is not None:
-            values[pixels == self.blank] = np.nan
-        return values
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,9 +48,7 @@ def statistics(planes: Pixels, samples: SampleScale, linked: bool, target: float
     return (_curve(sample, target),) if linked else tuple(_curve(plane, target) for plane in sample)
 
 
-def render_plane(
-    plane: Pixels, curve: ChannelStretch, size: tuple[int, int], top_down: bool, samples: SampleScale, *, float32: bool = False
-) -> Image.Image:
+def render_plane(plane: Pixels, curve: ChannelStretch, top_down: bool, samples: SampleScale, *, float32: bool = False) -> Image.Image:
     height, width = plane.shape
     display = np.empty((height, width), dtype=np.uint8)
     for start in range(0, height, 64):
@@ -84,8 +68,7 @@ def render_plane(
             display[start:end] = values
         else:
             display[height - end : height - start] = values[::-1]
-    image = Image.fromarray(display)
-    return image if image.size == size else image.resize(size, Image.Resampling.BILINEAR)
+    return Image.fromarray(display)
 
 
 def resize_linear_plane(plane: Pixels, size: tuple[int, int], samples: SampleScale) -> NDArray[np.float32]:

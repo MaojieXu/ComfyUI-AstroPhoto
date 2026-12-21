@@ -475,7 +475,7 @@ watch([
   () => props.field.id,
   () => props.field.value,
   () => props.field.disabled,
-  () => props.picture.url,
+  () => props.picture.data,
   () => props.picture.generation,
   () => size.value[0],
   () => size.value[1],

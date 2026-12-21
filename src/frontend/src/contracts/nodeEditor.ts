@@ -1,3 +1,5 @@
+import type { PixelFrame } from './pixelFrame'
+
 /** Host field IDs and physical slots are stable across locale changes. */
 export type Source = {
   direction: 'input' | 'output'
@@ -10,6 +12,7 @@ export type Viewer = {
   sources: Source[]
   default: number
   compareInputs?: boolean
+  linearDisplay?: boolean
 }
 export type VisibleWhen = {
   field: string
@@ -72,10 +75,7 @@ export type RegionReport = {
   accepted: boolean[]
   reason: string
 }
-export type Picture = {
-  url: string
-  width: number
-  height: number
+export type Picture = PixelFrame & {
   original: Size
   reports?: RegionReport[]
   detected?: boolean
@@ -108,7 +108,6 @@ export type ViewerActions = {
   compare(index: number): void
   frame(index: number): void
   display(mode: DisplayMode, linked: boolean): void
-  native(): void
   refresh(): void
   detectRegions?(): void
   beginSlider?(): void

@@ -29,7 +29,7 @@ from astrophoto.services.media.imports.retry import retry_import
 from astrophoto.services.media.receipts import import_receipt
 from astrophoto.services.media.runner import OperationQueueFull
 from astrophoto.services.nodes.execution import execute_node
-from astrophoto.services.nodes.preview.display import render_png
+from astrophoto.services.nodes.preview.display import render_pixels
 from astrophoto.services.nodes.resources import asset_node_source, execute_resources, source_members
 
 entries = register(core_nodes)
@@ -147,7 +147,12 @@ def test_core_read_only_trial_and_formal_folders(tmp_path):
                             "linked": True,
                         },
                     ) as response:
-                        assert response.status == 200 and response.content_type == "image/png"
+                        assert response.status == 200
+                        assert response.headers["Content-Type"] == "application/octet-stream"
+                        assert response.headers["X-AstroPhoto-Width"] == "8"
+                        assert response.headers["X-AstroPhoto-Height"] == "8"
+                        assert response.headers["X-AstroPhoto-Channels"] == "1"
+                        assert len(await response.read()) == 64
                     async with http.post(
                         "/astrophoto/v1/nodes/pick-source",
                         headers={**headers, "Sec-Fetch-Site": "cross-site"},
@@ -311,10 +316,10 @@ def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path
                 formal_image = execute_node(multiplier, results, canvas, "8", {"image": formal_source.refs[0], "factor": 1}, False)
                 with results.acquire(formal_image.refs[0]) as path:
                     assert fits.getdata(path).shape == (8, 8)
-                    rendered, *_ = render_png(
-                        path, mode="none", edge=0, linked=True, display_range=results.info(formal_image.refs[0]).display_range
+                    rendered, _ = render_pixels(
+                        path, mode="none", linked=True, display_range=results.info(formal_image.refs[0]).display_range
                     )
-                    original, *_ = render_png(frame, mode="none", edge=0, linked=True)
+                    original, _ = render_pixels(frame, mode="none", linked=True)
                     assert rendered == original
 
                 folder = run(2, source=str(directory))

@@ -2,6 +2,7 @@
 import { computed, ref, useId, watch, type CSSProperties } from 'vue'
 import type { Picture, Rect, ViewProps } from '@/contracts/nodeEditor'
 import { Button } from '@/shared/ui'
+import PixelCanvas from './PixelCanvas.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<ViewProps>()
@@ -56,6 +57,8 @@ const selected = computed(() => props.state.sources[props.state.selected])
 const input = computed(() => selected.value?.direction === 'input')
 const after = computed(() => props.state.image)
 const before = computed(() => input.value ? undefined : props.state.before)
+const failed = ref(false)
+const canvasAttempt = ref(0)
 const paired = computed(() => !!(before.value && after.value))
 const aligned = computed(() => {
   const first = before.value
@@ -67,12 +70,23 @@ const aligned = computed(() => {
 const activeMode = computed<Mode>(() => !paired.value ? 'single' : mode.value === 'wipe' && !aligned.value ? 'side' : mode.value)
 const panes = computed(() => {
   const sides: Side[] = activeMode.value !== 'single' ? ['before', 'after'] : [paired.value ? single.value : 'after']
-  return sides.map(side => ({ side, image: side === 'before' ? before.value : after.value }))
+  return sides.map(side => ({
+    side,
+    image: side === 'before' ? before.value : after.value,
+    background: side === 'after' && activeMode.value !== 'single' && after.value?.placement
+      ? before.value
+      : undefined,
+  }))
 })
 function fit() {
   native.value = false
   zoom.value = 1
   pan.value = { x: 0, y: 0 }
+}
+
+function retry() {
+  failed.value = false
+  canvasAttempt.value += 1
 }
 
 function scale(factor: number) {
@@ -98,6 +112,10 @@ function sideLabel(side: Side) {
   const source = props.state.sources[props.state.comparison]
   if (source) return source.label
   return props.state.mode === 'none' ? (props.zh ? '标准拉伸' : 'Normal stretch') : (props.zh ? '无拉伸' : 'Linear')
+}
+
+function imageAlt(side: Side) {
+  return input.value ? selected.value?.label ?? label(side) : sideLabel(side)
 }
 
 function planeLayout(image: Picture) {
@@ -226,7 +244,6 @@ function sliderKey(event: KeyboardEvent, value: number, step: number, min: numbe
 function nativeSize() {
   fit()
   native.value = true
-  props.actions.native()
 }
 
 function resizeWindow(event: PointerEvent) {
@@ -292,6 +309,9 @@ watch(() => props.state.selected, () => {
   fit()
   single.value = 'after'
 })
+watch([after, before], () => {
+  failed.value = false
+})
 </script>
 
 <template>
@@ -331,17 +351,21 @@ watch(() => props.state.selected, () => {
             @wheel.prevent="wheel"
             @dblclick="!(input && $slots.editor) && fit()"
           >
-            <div v-for="{ side, image } in panes" :key="side" class="pane"
+            <div v-for="{ side, image, background } in panes" :key="side" class="pane"
               :class="{ 'wipe-layer': activeMode === 'wipe' && side === 'after' }"
               :style="activeMode === 'wipe' && side === 'after' ? { clipPath: 'inset(0 0 0 ' + divider + '%)' } : undefined"
             >
               <template v-if="image">
                 <div class="plane" :style="planeStyle(image)">
-                  <img v-if="side === 'after' && placement" :src="before?.url" alt="" draggable="false" />
-                  <img :src="image.url" :alt="input ? selected?.label : sideLabel(side)"
-                    :style="side === 'after' ? placement : undefined" draggable="false"
-                  >
-                  <div v-if="side === 'after' && input && $slots.editor" class="editor">
+                  <PixelCanvas v-if="background" :key="'before-' + canvasAttempt" :frame="background" alt=""
+                    @error="failed = true"
+                  />
+                  <PixelCanvas
+                    :key="'after-' + canvasAttempt" :frame="image" :alt="imageAlt(side)"
+                    :style="side === 'after' ? placement : undefined"
+                    @error="failed = true"
+                  />
+                  <div v-if="side === 'after' && input && $slots.editor && !failed" class="editor">
                     <slot name="editor" :zoom="zoom" :focus-region="focusRegion" />
                   </div>
                 </div>
@@ -349,7 +373,11 @@ watch(() => props.state.selected, () => {
               </template>
               <span v-else class="empty">{{ state.busy ? label('loading') : label('empty') }}</span>
             </div>
-            <div v-if="activeMode === 'wipe'" class="wipe-handle" :style="{ left: divider + '%' }"
+            <div v-if="failed" class="canvas-error" role="alert">
+              <span>{{ zh ? '预览图像显示失败。' : 'Preview image could not be displayed.' }}</span>
+              <Button type="button" size="sm" variant="secondary" @click="retry">{{ zh ? '重试' : 'Retry' }}</Button>
+            </div>
+            <div v-if="activeMode === 'wipe' && !failed" class="wipe-handle" :style="{ left: divider + '%' }"
               role="slider" tabindex="0" :aria-label="label('wipe')" :aria-valuenow="Math.round(divider)"
               :aria-valuemin="0" :aria-valuemax="100" :aria-controls="stageId"
               @dblclick.stop="divider = 50" @pointerdown="startWipe" @keydown="divider = sliderKey($event, divider, 2, 0, 100) ?? divider"
@@ -458,8 +486,8 @@ watch(() => props.state.selected, () => {
 .side .pane + .pane { box-shadow: inset 1px 0 var(--border, #555); }
 .wipe-layer { position: absolute; inset: 0; background: #101010; }
 .plane { position: absolute; top: 50%; left: 50%; }
-.plane img, .editor { position: absolute; inset: 0; }
-.plane img { width: 100%; height: 100%; max-width: none; pointer-events: none; }
+.plane canvas, .editor { position: absolute; inset: 0; }
+.plane canvas { width: 100%; height: 100%; max-width: none; pointer-events: none; }
 .image-label {
   position: absolute;
   top: 8px;
@@ -471,6 +499,19 @@ watch(() => props.state.selected, () => {
 }
 .image-label.end { left: auto; right: 8px; }
 .empty { display: grid; height: 100%; place-items: center; }
+.canvas-error {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: .5rem;
+  padding: 1rem;
+  text-align: center;
+  background: #101010;
+}
+.canvas-error span { overflow-wrap: anywhere; }
 .wipe-handle {
   position: absolute;
   inset-block: 0;

@@ -48,6 +48,8 @@ class Geometry:
 
 @dataclass
 class NodeContext:
+    """Image inputs and outputs use unscaled float32 FITS. Working values may extend beyond [0, 1]."""
+
     values: Mapping[Input[Any] | Parameter[Any], object]
     paths: Mapping[Output, tuple[Path, ...]]
     env: Any
@@ -57,7 +59,7 @@ class NodeContext:
     input_ranges: dict[Input[Any], tuple[float, float]] = field(default_factory=dict)
     # Full-resolution dimensions for outputs that change the input grid.
     output_sizes: dict[Output, tuple[int, int]] = field(default_factory=dict)
-    # Leased inputs before preview downsampling. Only valid during this execution.
+    # Leased originals for preview statistics. Decode raw samples with samples.working_scale.
     range_sources: dict[Input[Any], Path] = field(default_factory=dict)
     original_regions: dict[Parameter[Any], Regions] = field(default_factory=dict)
     region_report: list[RegionReport] = field(default_factory=list)

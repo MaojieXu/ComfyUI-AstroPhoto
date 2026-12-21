@@ -96,7 +96,7 @@ export function createApiClient(transport: Transport, guard?: RequestGuard) {
     }
     return request(path, options, method, () => send(transport, path, init, options, async response => {
       try {
-        return { blob: await response.blob(), headers: response.headers }
+        return { buffer: await response.arrayBuffer(), headers: response.headers }
       } catch (cause) {
         throw new ApiError({ kind: 'decode', code: 'binary', ...evidence(response), cause })
       }

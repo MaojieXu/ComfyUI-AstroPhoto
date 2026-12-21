@@ -83,9 +83,9 @@ def test_trial_chain_formal_reuse_and_batch(results):
     with pytest.raises(RuntimeError):
         run(2, False, image=trial.output(image))
     full = run(1, False)
-    assert run(1) == full
+    assert execute_node(entries[0], results, 1, "1", {}, True, preview_compute_factor=1) == full
     processed = run(2, False, image=full.output(image))
-    assert run(2, image=full.output(image)) == processed
+    assert execute_node(entries[1], results, 1, "2", {"image": full.output(image)}, True, preview_compute_factor=1) == processed
     other = run(2, image=full.output(image), factor=3)
     with results.acquire(other.output(result), formal=False) as path:
         assert read(path)[0].shape == (16, 16)
@@ -101,6 +101,16 @@ def test_trial_chain_formal_reuse_and_batch(results):
     assert isinstance(full_image, NodeResult)
     with pytest.raises(ValueError, match="canvas"):
         run(2, image=replace(full_image, canvas_id=99))
+
+
+def test_resolution_switch_invalidates_trials_but_preserves_formal(results):
+    source = execute_node(entries[0], results, 1, "1", {}, False)
+    params = {"image": source.output(image)}
+    formal = execute_node(entries[1], results, 1, "2", params, False)
+    reduced = execute_node(entries[1], results, 1, "2", params, True, preview_compute_factor=8)
+    with results.acquire(reduced.refs[0], formal=False) as path:
+        assert read(path)[0].shape == (4, 4)
+    assert execute_node(entries[1], results, 1, "2", params, True, preview_compute_factor=1) == formal
 
 
 def test_failed_batch_keeps_complete_generation(results):

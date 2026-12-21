@@ -1,1 +1,1 @@
-"""Scientific FITS preparation and PNG display for node previews."""
+"""FITS preparation, browser display pixels and MCP PNG observations."""

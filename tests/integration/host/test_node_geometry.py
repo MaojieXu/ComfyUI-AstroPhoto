@@ -1,6 +1,7 @@
 """Exercise frame demand, FITS geometry, and published metadata through execution."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +30,8 @@ from astrophoto.node_sdk import (
 )
 from astrophoto.services.nodes.execution import execute_node
 from astrophoto.services.nodes.preview.frames import image_size
-from astrophoto.services.nodes.results import NodeResults, ResultInfo
+from astrophoto.services.nodes.results import NodeResults, ResultInfo, SourceFile
+from astrophoto.storage.media.reading import source_fingerprint
 
 label = Text("Image", "图像")
 frames = Output.sequence("frames", label=label, members=3, display_range=(0.0, 10.0))
@@ -80,12 +82,82 @@ def sample(tmp_path: Path):
         components=(view, RectSelector(view, rect, result)),
     )
     source_entry, _, batch_entry, crop_entry = register(SoftwareBundle("test", label, label, (source, batch, crop)))
-    results = NodeResults(CacheSettings(minimum_free_bytes=0, preview_compute_factor=2))
+    results = NodeResults(CacheSettings(minimum_free_bytes=0))
     for node, entry in (("1", source_entry), ("2", batch_entry), ("3", batch_entry), ("4", crop_entry)):
         path = tmp_path / node
         path.mkdir()
         results.attach(1, node, path, entry.node.node_id)
     return results, source_entry, batch_entry, crop_entry, calls, selections
+
+
+@pytest.mark.parametrize("preview,factor", [(False, 1), (True, 1), (True, 2)])
+@pytest.mark.parametrize("dtype,value,expected", [(np.uint16, 32768, 32768 / 65535), (np.uint8, 128, 128 / 255)])
+def test_unsigned_working_samples(sample, tmp_path, preview, factor, dtype, value, expected):
+    results, source, _, crop, _, _ = sample
+    path = tmp_path / "unsigned.fits"
+    write(path, np.full((8, 8), value, dtype=dtype))
+    before = path.read_bytes()
+    _, refs = results.publish_references(
+        1, "1", "output", {"image": SourceFile(path, source_fingerprint(path))}, {}, node_type=source.node.node_id
+    )
+    seen = []
+
+    def copy_frame(ctx: NodeContext) -> None:
+        assert ctx.input_ranges[image] == (0.0, 1.0)
+        assert ctx.geometry[image] == Geometry((8, 8), (8 // factor, 8 // factor))
+        pixels = read(ctx[image])
+        assert pixels.dtype.kind == "f" and pixels.dtype.itemsize == 4
+        np.testing.assert_allclose(pixels, expected, rtol=1e-6)
+        seen.append(ctx[image])
+        write(ctx.output_path(result), pixels)
+
+    entry = replace(crop, node=replace(crop.node, backend=copy_frame))
+    upstream = refs[0]
+    for node in ("4", "5", "6"):
+        if node != "4":
+            root = tmp_path / node
+            root.mkdir()
+            results.attach(1, node, root, entry.node.node_id)
+        supplied = {"image": upstream if node == "6" else refs[0]}
+        publication = execute_node(entry, results, 1, node, supplied, preview, preview_compute_factor=factor)
+        if node == "4":
+            upstream = publication.refs[0]
+    assert seen[0] == seen[1] != seen[2]
+    assert path.read_bytes() == before
+
+
+def test_integer_node_output_is_rejected(sample):
+    results, source, _, _, _, _ = sample
+
+    def invalid(ctx: NodeContext) -> None:
+        for index in range(frames.members):
+            write(ctx.output_path(frames, index), np.ones((4, 4), dtype=np.uint16))
+
+    entry = replace(source, node=replace(source.node, backend=invalid))
+    with pytest.raises(ValueError, match="float32"):
+        execute_node(entry, results, 1, "1", {}, False)
+
+
+def test_batch_cancel_stops_before_reducing_next_frame(sample, monkeypatch):
+    from astrophoto.services.nodes import results as result_service
+
+    results, source, batch, _, _, _ = sample
+    generated = execute_node(source, results, 1, "1", {}, False)
+    reduced = []
+    reduce_fits = result_service.reduce_fits
+
+    def reduce(path, target, factor):
+        reduce_fits(path, target, factor)
+        reduced.append(path)
+
+    def interrupt():
+        if reduced:
+            raise InterruptedError("Cancelled")
+
+    monkeypatch.setattr(result_service, "reduce_fits", reduce)
+    with pytest.raises(InterruptedError, match="Cancelled"):
+        execute_node(batch, results, 1, "2", {"image": generated.refs}, True, interrupt=interrupt)
+    assert len(reduced) == 1
 
 
 def test_trial_batch_preserves_sparse_suffix_through_two_nodes(sample):
@@ -118,9 +190,9 @@ def test_selected_trial_reuses_complete_formal_batch_chain(sample):
     generated = execute_node(source, results, 1, "1", {}, False)
     full_first = execute_node(batch, results, 1, "2", {"image": generated.refs}, False)
     full_second = execute_node(batch, results, 1, "3", {"image": full_first.refs}, False)
-    trial_source = execute_node(source, results, 1, "1", {"astrophoto_frame": 2}, True)
-    trial_first = execute_node(batch, results, 1, "2", {"image": trial_source.refs, "astrophoto_frame": 2}, True)
-    trial_second = execute_node(batch, results, 1, "3", {"image": trial_first.refs, "astrophoto_frame": 2}, True)
+    trial_source = execute_node(source, results, 1, "1", {"astrophoto_frame": 2}, True, preview_compute_factor=1)
+    trial_first = execute_node(batch, results, 1, "2", {"image": trial_source.refs, "astrophoto_frame": 2}, True, preview_compute_factor=1)
+    trial_second = execute_node(batch, results, 1, "3", {"image": trial_first.refs, "astrophoto_frame": 2}, True, preview_compute_factor=1)
     assert trial_first == full_first
     assert trial_second == full_second
     assert calls == [0, 1, 2, 0, 1, 2]

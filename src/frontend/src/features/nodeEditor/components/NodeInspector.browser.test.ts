@@ -10,7 +10,7 @@ it.each([480, 960, 1440])('fits parameter rows and keeps the view when comparing
   const { innerWidth, innerHeight } = window
   await page.viewport(width, 820)
   const root = document.body.appendChild(document.createElement('div'))
-  const image = { url: document.createElement('canvas').toDataURL(), width: 300, height: 150,
+  const image = { channels: 1 as const, data: new Uint8Array(300 * 150), width: 300, height: 150,
     original: [300, 150] as [number, number], generation: 1, formal: false, independent: false }
   const write = vi.fn()
   const beginSlider = vi.fn()
@@ -19,7 +19,7 @@ it.each([480, 960, 1440])('fits parameter rows and keeps the view when comparing
     title: 'Test', zh: false, viewerId: '0', disabled: false, subgraph: false,
     fields: [{ kind: 'slider', id: 'black', label: 'Black point', min: 0, max: 1, step: .0001,
       value: .0137, default: 0, disabled: false }],
-    actions: { expand() {}, inspect() {}, select() {}, compare() {}, frame() {}, display() {}, native() {},
+    actions: { expand() {}, inspect() {}, select() {}, compare() {}, frame() {}, display() {},
       refresh() {}, reset() {}, write, beginSlider, endSlider },
     state: { inspector: true, expanded: true, sources: [], selected: 0, comparison: -1,
       frame: 0, count: 1, mode: 'none', linked: true, busy: false, stale: false, status: '',

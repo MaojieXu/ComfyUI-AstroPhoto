@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 from .components import Component
@@ -10,6 +11,15 @@ from .ports import Input, Output
 
 
 @dataclass(frozen=True)
+class ExternalProgram:
+    download_url: str
+    detect: Callable[[], Path | None]
+    validate: Callable[[Path], tuple[str, str | None]]
+    create: Callable[[Path], object]
+    shutdown: Callable[[], None] | None = None
+
+
+@dataclass(frozen=True)
 class SoftwareBundle:
     id: str
     name: Text
@@ -17,6 +27,7 @@ class SoftwareBundle:
     nodes: tuple[NodeDefinition, ...]
     get_env: Callable[[], object] = lambda: None
     enabled_by_default: bool = True
+    external: ExternalProgram | None = None
 
 
 @dataclass(frozen=True)

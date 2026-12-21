@@ -16,6 +16,14 @@ export function readyStatus() {
     storage: { status: 'ready', instance_id: '34c9315e-13d5-4e92-b6bd-04741aca0dc5' },
     mcp: { status: 'running' },
     capabilities: {},
+    preview: {
+      revision: 0,
+      hover_enabled: true,
+      node_auto_preview: true,
+      hover_delay_ms: 120,
+      preview_compute_factor: 2,
+      max_edge: 512,
+    },
   }
 }
 

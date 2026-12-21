@@ -22,6 +22,7 @@ class Preferences(BaseModel):
         "conversion_memory_bytes": [n * 1024**3 for n in (1, 2, 4, 8, 16)],
         "max_decoded_bytes": [n * _MIB for n in (256, 512, 1024, 2048)],
         "hover_delay_ms": [0, 120, 300, 500],
+        "preview_compute_factor": [1, 2, 4, 8, 16, 32],
         "max_edge": [256, 512, 1024, 2048, 4096, 8192, 0],
         "cache_bytes": [n * _MIB for n in (32, 64, 128, 256)],
     }
@@ -31,6 +32,7 @@ class Preferences(BaseModel):
     hover_enabled: bool = True
     node_auto_preview: bool = True
     hover_delay_ms: int = 120
+    preview_compute_factor: int = 2
     max_edge: int = _PREVIEW.max_edge
     cache_bytes: int = _PREVIEW.cache_bytes
     data_home: str = Field(default_factory=lambda: str(AppSettings().data_home), min_length=1)
@@ -56,3 +58,4 @@ class SavedEnvironment(BaseModel):
     revision: int = Field(default=0, ge=0)
     values: Preferences = Field(default_factory=Preferences)
     software: dict[str, bool] = Field(default_factory=dict)
+    software_paths: dict[str, str] = Field(default_factory=dict)

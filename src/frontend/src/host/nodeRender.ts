@@ -1,5 +1,6 @@
 import type { ApiClient } from '@/api/client'
 import { isRecord } from '@/api/errors'
+import { readPixelFrame } from '@/api/pixelFrame'
 import type { DisplayMode, Picture, Rect, RegionReport } from '@/contracts/nodeEditor'
 
 type Port = { id: string; count: number; sequence: boolean; frame?: number; previewable?: boolean }
@@ -19,7 +20,7 @@ export type Receipt = {
 export type Results = Map<string, Receipt>
 export type Reference = Pick<Receipt, 'canvas_id' | 'node_id' | 'generation'> & { port: string }
 export type ReadImage = (source: Reference, baseline: Reference | undefined, mode: DisplayMode,
-  linked: boolean, signal: AbortSignal, native: boolean) => ReturnType<ApiClient['binary']>
+  linked: boolean, signal: AbortSignal) => ReturnType<ApiClient['binary']>
 
 type ImportTask = { id: number; canvas_id: number; node_id: string }
 export function readImportTask(output: unknown): ImportTask | undefined {
@@ -64,21 +65,23 @@ export function reference(receipt: Receipt, slot: number, frame: number): Refere
 }
 
 export async function picture(read: ReadImage, source: Reference, baseline: Reference | undefined,
-  mode: DisplayMode, linked: boolean, signal: AbortSignal, formal: boolean, native: boolean): Promise<Picture> {
-  const { blob, headers } = await read(source, baseline, mode, linked, signal, native)
+  mode: DisplayMode, linked: boolean, signal: AbortSignal, formal: boolean): Promise<Picture> {
+  const response = await read(source, baseline, mode, linked, signal)
   signal.throwIfAborted()
+  const frame = readPixelFrame(response)
+  const { headers } = response
   const dimension = (name: string) => {
     const value = Number(headers.get('X-AstroPhoto-' + name))
     if (!Number.isSafeInteger(value) || value < 1) throw new Error('Invalid frame dimensions')
     return value
   }
   const placement = headers.get('X-AstroPhoto-Placement')?.split(',').map(Number)
-  if (blob.type !== 'image/png' || (placement && (placement.length !== 4 || !placement.every(Number.isSafeInteger))))
+  if (placement && (placement.length !== 4 || !placement.every(Number.isSafeInteger)))
     throw new Error('Invalid preview')
   return {
+    ...frame,
     generation: source.generation, formal, placement: placement as Rect | undefined,
-    width: dimension('Width'), height: dimension('Height'),
     original: [dimension('Original-Width'), dimension('Original-Height')],
-    independent: headers.get('X-AstroPhoto-Independent') === '1', url: URL.createObjectURL(blob),
+    independent: headers.get('X-AstroPhoto-Independent') === '1',
   }
 }

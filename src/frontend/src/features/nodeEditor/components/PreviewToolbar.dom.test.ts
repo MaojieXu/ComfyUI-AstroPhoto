@@ -6,7 +6,7 @@ import PreviewToolbar from './PreviewToolbar.vue'
 
 const actions = (): ViewerActions => ({
   expand: vi.fn(), inspect: vi.fn(), select: vi.fn(), compare: vi.fn(), frame: vi.fn(),
-  display: vi.fn(), native: vi.fn(), refresh: vi.fn(), reset: vi.fn(), write: vi.fn(),
+  display: vi.fn(), refresh: vi.fn(), reset: vi.fn(), write: vi.fn(),
 })
 
 function setup(overrides: Partial<ViewState> = {}) {

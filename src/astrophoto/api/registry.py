@@ -38,7 +38,7 @@ def build_routes[T](app: Application[T], *, extra: Sequence[Route] = (), groups:
         selected = ()
     business = [route for key in selected for route in _GROUPS[key]()]
     if "canvas_cache" in selected:
-        business.extend(node_preview_routes(app.environment))
+        business.extend(node_preview_routes())
     capabilities = selected
     if {"assets", "asset_import", "tasks"}.issubset(selected):
         capabilities += ("asset_append", "asset_library_copy")

@@ -121,7 +121,7 @@ it('updates search and favorite candidates without changing the source or query'
   const name = { en: 'Demo', zh: 'Demo' }
   try {
     software.value = parseSoftware({ revision: 1, items: [
-      { id: 'demo', enabled: false, name, description: name, groups: [], node_ids: ['A'] },
+      { id: 'demo', enabled: true, available: false, name, description: name, external: null, groups: [], node_ids: ['A'] },
     ] })
     expect(catalog.visible.value).toEqual([])
     software.value = parseSoftware({ revision: 2, items: [] })

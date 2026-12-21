@@ -67,6 +67,8 @@ it.each([
   { capabilities: undefined },
   { capabilities: [] },
   { capabilities: { equipment: { available: 'false' } } },
+  { preview: { ...readyStatus().preview, preview_compute_factor: 3 } },
+  { preview: { ...readyStatus().preview, preview_compute_factor: undefined } },
 ])('rejects invalid snapshot fields %j', fields => {
   expect(() => parseRuntimeStatus({ ...readyStatus(), ...fields })).toThrow(TypeError)
 })

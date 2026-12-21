@@ -66,7 +66,7 @@ function report(overrides: Partial<RegionReport> = {}): RegionReport {
 
 function picture(size: Size = [100, 100]): Picture {
   return {
-    url: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E',
+    channels: 1, data: new Uint8Array(size[0] * size[1]),
     width: size[0], height: size[1], original: size, generation: 1, formal: false, independent: false,
   }
 }
@@ -145,7 +145,7 @@ function pointer(
 function actions(write = vi.fn()): ViewerActions {
   return {
     expand() {}, inspect() {}, select() {}, compare() {}, frame() {},
-    display() {}, native() {}, refresh() {}, reset() {}, write,
+    display() {}, refresh() {}, reset() {}, write,
   }
 }
 

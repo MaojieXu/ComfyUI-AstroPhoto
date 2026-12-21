@@ -3,7 +3,22 @@
 import numpy as np
 import pytest
 
-from astrophoto_software.basic_nodes.normalization import normalize, relative_value, resolve_range
+from astrophoto.node_sdk import Input, NodeContext, Text
+from astrophoto_software.basic_nodes import normalization
+from astrophoto_software.basic_nodes.environment import write
+from astrophoto_software.basic_nodes.normalization import image_range, normalize, relative_value, resolve_range
+
+
+def test_preview_percentiles_sample_original_codes_in_working_units(tmp_path, monkeypatch):
+    monkeypatch.setattr(normalization, "_SAMPLE_LIMIT", 4)
+    raw = np.arange(16, dtype=np.uint16).reshape(4, 4) * 4000
+    path = tmp_path / "original.fits"
+    write(path, raw)
+    image = Input.image("image", label=Text("Image", "图像"))
+    ctx = NodeContext({}, {}, None, 1, lambda: None, range_sources={image: path})
+    reduced = np.zeros((2, 2), dtype=np.float32)
+    observed = image_range(ctx, image, reduced, "percentile", lower=25, upper=75)
+    np.testing.assert_allclose(observed, np.array([15000, 45000]) / 65535, rtol=1e-6)
 
 
 def test_input_range_prefers_supplied_bounds():

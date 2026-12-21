@@ -6,6 +6,7 @@ from astropy.io.fits.header import Header
 
 from astrophoto.node_sdk import Input, NodeContext, Parameter, Region, Select, Slider, Text, Toggle
 from astrophoto.node_sdk.context import Geometry
+from astrophoto_software.basic_nodes.environment import write
 from astrophoto_software.basic_nodes.nodes.background.region_sampling import (
     AUTO_FILTER,
     DISPERSION_REJECTION,
@@ -22,6 +23,7 @@ from astrophoto_software.basic_nodes.nodes.background.region_sampling import (
     STATISTIC,
     measure,
 )
+from astrophoto_software.basic_nodes.normalization import image_range
 
 IMAGE = Input.image("image", label=Text("Image", "图像"))
 REGIONS = Parameter.regions("sample_regions", label=Text("Regions", "区域"), relative_to=IMAGE)
@@ -66,6 +68,19 @@ def _measure(
     )
     centers, levels = measure(ctx, IMAGE, REGIONS, pixels, TOP_DOWN)
     return ctx, centers, levels
+
+
+def test_original_sampling_uses_the_same_domain_as_working_pixels(tmp_path):
+    path = tmp_path / "raw.fits"
+    write(path, np.array([[0, 32768], [32768, 65535]], dtype=np.uint16))
+    pixels = np.full((1, 1), 0.5, dtype=np.float32)
+    ctx, _, _ = _measure(pixels, (Region(0, 0, 1, 1),), automatic=False)
+    ctx.geometry[IMAGE] = Geometry((2, 2), (1, 1))
+    ctx.range_sources[IMAGE] = path
+    ctx.original_regions[REGIONS] = (Region(0, 0, 2, 2),)
+    _, levels = measure(ctx, IMAGE, REGIONS, pixels, TOP_DOWN)
+    np.testing.assert_allclose(levels, 32768 / 65535, rtol=1e-6)
+    assert image_range(ctx, IMAGE, pixels, "minmax") == (0.0, 1.0)
 
 
 def test_extra_parameters_and_components_follow_contract_order():

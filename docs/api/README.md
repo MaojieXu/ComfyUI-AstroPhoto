@@ -2,6 +2,10 @@
 
 ## 查询接口
 
+软件目录中 enabled 表示用户选择，available 决定节点可用性，groups[].titles 包含实际派生标题。内置包 external 为 null。外部包提供 status、path、source、version 和 download_url。同源运行时 POST /software/{id}/detect 提交空对象，POST /software/{id}/validate 提交 path，均只返回探测结果。PUT /software/{id}/program 必填 expected_revision 和 path，null 恢复自动模式。保存重验程序，成功返回完整目录，冲突后重读。
+
+`astrophoto.software` 通知携带 `runtime_id` 和 `program_changed`。当前运行时的客户端重读目录，有效程序改变时同时使节点预览失效。同路径替换可执行文件后重新验证并保存，也可能在配置版本不变时触发失效。
+
 工作台通过 ComfyUI 同源 HTTP 访问扩展。下表省略前缀 `/astrophoto/v1`，宿主同时提供 `/api/astrophoto/v1`。实际范围由[正式路由注册](../../src/astrophoto/api/registry.py)决定。请求头和准入条件见[身份矩阵](../backend/http.md#已注册接口)。
 
 | 任务 | 调用与结果 |
@@ -28,8 +32,8 @@
 ```
 
 1. `source` 为回执指定的精确引用，序列端口的成员后缀从 0 起。可选 `baseline` 同形且必须同画布。通道兼容时对照图与结果图共用基准曲线。引用过期或不存在返回 404，前端提示刷新。
-2. `mode` 取 none、normal 或 strong，`linked` 控制通道联动。宿主有环境配置时，显示长边上限来自 max_edge，0 表示保留当前 FITS 尺寸。未装配环境配置时沿用 preview_display_edge。Inspector 显式请求 `native: true` 时按当前 FITS 实际尺寸编码，试算结果仍为试算分辨率。
-3. 返回 image/png。以 X-AstroPhoto- 开头的 Width、Height 是当前 FITS 尺寸，Original-Width、Original-Height 是对应原始尺寸，Independent 为 1 表示独立拉伸，Placement 可选，表示相对输入原图左上角的 x,y,w,h。8 位 PNG 只用于显示，下游仍读 FITS。
+2. `mode` 取 none、normal 或 strong，`linked` 控制通道联动。环境设置与状态中的 `preview_compute_factor` 为节点试算宽高的除数，可选 1、2、4、8、16、32，默认 2，1 表示全分辨率。节点显示矩阵始终使用当前 FITS 的实际尺寸。试算沿用试算尺寸，正式结果使用输出尺寸。素材预览最大边长仅用于素材库。
+3. 与 `GET /assets/{id}/preview?expected_version=…&file_id=…` 共用 `application/octet-stream` 成功响应。素材的 `file_id` 可省略，默认显示首个成员。`X-AstroPhoto-Width`、`X-AstroPhoto-Height` 是显示尺寸，`X-AstroPhoto-Channels` 为 1 或 3。从左上角逐行紧密排列 UInt8 灰度或交错 RGB，字节数等于宽 × 高 × 通道数。节点额外返回同前缀的 `Original-Width`、`Original-Height` 原始尺寸，`Independent` 为 1 表示独立拉伸，可选 `Placement` 表示相对输入原图左上角的 x,y,w,h。下游仍读 FITS，MCP 继续返回 PNG。
 4. `astrophoto_result` 由 V3 节点交付，包含当前画布、节点、类型、代次、种类、试算标记、端口、参数与直接上游引用。每个序列端口记录成员总数，单帧试算另记原始帧号。临时预览目标仅回传代次，取图不依赖 History 内嵌图片。
 
 ## 画布缓存目录

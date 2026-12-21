@@ -31,6 +31,7 @@ class PreviewPreferences(OutputModel):
     hover_enabled: bool
     node_auto_preview: bool
     hover_delay_ms: int
+    preview_compute_factor: int
     max_edge: int
 
 

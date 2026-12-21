@@ -1,9 +1,7 @@
 import asyncio
-from io import BytesIO
 
 import numpy as np
 from astropy.io import fits
-from PIL import Image
 from tests.integration.services.media.helpers import create_asset_file
 from tests.support.equipment import INSTANCE, LOCAL, RUNTIME, request
 from tests.support.http import client_for
@@ -38,6 +36,7 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                     "hover_enabled",
                     "node_auto_preview",
                     "hover_delay_ms",
+                    "preview_compute_factor",
                     "max_edge",
                     "cache_bytes",
                     "conversion_workers",
@@ -47,14 +46,24 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                 for name in ("defaults", "effective", "values"):
                     assert set(result[name]) == expected
                     assert result[name]["node_auto_preview"] is True
-                assert (await request(http, LOCAL, "GET", "/status"))["preview"]["node_auto_preview"] is True
+                    assert result[name]["preview_compute_factor"] == 2
+                assert result["choices"]["preview_compute_factor"] == [1, 2, 4, 8, 16, 32]
+                status = await request(http, LOCAL, "GET", "/status")
+                assert status["preview"]["node_auto_preview"] is True
+                assert status["preview"]["preview_compute_factor"] == 2
                 assert result["defaults"]["conversion_workers"] == 4
                 assert not env.path.exists()
                 await request(http, {**headers, RUNTIME: "stale"}, "GET", path, 409)
                 await request(http, {**headers, "X-AstroPhoto-Agent": "1"}, "GET", path, 403)
                 payload = {
                     "expected_revision": 0,
-                    "changes": {"hover_enabled": False, "node_auto_preview": False, "conversion_workers": 2, "max_edge": 256},
+                    "changes": {
+                        "hover_enabled": False,
+                        "node_auto_preview": False,
+                        "conversion_workers": 2,
+                        "preview_compute_factor": 8,
+                        "max_edge": 256,
+                    },
                 }
                 await request(http, {**LOCAL, RUNTIME: app.runtime.runtime_id}, "PATCH", path, 403, json=payload)
                 with app.storage.acquire() as binding:
@@ -70,23 +79,31 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                         row.size_bytes = identity.size_bytes
 
                     async def size():
-                        return Image.open(BytesIO(await service.preview.preview(aid, version))).size
+                        frame = await service.preview.preview(aid, version)
+                        return frame.width, frame.height
 
                     assert await size() == (512, 512)
                     saved = await request(http, headers, "PATCH", path, json=payload)
                     for name in ("defaults", "effective", "values"):
                         assert set(saved[name]) == expected
                     assert saved["revision"] == 1 and service.media.settings.conversion_workers == 2
+                    assert saved["values"]["preview_compute_factor"] == 8
                     assert await size() == (256, 256)
                     assert (await request(http, headers, "GET", path))["storage"]["registered"] == file.stat().st_size
                     await request(http, headers, "PATCH", path, 409, json=payload)
                     status = await request(http, LOCAL, "GET", "/status")
                     assert not status["preview"]["hover_enabled"] and not status["preview"]["node_auto_preview"]
+                    assert status["preview"]["preview_compute_factor"] == 8
+                    await request(
+                        http, headers, "PATCH", path, 422,
+                        json={"expected_revision": saved["revision"], "changes": {"preview_compute_factor": 3}},
+                    )
                     for edge in (2048, 4096, 8192, 0):
                         saved = await request(
                             http, headers, "PATCH", path, json={"expected_revision": saved["revision"], "changes": {"max_edge": edge}}
                         )
                         assert saved["values"]["max_edge"] == edge
+                        assert saved["values"]["preview_compute_factor"] == 8
                         assert await size() == (1024, 1024)
                     await request(
                         http, {**headers, INSTANCE: app.storage.instance_id}, "POST", path + "/open-folder", 422, json={"path": "other"}

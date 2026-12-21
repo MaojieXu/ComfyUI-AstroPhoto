@@ -89,7 +89,7 @@ class NodeRenderRequest(InputModel):
     baseline: NodeResultReference | None = None
     mode: Literal["none", "normal", "strong"]
     linked: bool
-    native: bool = False
+
 
     @model_validator(mode="after")
     def same_canvas(self) -> Self:

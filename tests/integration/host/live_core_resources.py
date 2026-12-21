@@ -2,13 +2,11 @@
 
 import json
 import time
-from io import BytesIO
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 import numpy as np
 from astropy.io import fits
-from PIL import Image
 
 
 def test_native_core_node_ports_and_trial(tmp_path):
@@ -91,7 +89,9 @@ def test_native_core_node_ports_and_trial(tmp_path):
         ref = {"canvas_id": scope, "node_id": "5", "generation": result["generation"], "port": "folder_path.0"}
         assert call(prefix + "/nodes/members", ref)["names"] == ["A_2.fit"]
         with request(prefix + "/nodes/render", {"source": ref, "mode": "none", "linked": True}) as response:
-            assert Image.open(BytesIO(response.read())).size == (8, 8)
+            assert response.headers.get_content_type() == "application/octet-stream"
+            assert response.headers["X-AstroPhoto-Width"] == response.headers["X-AstroPhoto-Height"] == "8"
+            assert response.headers["X-AstroPhoto-Channels"] == "1" and len(response.read()) == 64
         outputs = prompt(False)
         assert outputs["5"]["astrophoto_result"][0]["kind"] == "output"
         result_dirs = list((cachedir / "AstroPhotoExtractFiles #5" / "output").glob("*/A_2.fit"))

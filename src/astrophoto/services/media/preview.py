@@ -1,13 +1,12 @@
-"""Small display images only. Never use this lossy path for scientific pixels."""
+"""Display-only 8-bit frames. Never use this lossy path for scientific pixels."""
 
-from io import BytesIO
 from typing import BinaryIO
 
 import numpy as np
 from astropy.io import fits
-from PIL import Image
 
 from ...core.config.preview import PreviewSettings
+from .pixels import PixelFrame
 
 
 def _indices(length: int, target: int) -> np.ndarray:
@@ -59,7 +58,7 @@ def _stretch(image: np.ndarray, settings: PreviewSettings) -> np.ndarray:
     return np.rint(image).astype(np.uint8)
 
 
-def render_preview(stream: BinaryIO, settings: PreviewSettings) -> bytes:
+def render_preview(stream: BinaryIO, settings: PreviewSettings) -> PixelFrame:
     # A common positive linear scale and offset cancel in percentile normalization.
     # Read raw values to avoid materializing unsigned or scaled FITS arrays.
     with fits.open(stream, memmap=True, do_not_scale_image_data=True) as hdus:
@@ -68,6 +67,6 @@ def render_preview(stream: BinaryIO, settings: PreviewSettings) -> bytes:
         if primary.header.get("BSCALE", 1) < 0:
             image *= -1
         del primary.data
-    with BytesIO() as output:
-        Image.fromarray(_stretch(image, settings)).save(output, format="JPEG", quality=settings.quality)
-        return output.getvalue()
+    stretched = _stretch(image, settings)
+    height, width = stretched.shape[:2]
+    return PixelFrame(width, height, 3 if stretched.ndim == 3 else 1, stretched.tobytes())

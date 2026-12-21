@@ -12,6 +12,7 @@ function isSource(value: unknown): value is Source {
 
 function isViewer(value: unknown): value is Viewer {
   return isRecord(value) && typeof value.id === 'string' && Array.isArray(value.sources)
+    && (value.linearDisplay === undefined || typeof value.linearDisplay === 'boolean')
     && value.sources.every(isSource) && typeof value.default === 'number' && !!value.sources[value.default]
 }
 

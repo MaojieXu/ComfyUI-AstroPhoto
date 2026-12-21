@@ -42,7 +42,7 @@
 
 ## 自动化实验
 
-从仓库根运行。首次 `start` 生成基线，完成一个已授权的改动并通过专项检查后用 `measure` 增加一行阶段记录。最后选择独立阶段名复测。相同代码的两次测量只用于观察波动。
+从仓库根运行。首次 `start` 生成基线，完成一个已授权的改动并通过专项检查后用 `measure` 增加一行阶段记录。最后选择独立阶段名复测。同版本重复采样只观察波动。一次[优化迭代](../.agents/skills/performance-analysis/SKILL.md#持续优化循环)可包含多个测量阶段，`--max-runs` 仅限制单阶段采样。
 
 ```powershell
 .venv/Scripts/python.exe benchmark/run.py experiment start --name image-import --scenario storage.image_import_matrix --scale small-100
@@ -99,13 +99,14 @@
 ## 测量口径
 
 - Benchmark 是唯一正式耗时对比模式；Profile/Trace 用于解释瓶颈，报告明确标出插桩开销。
-- 预热、正式轮数、缓存状态、输入参数、正确性和失败状态全部写入报告；不足 5 个正式样本不发布 P95。
+- 公共场景和独立 Software 实验都记录实现版本及本地差异、环境、并发、参数、预热与正式次数、缓存状态、计时起止、结果校验及异常样本。图像分列原始、实际处理和输出尺寸、类型与通道。少于 5 个正式样本不发布 P95。
+- 仅对照条件一致、输出等价的组。分别列出各批中位数和波动，批间漂移或顺序变化先排查，避免合并掩盖偏差。独立实验声明采样及波动判据，超预算仍不稳定标为不确定。累计改动只说明阶段差异，单因素归因需控制其他变化。
 - 手动新增插桩不改变生产逻辑；退出时恢复 SQLAlchemy 监听、SQLite/OS 包装、Future 包装和临时宿主。
 - 不把 `StopIteration` 等正常迭代控制流计为函数错误；`StopIteration` 与真实异常有独立自测。
 - 基准场景应经过目标操作的真实入口，不为提高覆盖率执行无关操作。
 
 ## 实验归属与资源
 
-依赖具体 Software 的实验、压力脚本、夹具和样本放在 `src/astrophoto_software/<软件>/tests/performance/`，公共基准不得反向依赖 Software。
+依赖具体 Software 的实验、压力脚本、夹具和样本放在 `src/astrophoto_software/<软件>/tests/performance/`，公共基准不得反向依赖 Software。 先看该目录的实验说明，例如 [Siril](../src/astrophoto_software/siril/tests/performance/README.md)。
 
 原始 JSON、Markdown、Trace 和数据集全部位于 `.artifact/benchmark/`，可删除、不提交、不随发行包提交。每个实验使用独立临时库、文件目录和必要的数据根；隔离宿主仅使用专用端口，不操作日常 8188/8765 或开发数据。

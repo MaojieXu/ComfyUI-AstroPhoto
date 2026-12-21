@@ -16,7 +16,8 @@ from ...node_sdk.context import RegionReport
 from ...storage.cache import remove
 from ...storage.media import FileIdentity
 from ...storage.media.reading import fingerprint_authorized_source
-from ...storage.node_results import Work
+from ...storage.node_results import NodeDisk, Work
+from .preview.frames import reduce_fits, reduced_fits_bytes
 
 Kind = Literal["output", "preview"]
 
@@ -77,6 +78,30 @@ class _Version:
     metadata: dict[str, ResultInfo]
     readers: int = 0
     references: dict[str, SourceFile | NodeResult] = field(default_factory=dict)
+    reduced: dict[tuple[str, int], "_Reduced"] = field(default_factory=dict, repr=False)
+
+    @property
+    def reduced_size(self) -> int:
+        return sum(item.size for item in self.reduced.values())
+
+
+@dataclass
+class _Reduced:
+    size: int
+    readers: int = 0
+    stale: bool = False
+
+
+@dataclass(frozen=True)
+class _SourceLease:
+    path: Path
+    kind: Kind
+    leaf_kind: Kind
+    info: ResultInfo
+    state: "_Node"
+    version: _Version
+    ref: NodeResult
+    source: SourceFile | None
 
 
 @dataclass
@@ -92,6 +117,10 @@ class _Node:
 
     def directory(self, kind: Kind, version: _Version) -> Path:
         return self.path / kind / str(version.generation)
+
+    @property
+    def disk(self) -> NodeDisk:
+        return NodeDisk(self.path)
 
 
 class NodeResults:
@@ -125,7 +154,7 @@ class NodeResults:
                 waiting.append(state)
         self.lock.wait_for(lambda: all(not state.users for state in waiting))
         for state in retired:
-            self.used -= sum(item.size for item in state.current.values())
+            self.used -= sum(item.size + item.reduced_size for item in state.current.values())
         for state in waiting:
             state.retiring = False
 
@@ -148,6 +177,40 @@ class NodeResults:
         if state.current.get(kind) is version:
             del state.current[kind]
             state.stamps.pop(kind, None)
+        for key, entry in list(version.reduced.items()):
+            entry.stale = True
+            if not entry.readers:
+                self._remove_reduced(state, version, key, entry)
+
+    def _invalidate_reduced(self, state: _Node, version: _Version) -> None:
+        for key, entry in list(version.reduced.items()):
+            entry.stale = True
+            if not entry.readers:
+                self._remove_reduced(state, version, key, entry)
+
+    def _remove_reduced(self, state: _Node, version: _Version, key: tuple[str, int], entry: _Reduced) -> None:
+        if version.reduced.get(key) is not entry:
+            return
+        if entry.readers:
+            return
+        try:
+            state.disk.remove_reduced(version.generation, key[0], key[1])
+        except (OSError, ValueError) as error:
+            fallback(f"stage=retire_reduced exception={type(error).__name__}")
+            return
+        if version.reduced.get(key) is entry:
+            del version.reduced[key]
+        self.used -= entry.size
+
+    def _evict_reduced(self) -> Iterator[int]:
+        for candidate in self.nodes.values():
+            for version in candidate.current.values():
+                for key, entry in list(version.reduced.items()):
+                    if entry.readers:
+                        continue
+                    before = self.used
+                    self._remove_reduced(candidate, version, key, entry)
+                    yield before - self.used
 
     def _capacity(self, state: _Node, required: int, *, staged: bool = False) -> None:
         limit = self.settings.cache_limit_bytes
@@ -168,6 +231,10 @@ class NodeResults:
                 available += before - self.used
                 if available >= needed:
                     return
+        for freed in self._evict_reduced():
+            available += freed
+            if available >= needed:
+                return
         raise OSError(f"Insufficient cache space: need {needed} bytes, available {available} bytes")
 
     def fingerprint(self, canvas: int, node: str, kind: Kind, inputs: object, *, node_type: str) -> int:
@@ -215,8 +282,10 @@ class NodeResults:
                 if kind == "output":
                     state.stamps.pop("preview", None)
                 self.used += size
-                if old and not old.readers:
-                    self._drop(state, kind, old)
+                if old:
+                    self._invalidate_reduced(state, old)
+                    if not old.readers:
+                        self._drop(state, kind, old)
         finally:
             with self.lock:
                 self._reserved -= expected_bytes
@@ -250,8 +319,10 @@ class NodeResults:
             generation = next(self._numbers)
             previous = state.current.get(kind)
             state.current[kind] = _Version(generation, {}, 0, None, metadata, references=references.copy())
-            if previous and not previous.readers:
-                self._drop(state, kind, previous)
+            if previous:
+                self._invalidate_reduced(state, previous)
+                if not previous.readers:
+                    self._drop(state, kind, previous)
             return kind, tuple(NodeResult(canvas, node, generation, port) for port in references)
 
     def is_formal(self, ref: NodeResult) -> bool:
@@ -335,30 +406,153 @@ class NodeResults:
         with self.acquire_with_info(ref, formal=formal) as (path, _, _):
             yield path
 
+    def _leaf(self, ref: NodeResult, *, formal: bool = False) -> tuple[_Node, Kind, _Version, NodeResult, SourceFile | None]:
+        seen: set[NodeResult] = set()
+        while True:
+            if ref in seen:
+                raise RuntimeError("Node reference cycle")
+            seen.add(ref)
+            state = self._node(ref.canvas_id, ref.node_id)
+            kind, item, value = self._published(state, ref, formal=formal)
+            if not isinstance(value, NodeResult):
+                return state, kind, item, ref, value if isinstance(value, SourceFile) else None
+            ref = value
+
     @contextmanager
-    def acquire_with_info(self, ref: NodeResult, *, formal: bool = True) -> Iterator[tuple[Path, Kind, ResultInfo]]:
-        with ExitStack() as leases:
-            with self.lock:
-                state = self._node(ref.canvas_id, ref.node_id)
-                kind, item, value = self._published(state, ref, formal=formal)
-                info = item.metadata.get(ref.port, ResultInfo())
+    def _acquire_source(self, ref: NodeResult, *, formal: bool) -> Iterator[_SourceLease]:
+        leases: list[tuple[_Node, Kind, _Version]] = []
+        with self.lock:
+            chain: list[tuple[_Node, Kind, _Version, NodeResult, ResultInfo]] = []
+            current = ref
+            seen: set[NodeResult] = set()
+            while True:
+                if current in seen:
+                    raise RuntimeError("Node reference cycle")
+                seen.add(current)
+                state = self._node(current.canvas_id, current.node_id)
+                kind, item, value = self._published(state, current, formal=formal)
+                local = item.metadata.get(current.port, ResultInfo())
+                chain.append((state, kind, item, current, local))
                 if isinstance(value, NodeResult):
-                    path, _, inherited = leases.enter_context(self.acquire_with_info(value, formal=formal))
-                    info = replace(inherited, frame_count=info.frame_count, name=info.name)
-                elif isinstance(value, SourceFile):
+                    current = value
+                    continue
+                if isinstance(value, SourceFile):
                     path = value.read_path()
-                    info = replace(info, unscaled_source=True)
+                    info = replace(local, unscaled_source=True)
+                    source = value
                 else:
                     path = value
                     if not path.is_file():
                         raise FileNotFoundError("Missing node output")
-                item.readers += 1
-                state.users += 1
+                    info = local
+                    source = None
+                break
+            for _, _, _, _, outer in reversed(chain[:-1]):
+                info = replace(info, frame_count=outer.frame_count, name=outer.name)
+            for node, node_kind, version, _, _ in chain:
+                version.readers += 1
+                node.users += 1
+                leases.append((node, node_kind, version))
+            leaf_state, leaf_kind, leaf_version, leaf_ref, _ = chain[-1]
+        try:
+            yield _SourceLease(
+                path=path,
+                kind=chain[0][1],
+                leaf_kind=leaf_kind,
+                info=info,
+                state=leaf_state,
+                version=leaf_version,
+                ref=leaf_ref,
+                source=source,
+            )
+        finally:
+            with self.lock:
+                for node, node_kind, version in reversed(leases):
+                    version.readers -= 1
+                    if not version.readers and node.current.get(node_kind) is not version:
+                        self._drop(node, node_kind, version)
+                    self._release(node)
+
+    @contextmanager
+    def acquire_with_info(self, ref: NodeResult, *, formal: bool = True) -> Iterator[tuple[Path, Kind, ResultInfo]]:
+        with self._acquire_source(ref, formal=formal) as source:
+            yield source.path, source.kind, source.info
+
+    @contextmanager
+    def acquire_reduced(self, ref: NodeResult, factor: int) -> Iterator[Path]:
+        if factor < 1:
+            raise ValueError("Reduction factor must be positive")
+        with ExitStack() as stack:
             try:
-                yield path, kind, info
-            finally:
+                source = stack.enter_context(self._acquire_source(ref, formal=False))
+            except (OSError, ValueError):
+                self._invalidate_reduced_ref(ref, factor)
+                raise
+            key = (source.ref.port, factor)
+            with self.lock:
+                entry = source.version.reduced.get(key)
+                if entry is not None:
+                    path = source.state.disk.reduced_path(source.version.generation, *key)
+                    if path.is_file():
+                        entry.readers += 1
+                    else:
+                        self._remove_reduced(source.state, source.version, key, entry)
+                        entry = None
+            if entry is not None:
+                try:
+                    yield path
+                finally:
+                    self._release_reduced(source, key, entry)
+                return
+
+            estimate = reduced_fits_bytes(source.path, factor)
+            with self.lock:
+                self._capacity(source.state, estimate)
+                token = next(self._numbers)
+            stage = source.state.disk.reduced_stage(token)
+            try:
+                stage.parent.mkdir(parents=True, exist_ok=True)
+                reduce_fits(source.path, stage, factor)
+                if source.source is not None:
+                    source.source.read_path()
+                size = stage.stat().st_size
                 with self.lock:
-                    item.readers -= 1
-                    if not item.readers and state.current.get(kind) is not item:
-                        self._drop(state, kind, item)
-                    self._release(state)
+                    if self.nodes.get((source.ref.canvas_id, source.ref.node_id)) is not source.state:
+                        raise RuntimeError("Node removed during calculation")
+                    entry = source.version.reduced.get(key)
+                    if entry is not None and source.state.disk.reduced_path(source.version.generation, *key).is_file():
+                        entry.readers += 1
+                        path = source.state.disk.reduced_path(source.version.generation, *key)
+                    else:
+                        if entry is not None:
+                            self._remove_reduced(source.state, source.version, key, entry)
+                        self._capacity(source.state, size, staged=True)
+                        path = source.state.disk.publish_reduced(stage, source.version.generation, *key)
+                        entry = _Reduced(size, readers=1)
+                        source.version.reduced[key] = entry
+                        entry.stale = source.state.current.get(source.leaf_kind) is not source.version
+                        self.used += size
+            finally:
+                source.state.disk.clean_stage(stage)
+            try:
+                yield path
+            finally:
+                self._release_reduced(source, key, entry)
+
+    def _invalidate_reduced_ref(self, ref: NodeResult, factor: int) -> None:
+        with self.lock:
+            try:
+                state, _, version, leaf, _ = self._leaf(ref, formal=False)
+            except (KeyError, OSError, RuntimeError, ValueError):
+                return
+            entry = version.reduced.get((leaf.port, factor))
+            if entry is not None:
+                entry.stale = True
+                if not entry.readers:
+                    self._remove_reduced(state, version, (leaf.port, factor), entry)
+
+    def _release_reduced(self, source: _SourceLease, key: tuple[str, int], entry: _Reduced) -> None:
+        with self.lock:
+            entry.readers -= 1
+            if entry.stale and not entry.readers:
+                self._remove_reduced(source.state, source.version, key, entry)

@@ -79,10 +79,10 @@ describe('createApiClient', () => {
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/octet-stream')
   })
 
-  it('returns a blob and its download metadata', async () => {
+  it('returns binary bytes and their download metadata', async () => {
     const response = new Response('log', { headers: { 'Content-Disposition': 'attachment' } })
-    const { blob, headers } = await createApiClient(async () => response).binary('/download')
-    expect(await blob.text()).toBe('log')
+    const { buffer, headers } = await createApiClient(async () => response).binary('/download')
+    expect(new TextDecoder().decode(buffer)).toBe('log')
     expect(headers.get('Content-Disposition')).toBe('attachment')
   })
 

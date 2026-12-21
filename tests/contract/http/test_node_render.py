@@ -1,13 +1,11 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import asdict
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
-from PIL import Image
 from tests.support.equipment import INSTANCE, LOCAL, RUNTIME
 from tests.support.http import client_for
 
@@ -33,7 +31,7 @@ def _publish(results: NodeResults, canvas: int, kind: Kind, data: NDArray[np.flo
 
 def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
     async def exercise() -> None:
-        settings = AppSettings(data_home=tmp_path, cache=CacheSettings(minimum_free_bytes=0, preview_display_edge=16))
+        settings = AppSettings(data_home=tmp_path, cache=CacheSettings(minimum_free_bytes=0))
         app = Application[Services](settings, trusted_local=True)
         app.node_types = frozenset({"Registered"})
         await app.start()
@@ -42,10 +40,10 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
             scope = cache.sync(CanvasSnapshot(canvas="Render", nodes=[CacheNode(id="1", name="Image", type="Registered")]))
             assert scope.canvas_id is not None
             canvas = scope.canvas_id
-            data = np.arange(48 * 24, dtype=np.float32).reshape(24, 48)
+            data = np.arange(1200 * 600, dtype=np.float32).reshape(600, 1200)
             baseline = _publish(cache.results, canvas, "output", np.stack([data, data, data]))
             source = _publish(
-                cache.results, canvas, "preview", data, ResultInfo(original_size=(121, 91), placement=(3, 5, 96, 48), frame_count=3)
+                cache.results, canvas, "preview", data, ResultInfo(original_size=(3000, 2000), placement=(3, 5, 2400, 1200), frame_count=3)
             )
             instance = app.storage.instance_id
             assert instance is not None
@@ -54,32 +52,59 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
             async with client_for(*build_routes(app, groups=("canvas_cache",)), runtime=app.runtime) as http:
                 async with http.post(BASE + _PATH, headers=headers, json=payload) as response:
                     assert response.status == 200, await response.text()
-                    assert response.content_type == "image/png"
+                    assert response.headers["Content-Type"] == "application/octet-stream"
                     assert response.headers["Cache-Control"] == "no-store"
                     assert response.headers[RUNTIME] == app.runtime.runtime_id
-                    assert response.headers["X-AstroPhoto-Width"] == "48"
-                    assert response.headers["X-AstroPhoto-Height"] == "24"
-                    assert response.headers["X-AstroPhoto-Original-Width"] == "121"
-                    assert response.headers["X-AstroPhoto-Original-Height"] == "91"
-                    assert response.headers["X-AstroPhoto-Placement"] == "3,5,96,48"
+                    assert response.headers["X-AstroPhoto-Width"] == "1200"
+                    assert response.headers["X-AstroPhoto-Height"] == "600"
+                    assert response.headers["X-AstroPhoto-Channels"] == "1"
+                    assert response.headers["X-AstroPhoto-Original-Width"] == "3000"
+                    assert response.headers["X-AstroPhoto-Original-Height"] == "2000"
+                    assert response.headers["X-AstroPhoto-Placement"] == "3,5,2400,1200"
                     assert response.headers["X-AstroPhoto-Independent"] == "1"
                     assert "X-AstroPhoto-Frame-Count" not in response.headers
-                    with Image.open(BytesIO(await response.read())) as image:
-                        assert image.format == "PNG"
-                        assert image.size == (16, 8)
+                    body = await response.read()
+                    assert len(body) == 1200 * 600
+                    image = np.frombuffer(body, dtype=np.uint8).reshape(600, 1200)
+                    assert image[0, 0] > image[-1, 0]
+
+                mono_payload = {"source": asdict(source), "mode": "none", "linked": True}
+                async with http.post(BASE + _PATH, headers=headers, json=mono_payload) as response:
+                    assert response.status == 200, await response.text()
+                    assert response.headers["Content-Type"] == "application/octet-stream"
+                    assert response.headers["X-AstroPhoto-Width"] == "1200"
+                    assert response.headers["X-AstroPhoto-Height"] == "600"
+                    assert response.headers["X-AstroPhoto-Channels"] == "1"
+                    assert response.headers["X-AstroPhoto-Original-Width"] == "3000"
+                    assert response.headers["X-AstroPhoto-Original-Height"] == "2000"
+                    assert response.headers["X-AstroPhoto-Placement"] == "3,5,2400,1200"
+                    assert response.headers["X-AstroPhoto-Independent"] == "0"
+                    body = await response.read()
+                    assert len(body) == 1200 * 600
+                    image = np.frombuffer(body, dtype=np.uint8).reshape(600, 1200)
+                    np.testing.assert_array_equal(image[0], 255)
+                    assert image[-1, 0] == 0
+                    np.testing.assert_array_equal(image[-1, 1:], 255)
 
                 formal_payload = {"source": asdict(baseline), "mode": "none", "linked": False}
                 async with http.post(BASE + _PATH, headers=headers, json=formal_payload) as response:
                     assert response.status == 200, await response.text()
+                    assert response.headers["Content-Type"] == "application/octet-stream"
+                    assert response.headers["X-AstroPhoto-Width"] == "1200"
+                    assert response.headers["X-AstroPhoto-Height"] == "600"
+                    assert response.headers["X-AstroPhoto-Channels"] == "3"
                     assert response.headers["X-AstroPhoto-Independent"] == "0"
-                    assert response.headers["X-AstroPhoto-Original-Width"] == "48"
-                    assert response.headers["X-AstroPhoto-Original-Height"] == "24"
+                    assert response.headers["X-AstroPhoto-Original-Width"] == "1200"
+                    assert response.headers["X-AstroPhoto-Original-Height"] == "600"
                     assert "X-AstroPhoto-Placement" not in response.headers
-
-                async with http.post(BASE + _PATH, headers=headers, json={**formal_payload, "native": True}) as response:
-                    assert response.status == 200
-                    with Image.open(BytesIO(await response.read())) as image:
-                        assert image.size == (48, 24)
+                    body = await response.read()
+                    assert len(body) == 1200 * 600 * 3
+                    image = np.frombuffer(body, dtype=np.uint8).reshape(600, 1200, 3)
+                    np.testing.assert_array_equal(image[0, 0], [255, 255, 255])
+                    np.testing.assert_array_equal(image[-1, 0], [0, 0, 0])
+                    np.testing.assert_array_equal(image[-1, 1], [255, 255, 255])
+                    np.testing.assert_array_equal(image[:, :, 0], image[:, :, 1])
+                    np.testing.assert_array_equal(image[:, :, 0], image[:, :, 2])
 
                 for path, target, body, status, code in [
                     (_PATH, {**headers, "Sec-Fetch-Site": "cross-site"}, payload, 403, "UNAUTHORIZED_LIBRARY_OPERATION"),

@@ -1,4 +1,4 @@
-"""Read-only JPEG previews scoped to one live storage binding."""
+"""Read-only 8-bit previews scoped to one live storage binding."""
 
 import asyncio
 import os
@@ -18,6 +18,7 @@ from ...database.session import Database
 from ...storage.media import ManagedMediaFiles
 from ...storage.media.identity import FileIdentity, assert_path_matches
 from ...storage.media.reading import open_read
+from ..media.pixels import PixelFrame
 from ..media.preview import render_preview
 
 
@@ -34,7 +35,7 @@ class AssetPreviewService:
         self.database = database
         self.files = files
         self.settings = settings if settings is not None else PreviewSettings()
-        self._cache: OrderedDict[tuple[int, FileIdentity], bytes] = OrderedDict()
+        self._cache: OrderedDict[tuple[int, FileIdentity], PixelFrame] = OrderedDict()
         self._size = 0
         self._slot = asyncio.Lock()
 
@@ -56,7 +57,7 @@ class AssetPreviewService:
             path = self.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename)
             return path, (row.id, FileIdentity(**row.registered_fingerprint))
 
-    def _read(self, asset_id: int, version: int, file_id: int | None) -> bytes:
+    def _read(self, asset_id: int, version: int, file_id: int | None) -> PixelFrame:
         relative, key = self._resolve(asset_id, version, file_id)
         fid, expected = key
         try:
@@ -72,26 +73,31 @@ class AssetPreviewService:
                 if key in self._cache:
                     self._cache.move_to_end(key)
                     return self._cache[key]
-                jpeg = render_preview(stream, self.settings)
+                frame = render_preview(stream, self.settings)
             assert_path_matches(self.files.managed_path(relative), stat)
         except (ValueError, OSError, TypeError, OverflowError, EOFError) as exc:
             reason = "missing" if isinstance(exc, FileNotFoundError) else "unavailable"
             raise AstroPhotoError(ErrorCode.ASSET_FILE_UNAVAILABLE, details={"file_id": fid, "reason": reason}) from exc
         if self._resolve(asset_id, version, file_id) != (relative, key):
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
-        self._cache[key] = jpeg
-        self._size += len(jpeg)
-        self._trim()
-        return jpeg
+        if len(frame.data) <= self.settings.cache_bytes:
+            self._cache[key] = frame
+            self._size += len(frame.data)
+            self._trim()
+        return frame
 
     def _trim(self) -> None:
         while self._size > self.settings.cache_bytes:
-            self._size -= len(self._cache.popitem(last=False)[1])
+            self._size -= len(self._cache.popitem(last=False)[1].data)
 
     def _apply_settings(self) -> None:
         if self._preferences:
             updated = self._preferences()
-            if self.settings.max_edge != updated.max_edge:
+            if (
+                self.settings.max_edge,
+                self.settings.percentiles,
+                self.settings.stretch,
+            ) != (updated.max_edge, updated.percentiles, updated.stretch):
                 self._cache.clear()
                 self._size = 0
             self.settings = updated
@@ -101,8 +107,8 @@ class AssetPreviewService:
         async with self._slot:
             self._apply_settings()
 
-    async def preview(self, asset_id: int, version: int, file_id: int | None = None, *, connected=None) -> bytes:
-        # Wait outside the worker pool. Followers of a miss then reuse the cached bytes.
+    async def preview(self, asset_id: int, version: int, file_id: int | None = None, *, connected=None) -> PixelFrame:
+        # Wait outside the worker pool. Followers of a miss then reuse the cached frame.
         async with self._slot:
             self._apply_settings()
             if connected and not connected():

@@ -130,6 +130,19 @@ class Environment:
                 self._commit(self.saved.model_copy(update={"software": overrides}))
             return self.saved
 
+    def set_program(self, key: str, path: str | None, revision: int) -> SavedEnvironment:
+        with self._lock:
+            if revision != self.saved.revision:
+                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            paths = dict(self.saved.software_paths)
+            if path is None:
+                paths.pop(key, None)
+            else:
+                paths[key] = path
+            if paths != self.saved.software_paths:
+                self._commit(self.saved.model_copy(update={"software_paths": paths}))
+            return self.saved
+
     def _commit(self, snapshot: SavedEnvironment) -> None:
         updated = snapshot.model_copy(update={"revision": self.saved.revision + 1})
         try:

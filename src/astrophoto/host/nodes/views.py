@@ -27,6 +27,9 @@ def view_schema(entry: Registration) -> dict[str, Any]:
     viewers = [
         {"id": str(i), "sources": [source(p) for p in v.sources], "default": v.sources.index(v.default)} for i, v in enumerate(views)
     ]
+    for view, viewer in zip(views, viewers, strict=True):
+        if view.linear_display:
+            viewer["linearDisplay"] = True
     if node.resource == "select":
         for viewer in viewers:
             viewer["compareInputs"] = False
@@ -51,8 +54,7 @@ def view_schema(entry: Registration) -> dict[str, Any]:
             if isinstance(control, Select):
                 if control.labels:
                     spec["optionLabels"] = [
-                        {"value": value, "en": label.en, "zh": label.zh}
-                        for value, label in zip(p.options, control.labels, strict=True)
+                        {"value": value, "en": label.en, "zh": label.zh} for value, label in zip(p.options, control.labels, strict=True)
                     ]
                 if control.segmented:
                     spec["segmented"] = True

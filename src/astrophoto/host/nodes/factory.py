@@ -53,9 +53,12 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
     layout = view_schema(entry)
     resource = definition.resource is not None
 
+    def preview_factor() -> int:
+        return app.environment.saved.values.preview_compute_factor if app.environment else 2
+
     # ComfyUI skips native widget checks for every argument accepted by **kwargs.
     def validate_software(cls: type[io.ComfyNode], astrophoto_canvas_id: int = 0) -> bool | str:
-        return app.software.enabled(entry.bundle) or f"Software disabled: {entry.bundle.id}"
+        return app.software.enabled(entry.bundle) or f"Software disabled or unavailable: {entry.bundle.id}. Check Settings > Software."
 
     class DeclaredNode(io.ComfyNode):
         @classmethod
@@ -106,10 +109,14 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
 
                 return current_prompt_id.get()
             params = tuple(kwargs.get(p.id, p.default) for p in definition.parameters)
+            if entry.bundle.external:
+                params += (app.software.program(entry.bundle),)
             if kwargs.get("astrophoto_readonly"):
                 params += ("readonly",)
-            if kwargs.get("astrophoto_preview") and entry.batch:
-                params += (kwargs.get("astrophoto_frame", -1),)
+            if kwargs.get("astrophoto_preview"):
+                params += (preview_factor(),)
+                if entry.batch:
+                    params += (kwargs.get("astrophoto_frame", -1),)
             return app.node_cache.results.fingerprint(
                 kwargs["astrophoto_canvas_id"],
                 cls.hidden.unique_id.replace(":", "."),
@@ -123,7 +130,7 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
             from comfy.model_management import throw_exception_if_processing_interrupted
 
             if not app.software.enabled(entry.bundle):
-                raise RuntimeError(f"Software disabled: {entry.bundle.id}")
+                raise RuntimeError(f"Software disabled or unavailable: {entry.bundle.id}. Check Settings > Software.")
             with app.storage.acquire() as binding:
                 services = cast(Services, binding.services)
                 media = services.media
@@ -158,7 +165,9 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                         trial,
                         throw_exception_if_processing_interrupted,
                         media,
+                        preview_compute_factor=preview_factor() if trial else 1,
                         readonly=bool(trial and kwargs.get("astrophoto_readonly")),
+                        program=app.software.program(entry.bundle) if entry.bundle.external else None,
                     )
                 data = receipt(entry, results, result, kwargs)
             return io.NodeOutput(*(result.output(port) for port in ports), ui={"astrophoto_result": [data]})

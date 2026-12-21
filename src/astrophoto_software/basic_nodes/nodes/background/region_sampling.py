@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from astropy.io.fits.header import Header
+from astropy.io.fits.header import Header  # type: ignore[import-untyped]
 from numpy.typing import NDArray
 
 from astrophoto.node_sdk import Input, NodeContext, Parameter, Region, Regions, Select, Slider, Text, Toggle
 from astrophoto.node_sdk.context import RegionReport
 from astrophoto.node_sdk.fits import first_image, matrix_rect
+from astrophoto.node_sdk.samples import working_scale
 
 from ...environment import Pixels, open_fits
 from .samples import measure_region_details
@@ -226,13 +227,15 @@ def measure(
     reports: list[RegionReport | None] = []
     with ExitStack() as stack:
         samples: Any = pixels
+        scale = None
         sw, sh = width, height
         if source is not None:
-            hdu = first_image(stack.enter_context(open_fits(source, memmap=False)))
+            hdu = first_image(stack.enter_context(open_fits(source, do_not_scale_image_data=True)))
             if hdu.shape[-2:] == geometry.original_size[::-1]:
                 sw, sh = geometry.original_size
                 header = hdu.header
                 samples = hdu.section
+                scale = working_scale(header)
                 regions = ctx.original_regions[regions_param] if regions is not None else None
         ctx.sampling_size = (sw, sh)
         if regions is None and grid_size is not None:
@@ -261,7 +264,8 @@ def measure(
             assert box is not None
             x, y, w, h = box
             method, low, high, repeats = _settings(ctx, region)
-            patch = np.asarray(samples[..., y : y + h, x : x + w], dtype=np.float32)
+            raw = samples[..., y : y + h, x : x + w]
+            patch = scale.working_pixels(raw) if scale else np.asarray(raw, dtype=np.float32)
             region_levels, region_dispersion, region_valid = measure_region_details(
                 patch,
                 method=method,

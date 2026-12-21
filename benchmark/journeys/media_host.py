@@ -172,8 +172,9 @@ async def measure(
 
             preview_image_started = time.perf_counter()
             image_response = await http.get(BASE + f"/assets/{asset_id}/preview?expected_version={detail['row_version']}")
-            assert image_response.status_code == 200 and image_response.headers["content-type"].startswith("image/jpeg")
-            assert image_response.content.startswith(b"\xff\xd8")
+            assert image_response.status_code == 200 and image_response.headers["content-type"] == "application/octet-stream"
+            w, h, c = (int(image_response.headers[f"X-AstroPhoto-{key}"]) for key in ("Width", "Height", "Channels"))
+            assert w > 0 and h > 0 and c in (1, 3) and len(image_response.content) == w * h * c
             preview_image_ms = (time.perf_counter() - preview_image_started) * 1000
 
             export_dir = run / f"export-{suffix}"

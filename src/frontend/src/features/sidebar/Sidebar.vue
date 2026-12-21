@@ -22,6 +22,7 @@ const storageRoutes = ['/equipment', '/equipment-setups'].flatMap(base => [
   'DELETE ' + base + '/:id', 'GET ' + base + '/:id/usage', 'GET ' + base + '/:id/deletion-impact',
 ])
 storageRoutes.push(
+  'POST /nodes/pick-source',
   'POST /settings/environment/open-folder',
   'GET /assets',
   'GET /assets/:id',

@@ -1,13 +1,14 @@
 """Render FITS pixels with the node preview's display-only curve."""
 
-from io import BytesIO
 from math import isfinite
 from pathlib import Path
 
 from PIL import Image
 
-from .frames import Header, ImageHDU, default_display_range, open_image, sample_scale
-from .stretch import LINEAR, ChannelStretch, Pixels, SampleScale, render_plane, statistics
+from ....node_sdk.samples import SampleScale, sample_scale
+from ...media.pixels import PixelFrame
+from .frames import Header, ImageHDU, default_display_range, open_image
+from .stretch import LINEAR, ChannelStretch, Pixels, render_plane, statistics
 
 _TARGETS = {"normal": 0.25, "strong": 0.75}
 
@@ -44,30 +45,23 @@ def _baseline_curves(
             del hdu.data
 
 
-def render_png(
+def render_pixels(
     path: Path,
     *,
     mode: str,
     linked: bool,
-    edge: int,
     baseline: Path | None = None,
     display_range: tuple[float, float] | None = None,
     baseline_range: tuple[float, float] | None = None,
-) -> tuple[bytes, int, int, bool]:
-    """Return PNG, source width and height, and whether baseline channels differ."""
+) -> tuple[PixelFrame, bool]:
+    """Return display pixels and whether baseline channels differ."""
     if mode != "none" and mode not in _TARGETS:
         raise ValueError("Unknown preview stretch mode")
-    if edge < 0:
-        raise ValueError("Preview edge must be nonnegative")
     target = _TARGETS.get(mode)
     curves = None
     independent = False
     with open_image(path) as hdu:
         height, width = hdu.shape[-2:]
-        size = width, height
-        if 0 < edge < max(size):
-            longest = max(size)
-            size = max(1, round(width * edge / longest)), max(1, round(height * edge / longest))
         if baseline is not None:
             curves, independent = _baseline_curves(baseline, _channels(hdu), baseline_range, linked, target)
         samples = _display_scale(hdu.header, display_range)
@@ -76,12 +70,11 @@ def render_png(
         try:
             if curves is None:
                 curves = (LINEAR,) if target is None else statistics(planes, samples, linked, target)
-            images = [
-                render_plane(plane, curves[min(index, len(curves) - 1)], size, top_down, samples) for index, plane in enumerate(planes)
-            ]
+            images = [render_plane(plane, curves[min(index, len(curves) - 1)], top_down, samples) for index, plane in enumerate(planes)]
         finally:
             del planes, hdu.data
-    image = Image.merge("RGB", images) if len(images) == 3 else images[0]
-    with BytesIO() as stream:
-        image.save(stream, "PNG", compress_level=3)
-        return stream.getvalue(), width, height, independent
+    if len(images) == 3:
+        frame = PixelFrame(width, height, 3, Image.merge("RGB", images).tobytes())
+    else:
+        frame = PixelFrame(width, height, 1, images[0].tobytes())
+    return frame, independent

@@ -112,7 +112,7 @@ def _fixture(tmp_path: Path) -> OptionalFixture:
     source_entry = entries[source.node_id]
     single_entry = entries[target.node_id]
     batch_entry = entries[target.node_id + "Batch"]
-    results = NodeResults(CacheSettings(minimum_free_bytes=0, preview_compute_factor=2))
+    results = NodeResults(CacheSettings(minimum_free_bytes=0))
     for node_id, entry in (("1", source_entry), ("2", single_entry), ("3", batch_entry)):
         path = tmp_path / node_id
         path.mkdir()

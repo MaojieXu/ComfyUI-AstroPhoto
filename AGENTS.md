@@ -71,7 +71,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 ## 文档与 Feature
 
 - 文档涵盖各级 AGENTS.md、README、docs、项目 Skill、当前 Feature。按需选取，规则只定义一次。运行时 MCP Skill 属产品契约，单独核实。变更同步受影响的消费者和说明。
-- 设计用 [feature-design](.agents/skills/feature-design/SKILL.md)，明确性能分析用 [performance-analysis](.agents/skills/performance-analysis/SKILL.md)。简单问答不串联加载。已有设计只核对变化。
+- Feature 设计默认 [Light](.agents/skills/feature-design/SKILL.md#选择深度)。主 Chat 和子代理从设计到实施、复测均沿用本批模式和[验证范围](docs/testing.md#选择验证范围)，用户最新要求优先。性能分析、测量和持续优化用 [performance-analysis](.agents/skills/performance-analysis/SKILL.md)。简单问答不串联加载。已有设计只核对变化。
 - 新增、迁移、注册节点或修改节点实现用 [node-registration](.agents/skills/node-registration/SKILL.md)。在画布使用已有节点不触发。
 - 按 [feature-lifespan](.agents/skills/feature-lifespan/SKILL.md) 维护获准记录，重构从[当前状态](.agents/notes/active/refactor/2026-12-16_AstroPhoto整体架构与业务重构/log.md)进入。notes 仅 Markdown，不主动检索历史或归档。
 - [项目复盘](.agents/skills/project-retrospective/SKILL.md)仅用户本人明确调用 `$project-retrospective` 时执行。禁止自动触发、提醒、为复盘额外读取历史或派工。
@@ -87,7 +87,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 
 ## 命令与验证
 
-- 具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行，无例外。公共 tests/ 不依赖具体 Software。Basic Nodes 暂停 CI 与发行。
+- 具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行。节点按[效果验收](docs/modules/software.md#测试结构)交付。公共 tests/ 不依赖具体 Software。Basic Nodes 暂停 CI 与发行。
 - 按[验证分级](docs/testing.md#选择验证范围)选最小反例，依赖就绪后集中检查。核实全部错误与警告。失败定向复测，保留必要复现环境。交付区分本次、复用、未测及用户验收。修改后给相关命令，闭环给全量及必需检查命令，不据此执行。
 
 ## 依赖管理
@@ -97,6 +97,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 ## Git 与协作
 
 - 修改前核对暂存、未暂存和未跟踪项，保护他人工作。共享配置、切分支和重启先核实影响。
+- 已有未跟踪或含未提交改动的文件优先原位增量修改，禁止分步删除再重建。整体替换前确保原内容可恢复，替换后核对未涉及部分。实验回退只撤销可归属本轮的差异，保留此前已接受的改动。归属不清先停。
 - 默认在当前分支开发，不擅自切换分支。
 - 未经用户明确授权，禁止创建本地或远端分支。
 - 提交或推送授权不包含创建分支的授权。

@@ -19,7 +19,7 @@ class NodeRunner:
         self.entries = {entry.node.node_id: entry for entry in register(BasicNodesBundle)}
         self.node_ids = {node_id: str(index) for index, node_id in enumerate(self.entries, 2)}
         types = ("FixtureSource", *self.entries)
-        self.cache = CanvasCache(root, CacheSettings(minimum_free_bytes=0, preview_compute_factor=2))
+        self.cache = CanvasCache(root, CacheSettings(minimum_free_bytes=0))
         self.cache.start(frozenset(types))
         nodes = [CacheNode(id="1", name="Inputs", type="FixtureSource")]
         nodes.extend(CacheNode(id=node, name=node_id, type=node_id) for node_id, node in self.node_ids.items())

@@ -1,15 +1,14 @@
 from collections.abc import Callable
 from importlib import import_module
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from PIL import Image
 
-from astrophoto.services.nodes.preview.display import render_png
+from astrophoto.services.media.pixels import PixelFrame
+from astrophoto.services.nodes.preview.display import render_pixels
 from astrophoto.services.nodes.preview.frames import image_size, integer_range, reduce_fits
 
 fits = import_module("astropy.io.fits")
@@ -26,27 +25,60 @@ def write_scaled_integer(path: Path, pixels: NDArray[np.int16], header: Any, sca
     write(path)
 
 
-def decode(png: bytes) -> NDArray[np.uint8]:
-    with Image.open(BytesIO(png)) as image:
-        assert image.format == "PNG"
-        return np.array(image, dtype=np.uint8)
+@pytest.mark.parametrize("factor", [1, 2])
+def test_working_float_preserves_signed_and_hdr_samples(tmp_path: Path, factor: int) -> None:
+    original = tmp_path / "hdr.fits"
+    working = tmp_path / "working.fits"
+    pixels = np.broadcast_to(np.array([-0.25, 0.5, 1.75])[:, None, None], (3, 6, 8))
+    write_fits(original, pixels)
+    reduce_fits(original, working, factor)
+    data, header = read_fits(working, header=True)
+    assert header["BITPIX"] == -32
+    np.testing.assert_allclose(data, pixels[:, ::factor, ::factor])
+
+
+def test_calibration_and_blank_survive_conversion(tmp_path: Path) -> None:
+    original = tmp_path / "calibrated.fits"
+    working = tmp_path / "working.fits"
+    write_scaled_integer(original, np.array([[-60, 1, -1]], dtype=np.int16), fits.Header({"BLANK": -1, "BUNIT": "K"}), 2)
+    reduce_fits(original, working, 1)
+    data, header = read_fits(working, header=True)
+    assert header["BITPIX"] == -32 and header["BUNIT"] == "K"
+    assert not {"BZERO", "BSCALE", "BLANK"}.intersection(header)
+    np.testing.assert_allclose(data, [[-20, 102, np.nan]])
+
+
+def test_physical_unit_prevents_unsigned_normalization(tmp_path: Path) -> None:
+    original = tmp_path / "temperature.fits"
+    working = tmp_path / "working.fits"
+    write_fits(original, np.array([[1, 32768]], dtype=np.uint16), header=fits.Header({"BUNIT": "K"}))
+    reduce_fits(original, working, 1)
+    data, header = read_fits(working, header=True)
+    assert header["BUNIT"] == "K"
+    np.testing.assert_array_equal(data, [[1, 32768]])
+
+
+def decode(frame: PixelFrame) -> NDArray[np.uint8]:
+    pixels = np.frombuffer(frame.data, dtype=np.uint8)
+    assert pixels.size == frame.width * frame.height * frame.channels
+    shape = (frame.height, frame.width, 3) if frame.channels == 3 else (frame.height, frame.width)
+    return pixels.reshape(shape)
 
 
 @pytest.mark.parametrize("top_down", [False, True])
-def test_linear_png_respects_scale_blank_and_row_order(tmp_path: Path, top_down: bool) -> None:
+def test_linear_pixels_respect_scale_blank_and_row_order(tmp_path: Path, top_down: bool) -> None:
     source = tmp_path / "scaled.fits"
     header = fits.Header({"BLANK": -1})
     if top_down:
         header["ROWORDER"] = "TOP-DOWN"
     write_scaled_integer(source, np.array([[0, 50, -1], [75, 100, 25]], dtype=np.int16), header, 2)
 
-    png, width, height, independent = render_png(source, mode="none", linked=True, edge=3, display_range=(100, 300))
-    assert (width, height, independent) == (3, 2, False)
-    expected = np.array([[0, 128, 0], [191, 255, 64]])
-    np.testing.assert_array_equal(decode(png), expected if top_down else expected[::-1])
-    reduced, width, height, _ = render_png(source, mode="none", linked=True, edge=2)
-    assert (width, height) == (3, 2)
-    assert decode(reduced).shape == (1, 2)
+    frame, independent = render_pixels(source, mode="none", linked=True, display_range=(100, 300))
+    assert (frame.width, frame.height, frame.channels, independent) == (3, 2, 1, False)
+    expected = np.array([[0, 128, 0], [191, 255, 64]], dtype=np.uint8)
+    displayed = expected if top_down else expected[::-1]
+    np.testing.assert_array_equal(decode(frame), displayed)
+    assert frame.data == displayed.tobytes()
 
 
 @pytest.mark.parametrize(("mode", "background"), [("normal", 64), ("strong", 191)])
@@ -56,21 +88,24 @@ def test_shared_baseline_and_channel_mismatch(tmp_path: Path, mode: str, backgro
     mono = np.array([[0.1, 0.2, 0.3]], dtype=np.float32)
     write_fits(baseline, mono * 2)
     write_fits(result, mono * 4)
-    png, _, _, independent = render_png(
-        result, mode=mode, linked=True, edge=0, baseline=baseline, display_range=(0, 4), baseline_range=(0, 2)
-    )
+    frame, independent = render_pixels(result, mode=mode, linked=True, baseline=baseline, display_range=(0, 4), baseline_range=(0, 2))
     assert not independent
-    assert decode(png)[0, 1] == background
-    shifted, _, _, _ = render_png(result, mode=mode, linked=True, edge=0, baseline=baseline, display_range=(0, 2), baseline_range=(0, 2))
+    assert (frame.width, frame.height, frame.channels) == (3, 1, 1)
+    assert decode(frame)[0, 1] == background
+    shifted, _ = render_pixels(result, mode=mode, linked=True, baseline=baseline, display_range=(0, 2), baseline_range=(0, 2))
     assert decode(shifted)[0, 1] > background
 
     rgb = tmp_path / "rgb.fits"
     write_fits(rgb, np.stack([mono, mono + 0.2, mono + 0.4]))
-    separated, _, _, independent = render_png(rgb, mode=mode, linked=False, edge=0, baseline=baseline)
-    linked, _, _, _ = render_png(rgb, mode=mode, linked=True, edge=0)
+    separated, independent = render_pixels(rgb, mode=mode, linked=False, baseline=baseline)
+    linked, _ = render_pixels(rgb, mode=mode, linked=True)
     assert independent
+    assert (separated.width, separated.height, separated.channels) == (3, 1, 3)
+    assert len(separated.data) == 9
+    assert separated.data[3:6] == bytes([background] * 3)
     np.testing.assert_array_equal(decode(separated)[0, 1], [background] * 3)
     assert np.unique(decode(linked)[0, 1]).size == 3
+    assert len(set(linked.data[3:6])) == 3
 
 
 @pytest.mark.parametrize(("pattern", "period"), [("RGGB", 2), ("GRBGGB" * 6, 6)])
@@ -124,9 +159,10 @@ def test_reduce_float_rgb_ignores_nonfinite_neighbors(tmp_path: Path) -> None:
 
     data, _ = read_fits(destination, header=True)
     np.testing.assert_array_equal(data[:, 0, 0], [0.25, 0.5, np.nan])
-    png, width, height, _ = render_png(destination, mode="none", linked=False, edge=0)
-    assert (width, height) == (1, 1)
-    np.testing.assert_array_equal(decode(png)[0, 0], [64, 128, 0])
+    frame, _ = render_pixels(destination, mode="none", linked=False)
+    assert (frame.width, frame.height, frame.channels) == (1, 1, 3)
+    assert frame.data == bytes([64, 128, 0])
+    np.testing.assert_array_equal(decode(frame)[0, 0], [64, 128, 0])
 
 
 @pytest.mark.parametrize(
@@ -150,8 +186,9 @@ def test_unsigned_display_and_fractional_wcs_strides(tmp_path: Path) -> None:
         {"CTYPE1": "LINEAR", "CTYPE2": "LINEAR", "CRPIX1": 3, "CRPIX2": 4, "CD1_1": 1, "CD1_2": 0.3, "CD2_1": 0.2, "CD2_2": 2}
     )
     write_fits(source, data, header=header)
-    png, _, _, _ = render_png(source, mode="none", linked=True, edge=0)
-    np.testing.assert_array_equal(decode(png)[0], [0, 64, 128, 191, 255])
+    frame, _ = render_pixels(source, mode="none", linked=True)
+    assert (frame.width, frame.height, frame.channels) == (5, 7, 1)
+    np.testing.assert_array_equal(decode(frame)[0], [0, 64, 128, 191, 255])
 
     wcs_warning: type[Warning] = import_module("astropy.utils.exceptions").AstropyUserWarning
     with pytest.warns(wcs_warning, match=r"NAXIS\d+ attribute is not updated"):

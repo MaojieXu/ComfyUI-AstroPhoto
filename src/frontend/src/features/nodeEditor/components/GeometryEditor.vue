@@ -143,7 +143,7 @@ function finish(event: PointerEvent) {
 
 watch([
   () => props.field.id, () => props.field.kind, () => props.field.value, () => props.field.disabled,
-  () => props.picture.url, () => props.picture.generation, () => size.value[0], () => size.value[1],
+  () => props.picture.data, () => props.picture.generation, () => size.value[0], () => size.value[1],
   () => props.fieldsOnly,
 ], () => {
   cancel()

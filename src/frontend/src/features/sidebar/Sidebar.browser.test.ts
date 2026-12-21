@@ -28,9 +28,9 @@ function render(width: number, locale: string, capabilities: Record<string, { av
     requests.push(route)
     if (route.includes('/software')) return Response.json({
       revision: init.method === 'PUT' ? 1 : 0,
-      items: [{ id: 'demo', enabled: init.method !== 'PUT', node_ids: ['node-18'],
+      items: [{ id: 'demo', enabled: init.method !== 'PUT', available: init.method !== 'PUT', node_ids: ['node-18'],
         name: { en: 'Test Bundle', zh: 'Test' }, description: { en: 'Sample', zh: 'Sample' },
-        groups: [{ name: { en: 'Tools', zh: 'Tools' }, count: 1 }] }],
+        external: null, groups: [{ name: { en: 'Tools', zh: 'Tools' }, count: 1, titles: [] }] }],
     })
     if (route.endsWith('/mcp')) return Response.json({
       status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null,

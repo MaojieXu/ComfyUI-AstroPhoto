@@ -5,6 +5,8 @@ import type { Host } from './types'
 import { picture, reference, type ReadImage, type Reference, type Results, type Receipt } from './nodeRender'
 import { runTrial, trialPrompt, type Operation } from './nodeTrial'
 
+export const NODE_PREVIEW_DEBOUNCE_MS = 50
+
 type Link = [string, number]
 type Graph = Record<string, Operation>
 type Context = {
@@ -86,28 +88,24 @@ export function readGraph(host: Pick<Host, 'rootGraphOrUndefined'>, definitions:
   return results
 }
 
-function release(image?: Picture) {
-  if (image) URL.revokeObjectURL(image.url)
-}
-
 export function previewSession(ctx: Context, viewer: Viewer) {
   const { node, host, zh, automatic, definitions } = ctx
   const state = reactive<ViewState>({
     expanded: false, inspector: false, sources: [], selected: viewer.default,
     comparison: viewer.compareInputs === false ? -1 : viewer.sources.findIndex(source => source.direction === 'input'),
-    frame: 0, count: 1, mode: 'normal', linked: true, busy: false, status: '', stale: false,
+    frame: 0, count: 1, mode: viewer.linearDisplay ? 'none' : 'normal', linked: true, busy: false, status: '', stale: false,
   })
   const text = (cn: string, en: string) => zh.value ? cn : en
   const visible = () => (state.expanded || state.inspector) && !ctx.disabled()
-  let native = false
   let waitingForInput = false
   let revision = 0
   let request: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let pendingTrial = Promise.resolve()
+  let displayedRequest: string | undefined
 
   function clear() {
-    release(state.image)
-    release(state.before)
+    displayedRequest = undefined
     state.image = state.before = undefined
   }
 
@@ -119,7 +117,6 @@ export function previewSession(ctx: Context, viewer: Viewer) {
 
   function close() {
     stop()
-    native = false
     state.inspector = false
     waitingForInput = false
     clear()
@@ -133,19 +130,18 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       && (!field.view || field.view === viewer.id) && (!field.relativeTo || field.relativeTo === port))
   }
 
-  async function load(compute: boolean, refresh = false, detect = false) {
+  async function load(compute: boolean, refresh = false, detect = false, openingInspector = false) {
     stop()
     const app = window.app
     const owner = host.extensionManager.workflow.activeWorkflow
     if (!visible() || !app || !node.graph || node.graph !== host.rootGraphOrUndefined) return
     const { signal } = request = new AbortController()
+    const previousTrial = pendingTrial
     const active = () => !signal.aborted && visible() && owner === host.extensionManager.workflow.activeWorkflow
       && !!node.graph && node.graph === host.rootGraphOrUndefined && node.graph.getNodeById(node.id) === node
     state.busy = true
     state.status = ''
     waitingForInput = false
-    let next: Picture | undefined
-    let before: Picture | undefined
     let producer: LGraphNode | null | undefined
     const snapshot = revision
     const regions = regionControl()
@@ -154,6 +150,8 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     // refresh in the editor must run the fit while continuing to show the input.
     const measure = refresh && regions && state.sources[state.selected]?.direction === 'input' && !!state.image
     try {
+      await previousTrial
+      if (!active()) return
       const canvas = await ctx.scope()
       const { output: graph } = await app.graphToPrompt()
       if (!active()) return
@@ -173,7 +171,9 @@ export function previewSession(ctx: Context, viewer: Viewer) {
           !!definitions.get(node.type)?.dynamicInputs)
         // Apply the detection policy to this copied prompt only, never the workflow.
         if (measure && filter) body.prompt[id].inputs[filter] = true
-        const trial = await runTrial(host.api, body, signal)
+        const trialRequest = runTrial(host.api, body, signal)
+        pendingTrial = trialRequest.then(() => undefined, () => undefined)
+        const trial = await trialRequest
         if (!active()) return
         results = trial.results
         entry = results.get(key)
@@ -201,15 +201,18 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       const edge = state.inspector && selected.direction === 'output' && comparison && link(op, comparison.port)
       const base = edge ? results.get(edge[0]) : undefined
       const baseline = edge && base ? reference(base, edge[1], frame) : undefined
+      // A shared baseline changes the rendered pixels even at the same generation.
+      const renderRequest = JSON.stringify([source, baseline, state.mode, state.linked])
+      const existing = openingInspector && !state.stale && displayedRequest === renderRequest ? state.image : undefined
+      let before: Picture | undefined
       if (baseline && base) {
-        before = await picture(ctx.read, baseline, undefined, state.mode, state.linked, signal, base.kind === 'output', native)
+        before = await picture(ctx.read, baseline, undefined, state.mode, state.linked, signal, base.kind === 'output')
       } else if (state.inspector && !comparison && selected.direction === 'output') {
         const mode = state.mode === 'none' ? 'normal' : 'none'
-        before = await picture(ctx.read, source, undefined, mode, state.linked, signal, entry.kind === 'output', native)
+        before = await picture(ctx.read, source, undefined, mode, state.linked, signal, entry.kind === 'output')
       }
-      next = await picture(ctx.read, source, baseline, state.mode, state.linked, signal, entry.kind === 'output', native)
+      const next = existing ?? await picture(ctx.read, source, baseline, state.mode, state.linked, signal, entry.kind === 'output')
       if (!active()) return
-      clear()
       if (regions && snapshot === revision) {
         const own = filter ? results.get(id) : selected.direction === 'output' ? entry
           : readGraph(host, definitions, graph, canvas, [id, 0]).get(id)
@@ -219,12 +222,12 @@ export function previewSession(ctx: Context, viewer: Viewer) {
           next.samplingSize = own.sampling_size
         }
       }
+      displayedRequest = renderRequest
       state.image = next
       state.before = before
       const prefix = next.formal ? text('正式 · ', 'Full · ') : ''
       state.status = prefix + next.width + '×' + next.height
       if (next.independent) state.status += text(' · 通道不同，独立拉伸', ' · Different channels, independent stretch')
-      next = before = undefined
       state.stale = false
     } catch (error) {
       if (!active()) return
@@ -242,8 +245,6 @@ export function previewSession(ctx: Context, viewer: Viewer) {
         state.status = text('预览失败，请刷新 · ', 'Preview failed. Refresh · ') + reason
       }
     } finally {
-      release(next)
-      release(before)
       if (!signal.aborted) state.busy = false
     }
   }
@@ -258,15 +259,10 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     inspect(value) {
       state.inspector = value
       if (!visible()) close()
-      else if (value) void load(!state.image)
+      else if (value) void load(!state.image, false, false, true)
       else {
         stop()
-        release(state.before)
         state.before = undefined
-        if (native) {
-          native = false
-          void load(false)
-        }
       }
     },
     select(index) {
@@ -284,11 +280,6 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     },
     frame(index) { state.frame = index; clear(); void load(true) },
     display(mode, linked) { state.mode = mode; state.linked = linked; void load(false) },
-    native() {
-      if (native) return
-      native = true
-      void load(false)
-    },
     refresh() { void load(true, true) },
     detectRegions() { void load(true, true, true) },
   }
@@ -307,7 +298,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
         const filter = control.regions?.autoFilter
         if (filter && automatic.value && visible() && !host.configuringGraph
           && node.widgets?.some(widget => widget.name === filter && widget.value === true)) {
-          timer = setTimeout(() => { if (automatic.value) void load(true, true) }, 300)
+          timer = setTimeout(() => { if (automatic.value) void load(true, true) }, NODE_PREVIEW_DEBOUNCE_MS)
         }
       }
       return
@@ -319,8 +310,18 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     if (visible() && (waitingForInput || automatic.value) && !host.configuringGraph) {
       timer = setTimeout(() => {
         if (waitingForInput || automatic.value) void load(true)
-      }, 300)
+      }, NODE_PREVIEW_DEBOUNCE_MS)
     }
   }
-  return { state, actions, changed, close, display: () => load(false) }
+
+  function invalidate() {
+    revision++
+    stop()
+    clear()
+    state.status = ''
+    state.stale = true
+    if (visible() && automatic.value && !host.configuringGraph) void load(true)
+  }
+
+  return { state, actions, changed, invalidate, close, display: () => load(false) }
 }

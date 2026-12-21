@@ -10,13 +10,17 @@ import SettingsPage from './SettingsPage.vue'
 
 const values = {
   conversion_workers: 4, conversion_memory_bytes: 2 ** 31, max_decoded_bytes: 2 ** 29,
-  hover_enabled: true, node_auto_preview: true, hover_delay_ms: 120, max_edge: 512, cache_bytes: 2 ** 25,
+  hover_enabled: true, node_auto_preview: true, hover_delay_ms: 120, preview_compute_factor: 2, max_edge: 512, cache_bytes: 2 ** 25,
   data_home: 'D:/' + 'TestFolder'.repeat(18), mcp_port: 8765,
 }
 const data = {
   revision: 0, values, effective: values, defaults: values, pixel_limit: 2 ** 29,
   sources: Object.fromEntries(Object.keys(values).map(k => [k, 'default'])),
-  choices: { ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, [v]])), max_edge: [512, 2048, 4096, 8192, 0] },
+  choices: {
+    ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, [v]])),
+    max_edge: [512, 2048, 4096, 8192, 0],
+    preview_compute_factor: [1, 2, 4, 8, 16, 32],
+  },
   restart_required: [], storage: { free: 1234, total: 3456, registered: 0 },
 }
 
@@ -32,7 +36,7 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     if (init.method === 'PATCH') {
       writes.push(JSON.parse(String(init.body)))
       if (remote.revision) return Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
-      remote = { ...data, revision: 1, values: { ...values, hover_enabled: false, node_auto_preview: false, max_edge: 0 } }
+      remote = { ...data, revision: 1, values: { ...values, hover_enabled: false, node_auto_preview: false, preview_compute_factor: 1 } }
       return Response.json(remote)
     }
     return Response.json(remote)
@@ -96,16 +100,17 @@ it.each(['zh', 'en'])('edits preferences at changing sidebar widths (%s)', async
     const automatic = root.querySelector<HTMLElement>('#env-node-auto-preview')!
     expect(automatic.getAttribute('aria-checked')).toBe('true')
     automatic.click()
-    await page.elementLocator(root.querySelector<HTMLElement>('#env-max_edge')!).click()
-    for (const edge of ['2048 px', '4096 px', '8192 px'])
-      await expect.element(page.getByRole('option', { name: edge, exact: true })).toBeVisible()
+    expect(root.querySelector('#env-max_edge')).toBeNull()
+    await page.elementLocator(root.querySelector<HTMLElement>('#env-preview_compute_factor')!).click()
+    for (const factor of ['1/2', '1/4', '1/8', '1/16', '1/32'])
+      await expect.element(page.getByRole('option', { name: factor, exact: true })).toBeVisible()
     await page.getByRole('option', { name: locale === 'zh' ? '全分辨率' : 'Full resolution', exact: true }).click()
     await nextTick()
     expect(save.disabled).toBe(false)
     save.click()
     await vi.waitFor(() => expect(owner.state.value.snapshot?.preview?.hover_enabled).toBe(false))
-    expect(owner.state.value.snapshot?.preview).toMatchObject({ node_auto_preview: false, max_edge: 0 })
-    expect(writes).toEqual([{ expected_revision: 0, changes: { hover_enabled: false, node_auto_preview: false, max_edge: 0 } }])
+    expect(owner.state.value.snapshot?.preview).toMatchObject({ node_auto_preview: false, preview_compute_factor: 1, max_edge: 512 })
+    expect(writes).toEqual([{ expected_revision: 0, changes: { hover_enabled: false, node_auto_preview: false, preview_compute_factor: 1 } }])
     expect(save.disabled).toBe(true)
     const port = root.querySelector<HTMLInputElement>('#env-port')!
     port.value = '65536'

@@ -1,11 +1,13 @@
-import { loadSoftware, managedNodeTypes, software } from '@/api/software'
+import {
+  loadSoftware, managedNodeTypes, parseSoftwareChanged, software, type SoftwareChanged,
+} from '@/api/software'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
 import NodeResourceControls from '@/features/nodeEditor/components/NodeResourceControls.vue'
 import NodeSourcePicker from '@/features/assets/components/NodeSourcePicker.vue'
 import NodeImportSettings from '@/features/assets/components/NodeImportSettings.vue'
 import TaskDetailDialog from '@/features/tasks/components/TaskDetailDialog.vue'
 import {
-  mountNode, restoreViews, bindReceipts, invalidateLibraryViews, displayNodePreview, type ResourceAccess,
+  mountNode, restoreViews, bindReceipts, invalidateLibraryViews, invalidateNodePreviews, displayNodePreview, type ResourceAccess,
 } from '@/host/widgets/mount'
 import { nodeDefinition } from '@/host/widgets/bindings'
 import { createViewWidget, needsView, viewName, viewType } from '@/host/widgets/registration'
@@ -26,6 +28,7 @@ import { sidebarLabel } from '@/i18n'
 import { mountSidebar } from '@/features/sidebar/mountSidebar'
 
 const id = 'astrophoto.sidebar'
+
 export function registerExtension(host: Host, client: ApiClient) {
   const catalog = catalogSource(nodeCatalog(client.transport))
   let cache: ReturnType<typeof observeCanvases> | undefined
@@ -74,8 +77,8 @@ export function registerExtension(host: Host, client: ApiClient) {
       watch(() => runtime.state.value.snapshot?.preview, (preview, previous) => {
         if (!preview) return
         automatic.value = preview.node_auto_preview
-        if (previous && preview.max_edge !== previous.max_edge)
-          for (const node of host.rootGraphOrUndefined?.nodes ?? []) displayNodePreview(node)
+        if (previous && preview.preview_compute_factor !== previous.preview_compute_factor)
+          invalidateNodePreviews(host)
       })
       sync.checkIdentity()
       watch(() => sync.changeCount('library'), () => invalidateLibraryViews(host))
@@ -92,12 +95,12 @@ export function registerExtension(host: Host, client: ApiClient) {
           return result.names
         },
       }
-      read = async (source, baseline, mode, linked, signal, native) => {
+      read = async (source, baseline, mode, linked, signal) => {
         if (runtime.state.value.phase !== 'ready') await runtime.refresh()
         const target = runtime.availableStorageTarget('canvas_cache')
         if (!target) throw new Error('Canvas cache unavailable')
         return runtime.client.binary('/nodes/render', {
-          target, signal, body: { source, baseline, mode, linked, native }, timeoutMs: native || runtime.state.value.snapshot?.preview?.max_edge === 0 ? null : 30000, cache: 'no-store',
+          target, signal, body: { source, baseline, mode, linked }, timeoutMs: null, cache: 'no-store',
         })
       }
       cache = observeCanvases(host, async body => {
@@ -116,8 +119,19 @@ export function registerExtension(host: Host, client: ApiClient) {
       })
       // The extension outlives the sidebar, including reconnects while it is closed.
       host.api.addEventListener('reconnected', catalog.invalidate)
-      const refreshSoftware = () => loadSoftware(runtime).catch(error => console.warn('AstroPhoto software', error))
-      host.api.addCustomEventListener('astrophoto.software', refreshSoftware)
+      const refreshSoftware = () => loadSoftware(runtime).then(() => undefined)
+        .catch(error => console.warn('AstroPhoto software', error))
+      host.api.addCustomEventListener('astrophoto.software', ({ detail }: CustomEvent<unknown>) => {
+        let change: SoftwareChanged
+        try {
+          change = parseSoftwareChanged(detail)
+        } catch {
+          return
+        }
+        if (runtime.state.value.snapshot?.runtime_id !== change.runtimeId) return
+        if (change.programChanged) invalidateNodePreviews(host)
+        void refreshSoftware()
+      })
       installBridge(host.api, runtime, cache.schedule, refreshSoftware, nodePreviewBridge(host, producers, cache.scope, id => {
         const node = host.rootGraphOrUndefined?.getNodeById(id as LGraphNode['id'])
         if (node) displayNodePreview(node)

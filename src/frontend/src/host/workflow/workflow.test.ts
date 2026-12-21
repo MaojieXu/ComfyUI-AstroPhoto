@@ -225,7 +225,7 @@ it('keeps managed software unavailable during a failed status refresh and allows
   const name = { en: 'Demo', zh: 'Demo' }
   managedNodeTypes.add('Demo')
   software.value = parseSoftware({ revision: 1, items: [
-    { id: 'demo', name, description: name, enabled: false, node_ids: ['Demo'], groups: [] },
+    { id: 'demo', name, description: name, enabled: false, available: false, external: null, node_ids: ['Demo'], groups: [] },
   ] })
   expect(await run('list_node', { limit: 1 })).toMatchObject({ data: { total: 0, types: [] } })
   await expect(run('get_node_definition', { type: 'Demo' })).rejects.toThrow('SOFTWARE_DISABLED')
@@ -240,7 +240,7 @@ it('keeps managed software unavailable during a failed status refresh and allows
   expect(await run('list_node', {})).toMatchObject({ data: { total: 0 } })
   await expect(run('get_node_definition', { type: 'Demo' })).rejects.toThrow('SOFTWARE_DISABLED')
   software.value = parseSoftware({ revision: 2, items: [
-    { id: 'demo', name, description: name, enabled: true, node_ids: ['Demo'], groups: [] },
+    { id: 'demo', name, description: name, enabled: true, available: true, external: null, node_ids: ['Demo'], groups: [] },
   ] })
   expect(await run('list_node', {})).toMatchObject({ data: { total: 1 } })
 })

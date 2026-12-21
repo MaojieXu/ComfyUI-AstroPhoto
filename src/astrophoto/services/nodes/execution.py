@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,8 @@ from ...node_sdk import Geometry, Input, NodeContext, Output, Parameter, Rect, R
 from ...node_sdk.ports import resolve_display_range
 from ...storage.media.reading import inspect
 from ..media.runtime import MediaRuntime
-from .preview.frames import image_size, integer_range, open_image, reduce_fits
+from ..software import Program
+from .preview.frames import image_size, needs_conversion, open_image, reduce_fits, working_range
 from .preview.geometry import map_points, map_rect, map_regions, parse_selection
 from .results import Kind, NodeResult, NodeResults, ResultInfo
 
@@ -87,19 +88,25 @@ class _InputFrame:
     path: Path
     kind: Kind
     info: ResultInfo
+    original_path: Path | None = None
 
     def prepare(self, target: Path, scale: int) -> tuple[Path, Geometry, tuple[float, float] | None]:
         original = self.info.original_size
         full = self.kind == "output" or self.info.unscaled_source
         bounds = self.info.display_range
-        if full and original and bounds:
+        convert = False
+        if self.original_path is not None:
+            current = image_size(self.path)
+            return self.path, Geometry(original or current, current), bounds
+        if full and original:
             current = original
         else:
             with open_image(self.path) as hdu:
                 height, width = hdu.shape[-2:]
                 current = (width, height)
-                bounds = bounds or integer_range(hdu.header)
-        if full and scale > 1:
+                bounds = bounds or working_range(hdu.header)
+                convert = needs_conversion(hdu.header)
+        if full and (scale > 1 or convert):
             reduce_fits(self.path, target, scale)
             return target, Geometry(original or current, image_size(target)), bounds
         return self.path, Geometry(original or current, current), bounds
@@ -113,9 +120,13 @@ def _original_size(size: tuple[int, int], reference: Geometry | None) -> tuple[i
     return size
 
 
-def _source_size(path: Path, factor: int) -> tuple[int, int]:
+def _output_size(path: Path, factor: int) -> tuple[int, int]:
     with open_image(path) as hdu:
+        if needs_conversion(hdu.header):
+            raise ValueError("Node output must be unscaled float32 FITS (BITPIX=-32)")
         height, width = hdu.shape[-2:]
+        if factor == 1:
+            return width, height
         original_width, original_height = hdu.header.get("APORIGW"), hdu.header.get("APORIGH")
         if type(original_width) is int and type(original_height) is int and original_width >= width and original_height >= height:
             return original_width, original_height
@@ -132,6 +143,8 @@ def execute_node(
     interrupt: Callable[[], None] | None = None,
     media: MediaRuntime | None = None,
     readonly: bool = False,
+    program: Program | None = None,
+    preview_compute_factor: int = 2,
 ) -> Publication:
     definition = entry.node
     backend = definition.backend
@@ -158,6 +171,10 @@ def execute_node(
             raise ValueError("Invalid input or canvas")
         sources[field] = refs
     parameter_key = tuple(params.values())
+    if entry.bundle.external:
+        if program is None:
+            raise ValueError("External program is not configured")
+        parameter_key += (program,)
     full_key = (definition.node_id, tuple(sources.values()), parameter_key)
     key: object = full_key
     selection = supplied.get("astrophoto_frame", -1) if batch is not None and preview else -1
@@ -176,7 +193,10 @@ def execute_node(
     if members_to_read and not media:
         raise ValueError("Managed storage unavailable")
     managed = resolve_members(media, members_to_read) if members_to_read and media else {}
-    if selection >= 0:
+    scale = preview_compute_factor if preview else 1
+    if scale > 1:
+        key = (key, scale)
+    if selection >= 0 and scale == 1:
         full = results.lookup(canvas, node, full_key, node_type=definition.node_id, formal_only=True)
         # A multi-frame receipt omits region diagnostics. A frame preview needs its own report.
         needs_report = frame_count > 1 and any(
@@ -196,17 +216,35 @@ def execute_node(
     kind: Kind = "preview" if preview else "output"
     missing_inputs = tuple(field for field, refs in sources.items() if not refs)
     # Only a source prepares reduced pixels. Transforms consume the delivered geometry.
-    factor = results.settings.preview_compute_factor if preview and not any(sources.values()) else 1
+    factor = scale if not any(sources.values()) else 1
     with ExitStack() as resources:
-        inputs = {
-            field: tuple(
-                _InputFrame(managed[ref], "output", ResultInfo())
-                if isinstance(ref, AssetMember)
-                else _InputFrame(*resources.enter_context(results.acquire_with_info(ref, formal=not preview)))
-                for ref in refs
-            )
-            for field, refs in sources.items()
-        }
+        inputs: dict[Input[Any], tuple[_InputFrame, ...]] = {}
+        for field, refs in sources.items():
+            input_frames = []
+            for ref in refs:
+                if isinstance(ref, AssetMember):
+                    input_frames.append(_InputFrame(managed[ref], "output", ResultInfo()))
+                else:
+                    path, source_kind, info = resources.enter_context(results.acquire_with_info(ref, formal=not preview))
+                    if source_kind == "output" or info.unscaled_source:
+                        if interrupt:
+                            interrupt()
+                        convert = False
+                        if info.unscaled_source or info.original_size is None:
+                            with open_image(path) as hdu:
+                                height, width = hdu.shape[-2:]
+                                convert = needs_conversion(hdu.header)
+                                info = replace(
+                                    info,
+                                    original_size=info.original_size or (width, height),
+                                    display_range=working_range(hdu.header) or info.display_range,
+                                )
+                        if scale > 1 or convert:
+                            working = resources.enter_context(results.acquire_reduced(ref, scale))
+                            input_frames.append(_InputFrame(working, source_kind, info, original_path=path))
+                            continue
+                    input_frames.append(_InputFrame(path, source_kind, info))
+            inputs[field] = tuple(input_frames)
         estimate = sum(frame.path.stat().st_size for frames in inputs.values() for frame in frames)
         with results.begin(canvas, node, kind, key, estimate, node_type=definition.node_id) as run:
 
@@ -216,8 +254,7 @@ def execute_node(
                 if interrupt:
                     interrupt()
 
-            env = entry.bundle.get_env()
-            scale = results.settings.preview_compute_factor if preview else 1
+            env = entry.bundle.external.create(program.path) if program and entry.bundle.external else entry.bundle.get_env()
             prepared: dict[Input[Any], tuple[tuple[Path, Geometry, tuple[float, float] | None], ...]] = {}
             for field, members in inputs.items():
                 prepared_members = []
@@ -243,8 +280,10 @@ def execute_node(
                     path, geometry[field], bounds = frames[current]
                     if bounds is not None:
                         input_ranges[field] = bounds
-                    if field.kind == "image" and path != inputs[field][current].path:
-                        range_sources[field] = inputs[field][current].path
+                    if field.kind == "image":
+                        original_path = inputs[field][current].original_path or inputs[field][current].path
+                        if scale > 1 and path != original_path:
+                            range_sources[field] = original_path
                     values[field] = tuple(p for p, _, _ in frames) if field.kind == "sequence" else path
                 crops, original_regions = _geometry_parameters(entry, values, geometry)
                 outputs: dict[Output, tuple[Path, ...]] = {}
@@ -275,17 +314,17 @@ def execute_node(
                 for port, paths in outputs.items():
                     for path in paths:
                         placement, mapped = crops.get(port, (None, None))
+                        size = _output_size(path, factor if placement is None else 1)
                         if placement is not None:
-                            size = image_size(path)
                             if mapped != size:
                                 raise ValueError(f"Crop output {port.id} has dimensions {size}, expected {mapped}")
                             original_size = (placement[2], placement[3])
                         elif preview and port in context.output_sizes:
                             original_size = context.output_sizes[port]
                         elif factor > 1:
-                            original_size = _source_size(path, factor)
+                            original_size = size
                         else:
-                            original_size = _original_size(image_size(path), geometry.get(reference) if reference else None)
+                            original_size = _original_size(size, geometry.get(reference) if reference else None)
                         run.metadata[path.stem] = ResultInfo(
                             original_size,
                             resolve_display_range(port.display_range, context) or inherited,

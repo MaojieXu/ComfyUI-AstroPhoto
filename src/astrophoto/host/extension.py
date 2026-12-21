@@ -19,7 +19,7 @@ from ..mcp.lifecycle import Listener
 from ..services.environment import Environment
 from ..services.workflow import WorkflowBridge
 from ..storage.layout import StorageLayout
-from .events import publish_activity, publish_change
+from .events import publish_activity, publish_change, publish_software
 
 _APPLICATION = web.AppKey("astrophoto.application", Application)
 
@@ -88,7 +88,8 @@ def load_extension(
         services=services,
         publish_change=partial(publish_change, server.send_sync),
     )
-    application.software.notify = partial(server.send_sync, "astrophoto.software", {})
+
+    application.software.notify = partial(publish_software, server.send_sync, application.runtime.runtime_id)
     if listener_factory:
         if trusted and services is None:
             application.workflow = WorkflowBridge(server.send_sync, lambda sid: sid in server.sockets)

@@ -136,9 +136,11 @@ def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tupl
         samples = _display_scale(frame.hdu.header, frame.bounds())
         computed = curves or ((LINEAR,) if target is None else statistics(planes, samples, request.linked, target))
         rendered = [
-            render_plane(plane, computed[min(index, len(computed) - 1)], size, frame.top_down, samples, float32=True)
+            render_plane(plane, computed[min(index, len(computed) - 1)], frame.top_down, samples, float32=True)
             for index, plane in enumerate(planes)
         ]
+        if rendered[0].size != size:
+            rendered = [channel.resize(size, Image.Resampling.BILINEAR) for channel in rendered]
         panel = Image.merge("RGB", rendered) if len(rendered) == 3 else rendered[0]
         image.paste(panel, position)
         port, separator, frame_index = frame.ref.port.rpartition(".")

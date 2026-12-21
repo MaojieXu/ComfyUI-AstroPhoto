@@ -1,13 +1,46 @@
+import asyncio
+from base64 import b64decode
 from contextlib import ExitStack
+from io import BytesIO
 
 import numpy as np
 import pytest
 from astropy.io import fits
+from PIL import Image
 
-from astrophoto.schemas.node_preview import ComparePreview, CropPreview, InspectPreview
+from astrophoto.core.config.cache import CacheSettings
+from astrophoto.mcp.discovery import ImageReply
+from astrophoto.mcp.entrypoints import Entry
+from astrophoto.schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview
+from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
 from astrophoto.services.nodes.preview.frames import open_image
-from astrophoto.services.nodes.preview.observation import Frame, _observe
+from astrophoto.services.nodes.preview.observation import Frame, _observe, observe
 from astrophoto.services.nodes.results import NodeResult, ResultInfo
+
+
+def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
+    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache.start(frozenset({"Test"}))
+    try:
+        canvas = cache.sync(CanvasSnapshot(canvas="Preview", nodes=[CacheNode(name="Test", id="1", type="Test")])).canvas_id
+        with cache.results.begin(canvas, "1", "preview", (), 0, node_type="Test") as run:
+            fits.writeto(run.work.output("image", "frame.fits"), np.array([[0, 1], [1, 0]], dtype=np.float32))
+        png, panels = observe(cache.results, [run.ref("image")], FullPreview(canvas_id=canvas, node_id=1, stretch="none"))
+        entry = Entry(
+            name="call_tool",
+            parameters={},
+            parameter_fields=lambda _: frozenset(),
+            invoke=lambda _: ImageReply(png, {"generation": panels[0].generation}),
+        )
+        reply = asyncio.run(entry.run({}))
+        assert reply.structured_content == {"generation": run.ref("image").generation}
+        image = reply.content[0]
+        assert image.type == "image" and image.mime_type == "image/png"
+        with Image.open(BytesIO(b64decode(image.data))) as decoded:
+            assert decoded.format == "PNG"
+            np.testing.assert_array_equal(np.asarray(decoded), [[255, 0], [0, 255]])
+    finally:
+        cache.close()
 
 
 def test_preview_panel_geometry_and_pixels(tmp_path):

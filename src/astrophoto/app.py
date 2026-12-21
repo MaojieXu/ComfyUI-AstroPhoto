@@ -179,6 +179,7 @@ class Application[T]:
             raise asyncio.CancelledError
 
     def _release(self) -> None:
+        self.software.close()
         if self._cache is not None:
             self._cache.close()
             self._cache = None

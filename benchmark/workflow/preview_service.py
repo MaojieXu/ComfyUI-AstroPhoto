@@ -16,6 +16,7 @@ from astrophoto.core.config.preview import PreviewSettings
 from astrophoto.database.models import ManagedFile
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.assets.preview import AssetPreviewService
+from astrophoto.services.media.pixels import PixelFrame
 from benchmark.support.async_bridge import AsyncBridge
 from benchmark.support.media import create_media, import_inline
 from benchmark.support.scenario import Scenario, ScenarioContext
@@ -124,7 +125,7 @@ def run(context: ScenarioContext) -> None:
                                             assets[0]["file_id"],
                                         )
                                     )
-                                    phases["returned_bytes"] = len(output)
+                                    phases["returned_bytes"] = len(output.data)
                                     record_cache()
                                     return output
                                 if label == "preview-rapid-switch":
@@ -139,7 +140,7 @@ def run(context: ScenarioContext) -> None:
                                         )
                                         for position in order
                                     ]
-                                    phases["returned_bytes"] = sum(len(item) for item in outputs)
+                                    phases["returned_bytes"] = sum(len(item.data) for item in outputs)
                                     record_cache()
                                     return outputs
                                 if label == "preview-cancelled":
@@ -173,17 +174,16 @@ def run(context: ScenarioContext) -> None:
                                     )
 
                                 outputs = bridge.run(concurrent())
-                                phases["returned_bytes"] = sum(len(item) for item in outputs)
+                                phases["returned_bytes"] = sum(len(item.data) for item in outputs)
                                 record_cache()
                                 return outputs
 
                         def validate(outputs) -> None:
                             if isinstance(outputs, str):
                                 assert outputs == "cancelled" and not service._cache
-                            elif isinstance(outputs, bytes):
-                                assert outputs.startswith(b"\xff\xd8")
                             else:
-                                assert outputs and all(output.startswith(b"\xff\xd8") for output in outputs)
+                                frames = [outputs] if isinstance(outputs, PixelFrame) else outputs
+                                assert frames and all(len(f.data) == f.width * f.height * f.channels > 0 for f in frames)
                                 if label == "preview-concurrent-wait":
                                     assert all(output == outputs[0] for output in outputs)
                             assert service._size <= service.settings.cache_bytes

@@ -10,7 +10,7 @@
 
 ## 测试所有权
 
-**凡涉及具体 Software 的测试，一律放在 `src/astrophoto_software/<软件名>/tests/`，独立维护、独立运行。** 注册、发行、真实宿主、跨模块集成、前端控件、性能和压力场景均无例外。测试工具、执行进程和调用链长度不改变归属。
+**凡涉及具体 Software 的测试，一律放在 `src/astrophoto_software/<软件名>/tests/`，独立维护、独立运行。** 节点验收按[软件测试结构](modules/software.md#测试结构)执行。
 
 按以下顺序确定落点，命中后无需继续判断。
 
@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | 公共 Python 模块 | `tests/` | `unit/<模块>/`、`integration/<模块>/`、`contract/<协议>/`、`packaging/` |
 | 公共前端 | `src/frontend/` | `src/` 下就近编写 `*.test.ts`，`tests/` 下按需使用 `integration/`、`e2e/`、`support/` 和 `setup.ts` |
-| 具体 Software | `src/astrophoto_software/<软件名>/tests/` | `unit/`、`integration/`、`contract/`、`frontend/`、`e2e/`、`performance/` |
+| 具体 Software | `src/astrophoto_software/<软件名>/tests/` | `unit/`、`contract/`、`frontend/`、`performance/` |
 
 例如 HTTP 写入 SQLite 后回读记录放在 `tests/integration/api/`，验证客户端依赖的响应结构放在 `tests/contract/http/`。Python 用例命名为 `test_<行为>.py`，Vitest 用例命名为 `<行为>.test.ts`。
 
@@ -43,10 +43,10 @@
 | --- | --- |
 | 公共注册器拒绝两个同 ID 的最小声明 | `tests/unit/nodes/` |
 | 高斯降噪在不同预览倍率下正确换算半径 | `basic_nodes/tests/unit/nodes/` |
-| 裁剪节点在宿主注册后能通过 MCP 预览 | `basic_nodes/tests/integration/` |
+| 裁剪节点的端口和参数声明符合预期 | `basic_nodes/tests/contract/` |
 | 入库接口收到无效字段时返回对应错误 | `tests/contract/http/` |
 | 通用打包器拒绝包含测试数据的构件 | `tests/packaging/`，使用独立构件样本 |
-| 发行包能导入指定 Software 并注册预期节点 | 该 Software 的 `tests/integration/` |
+| 单独测量某个 Software 的执行耗时 | 该 Software 的 `tests/performance/` |
 
 上表给出归属规则。判断现有用例时还需沿调用链检查间接依赖，不能仅凭目录或导入语句断定已完成隔离。
 
@@ -116,7 +116,7 @@
 
 ### 跨模块端到端测试
 
-按用户入口组织关键流程。前端和 MCP 入口分别验证操作可达，后端结果可作为同一用例的最终断言。收到任务 ID 仅表示已受理。记录实际使用的宿主、客户端和最终可读取的产物。依赖具体 Software 时，整条流程归对应 Software，见 [Software 测试结构](modules/software.md#测试结构)。
+按用户入口组织关键流程。前端和 MCP 入口分别验证操作可达，后端结果可作为同一用例的最终断言。收到任务 ID 仅表示已受理。记录实际使用的宿主、客户端和最终可读取的产物。公共流程使用独立夹具。
 
 ### 跨阶段验收
 
@@ -134,7 +134,7 @@
 
 ### 专项测试
 
-环境配置使用仓库根的 `.venv/Scripts/python.exe -m pytest -q tests/contract/http/test_environment.py tests/integration/services/test_environment.py tests/contract/http/test_status.py tests/contract/http/test_asset_preview.py`。临时目录覆盖 A→B→A、锁冲突、故障写入、旧计划与已入队任务；使用生成的 FITS 核对 JPEG 尺寸。在 src/frontend 执行 `pnpm test EnvironmentPage runtimeStatus AssetImagePreview AssetPreviewCard AssetImport`，含中英文 320、420、760 px Chromium。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
+环境配置使用仓库根的 `.venv/Scripts/python.exe -m pytest -q tests/contract/http/test_environment.py tests/integration/services/test_environment.py tests/contract/http/test_status.py tests/contract/http/test_asset_preview.py`。临时目录覆盖 A→B→A、锁冲突、故障写入、旧计划与已入队任务；使用生成的 FITS 核对 UInt8 预览矩阵尺寸。在 src/frontend 执行 `pnpm test EnvironmentPage runtimeStatus AssetImagePreview AssetPreviewCard AssetImport`，含中英文 320、420、760 px Chromium。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
 
 专项风险可跨层验证。回归时复用已有用例，避免另建重复套件。
 
@@ -149,8 +149,9 @@
 | --- | --- | --- |
 | 正确性测试 | 批量导入后，成功记录与落盘文件逐一对应 | 常规用例进入 CI，按业务断言判定通过或失败 |
 | 性能评估 | 同一批 FITS 使用不同线程数时，吞吐量和峰值内存如何变化 | 按需独立运行，核对结果一致后比较指标，不进入常规 CI |
+| 端到端性能验收 | 调整参数到目标画布绘制 | 按授权在真实入口关联同一次操作的事件。专项测试通过只证明行为，局部提速不能推算整体收益 |
 
-公共基准按[被测边界](../benchmark/README.md#分层与入口)组织，统一入口和报告见[基准指南](../benchmark/README.md#统一-cli)。用户要求定位业务性能、比较方案或判断回归时按 [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) 执行。具体 Software 的实验、压力脚本、夹具和样本归该软件 tests/performance/，独立运行。测试套件自身的慢用例优先看 pytest --durations。
+公共基准按[被测边界](../benchmark/README.md#分层与入口)组织，统一入口和报告见[基准指南](../benchmark/README.md#统一-cli)。用户要求定位业务性能、比较方案或判断回归时按 [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) 执行。具体 Software 按[实验归属](../benchmark/README.md#实验归属与资源)独立运行。测试套件自身的慢用例优先看 pytest --durations。
 
 ## 编写与清理
 
@@ -169,7 +170,7 @@
 - 同一规则优先在最直接的一层验证。上层只补充跨边界风险，避免把全部参数组合在每一层重复执行。替身必须来自当前可产生的状态。组件可模拟文件缺失，但另需证明真实文件页能返回 missing。重试复用原操作号。失败注入先证明已到达目标步骤，再看独立连接、目录内容、任务回执和通知。 对恢复逻辑，在真实写入者完成关键步骤后中断，检查落库事实和第二次恢复。手工拼出的理想记录只能证明读取分支。
 - 判断重复时比较触发条件、经过的真实边界和能捕获的错误。移除一条后，若仍有断言能在相同故障下失败，可考虑合并。若会漏掉某个协议、事务或浏览器特有的错误，应保留该差异。测试行数、覆盖率和实现比例只用于定位复核范围。
 - 使用参数化覆盖同类输入。按[源码规模与职责](development.md#源码规模与职责)对照同层用例，按独立行为、故障场景或夹具生命周期拆分。避免按行数截断同一场景、重复搭建环境或删除有效断言。
-- 删除功能或替换设计时同步删除专属用例、夹具和失效调用。混合用例保留仍有独立价值的断言。 断言与已确认需求冲突时，先用最小反例判定是测试失效还是实现错误。改掉错误预期，保留能暴露偏差的独立断言。
+- 删除功能或替换设计时同步删除专属用例、夹具和失效调用。混合用例保留仍有独立价值的断言。断言与已确认需求冲突时，先用最小反例判定是测试失效还是实现错误。改掉错误预期，保留能暴露偏差的独立断言。 例如浏览器预览从 PNG 改为像素矩阵后，用 [PixelCanvas 用例](../src/frontend/src/shared/components/image/PixelCanvas.browser.test.ts)读回首尾像素。每次绘制 256 行时，3 × 257 的图像能暴露尾行遗漏，互异的 RGB 值能暴露通道错位。MCP 仍输出 PNG，保留对应解码断言。
 - 不为文档导航、模板或历史格式建测试。验证实际 HTTP、MCP、翻译和发行行为。仅在重复工作有成本或回归风险时，除结果外再断言边界工作量，如补选后的上传次数、重复解码次数。不要锁定内部函数调用顺序、源码文本或第三方实现。
 
 ### 夹具与数据
@@ -193,7 +194,14 @@
 
 ### 选择验证范围
 
-明确实施时默认可执行专项检查、类型检查、静态检查和必要前端构建；全量、依赖安装、压力负载和真实业务写入另行授权。按影响选择能发现错误的最小范围，无需逐级执行。前端、后端与 MCP 使用同一分级。即使只改一行权限策略，也要考虑所有受影响的入口。用户指定的验收项和[操作授权](../AGENTS.md#沟通与协作)始终有效。
+先确定本批验证范围，再按下方 L1～L5 选择范围内最有价值的检查。用户指定范围优先，缺省值见[设计模式](../.agents/skills/feature-design/SKILL.md#选择深度)。影响级别用于识别风险，超出范围的缺口单列。性能基准、真实宿主、MCP 联验和页面操作按[操作授权](../AGENTS.md#沟通与协作)分别判断。
+
+| 范围 | 执行边界 |
+|---|---|
+| `none` | 仅讨论、纯文档或用户要求免测时跳过测试，按任务核对内容和差异 |
+| `smoke` | 用代表输入走通主要操作，修复时优先验证最小反例。复用已有用例，缺少关键断言才补 |
+| `targeted` | 对受影响的行为做专项回归，覆盖关键状态变化和能暴露独立错误的入口 |
+| `full` | 仅按用户明确授权的范围执行全量回归 |
 
 | 级别 | 影响范围 | 优先验证 |
 |---|---|---|
@@ -203,11 +211,11 @@
 | L4 公共 | 共享模型、事务、权限、存储、公共执行机制、Client、Runtime、共享控件或构建与测试配置 | 验证公共行为及各类受影响的代表性消费者。写入按风险覆盖隔离、回滚或回执未知，收集规则变化时核对实际收集结果 |
 | L5 整体交付 | 阶段交付、发行或影响无法可靠限定 | 汇总有效证据，集中安排必要的全量回归和[真实宿主验证](#真实宿主验证)，单列待用户确认的体验 |
 
-1. **合并范围。** 按[交接信号](development.md#实施派工模板)确认实际依赖。实施人先做独立专项。共用声明未齐时暂停受影响的集成检查，记录缺失项，不重复启动失败的收集。依赖落地后由主 Chat 合并同修订、配置、夹具和环境下等价的验证，保留不同入口的独立断言。
+1. **合并范围。** 按[派工约定](development.md#实施派工模板)确认执行人和实际依赖。共用声明未齐时暂停受影响的集成检查，记录缺失项，不重复启动失败的收集。依赖落地后由主 Chat 合并同修订、配置、夹具和环境下等价的验证，保留不同入口的独立断言。
 2. **集中执行。** 先修复静态错误，完成格式化和最小装配，再跑相关业务与跨端专项。互不竞争资源的检查可并行。生产与测试类型检查按各自覆盖判断，同一输入不按人数重跑。共享配置失败先查归属和变更来源，由唯一负责人修正，不为通过检查放宽无关项目规则。
    - 组合命令逐项核对输出与退出状态。PowerShell 用分号串行执行时，末项成功可能掩盖前项失败。可分开调用，或用 `&&` 在失败时停止，后续项记为未执行。例如 Vitest 通过仍须单独确认类型检查结果。
    - 按[评审策略](../.agents/skills/code_review/SKILL.md#3-评审深度与委派授权)复核，按[前端监听规则](../src/frontend/AGENTS.md#测试与收尾)复用最终产物，避免并发写入和额外构建。按[重启规则](../AGENTS.md#开发环境与操作授权)联调。全量检查只在必要且获准时集中执行。
-3. **失败与复测。** 区分依赖未齐、业务缺陷、夹具或定位器失真、环境或权限限制。先证明失败到达了预期分支。收集失败不计用例失败，环境受阻不计通过。修正后只复测失败项与直接影响范围，共享契约改变时按消费者扩大。分别报收集、实际执行、通过、失败、跳过和复测；缺少稳定用例 ID 时分批列出，禁止累加重叠结果。
+3. **失败与复测。** 区分依赖未齐、业务缺陷、夹具或定位器失真、环境或权限限制。先证明失败到达了预期分支。收集失败不计用例失败，环境受阻不计通过。修正后在本批范围内复测失败项与直接受影响的消费者。分别报收集、实际执行、通过、失败、跳过和复测；缺少稳定用例 ID 时分批列出，禁止累加重叠结果。
 
 | 改动 | 优先验证 | 何时扩大 |
 |---|---|---|

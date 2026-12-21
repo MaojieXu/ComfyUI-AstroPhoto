@@ -141,7 +141,16 @@ def test_environment_validation_and_failed_write(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
     monkeypatch.delenv("ASTROPHOTO_MCP_PORT", raising=False)
     env = Environment(tmp_path / "prefs.json", load_config(), 8188)
-    for changes in [{"unknown": None}, {"data_home": None}, {"mcp_port": 8188}, {"max_edge": 128}, {"conversion_workers": True}]:
+    for changes in [
+        {"unknown": None},
+        {"data_home": None},
+        {"mcp_port": 8188},
+        {"max_edge": 128},
+        {"preview_compute_factor": 3},
+        {"preview_compute_factor": 0},
+        {"preview_compute_factor": True},
+        {"conversion_workers": True},
+    ]:
         with pytest.raises(AstroPhotoError):
             env.save(EnvironmentPatch(expected_revision=0, changes=changes), None)
     with patch("astrophoto.services.environment.write_json_atomic", side_effect=OSError), pytest.raises(ConfigurationError):
@@ -151,6 +160,50 @@ def test_environment_validation_and_failed_write(tmp_path, monkeypatch):
     with pytest.raises(ConfigurationError):
         Environment(env.path, load_config(), 8188)
     assert env.path.read_bytes() == b"broken"
+
+
+def test_program_path_uses_revision_and_survives_other_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
+    monkeypatch.delenv("ASTROPHOTO_MCP_PORT", raising=False)
+    path = tmp_path / "environment.json"
+    env = Environment(path, load_config(), 8188)
+    env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}), None)
+    env.set_software("sdk", False, True, 1)
+
+    saved = env.set_program("first", "/opt/first", 2)
+    assert saved.revision == 3
+    assert saved.values.max_edge == 1024
+    assert saved.software == {"sdk": False}
+    assert saved.software_paths == {"first": "/opt/first"}
+
+    saved = env.set_program("siril", "/opt/siril", 3)
+    assert saved.revision == 4
+    assert saved.software_paths == {"first": "/opt/first", "siril": "/opt/siril"}
+    with pytest.raises(AstroPhotoError, match="REVISION_CONFLICT"):
+        env.set_program("siril", "/opt/stale", 3)
+    assert env.saved.revision == 4 and env.saved.software_paths["siril"] == "/opt/siril"
+
+    assert env.set_program("siril", "/opt/siril", 4).revision == 4
+    assert env.set_program("missing", None, 4).revision == 4
+
+    env.save(EnvironmentPatch(expected_revision=4, changes={"hover_enabled": False}), None)
+    restored = Environment(path, load_config(), 8188).saved
+    assert restored.revision == 5
+    assert restored.values.max_edge == 1024 and restored.values.hover_enabled is False
+    assert restored.software == {"sdk": False}
+    assert restored.software_paths == {"first": "/opt/first", "siril": "/opt/siril"}
+
+    saved = env.set_program("first", None, 5)
+    assert saved.revision == 6
+    assert saved.software_paths == {"siril": "/opt/siril"}
+    assert saved.values == restored.values and saved.software == restored.software
+    restored = Environment(path, load_config(), 8188).saved
+    assert restored.software_paths == {"siril": "/opt/siril"}
+
+    with patch("astrophoto.services.environment.write_json_atomic", side_effect=OSError), pytest.raises(ConfigurationError):
+        env.set_program("other", "/opt/other", 6)
+    assert env.saved.revision == 6 and env.saved.software_paths == {"siril": "/opt/siril"}
+    assert Environment(path, load_config(), 8188).saved.software_paths == {"siril": "/opt/siril"}
 
 
 @pytest.mark.parametrize("action", ["copy", "to_fits"])

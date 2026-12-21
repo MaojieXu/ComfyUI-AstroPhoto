@@ -2,7 +2,7 @@ import type { Definition } from '@/contracts/nodeEditor'
 import { describe, expect, it, vi } from 'vitest'
 import { nodeDefinition } from './widgets/bindings'
 import { readImportTask, readReceipt, reference } from './nodeRender'
-import { runTrial, trialPrompt } from './nodeTrial'
+import { PROMPT_TIMEOUT_MS, runTrial, trialPrompt } from './nodeTrial'
 import type { Host } from './types'
 
 const graph = {
@@ -15,6 +15,17 @@ const definitions = new Map<string, Definition>([
   ['Multiply', { inputs: ['image'], viewers: [], controls: [] }],
 ])
 const make = () => trialPrompt(graph, '2', 0, 7, definitions)
+
+function trialApi(fetchApi: Host['api']['fetchApi']) {
+  const events = new EventTarget()
+  return { events, api: Object.assign(events, { fetchApi }) as unknown as Host['api'] }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(accept => { resolve = accept })
+  return { promise, resolve }
+}
 
 it('only collects connected optional images and keeps them fixed in batch trials', () => {
   const schema = nodeDefinition({ optional: {
@@ -57,9 +68,352 @@ describe('SDK trial submission', () => {
   it('reads only the accepted prompt and rejects a failed preview', async () => {
     const fetchApi = vi.fn().mockResolvedValueOnce(Response.json({ prompt_id: 'job' }))
       .mockResolvedValueOnce(Response.json({ job: { outputs: {} } }))
-    await expect(runTrial({ fetchApi } as unknown as Host['api'], make(), new AbortController().signal))
+    const { api } = trialApi(fetchApi)
+    await expect(runTrial(api, make(), new AbortController().signal))
       .rejects.toThrow('PREVIEW_FAILED')
     expect(fetchApi.mock.calls[1][0]).toBe('/history/job')
+  })
+
+  it('registers before submission and coalesces early status notifications', async () => {
+    vi.useFakeTimers()
+    try {
+      const events = new EventTarget()
+      const add = vi.spyOn(events, 'addEventListener')
+      const remove = vi.spyOn(events, 'removeEventListener')
+      const prompt = deferred<Response>()
+      const fetchApi = vi.fn((path: string) => {
+        if (path === '/prompt') {
+          expect(add).toHaveBeenCalledWith('status', expect.any(Function))
+          return prompt.promise
+        }
+        if (path === '/history/job') return Promise.resolve(Response.json({
+          job: { outputs: { astrophoto_preview_target: { generation: [4] } } },
+        }))
+        return Promise.resolve(Response.json({}))
+      })
+      const api = Object.assign(events, { fetchApi }) as unknown as Host['api']
+      const pending = runTrial(api, make(), new AbortController().signal)
+      expect(add).toHaveBeenCalledTimes(1)
+      const emit = (detail: unknown) => events.dispatchEvent(new CustomEvent('status', { detail }))
+      emit({ exec_info: { queue_remaining: 2 } })
+      emit({ exec_info: { queue_remaining: 1 } })
+      prompt.resolve(Response.json({ prompt_id: 'job' }))
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(pending).resolves.toMatchObject({ generation: 4 })
+      expect(fetchApi.mock.calls.filter(([path]) => path === '/history/job')).toHaveLength(1)
+      expect(remove).toHaveBeenCalledWith('status', add.mock.calls[0][1])
+      expect(remove).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not submit a prompt cancelling before the request starts', async () => {
+    const fetchApi = vi.fn()
+    const { api } = trialApi(fetchApi)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(runTrial(api, make(), controller.signal)).rejects.toThrow()
+    expect(fetchApi).not.toHaveBeenCalled()
+  })
+
+  it('waits for a delayed prompt receipt and completes targeted cancellation before rejecting', async () => {
+    const prompt = deferred<Response>()
+    const cancel = deferred<Response>()
+    let submissionSignal!: AbortSignal
+    const fetchApi = vi.fn((path: string, options?: RequestInit) => {
+      if (path === '/prompt') {
+        submissionSignal = options?.signal as AbortSignal
+        return prompt.promise
+      }
+      if (path === '/jobs/job/cancel') return cancel.promise
+      return Promise.resolve(Response.json({}))
+    })
+    const { api } = trialApi(fetchApi)
+    const controller = new AbortController()
+    let settled = false
+    let error: unknown
+    const pending = runTrial(api, make(), controller.signal).then(
+      () => { settled = true },
+      reason => { settled = true; error = reason },
+    )
+    expect(submissionSignal).toBeInstanceOf(AbortSignal)
+    expect(submissionSignal).not.toBe(controller.signal)
+    controller.abort()
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(submissionSignal.aborted).toBe(false)
+    expect(fetchApi.mock.calls.some(([path]) => path === '/jobs/job/cancel')).toBe(false)
+
+    prompt.resolve(Response.json({ prompt_id: 'job' }))
+    await vi.waitFor(() => {
+      expect(fetchApi).toHaveBeenCalledWith('/jobs/job/cancel', { method: 'POST', signal: expect.any(AbortSignal) })
+    })
+    expect(settled).toBe(false)
+
+    cancel.resolve(Response.json({ cancelled: true }))
+    await pending
+    expect(settled).toBe(true)
+    expect((error as Error).name).toBe('AbortError')
+  })
+
+  it('releases a cancelled trial if the cancel endpoint stops responding', async () => {
+    vi.useFakeTimers()
+    try {
+      let cancelSignal!: AbortSignal
+      const { api } = trialApi(vi.fn(async (path: string, options?: RequestInit) => {
+        if (path === '/prompt') return Response.json({ prompt_id: 'job' })
+        if (path !== '/jobs/job/cancel') throw new Error(path)
+        cancelSignal = options!.signal!
+        return new Promise<Response>((_, reject) => {
+          cancelSignal.addEventListener('abort', () => reject(cancelSignal.reason), { once: true })
+        })
+      }))
+      const controller = new AbortController()
+      const pending = runTrial(api, make(), controller.signal).catch(error => error)
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      expect(cancelSignal.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(PROMPT_TIMEOUT_MS)
+      expect(cancelSignal.aborted).toBe(true)
+      expect(await pending).toBe(controller.signal.reason)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('times out a disconnected prompt response on its independent submission signal', async () => {
+    vi.useFakeTimers()
+    try {
+      let submissionSignal!: AbortSignal
+      const fetchApi = vi.fn((path: string, options?: RequestInit) => {
+        if (path === '/prompt') {
+          submissionSignal = options?.signal as AbortSignal
+          return new Promise<Response>((_, reject) => {
+            submissionSignal.addEventListener('abort', () => reject(submissionSignal.reason), { once: true })
+          })
+        }
+        return Promise.resolve(Response.json({}))
+      })
+      const { api } = trialApi(fetchApi)
+      const trial = new AbortController()
+      const pending = runTrial(api, make(), trial.signal).then(() => undefined, reason => reason)
+      expect(submissionSignal).not.toBe(trial.signal)
+      await vi.advanceTimersByTimeAsync(PROMPT_TIMEOUT_MS - 1)
+      expect(submissionSignal.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(submissionSignal.aborted).toBe(true)
+      await expect(pending).resolves.toMatchObject({ message: 'PROMPT_TIMEOUT' })
+      expect(fetchApi.mock.calls.some(([path]) => path.startsWith('/jobs/'))).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores disconnected null status and falls back after 1000 ms', async () => {
+    vi.useFakeTimers()
+    try {
+      let historyCalls = 0
+      const fetchApi = vi.fn((path: string) => {
+        if (path === '/prompt') return Promise.resolve(Response.json({ prompt_id: 'job' }))
+        if (path === '/history/job') {
+          historyCalls += 1
+          return Promise.resolve(Response.json({
+            job: { outputs: { astrophoto_preview_target: { generation: [7] } } },
+          }))
+        }
+        return Promise.resolve(Response.json({}))
+      })
+      const { api, events } = trialApi(fetchApi)
+      const pending = runTrial(api, make(), new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(0)
+      events.dispatchEvent(new CustomEvent('status', { detail: null }))
+      await vi.advanceTimersByTimeAsync(999)
+      expect(historyCalls).toBe(0)
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(pending).resolves.toMatchObject({ generation: 7 })
+      expect(historyCalls).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads its own history immediately on a non-null status event', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchApi = vi.fn((path: string) => {
+        if (path === '/prompt') return Promise.resolve(Response.json({ prompt_id: 'job' }))
+        if (path === '/history/job') return Promise.resolve(Response.json({
+          job: { outputs: { astrophoto_preview_target: { generation: [8] } } },
+        }))
+        return Promise.resolve(Response.json({}))
+      })
+      const { api, events } = trialApi(fetchApi)
+      const pending = runTrial(api, make(), new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(0)
+      events.dispatchEvent(new CustomEvent('status', { detail: { exec_info: { queue_remaining: 0 } } }))
+      await expect(pending).resolves.toMatchObject({ generation: 8 })
+      expect(fetchApi.mock.calls.filter(([path]) => path === '/history/job')).toHaveLength(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('coalesces status notifications while a history read is in flight', async () => {
+    vi.useFakeTimers()
+    try {
+      const reads: Array<ReturnType<typeof deferred<Response>>> = []
+      let active = 0
+      let maxActive = 0
+      const fetchApi = vi.fn((path: string) => {
+        if (path === '/prompt') return Promise.resolve(Response.json({ prompt_id: 'job' }))
+        if (path === '/history/job') {
+          const read = deferred<Response>()
+          reads.push(read)
+          active += 1
+          maxActive = Math.max(maxActive, active)
+          return read.promise.finally(() => { active -= 1 })
+        }
+        return Promise.resolve(Response.json({ status: 'in_progress' }))
+      })
+      const { api, events } = trialApi(fetchApi)
+      const pending = runTrial(api, make(), new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(0)
+      const emit = (detail: unknown) => events.dispatchEvent(new CustomEvent('status', { detail }))
+      emit({ exec_info: { queue_remaining: 2 } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(1)
+      emit({ exec_info: { queue_remaining: 1 } })
+      emit({ exec_info: { queue_remaining: 0 } })
+      emit(null)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(1)
+      reads[0].resolve(Response.json({}))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveLength(2)
+      expect(maxActive).toBe(1)
+      reads[1].resolve(Response.json({
+        job: { outputs: { astrophoto_preview_target: { generation: [9] } } },
+      }))
+      await expect(pending).resolves.toMatchObject({ generation: 9 })
+      expect(reads).toHaveLength(2)
+      expect(maxActive).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('throttles job checks by elapsed time rather than status event count', async () => {
+    vi.useFakeTimers()
+    try {
+      let history: Record<string, unknown> = {}
+      const fetchApi = vi.fn((path: string) => {
+        if (path === '/prompt') return Promise.resolve(Response.json({ prompt_id: 'job' }))
+        if (path === '/history/job') return Promise.resolve(Response.json(history))
+        if (path === '/jobs/job') return Promise.resolve(Response.json({ status: 'in_progress' }))
+        return Promise.resolve(Response.json({}))
+      })
+      const { api, events } = trialApi(fetchApi)
+      const pending = runTrial(api, make(), new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(0)
+      const emit = (detail: unknown) => events.dispatchEvent(new CustomEvent('status', { detail }))
+      const jobChecks = () => fetchApi.mock.calls.filter(([path]) => path === '/jobs/job').length
+      for (let index = 0; index < 6; index += 1) {
+        emit({ exec_info: { queue_remaining: 1 } })
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      expect(jobChecks()).toBe(0)
+      await vi.advanceTimersByTimeAsync(999)
+      emit({ exec_info: { queue_remaining: 1 } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(jobChecks()).toBe(0)
+      await vi.advanceTimersByTimeAsync(1)
+      emit({ exec_info: { queue_remaining: 1 } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(jobChecks()).toBe(1)
+      for (let index = 0; index < 3; index += 1) {
+        emit({ exec_info: { queue_remaining: 1 } })
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      expect(jobChecks()).toBe(1)
+      await vi.advanceTimersByTimeAsync(999)
+      emit({ exec_info: { queue_remaining: 1 } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(jobChecks()).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      emit({ exec_info: { queue_remaining: 1 } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(jobChecks()).toBe(2)
+      history = { job: { outputs: { astrophoto_preview_target: { generation: [3] } } } }
+      emit({ exec_info: { queue_remaining: 0 } })
+      await expect(pending).resolves.toMatchObject({ generation: 3 })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('removes the status listener when submission fails', async () => {
+    const events = new EventTarget()
+    const add = vi.spyOn(events, 'addEventListener')
+    const remove = vi.spyOn(events, 'removeEventListener')
+    const fetchApi = vi.fn(() => Promise.reject(new Error('OFFLINE')))
+    const api = Object.assign(events, { fetchApi }) as unknown as Host['api']
+    await expect(runTrial(api, make(), new AbortController().signal)).rejects.toThrow('OFFLINE')
+    expect(remove).toHaveBeenCalledWith('status', add.mock.calls[0][1])
+    expect(remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('cleans up the status listener and timer when history fails', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchApi = vi.fn((path: string) => {
+        if (path === '/prompt') return Promise.resolve(Response.json({ prompt_id: 'job' }))
+        if (path === '/history/job') return Promise.resolve(Response.json({ job: { outputs: {} } }))
+        return Promise.resolve(Response.json({}))
+      })
+      const { api, events } = trialApi(fetchApi)
+      const remove = vi.spyOn(events, 'removeEventListener')
+      const pending = runTrial(api, make(), new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.getTimerCount()).toBe(1)
+      events.dispatchEvent(new CustomEvent('status', { detail: { exec_info: { queue_remaining: 0 } } }))
+      await expect(pending).rejects.toThrow('PREVIEW_FAILED')
+      expect(remove).toHaveBeenCalledWith('status', expect.any(Function))
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels the accepted prompt when its signal aborts', async () => {
+    vi.useFakeTimers()
+    try {
+      const controller = new AbortController()
+      const fetchApi = vi.fn(async (path: string) => {
+        if (path === '/prompt') return Response.json({ prompt_id: 'job' })
+        if (path === '/jobs/job/cancel') return Response.json({ cancelled: true })
+        return Response.json({})
+      })
+      const { api, events } = trialApi(fetchApi)
+      const remove = vi.spyOn(events, 'removeEventListener')
+      const pending = runTrial(api, make(), controller.signal)
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      await expect(pending).rejects.toThrow()
+      expect(fetchApi).toHaveBeenCalledWith('/jobs/job/cancel', { method: 'POST', signal: expect.any(AbortSignal) })
+      expect(remove).toHaveBeenCalledWith('status', expect.any(Function))
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('stops on a removed queue item but accepts a slow retry', async () => {
@@ -70,7 +424,7 @@ describe('SDK trial submission', () => {
         if (path === '/jobs/job') return new Response(null, { status: 404 })
         return Response.json({})
       })
-      const api = { fetchApi } as unknown as Host['api']
+      const { api } = trialApi(fetchApi)
       const removed = expect(runTrial(api, make(), new AbortController().signal)).rejects.toThrow('PREVIEW_REMOVED')
       await vi.advanceTimersByTimeAsync(1500)
       await removed
@@ -121,7 +475,8 @@ it('resolves a compact history receipt without confusing frame 1 with frame 0', 
     .mockResolvedValueOnce(Response.json({ job: { outputs: {
       '2': { astrophoto_result: [receipt] }, astrophoto_preview_target: { generation: [5] },
     } } }))
-  const data = await runTrial({ fetchApi } as unknown as Host['api'], make(), new AbortController().signal)
+  const { api } = trialApi(fetchApi)
+  const data = await runTrial(api, make(), new AbortController().signal)
   const record = data.results.get('2')!
   expect(reference(record, 0, 0)).toBeUndefined()
   expect(reference(record, 0, 1)).toEqual({ canvas_id: 7, node_id: '2', generation: 5, port: 'result.1' })

@@ -117,7 +117,7 @@ function toggleAdvancedVisibility() {
         :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
         @update:model-value="selectGeometry" />
       <ImagePreview v-if="state.image && !unavailable" :image="state.image" :alt="source?.label || title"
-        :busy="state.busy" :status="overlayStatus">
+        :busy="state.busy" :status="overlayStatus" :zh>
         <template v-if="activeField && editablePicture" #editor>
           <component :is="activeField.kind === 'regions' ? RegionsEditor : GeometryEditor"
             v-bind="regionBindings(activeField)" :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh

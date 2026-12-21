@@ -15,6 +15,7 @@ type Mount = {
   element: HTMLElement
   update(upstream: boolean): void
   display(): void
+  invalidate(): void
   sync(): void
   task?(id: number): void
 }
@@ -24,6 +25,11 @@ const translations: Record<string, { inputs?: Record<string, { name?: string }>;
 
 export function displayNodePreview(node: LGraphNode) {
   mounted.get(node)?.display()
+}
+
+export function invalidateNodePreviews(host: Host) {
+  forgetResults()
+  for (const node of host.rootGraphOrUndefined?.nodes ?? []) mounted.get(node)?.invalidate()
 }
 
 function notify(node: LGraphNode, upstream = false, seen = new Set<LGraphNode>(), invalidate = false) {
@@ -190,6 +196,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   mounted.set(node, { element, sync, task: definition.importSink ? id => { importTask.value = id } : undefined,
     update(upstream) { sync(); if (upstream) revision.value++; sessions.forEach(s => s.changed(upstream)) },
     display() { sessions.forEach(s => void s.display()) },
+    invalidate() { sessions.forEach(s => s.invalidate()) },
   })
   const unwatch = watch(disabled, value => {
     if (value) stop()

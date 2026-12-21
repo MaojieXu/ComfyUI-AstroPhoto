@@ -34,7 +34,7 @@ _result = _crop.outputs[0]
 
 @pytest.fixture
 def results(tmp_path: Path) -> Iterator[NodeResults]:
-    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0, preview_compute_factor=2))
+    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
     definitions = (_source.node, _crop.node, _points.node, _rgb_source)
     cache.start(frozenset(node.node_id for node in definitions))
     try:

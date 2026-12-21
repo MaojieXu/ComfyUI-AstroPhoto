@@ -3,7 +3,6 @@
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from importlib import import_module
-from math import isfinite
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -11,7 +10,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ....node_sdk.fits import first_image
-from .stretch import Pixels, SampleScale, resize_linear_plane
+from ....node_sdk.samples import SampleScale, sample_scale, working_divisor, working_scale
+from .stretch import Pixels, resize_linear_plane
 
 
 class Header(Protocol):
@@ -73,15 +73,12 @@ def default_display_range(header: Header) -> tuple[float, float]:
     return integer_range(header) or (0.0, 1.0)
 
 
-def sample_scale(header: Header, *, low: float = 0.0, divisor: float = 1.0) -> SampleScale:
-    scale = float(header.get("BSCALE", 1))
-    zero = float(header.get("BZERO", 0))
-    blank = header.get("BLANK") if int(header["BITPIX"]) > 0 else None
-    return SampleScale(
-        (scale if isfinite(scale) else 0.0) / divisor,
-        ((zero if isfinite(zero) else 0.0) - low) / divisor,
-        int(blank) if blank is not None else None,
-    )
+def working_range(header: Header) -> tuple[float, float] | None:
+    return (0.0, 1.0) if working_divisor(header) != 1 else integer_range(header)
+
+
+def needs_conversion(header: Header) -> bool:
+    return bool(header["BITPIX"] != -32 or header.get("BSCALE", 1) != 1 or header.get("BZERO", 0) != 0)
 
 
 def _resize_mosaic(plane: NDArray[np.generic], size: tuple[int, int], period: int, samples: SampleScale) -> NDArray[np.float32]:
@@ -112,19 +109,38 @@ def _resize_wcs(header: Header, scale_y: float, scale_x: float) -> None:
     header.update(updated)
 
 
+def _reduced_dimensions(width: int, height: int, factor: int) -> tuple[int, int]:
+    return max(1, round(width / factor)), max(1, round(height / factor))
+
+
+def reduced_fits_bytes(source: Path, factor: int) -> int:
+    """Estimate the staged float32 FITS size using its dimensions and one header block."""
+    with open_image(source) as hdu:
+        height, width = hdu.shape[-2:]
+        channels = hdu.shape[0] if len(hdu.shape) == 3 else 1
+    width, height = _reduced_dimensions(width, height, factor)
+    payload = width * height * channels * 4
+    block = 2880
+    return block + (payload + block - 1) // block * block
+
+
 def reduce_fits(source: Path, destination: Path, factor: int) -> None:
-    """Write a float32 FITS of reduced physical samples, preserving CFA phases and row order."""
+    """Prepare a working FITS directly at the requested resolution."""
     if factor < 1:
         raise ValueError("Preview reduction factor must be positive")
     with open_image(source) as hdu:
         header: Header = hdu.header.copy()
         height, width = hdu.shape[-2:]
-        size = max(1, round(width / factor)), max(1, round(height / factor))
-        samples = sample_scale(header)
+        size = _reduced_dimensions(width, height, factor)
+        samples = working_scale(header)
+        if working_divisor(header) != 1:
+            header.pop("BUNIT", None)
         pattern = str(header.get("BAYERPAT", "")).strip().upper()
         data: NDArray[np.generic] = hdu.data
         try:
-            if data.ndim == 3:
+            if factor == 1:
+                pixels = samples.working_pixels(data)
+            elif data.ndim == 3:
                 pixels = np.stack([resize_linear_plane(plane, size, samples) for plane in data])
             elif pattern in {"RGGB", "BGGR", "GBRG", "GRBG"} or len(pattern) == 36:
                 pixels = _resize_mosaic(data, size, 2 if len(pattern) == 4 else 6, samples)

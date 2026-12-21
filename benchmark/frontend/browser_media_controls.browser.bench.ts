@@ -88,12 +88,11 @@ it('measures task refresh and image preview readiness in real Chromium', async (
   }
   expect(document.querySelector('.task-footer')).toBeNull()
 
-  const canvas = document.createElement('canvas')
-  canvas.width = 512
-  canvas.height = 288
-  const jpeg = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
-  expect(jpeg).not.toBeNull()
-  const transport = vi.fn(async () => new Response(jpeg, { headers: { 'Content-Type': 'image/jpeg' } }))
+  const pixels = new Uint8Array(512 * 288).fill(127)
+  const transport = vi.fn(async () => new Response(pixels, { headers: {
+    'Content-Type': 'application/octet-stream', 'X-AstroPhoto-Width': '512',
+    'X-AstroPhoto-Height': '288', 'X-AstroPhoto-Channels': '1',
+  } }))
   const previewOwner = {
     client: createApiClient(transport, { check: vi.fn(), rejected: vi.fn() }),
     availableStorageTarget: () => target,
@@ -116,8 +115,8 @@ it('measures task refresh and image preview readiness in real Chromium', async (
   try {
     let imageReady = false
     for (let attempt = 0; attempt < 240; attempt += 1) {
-      const image = previewWrapper.element.querySelector<HTMLImageElement>('img')
-      if (image?.naturalWidth === 512) {
+      const image = previewWrapper.element.querySelector('canvas')
+      if (image?.width === 512 && image.height === 288) {
         imageReady = true
         break
       }
@@ -134,7 +133,7 @@ it('measures task refresh and image preview readiness in real Chromium', async (
       load: { width: 512, height: 288 },
       wall_ms: previewMs,
       preview_ms: previewMs,
-      response_bytes: jpeg!.size,
+      response_bytes: pixels.byteLength,
       heap_bytes: heapBytes(),
       failed: false,
       validation_passed: true,
