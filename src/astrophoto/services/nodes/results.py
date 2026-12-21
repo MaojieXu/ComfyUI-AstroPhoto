@@ -12,6 +12,7 @@ from typing import Literal
 from ...core.config.cache import CacheSettings
 from ...core.logging import fallback
 from ...core.paths import checked_path
+from ...node_sdk.context import RegionReport
 from ...storage.cache import remove
 from ...storage.media import FileIdentity
 from ...storage.media.reading import fingerprint_authorized_source
@@ -50,6 +51,8 @@ class ResultInfo:
     name: str | None = None
     origin: Path | NodeResult | None = None
     unscaled_source: bool = False
+    region_report: tuple[RegionReport, ...] = ()
+    sampling_size: tuple[int, int] | None = None
 
 
 @dataclass

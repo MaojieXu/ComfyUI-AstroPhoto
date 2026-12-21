@@ -1,6 +1,7 @@
 """Publish Basic Nodes in sidebar order."""
 
-from .nodes.background import background_extraction, subtract_point_mean, subtract_region_mean
+from .nodes.background import background_extraction, background_neutralization, subtract_point_mean, subtract_region_mean
+from .nodes.calibration import image_calibration
 from .nodes.color import color_balance, contrast, merge_rgb, saturation, split_planes
 from .nodes.denoise import bilateral_denoise, gaussian_denoise, median_denoise
 from .nodes.geometry import crop
@@ -26,6 +27,7 @@ NODES = (
     split_planes.NODE,
     crop.NODE,
     background_extraction.NODE,
+    background_neutralization.NODE,
     subtract_point_mean.NODE,
     subtract_region_mean.NODE,
     gaussian_denoise.NODE,
@@ -35,4 +37,5 @@ NODES = (
     star_alignment.NODE,
     median_stack.NODE,
     sigma_stack.NODE,
+    image_calibration.NODE,
 )

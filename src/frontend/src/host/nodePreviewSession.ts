@@ -16,7 +16,7 @@ type Context = {
   zh: Ref<boolean>
   automatic: Ref<boolean>
   disabled: () => boolean
-  actions: Pick<ViewerActions, 'write' | 'reset'>
+  actions: Pick<ViewerActions, 'write' | 'reset' | 'beginSlider' | 'endSlider'>
 }
 
 // A receipt describes the actual inputs the producer consumed, including their exact generations.
@@ -69,8 +69,9 @@ export function readGraph(host: Pick<Host, 'rootGraphOrUndefined'>, definitions:
     const op = graph[key]
     if (!op || !saved || saved.canvas_id !== canvas || saved.type !== op.class_type) return
     if (Object.entries(saved.parameters).some(([name, value]) => value !== op.inputs[name])) return
-    const dynamic = definitions.get(op.class_type)?.dynamicInputs ?? []
-    if (Object.keys(op.inputs).some(name => dynamic.some(group => name.startsWith(group + '.'))
+    const definition = definitions.get(op.class_type)
+    if (Object.keys(op.inputs).some(name => (definition?.inputs.includes(name)
+      || definition?.dynamicInputs?.some(group => name.startsWith(group + '.')))
       && link(op, name) && !Object.hasOwn(saved.parents, name))) return
     for (const [name, [parent, generation, port]] of Object.entries(saved.parents)) {
       const edge = link(op, name)
@@ -100,6 +101,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
   const visible = () => (state.expanded || state.inspector) && !ctx.disabled()
   let native = false
   let waitingForInput = false
+  let revision = 0
   let request: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -125,7 +127,13 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     state.stale = false
   }
 
-  async function load(compute: boolean, refresh = false) {
+  function regionControl() {
+    const port = state.sources[state.selected]?.port
+    return definitions.get(node.type)?.controls.find(field => field.kind === 'regions'
+      && (!field.view || field.view === viewer.id) && (!field.relativeTo || field.relativeTo === port))
+  }
+
+  async function load(compute: boolean, refresh = false, detect = false) {
     stop()
     const app = window.app
     const owner = host.extensionManager.workflow.activeWorkflow
@@ -139,6 +147,12 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     let next: Picture | undefined
     let before: Picture | undefined
     let producer: LGraphNode | null | undefined
+    const snapshot = revision
+    const regions = regionControl()
+    const filter = detect ? regions?.regions?.autoFilter : undefined
+    // Keep initial input display independent of an unfinished selection. Explicit
+    // refresh in the editor must run the fit while continuing to show the input.
+    const measure = refresh && regions && state.sources[state.selected]?.direction === 'input' && !!state.image
     try {
       const canvas = await ctx.scope()
       const { output: graph } = await app.graphToPrompt()
@@ -155,13 +169,17 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       let results = readGraph(host, definitions, graph, canvas, target)
       let entry = results.get(key)
       if ((refresh || !entry || !reference(entry, slot, frame)) && compute) {
-        const body = trialPrompt(graph, key, slot, canvas, definitions, frame, !!definitions.get(node.type)?.dynamicInputs)
+        const body = trialPrompt(graph, measure ? id : key, measure ? 0 : slot, canvas, definitions, frame,
+          !!definitions.get(node.type)?.dynamicInputs)
+        // Apply the detection policy to this copied prompt only, never the workflow.
+        if (measure && filter) body.prompt[id].inputs[filter] = true
         const trial = await runTrial(host.api, body, signal)
         if (!active()) return
         results = trial.results
         entry = results.get(key)
-        if (!entry || entry.generation !== trial.generation) throw new Error('PREVIEW_FAILED')
+        if (!entry || results.get(measure ? id : key)?.generation !== trial.generation) throw new Error('PREVIEW_FAILED')
         for (const [key, data] of results) {
+          if (filter && key === id) continue
           const current = host.rootGraphOrUndefined?.getNodeById(key as LGraphNode['id'])
           if (current && data.canvas_id === canvas && current.type === data.type) remember(current, data)
         }
@@ -192,16 +210,25 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       next = await picture(ctx.read, source, baseline, state.mode, state.linked, signal, entry.kind === 'output', native)
       if (!active()) return
       clear()
+      if (regions && snapshot === revision) {
+        const own = filter ? results.get(id) : selected.direction === 'output' ? entry
+          : readGraph(host, definitions, graph, canvas, [id, 0]).get(id)
+        if (own?.region_report && reference(own, 0, frame)) {
+          next.detected = !!filter
+          next.reports = own.region_report
+          next.samplingSize = own.sampling_size
+        }
+      }
       state.image = next
       state.before = before
-      const kind = next.formal ? text('正式', 'Full') : text('试算', 'Trial')
-      state.status = kind + ' · ' + next.width + '×' + next.height + ' · #' + next.generation
+      const prefix = next.formal ? text('正式 · ', 'Full · ') : ''
+      state.status = prefix + next.width + '×' + next.height
       if (next.independent) state.status += text(' · 通道不同，独立拉伸', ' · Different channels, independent stretch')
       next = before = undefined
       state.stale = false
     } catch (error) {
       if (!active()) return
-      clear()
+      if (!measure) clear()
       const reason = error instanceof Error ? error.message : String(error)
       if (reason.startsWith('MISSING_INPUT ')) {
         waitingForInput = true
@@ -263,10 +290,28 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       void load(false)
     },
     refresh() { void load(true, true) },
+    detectRegions() { void load(true, true, true) },
   }
 
   function changed(upstream: boolean) {
-    if (!upstream && state.sources[state.selected]?.direction === 'input') return
+    revision++
+    if (state.image?.reports) {
+      delete state.image.detected
+      delete state.image.reports
+      delete state.image.samplingSize
+    }
+    if (!upstream && state.sources[state.selected]?.direction === 'input') {
+      const control = regionControl()
+      if (state.image && control) {
+        stop()
+        const filter = control.regions?.autoFilter
+        if (filter && automatic.value && visible() && !host.configuringGraph
+          && node.widgets?.some(widget => widget.name === filter && widget.value === true)) {
+          timer = setTimeout(() => { if (automatic.value) void load(true, true) }, 300)
+        }
+      }
+      return
+    }
     stop()
     if (upstream) { clear(); state.frame = 0; state.count = 1 }
     state.stale = true

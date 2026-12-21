@@ -3,17 +3,21 @@ import { computed, ref, useId } from 'vue'
 import ImagePreview from './components/ImagePreview.vue'
 import NodeInspector from './components/NodeInspector.vue'
 import { Button, SingleSelect } from '@/shared/ui'
-import type { ViewProps } from '@/contracts/nodeEditor'
-import { isResettable } from '@/contracts/nodeEditor'
+import RegionsEditor from './components/RegionsEditor.vue'
+import type { Field, NodeViewProps, Rect, Size } from '@/contracts/nodeEditor'
+import { isFieldVisible, isResettable } from '@/contracts/nodeEditor'
+import { autoGrid, gridSizeFromFields } from './model/regions'
 import GeometryEditor from './components/GeometryEditor.vue'
 import PreviewToolbar from './components/PreviewToolbar.vue'
 
-const props = defineProps<ViewProps>()
+const props = defineProps<NodeViewProps>()
 const contentId = useId()
 const activeFieldId = ref<string>()
 const unavailable = computed(() => props.disabled || props.subgraph)
 const source = computed(() => props.state.sources[props.state.selected])
 const resetFields = computed(() => props.fields.filter(isResettable))
+const advancedFields = computed(() => props.fields.filter(field =>
+  field.advanced && isFieldVisible(field, props.fields)))
 const canReset = computed(() => !props.disabled && resetFields.value.some(field =>
   !field.disabled && !Object.is(field.value, field.default),
 ))
@@ -22,13 +26,40 @@ const geometry = computed(() => {
   const selected = source.value
   if (unavailable.value || selected?.direction !== 'input') return []
   return props.fields.filter(field =>
-    (field.kind === 'rect' || field.kind === 'points')
+    (field.kind === 'rect' || field.kind === 'points' || field.kind === 'regions')
     && field.view === props.viewerId && field.relativeTo === selected.port,
   )
 })
 const geometryOptions = computed(() => geometry.value.map(field => ({ value: field.id, name: field.label })))
 const activeField = computed(() => geometry.value.find(field => field.id === activeFieldId.value) ?? geometry.value[0])
 const editablePicture = computed(() => !props.state.busy && !props.state.stale ? props.state.image : undefined)
+const selectedRegion = ref(-1)
+const regionRatioLocked = ref(false)
+const regionDefaultSize = ref<Size>()
+const hidden = ref(false)
+const settingsOpen = ref(false)
+const regionCount = computed(() => {
+  const field = activeField.value
+  if (!field || !editablePicture.value) return 0
+  if (Array.isArray(field.value)) return field.value.length
+  const grid = gridSizeFromFields(props.fields, field.regions?.grid)
+  return grid ? autoGrid(editablePicture.value.original, grid).length : 0
+})
+function regionBindings(field: Field, focusRegion?: (box: Rect) => void) {
+  if (field.kind !== 'regions') return {}
+  return {
+    fields: props.fields, selected: selectedRegion.value, focusRegion,
+    reports: editablePicture.value?.reports, detect: props.actions.detectRegions,
+    ratioLocked: regionRatioLocked.value,
+    defaultSize: regionDefaultSize.value ?? field.regions?.defaultSize,
+    hidden: hidden.value, settingsOpen: settingsOpen.value,
+    'onUpdate:settingsOpen': (value: boolean) => { settingsOpen.value = value },
+    onHide: () => { hidden.value = !hidden.value; selectedRegion.value = -1 },
+    onSelect: (index: number) => { selectedRegion.value = index },
+    onLock: (value: boolean) => { regionRatioLocked.value = value },
+    onDefaultSize: (value: Size) => { regionDefaultSize.value = value },
+  }
+}
 const placeholder = computed(() => {
   const { zh, state } = props
   if (props.disabled) return zh ? '软件已停用，请在软件管理中启用。' : 'Enable this software in Software settings to preview.'
@@ -57,6 +88,9 @@ const compactStatus = computed(() => {
 function selectGeometry(value: string | number | undefined) {
   if (typeof value === 'string') activeFieldId.value = value
 }
+function toggleAdvancedVisibility() {
+  props.toggleAdvanced?.()
+}
 </script>
 
 <template>
@@ -66,6 +100,11 @@ function selectGeometry(value: string | number | undefined) {
         :aria-controls="state.expanded ? contentId : undefined" @click="actions.expand(!state.expanded)">
         <i class="chevron icon-[lucide--chevron-right]" :class="{ open: state.expanded }" aria-hidden="true" />
         {{ zh ? '预览' : 'Preview' }}
+      </Button>
+      <Button v-if="advancedFields.length && toggleAdvanced" class="advanced-toggle" type="button" size="sm" variant="secondary"
+        :aria-expanded="advancedOpen === true" @click="toggleAdvancedVisibility">
+        <i class="chevron icon-[lucide--chevron-right]" :class="{ open: advancedOpen === true }" aria-hidden="true" />
+        {{ zh ? '高级参数' : 'Advanced' }}
       </Button>
       <small v-if="!state.expanded && compactStatus" role="status">{{ compactStatus }}</small>
       <Button v-if="resetFields.length" class="reset-parameters" type="button" size="unset" variant="textonly"
@@ -80,14 +119,20 @@ function selectGeometry(value: string | number | undefined) {
       <ImagePreview v-if="state.image && !unavailable" :image="state.image" :alt="source?.label || title"
         :busy="state.busy" :status="overlayStatus">
         <template v-if="activeField && editablePicture" #editor>
-          <GeometryEditor :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh
+          <component :is="activeField.kind === 'regions' ? RegionsEditor : GeometryEditor"
+            v-bind="regionBindings(activeField)" :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom="1" :zh
             :write="actions.write" />
         </template>
       </ImagePreview>
       <div v-else class="placeholder" role="status">{{ placeholder }}</div>
       <small v-if="state.image && !unavailable && state.status" role="status">{{ state.status }}</small>
-      <template v-if="editablePicture">
-        <GeometryEditor v-for="field in geometry" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
+      <div v-if="editablePicture && activeField?.kind === 'regions'" class="region-summary">
+        <span>{{ activeField.label }} · {{ regionCount }}</span>
+        <Button size="sm" variant="secondary" @click="actions.inspect(true)">{{ zh ? '编辑区域' : 'Edit regions' }}</Button>
+      </div>
+      <template v-else-if="editablePicture">
+        <component v-for="field in geometry" :is="field.kind === 'regions' ? RegionsEditor : GeometryEditor"
+          v-bind="regionBindings(field)" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
           :write="actions.write" fields-only />
       </template>
     </div>
@@ -97,20 +142,24 @@ function selectGeometry(value: string | number | undefined) {
     :reset-label="resetFields.length ? resetLabel : undefined"
     :status="state.status ? '' : unavailable || !state.image ? placeholder : overlayStatus">
     <template v-if="editablePicture" #geometry>
+
       <SingleSelect v-if="geometryOptions.length > 1" :options="geometryOptions"
         :accessible-label="zh ? '图像选区' : 'Geometry field'" :model-value="activeField?.id"
         @update:model-value="selectGeometry" />
-      <GeometryEditor v-for="field in geometry" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
+      <component v-for="field in geometry" :is="field.kind === 'regions' ? RegionsEditor : GeometryEditor"
+          v-bind="regionBindings(field)" :key="field.id" :field :picture="editablePicture" :zoom="1" :zh
         :write="actions.write" fields-only />
     </template>
-    <template v-if="activeField && editablePicture" #editor="{ zoom }">
-      <GeometryEditor :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom :zh
+    <template v-if="activeField && editablePicture" #editor="{ zoom, focusRegion }">
+      <component :is="activeField.kind === 'regions' ? RegionsEditor : GeometryEditor"
+            v-bind="regionBindings(activeField, focusRegion)" :key="activeField.id" :field="activeField" :picture="editablePicture" :zoom :zh
         :write="actions.write" />
     </template>
   </NodeInspector>
 </template>
 
 <style scoped>
+.region-summary { display: flex; justify-content: space-between; align-items: center; }
 .ap-node-view, .preview-content {
   display: grid;
   min-width: 0;
@@ -141,6 +190,7 @@ function selectGeometry(value: string | number | undefined) {
   align-items: center;
   gap: .25rem;
 }
+.advanced-toggle { flex: none; }
 .reset-parameters {
   flex: none;
   width: 28px;

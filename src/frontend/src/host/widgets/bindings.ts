@@ -24,14 +24,37 @@ export function nodeDefinition(input: Inputs | undefined): Definition | undefine
   const controls: Control[] = []
   for (const item of layout.controls) {
     if (!isRecord(item) || typeof item.id !== 'string' || typeof item.kind !== 'string'
-      || !['rect', 'points', 'slider', 'number', 'toggle', 'select', ...resourceControls].includes(item.kind)) return
+      || !['rect', 'points', 'regions', 'slider', 'number', 'toggle', 'select', ...resourceControls].includes(item.kind)) return
+    if (item.advanced !== undefined && typeof item.advanced !== 'boolean') return
+    const visibleWhen = item.visibleWhen
+    let condition: Control['visibleWhen']
+    if (visibleWhen !== undefined) {
+      if (!isRecord(visibleWhen) || typeof visibleWhen.field !== 'string'
+        || !Array.isArray(visibleWhen.values)
+        || !visibleWhen.values.every(value => typeof value === 'string' || typeof value === 'boolean')) return
+      condition = { field: visibleWhen.field, values: [...visibleWhen.values] }
+    }
     const field = input?.required?.[item.id]
     if (!Array.isArray(field) || !isRecord(field[1])) return
     const meta = field[1]
     const options: unknown = Array.isArray(field[0]) ? field[0] : meta.options
+    const regions = item.regions
+    if (regions !== undefined && (!isRecord(regions)
+      || (regions.autoFilter !== undefined && typeof regions.autoFilter !== 'string')
+      || (regions.grid !== null && typeof regions.grid !== 'string')
+      || !Array.isArray(regions.defaultSize) || regions.defaultSize.length !== 2 || !regions.defaultSize.every(Number.isInteger)
+      || !isRecord(regions.overrides) || !Object.values(regions.overrides).every(id => typeof id === 'string')
+      || !Array.isArray(regions.indicators) || !regions.indicators.every(id => typeof id === 'string'))) return
+    const { group, optionLabels, segmented } = item
+    if (group !== undefined && (!isRecord(group) || typeof group.en !== 'string' || typeof group.zh !== 'string')) return
+    if (segmented !== undefined && typeof segmented !== 'boolean') return
+    if (optionLabels !== undefined && (!Array.isArray(optionLabels) || !optionLabels.every(label =>
+      isRecord(label) && typeof label.value === 'string' && typeof label.en === 'string' && typeof label.zh === 'string'))) return
     controls.push({
+      group: group as Control['group'], optionLabels, segmented,
+      regions: regions as Control['regions'],
       id: item.id, kind: item.kind as Control['kind'],
-      default: item.kind === 'rect' || item.kind === 'points' ? null : meta.default,
+      default: item.kind === 'rect' || item.kind === 'points' || item.kind === 'regions' ? null : meta.default,
       min: typeof meta.min === 'number' ? meta.min : undefined,
       max: typeof meta.max === 'number' ? meta.max : undefined,
       step: typeof meta.step === 'number' ? meta.step : undefined,
@@ -39,11 +62,14 @@ export function nodeDefinition(input: Inputs | undefined): Definition | undefine
       view: typeof item.view === 'string' ? item.view : undefined,
       relativeTo: typeof item.relativeTo === 'string' ? item.relativeTo : undefined,
       cropOutput: typeof item.cropOutput === 'string' ? item.cropOutput : undefined,
+      advanced: item.advanced === true ? true : undefined,
+      visibleWhen: condition,
     })
   }
   const dynamic = layout.dynamicInputs
   if (dynamic !== undefined && (!Array.isArray(dynamic) || !dynamic.every(key => typeof key === 'string'))) return
   return { viewers: layout.viewers, controls, inputs: layout.inputs, dynamicInputs: dynamic, importSink: layout.importSink === true,
+    optionalInputs: layout.inputs.filter((name: string) => Object.hasOwn(input?.optional ?? {}, name)),
     managedSoftware: layout.managedSoftware === true,
     batch: typeof layout.batch === 'string' ? layout.batch : undefined }
 }
@@ -70,12 +96,13 @@ export function bindNodeWidgets(node: Pick<LGraphNode, 'comfyClass' | 'type' | '
   const controls = definition.controls.flatMap(field => {
     const widget = widgets.find(item => item.name === field.id)
     if (!widget) return []
-    if (field.kind === 'rect' || field.kind === 'points' || resourceControls.includes(field.kind)) {
+    if (field.advanced) widget.advanced = true
+    if (field.kind === 'rect' || field.kind === 'points' || field.kind === 'regions' || resourceControls.includes(field.kind)) {
       // The component edits the same value that the native widget persists.
       widget.hidden = true
       widget.computeSize = () => [0, 0]
     }
-    return [{ field, widget }]
+    return [{ field, widget, hidden: widget.hidden === true }]
   })
   return { type, definition, controls }
 }

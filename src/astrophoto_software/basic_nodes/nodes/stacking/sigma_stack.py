@@ -1,12 +1,23 @@
 """Integrate an ordered FITS sequence with asymmetric sigma rejection."""
 
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 
-from astrophoto.node_sdk import Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, Text
+from astrophoto.node_sdk import (
+    Input,
+    NodeContext,
+    NodeDefinition,
+    Output,
+    Parameter,
+    Preview,
+    Select,
+    Slider,
+    Text,
+)
 
 from ...environment import Pixels
+from .options import NORMALIZATION, NORMALIZATION_CONTROLS, NORMALIZATION_PARAMETERS, REFERENCE_FRAME
 
 FRAMES = Input.sequence("frames", label=Text("Frames", "序列"))
 RESULT = Output.image("result", label=Text("Result", "结果"))
@@ -43,6 +54,26 @@ MAX_ITERATIONS = Parameter.integer(
     step=1,
     description=Text("Limit repeated rejection.", "控制重复剔除次数。"),
 )
+CENTER_ESTIMATOR = Parameter.choice(
+    "center_estimator",
+    label=Text("Center Estimator", "中心估计"),
+    default="median",
+    options=("median", "mean"),
+    description=Text(
+        "Statistic used to estimate each pixel's center during sigma clipping.",
+        "Sigma 剔除时用于估计每个像素中心值的统计量。",
+    ),
+)
+DEVIATION_ESTIMATOR = Parameter.choice(
+    "deviation_estimator",
+    label=Text("Deviation Estimator", "偏差估计"),
+    default="mad_std",
+    options=("mad_std", "std"),
+    description=Text(
+        "Statistic used to estimate each pixel's deviation during sigma clipping.",
+        "Sigma 剔除时用于估计每个像素偏差的统计量。",
+    ),
+)
 
 
 def combine(
@@ -50,16 +81,29 @@ def combine(
     sigma_low: float,
     sigma_high: float,
     max_iterations: int,
+    center_estimator: str = "median",
+    deviation_estimator: str = "mad_std",
 ) -> tuple[Pixels, Pixels]:
     from astropy.stats import SigmaClip
 
-    clip = SigmaClip(sigma_lower=sigma_low, sigma_upper=sigma_high, maxiters=max_iterations, stdfunc="mad_std")
+    if center_estimator not in ("median", "mean"):
+        raise ValueError(f"Unsupported center estimator: {center_estimator}")
+    if deviation_estimator not in ("mad_std", "std"):
+        raise ValueError(f"Unsupported deviation estimator: {deviation_estimator}")
+    clip = SigmaClip(
+        sigma_lower=sigma_low,
+        sigma_upper=sigma_high,
+        maxiters=max_iterations,
+        cenfunc=cast(Any, center_estimator),
+        stdfunc=cast(Any, deviation_estimator),
+    )
     valid = np.isfinite(block)
     count = valid.sum(axis=0)
-    data = cast(
-        np.ma.MaskedArray,
-        (clip(block, axis=0) if valid.all() else clip(np.ma.array(np.where(valid, block, 0.0), mask=~valid), axis=0)),
-    )
+    with np.errstate(invalid="ignore", divide="ignore"):
+        data = cast(
+            np.ma.MaskedArray,
+            (clip(block, axis=0) if valid.all() else clip(np.ma.array(np.where(valid, block, 0.0), mask=~valid), axis=0)),
+        )
     fraction = np.divide(
         count - data.count(axis=0),
         count,
@@ -73,9 +117,23 @@ def combine(
 def execute(ctx: NodeContext) -> None:
 
     def integrate(block: np.ndarray) -> tuple[Pixels, Pixels]:
-        return combine(block, ctx[SIGMA_LOW], ctx[SIGMA_HIGH], ctx[MAX_ITERATIONS])
+        return combine(
+            block,
+            ctx[SIGMA_LOW],
+            ctx[SIGMA_HIGH],
+            ctx[MAX_ITERATIONS],
+            ctx[CENTER_ESTIMATOR],
+            ctx[DEVIATION_ESTIMATOR],
+        )
 
-    outputs, header = ctx.env.integrate(ctx[FRAMES], ctx.checkpoint, integrate, rejection=True)
+    outputs, header = ctx.env.integrate(
+        ctx[FRAMES],
+        ctx.checkpoint,
+        integrate,
+        rejection=True,
+        normalization=ctx[NORMALIZATION],
+        reference_frame=ctx[REFERENCE_FRAME],
+    )
     result, rejection = outputs
     result_header = header.copy()
     rejection_header = header.copy()
@@ -94,11 +152,21 @@ NODE = NodeDefinition(
     description=Text("Sigma Clipping Stack on FITS data.", "Sigma 剔除叠加"),
     inputs=(FRAMES,),
     outputs=(RESULT, REJECTION_MAP),
-    parameters=(SIGMA_LOW, SIGMA_HIGH, MAX_ITERATIONS),
+    parameters=(
+        SIGMA_LOW,
+        SIGMA_HIGH,
+        MAX_ITERATIONS,
+        CENTER_ESTIMATOR,
+        DEVIATION_ESTIMATOR,
+        *NORMALIZATION_PARAMETERS,
+    ),
     components=(
         Slider(SIGMA_LOW),
         Slider(SIGMA_HIGH),
         Slider(MAX_ITERATIONS),
+        Select(CENTER_ESTIMATOR, advanced=True, labels=(Text("Median", "中位数"), Text("Mean", "均值")), segmented=True),
+        Select(DEVIATION_ESTIMATOR, advanced=True, labels=(Text("MAD σ", "MAD 标准差"), Text("Std. dev.", "标准差")), segmented=True),
+        *NORMALIZATION_CONTROLS,
         Preview(FRAMES, RESULT, REJECTION_MAP, default=RESULT),
     ),
     backend=execute,

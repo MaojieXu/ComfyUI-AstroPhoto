@@ -28,6 +28,7 @@ function render(width: number, fields?: Field[], edit?: ViewerActions) {
       width: 100, height: 50, original: [1000, 500], formal: false, generation: 1, independent: false } : undefined,
     busy: false, status: '', stale: false,
   })
+  if (edit) edit.inspect = open => { state.inspector = open }
   const app = createApp(() => fields
     ? h(NodeView, { zh: true, state, actions: edit ?? actions(), fields, title: 'Test', viewerId: '0', disabled: false, subgraph: false })
     : h(PreviewToolbar, { zh: true, state, actions: actions() }))
@@ -38,6 +39,33 @@ function render(width: number, fields?: Field[], edit?: ViewerActions) {
   })
   return root
 }
+
+it('shares a region selection between the input overlay and its parameter panel', async () => {
+  const write = vi.fn()
+  const value = [{ x: 50, y: 25, width: 120, height: 100 }]
+  const root = render(320, [{ id: 'sample_regions', label: 'Windows', kind: 'regions', value,
+    default: null, disabled: false, relativeTo: 'image', view: '0' }], { ...actions(), write })
+  expect(root.querySelector('.regions-panel')).toBeNull()
+  root.querySelector<HTMLButtonElement>('.region-summary button')!.click()
+  await nextTick()
+  const dialog = document.querySelector('dialog.image-inspector')!
+  expect(dialog.querySelector('.split')).not.toBeNull()
+  expect(dialog.querySelector('.parameters .regions-panel')).not.toBeNull()
+  expect(dialog.querySelector('.toolbar .regions-panel')).toBeNull()
+  const canvas = dialog.querySelector<SVGSVGElement>('.regions-canvas')!
+  await vi.waitFor(() => expect(canvas.getBoundingClientRect().width).toBeGreaterThan(200))
+  expect(dialog.querySelectorAll('.regions-panel')).toHaveLength(1)
+  expect(dialog.querySelector('.region-row')).toBeNull()
+  const box = canvas.querySelector('.region-box')!
+  const { x, y } = box.getBoundingClientRect()
+  for (const type of ['pointerdown', 'pointerup']) {
+    box.dispatchEvent(new PointerEvent(type, { clientX: x + 2, clientY: y + 2, bubbles: true }))
+  }
+  await nextTick()
+  expect(canvas.querySelectorAll('.region-handle')).toHaveLength(8)
+  canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+  expect(write).toHaveBeenCalledExactlyOnceWith('sample_regions', [])
+})
 
 it.each([
   { kind: 'rect' as const, value: [1, 2, 40, 30], expected: [125, 2, 40, 30] },

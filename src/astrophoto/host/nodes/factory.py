@@ -44,7 +44,7 @@ def _input(field: Input[Any], legacy: bool) -> io.Input:
     if field.prefix:
         template = io.MultiType.Input(field.prefix, list(types), optional=True, display_name=field.label.en)
         return io.Autogrow.Input(field.id, io.Autogrow.TemplatePrefix(template, prefix=field.prefix, max=100), display_name=field.label.en)
-    return io.MultiType.Input(field.id, list(types), display_name=field.label.en)
+    return io.MultiType.Input(field.id, list(types), display_name=field.label.en, optional=field.optional)
 
 
 def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNode]:

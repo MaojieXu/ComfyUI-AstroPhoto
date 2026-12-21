@@ -11,6 +11,19 @@ type Rect = tuple[int, int, int, int]
 type Points = tuple[tuple[int, int], ...]
 
 
+@dataclass(frozen=True)
+class Region:
+    x: int
+    y: int
+    width: int
+    height: int
+    enabled: bool = True
+    override: dict[str, str | float] | None = None
+
+
+type Regions = tuple[Region, ...]
+
+
 @dataclass(frozen=True, eq=False)
 class Parameter[T]:
     id: str
@@ -21,7 +34,7 @@ class Parameter[T]:
     step: float | None = None
     options: tuple[str, ...] = ()
     description: Text | None = None
-    geometry: Literal["rect", "points"] | None = None
+    geometry: Literal["rect", "points", "regions"] | None = None
     relative_to: Input[Any] | None = None
     resource: ResourceControl | None = None
 
@@ -32,6 +45,10 @@ class Parameter[T]:
     @staticmethod
     def points(id: str, *, label: Text, relative_to: Input[Path], description: Text | None = None) -> "Parameter[Points | None]":
         return Parameter(id, label, None, description=description, geometry="points", relative_to=relative_to)
+
+    @staticmethod
+    def regions(id: str, *, label: Text, relative_to: Input[Path], description: Text | None = None) -> "Parameter[Regions | None]":
+        return Parameter(id, label, None, description=description, geometry="regions", relative_to=relative_to)
 
     @staticmethod
     def integer(

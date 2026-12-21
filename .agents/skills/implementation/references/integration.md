@@ -27,6 +27,16 @@ HTTP 与 MCP 的输入形状可不同。不要为了共用测试强迫两个协�
 - 预检、追加、重试与恢复按稳定签名接入。交付信号示例为“正式包可加载，写入与读取四元身份的最小用例已通过，跨协议尚未验证”。不能用测试替身代替实际加载。
 - 主 Chat 合并验证失败单元重新选源、候选变化、未确认不写、已有文件不覆盖以及重开恢复。共享配置、类型检查与最终构建统一安排。这个例子不要求普通单文件修复分阶段派工。
 
+## 节点首次派工示例
+
+按[实施派工模板](../../../../docs/development.md#实施派工模板)填写。以下为 Basic Nodes 的示范消息，实际基线、命令和证据按当次授权替换。
+
+> 负责 P4 伽马拉伸单张和批量，保留端口、原伽马参数位置和用户改动。基线以主 Chat 交接的修订及工作树差异为准。仅写 `src/astrophoto_software/basic_nodes/` 下的 `nodes/stretch/gamma_stretch.py` 与 `tests/unit/nodes/stretch/test_gamma_stretch.py`。主 Chat 负责 SDK、共享声明、翻译和跨节点验证。
+>
+> 对照[反双曲正弦节点](../../../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)与[拉伸执行测试](../../../../src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_execute.py)。调用 `normalization.image_range(ctx, IMAGE, pixels)` 获取范围。已知范围为 0～100，输入 [0, 25, 100]、Gamma 为 2 时输出 [0, 0.5, 1]，不得先把 25 截为 1。画布和检查器共用参数。
+>
+> 如果范围提供方尚未用正式导入路径验证样板，先写纯曲线和反例，暂缓接线及依赖该导入的测试。收到可加载证据后连接 execute。获准时从仓库根用 PowerShell 7 执行 `uv run --no-sync pytest -q src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_gamma_stretch.py`。若收集时报缺包，按[共享环境故障](../../../../docs/testing.md#共享环境故障)交接。回报改动、最后检查结果和未测项后停止写入。
+
 ## 最小反例
 
 按[用例设计](../../../../docs/testing.md#用例设计)选择本批实际经过的边界。以下以 MCP 节点预览为例。

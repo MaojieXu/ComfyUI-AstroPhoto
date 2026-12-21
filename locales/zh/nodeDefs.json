@@ -161,6 +161,14 @@
       "min_area": {
         "name": "最小面积",
         "tooltip": "增大以忽略热像素。"
+      },
+      "fill_policy": {
+        "name": "边缘填充",
+        "tooltip": "使用 NaN、零或中位数填充无覆盖的边缘像素。"
+      },
+      "detection_region": {
+        "name": "检测区域",
+        "tooltip": "将参考图星点检测限制在此区域；留空使用整幅图像。"
       }
     },
     "outputs": {
@@ -193,6 +201,14 @@
       "min_area": {
         "name": "最小面积",
         "tooltip": "增大以忽略热像素。"
+      },
+      "fill_policy": {
+        "name": "边缘填充",
+        "tooltip": "使用 NaN、零或中位数填充无覆盖的边缘像素。"
+      },
+      "detection_region": {
+        "name": "检测区域",
+        "tooltip": "将参考图星点检测限制在此区域；留空使用整幅图像。"
       }
     },
     "outputs": {
@@ -210,6 +226,10 @@
     "inputs": {
       "frames": {
         "name": "序列"
+      },
+      "ignore_invalid": {
+        "name": "忽略无效像素",
+        "tooltip": "每个像素仅对有限有效值求平均；没有有效值的像素保持无效。"
       }
     },
     "outputs": {
@@ -224,6 +244,18 @@
     "inputs": {
       "frames": {
         "name": "序列"
+      },
+      "min_valid_frames": {
+        "name": "最低有效帧数",
+        "tooltip": "每个像素所需的最少有效样本数；有效帧更少时该像素保持无效。"
+      },
+      "normalization": {
+        "name": "归一化",
+        "tooltip": "使用加性、乘性或附带离散度缩放的匹配方式，将各帧或通道匹配到参考帧。"
+      },
+      "reference_frame": {
+        "name": "参考帧",
+        "tooltip": "作为归一化参考的帧索引，从 0 开始。"
       }
     },
     "outputs": {
@@ -250,6 +282,22 @@
       "max_iterations": {
         "name": "迭代次数",
         "tooltip": "控制重复剔除次数。"
+      },
+      "center_estimator": {
+        "name": "中心估计",
+        "tooltip": "Sigma 剔除时用于估计每个像素中心值的统计量。"
+      },
+      "deviation_estimator": {
+        "name": "偏差估计",
+        "tooltip": "Sigma 剔除时用于估计每个像素偏差的统计量。"
+      },
+      "normalization": {
+        "name": "归一化",
+        "tooltip": "使用加性、乘性或附带离散度缩放的匹配方式，将各帧或通道匹配到参考帧。"
+      },
+      "reference_frame": {
+        "name": "参考帧",
+        "tooltip": "作为归一化参考的帧索引，从 0 开始。"
       }
     },
     "outputs": {
@@ -263,18 +311,46 @@
   },
   "AstroPhotoBackgroundExtraction": {
     "display_name": "背景提取",
-    "description": "背景提取",
+    "description": "从采样区域拟合并移除各通道多项式背景模型。",
     "inputs": {
       "image": {
         "name": "图像"
       },
+      "sample_regions": {
+        "name": "采样区域",
+        "tooltip": "背景采样框；未设置时使用自动网格。"
+      },
       "grid_size": {
         "name": "网格密度",
-        "tooltip": "未选点时每轴取样数量。"
+        "tooltip": "未选区域时每轴取样数量。"
       },
-      "sample_radius": {
-        "name": "采样半径",
-        "tooltip": "背景噪声较大时增大。"
+      "sample_statistic": {
+        "name": "采样统计",
+        "tooltip": "在各框内对保留的像素求中位数或均值。"
+      },
+      "pixel_method": {
+        "name": "框内排异",
+        "tooltip": "使用 MAD、标准差或百分位剔除异常像素。可联动或独立处理各通道。"
+      },
+      "sigma_low": {
+        "name": "低阈值 σ / %",
+        "tooltip": "低端剔除倍数，百分位模式下为低端剔除百分比。"
+      },
+      "sigma_high": {
+        "name": "高阈值 σ / %",
+        "tooltip": "高端剔除倍数，百分位模式下为高端剔除百分比。"
+      },
+      "pixel_iterations": {
+        "name": "框内迭代次数",
+        "tooltip": "MAD 或标准差的排异次数，零次表示不剔除。"
+      },
+      "min_fraction": {
+        "name": "最低有效像素比例",
+        "tooltip": "低于此有效像素比例的区域不参与计算。"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "减去背景模型，或除以按中值归一化的梯度模型。"
       },
       "degree": {
         "name": "阶数",
@@ -282,7 +358,11 @@
       },
       "rejection_sigma": {
         "name": "剔除阈值",
-        "tooltip": "降低以排除更多离群点。"
+        "tooltip": "降低以排除更多离群区域。"
+      },
+      "rejection_iterations": {
+        "name": "剔除迭代数",
+        "tooltip": "控制区域拟合残差的重复剔除次数。"
       },
       "strength": {
         "name": "扣除强度",
@@ -290,11 +370,39 @@
       },
       "preserve_background": {
         "name": "保留背景亮度",
-        "tooltip": "扣除背景梯度时，保留各通道背景模型的中值。"
+        "tooltip": "减法扣除背景梯度时，保留各通道背景模型的中值。"
       },
-      "sample_points": {
-        "name": "采样点",
-        "tooltip": "留空自动采样，采样点应避开恒星和星云。"
+      "offset": {
+        "name": "输出偏移",
+        "tooltip": "在校正结果上加上该偏移量。"
+      },
+      "pixel_channel_mode": {
+        "name": "像素排异通道",
+        "tooltip": "各通道共用像素掩码，或按通道独立排异像素。"
+      },
+      "quality_channel_mode": {
+        "name": "整框质量通道",
+        "tooltip": "有效率与离散度检查作用于整框，或按通道独立判断。"
+      },
+      "dispersion_rejection": {
+        "name": "离散度排异",
+        "tooltip": "排除离散度超过跨框稳健阈值的采样框。"
+      },
+      "dispersion_sigma": {
+        "name": "离散度阈值",
+        "tooltip": "超过通道中位离散度的稳健倍数阈值。"
+      },
+      "model_channel_mode": {
+        "name": "模型残差通道",
+        "tooltip": "模型拟合残差按区域共用掩码排异，或按通道独立排异。"
+      },
+      "model_rejection": {
+        "name": "模型残差排异",
+        "tooltip": "排除多项式拟合残差超过阈值的采样区域。"
+      },
+      "auto_filter": {
+        "name": "自动过滤",
+        "tooltip": "按质量和适用的模型规则过滤采样框。关闭时使用有有效像素的已启用区域，框内排异独立生效。"
       }
     },
     "outputs": {
@@ -308,18 +416,46 @@
   },
   "AstroPhotoBackgroundExtractionBatch": {
     "display_name": "批量背景提取",
-    "description": "背景提取",
+    "description": "从采样区域拟合并移除各通道多项式背景模型。",
     "inputs": {
       "image": {
         "name": "图像"
       },
+      "sample_regions": {
+        "name": "采样区域",
+        "tooltip": "背景采样框；未设置时使用自动网格。"
+      },
       "grid_size": {
         "name": "网格密度",
-        "tooltip": "未选点时每轴取样数量。"
+        "tooltip": "未选区域时每轴取样数量。"
       },
-      "sample_radius": {
-        "name": "采样半径",
-        "tooltip": "背景噪声较大时增大。"
+      "sample_statistic": {
+        "name": "采样统计",
+        "tooltip": "在各框内对保留的像素求中位数或均值。"
+      },
+      "pixel_method": {
+        "name": "框内排异",
+        "tooltip": "使用 MAD、标准差或百分位剔除异常像素。可联动或独立处理各通道。"
+      },
+      "sigma_low": {
+        "name": "低阈值 σ / %",
+        "tooltip": "低端剔除倍数，百分位模式下为低端剔除百分比。"
+      },
+      "sigma_high": {
+        "name": "高阈值 σ / %",
+        "tooltip": "高端剔除倍数，百分位模式下为高端剔除百分比。"
+      },
+      "pixel_iterations": {
+        "name": "框内迭代次数",
+        "tooltip": "MAD 或标准差的排异次数，零次表示不剔除。"
+      },
+      "min_fraction": {
+        "name": "最低有效像素比例",
+        "tooltip": "低于此有效像素比例的区域不参与计算。"
+      },
+      "correction": {
+        "name": "校正方式",
+        "tooltip": "减去背景模型，或除以按中值归一化的梯度模型。"
       },
       "degree": {
         "name": "阶数",
@@ -327,7 +463,11 @@
       },
       "rejection_sigma": {
         "name": "剔除阈值",
-        "tooltip": "降低以排除更多离群点。"
+        "tooltip": "降低以排除更多离群区域。"
+      },
+      "rejection_iterations": {
+        "name": "剔除迭代数",
+        "tooltip": "控制区域拟合残差的重复剔除次数。"
       },
       "strength": {
         "name": "扣除强度",
@@ -335,11 +475,39 @@
       },
       "preserve_background": {
         "name": "保留背景亮度",
-        "tooltip": "扣除背景梯度时，保留各通道背景模型的中值。"
+        "tooltip": "减法扣除背景梯度时，保留各通道背景模型的中值。"
       },
-      "sample_points": {
-        "name": "采样点",
-        "tooltip": "留空自动采样，采样点应避开恒星和星云。"
+      "offset": {
+        "name": "输出偏移",
+        "tooltip": "在校正结果上加上该偏移量。"
+      },
+      "pixel_channel_mode": {
+        "name": "像素排异通道",
+        "tooltip": "各通道共用像素掩码，或按通道独立排异像素。"
+      },
+      "quality_channel_mode": {
+        "name": "整框质量通道",
+        "tooltip": "有效率与离散度检查作用于整框，或按通道独立判断。"
+      },
+      "dispersion_rejection": {
+        "name": "离散度排异",
+        "tooltip": "排除离散度超过跨框稳健阈值的采样框。"
+      },
+      "dispersion_sigma": {
+        "name": "离散度阈值",
+        "tooltip": "超过通道中位离散度的稳健倍数阈值。"
+      },
+      "model_channel_mode": {
+        "name": "模型残差通道",
+        "tooltip": "模型拟合残差按区域共用掩码排异，或按通道独立排异。"
+      },
+      "model_rejection": {
+        "name": "模型残差排异",
+        "tooltip": "排除多项式拟合残差超过阈值的采样区域。"
+      },
+      "auto_filter": {
+        "name": "自动过滤",
+        "tooltip": "按质量和适用的模型规则过滤采样框。关闭时使用有有效像素的已启用区域，框内排异独立生效。"
       }
     },
     "outputs": {
@@ -353,7 +521,7 @@
   },
   "AstroPhotoSubtractPointMean": {
     "display_name": "减去采样点均值",
-    "description": "从每个通道减去该通道所选采样点的均值。",
+    "description": "从每个通道减去所选采样点的统计值。",
     "inputs": {
       "image": {
         "name": "输入"
@@ -361,6 +529,18 @@
       "sample_points": {
         "name": "采样点",
         "tooltip": "用于测量各通道水平的采样位置。"
+      },
+      "statistic": {
+        "name": "统计方式",
+        "tooltip": "使用所选采样点的均值或中位数。"
+      },
+      "strength": {
+        "name": "扣除强度",
+        "tooltip": "缩放从图像中扣除的测量水平。"
+      },
+      "offset": {
+        "name": "偏移",
+        "tooltip": "扣除后向结果加上该偏移量。"
       }
     },
     "outputs": {
@@ -371,7 +551,7 @@
   },
   "AstroPhotoSubtractPointMeanBatch": {
     "display_name": "批量减去采样点均值",
-    "description": "从每个通道减去该通道所选采样点的均值。",
+    "description": "从每个通道减去所选采样点的统计值。",
     "inputs": {
       "image": {
         "name": "输入"
@@ -379,6 +559,18 @@
       "sample_points": {
         "name": "采样点",
         "tooltip": "用于测量各通道水平的采样位置。"
+      },
+      "statistic": {
+        "name": "统计方式",
+        "tooltip": "使用所选采样点的均值或中位数。"
+      },
+      "strength": {
+        "name": "扣除强度",
+        "tooltip": "缩放从图像中扣除的测量水平。"
+      },
+      "offset": {
+        "name": "偏移",
+        "tooltip": "扣除后向结果加上该偏移量。"
       }
     },
     "outputs": {
@@ -389,14 +581,26 @@
   },
   "AstroPhotoSubtractRegionMean": {
     "display_name": "减去区域均值",
-    "description": "从每个通道减去该通道参考区域的均值。",
+    "description": "从每个通道减去参考区域的统计值。",
     "inputs": {
       "image": {
         "name": "输入"
       },
       "background_reference": {
         "name": "参考区域",
-        "tooltip": "用于测量各通道平均水平的参考区域。"
+        "tooltip": "用于测量各通道水平的参考区域。"
+      },
+      "statistic": {
+        "name": "统计方式",
+        "tooltip": "使用参考区域的均值或中位数。"
+      },
+      "strength": {
+        "name": "扣除强度",
+        "tooltip": "缩放从图像中扣除的测量水平。"
+      },
+      "offset": {
+        "name": "偏移",
+        "tooltip": "扣除后向结果加上该偏移量。"
       }
     },
     "outputs": {
@@ -407,14 +611,26 @@
   },
   "AstroPhotoSubtractRegionMeanBatch": {
     "display_name": "批量减去区域均值",
-    "description": "从每个通道减去该通道参考区域的均值。",
+    "description": "从每个通道减去参考区域的统计值。",
     "inputs": {
       "image": {
         "name": "输入"
       },
       "background_reference": {
         "name": "参考区域",
-        "tooltip": "用于测量各通道平均水平的参考区域。"
+        "tooltip": "用于测量各通道水平的参考区域。"
+      },
+      "statistic": {
+        "name": "统计方式",
+        "tooltip": "使用参考区域的均值或中位数。"
+      },
+      "strength": {
+        "name": "扣除强度",
+        "tooltip": "缩放从图像中扣除的测量水平。"
+      },
+      "offset": {
+        "name": "偏移",
+        "tooltip": "扣除后向结果加上该偏移量。"
       }
     },
     "outputs": {
@@ -471,7 +687,7 @@
   },
   "AstroPhotoMergeRGB": {
     "display_name": "合并 RGB",
-    "description": "按红、绿、蓝顺序合并三张已对齐的单色 FITS，不拉伸或重采样。",
+    "description": "按红、绿、蓝顺序合并三张已对齐的单色 FITS，可选通道权重和范围匹配。",
     "inputs": {
       "red": {
         "name": "红"
@@ -481,6 +697,22 @@
       },
       "blue": {
         "name": "蓝"
+      },
+      "red_weight": {
+        "name": "红权重",
+        "tooltip": "应用于红色通道的权重。"
+      },
+      "green_weight": {
+        "name": "绿权重",
+        "tooltip": "应用于绿色通道的权重。"
+      },
+      "blue_weight": {
+        "name": "蓝权重",
+        "tooltip": "应用于蓝色通道的权重。"
+      },
+      "match_channels": {
+        "name": "匹配通道",
+        "tooltip": "加权前将各通道的最小最大范围映射到红通道的最小最大范围。"
       }
     },
     "outputs": {
@@ -499,6 +731,10 @@
       "factor": {
         "name": "乘法系数",
         "tooltip": "设置像素值的缩放系数。"
+      },
+      "offset": {
+        "name": "偏移",
+        "tooltip": "缩放后加上该偏移。"
       }
     },
     "outputs": {
@@ -517,6 +753,10 @@
       "factor": {
         "name": "乘法系数",
         "tooltip": "设置像素值的缩放系数。"
+      },
+      "offset": {
+        "name": "偏移",
+        "tooltip": "缩放后加上该偏移。"
       }
     },
     "outputs": {
@@ -534,6 +774,18 @@
       },
       "right": {
         "name": "右图"
+      },
+      "left_weight": {
+        "name": "左图权重",
+        "tooltip": "求和前应用于左图的权重。"
+      },
+      "right_weight": {
+        "name": "右图权重",
+        "tooltip": "求和前应用于右图的权重。"
+      },
+      "offset": {
+        "name": "偏移",
+        "tooltip": "两图加权后加上该偏移。"
       }
     },
     "outputs": {
@@ -551,7 +803,7 @@
       },
       "level": {
         "name": "阈值",
-        "tooltip": "选择高于该阈值的像素。"
+        "tooltip": "选择高于该相对阈值的像素，范围为 0 至 1。"
       },
       "mode": {
         "name": "模式",
@@ -560,6 +812,26 @@
       "inclusive": {
         "name": "包含等于阈值的像素",
         "tooltip": "包含等于阈值的像素。"
+      },
+      "units": {
+        "name": "单位",
+        "tooltip": "按图像范围的相对值或物理像素单位解释阈值。"
+      },
+      "physical_level": {
+        "name": "物理阈值",
+        "tooltip": "作为下限阈值的物理像素值。"
+      },
+      "use_upper": {
+        "name": "启用上界",
+        "tooltip": "将选中像素限制在上界以内。"
+      },
+      "upper": {
+        "name": "上界",
+        "tooltip": "所选单位下的最大选中值。"
+      },
+      "invert": {
+        "name": "反选",
+        "tooltip": "选择阈值范围以外的像素。"
       }
     },
     "outputs": {
@@ -577,11 +849,23 @@
       },
       "black": {
         "name": "黑场",
-        "tooltip": "降低以保留暗部。"
+        "tooltip": "手动模式作为物理黑场，自动模式作为归一化黑点。降低以保留暗部。"
       },
       "white": {
         "name": "白场",
-        "tooltip": "提高以保留高光。"
+        "tooltip": "手动模式作为物理白场，自动模式作为归一化白点。提高以保留高光。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
       }
     },
     "outputs": {
@@ -599,11 +883,23 @@
       },
       "black": {
         "name": "黑场",
-        "tooltip": "降低以保留暗部。"
+        "tooltip": "手动模式作为物理黑场，自动模式作为归一化黑点。降低以保留暗部。"
       },
       "white": {
         "name": "白场",
-        "tooltip": "提高以保留高光。"
+        "tooltip": "手动模式作为物理白场，自动模式作为归一化白点。提高以保留高光。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
       }
     },
     "outputs": {
@@ -629,7 +925,43 @@
       },
       "midtone": {
         "name": "中间调",
-        "tooltip": "降低中间调可提亮处理结果。0.50 保持反双曲正弦拉伸的原有亮度。"
+        "tooltip": "降低可提亮处理结果。0.50 保持拉伸后的亮度。"
+      },
+      "white_point": {
+        "name": "白点",
+        "tooltip": "设定拉伸前映射为白色的归一化亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "在截断前连续压缩高光。零保持原有硬截断。"
+      },
+      "luminance_mode": {
+        "name": "亮度模式",
+        "tooltip": "拉伸加权亮度并缩放 RGB 通道以保持颜色。"
+      },
+      "linked_range": {
+        "name": "范围联动",
+        "tooltip": "开启时 RGB 共用范围。关闭后按通道取极值或百分位。手动范围和亮度模式始终联动。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
+      },
+      "manual_low": {
+        "name": "手动下界",
+        "tooltip": "手动范围模式使用的物理像素下界。"
+      },
+      "manual_high": {
+        "name": "手动上界",
+        "tooltip": "手动范围模式使用的物理像素上界。"
       }
     },
     "outputs": {
@@ -655,7 +987,43 @@
       },
       "midtone": {
         "name": "中间调",
-        "tooltip": "降低中间调可提亮处理结果。0.50 保持反双曲正弦拉伸的原有亮度。"
+        "tooltip": "降低可提亮处理结果。0.50 保持拉伸后的亮度。"
+      },
+      "white_point": {
+        "name": "白点",
+        "tooltip": "设定拉伸前映射为白色的归一化亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "在截断前连续压缩高光。零保持原有硬截断。"
+      },
+      "luminance_mode": {
+        "name": "亮度模式",
+        "tooltip": "拉伸加权亮度并缩放 RGB 通道以保持颜色。"
+      },
+      "linked_range": {
+        "name": "范围联动",
+        "tooltip": "开启时 RGB 共用范围。关闭后按通道取极值或百分位。手动范围和亮度模式始终联动。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
+      },
+      "manual_low": {
+        "name": "手动下界",
+        "tooltip": "手动范围模式使用的物理像素下界。"
+      },
+      "manual_high": {
+        "name": "手动上界",
+        "tooltip": "手动范围模式使用的物理像素上界。"
       }
     },
     "outputs": {
@@ -673,7 +1041,43 @@
       },
       "strength": {
         "name": "强度",
-        "tooltip": "提高以提亮暗部，输入需归一化。"
+        "tooltip": "提高以在范围归一化后提亮暗部。"
+      },
+      "black_point": {
+        "name": "黑点",
+        "tooltip": "设定拉伸前映射为黑色的归一化亮度。"
+      },
+      "white_point": {
+        "name": "白点",
+        "tooltip": "设定拉伸前映射为白色的归一化亮度。"
+      },
+      "midtone": {
+        "name": "中间调",
+        "tooltip": "降低可提亮处理结果。0.50 保持拉伸后的亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "在截断前连续压缩高光。零保持原有硬截断。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
+      },
+      "manual_low": {
+        "name": "手动下界",
+        "tooltip": "手动范围模式使用的物理像素下界。"
+      },
+      "manual_high": {
+        "name": "手动上界",
+        "tooltip": "手动范围模式使用的物理像素上界。"
       }
     },
     "outputs": {
@@ -691,7 +1095,43 @@
       },
       "strength": {
         "name": "强度",
-        "tooltip": "提高以提亮暗部，输入需归一化。"
+        "tooltip": "提高以在范围归一化后提亮暗部。"
+      },
+      "black_point": {
+        "name": "黑点",
+        "tooltip": "设定拉伸前映射为黑色的归一化亮度。"
+      },
+      "white_point": {
+        "name": "白点",
+        "tooltip": "设定拉伸前映射为白色的归一化亮度。"
+      },
+      "midtone": {
+        "name": "中间调",
+        "tooltip": "降低可提亮处理结果。0.50 保持拉伸后的亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "在截断前连续压缩高光。零保持原有硬截断。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
+      },
+      "manual_low": {
+        "name": "手动下界",
+        "tooltip": "手动范围模式使用的物理像素下界。"
+      },
+      "manual_high": {
+        "name": "手动上界",
+        "tooltip": "手动范围模式使用的物理像素上界。"
       }
     },
     "outputs": {
@@ -709,7 +1149,43 @@
       },
       "gamma": {
         "name": "伽马",
-        "tooltip": "提高以提亮暗部，输入需归一化。"
+        "tooltip": "增大伽马值可提亮归一化后的暗部。"
+      },
+      "black_point": {
+        "name": "黑点",
+        "tooltip": "设定拉伸前映射为黑色的归一化亮度。"
+      },
+      "white_point": {
+        "name": "白点",
+        "tooltip": "设定拉伸前映射为白色的归一化亮度。"
+      },
+      "midtone": {
+        "name": "中间调",
+        "tooltip": "降低可提亮处理结果。0.50 保持拉伸后的亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "在截断前连续压缩高光。零保持原有硬截断。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
+      },
+      "manual_low": {
+        "name": "手动下界",
+        "tooltip": "手动范围模式使用的物理像素下界。"
+      },
+      "manual_high": {
+        "name": "手动上界",
+        "tooltip": "手动范围模式使用的物理像素上界。"
       }
     },
     "outputs": {
@@ -727,7 +1203,43 @@
       },
       "gamma": {
         "name": "伽马",
-        "tooltip": "提高以提亮暗部，输入需归一化。"
+        "tooltip": "增大伽马值可提亮归一化后的暗部。"
+      },
+      "black_point": {
+        "name": "黑点",
+        "tooltip": "设定拉伸前映射为黑色的归一化亮度。"
+      },
+      "white_point": {
+        "name": "白点",
+        "tooltip": "设定拉伸前映射为白色的归一化亮度。"
+      },
+      "midtone": {
+        "name": "中间调",
+        "tooltip": "降低可提亮处理结果。0.50 保持拉伸后的亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "在截断前连续压缩高光。零保持原有硬截断。"
+      },
+      "range_mode": {
+        "name": "范围模式",
+        "tooltip": "按输入范围、像素极值、百分位或手动边界归一化。"
+      },
+      "percentile_low": {
+        "name": "下百分位",
+        "tooltip": "百分位范围模式使用的下百分位。"
+      },
+      "percentile_high": {
+        "name": "上百分位",
+        "tooltip": "百分位范围模式使用的上百分位。"
+      },
+      "manual_low": {
+        "name": "手动下界",
+        "tooltip": "手动范围模式使用的物理像素下界。"
+      },
+      "manual_high": {
+        "name": "手动上界",
+        "tooltip": "手动范围模式使用的物理像素上界。"
       }
     },
     "outputs": {
@@ -754,6 +1266,14 @@
       "blue_gain": {
         "name": "蓝增益",
         "tooltip": "增大以补偿通道偏弱。"
+      },
+      "preserve_luminosity": {
+        "name": "保持亮度",
+        "tooltip": "应用通道增益后保持原始加权亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "减弱最亮输入附近的色彩平衡调整。"
       }
     },
     "outputs": {
@@ -780,6 +1300,14 @@
       "blue_gain": {
         "name": "蓝增益",
         "tooltip": "增大以补偿通道偏弱。"
+      },
+      "preserve_luminosity": {
+        "name": "保持亮度",
+        "tooltip": "应用通道增益后保持原始加权亮度。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "减弱最亮输入附近的色彩平衡调整。"
       }
     },
     "outputs": {
@@ -798,6 +1326,14 @@
       "saturation": {
         "name": "饱和度",
         "tooltip": "零为灰度，一保持原色。"
+      },
+      "preserve_luminosity": {
+        "name": "保持亮度",
+        "tooltip": "改变饱和度时保持加权亮度不变。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "减弱最亮输入附近的饱和度调整。"
       }
     },
     "outputs": {
@@ -816,6 +1352,14 @@
       "saturation": {
         "name": "饱和度",
         "tooltip": "零为灰度，一保持原色。"
+      },
+      "preserve_luminosity": {
+        "name": "保持亮度",
+        "tooltip": "改变饱和度时保持加权亮度不变。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "减弱最亮输入附近的饱和度调整。"
       }
     },
     "outputs": {
@@ -837,7 +1381,23 @@
       },
       "pivot": {
         "name": "支点",
-        "tooltip": "保持不变的亮度。"
+        "tooltip": "图像范围内的相对支点位置；0 为最暗，1 为最亮。"
+      },
+      "pivot_mode": {
+        "name": "支点模式",
+        "tooltip": "将支点解释为图像范围内的相对位置或物理像素值。"
+      },
+      "physical_pivot": {
+        "name": "物理支点",
+        "tooltip": "物理支点模式下保持不变的原始像素值。"
+      },
+      "shadow_protection": {
+        "name": "暗部保护",
+        "tooltip": "减弱最暗输入附近的调整，以保留暗部细节。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "减弱最亮输入附近的调整，以保留高光细节。"
       }
     },
     "outputs": {
@@ -859,7 +1419,23 @@
       },
       "pivot": {
         "name": "支点",
-        "tooltip": "保持不变的亮度。"
+        "tooltip": "图像范围内的相对支点位置；0 为最暗，1 为最亮。"
+      },
+      "pivot_mode": {
+        "name": "支点模式",
+        "tooltip": "将支点解释为图像范围内的相对位置或物理像素值。"
+      },
+      "physical_pivot": {
+        "name": "物理支点",
+        "tooltip": "物理支点模式下保持不变的原始像素值。"
+      },
+      "shadow_protection": {
+        "name": "暗部保护",
+        "tooltip": "减弱最暗输入附近的调整，以保留暗部细节。"
+      },
+      "highlight_protection": {
+        "name": "高光保护",
+        "tooltip": "减弱最亮输入附近的调整，以保留高光细节。"
       }
     },
     "outputs": {
@@ -882,6 +1458,14 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "boundary_mode": {
+        "name": "边界模式",
+        "tooltip": "控制滤波器在图像边界处延展像素的方式。"
+      },
+      "highlight_protection": {
+        "name": "亮部保护",
+        "tooltip": "增大可减弱较亮区域的滤波。零关闭保护。"
       }
     },
     "outputs": {
@@ -904,6 +1488,14 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "boundary_mode": {
+        "name": "边界模式",
+        "tooltip": "控制滤波器在图像边界处延展像素的方式。"
+      },
+      "highlight_protection": {
+        "name": "亮部保护",
+        "tooltip": "增大可减弱较亮区域的滤波。零关闭保护。"
       }
     },
     "outputs": {
@@ -926,6 +1518,10 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "outlier_threshold": {
+        "name": "异常点阈值",
+        "tooltip": "仅替换与局部中值之差超过输入范围该比例的像素。零替换所有不同像素。"
       }
     },
     "outputs": {
@@ -948,6 +1544,10 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "outlier_threshold": {
+        "name": "异常点阈值",
+        "tooltip": "仅替换与局部中值之差超过输入范围该比例的像素。零替换所有不同像素。"
       }
     },
     "outputs": {
@@ -965,7 +1565,7 @@
       },
       "sigma_color": {
         "name": "色差尺度",
-        "tooltip": "降低以保留归一化输入的边缘。"
+        "tooltip": "降低以保留边缘。相对模式按输入范围缩放该值。"
       },
       "sigma_spatial": {
         "name": "半径",
@@ -974,6 +1574,10 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "sigma_color_mode": {
+        "name": "色差尺度模式",
+        "tooltip": "将色差尺度按输入范围比例、源像素单位解释，或根据图像噪声自动估计。"
       }
     },
     "outputs": {
@@ -991,7 +1595,7 @@
       },
       "sigma_color": {
         "name": "色差尺度",
-        "tooltip": "降低以保留归一化输入的边缘。"
+        "tooltip": "降低以保留边缘。相对模式按输入范围缩放该值。"
       },
       "sigma_spatial": {
         "name": "半径",
@@ -1000,6 +1604,10 @@
       "strength": {
         "name": "强度",
         "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "sigma_color_mode": {
+        "name": "色差尺度模式",
+        "tooltip": "将色差尺度按输入范围比例、源像素单位解释，或根据图像噪声自动估计。"
       }
     },
     "outputs": {
@@ -1025,7 +1633,23 @@
       },
       "threshold": {
         "name": "阈值",
-        "tooltip": "增大以减少噪声增强。"
+        "tooltip": "增大以减少噪声增强。相对模式按输入范围缩放该值。"
+      },
+      "threshold_unit": {
+        "name": "阈值单位",
+        "tooltip": "将阈值按输入范围比例或源像素单位解释。"
+      },
+      "shadow_protection": {
+        "name": "暗部保护",
+        "tooltip": "增大可减弱较暗区域的锐化。零关闭保护。"
+      },
+      "highlight_protection": {
+        "name": "亮部保护",
+        "tooltip": "增大可减弱较亮区域的锐化。零关闭保护。"
+      },
+      "max_correction": {
+        "name": "修正上限",
+        "tooltip": "将每个像素的修正限制在输入范围的该比例内。零不限制修正。"
       }
     },
     "outputs": {
@@ -1051,7 +1675,23 @@
       },
       "threshold": {
         "name": "阈值",
-        "tooltip": "增大以减少噪声增强。"
+        "tooltip": "增大以减少噪声增强。相对模式按输入范围缩放该值。"
+      },
+      "threshold_unit": {
+        "name": "阈值单位",
+        "tooltip": "将阈值按输入范围比例或源像素单位解释。"
+      },
+      "shadow_protection": {
+        "name": "暗部保护",
+        "tooltip": "增大可减弱较暗区域的锐化。零关闭保护。"
+      },
+      "highlight_protection": {
+        "name": "亮部保护",
+        "tooltip": "增大可减弱较亮区域的锐化。零关闭保护。"
+      },
+      "max_correction": {
+        "name": "修正上限",
+        "tooltip": "将每个像素的修正限制在输入范围的该比例内。零不限制修正。"
       }
     },
     "outputs": {
@@ -1080,6 +1720,254 @@
       "2": {
         "name": "高度",
         "tooltip": "图像高度，单位为像素。"
+      }
+    }
+  },
+  "AstroPhotoBackgroundNeutralization": {
+    "display_name": "背景中性化",
+    "description": "按多个等权采样区域校平 RGB 背景水平。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "sample_regions": {
+        "name": "采样区域",
+        "tooltip": "RGB 背景采样框；至少需要一个区域。"
+      },
+      "aggregate": {
+        "name": "区域聚合",
+        "tooltip": "等权合并各区域水平所用的统计方式。"
+      },
+      "target": {
+        "name": "目标",
+        "tooltip": "将各通道背景水平移动到中值、均值、最小值或自定义值。"
+      },
+      "custom_target": {
+        "name": "自定义目标",
+        "tooltip": "目标为自定义时使用的背景水平。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "缩放各通道背景向目标水平移动的程度。"
+      },
+      "sample_statistic": {
+        "name": "采样统计",
+        "tooltip": "在各框内对保留的像素求中位数或均值。"
+      },
+      "pixel_method": {
+        "name": "框内排异",
+        "tooltip": "使用 MAD、标准差或百分位剔除异常像素。可联动或独立处理各通道。"
+      },
+      "sigma_low": {
+        "name": "低阈值 σ / %",
+        "tooltip": "低端剔除倍数，百分位模式下为低端剔除百分比。"
+      },
+      "sigma_high": {
+        "name": "高阈值 σ / %",
+        "tooltip": "高端剔除倍数，百分位模式下为高端剔除百分比。"
+      },
+      "pixel_iterations": {
+        "name": "框内迭代次数",
+        "tooltip": "MAD 或标准差的排异次数，零次表示不剔除。"
+      },
+      "min_fraction": {
+        "name": "最低有效像素比例",
+        "tooltip": "低于此有效像素比例的区域不参与计算。"
+      },
+      "pixel_channel_mode": {
+        "name": "像素排异通道",
+        "tooltip": "各通道共用像素掩码，或按通道独立排异像素。"
+      },
+      "quality_channel_mode": {
+        "name": "整框质量通道",
+        "tooltip": "有效率与离散度检查作用于整框，或按通道独立判断。"
+      },
+      "dispersion_rejection": {
+        "name": "离散度排异",
+        "tooltip": "排除离散度超过跨框稳健阈值的采样框。"
+      },
+      "dispersion_sigma": {
+        "name": "离散度阈值",
+        "tooltip": "超过通道中位离散度的稳健倍数阈值。"
+      },
+      "auto_filter": {
+        "name": "自动过滤",
+        "tooltip": "按质量和适用的模型规则过滤采样框。关闭时使用有有效像素的已启用区域，框内排异独立生效。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
+      }
+    }
+  },
+  "AstroPhotoBackgroundNeutralizationBatch": {
+    "display_name": "批量背景中性化",
+    "description": "按多个等权采样区域校平 RGB 背景水平。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "sample_regions": {
+        "name": "采样区域",
+        "tooltip": "RGB 背景采样框；至少需要一个区域。"
+      },
+      "aggregate": {
+        "name": "区域聚合",
+        "tooltip": "等权合并各区域水平所用的统计方式。"
+      },
+      "target": {
+        "name": "目标",
+        "tooltip": "将各通道背景水平移动到中值、均值、最小值或自定义值。"
+      },
+      "custom_target": {
+        "name": "自定义目标",
+        "tooltip": "目标为自定义时使用的背景水平。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "缩放各通道背景向目标水平移动的程度。"
+      },
+      "sample_statistic": {
+        "name": "采样统计",
+        "tooltip": "在各框内对保留的像素求中位数或均值。"
+      },
+      "pixel_method": {
+        "name": "框内排异",
+        "tooltip": "使用 MAD、标准差或百分位剔除异常像素。可联动或独立处理各通道。"
+      },
+      "sigma_low": {
+        "name": "低阈值 σ / %",
+        "tooltip": "低端剔除倍数，百分位模式下为低端剔除百分比。"
+      },
+      "sigma_high": {
+        "name": "高阈值 σ / %",
+        "tooltip": "高端剔除倍数，百分位模式下为高端剔除百分比。"
+      },
+      "pixel_iterations": {
+        "name": "框内迭代次数",
+        "tooltip": "MAD 或标准差的排异次数，零次表示不剔除。"
+      },
+      "min_fraction": {
+        "name": "最低有效像素比例",
+        "tooltip": "低于此有效像素比例的区域不参与计算。"
+      },
+      "pixel_channel_mode": {
+        "name": "像素排异通道",
+        "tooltip": "各通道共用像素掩码，或按通道独立排异像素。"
+      },
+      "quality_channel_mode": {
+        "name": "整框质量通道",
+        "tooltip": "有效率与离散度检查作用于整框，或按通道独立判断。"
+      },
+      "dispersion_rejection": {
+        "name": "离散度排异",
+        "tooltip": "排除离散度超过跨框稳健阈值的采样框。"
+      },
+      "dispersion_sigma": {
+        "name": "离散度阈值",
+        "tooltip": "超过通道中位离散度的稳健倍数阈值。"
+      },
+      "auto_filter": {
+        "name": "自动过滤",
+        "tooltip": "按质量和适用的模型规则过滤采样框。关闭时使用有有效像素的已启用区域，框内排异独立生效。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
+      }
+    }
+  },
+  "AstroPhotoImageCalibration": {
+    "display_name": "图像校准",
+    "description": "使用可选主帧校准 FITS 亮场或平场图像。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "master_bias": {
+        "name": "主偏置场"
+      },
+      "master_dark": {
+        "name": "主暗场"
+      },
+      "master_flat": {
+        "name": "主平场"
+      },
+      "master_dark_flat": {
+        "name": "平场暗场主帧"
+      },
+      "calibration_type": {
+        "name": "校准类型",
+        "tooltip": "选择亮场校准或平场校准。"
+      },
+      "dark_contains_bias": {
+        "name": "暗场包含偏置",
+        "tooltip": "主暗场已含偏置时，避免重复扣除偏置。"
+      },
+      "flat_normalization": {
+        "name": "平场归一化",
+        "tooltip": "按全图公共中值或均值归一化主平场，或保持原值。"
+      },
+      "normalize_flat_output": {
+        "name": "归一化平场输出",
+        "tooltip": "使用所选平场归一化方式处理校准后的平场输出。"
+      },
+      "output_offset": {
+        "name": "输出偏移",
+        "tooltip": "加到校准后的亮场输出。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
+      }
+    }
+  },
+  "AstroPhotoImageCalibrationBatch": {
+    "display_name": "批量图像校准",
+    "description": "使用可选主帧校准 FITS 亮场或平场图像。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "master_bias": {
+        "name": "主偏置场"
+      },
+      "master_dark": {
+        "name": "主暗场"
+      },
+      "master_flat": {
+        "name": "主平场"
+      },
+      "master_dark_flat": {
+        "name": "平场暗场主帧"
+      },
+      "calibration_type": {
+        "name": "校准类型",
+        "tooltip": "选择亮场校准或平场校准。"
+      },
+      "dark_contains_bias": {
+        "name": "暗场包含偏置",
+        "tooltip": "主暗场已含偏置时，避免重复扣除偏置。"
+      },
+      "flat_normalization": {
+        "name": "平场归一化",
+        "tooltip": "按全图公共中值或均值归一化主平场，或保持原值。"
+      },
+      "normalize_flat_output": {
+        "name": "归一化平场输出",
+        "tooltip": "使用所选平场归一化方式处理校准后的平场输出。"
+      },
+      "output_offset": {
+        "name": "输出偏移",
+        "tooltip": "加到校准后的亮场输出。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果"
       }
     }
   }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { Button } from '@/shared/ui'
+import ParameterGroup from './ParameterGroup.vue'
 import type { Field, Picture, Rect, ViewerActions } from '@/contracts/nodeEditor'
 import {
   dragRect, drawRect, edge, fits, handleCenter, handles, isPoint, isRect, pixel,
@@ -216,9 +218,10 @@ const boxRadius = computed<Point>(() => {
 </script>
 
 <template>
-  <fieldset v-if="supported && fieldsOnly" class="geometry-fields" :disabled="field.disabled"
+  <ParameterGroup v-if="supported && fieldsOnly" :title="field.label" expanded>
+  <fieldset class="geometry-fields" :aria-label="field.label" :disabled="field.disabled"
     @pointerdown.stop @keydown.stop>
-    <legend>{{ field.label }}</legend>
+
     <div v-if="rect" class="geometry-row">
       <label v-for="(name, index) in labels" :key="name">
         {{ name }}
@@ -237,20 +240,21 @@ const boxRadius = computed<Point>(() => {
             :aria-label="`${field.label} ${pointLabel(row)} ${name}`"
             @change="changeNumber($event, index, row)" @keydown="numberKey($event, point[index])">
         </label>
-        <button type="button" :aria-label="`${zh ? '删除' : 'Remove'} ${pointLabel(row)}`"
-          @click="removePoint(row)">{{ zh ? '删除' : 'Remove' }}</button>
+        <Button size="sm" variant="secondary" type="button" :aria-label="`${zh ? '删除' : 'Remove'} ${pointLabel(row)}`"
+          @click="removePoint(row)">{{ zh ? '删除' : 'Remove' }}</Button>
       </div>
     </template>
     <div class="geometry-row">
-      <button v-if="!rect" type="button" @click="addPoint">{{ zh ? '添加点' : 'Add point' }}</button>
-      <button type="button" :disabled="rect ? field.value == null : !points.length" @click="clear">
+      <Button size="sm" variant="secondary" v-if="!rect" type="button" @click="addPoint">{{ zh ? '添加点' : 'Add point' }}</Button>
+      <Button size="sm" variant="secondary" type="button" :disabled="rect ? field.value == null : !points.length" @click="clear">
         {{ rect ? (zh ? '重置' : 'Reset') : (zh ? '清空' : 'Clear') }}
-      </button>
+      </Button>
     </div>
     <small v-if="invalid" role="status">
       {{ zh ? '请输入图像范围内的整数坐标和有效尺寸。' : 'Enter integer coordinates and valid dimensions within the image.' }}
     </small>
   </fieldset>
+  </ParameterGroup>
   <svg v-else-if="supported" ref="overlay" class="geometry-overlay" :class="{ inactive: field.disabled }"
     :tabindex="field.disabled ? undefined : 0" :aria-label="field.label"
     :viewBox="`0 0 ${size[0]} ${size[1]}`" preserveAspectRatio="none"
@@ -279,7 +283,7 @@ const boxRadius = computed<Point>(() => {
 .geometry-fields { display: grid; gap: 0.375rem; min-width: 0; }
 .geometry-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
 .geometry-row label { display: flex; align-items: center; gap: 0.25rem; }
-.geometry-row input { width: 5.5em; }
+.geometry-row input { width: 5em; background: var(--secondary); padding: .25rem; border-radius: .25rem; }
 .geometry-overlay { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .geometry-overlay.inactive { pointer-events: none; }
 .geometry-overlay :is(rect, ellipse, text) { stroke: #111; vector-effect: non-scaling-stroke; }

@@ -6,19 +6,21 @@ const props = defineProps<{
   id: string
   label: string
   size?: 'compact' | 'number' | 'standard' | 'slider' | 'text' | 'date' | 'notes'
+  dense?: boolean
   required?: boolean
   tooltip?: string
   hint?: string
   error?: string
 }>()
 
+defineEmits<{ reset: [] }>()
 const description = computed(() => props.error || props.hint ? props.id + '-description' : undefined)
 </script>
 
 <template>
-  <div class="item" :class="size">
+  <div class="item" :class="[size, { dense }]">
     <span class="caption">
-      <label :for="id">{{ label }}<span v-if="required" aria-hidden="true"> *</span></label>
+      <label :for="id" @dblclick="$emit('reset')">{{ label }}<span v-if="required" aria-hidden="true"> *</span></label>
       <FieldHelp v-if="tooltip" :label :text="tooltip" />
     </span>
     <div class="control">
@@ -96,5 +98,23 @@ p {
   .item:not(.compact) {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.item.dense {
+  max-width: none;
+  grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+  min-height: 32px;
+  font-size: .8125rem;
+}
+.dense .control > :deep(*) { min-width: 0; max-width: 100%; }
+.dense .control :deep(input) { min-width: 0; font-size: inherit; height: 30px; }
+.dense .control :deep([data-slot="number-field"] button) { width: 26px; height: 28px; }
+.dense .control :deep([role="combobox"]), .dense .control :deep([data-slot="number-field"]) {
+  height: 30px;
+  min-height: 0;
+  padding-block: 0;
+  font-size: inherit;
+}
+@container (width < 260px) {
+  .item.dense:not(.compact) { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 </style>

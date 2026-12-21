@@ -13,6 +13,7 @@ from astrophoto.node_sdk import (
     PointsSelector,
     Preview,
     RectSelector,
+    RegionsSelector,
     Select,
     Slider,
     Toggle,
@@ -96,13 +97,39 @@ EXPECTED = {
         "inputs": (("image", "image"),),
         "outputs": (("result", "image"), ("background", "image")),
         "defaults": {
+            "sample_regions": None,
             "grid_size": 12,
-            "sample_radius": 8,
+            "sample_statistic": "median",
+            "pixel_method": "mad",
+            "sigma_low": 3.0,
+            "sigma_high": 2.5,
+            "pixel_iterations": 3,
+            "min_fraction": 0.5,
+            "correction": "subtract",
             "degree": 2,
             "rejection_sigma": 2.5,
+            "rejection_iterations": 3,
             "strength": 1.0,
             "preserve_background": True,
-            "sample_points": None,
+            "offset": 0.0,
+        },
+        "batch": True,
+    },
+    "AstroPhotoBackgroundNeutralization": {
+        "inputs": (("image", "image"),),
+        "outputs": (("result", "image"),),
+        "defaults": {
+            "sample_regions": None,
+            "aggregate": "median",
+            "target": "median",
+            "custom_target": 0.0,
+            "strength": 1.0,
+            "sample_statistic": "median",
+            "pixel_method": "mad",
+            "sigma_low": 3.0,
+            "sigma_high": 2.5,
+            "pixel_iterations": 3,
+            "min_fraction": 0.5,
         },
         "batch": True,
     },
@@ -155,6 +182,74 @@ EXPECTED = {
         "defaults": {"sigma_low": 3.0, "sigma_high": 3.0, "max_iterations": 5},
         "batch": False,
     },
+    "AstroPhotoImageCalibration": {
+        "inputs": tuple((name, "image") for name in ("image", "master_bias", "master_dark", "master_flat", "master_dark_flat")),
+        "outputs": (("result", "image"),),
+        "defaults": {
+            "calibration_type": "light",
+            "dark_contains_bias": True,
+            "flat_normalization": "median",
+            "normalize_flat_output": False,
+            "output_offset": 0.0,
+        },
+        "batch": True,
+    },
+}
+
+# Existing positional widgets must keep their original slots when new controls are appended.
+RANGE_DEFAULTS = {"range_mode": "input", "percentile_low": 0.001, "percentile_high": 99.999}
+CURVE_DEFAULTS = {
+    "black_point": 0.0,
+    "white_point": 1.0,
+    "midtone": 0.5,
+    "highlight_protection": 0.0,
+    **RANGE_DEFAULTS,
+    "manual_low": 0.0,
+    "manual_high": 1.0,
+}
+SAMPLING_DEFAULTS = {
+    "pixel_channel_mode": "linked",
+    "quality_channel_mode": "linked",
+    "dispersion_rejection": False,
+    "dispersion_sigma": 3.0,
+}
+ADDITIONS = {
+    "AstroPhotoBackgroundExtraction": {**SAMPLING_DEFAULTS, "model_channel_mode": "linked", "model_rejection": True, "auto_filter": False},
+    "AstroPhotoBackgroundNeutralization": {**SAMPLING_DEFAULTS, "auto_filter": False},
+    "AstroPhotoLinearStretch": RANGE_DEFAULTS,
+    "AstroPhotoGammaStretch": CURVE_DEFAULTS,
+    "AstroPhotoLogStretch": CURVE_DEFAULTS,
+    "AstroPhotoAsinhStretch": {
+        "white_point": 1.0,
+        "highlight_protection": 0.0,
+        "luminance_mode": False,
+        "linked_range": True,
+        **RANGE_DEFAULTS,
+        "manual_low": 0.0,
+        "manual_high": 1.0,
+    },
+    "AstroPhotoAdd": {"left_weight": 1.0, "right_weight": 1.0, "offset": 0.0},
+    "AstroPhotoMultiplyPixels": {"offset": 0.0},
+    "AstroPhotoAverage": {"ignore_invalid": False},
+    "AstroPhotoThreshold": {"units": "relative", "physical_level": 0.0, "use_upper": False, "upper": 1.0, "invert": False},
+    "AstroPhotoColorBalance": {"preserve_luminosity": False, "highlight_protection": 0.0},
+    "AstroPhotoContrast": {"pivot_mode": "relative", "physical_pivot": 0.5, "shadow_protection": 0.0, "highlight_protection": 0.0},
+    "AstroPhotoSaturation": {"preserve_luminosity": True, "highlight_protection": 0.0},
+    "AstroPhotoMergeRGB": {"red_weight": 1.0, "green_weight": 1.0, "blue_weight": 1.0, "match_channels": False},
+    "AstroPhotoSubtractPointMean": {"statistic": "mean", "strength": 1.0, "offset": 0.0},
+    "AstroPhotoSubtractRegionMean": {"statistic": "mean", "strength": 1.0, "offset": 0.0},
+    "AstroPhotoGaussianDenoise": {"boundary_mode": "reflect", "highlight_protection": 0.0},
+    "AstroPhotoMedianDenoise": {"outlier_threshold": 0.0},
+    "AstroPhotoBilateralDenoise": {"sigma_color_mode": "relative"},
+    "AstroPhotoUnsharpMask": {"threshold_unit": "relative", "shadow_protection": 0.0, "highlight_protection": 0.0, "max_correction": 0.0},
+    "AstroPhotoStarAlignment": {"fill_policy": "nan", "detection_region": None},
+    "AstroPhotoMedianStack": {"min_valid_frames": 1, "normalization": "none", "reference_frame": 0},
+    "AstroPhotoSigmaClippingStack": {
+        "center_estimator": "median",
+        "deviation_estimator": "mad_std",
+        "normalization": "none",
+        "reference_frame": 0,
+    },
 }
 
 CATEGORIES = {
@@ -162,11 +257,17 @@ CATEGORIES = {
     "Stretch": {"AstroPhotoLinearStretch", "AstroPhotoAsinhStretch", "AstroPhotoLogStretch", "AstroPhotoGammaStretch"},
     "Color": {"AstroPhotoColorBalance", "AstroPhotoContrast", "AstroPhotoSaturation", "AstroPhotoMergeRGB", "AstroPhotoSplitPlanes"},
     "Geometry": {"AstroPhotoCrop"},
-    "Background": {"AstroPhotoBackgroundExtraction", "AstroPhotoSubtractPointMean", "AstroPhotoSubtractRegionMean"},
+    "Background": {
+        "AstroPhotoBackgroundExtraction",
+        "AstroPhotoBackgroundNeutralization",
+        "AstroPhotoSubtractPointMean",
+        "AstroPhotoSubtractRegionMean",
+    },
     "Denoise": {"AstroPhotoGaussianDenoise", "AstroPhotoMedianDenoise", "AstroPhotoBilateralDenoise"},
     "Sharpen": {"AstroPhotoUnsharpMask"},
     "Registration": {"AstroPhotoStarAlignment"},
     "Stacking": {"AstroPhotoMedianStack", "AstroPhotoSigmaClippingStack"},
+    "Calibration": {"AstroPhotoImageCalibration"},
 }
 
 entries = register(BasicNodesBundle)
@@ -183,16 +284,18 @@ def _expected_entries():
     return ids
 
 
-def _expected_control(parameter: Parameter[object], node_id: str) -> type[object]:
+def _expected_control(parameter: Parameter[object]) -> type[object]:
     if parameter.geometry == "rect":
         return RectSelector
     if parameter.geometry == "points":
         return PointsSelector
+    if parameter.geometry == "regions":
+        return RegionsSelector
     if type(parameter.default) is bool:
         return Toggle
     if parameter.options:
         return Select
-    if node_id in ("AstroPhotoLinearStretch", "AstroPhotoLinearStretchBatch") and parameter.id in ("black", "white"):
+    if parameter.min is None or parameter.max is None or parameter.id in ("percentile_low", "percentile_high"):
         return NumberField
     return Slider
 
@@ -248,7 +351,10 @@ def test_schema(entry):
     assert [(field.id, field.kind) for field in entry.outputs] == list(expected_outputs)
 
     parameters = node.parameters
-    assert [(parameter.id, parameter.default) for parameter in parameters] == list(expected["defaults"].items())
+    assert [(parameter.id, parameter.default) for parameter in parameters] == [
+        *expected["defaults"].items(),
+        *ADDITIONS.get(base_id, {}).items(),
+    ]
     assert all(parameter.label.en and parameter.label.zh for parameter in parameters)
     assert all(parameter.description and parameter.description.en and parameter.description.zh for parameter in parameters)
 
@@ -262,6 +368,7 @@ def test_schema(entry):
         in (
             "AstroPhotoCrop",
             "AstroPhotoBackgroundExtraction",
+            "AstroPhotoBackgroundNeutralization",
             "AstroPhotoSubtractPointMean",
             "AstroPhotoSubtractRegionMean",
         )
@@ -271,11 +378,11 @@ def test_schema(entry):
 
     controls = [component for component in entry.components if not isinstance(component, Preview)]
     assert [component.bind for component in controls] == list(parameters)
-    assert [type(component) for component in controls] == [_expected_control(parameter, node.node_id) for parameter in parameters]
+    assert [type(component) for component in controls] == [_expected_control(parameter) for parameter in parameters]
 
     if base_id in ("AstroPhotoLinearStretch", "AstroPhotoAsinhStretch", "AstroPhotoLogStretch", "AstroPhotoGammaStretch"):
         assert node.outputs[0].display_range == (0.0, 1.0)
-    elif base_id == "AstroPhotoThreshold":
+    elif base_id in ("AstroPhotoThreshold", "AstroPhotoMergeRGB"):
         assert callable(node.outputs[0].display_range)
     else:
         assert node.outputs[0].display_range is None
@@ -291,6 +398,8 @@ def test_schema(entry):
             if parameter.geometry == "rect"
             else "points"
             if parameter.geometry == "points"
+            else "regions"
+            if parameter.geometry == "regions"
             else "toggle"
             if type(parameter.default) is bool
             else "select"
@@ -300,11 +409,35 @@ def test_schema(entry):
             else "slider"
         )
         item = {"id": parameter.id, "kind": kind}
+        if group := getattr(component, "group", None):
+            item["group"] = {"en": group.en, "zh": group.zh}
+        if isinstance(component, Select):
+            assert len(component.labels) == len(parameter.options)
+            assert all(label.zh and label.en for label in component.labels)
+            item["optionLabels"] = [
+                {"value": value, "en": label.en, "zh": label.zh}
+                for value, label in zip(parameter.options, component.labels, strict=True)
+            ]
+            if component.segmented:
+                item["segmented"] = True
+        if getattr(component, "advanced", False):
+            item["advanced"] = True
+        if condition := getattr(component, "visible_when", None):
+            selector, options = condition
+            item["visibleWhen"] = {"field": selector.id, "values": list(options)}
         if parameter.relative_to is not None:
             item["view"] = "0"
             item["relativeTo"] = parameter.relative_to.id
         if isinstance(component, RectSelector) and component.crop_output is not None:
             item["cropOutput"] = component.crop_output.id
+        if kind == "regions":
+            grid = any(p.id == "grid_size" for p in parameters)
+            item["regions"] = {
+                "grid": "grid_size" if grid else None, "defaultSize": [32, 32],
+                "overrides": {"method": "pixel_method", "sigma_low": "sigma_low", "sigma_high": "sigma_high", "iterations": "pixel_iterations"},
+                "autoFilter": "auto_filter",
+                "indicators": ["pixel_channel_mode", "quality_channel_mode"] + (["model_channel_mode"] if grid else []),
+            }
         expected_controls.append(item)
     assert layout["controls"] == expected_controls
     assert layout["viewers"] == [{"id": "0", **_viewer_spec(entry, preview)}]

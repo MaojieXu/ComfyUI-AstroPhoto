@@ -14,7 +14,8 @@ import {
 } from '@/shared/ui'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ label: string; min: number; max: number; step: number; disabled?: boolean }>()
+const props = defineProps<{ label: string; min: number; max: number; step: number; disabled?: boolean; dense?: boolean }>()
+defineEmits<{ start: [event: PointerEvent]; finish: [] }>()
 const value = defineModel<number>({ required: true })
 const { t } = useI18n()
 const format = computed(() => numberFormatForStep(props.step))
@@ -25,10 +26,12 @@ function updateSlider(next: number[] | undefined) {
 </script>
 
 <template>
-  <div class="input-slider">
+  <div class="input-slider" :class="{ dense }">
     <!-- The design-system Slider forwards labels to its root, not its focusable thumb. -->
     <SliderRoot
       data-slot="slider"
+      @pointerdown.capture="$emit('start', $event)"
+      @pointerup="$emit('finish')" @lostpointercapture="$emit('finish')" @pointercancel="$emit('finish')"
       :model-value="[value]"
       :min
       :max
@@ -50,9 +53,9 @@ function updateSlider(next: number[] | undefined) {
       step-snapping
       :format-options="format"
     >
-      <NumberFieldDecrement :aria-label="t('decrease', { field: label })" />
+      <NumberFieldDecrement v-if="!dense" :aria-label="t('decrease', { field: label })" />
       <NumberFieldInput v-bind="$attrs" :aria-label="label" />
-      <NumberFieldIncrement :aria-label="t('increase', { field: label })" />
+      <NumberFieldIncrement v-if="!dense" :aria-label="t('increase', { field: label })" />
     </NumberField>
   </div>
 </template>
@@ -83,4 +86,6 @@ function updateSlider(next: number[] | undefined) {
   outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 2px;
 }
+.input-slider.dense { grid-template-columns: minmax(0, 1fr) 72px; gap: 6px; }
+.dense :deep(input) { text-align: right; padding-inline: 5px; height: 30px; font-variant-numeric: tabular-nums; }
 </style>

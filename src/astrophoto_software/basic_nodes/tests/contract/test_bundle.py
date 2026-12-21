@@ -25,11 +25,12 @@ def test_software_catalog_and_switch(tmp_path, monkeypatch):
         ("Stretch", 4),
         ("Color", 5),
         ("Geometry", 1),
-        ("Background", 3),
+        ("Background", 4),
         ("Denoise", 3),
         ("Sharpen", 1),
         ("Registration", 1),
         ("Stacking", 2),
+        ("Calibration", 1),
     ]
     expected_types = [entry.node.node_id for entry in register(BasicNodesBundle)]
     assert item.node_ids == expected_types

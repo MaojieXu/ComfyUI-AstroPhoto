@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from astrophoto.services.nodes.preview.display import render_png
-from astrophoto.services.nodes.preview.frames import image_size, reduce_fits
+from astrophoto.services.nodes.preview.frames import image_size, integer_range, reduce_fits
 
 fits = import_module("astropy.io.fits")
 WCS = import_module("astropy.wcs").WCS
@@ -127,6 +127,19 @@ def test_reduce_float_rgb_ignores_nonfinite_neighbors(tmp_path: Path) -> None:
     png, width, height, _ = render_png(destination, mode="none", linked=False, edge=0)
     assert (width, height) == (1, 1)
     np.testing.assert_array_equal(decode(png)[0, 0], [64, 128, 0])
+
+
+@pytest.mark.parametrize(
+    ("bits", "scale", "zero", "expected"),
+    [
+        (8, 1, 0, (0, 255)),
+        (16, 1, 32768, (0, 65535)),
+        (16, -2, 10, (-65524, 65546)),
+        (-32, 1, 0, None),
+    ],
+)
+def test_physical_integer_domain_is_not_a_float_display_default(bits, scale, zero, expected):
+    assert integer_range(fits.Header({"BITPIX": bits, "BSCALE": scale, "BZERO": zero})) == expected
 
 
 def test_unsigned_display_and_fractional_wcs_strides(tmp_path: Path) -> None:

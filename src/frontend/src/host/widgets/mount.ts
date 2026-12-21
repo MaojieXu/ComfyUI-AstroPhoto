@@ -1,7 +1,7 @@
 import { available } from '@/api/software'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { createApp, h, ref, watch, type Component, type Ref } from 'vue'
-import { resourceControls, type Definition, type Field, type ViewProps } from '@/contracts/nodeEditor'
+import { isFieldVisible, resourceControls, type Definition, type Field, type NodeViewProps } from '@/contracts/nodeEditor'
 import { createFrontendI18n } from '@/i18n'
 import type { Host } from '../types'
 import { previewSession, remember, forgetResult, forgetResults, inputMembers } from '../nodePreviewSession'
@@ -137,6 +137,7 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   const disabled = () => !available(type)
   const subgraph = ref(node.graph?.isRootGraph === false)
   const fields = ref<Field[]>([])
+  const advancedOpen = ref(node.showAdvanced === true)
   const locked = () => !!window.app?.canvas?.state.readOnly || !!window.app?.canvas?.selectOnly
   const actions = parameterActions(node, controls, () => disabled() || locked())
   const sessions = definition.viewers.map(viewer => previewSession({
@@ -144,11 +145,25 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
   }, viewer))
   function sync() {
     const names = zh.value ? translations[type] : undefined
-    fields.value = controls.map(({ field, widget }) => {
+    const nextFields = controls.map(({ field, widget }) => {
       const value = parameterValue(field, widget.value)
       return { ...field, value, disabled: !!widget.disabled || locked() || disabled(),
         label: names?.inputs?.[field.id]?.name ?? widget.label ?? widget.name }
     })
+    fields.value = nextFields
+    advancedOpen.value = node.showAdvanced === true
+    let layoutChanged = false
+    for (const { field, widget, hidden } of controls) {
+      if (!field.visibleWhen) continue
+      const nextHidden = hidden || !isFieldVisible(field, nextFields)
+      if (widget.hidden === nextHidden) continue
+      widget.hidden = nextHidden
+      layoutChanged = true
+    }
+    if (layoutChanged && node.graph) {
+      node.setSize([node.size[0], node.computeSize()[1]])
+      node.setDirtyCanvas(true, true)
+    }
     if (definition.importSink) upstream.value = node.graph ? node.getInputNode(0)?.title : undefined
     sessions.forEach(({ state }, i) => {
       state.sources = definition.viewers[i].sources.map(source => {
@@ -158,6 +173,13 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
         return { ...source, label: translated?.name || port?.label || port?.localized_name || port?.name || source.port }
       })
     })
+  }
+  function toggleAdvanced() {
+    if (!node.graph || !controls.some(({ field }) => field.advanced)) return
+    node.toggleAdvanced()
+    advancedOpen.value = node.showAdvanced === true
+    node.setSize([node.size[0], node.computeSize()[1]])
+    node.setDirtyCanvas(true, true)
   }
   function language() {
     zh.value = locale()
@@ -211,7 +233,8 @@ export function mountNode(NodeView: Component, host: Host, node: LGraphNode, sco
       ...sessions.map(({ state, actions }, i) => h(NodeView, {
         title: node.title, viewerId: definition.viewers[i].id, zh: zh.value,
         disabled: disabled(), subgraph: subgraph.value, state, actions, fields: fields.value,
-      } satisfies ViewProps)),
+        advancedOpen: advancedOpen.value, toggleAdvanced,
+      } satisfies NodeViewProps)),
     ])
   }).use(i18n)
   root.mount(element)

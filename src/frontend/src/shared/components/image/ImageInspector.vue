@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch, type CSSProperties } from 'vue'
-import type { Picture, ViewProps } from '@/contracts/nodeEditor'
+import type { Picture, Rect, ViewProps } from '@/contracts/nodeEditor'
 import { Button } from '@/shared/ui'
 
+defineOptions({ inheritAttrs: false })
 const props = defineProps<ViewProps>()
 defineSlots<{
   parameters(): unknown
   toolbar(): unknown
-  editor(props: { zoom: number }): unknown
+  editor(props: { zoom: number; focusRegion(box: Rect): void }): unknown
 }>()
 
 type Mode = 'side' | 'wipe' | 'single'
@@ -25,6 +26,7 @@ const labels = {
 }
 const label = (key: keyof typeof labels) => labels[key][props.zh ? 0 : 1]
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+const FOCUS_FILL = 0.9
 const titleId = useId()
 const stageId = useId()
 const dialog = ref<HTMLDialogElement>()
@@ -33,7 +35,8 @@ const stage = ref<HTMLElement>()
 const narrow = ref(false)
 const stageSize = ref({ width: 0, height: 0 })
 const windowSize = ref<{ width: number; height: number }>()
-const share = ref(73)
+const initialWidth = window.innerWidth * .94 - 16
+const share = ref(clamp(100 * (1 - (320 + 10) / initialWidth), 50, 80))
 const narrowShare = ref(58)
 const split = computed({
   get: () => narrow.value ? narrowShare.value : share.value,
@@ -66,7 +69,6 @@ const panes = computed(() => {
   const sides: Side[] = activeMode.value !== 'single' ? ['before', 'after'] : [paired.value ? single.value : 'after']
   return sides.map(side => ({ side, image: side === 'before' ? before.value : after.value }))
 })
-
 function fit() {
   native.value = false
   zoom.value = 1
@@ -77,6 +79,20 @@ function scale(factor: number) {
   zoom.value = clamp(zoom.value * factor, 0.1, 50)
 }
 
+function wheel(event: WheelEvent) {
+  if (!event.deltaY) return
+  const pane = event.target instanceof Element && event.target.closest('.pane')
+  const previous = zoom.value
+  scale(event.deltaY < 0 ? 1.12 : 1 / 1.12)
+  if (!pane) return
+  const rect = pane.getBoundingClientRect()
+  const ratio = zoom.value / previous
+  pan.value = {
+    x: pan.value.x * ratio + (event.clientX - rect.left - rect.width / 2) * (1 - ratio),
+    y: pan.value.y * ratio + (event.clientY - rect.top - rect.height / 2) * (1 - ratio),
+  }
+}
+
 function sideLabel(side: Side) {
   if (side === 'after') return selected.value?.label ?? label(side)
   const source = props.state.sources[props.state.comparison]
@@ -84,15 +100,42 @@ function sideLabel(side: Side) {
   return props.state.mode === 'none' ? (props.zh ? '标准拉伸' : 'Normal stretch') : (props.zh ? '无拉伸' : 'Linear')
 }
 
-function planeStyle(image: Picture): CSSProperties {
+function planeLayout(image: Picture) {
   const basis = (activeMode.value !== 'single' && aligned.value ? before.value : image) ?? image
   const availableWidth = stageSize.value.width / (activeMode.value === 'side' ? 2 : 1)
-  const fitScale = Math.min(availableWidth / basis.width, stageSize.value.height / basis.height)
-  const factor = zoom.value * (native.value ? 1 : fitScale)
+  const availableHeight = stageSize.value.height
+  const fitScale = Math.min(availableWidth / basis.width, availableHeight / basis.height)
+  const base = native.value ? 1 : fitScale
+  const factor = zoom.value * base
+  return { basis, availableWidth, availableHeight, base, factor }
+}
+
+function planeStyle(image: Picture): CSSProperties {
+  const { basis, factor } = planeLayout(image)
   return {
     width: basis.width * factor + 'px',
     height: basis.height * factor + 'px',
     transform: `translate(calc(-50% + ${pan.value.x}px), calc(-50% + ${pan.value.y}px))`,
+  }
+}
+
+function focusRegion(box: Rect) {
+  const image = after.value
+  if (!image || !stageSize.value.width || !stageSize.value.height) return
+  const { basis, availableWidth, availableHeight, base } = planeLayout(image)
+  const [originalWidth, originalHeight] = basis.original
+  const [, , boxWidth, boxHeight] = box
+  if (originalWidth < 1 || originalHeight < 1 || boxWidth < 1 || boxHeight < 1) return
+  const scaleX = basis.width * base / originalWidth
+  const scaleY = basis.height * base / originalHeight
+  zoom.value = clamp(Math.min(
+    availableWidth * FOCUS_FILL / (boxWidth * scaleX),
+    availableHeight * FOCUS_FILL / (boxHeight * scaleY),
+  ), 0.1, 50)
+  const factor = zoom.value * base
+  pan.value = {
+    x: basis.width * factor * (0.5 - (box[0] + boxWidth / 2) / originalWidth),
+    y: basis.height * factor * (0.5 - (box[1] + boxHeight / 2) / originalHeight),
   }
 }
 
@@ -136,8 +179,9 @@ function moveDrag(event: PointerEvent) {
 function startPan(event: PointerEvent) {
   if (event.target instanceof Element &&
     event.target.closest('.wipe-handle, button, input, select, textarea')) return
-  if (event.target instanceof Element && event.target.closest('.editor') &&
-    event.button !== 1 && !space.value) return
+  const inEditor = event.target instanceof Element && event.target.closest('.editor')
+  const editorPan = event.button === 1 || (event.button === 0 && (space.value || event.ctrlKey))
+  if (inEditor && !editorPan) return
   const { clientX, clientY } = event
   const origin = pan.value
   startDrag(event, next => {
@@ -203,7 +247,8 @@ function close() {
 function keydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
-    close()
+    if (drag) stopDrag()
+    else close()
   }
   if (event.code === 'Space' && event.target instanceof Element &&
     !event.target.closest('button, input, select, textarea, [contenteditable], [role="slider"]')) {
@@ -256,12 +301,12 @@ watch(() => props.state.selected, () => {
       :aria-labelledby="titleId"
       :style="windowSize && !narrow ? { width: windowSize.width + 'px', height: windowSize.height + 'px' } : undefined"
       @cancel.prevent="close" @keydown.stop="keydown" @keyup.stop="event => { if (event.code === 'Space') space = false }"
-      @pointerdown.stop @pointermove.stop="moveDrag" @pointerup.stop="stopDrag"
-      @pointercancel.stop="stopDrag" @lostpointercapture="stopDrag" @wheel.stop
+      @pointerdown.stop @pointermove.stop="moveDrag" @pointerup="stopDrag"
+      @pointercancel="stopDrag" @lostpointercapture="stopDrag" @wheel.stop
     >
       <header class="inspector-header">
         <strong :id="titleId">{{ title }}</strong>
-        <Button type="button" variant="secondary" size="icon" autofocus :aria-label="label('close')" @click="close">
+        <Button type="button" variant="secondary" size="icon-sm" autofocus :aria-label="label('close')" @click="close">
           <i class="icon-[lucide--x]" aria-hidden="true" />
         </Button>
       </header>
@@ -283,7 +328,8 @@ watch(() => props.state.selected, () => {
           <div
             :id="stageId" ref="stage" class="stage" :class="{ side: activeMode === 'side' }"
             @pointerdown.capture="startPan" @dragstart.prevent
-            @wheel.prevent="event => { if (event.deltaY) scale(event.deltaY < 0 ? 1.12 : 1 / 1.12) }"
+            @wheel.prevent="wheel"
+            @dblclick="!(input && $slots.editor) && fit()"
           >
             <div v-for="{ side, image } in panes" :key="side" class="pane"
               :class="{ 'wipe-layer': activeMode === 'wipe' && side === 'after' }"
@@ -296,7 +342,7 @@ watch(() => props.state.selected, () => {
                     :style="side === 'after' ? placement : undefined" draggable="false"
                   >
                   <div v-if="side === 'after' && input && $slots.editor" class="editor">
-                    <slot name="editor" :zoom="zoom" />
+                    <slot name="editor" :zoom="zoom" :focus-region="focusRegion" />
                   </div>
                 </div>
                 <span v-if="paired" class="image-label" :class="{ end: activeMode === 'wipe' && side === 'after' }">{{ sideLabel(side) }}</span>
@@ -306,7 +352,7 @@ watch(() => props.state.selected, () => {
             <div v-if="activeMode === 'wipe'" class="wipe-handle" :style="{ left: divider + '%' }"
               role="slider" tabindex="0" :aria-label="label('wipe')" :aria-valuenow="Math.round(divider)"
               :aria-valuemin="0" :aria-valuemax="100" :aria-controls="stageId"
-              @pointerdown="startWipe" @keydown="divider = sliderKey($event, divider, 2, 0, 100) ?? divider"
+              @dblclick.stop="divider = 50" @pointerdown="startWipe" @keydown="divider = sliderKey($event, divider, 2, 0, 100) ?? divider"
             />
           </div>
           <div class="view-footer">
@@ -342,15 +388,15 @@ watch(() => props.state.selected, () => {
 <style scoped>
 .image-inspector {
   position: fixed;
-  inset: 2dvh auto auto 2vw;
+  inset: 3dvh auto auto 3vw;
   z-index: 1500;
   box-sizing: border-box;
-  width: 96vw;
-  height: 96dvh;
-  min-width: min(480px, 96vw);
-  min-height: min(360px, 96dvh);
-  max-width: 96vw;
-  max-height: 96dvh;
+  width: 94vw;
+  height: 94dvh;
+  min-width: min(480px, 94vw);
+  min-height: min(360px, 94dvh);
+  max-width: 94vw;
+  max-height: 94dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -367,8 +413,10 @@ watch(() => props.state.selected, () => {
   gap: 6px;
 }
 .inspector-header {
+  min-height: 44px;
+  box-sizing: border-box;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 5px 12px;
   border-bottom: 1px solid var(--border, #555);
 }
 .layout {
@@ -390,6 +438,7 @@ watch(() => props.state.selected, () => {
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 6px;
 }
+.toolbar { min-height: 36px; }
 .toolbar, .view-footer { flex-wrap: wrap; }
 .zoom { margin-inline-start: auto; }
 .stage {
@@ -452,9 +501,9 @@ watch(() => props.state.selected, () => {
 .parameters {
   min-width: 0;
   overflow: auto;
-  padding: 8px;
-  border: 1px solid var(--border, #555);
-  border-radius: 6px;
+  padding: 4px 8px;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 .window-resize {
   position: absolute;

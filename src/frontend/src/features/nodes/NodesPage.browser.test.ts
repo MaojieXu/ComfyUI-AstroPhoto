@@ -203,6 +203,36 @@ it('drags catalog and bookmark leaves onto the current canvas exactly once per d
   expect(changeTracker.captureCanvasState).toHaveBeenCalledTimes(2)
 })
 
+it('allows dragging the same nested leaf again when the canvas becomes editable', async () => {
+  const { panel } = setup()
+  const canvas = panel.appendChild(document.createElement('canvas'))
+  canvas.style.cssText = 'position:fixed;right:0;top:0;width:130px;height:180px'
+  const graph = { add: vi.fn() }
+  const host = {
+    isGraphReady: false, extensionManager: { workflow: {} },
+    canvas: { canvas, graph, state: { readOnly: false }, selectOnly: false,
+      selectItems: vi.fn(), convertEventToCanvasOffset: () => [0, 0] },
+  }
+  const createNode = vi.fn(() => ({}))
+  vi.stubGlobal('app', host)
+  vi.stubGlobal('LiteGraph', { createNode })
+  await page.getByText('Tools', { exact: true }).click()
+  await page.getByText('Group', { exact: true }).click()
+  const label = page.getByRole('tree', { name: 'All nodes' }).getByText('Sample', { exact: true })
+  await userEvent.dragAndDrop(label, canvas)
+  host.isGraphReady = true
+  host.canvas.state.readOnly = true
+  await userEvent.dragAndDrop(label, canvas)
+  host.canvas.state.readOnly = false
+  host.canvas.selectOnly = true
+  await userEvent.dragAndDrop(label, canvas)
+  expect(createNode).not.toHaveBeenCalled()
+  host.canvas.selectOnly = false
+  await userEvent.dragAndDrop(label, canvas)
+  expect(createNode).toHaveBeenCalledExactlyOnceWith('S', 'Sample', { pos: [0, 0] })
+  expect(graph.add).toHaveBeenCalledOnce()
+})
+
 it('rejects host panels over the canvas but allows the Vue node layer', async () => {
   const { panel } = setup()
   const container = panel.appendChild(document.createElement('div'))

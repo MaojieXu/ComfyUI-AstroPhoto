@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from ...node_sdk import Input, NumberField, Output, PointsSelector, Preview, RectSelector, Registration, Slider
+from ...node_sdk import Input, NumberField, Output, PointsSelector, Preview, RectSelector, RegionsSelector, Registration, Slider
+from ...node_sdk.components import Control, Select
 from ...services.nodes.execution import Publication
 from ...services.nodes.results import NodeResult, NodeResults
 
@@ -44,10 +45,35 @@ def view_schema(entry: Registration) -> dict[str, Any]:
         elif isinstance(control, Slider) or (not isinstance(control, NumberField) and p.min is not None and p.max is not None):
             kind = "slider"
         spec: dict[str, Any] = {"id": p.id, "kind": kind}
+        if isinstance(control, Control):
+            if control.group:
+                spec["group"] = {"en": control.group.en, "zh": control.group.zh}
+            if isinstance(control, Select):
+                if control.labels:
+                    spec["optionLabels"] = [
+                        {"value": value, "en": label.en, "zh": label.zh}
+                        for value, label in zip(p.options, control.labels, strict=True)
+                    ]
+                if control.segmented:
+                    spec["segmented"] = True
+            if control.advanced:
+                spec["advanced"] = True
+            if control.visible_when:
+                selector, options = control.visible_when
+                spec["visibleWhen"] = {"field": selector.id, "values": list(options)}
         if p.resource and p.relative_to:
             spec["relativeTo"] = p.relative_to.id
-        if isinstance(control, (RectSelector, PointsSelector)) and p.relative_to:
+        if isinstance(control, (RectSelector, PointsSelector, RegionsSelector)) and p.relative_to:
             spec.update(view=str(views.index(control.view)), relativeTo=p.relative_to.id)
+            if isinstance(control, RegionsSelector):
+                spec["regions"] = {
+                    "grid": control.grid.id if control.grid else None,
+                    "defaultSize": list(control.default_size),
+                    "overrides": {key: field.id for key, field in control.overrides},
+                    "indicators": [field.id for field in control.indicators],
+                }
+                if control.auto_filter:
+                    spec["regions"]["autoFilter"] = control.auto_filter.id
             if isinstance(control, RectSelector) and control.crop_output:
                 spec["cropOutput"] = control.crop_output.id
         controls.append(spec)
@@ -63,6 +89,7 @@ def view_schema(entry: Registration) -> dict[str, Any]:
 def receipt(entry: Registration, results: NodeResults, publication: Publication, supplied: dict[str, Any]) -> dict[str, Any]:
     """One small record per port, even for a long sequence."""
     ref = publication.refs[0]
+    first_info = results.info(ref)
     ports = []
     for port in entry.outputs:
         value = publication.output(port)
@@ -86,7 +113,7 @@ def receipt(entry: Registration, results: NodeResults, publication: Publication,
         first = raw[0] if isinstance(raw, tuple) else raw
         if isinstance(first, NodeResult):
             parents[field_id] = [first.node_id, first.generation, first.port.split(".")[0]]
-    return {
+    data: dict[str, Any] = {
         "canvas_id": ref.canvas_id,
         "node_id": ref.node_id,
         "generation": ref.generation,
@@ -97,3 +124,8 @@ def receipt(entry: Registration, results: NodeResults, publication: Publication,
         "parents": parents,
         "parameters": {p.id: supplied.get(p.id, p.default) for p in entry.node.parameters},
     }
+    if first_info.region_report:
+        data["region_report"] = list(first_info.region_report)
+    if first_info.sampling_size is not None:
+        data["sampling_size"] = first_info.sampling_size
+    return data

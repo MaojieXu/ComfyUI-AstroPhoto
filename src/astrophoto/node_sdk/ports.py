@@ -16,10 +16,15 @@ class Input[T]:
     kind: Literal["image", "sequence", "folder"]
     label: Text
     prefix: str | None = None
+    optional: bool = False
 
     @staticmethod
     def image(id: str, *, label: Text) -> "Input[Path]":
         return Input(id, "image", label)
+
+    @staticmethod
+    def optional_image(id: str, *, label: Text) -> "Input[Path | None]":
+        return Input(id, "image", label, optional=True)
 
     @staticmethod
     def sequence(id: str, *, label: Text) -> "Input[tuple[Path, ...]]":

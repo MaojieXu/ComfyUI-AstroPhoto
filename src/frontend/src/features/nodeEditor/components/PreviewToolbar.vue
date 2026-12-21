@@ -54,7 +54,7 @@ function setLinked(value: boolean) {
 </script>
 
 <template>
-  <div class="preview-toolbar">
+  <div class="preview-toolbar" :class="{ inspector }">
     <div class="row primary">
       <div v-if="sources.length" class="source-nav">
         <ToggleGroup v-if="sources.length === 2" class="source-toggle" type="single" :allow-empty="false" :disabled
@@ -134,6 +134,13 @@ function setLinked(value: boolean) {
   gap: .375rem;
   min-width: 0;
 }
+.preview-toolbar.inspector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.inspector :deep([role="combobox"]) { height: 30px; min-height: 0; padding-block: 0; }
 .primary { justify-content: space-between; }
 .source-nav { min-width: 0; max-width: 100%; }
 .source-toggle, .mode-toggle {

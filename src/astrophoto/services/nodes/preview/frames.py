@@ -57,9 +57,20 @@ def image_size(path: Path) -> tuple[int, int]:
     return width, height
 
 
-def default_display_range(header: Header) -> tuple[float, float]:
+def integer_range(header: Header) -> tuple[float, float] | None:
+    """Map the stored FITS integer domain to physical samples. Floats have no implied limits."""
     bits = int(header["BITPIX"])
-    return 0.0, float((1 << bits) - 1 if bits > 0 else 1)
+    if bits <= 0:
+        return None
+    samples = sample_scale(header)
+    start = 0 if bits == 8 else -(1 << (bits - 1))
+    a = start * samples.scale + samples.zero
+    b = (start + (1 << bits) - 1) * samples.scale + samples.zero
+    return (min(a, b), max(a, b)) if a != b else None
+
+
+def default_display_range(header: Header) -> tuple[float, float]:
+    return integer_range(header) or (0.0, 1.0)
 
 
 def sample_scale(header: Header, *, low: float = 0.0, divisor: float = 1.0) -> SampleScale:

@@ -11,24 +11,35 @@ export type Viewer = {
   default: number
   compareInputs?: boolean
 }
+export type VisibleWhen = {
+  field: string
+  values: (string | boolean)[]
+}
 export type Control = {
   id: string
-  kind: 'slider' | 'number' | 'toggle' | 'select' | 'rect' | 'points'
+  kind: 'slider' | 'number' | 'toggle' | 'select' | 'rect' | 'points' | 'regions'
     | 'file-source' | 'folder-source' | 'member' | 'members' | 'image-catalog' | 'folder-catalog'
   default: unknown
   min?: number
   max?: number
   step?: number
   options?: string[]
+  group?: { en: string; zh: string }
+  optionLabels?: { value: string; en: string; zh: string }[]
+  segmented?: boolean
   view?: string
+  regions?: { autoFilter?: string; grid: string | null; defaultSize: Size; overrides: Record<string, string>; indicators: string[] }
   relativeTo?: string
   cropOutput?: string
+  advanced?: boolean
+  visibleWhen?: VisibleWhen
 }
 export type Definition = {
   viewers: Viewer[]
   controls: Control[]
   batch?: string
   inputs: string[]
+  optionalInputs?: string[]
   dynamicInputs?: string[]
   importSink?: boolean
   managedSoftware?: boolean
@@ -42,14 +53,33 @@ export function isResettable(field: Control) {
 
 export type NamedSource = Source & { label: string }
 export type Field = Control & { label: string; value: unknown; disabled: boolean }
+export function isFieldVisible(field: Control, fields: readonly Field[]) {
+  const condition = field.visibleWhen
+  if (!condition) return true
+  const source = fields.find(item => item.id === condition.field)
+  return (typeof source?.value === 'string' || typeof source?.value === 'boolean') && condition.values.includes(source.value)
+}
 export type DisplayMode = 'none' | 'normal' | 'strong'
 export type Size = [number, number]
 export type Rect = [number, number, number, number]
+export type RegionReport = {
+  index: number
+  total: number
+  valid: number[]
+  levels: (number | null)[]
+  dispersion: (number | null)[]
+  residual_sigma: (number | null)[]
+  accepted: boolean[]
+  reason: string
+}
 export type Picture = {
   url: string
   width: number
   height: number
   original: Size
+  reports?: RegionReport[]
+  detected?: boolean
+  samplingSize?: Size
   generation: number
   formal: boolean
   placement?: Rect
@@ -80,7 +110,10 @@ export type ViewerActions = {
   display(mode: DisplayMode, linked: boolean): void
   native(): void
   refresh(): void
-  reset(): void
+  detectRegions?(): void
+  beginSlider?(): void
+  endSlider?(): void
+  reset(ids?: string[]): void
   write(id: string, value: unknown): void
 }
 export type ViewProps = {
@@ -92,4 +125,8 @@ export type ViewProps = {
   viewerId: string
   state: ViewState
   actions: ViewerActions
+}
+export type NodeViewProps = ViewProps & {
+  advancedOpen?: boolean
+  toggleAdvanced?: () => void
 }

@@ -9,12 +9,12 @@ from typing import Any
 from ...core.error_catalog import ErrorCode
 from ...core.errors import AstroPhotoError
 from ...database.repositories.assets.files import node_members
-from ...node_sdk import Geometry, Input, NodeContext, Output, Parameter, Rect, RectSelector, Registration
+from ...node_sdk import Geometry, Input, NodeContext, Output, Parameter, Rect, RectSelector, Regions, RegionsSelector, Registration
 from ...node_sdk.ports import resolve_display_range
 from ...storage.media.reading import inspect
 from ..media.runtime import MediaRuntime
-from .preview.frames import default_display_range, image_size, open_image, reduce_fits
-from .preview.geometry import map_points, map_rect, parse_selection
+from .preview.frames import image_size, integer_range, open_image, reduce_fits
+from .preview.geometry import map_points, map_rect, map_regions, parse_selection
 from .results import Kind, NodeResult, NodeResults, ResultInfo
 
 
@@ -88,7 +88,7 @@ class _InputFrame:
     kind: Kind
     info: ResultInfo
 
-    def prepare(self, target: Path, scale: int) -> tuple[Path, Geometry, tuple[float, float]]:
+    def prepare(self, target: Path, scale: int) -> tuple[Path, Geometry, tuple[float, float] | None]:
         original = self.info.original_size
         full = self.kind == "output" or self.info.unscaled_source
         bounds = self.info.display_range
@@ -98,7 +98,7 @@ class _InputFrame:
             with open_image(self.path) as hdu:
                 height, width = hdu.shape[-2:]
                 current = (width, height)
-                bounds = bounds or default_display_range(hdu.header)
+                bounds = bounds or integer_range(hdu.header)
         if full and scale > 1:
             reduce_fits(self.path, target, scale)
             return target, Geometry(original or current, image_size(target)), bounds
@@ -142,7 +142,13 @@ def execute_node(
     params: dict[Input[Any] | Parameter[Any], object] = {p: supplied.get(p.id, p.default) for p in definition.parameters}
     sources: dict[Input[Any], tuple[NodeResult | AssetMember, ...]] = {}
     for field, actual in zip(definition.inputs, entry.inputs, strict=True):
-        value = supplied[field.id]
+        if field.optional:
+            value = supplied.get(field.id)
+            if value is None:
+                sources[field] = ()
+                continue
+        else:
+            value = supplied[field.id]
         refs = value if actual.kind == "sequence" else (value,)
         if (
             not isinstance(refs, tuple)
@@ -172,7 +178,12 @@ def execute_node(
     managed = resolve_members(media, members_to_read) if members_to_read and media else {}
     if selection >= 0:
         full = results.lookup(canvas, node, full_key, node_type=definition.node_id, formal_only=True)
-        if full:
+        # A multi-frame receipt omits region diagnostics. A frame preview needs its own report.
+        needs_report = frame_count > 1 and any(
+            isinstance(control, RegionsSelector) and control.auto_filter is not None and params[control.auto_filter]
+            for control in entry.components
+        )
+        if full and not needs_report:
             return Publication(*full)
     if readonly:
         found = results.lookup(canvas, node, full_key, node_type=definition.node_id, formal_only=True)
@@ -183,8 +194,9 @@ def execute_node(
     if hit:
         return Publication(*hit)
     kind: Kind = "preview" if preview else "output"
+    missing_inputs = tuple(field for field, refs in sources.items() if not refs)
     # Only a source prepares reduced pixels. Transforms consume the delivered geometry.
-    factor = results.settings.preview_compute_factor if preview and not sources else 1
+    factor = results.settings.preview_compute_factor if preview and not any(sources.values()) else 1
     with ExitStack() as resources:
         inputs = {
             field: tuple(
@@ -206,7 +218,7 @@ def execute_node(
 
             env = entry.bundle.get_env()
             scale = results.settings.preview_compute_factor if preview else 1
-            prepared: dict[Input[Any], tuple[tuple[Path, Geometry, tuple[float, float]], ...]] = {}
+            prepared: dict[Input[Any], tuple[tuple[Path, Geometry, tuple[float, float] | None], ...]] = {}
             for field, members in inputs.items():
                 prepared_members = []
                 for position, member in enumerate(members):
@@ -219,13 +231,22 @@ def execute_node(
             for position, index in enumerate(indices):
                 checkpoint()
                 values = params.copy()
+                for field in missing_inputs:
+                    values[field] = None
                 geometry: dict[Input[Any], Geometry] = {}
                 input_ranges: dict[Input[Any], tuple[float, float]] = {}
+                range_sources: dict[Input[Any], Path] = {}
                 for field, frames in prepared.items():
+                    if not frames:
+                        continue
                     current = position if field is batch else 0
-                    path, geometry[field], input_ranges[field] = frames[current]
+                    path, geometry[field], bounds = frames[current]
+                    if bounds is not None:
+                        input_ranges[field] = bounds
+                    if field.kind == "image" and path != inputs[field][current].path:
+                        range_sources[field] = inputs[field][current].path
                     values[field] = tuple(p for p, _, _ in frames) if field.kind == "sequence" else path
-                crops = _geometry_parameters(entry, values, geometry)
+                crops, original_regions = _geometry_parameters(entry, values, geometry)
                 outputs: dict[Output, tuple[Path, ...]] = {}
                 for port in definition.outputs:
                     names = (
@@ -234,11 +255,23 @@ def execute_node(
                         else [f"{port.id}.{index}" if batch else port.id]
                     )
                     outputs[port] = tuple(run.work.output(name, name + ".fits") for name in names)
-                context = NodeContext(values, outputs, env, factor, checkpoint, geometry=geometry, input_ranges=input_ranges)
+                context = NodeContext(
+                    values,
+                    outputs,
+                    env,
+                    factor,
+                    checkpoint,
+                    geometry=geometry,
+                    input_ranges=input_ranges,
+                    range_sources=range_sources,
+                    original_regions=original_regions,
+                )
                 backend(context)
                 checkpoint()
-                reference = batch or next(iter(inputs), None)
-                inherited = prepared[reference][position if reference is batch else 0][2] if reference else None
+                reference = batch or next((field for field, frames in prepared.items() if frames), None)
+                inherited = input_ranges.get(reference) if reference else None
+                first_path = outputs[definition.outputs[0]][0]
+                single_frame = len(indices) == 1
                 for port, paths in outputs.items():
                     for path in paths:
                         placement, mapped = crops.get(port, (None, None))
@@ -258,14 +291,17 @@ def execute_node(
                             resolve_display_range(port.display_range, context) or inherited,
                             placement,
                             frame_count if batch else len(paths),
+                            region_report=tuple(context.region_report) if single_frame and path == first_path else (),
+                            sampling_size=context.sampling_size if single_frame and path == first_path else None,
                         )
         return Publication(kind, tuple(run.ref(name) for name in run.work.ports))
 
 
 def _geometry_parameters(
     entry: Registration, values: dict[Input[Any] | Parameter[Any], object], geometry: dict[Input[Any], Geometry]
-) -> dict[Output, tuple[Rect, tuple[int, int]]]:
+) -> tuple[dict[Output, tuple[Rect, tuple[int, int]]], dict[Parameter[Any], Regions]]:
     rectangles: dict[Parameter[Any], tuple[Rect, tuple[int, int]]] = {}
+    original_regions: dict[Parameter[Any], Regions] = {}
     for field in entry.node.parameters:
         relative = field.relative_to
         if relative is None:
@@ -282,8 +318,16 @@ def _geometry_parameters(
         elif field.geometry == "points":
             points = parse_selection("points", values[field])
             values[field] = map_points(points, grid) if points is not None else None
-    return {
-        component.crop_output: rectangles[component.bind]
-        for component in entry.components
-        if isinstance(component, RectSelector) and component.crop_output is not None
-    }
+        elif field.geometry == "regions":
+            regions = parse_selection("regions", values[field])
+            if regions is not None:
+                original_regions[field] = regions
+            values[field] = map_regions(regions, grid) if regions is not None else None
+    return (
+        {
+            component.crop_output: rectangles[component.bind]
+            for component in entry.components
+            if isinstance(component, RectSelector) and component.crop_output is not None
+        },
+        original_regions,
+    )

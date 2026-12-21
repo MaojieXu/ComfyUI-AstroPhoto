@@ -1,10 +1,10 @@
 """Host-independent node authoring API."""
 
-from .components import Component, NumberField, PointsSelector, Preview, RectSelector, Select, Slider, Toggle
+from .components import Component, NumberField, PointsSelector, Preview, RectSelector, RegionsSelector, Select, Slider, Toggle
 from .context import Geometry, NodeContext
 from .definition import Batch, NodeDefinition, ResourceAction, resolve_components
 from .locales import Text
-from .parameters import Parameter, Points, Rect, ResourceControl
+from .parameters import Parameter, Points, Rect, Region, Regions, ResourceControl
 from .ports import Input, Output
 from .registration import Registration, SoftwareBundle, register
 
@@ -23,6 +23,9 @@ __all__ = [
     "Preview",
     "Rect",
     "RectSelector",
+    "Region",
+    "Regions",
+    "RegionsSelector",
     "Registration",
     "ResourceAction",
     "ResourceControl",

@@ -1,6 +1,6 @@
 import type { ApiClient } from '@/api/client'
 import { isRecord } from '@/api/errors'
-import type { DisplayMode, Picture, Rect } from '@/contracts/nodeEditor'
+import type { DisplayMode, Picture, Rect, RegionReport } from '@/contracts/nodeEditor'
 
 type Port = { id: string; count: number; sequence: boolean; frame?: number; previewable?: boolean }
 export type Receipt = {
@@ -11,6 +11,8 @@ export type Receipt = {
   trial: boolean
   type: string
   ports: Port[]
+  region_report?: RegionReport[]
+  sampling_size?: [number, number]
   parameters: Record<string, unknown>
   parents: Record<string, [string, number, string]>
 }
@@ -28,6 +30,16 @@ export function readImportTask(output: unknown): ImportTask | undefined {
     return { id: task.id, canvas_id: task.canvas_id, node_id: task.node_id }
 }
 
+function isRegionReport(row: unknown, index: number): row is RegionReport {
+  if (!isRecord(row) || row.index !== index || typeof row.reason !== 'string'
+    || !Number.isSafeInteger(row.total) || !Array.isArray(row.accepted)) return false
+  const channels = row.accepted.length
+  return (channels === 1 || channels === 3) && row.accepted.every(value => typeof value === 'boolean')
+    && Array.isArray(row.valid) && row.valid.length === channels && row.valid.every(Number.isSafeInteger)
+    && [row.levels, row.dispersion, row.residual_sigma].every(values =>
+      Array.isArray(values) && values.length === channels && values.every(value => value === null || Number.isFinite(value)))
+}
+
 export function readReceipt(output: unknown): Receipt | undefined {
   if (!isRecord(output) || !Array.isArray(output.astrophoto_result)) return
   const item: unknown = output.astrophoto_result[0]
@@ -37,6 +49,10 @@ export function readReceipt(output: unknown): Receipt | undefined {
     || !isRecord(item.parents) || !Object.values(item.parents).every(value => Array.isArray(value) && value.length === 3)
     || !Array.isArray(item.ports) || !item.ports.every((p: unknown) => isRecord(p) && typeof p.id === 'string'
       && Number.isInteger(p.count) && typeof p.sequence === 'boolean')) return
+  if (item.region_report !== undefined && (!Array.isArray(item.region_report)
+    || !item.region_report.every(isRegionReport)
+    || !Array.isArray(item.sampling_size) || item.sampling_size.length !== 2
+    || !item.sampling_size.every(Number.isSafeInteger))) return
   return item as Receipt
 }
 

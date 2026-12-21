@@ -4,16 +4,25 @@
 
 ## 组件选择
 
+Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用宿主高级控件开关，检查器独立折叠。用 `visible_when=(RANGE_MODE, ("manual",))` 关联同一节点的选择字段。显示条件只影响界面，参数保留原生序列化和重置行为，算法只读取当前模式生效的值。参见[拉伸控件](../../src/astrophoto_software/basic_nodes/nodes/stretch/controls.py)及[伽马节点](../../src/astrophoto_software/basic_nodes/nodes/stretch/gamma_stretch.py)。
+
 | 用户操作 | 优先复用 | 示例与边界 |
 |---|---|---|
 | 调整数值、开关或选项 | Slider、NumberField、Toggle、Select | [反双曲正弦](../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)用 Slider，[线性拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/linear_stretch.py)用 NumberField。画布使用宿主控件，检查器用 [ParameterControl](../../src/frontend/src/features/nodeEditor/components/ParameterControl.vue) 编辑同一值。 |
 | 观察输入、结果或序列帧 | Preview | [NodeView](../../src/frontend/src/features/nodeEditor/NodeView.vue) 组合工具栏、[图像区域](../../src/frontend/src/features/nodeEditor/components/ImagePreview.vue)和[检查器](../../src/frontend/src/features/nodeEditor/components/NodeInspector.vue)。只读图层优先用现有视图或插槽。 |
+| 多框采样 | Parameter.regions + RegionsSelector | [多框编辑器](../../src/frontend/src/features/nodeEditor/components/RegionsEditor.vue)在输入图绘制、移动、缩放。Ctrl + 左键平移。新建尺寸仅用于后续点选，应用全部才改变已有框。载入输入后点刷新可直接查看该帧的拟合报告，改参后旧统计失效。 |
 | 框选区域 | Parameter.rect + RectSelector | [矩形样例](../../tests/support/node_sdk/geometry.py)将参数、预览和相对输入关联。仅有对应裁切输出时指定 crop_output。 |
 | 选取多个采样点 | Parameter.points + PointsSelector | [多点样例](../../tests/support/node_sdk/geometry.py)与框选共用 [GeometryEditor](../../src/frontend/src/features/nodeEditor/components/GeometryEditor.vue)。若要选择带额外属性的星点，先确认坐标集合是否足够。 |
 | 选择文件或目录来源 | Parameter 的 resource 与 [NodeResourceControls](../../src/frontend/src/features/nodeEditor/components/NodeResourceControls.vue) | [导入文件](../../src/astrophoto/nodes/file_source.py)经注入的 [NodeSourcePicker](../../src/frontend/src/features/assets/components/NodeSourcePicker.vue) 写回来源引用。 |
 | 选择序列成员 | member 或 members | [筛选文件](../../src/astrophoto/nodes/extract_files.py)通过 relative_to 关联上游，[NodeFileSelection](../../src/frontend/src/features/nodeEditor/components/NodeFileSelection.vue) 写回所选成员，保留顺序。 |
 
 如需新交互，先按[公共组件复用顺序](components.md#组件复用顺序)选型。预览旁的直方图、编辑曲线的面板都可以先评估嵌入现有容器。只有需要宿主独立布局或独立值绑定且现有机制无法承载时，才评估单独注册 Widget。以上两例是选型示例，尚未提供对应的 SDK 声明。
+
+## 检查器参数
+
+[ParameterPanel](../../src/frontend/src/features/nodeEditor/components/ParameterPanel.vue) 按声明顺序展示可见字段。未分组的普通字段默认展开，高级字段默认折叠。用 `group=Text("Pixel rejection", "像素排异")` 合并同组字段，保留 `advanced` 对画布原生控件的作用。条件可引用布尔值或选项原值。双击标签恢复单项，分组重置仅作用于该组可见的可编辑字段。
+
+`Select` 的 `labels` 按原选项顺序提供双语 Text，短选项可设置 `segmented=True`。只影响检查器显示，工作流和算法使用原值。见[校准节点](../../src/astrophoto_software/basic_nodes/nodes/calibration/image_calibration.py)。使用同一预览区域和参数插槽承载几何编辑，分组折叠不影响图上直接框选。
 
 ## 声明与绑定
 

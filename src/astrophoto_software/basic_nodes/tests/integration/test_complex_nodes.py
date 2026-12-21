@@ -52,7 +52,7 @@ def test_threshold_modes_and_parameter_display_range(runner):
 
     binary = runner.run(
         "AstroPhotoThreshold",
-        {"image": inputs["image"], "level": 5.0, "mode": "binary", "inclusive": True},
+        {"image": inputs["image"], "level": 0.5, "mode": "binary", "inclusive": True},
     )
     binary_data, _, binary_ref = _value(runner, "AstroPhotoThreshold", binary)
     np.testing.assert_array_equal(binary_data, [[0, 0], [1, 1]])
@@ -60,7 +60,7 @@ def test_threshold_modes_and_parameter_display_range(runner):
 
     kept = runner.run(
         "AstroPhotoThreshold",
-        {"image": inputs["image"], "level": 5.0, "mode": "keep", "inclusive": False},
+        {"image": inputs["image"], "units": "physical", "physical_level": 5.0, "mode": "keep", "inclusive": False},
     )
     kept_data, _, kept_ref = _value(runner, "AstroPhotoThreshold", kept)
     np.testing.assert_array_equal(kept_data, [[0, 0], [0, 8]])
@@ -200,9 +200,9 @@ def test_background_extraction_outputs_and_batch(runner):
     sky = 0.3 + 0.05 * x + 0.02 * y + 0.01 * x * y
     image = np.stack([sky, sky + 0.2, sky * 2]).astype(np.float32)
     inputs = runner.publish({"image": image, "frames": [image, image * 0.5]})
+    regions = [{"x": px, "y": py, "width": 1, "height": 1} for py in (4, 12, 20, 28) for px in (4, 12, 20, 28)]
     settings = {
-        "grid_size": 6,
-        "sample_radius": 1,
+        "sample_regions": json.dumps(regions),
         "degree": 2,
         "rejection_sigma": 2.5,
         "strength": 0.5,
@@ -222,6 +222,74 @@ def test_background_extraction_outputs_and_batch(runner):
         data, _ = runner.read(refs[1], formal=True)
         expected = image * 0.5 if port == "background" else image * 0.25
         np.testing.assert_allclose(data, expected, atol=1e-4)
+
+    divided = runner.run(
+        "AstroPhotoBackgroundExtraction",
+        {"image": inputs["image"], **settings, "correction": "division", "strength": 1.0, "offset": 0.1},
+    )
+    divided_result, _, _ = _value(runner, "AstroPhotoBackgroundExtraction", divided, "result")
+    divided_background, _, _ = _value(runner, "AstroPhotoBackgroundExtraction", divided, "background")
+    level = np.median(divided_background, axis=(-2, -1), keepdims=True)
+    expected_division = image * ((1.0 - 1.0) + 1.0 * level / divided_background) + 0.1
+    np.testing.assert_allclose(divided_result, expected_division, atol=1e-4)
+
+
+def test_background_neutralization_and_independent_sampling(runner):
+    pixels = np.empty((3, 12, 14), dtype=np.float32)
+    pixels[:] = np.asarray([1.0, 2.0, 3.0], dtype=np.float32)[:, None, None]
+    bases = ((1.0, 2.0, 3.0), (4.0, 8.0, 12.0), (20.0, 10.0, 6.0))
+    for x, base in zip((0, 4, 8), bases, strict=True):
+        block = np.broadcast_to(np.asarray(base, dtype=np.float32)[:, None, None], (3, 2, 2)).copy()
+        block[:, 0, 0] += 10.0
+        pixels[:, 0:2, x : x + 2] = block
+    regions = json.dumps([{"x": x, "y": 0, "width": 2, "height": 2} for x in (0, 4, 8)])
+    inputs = runner.publish(
+        {"image": pixels, "frames": [pixels, pixels + 2.0]},
+        exposures={"frames.0": 41.0, "frames.1": 42.0},
+    )
+    common = {
+        "sample_regions": regions,
+        "pixel_method": "none",
+        "target": "custom",
+        "custom_target": 0.0,
+    }
+
+    median_boxes = runner.run(
+        "AstroPhotoBackgroundNeutralization",
+        {"image": inputs["image"], **common, "sample_statistic": "median", "aggregate": "mean"},
+    )
+    result, header, _ = _value(runner, "AstroPhotoBackgroundNeutralization", median_boxes)
+    expected = pixels - np.asarray([25.0 / 3.0, 20.0 / 3.0, 7.0], dtype=np.float32)[:, None, None]
+    np.testing.assert_allclose(result, expected, atol=1e-5)
+    assert header["EXPTIME"] == 30
+
+    mean_boxes = runner.run(
+        "AstroPhotoBackgroundNeutralization",
+        {"image": inputs["image"], **common, "sample_statistic": "mean", "aggregate": "median"},
+    )
+    result, _, _ = _value(runner, "AstroPhotoBackgroundNeutralization", mean_boxes)
+    expected = pixels - np.asarray([6.5, 10.5, 8.5], dtype=np.float32)[:, None, None]
+    np.testing.assert_allclose(result, expected, atol=1e-5)
+
+    batch = runner.run(
+        "AstroPhotoBackgroundNeutralizationBatch",
+        {"image": inputs["frames"], **common, "target": "median"},
+    )
+    refs = runner.refs("AstroPhotoBackgroundNeutralizationBatch", batch)
+    assert [ref.port for ref in refs] == ["result.0", "result.1"]
+    correction = np.asarray([2.0, -2.0, 0.0], dtype=np.float32)[:, None, None]
+    for expected_exposure, ref, shift in zip((41.0, 42.0), refs, (0.0, 2.0), strict=True):
+        data, batch_header = runner.read(ref, formal=True)
+        assert data.shape == pixels.shape
+        assert batch_header["EXPTIME"] == expected_exposure
+        np.testing.assert_allclose(data, pixels + shift + correction, atol=1e-4)
+
+    mono = runner.publish({"image": np.ones((8, 8), dtype=np.float32)})
+    with pytest.raises(ValueError, match="RGB image"):
+        runner.run(
+            "AstroPhotoBackgroundNeutralization",
+            {"image": mono["image"], "sample_regions": json.dumps([{"x": 0, "y": 0, "width": 2, "height": 2}])},
+        )
 
 
 @pytest.mark.parametrize(
@@ -262,6 +330,7 @@ def test_gaussian_batch_preserves_frame_order(runner):
         "AstroPhotoSplitPlanesBatch",
         "AstroPhotoCropBatch",
         "AstroPhotoBackgroundExtractionBatch",
+        "AstroPhotoBackgroundNeutralizationBatch",
         "AstroPhotoSubtractPointMeanBatch",
         "AstroPhotoSubtractRegionMeanBatch",
         "AstroPhotoGaussianDenoiseBatch",
@@ -280,7 +349,13 @@ def test_migrated_batch_variants_preserve_frame_order(runner, node_id):
         frames = [np.stack([plane, plane * 2, plane * 3]), np.stack([plane, plane * 2, plane * 3]) * 2]
         parameters = {}
         if node_id == "AstroPhotoBackgroundExtractionBatch":
-            parameters = {"grid_size": 4, "sample_radius": 1, "degree": 1}
+            parameters = {"grid_size": 4, "degree": 1}
+        elif node_id == "AstroPhotoBackgroundNeutralizationBatch":
+            parameters = {
+                "sample_regions": json.dumps(
+                    [{"x": 2, "y": 2, "width": 8, "height": 8}, {"x": 20, "y": 20, "width": 8, "height": 8}]
+                )
+            }
         elif node_id == "AstroPhotoCropBatch":
             parameters = {"area": "[4,4,8,6]"}
         elif node_id == "AstroPhotoSubtractPointMeanBatch":

@@ -30,6 +30,7 @@ export function trialPrompt(graph: Record<string, Operation>, target: string, po
         continue
       }
       const value = op.inputs[name]
+      if (value == null && definition.optionalInputs?.includes(name)) continue
       if (Array.isArray(value) && typeof value[0] === 'string') collect(value[0], definition.batch === name ? selected : -1)
       else throw new Error('MISSING_INPUT ' + name)
     }

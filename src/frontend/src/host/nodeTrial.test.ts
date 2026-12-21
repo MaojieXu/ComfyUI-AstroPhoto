@@ -1,7 +1,7 @@
 import type { Definition } from '@/contracts/nodeEditor'
 import { describe, expect, it, vi } from 'vitest'
 import { nodeDefinition } from './widgets/bindings'
-import { readImportTask, reference } from './nodeRender'
+import { readImportTask, readReceipt, reference } from './nodeRender'
 import { runTrial, trialPrompt } from './nodeTrial'
 import type { Host } from './types'
 
@@ -15,6 +15,34 @@ const definitions = new Map<string, Definition>([
   ['Multiply', { inputs: ['image'], viewers: [], controls: [] }],
 ])
 const make = () => trialPrompt(graph, '2', 0, 7, definitions)
+
+it('only collects connected optional images and keeps them fixed in batch trials', () => {
+  const schema = nodeDefinition({ optional: {
+    reference: ['IMAGE', {}],
+    astrophoto_preview: ['BOOLEAN', { astrophoto_components: {
+      inputs: ['image', 'reference'], batch: 'image', viewers: [], controls: [],
+    } }],
+  } })!
+  const layout = new Map<string, Definition>([...definitions, ['Multiply', schema]])
+  const source = { ...graph, '4': graph['1'] }
+  expect(trialPrompt(source, '2', 0, 7, layout, 2).prompt['4']).toBeUndefined()
+  const connected = { ...source, '2': { ...graph['2'], inputs: { image: ['1', 0], reference: ['4', 0] } } }
+  const trial = trialPrompt(connected, '2', 0, 7, layout, 2)
+  expect(trial.prompt['2'].inputs.astrophoto_frame).toBe(2)
+  expect(trial.prompt['4'].inputs).not.toHaveProperty('astrophoto_frame')
+  expect(() => trialPrompt({ ...connected, '2': { class_type: 'Multiply', inputs: {} } }, '2', 0, 7, layout))
+    .toThrow('MISSING_INPUT image')
+})
+
+it('rejects mismatched region channels while allowing missing residuals', () => {
+  const row = { index: 0, total: 20, valid: [18], levels: [0.25], dispersion: [0.1],
+    accepted: [true], residual_sigma: [null], reason: 'accepted' }
+  const message = { astrophoto_result: [{ canvas_id: 1, node_id: '1', generation: 1, type: 'Transform',
+    kind: 'preview', parameters: {}, parents: {}, ports: [], region_report: [row], sampling_size: [10, 10] }] }
+  expect(readReceipt(message)?.region_report).toEqual([row])
+  row.valid.push(10)
+  expect(readReceipt(message)).toBeUndefined()
+})
 
 describe('SDK trial submission', () => {
   it('targets only a temporary output and never mutates the formal graph', () => {

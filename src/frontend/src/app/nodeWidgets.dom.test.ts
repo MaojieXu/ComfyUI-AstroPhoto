@@ -3,7 +3,8 @@ import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
-import { bindReceipts, mountNode } from '@/host/widgets/mount'
+import { parameterActions } from '@/host/widgets/parameters'
+import { bindReceipts, mountNode, restoreViews } from '@/host/widgets/mount'
 import { createViewWidget, takeContainer, viewName } from '@/host/widgets/registration'
 import type { Host } from '@/host/types'
 
@@ -115,15 +116,19 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
   const host = { api: Object.assign(new EventTarget(), { fetchApi }), ui: { settings },
     extensionManager: { setting, workflow: {} }, rootGraphOrUndefined: graph } as unknown as Host
   function add(id: number, children: object[]) {
-    const field = { name: 'factor', value: 2, callback: vi.fn() }
+    const field = { name: 'factor', value: 2, hidden: false, serialize: true, options: {}, callback: vi.fn() }
     const view = { options: {}, onRemove: vi.fn() }
-    const node = {
+    const raw = {
       type: id === 1 ? 'Source' : 'Multiply', title: 'Fixture', id, graph, size: [200, 100], outputs: [{ name: 'image' }],
-      widgets: [field, ...extra.map(item => ({ name: item.id, value: item.value, disabled: item.disabled })),
-        { name: 'astrophoto_preview' }], getOutputNodes: () => children,
-      computeSize: () => [280, 300], setSize: vi.fn(),
+      widgets: [field, ...extra.map(item => ({
+        name: item.id, value: item.value, disabled: item.disabled, hidden: false, serialize: true, options: {},
+      })), { name: 'astrophoto_preview' }],
+      getOutputNodes: () => children, showAdvanced: false,
+      computeSize: () => [280, 300], setSize: vi.fn(), setDirtyCanvas: vi.fn(), toggleAdvanced: vi.fn(),
       addDOMWidget: (_name: string, _type: string, element: HTMLElement) => { document.body.append(element); return view },
-    } as unknown as LGraphNode
+    }
+    raw.toggleAdvanced.mockImplementation(() => { raw.showAdvanced = !raw.showAdvanced })
+    const node = raw as unknown as LGraphNode
     nodes.set(id, node)
     const layout = new Map(definitions)
     const spec = definitions.get(node.type)!
@@ -133,7 +138,7 @@ function mountFixture(extra: (Control & { value: unknown; disabled?: boolean })[
     return { node, field, view }
   }
   return {
-    add, scope, graphToPrompt, fetchApi, graph,
+    add, nodes, scope, graphToPrompt, fetchApi, graph, host,
     setAutoPreview(value: boolean) {
       autoPreview.value = value
     },
@@ -147,6 +152,7 @@ it.each([false, true])('resets edited fields in one graph change with automatic 
     { id: 'midtone', kind: 'slider', default: .5, value: .41 },
     { id: 'area', kind: 'rect', default: null, value: '[1,2,3,4]' },
     { id: 'samples', kind: 'points', default: null, value: '[[1,2]]' },
+    { id: 'windows', kind: 'regions', default: null, value: '[{"x":1,"y":2,"width":3,"height":4}]' },
     { id: 'source', kind: 'file-source', default: '', value: 'asset:library:37' },
     { id: 'locked', kind: 'toggle', default: false, value: true, disabled: true },
   ])
@@ -163,7 +169,7 @@ it.each([false, true])('resets edited fields in one graph change with automatic 
   setAutoPreview(automatic)
   reset.click()
   await vi.advanceTimersByTimeAsync(450)
-  expect(node.widgets!.slice(0, 7).map(w => w.value)).toEqual([2, 0, .5, 'null', 'null', 'asset:library:37', true])
+  expect(node.widgets!.slice(0, 8).map(w => w.value)).toEqual([2, 0, .5, 'null', 'null', 'null', 'asset:library:37', true])
   expect(reset.disabled).toBe(true)
   reset.click()
   expect(graph.beforeChange).toHaveBeenCalledExactlyOnceWith(node)
@@ -201,6 +207,70 @@ it('shares reset state with the inspector and resets while collapsed', async () 
   await nextTick()
   expect(field.value).toBe(2)
   expect(reset.disabled && inspector.disabled).toBe(true)
+  view.onRemove()
+})
+
+it('folds advanced native widgets on the canvas while hidden values keep serialization and reset', async () => {
+  const { add } = mountFixture([
+    { id: 'offset', kind: 'number', default: 0, value: 1, advanced: true },
+    { id: 'mode', kind: 'select', options: ['auto', 'manual'], default: 'auto', value: 'auto' },
+    { id: 'bound', kind: 'number', default: 5, value: 6,
+      visibleWhen: { field: 'mode', values: ['manual'] } },
+  ])
+  const { node, view } = add(1, [])
+  const widget = (name: string) => node.widgets!.find(item => item.name === name)!
+  const offset = widget('offset')
+  const mode = widget('mode')
+  const bound = widget('bound')
+  const setSize = vi.mocked(node.setSize)
+  const dirty = vi.mocked(node.setDirtyCanvas)
+  expect(node.showAdvanced).toBe(false)
+  expect(offset).toMatchObject({ advanced: true, hidden: false, serialize: true, value: 1 })
+  expect(bound).toMatchObject({ hidden: true, serialize: true, value: 6 })
+
+  const toggle = document.querySelector<HTMLButtonElement>('button.advanced-toggle')!
+  expect(toggle.textContent).toContain('高级参数')
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  setSize.mockClear()
+  dirty.mockClear()
+  toggle.click()
+  await nextTick()
+  expect(node.toggleAdvanced).toHaveBeenCalledOnce()
+  expect(node.showAdvanced).toBe(true)
+  expect(setSize).toHaveBeenCalled()
+  expect(dirty).toHaveBeenCalled()
+  expect(document.querySelector('button.advanced-toggle')!.getAttribute('aria-expanded')).toBe('true')
+  document.querySelector<HTMLButtonElement>('button.advanced-toggle')!.click()
+  await nextTick()
+  expect(node.showAdvanced).toBe(false)
+  expect(document.querySelector('button.advanced-toggle')!.getAttribute('aria-expanded')).toBe('false')
+
+  setSize.mockClear()
+  dirty.mockClear()
+  mode.value = 'manual'
+  mode.callback?.('manual')
+  await nextTick()
+  expect(bound.hidden).toBe(false)
+  expect(setSize).toHaveBeenCalled()
+  expect(dirty).toHaveBeenCalled()
+  offset.value = 3
+  offset.callback?.(3)
+  bound.value = 7
+  bound.callback?.(7)
+  mode.value = 'auto'
+  mode.callback?.('auto')
+  await nextTick()
+  expect(bound.hidden).toBe(true)
+  expect(offset.hidden).toBe(false)
+
+  const reset = document.querySelector<HTMLButtonElement>('.reset-parameters')!
+  expect(reset.disabled).toBe(false)
+  reset.click()
+  await nextTick()
+  expect(offset.value).toBe(0)
+  expect(bound.value).toBe(5)
+  expect(offset).toMatchObject({ advanced: true, hidden: false, serialize: true })
+  expect(bound).toMatchObject({ hidden: true, serialize: true })
   view.onRemove()
 })
 
@@ -292,4 +362,32 @@ it.each(['AstroPhotoCollectResult', 'AstroPhotoCollectFolder'])('mounts %s befor
   await nextTick()
   expect(nodes[0].element.textContent).toBe('A.json:42')
   nodes.forEach(({ view }) => view.onRemove())
+})
+
+it('groups slider writes in one history change and re-reads restored native values', async () => {
+  vi.useFakeTimers()
+  const { add, graph, host, nodes } = mountFixture()
+  const { field, node, view } = add(1, [])
+  const actions = parameterActions(node, [{ field: definitions.get('Source')!.controls[0], widget: node.widgets![0] }], () => false)
+  actions.beginSlider()
+  actions.write('factor', 3)
+  actions.write('factor', 4)
+  expect(field.value).toBe(4)
+  expect(graph.afterChange).not.toHaveBeenCalled()
+  actions.endSlider()
+  expect(graph.beforeChange).toHaveBeenCalledOnce()
+  expect(graph.afterChange).toHaveBeenCalledOnce()
+  actions.reset(['other'])
+  expect(field.value).toBe(4)
+  actions.reset(['factor'])
+  expect(field.value).toBe(2)
+  Object.assign(graph, { nodes: [...nodes.values()] })
+  for (const value of [4, 2]) {
+    field.value = value
+    restoreViews(host)
+    await vi.advanceTimersByTimeAsync(25)
+    await nextTick()
+    expect(document.querySelector<HTMLButtonElement>('.reset-parameters')!.disabled).toBe(value === 2)
+  }
+  view.onRemove()
 })

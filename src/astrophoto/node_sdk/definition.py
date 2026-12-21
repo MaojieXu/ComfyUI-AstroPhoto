@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .components import Component, NumberField, PointsSelector, Preview, RectSelector, Select, Slider, Toggle
+from .components import Component, Control, NumberField, PointsSelector, Preview, RectSelector, RegionsSelector, Select, Slider, Toggle
 from .context import NodeContext
 from .locales import Text
 from .parameters import Parameter
@@ -58,6 +58,7 @@ class NodeDefinition:
         if self.execution and (
             self.execution.source not in self.inputs
             or self.execution.source.kind != "image"
+            or self.execution.source.optional
             or any(p.kind != "image" for p in self.outputs)
         ):
             raise ValueError("Invalid batch source")
@@ -78,16 +79,39 @@ def resolve_components(node: NodeDefinition) -> tuple[Component, ...]:
                 raise ValueError("Duplicate preview or unknown preview source")
             views.add(component)
             continue
-        if not isinstance(component, (Slider, NumberField, Toggle, Select, RectSelector, PointsSelector)):
+        if not isinstance(component, (Slider, NumberField, Toggle, Select, RectSelector, PointsSelector, RegionsSelector)):
             raise ValueError("Unsupported node component")
         parameter = component.bind
         if parameter not in node.parameters or parameter in bound:
             raise ValueError(f"Unknown or duplicate component binding for {parameter.id}")
         bound.add(parameter)
-        if isinstance(component, (RectSelector, PointsSelector)):
-            kind = "rect" if isinstance(component, RectSelector) else "points"
+        if isinstance(component, Select) and component.labels and len(component.labels) != len(parameter.options):
+            raise ValueError(f"Option labels must match {parameter.id}")
+        if isinstance(component, Control) and component.visible_when:
+            selector, options = component.visible_when
+            valid = all(type(v) is bool for v in options) if isinstance(selector.default, bool) else all(v in selector.options for v in options)
+            if selector not in node.parameters or selector is parameter or not options or not valid:
+                raise ValueError(f"Invalid visibility condition for {parameter.id}")
+        if isinstance(component, (RectSelector, PointsSelector, RegionsSelector)):
+            kind = "rect" if isinstance(component, RectSelector) else "points" if isinstance(component, PointsSelector) else "regions"
             if parameter.geometry != kind or component.view not in node.components or parameter.relative_to not in component.view.sources:
                 raise ValueError(f"Invalid geometry selector for {parameter.id}")
+            if isinstance(component, RegionsSelector):
+                controls = {item.bind for item in node.components if isinstance(item, Control)}
+                keys = [key for key, _ in component.overrides]
+                refs = [field for _, field in component.overrides]
+                if component.auto_filter is not None:
+                    if type(component.auto_filter.default) is not bool:
+                        raise ValueError("Expected boolean automatic filter")
+                    refs.append(component.auto_filter)
+                if component.grid is not None:
+                    if type(component.grid.default) is not int:
+                        raise ValueError("Expected integer region grid")
+                    refs.append(component.grid)
+                if len(set(keys)) != len(keys) or not all(keys) or not controls.issuperset([*refs, *component.indicators]):
+                    raise ValueError("Invalid region control binding")
+                if len(component.default_size) != 2 or any(type(n) is not int or n < 1 for n in component.default_size):
+                    raise ValueError("Invalid region size")
             if isinstance(component, RectSelector) and (crop := component.crop_output) is not None:
                 if crop.kind != "image" or crop not in node.outputs or crop not in component.view.sources:
                     raise ValueError(f"Invalid crop output for {parameter.id}")
