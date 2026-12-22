@@ -1,4 +1,4 @@
-"""Private staging, publication, and disposable reduced files for one node."""
+"""Private staging, publication, and disposable working files for one node."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,14 +14,16 @@ class NodeDisk:
     def __init__(self, root: Path):
         self.root = root
 
-    def reduced_path(self, generation: int, port: str, factor: int) -> Path:
-        return safe_join(self.root, f"reduced/{generation}/{label(port)}/{factor}.fits")
+    def working_path(self, generation: int, port: str) -> Path:
+        return safe_join(self.root, f"working/{generation}/{label(port)}.fits")
 
-    def reduced_stage(self, token: int) -> Path:
-        return safe_join(self.root, f"temp/reduced-{token}.fits")
+    def working_stage(self, token: int) -> Path:
+        stage = safe_join(self.root, f"temp/working-{token}/image.fits")
+        stage.parent.mkdir(parents=True)
+        return stage
 
-    def publish_reduced(self, source: Path, generation: int, port: str, factor: int) -> Path:
-        target = self.reduced_path(generation, port, factor)
+    def publish_working(self, source: Path, generation: int, port: str) -> Path:
+        target = self.working_path(generation, port)
         target.parent.mkdir(parents=True, exist_ok=True)
         rename_noreplace(source, target)
         return target
@@ -34,10 +36,10 @@ class NodeDisk:
         elif path.exists():
             remove(path)
 
-    def remove_reduced(self, generation: int, port: str, factor: int) -> None:
-        target = self.reduced_path(generation, port, factor)
+    def remove_working(self, generation: int, port: str) -> None:
+        target = self.working_path(generation, port)
         self._remove(target)
-        for directory in (target.parent, target.parent.parent, target.parent.parent.parent):
+        for directory in (target.parent, target.parent.parent):
             if directory == self.root:
                 break
             try:
@@ -48,10 +50,11 @@ class NodeDisk:
     @staticmethod
     def clean_stage(path: Path) -> None:
         NodeDisk._remove(path)
-        try:
-            checked_path(path.parent).rmdir()
-        except OSError:
-            pass
+        for directory in (path.parent, path.parent.parent):
+            try:
+                checked_path(directory).rmdir()
+            except OSError:
+                break
 
 
 @dataclass

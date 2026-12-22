@@ -21,7 +21,6 @@ export function readyStatus() {
       hover_enabled: true,
       node_auto_preview: true,
       hover_delay_ms: 120,
-      preview_compute_factor: 2,
       max_edge: 512,
     },
   }

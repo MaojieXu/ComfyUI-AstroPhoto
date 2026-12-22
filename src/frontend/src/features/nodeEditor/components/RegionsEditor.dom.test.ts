@@ -66,7 +66,7 @@ function report(overrides: Partial<RegionReport> = {}): RegionReport {
 
 function picture(size: Size = [100, 100]): Picture {
   return {
-    channels: 1, data: new Uint8Array(size[0] * size[1]),
+    channels: 1, data: new Uint16Array(size[0] * size[1]),
     width: size[0], height: size[1], original: size, generation: 1, formal: false, independent: false,
   }
 }
@@ -622,7 +622,8 @@ describe('NodeView region bindings', () => {
       ]),
     }
     const wrapper = mount(NodeView, {
-      global: { stubs: { teleport: true } },
+      // happy-dom has no Float16 canvas. The browser suite verifies the real pixel renderer.
+      global: { stubs: { teleport: true, PixelCanvas: true } },
       attachTo: document.body,
       props: {
         title: 'Test', zh: false, disabled: false, subgraph: false,

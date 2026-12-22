@@ -90,16 +90,3 @@ def render_panel(
             scaled = Image.fromarray(mapped).resize(size, Image.Resampling.BILINEAR)
             target[:] = np.rint(np.asarray(scaled))
     return output[:, :, 0] if channels == 1 else output
-
-
-def resize_linear_plane(plane: Pixels, size: tuple[int, int], samples: SampleScale) -> NDArray[np.float32]:
-    values = samples.apply(plane).astype(np.float32)
-    valid = np.isfinite(values)
-    values[~valid] = 0
-    resized = np.array(Image.fromarray(values).resize(size, Image.Resampling.BILINEAR), dtype=np.float32)
-    if valid.all():
-        return resized
-    weights = np.asarray(Image.fromarray(valid.astype(np.float32)).resize(size, Image.Resampling.BILINEAR))
-    np.divide(resized, weights, out=resized, where=weights > 0)
-    resized[weights <= 0] = np.nan
-    return resized

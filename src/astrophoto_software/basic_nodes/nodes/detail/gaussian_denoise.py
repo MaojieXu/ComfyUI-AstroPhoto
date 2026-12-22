@@ -23,10 +23,10 @@ SIGMA = Parameter.float(
 )
 
 
-def process(pixels: Pixels, sigma: float, scale: float = 1.0) -> Pixels:
+def process(pixels: Pixels, sigma: float) -> Pixels:
     from scipy.ndimage import gaussian_filter
 
-    filtered = gaussian_filter(pixels, sigma=sigma * scale, axes=(-2, -1))
+    filtered = gaussian_filter(pixels, sigma=sigma, axes=(-2, -1))
     return np.asarray(filtered, dtype=np.float32)
 
 
@@ -34,8 +34,7 @@ def execute(ctx: NodeContext) -> None:
     pixels, header = ctx.env.load(ctx[IMAGE])
     require_debayered(header)
     require_finite(pixels)
-    geometry = ctx.geometry[IMAGE]
-    result = process(pixels, ctx[SIGMA], min(geometry.scale_x, geometry.scale_y))
+    result = process(pixels, ctx[SIGMA])
     ctx.env.save(result, header, ctx.output_path(RESULT))
 
 

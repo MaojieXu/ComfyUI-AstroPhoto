@@ -35,7 +35,6 @@ def _context(env, contrast=2.0, pivot=0.5):
         values={IMAGE: Path("input.fits"), CONTRAST: contrast, PIVOT: pivot},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

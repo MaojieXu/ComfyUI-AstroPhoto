@@ -98,7 +98,6 @@ def test_execute_writes_median_result_in_bounded_sections(tmp_path, monkeypatch)
         {FRAMES: tuple(paths), METHOD: "median", SIGMA: 3.0},
         {RESULT: (output,)},
         BasicNodesEnvironment(),
-        1,
         checkpoint,
     )
 

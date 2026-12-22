@@ -24,7 +24,6 @@ def _context(tmp_path, pixels, *, bayer=False):
         },
         {rgb_gain.RESULT: (tmp_path / "output.fits",)},
         BasicNodesEnvironment(),
-        1,
         lambda: None,
     )
 

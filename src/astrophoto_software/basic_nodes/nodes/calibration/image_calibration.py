@@ -165,17 +165,15 @@ def execute(ctx: NodeContext) -> None:
     dark_path: Path | None = ctx[MASTER_DARK]
     flat_path: Path | None = ctx[MASTER_FLAT]
     dark_flat_path: Path | None = ctx[MASTER_DARK_FLAT]
-    original_size = ctx.geometry[IMAGE].original_size
+    image_size = ctx.input_sizes[IMAGE]
     for field, path in (
         (MASTER_BIAS, bias_path),
         (MASTER_DARK, dark_path),
         (MASTER_FLAT, flat_path),
         (MASTER_DARK_FLAT, dark_flat_path),
     ):
-        if path is not None and ctx.geometry[field].original_size != original_size:
-            raise ValueError(
-                f"Image Calibration {field.id} original dimensions {ctx.geometry[field].original_size} differ from image {original_size}"
-            )
+        if path is not None and ctx.input_sizes[field] != image_size:
+            raise ValueError(f"Image Calibration {field.id} dimensions {ctx.input_sizes[field]} differ from image {image_size}")
 
     pixels, header = ctx.env.load(ctx[IMAGE])
     bias = None if bias_path is None else ctx.env.load(bias_path)[0]

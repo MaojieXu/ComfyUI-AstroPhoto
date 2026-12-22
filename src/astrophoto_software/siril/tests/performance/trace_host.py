@@ -16,9 +16,9 @@ root = Path(__file__).resolve().parents[5]
 MONITORED = frozenset(
     {
         "execute_node",
-        "prepare",
-        "reduce_fits",
-        "acquire_reduced",
+        "inspect_input",
+        "convert_fits",
+        "acquire_working",
         "autostretch",
         "_commands",
         "_run_command",
@@ -36,26 +36,26 @@ MONITORED = frozenset(
 
 
 @dataclass
-class _PendingReduction:
+class _PendingInput:
     started: int
-    reduced: bool = False
+    state: str = "direct"
 
 
-class ReducedProbe:
+class WorkingProbe:
     def __init__(self, emit: Callable[[str, float], None]) -> None:
         self.emit = emit
         self._local = local()
 
-    def _pending(self) -> _PendingReduction | None:
+    def _pending(self) -> _PendingInput | None:
         return getattr(self._local, "pending", None)
 
     def started(self) -> None:
-        self._local.pending = _PendingReduction(time.perf_counter_ns())
+        self._local.pending = _PendingInput(time.perf_counter_ns())
 
-    def reduce_started(self) -> None:
+    def state(self, state: str) -> None:
         pending = self._pending()
         if pending:
-            pending.reduced = True
+            pending.state = state
 
     def yielded(self) -> None:
         pending = self._pending()
@@ -63,7 +63,7 @@ class ReducedProbe:
             return
         self._local.pending = None
         self.emit(
-            "reduced miss" if pending.reduced else "reduced hit",
+            f"working {pending.state}",
             (time.perf_counter_ns() - pending.started) / 1e6,
         )
 
@@ -75,7 +75,7 @@ def build_callbacks(
     mon: Any,
     tool: int,
     names: frozenset[str],
-    probe: ReducedProbe,
+    probe: WorkingProbe,
     mark: Callable[..., None],
 ) -> tuple[Callable[..., Any], Callable[..., None], Callable[..., None]]:
     def start(code: Any, offset: int) -> Any:
@@ -84,12 +84,12 @@ def build_callbacks(
         file = code.co_filename.replace("\\", "/")
         if not ("/astrophoto/" in file or "/siril/" in file or file.endswith(("/execution.py", "/server.py"))):
             return mon.DISABLE
-        if code.co_name == "acquire_reduced":
+        if code.co_name == "acquire_working":
             probe.started()
             mon.set_local_events(tool, code, mon.events.PY_YIELD | mon.events.PY_RETURN)
             return None
-        if code.co_name == "reduce_fits":
-            probe.reduce_started()
+        if code.co_name == "convert_fits":
+            probe.state("miss")
         if file.endswith("/siril/session.py") and code.co_name == "_run_command":
             command = sys._getframe(1).f_locals["command"]
             mark("command " + command.split()[0])
@@ -103,13 +103,15 @@ def build_callbacks(
         return None
 
     def yielded(code: Any, offset: int, value: object) -> None:
-        if code.co_name == "acquire_reduced":
+        if code.co_name == "acquire_working":
             probe.yielded()
 
     def end(code: Any, offset: int, value: object) -> None:
-        if code.co_name == "acquire_reduced":
+        if code.co_name == "acquire_working":
             probe.closed()
             return
+        if code.co_name == "inspect_input" and isinstance(value, tuple) and value[1]:
+            probe.state("hit")
         if code.co_name == "_read_line":
             if isinstance(value, str) and "Reading FITS:" in value:
                 mark(value)
@@ -174,7 +176,7 @@ def main() -> None:
     mon = sys.monitoring
     tool = mon.PROFILER_ID
     mon.use_tool_id(tool, "siril test")
-    probe = ReducedProbe(lambda name, elapsed: mark(name, elapsed))
+    probe = WorkingProbe(lambda name, elapsed: mark(name, elapsed))
     start, yielded, end = build_callbacks(mon, tool, MONITORED, probe, mark)
     mon.register_callback(tool, mon.events.PY_START, start)
     mon.register_callback(tool, mon.events.PY_YIELD, yielded)

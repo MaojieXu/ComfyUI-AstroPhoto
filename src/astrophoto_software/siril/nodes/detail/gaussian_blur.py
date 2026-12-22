@@ -31,18 +31,13 @@ SIGMA = Parameter.float(
 )
 
 
-def build_operation(sigma: float, scale: float = 1.0) -> tuple[str, ...]:
+def build_operation(sigma: float) -> tuple[str, ...]:
     sigma_value = ranged_number("sigma", sigma, minimum=MIN_SIGMA)
-    effective_sigma = sigma_value * scale
-    return ("gauss", repr(effective_sigma))
+    return ("gauss", repr(sigma_value))
 
 
 def execute(ctx: NodeContext) -> None:
-    geometry = ctx.geometry[IMAGE]
-    operation = build_operation(
-        ctx[SIGMA],
-        min(geometry.scale_x, geometry.scale_y),
-    )
+    operation = build_operation(ctx[SIGMA])
     ctx.env.run_image(
         ctx[IMAGE],
         ctx.output_path(RESULT),

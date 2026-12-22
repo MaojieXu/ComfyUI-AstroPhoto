@@ -1,4 +1,4 @@
-"""Check unsharp masking, preview scaling, and execution guards."""
+"""Check unsharp masking, input parameters, and execution guards."""
 
 import numpy as np
 import pytest
@@ -23,13 +23,13 @@ def test_unsharp_mask_matches_independent_spatial_formula_without_clipping():
     assert actual[2].max() > 17.0
 
 
-def test_execute_scales_unsharp_radius_with_preview(run_detail):
+def test_execute_preserves_unsharp_parameter(run_detail):
     pixels = np.random.default_rng(13).normal(size=(11, 11)).astype(np.float32)
 
-    preview = run_detail(unsharp_mask, pixels, scale_x=0.5, scale_y=0.5)
+    actual = run_detail(unsharp_mask, pixels)
 
-    np.testing.assert_allclose(preview, process(pixels, 0.5, 0.5), rtol=0, atol=1e-5)
-    assert not np.allclose(preview, process(pixels, 1.0, 0.5))
+    np.testing.assert_allclose(actual, process(pixels, 1.0, 0.5), rtol=0, atol=1e-5)
+    assert not np.allclose(actual, process(pixels, 0.5, 0.5))
 
 
 def test_execute_rejects_nonfinite_pixels(run_detail):

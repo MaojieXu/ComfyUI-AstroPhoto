@@ -8,8 +8,9 @@ from statistics import median
 from typing import Any
 
 Event = tuple[float, str, Any]
-HIT_EVENT = "reduced hit"
-MISS_EVENT = "reduced miss"
+DIRECT_EVENT = "working direct"
+HIT_EVENT = "working hit"
+MISS_EVENT = "working miss"
 MISSING_PROBE = "缺少探针"
 
 
@@ -44,41 +45,39 @@ def build_row(i: int, events: list[Event], host: list[Event]) -> dict[str, Any]:
     h = _messages([item for item in host if events[0][0] < item[0] < events[-1][0]])
     command = "command "
     received = next(v for t, key, v in events if key.endswith("/render") and key.startswith("receive"))
-    size = "256x256" if i < 10 else "4000x3875"
+    size = "512x512" if i < 10 else "8000x7750"
     assert "x".join(map(str, received[1:])) == size
     assert any("Reading FITS:" in k and size in k for k in h)
     assert sum(k == "spawn" for t, k, _ in host if t < events[-1][0]) == 1
     assert f"autostretch -linked -2.8 {0.29 if i % 2 else 0.36}" in h
     history_received = max(t for t, k, _ in events if k.startswith("receive /api/history/"))
-    reductions = [
-        (t, key, value)
-        for t, key, value in host
-        if events[0][0] < t < events[-1][0] and key in (HIT_EVENT, MISS_EVENT)
+    preparations = [
+        (t, key, value) for t, key, value in host if events[0][0] < t < events[-1][0] and key in (DIRECT_EVENT, HIT_EVENT, MISS_EVENT)
     ]
-    reduction = reductions[-1] if reductions else None
-    reduce_start = h.get("start reduce_fits")
-    reduce_end = h.get("end reduce_fits")
-    if reduction is not None:
-        reduced_at, reduced_event, acquire_ms = reduction
-        state = "命中" if reduced_event == HIT_EVENT else "未命中"
+    preparation = preparations[-1] if preparations else None
+    convert_start = h.get("start convert_fits")
+    convert_end = h.get("end convert_fits")
+    if preparation is not None:
+        acquired_at, prepared_event, acquire_ms = preparation
+        state = {DIRECT_EVENT: "直用", HIT_EVENT: "命中", MISS_EVENT: "未命中"}[prepared_event]
     else:
-        reduced_at = None
+        acquired_at = None
         acquire_ms = None
         state = MISSING_PROBE
     execute_start = h["start execute_node"]
-    if reduce_start is not None:
-        prepared_at = reduce_start
-    elif state == "命中":
-        prepared_at = reduced_at
+    if convert_start is not None:
+        prepared_at = convert_start
+    elif state in ("直用", "命中"):
+        prepared_at = acquired_at
     else:
         prepared_at = None
-    if reduce_start is not None and reduce_end is not None:
-        reduce_ms = _delta(reduce_start, reduce_end)
-    elif state == "命中":
-        reduce_ms = 0.0
+    if convert_start is not None and convert_end is not None:
+        convert_ms = _delta(convert_start, convert_end)
+    elif state in ("直用", "命中"):
+        convert_ms = 0.0
     else:
-        reduce_ms = None
-    after_reduction = reduce_end if reduce_end is not None else reduced_at
+        convert_ms = None
+    after_preparation = convert_end if convert_end is not None else acquired_at
     row: dict[str, Any] = {
         "样本": i + 1,
         "原图": "512x512" if i < 10 else "8000x7750",
@@ -90,10 +89,10 @@ def build_row(i: int, events: list[Event], host: list[Event]) -> dict[str, Any]:
         "提交至入队": _delta(b["send /api/prompt"], h["end PromptQueue.put"]),
         "宿主调度及输入节点": _delta(h["end PromptQueue.put"], execute_start),
         "节点准备": _delta(execute_start, prepared_at),
-        "缩小FITS": reduce_ms,
-        "缩图状态": state,
-        "缩图获取": None if acquire_ms is None else round(float(acquire_ms), 2),
-        "输入收尾与驱动准备": _delta(after_reduction, h["end _commands"]),
+        "转换FITS": convert_ms,
+        "工作帧状态": state,
+        "工作帧获取": None if acquire_ms is None else round(float(acquire_ms), 2),
+        "输入收尾与驱动准备": _delta(after_preparation, h["end _commands"]),
         "会话就绪至load": _delta(h["end _commands"], h[command + "load"]),
         "load": _delta(h[command + "load"], h[command + "autostretch"]),
         "autostretch": _delta(h[command + "autostretch"], h[command + "save"]),
@@ -139,18 +138,13 @@ def main() -> None:
     write_report(work, rows)
     groups = [rows[:10], rows[10:]]
     for key in list(rows[0])[4:]:
-        if key == "缩图状态":
+        if key == "工作帧状态":
             continue
         print(key, *(_median(group, key) for group in groups))
-    for state in ("命中", "未命中", MISSING_PROBE):
-        print(state, *(sum(row["缩图状态"] == state for row in group) for group in groups))
+    for state in ("直用", "命中", "未命中", MISSING_PROBE):
+        print(state, *(sum(row["工作帧状态"] == state for row in group) for group in groups))
     for row in rows:
-        print(
-            *(
-                row[k]
-                for k in ["样本", "查询次数", "缩图状态", "缩图获取", "缩小FITS", "驱动合计(嵌套)", "取回历史", "合计"]
-            )
-        )
+        print(*(row[k] for k in ["样本", "查询次数", "工作帧状态", "工作帧获取", "转换FITS", "驱动合计(嵌套)", "取回历史", "合计"]))
 
 
 if __name__ == "__main__":

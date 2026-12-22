@@ -49,7 +49,6 @@ def test_clip_execute_and_declaration():
         values={IMAGE: Path("input.fits"), MINIMUM: -1.0, MAXIMUM: 2.0},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

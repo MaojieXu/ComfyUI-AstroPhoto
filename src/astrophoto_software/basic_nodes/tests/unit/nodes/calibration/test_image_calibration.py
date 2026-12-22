@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import Geometry, NodeContext
+from astrophoto.node_sdk import NodeContext
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.calibration import image_calibration
 from astrophoto_software.basic_nodes.nodes.calibration.image_calibration import calibrate
@@ -114,14 +114,17 @@ def test_execute_preserves_bayer_mosaic_and_header(tmp_path):
         },
         {image_calibration.RESULT: (output_path,)},
         BasicNodesEnvironment(),
-        1,
         lambda: None,
-        geometry={
-            image_calibration.IMAGE: Geometry((2, 2), (2, 2)),
-            image_calibration.MASTER_BIAS: Geometry((2, 2), (2, 2)),
+        input_sizes={
+            image_calibration.IMAGE: (2, 2),
+            image_calibration.MASTER_BIAS: (2, 2),
         },
     )
 
+    ctx.input_sizes[image_calibration.MASTER_BIAS] = (3, 2)
+    with pytest.raises(ValueError, match="dimensions"):
+        image_calibration.execute(ctx)
+    ctx.input_sizes[image_calibration.MASTER_BIAS] = (2, 2)
     image_calibration.execute(ctx)
 
     result, header = fits.getdata(output_path, header=True)

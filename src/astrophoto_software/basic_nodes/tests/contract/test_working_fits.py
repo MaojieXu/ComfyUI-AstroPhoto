@@ -1,10 +1,16 @@
-"""Verify real FITS I/O independently of the host and result service."""
+"""Check full-size working FITS, execution and publication."""
 
 import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import NodeContext
+from astrophoto.core.config.cache import CacheSettings
+from astrophoto.node_sdk import NodeContext, register
+from astrophoto.services.nodes.execution import execute_node
+from astrophoto.services.nodes.results import NodeResults, SourceFile
+from astrophoto.storage.media.reading import source_fingerprint
+from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
+from astrophoto_software.basic_nodes.nodes.detail import gaussian_denoise
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.pixel_math import merge_rgb, pixel_math, split_rgb
 from astrophoto_software.basic_nodes.nodes.stretch import auto_stretch, linear_stretch
@@ -20,7 +26,6 @@ def test_float32_output_does_not_depend_on_viewer_range(tmp_path, node):
         values={port: source, **{p: p.default for p in node.parameters}},
         paths={node.outputs[0]: (output,)},
         env=BasicNodesEnvironment(),
-        compute_factor=1,
         checkpoint=lambda: None,
         input_ranges={port: (-100, 999)},
     )
@@ -47,7 +52,6 @@ def test_split_merge_preserves_pixels_and_grid(tmp_path):
             {split_rgb.IMAGE: source},
             {port: (path,) for port, path in zip(split_rgb.OUTPUTS, planes, strict=True)},
             env,
-            1,
             lambda: None,
         )
     )
@@ -59,10 +63,43 @@ def test_split_merge_preserves_pixels_and_grid(tmp_path):
             dict(zip(merge_rgb.NODE.inputs, planes, strict=True)),
             {merge_rgb.RESULT: (output,)},
             env,
-            1,
             lambda: None,
         )
     )
     image, header = fits.getdata(output, header=True)
     np.testing.assert_array_equal(image, rgb)
     assert header["CRPIX1"] == 2.5 and header["CTYPE3"] == "RGB" and header["BITPIX"] == -32
+
+
+def test_full_grid_gaussian_trials_and_formal_read_the_same_source(tmp_path, monkeypatch):
+    entry = next(item for item in register(BasicNodesBundle) if item.node is gaussian_denoise.NODE and not item.batch)
+    pixels = np.zeros((7, 9), dtype=np.float32)
+    pixels[2, 3] = 1
+    path = tmp_path / "source.fits"
+    fits.writeto(path, pixels, fits.Header({"ROWORDER": "TOP-DOWN"}))
+    identity = source_fingerprint(path)
+    results = NodeResults(CacheSettings(minimum_free_bytes=0))
+    for node, kind in (("1", "source"), ("2", entry.node.node_id), ("3", entry.node.node_id)):
+        root = tmp_path / node
+        root.mkdir()
+        results.attach(1, node, root, kind)
+    _, refs = results.publish_references(1, "1", "output", {"image": SourceFile(path, identity)}, {}, node_type="source")
+    seen = []
+    load = BasicNodesEnvironment.load
+
+    def record(self, source):
+        seen.append(source)
+        return load(self, source)
+
+    monkeypatch.setattr(BasicNodesEnvironment, "load", record)
+    expected = gaussian_denoise.process(pixels, 2.0)
+    for node, trial in (("2", True), ("2", False), ("3", True)):
+        output = execute_node(entry, results, 1, node, {"image": refs[0], "sigma": 2.0}, trial)
+        with results.acquire(output.refs[0], formal=not trial) as file:
+            data, header = fits.getdata(file, header=True)
+            assert header["BITPIX"] == -32 and header["ROWORDER"] == "TOP-DOWN"
+            np.testing.assert_array_equal(data, expected)
+    assert seen == [path, path, path]
+    assert not list(tmp_path.rglob("working"))
+    np.testing.assert_array_equal(fits.getdata(path), pixels)
+    assert source_fingerprint(path) == identity

@@ -42,10 +42,9 @@ SUM = Parameter.boolean(
 def execute(ctx: NodeContext) -> None:
     coefficient = ranged_integer("coefficient", ctx[COEFFICIENT], minimum=2)
     sum_pixels = boolean_value("sum", ctx[SUM])
-    width, height = ctx.geometry[IMAGE].original_size
+    width, height = ctx.input_sizes[IMAGE]
     if width % coefficient != 0 or height % coefficient != 0:
         raise ValueError(f"Image width and height must be divisible by coefficient {coefficient}")
-    ctx.output_sizes[RESULT] = (width // coefficient, height // coefficient)
     operation = ["binxy", str(coefficient)]
     if sum_pixels:
         operation.append("-sum")

@@ -17,7 +17,7 @@ Use this skill when a user asks to tune an existing node, improve a result, or c
 
 - Request the existing result with `get_preview`. For image-processing parameters, start with `stretch: "none"` so the display curve doesn't hide differences between trials. If the user wants a particular display stretch, keep it fixed and record it. For before-and-after analysis with display stretch, use a shared curve when comparing brightness across panels.
 - Use the whole frame for overall brightness, framing or artifacts. Pick one or two diagnostic crops using `crop_preview`, for example a faint structure and a bright or noisy area. Fix the output port, frame, display mode, crop center, and crop size across trials. Use `native` to inspect cached pixels and `matched` when comparing the same field at a common scale. When geometry changes, compare equivalent subjects or overlap, and report any alignment limits.
-- Keep preview and full execution separate. Report the resolution actually observed if the preview was reduced. If the observable output is a metric, list or count, compare that directly. If MCP cannot return the evidence needed to judge it, report the limit and keep the judgment provisional.
+- Trials use each input's full pixel grid. Keep trials separate from formal runs and library imports. Inspect the current generation before requesting a refresh. A PNG16 panel can be smaller than its source. Report the observed region and image size, use native crops for pixel detail, and compare matched panels only when sizes and placements agree. If the observable output is a metric, list or count, compare that directly. If MCP cannot return the evidence needed to judge it, report the limit and keep the judgment provisional.
 
 ## 3. Run short, controlled trials
 

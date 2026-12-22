@@ -439,7 +439,7 @@ it('reaches both edges of a larger comparison and recenters the smaller single i
   expect(Math.abs(offset(current()).x)).toBeLessThan(1)
 })
 
-it.each([false, true])('preserves the result center across loading and a resolution change at 22:1 (paired=%s)', async paired => {
+it.each([false, true])('preserves the result center across full-size frame changes at 22:1 (paired=%s)', async paired => {
   let state!: ViewState
   const image = picture([[9, 8, 7]], 200, 200)
   const before = paired ? picture([[2, 3, 4]], 120, 120) : undefined
@@ -466,13 +466,13 @@ it.each([false, true])('preserves the result center across loading and a resolut
   expect(ratio.textContent?.trim()).toBe('22:1')
   state.busy = false
   await nextTick()
-  state.image = picture([[1, 2, 3]], 100, 100, { original: image.original })
+  state.image = picture([[1, 2, 3]], 200, 200)
   state.before = before
   await nextTick()
   expect(ratio.textContent?.trim()).toBe('22:1')
-  expect(Math.abs(offset(pane).x - initial.x / 2)).toBeLessThan(1)
-  expect(Math.abs(offset(pane).y - initial.y / 2)).toBeLessThan(1)
-  expect(pane.querySelector('.plane')!.getBoundingClientRect().width).toBe(2200)
+  expect(Math.abs(offset(pane).x - initial.x)).toBeLessThan(1)
+  expect(Math.abs(offset(pane).y - initial.y)).toBeLessThan(1)
+  expect(pane.querySelector('.plane')!.getBoundingClientRect().width).toBe(4400)
   expect(getComputedStyle(pane.querySelector('canvas')!).imageRendering).toBe('pixelated')
 })
 

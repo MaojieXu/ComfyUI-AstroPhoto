@@ -3,6 +3,7 @@ from base64 import b64decode
 from contextlib import ExitStack
 from io import BytesIO
 
+import imagecodecs
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -47,7 +48,7 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
     source = np.arange(64, dtype=np.float32).reshape(8, 8) / 63
     paths = [tmp_path / name for name in ("before.fits", "after.fits")]
     fits.writeto(paths[0], source[::-1])
-    fits.writeto(paths[1], source[::2, ::2][::-1])
+    fits.writeto(paths[1], source[::-1])
     with ExitStack() as stack:
         frames = [
             Frame(
@@ -58,7 +59,7 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
         image, panels = _observe(frames[:1], CropPreview(canvas_id=1, node_id=1, center=[0, 0], size=[4, 4], stretch="none"))
         assert panels[0].region == (0, 0, 4, 4)
         np.testing.assert_array_equal(np.asarray(image), np.rint(source[:4, :4].astype(np.float64) * 65535).astype(np.uint16))
-        for scale, expected in (("native", (8, 4)), ("matched", (4, 2))):
+        for scale in ("native", "matched"):
             image, panels = _observe(
                 frames,
                 ComparePreview(
@@ -70,7 +71,7 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
                     stretch="none",
                 ),
             )
-            assert image.shape[1::-1] == expected
+            assert image.shape[1::-1] == (8, 4)
             assert [panel.panel for panel in panels] == ["before", "after"]
         image, panels = _observe(frames[:1], InspectPreview(canvas_id=1, node_id=1, tile_size=2, layout="grid_3x3"))
         assert image.shape[1::-1] == (6, 6)
@@ -103,10 +104,9 @@ def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch):
         assert right.max() == 65535
 
 
-@pytest.mark.parametrize(("factor", "origin", "expected"), [(2, 3, 1), (4, 3, 0), (2, 7, 3), (4, 7, 1)])
-def test_matched_crop_preserves_coverage_and_returns_public_sequence_port(tmp_path, factor, origin, expected):
-    size = 8 // factor
-    pixels = np.arange(size**2, dtype=np.float32).reshape(size, size) / 16
+@pytest.mark.parametrize("origin", [0, 3, 7])
+def test_matched_crop_returns_actual_pixels_and_public_sequence_port(tmp_path, origin):
+    pixels = np.arange(64, dtype=np.float32).reshape(8, 8) / 64
     path = tmp_path / "frame.fits"
     fits.writeto(path, pixels[::-1])
     with open_image(path) as hdu:
@@ -122,7 +122,50 @@ def test_matched_crop_preserves_coverage_and_returns_public_sequence_port(tmp_pa
                 stretch="none",
             ),
         )
-        assert panels[0].region == (expected, expected, 1, 1)
+        assert panels[0].region == (origin, origin, 1, 1)
         assert panels[0].port == "result" and panels[0].frame == 2
         assert panels[0].generation == 5
-        assert img[0, 0] == round(float(pixels[expected, expected]) * 65535)
+        assert img[0, 0] == round(float(pixels[origin, origin]) * 65535)
+
+
+@pytest.mark.parametrize("rgb", [False, True])
+def test_observation_png16_retains_panel_samples_and_placement(tmp_path, rgb):
+    from astrophoto.services.nodes.results import NodeResults
+
+    cache = NodeResults(CacheSettings(minimum_free_bytes=0))
+    pixels = np.arange(36, dtype=np.uint16).reshape(6, 6) + 12345
+    if rgb:
+        pixels = np.stack([pixels, pixels + 5000, pixels + 10000], axis=-1)
+    refs = []
+    for index, (width, placement) in enumerate(((6, None), (6, None), (6, (1, 0, 6, 6)), (5, None)), 1):
+        root = tmp_path / str(index)
+        root.mkdir()
+        cache.attach(1, str(index), root, "Test")
+        with cache.begin(1, str(index), "preview", (), 0, node_type="Test") as run:
+            values = pixels[::-1, :width].astype(np.float32) / 65535
+            fits.writeto(run.work.output("image", "image.fits"), np.moveaxis(values, -1, 0) if rgb else values)
+            run.metadata["image"] = ResultInfo((width, 6), placement=placement)
+        refs.append(run.ref("image"))
+
+    options = dict(canvas_id=1, node_id=1, stretch="none")
+    compare = ComparePreview(canvas_id=1, before={"node_id": 1}, after={"node_id": 2}, stretch="none", scale="matched")
+    for request, targets in [
+        (FullPreview(**options), refs[:1]),
+        (InspectPreview(**options, layout="grid_3x3", tile_size=2), refs[:1]),
+        (compare, refs[:2]),
+    ]:
+        png, panels = observe(cache, targets, request)
+        decoded = imagecodecs.png_decode(png)
+        assert decoded.dtype == np.uint16 and png[24] == 16
+        for panel in panels:
+            x, y, w, h = panel.region
+            left, top = panel.position
+            assert panel.original_size == panel.source_size == (6, 6)
+            assert panel.image_size == (w, h)
+            np.testing.assert_array_equal(decoded[top : top + h, left : left + w], pixels[y : y + h, x : x + w])
+    for other in refs[2:]:
+        with pytest.raises(ValueError, match="PREVIEW_GEOMETRY_MISMATCH"):
+            observe(cache, [refs[0], other], compare)
+    _, small = observe(cache, refs[:1], FullPreview(**options, max_edge=3))
+    assert small[0].image_size == (3, 3) and small[0].source_size == (6, 6)
+    assert small[0].generation == refs[0].generation

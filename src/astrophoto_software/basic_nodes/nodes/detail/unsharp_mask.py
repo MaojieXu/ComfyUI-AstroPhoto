@@ -35,12 +35,12 @@ AMOUNT = Parameter.float(
 )
 
 
-def process(pixels: Pixels, radius: float, amount: float, scale: float = 1.0) -> Pixels:
+def process(pixels: Pixels, radius: float, amount: float) -> Pixels:
     from skimage.filters import unsharp_mask
 
     sharpened = unsharp_mask(  # type: ignore[no-untyped-call]
         pixels,
-        radius=radius * scale,
+        radius=radius,
         amount=amount,
         preserve_range=True,
         channel_axis=0 if pixels.ndim == 3 else None,
@@ -52,13 +52,7 @@ def execute(ctx: NodeContext) -> None:
     pixels, header = ctx.env.load(ctx[IMAGE])
     require_debayered(header)
     require_finite(pixels)
-    geometry = ctx.geometry[IMAGE]
-    result = process(
-        pixels,
-        ctx[RADIUS],
-        ctx[AMOUNT],
-        min(geometry.scale_x, geometry.scale_y),
-    )
+    result = process(pixels, ctx[RADIUS], ctx[AMOUNT])
     ctx.env.save(result, header, ctx.output_path(RESULT))
 
 

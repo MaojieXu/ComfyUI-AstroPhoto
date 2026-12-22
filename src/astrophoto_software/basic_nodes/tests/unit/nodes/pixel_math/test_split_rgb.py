@@ -39,7 +39,6 @@ def _context(env):
             BLUE: (Path("blue.fits"),),
         },
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

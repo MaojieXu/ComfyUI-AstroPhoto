@@ -77,15 +77,15 @@ def test_formal_rgb_geometry(results: NodeResults) -> None:
             np.testing.assert_array_equal(read(path)[0], _rgb[..., ::-1, :])
 
 
-def test_trial_maps_original_selection_to_synthetic_fits(results: NodeResults) -> None:
+def test_trial_uses_actual_selection_in_synthetic_fits(results: NodeResults) -> None:
     source = execute_node(_source, results, 1, "1", {}, True).output(image)
-    reduced = (np.arange(1024, dtype=np.float32).reshape(32, 32) + 2)[::2, ::2]
+    source_pixels = np.arange(1024, dtype=np.float32).reshape(32, 32) + 2
 
     crop = execute_node(_crop, results, 1, "2", {"image": source, "area": "[3,5,4,4]"}, True).output(_result)
     assert isinstance(crop, NodeResult)
     with results.acquire(crop, formal=False) as path:
         pixels, header = read(path)
-        np.testing.assert_array_equal(pixels, reduced[2:5, 1:4])
+        np.testing.assert_array_equal(pixels, source_pixels[5:9, 3:7])
         assert header["ROWORDER"] == "TOP-DOWN"
     assert results.info(crop).placement == (3, 5, 4, 4)
     assert results.info(crop).original_size == (4, 4)
@@ -93,4 +93,4 @@ def test_trial_maps_original_selection_to_synthetic_fits(results: NodeResults) -
     points = execute_node(_points, results, 1, "3", {"image": source, "sample_points": "[[1,1],[7,5]]"}, True).output(_result)
     assert isinstance(points, NodeResult)
     with results.acquire(points, formal=False) as path:
-        np.testing.assert_array_equal(read(path)[0], reduced - (reduced[0, 0] + reduced[2, 3]) / 2)
+        np.testing.assert_array_equal(read(path)[0], source_pixels - (source_pixels[1, 1] + source_pixels[5, 7]) / 2)

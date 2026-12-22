@@ -65,7 +65,6 @@ def test_pixel_math_execute_and_declaration():
         values={IMAGE: Path("input.fits"), OPERATION: "subtract", CONSTANT: 0.5},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

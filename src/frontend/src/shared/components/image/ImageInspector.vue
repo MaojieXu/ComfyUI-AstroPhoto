@@ -404,32 +404,11 @@ watch(() => props.state.selected, () => {
 watch([after, before], () => {
   failed.value = false
 })
-// Retain only dimensions across loading gaps, never the old pixel buffer.
-type FrameSize = Pick<Picture, 'width' | 'height' | 'original'>
-let previousSizes: Partial<Record<Side, FrameSize>> = {}
 watch(
   [effectiveZoom, stageSize, panes],
   () => {
-    if (!after.value) return
-    const sizes: Partial<Record<Side, FrameSize>> = {}
-    let center = pan.value
-    // Both panes share one target. Prefer the result if both scales change.
-    for (const { image, side } of panes.value) {
-      const basis = basisFor(image)
-      if (!basis) continue
-      const { width, height, original } = basis
-      sizes[side] = { width, height, original }
-      const previous = previousSizes[side]
-      if (!previous || previous.original[0] !== original[0] || previous.original[1] !== original[1]
-        || (previous.width === width && previous.height === height)) continue
-      center = {
-        x: pan.value.x * (width / previous.width),
-        y: pan.value.y * (height / previous.height),
-      }
-    }
-    previousSizes = sizes
-    if (fitMode.value) return
-    const next = clampPan(center, bounds.value)
+    if (!after.value || fitMode.value) return
+    const next = clampPan(pan.value, bounds.value)
     if (next.x !== pan.value.x || next.y !== pan.value.y) pan.value = next
   },
   { immediate: true },

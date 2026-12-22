@@ -45,6 +45,28 @@ it('only collects connected optional images and keeps them fixed in batch trials
     .toThrow('MISSING_INPUT image')
 })
 
+it.each([true, false])('propagates a full-sequence requirement through shared Batch parents (frame first=%s)', frameFirst => {
+  const schema = (inputs: string[], batch?: string): Definition => ({ inputs, batch, controls: [], viewers: [] })
+  const types = new Map([
+    ['Source', schema([])],
+    ['ClipBatch', schema(['image'], 'image')],
+    ['Stack', schema(['frames'])],
+    ['CalibrationBatch', schema(frameFirst ? ['image', 'bias'] : ['bias', 'image'], 'image')],
+  ])
+  const operations = {
+    '1': graph['1'],
+    '2': { class_type: 'ClipBatch', inputs: { image: ['1', 0] } },
+    '3': { class_type: 'ClipBatch', inputs: { image: ['2', 0] } },
+    '4': { class_type: 'Stack', inputs: { frames: ['3', 0] } },
+    '5': { class_type: 'CalibrationBatch', inputs: { image: ['3', 0], bias: ['4', 0] } },
+  }
+  const { prompt } = trialPrompt(operations, '5', 0, 7, types, 1)
+  expect(prompt['5'].inputs.astrophoto_frame).toBe(1)
+  expect(prompt['3'].inputs.astrophoto_frame).toBe(-1)
+  expect(prompt['2'].inputs.astrophoto_frame).toBe(-1)
+  expect(prompt['4'].inputs).not.toHaveProperty('astrophoto_frame')
+})
+
 it('rejects mismatched region channels while allowing missing residuals', () => {
   const row = { index: 0, total: 20, valid: [18], levels: [0.25], dispersion: [0.1],
     accepted: [true], residual_sigma: [null], reason: 'accepted' }

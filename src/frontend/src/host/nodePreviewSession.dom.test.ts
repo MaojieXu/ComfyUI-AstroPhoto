@@ -19,15 +19,15 @@ function deferred<T>() {
 }
 
 function frameBytes(marker = 0, independent = false) {
-  const buffer = new ArrayBuffer(4 * 4 * 2)
+  const buffer = new ArrayBuffer(8 * 8 * 2)
   new Uint16Array(buffer).fill(marker)
   return {
     buffer,
     headers: new Headers({
       'Content-Type': 'application/octet-stream',
       'X-AstroPhoto-Pixel-Format': 'uint16le',
-      'X-AstroPhoto-Width': '4',
-      'X-AstroPhoto-Height': '4',
+      'X-AstroPhoto-Width': '8',
+      'X-AstroPhoto-Height': '8',
       'X-AstroPhoto-Channels': '1',
       'X-AstroPhoto-Original-Width': '8',
       'X-AstroPhoto-Original-Height': '8',
@@ -72,6 +72,23 @@ function fixture(previewable = true, linearDisplay = false, automatic = false) {
 it('honors the declared display mode without changing other viewers', () => {
   expect(fixture(true, true).session.state.mode).toBe('none')
   expect(fixture().session.state.mode).toBe('normal')
+})
+
+it('keeps manual refresh available when automatic calculation is off', async () => {
+  const { session, fetchApi } = fixture()
+  const prompts = () => fetchApi.mock.calls.filter(([path]) => path === '/prompt')
+  session.actions.expand(true)
+  await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
+  const count = prompts().length
+  session.changed(false)
+  await vi.advanceTimersByTimeAsync(NODE_PREVIEW_DEBOUNCE_MS)
+  expect(prompts()).toHaveLength(count)
+  expect(session.state.stale).toBe(true)
+  session.actions.refresh()
+  await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
+  expect(prompts()).toHaveLength(count + 1)
+  expect(session.state.image?.generation).toBe(2)
+  session.close()
 })
 
 it('starts an isolated edit immediately and debounces rapid follow-ups for 50ms', async () => {
@@ -189,7 +206,7 @@ it('wakes a waiting preview on status, queries its history, and renders without 
   expect(historyPaths.every(path => path === '/history/preview-job')).toBe(true)
   expect(read).toHaveBeenCalledOnce()
   expect(session.state.image?.generation).toBe(7)
-  expect(session.state.status).toBe('4×4')
+  expect(session.state.status).toBe('8×8')
   expect(session.state.busy).toBe(false)
   session.close()
 })
@@ -267,7 +284,7 @@ it('reads a new frame when stretch changes without changing the result generatio
   const first = session.state.image
   expect(first?.generation).toBe(2)
   expect(first?.data[0]).toBe(1)
-  expect(session.state.status).toBe('4×4')
+  expect(session.state.status).toBe('8×8')
   const prompts = fetchApi.mock.calls.filter(([path]) => path === '/prompt').length
 
   session.actions.display('strong', false)
@@ -279,7 +296,7 @@ it('reads a new frame when stretch changes without changing the result generatio
   expect(session.state.image).not.toBe(first)
   expect(session.state.image?.generation).toBe(2)
   expect(session.state.image?.data[0]).toBe(2)
-  expect(session.state.status).toBe('4×4')
+  expect(session.state.status).toBe('8×8')
   expect(fetchApi.mock.calls.filter(([path]) => path === '/prompt')).toHaveLength(prompts)
   session.close()
 })
@@ -309,7 +326,7 @@ it('refreshes after an added dynamic connection and does not compare reordered o
   await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
   expect(fetchApi).toHaveBeenCalledWith('/prompt', expect.objectContaining({ method: 'POST' }))
   expect(session.state.image?.generation).toBe(2)
-  expect(session.state.status).toBe('4×4')
+  expect(session.state.status).toBe('8×8')
   const current = session.state.image
   session.actions.inspect(true)
   await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)

@@ -21,11 +21,9 @@ frames = Output.sequence("frames", label=Text("Frames", "序列"), members=2)
 
 
 def generate(ctx: NodeContext) -> None:
-    pixels = np.arange(1024, dtype=np.float32).reshape(32, 32)[:: ctx.compute_factor, :: ctx.compute_factor]
+    pixels = np.arange(1024, dtype=np.float32).reshape(32, 32)
     data = pixels + ctx[level]
     header = new_header()
-    header["APORIGW"] = 32
-    header["APORIGH"] = 32
     header["ROWORDER"] = "TOP-DOWN"
     write(ctx.output_path(image), data, header)
     for i in range(frames.members):

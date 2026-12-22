@@ -6,7 +6,7 @@ from astropy.io import fits
 from scipy.ndimage import maximum_filter, rotate
 from scipy.spatial import cKDTree
 
-from astrophoto.node_sdk import Geometry, NodeContext, Preview
+from astrophoto.node_sdk import NodeContext, Preview
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.registration import star_alignment
 from astrophoto_software.basic_nodes.nodes.registration.star_alignment import NODE, RESULT, align
@@ -80,13 +80,21 @@ def test_execute_rejects_raw_cfa(tmp_path, bayer_input):
         {star_alignment.IMAGE: image_path, star_alignment.REFERENCE: reference_path},
         {RESULT: (tmp_path / "result.fits",)},
         BasicNodesEnvironment(),
-        1,
         lambda: None,
-        geometry={
-            star_alignment.IMAGE: Geometry((8, 8), (8, 8)),
-            star_alignment.REFERENCE: Geometry((8, 8), (8, 8)),
-        },
     )
 
     with pytest.raises(ValueError, match="Debayer"):
         star_alignment.execute(ctx)
+
+
+def test_alignment_uses_reference_dimensions(stars):
+    reference = stars.astype(np.float32)
+    moving = np.pad(reference, ((2, 3), (5, 7)))
+    aligned = align(moving, reference)
+    assert aligned.shape == reference.shape != moving.shape
+    # Registration interpolates intensities. Check the positions on the reference grid.
+    expected = _centers(reference)
+    assert len(expected) >= 20
+    distances, _ = cKDTree(_centers(aligned)).query(expected)
+    assert np.median(distances) <= 0.5
+    assert np.max(distances) <= 1.5

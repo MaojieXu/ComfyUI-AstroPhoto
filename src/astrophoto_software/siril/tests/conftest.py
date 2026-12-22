@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import Geometry, Input, NodeContext, NodeDefinition, Parameter
+from astrophoto.node_sdk import Input, NodeContext, NodeDefinition, Parameter
 from astrophoto_software.siril.driver import SirilDriver
 
 
@@ -31,9 +31,8 @@ def run_node(tmp_path: Path) -> Callable[..., NodeContext]:
             values=values,
             paths={result: (tmp_path / "result.fits",)},
             env=env,
-            compute_factor=1,
             checkpoint=lambda: None,
-            geometry={image: Geometry(size, size)},
+            input_sizes={image: size},
         )
         assert node.backend is not None
         node.backend(ctx)

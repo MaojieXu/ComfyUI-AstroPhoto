@@ -74,11 +74,9 @@ export function registerExtension(host: Host, client: ApiClient) {
         'GET /assets', 'GET /assets/:id', 'GET /asset-imports/:id', 'GET /equipment', 'GET /equipment-setups',
       ])
       const sync = useRuntimeSync(host.api, runtime)
-      watch(() => runtime.state.value.snapshot?.preview, (preview, previous) => {
+      watch(() => runtime.state.value.snapshot?.preview, (preview) => {
         if (!preview) return
         automatic.value = preview.node_auto_preview
-        if (previous && preview.preview_compute_factor !== previous.preview_compute_factor)
-          invalidateNodePreviews(host)
       })
       sync.checkIdentity()
       watch(() => sync.changeCount('library'), () => invalidateLibraryViews(host))

@@ -1,21 +1,22 @@
 """Only imported by the disposable copy of the plugin used for A/B measurements."""
+
 import json
 import os
 import time
 from dataclasses import dataclass
-from io import BytesIO
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 from aiohttp import web
-from PIL import Image
 
 from astrophoto.api.routes import node_preview
-from astrophoto.services.nodes import execution
+from astrophoto.services.nodes.preview.observation import encode_png
+from astrophoto.services.nodes.results import NodeResults
 from astrophoto.services.nodes.preview import display
 from astrophoto.services.nodes.preview.frames import open_image
 
-prepare = execution._InputFrame.prepare
+acquire = NodeResults.acquire_working
 render = node_preview.render_pixels
 
 
@@ -32,16 +33,12 @@ def record(**values):
         stream.write(json.dumps(values) + "\n")
 
 
-def cached_input(self, target, scale):
-    # Frames from acquire_reduced retain the source path, including conversion at scale 1.
-    factor = case()["factor"]
-    if type(factor) is not int or factor != scale:
-        raise ValueError(f"Comparison factor {factor!r} does not match preview scale {scale}")
+@contextmanager
+def cached_input(self, ref, *, formal=True, interrupt=None):
     start = time.perf_counter()
-    path, geometry, bounds = prepare(self, target, scale)
-    state = "formal" if self.original_path is not None else ("prepared" if path != self.path else "original")
-    record(cache=state, factor=scale, prepare_ms=(time.perf_counter() - start) * 1000, size=geometry.current_size)
-    return path, geometry, bounds
+    with acquire(self, ref, formal=formal, interrupt=interrupt) as frame:
+        record(prepare_ms=(time.perf_counter() - start) * 1000, size=frame.size)
+        yield frame
 
 
 @dataclass
@@ -57,11 +54,9 @@ def present(path, **kwargs):
     start = time.perf_counter()
     if options["route"] == "png":
         frame, independent = render(path, **kwargs)
-        with BytesIO() as stream:
-            Image.frombytes("L" if frame.channels == 1 else "RGB", (frame.width, frame.height), frame.data).save(
-                stream, "PNG", compress_level=3
-            )
-            result = ComparisonPayload(frame.width, frame.height, "image/png", stream.getvalue()), independent
+        pixels = np.frombuffer(frame.data, dtype="<u2").reshape(frame.height, frame.width, frame.channels)
+        payload = encode_png(pixels[..., 0] if frame.channels == 1 else pixels)
+        result = ComparisonPayload(frame.width, frame.height, "image/png", payload), independent
         record(render_ms=(time.perf_counter() - start) * 1000)
         return result
     with open_image(path) as hdu:
@@ -84,12 +79,13 @@ def present(path, **kwargs):
 
 def comparison_response(frame, headers):
     # Only the isolated comparison presenter consumes these experimental payloads.
+    headers.pop("X-AstroPhoto-Pixel-Format", None)
     headers["X-AstroPhoto-Width"] = str(frame.width)
     headers["X-AstroPhoto-Height"] = str(frame.height)
     return web.Response(body=frame.data, headers=headers, content_type=frame.mime)
 
 
 def install():
-    execution._InputFrame.prepare = cached_input
+    NodeResults.acquire_working = cached_input
     node_preview.render_pixels = present
     node_preview.pixel_response = comparison_response

@@ -5,7 +5,7 @@ import { defineComponent, h, nextTick, ref } from 'vue'
 import { createApiClient } from '@/api/client'
 import NodeView from '@/features/nodeEditor/NodeView.vue'
 import { parameterActions } from '@/host/widgets/parameters'
-import { bindReceipts, invalidateNodePreviews, mountNode, restoreViews } from '@/host/widgets/mount'
+import { bindReceipts, mountNode, restoreViews } from '@/host/widgets/mount'
 import { createViewWidget, takeContainer, viewName } from '@/host/widgets/registration'
 import type { Host } from '@/host/types'
 import { readyStatus } from '../../tests/support/runtimeFixtures'
@@ -335,23 +335,6 @@ it('explains unavailable subgraph preview even when added after mounting', async
   field.callback()
   await vi.advanceTimersByTimeAsync(400)
   expect(scope).not.toHaveBeenCalled()
-  view.onRemove()
-})
-
-it('recomputes an open automatic preview on resolution change', async () => {
-  vi.useFakeTimers()
-  const { add, host, fetchApi, setAutoPreview } = mountFixture()
-  const { view, node } = add(1, [])
-  Object.assign(host.rootGraphOrUndefined!, { nodes: [node] })
-  const prompts = () => fetchApi.mock.calls.filter(([path]) => path === '/prompt')
-  const toggle = document.querySelector<HTMLButtonElement>('button.preview-toggle')!
-  toggle.click()
-  await vi.advanceTimersByTimeAsync(100)
-  expect(prompts()).toHaveLength(1)
-  setAutoPreview(true)
-  invalidateNodePreviews(host)
-  await vi.advanceTimersByTimeAsync(100)
-  expect(prompts()).toHaveLength(2)
   view.onRemove()
 })
 

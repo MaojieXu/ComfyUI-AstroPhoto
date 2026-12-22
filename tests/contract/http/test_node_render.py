@@ -43,7 +43,7 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
             data = np.arange(1200 * 600, dtype=np.float32).reshape(600, 1200)
             baseline = _publish(cache.results, canvas, "output", np.stack([data, data, data]))
             source = _publish(
-                cache.results, canvas, "preview", data, ResultInfo(original_size=(3000, 2000), placement=(3, 5, 2400, 1200), frame_count=3)
+                cache.results, canvas, "preview", data, ResultInfo(original_size=(1200, 600), placement=(3, 5, 1200, 600), frame_count=3)
             )
             instance = app.storage.instance_id
             assert instance is not None
@@ -58,9 +58,9 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert response.headers["X-AstroPhoto-Width"] == "1200"
                     assert response.headers["X-AstroPhoto-Height"] == "600"
                     assert response.headers["X-AstroPhoto-Channels"] == "1"
-                    assert response.headers["X-AstroPhoto-Original-Width"] == "3000"
-                    assert response.headers["X-AstroPhoto-Original-Height"] == "2000"
-                    assert response.headers["X-AstroPhoto-Placement"] == "3,5,2400,1200"
+                    assert response.headers["X-AstroPhoto-Original-Width"] == "1200"
+                    assert response.headers["X-AstroPhoto-Original-Height"] == "600"
+                    assert response.headers["X-AstroPhoto-Placement"] == "3,5,1200,600"
                     assert response.headers["X-AstroPhoto-Independent"] == "1"
                     assert "X-AstroPhoto-Frame-Count" not in response.headers
                     body = await response.read()
@@ -76,9 +76,9 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert response.headers["X-AstroPhoto-Width"] == "1200"
                     assert response.headers["X-AstroPhoto-Height"] == "600"
                     assert response.headers["X-AstroPhoto-Channels"] == "1"
-                    assert response.headers["X-AstroPhoto-Original-Width"] == "3000"
-                    assert response.headers["X-AstroPhoto-Original-Height"] == "2000"
-                    assert response.headers["X-AstroPhoto-Placement"] == "3,5,2400,1200"
+                    assert response.headers["X-AstroPhoto-Original-Width"] == "1200"
+                    assert response.headers["X-AstroPhoto-Original-Height"] == "600"
+                    assert response.headers["X-AstroPhoto-Placement"] == "3,5,1200,600"
                     assert response.headers["X-AstroPhoto-Independent"] == "0"
                     body = await response.read()
                     assert response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"

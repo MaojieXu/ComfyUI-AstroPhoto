@@ -75,11 +75,10 @@ def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[PixelFrame, di
             display_range=info.display_range,
             baseline_range=baseline_range,
         )
-    original_width, original_height = info.original_size or (frame.width, frame.height)
     headers = {
         "X-AstroPhoto-Pixel-Format": "uint16le",
-        "X-AstroPhoto-Original-Width": str(original_width),
-        "X-AstroPhoto-Original-Height": str(original_height),
+        "X-AstroPhoto-Original-Width": str(frame.width),
+        "X-AstroPhoto-Original-Height": str(frame.height),
         "X-AstroPhoto-Independent": "1" if independent else "0",
     }
     if info.placement is not None:

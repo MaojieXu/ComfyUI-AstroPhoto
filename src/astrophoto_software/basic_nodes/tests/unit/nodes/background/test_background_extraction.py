@@ -1,22 +1,20 @@
-"""Check per-plane photutils background extraction and preview scaling."""
+"""Check per-plane photutils background extraction and mesh dimensions."""
 
 import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import Geometry, NodeContext, Preview, Slider
+from astrophoto.node_sdk import NodeContext, Preview, Slider
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.background import background_extraction as extraction
 
 
-def _context(tmp_path, pixels, box_size=8, original_size=None, bayer=False):
+def _context(tmp_path, pixels, box_size=8, bayer=False):
     source = tmp_path / "input.fits"
     header = fits.Header({"ROWORDER": "TOP-DOWN", "EXPTIME": 60})
     if bayer:
         header["BAYERPAT"] = "RGGB"
     fits.writeto(source, pixels, header, overwrite=True)
-    height, width = pixels.shape[-2:]
-    original_size = original_size or (width, height)
     return NodeContext(
         {extraction.IMAGE: source, extraction.BOX_SIZE: box_size},
         {
@@ -24,9 +22,7 @@ def _context(tmp_path, pixels, box_size=8, original_size=None, bayer=False):
             extraction.BACKGROUND: (tmp_path / "background.fits",),
         },
         BasicNodesEnvironment(),
-        1,
         lambda: None,
-        geometry={extraction.IMAGE: Geometry(original_size, (width, height))},
     )
 
 
@@ -51,17 +47,17 @@ def test_background_extraction_removes_each_plane_model_and_preserves_nan(tmp_pa
     assert result_header["EXPTIME"] == model_header["EXPTIME"] == 60
 
 
-def test_box_size_scales_from_original_pixels_to_preview(tmp_path):
+def test_box_size_preserves_input_pixels(tmp_path):
     y, x = np.mgrid[0:16, 0:16]
     pixels = (0.5 + 0.03 * x - 0.02 * y + 0.002 * (x - 7) ** 2).astype(np.float32)
-    ctx = _context(tmp_path, pixels, box_size=16, original_size=(32, 32))
+    ctx = _context(tmp_path, pixels, box_size=16)
     extraction.execute(ctx)
 
     model = fits.getdata(ctx.output_path(extraction.BACKGROUND))
-    _, expected = extraction.process(pixels, box_size=8)
-    _, unscaled = extraction.process(pixels, box_size=16)
+    _, smaller = extraction.process(pixels, box_size=8)
+    _, expected = extraction.process(pixels, box_size=16)
     np.testing.assert_allclose(model, expected, atol=1e-6)
-    assert not np.allclose(model, unscaled)
+    assert not np.allclose(model, smaller)
 
 
 def test_background_extraction_rejects_bayer_and_invalid_inputs(tmp_path):
@@ -84,3 +80,15 @@ def test_background_extraction_node_declaration():
     assert any(isinstance(component, Slider) for component in extraction.NODE.components)
     assert any(isinstance(component, Preview) for component in extraction.NODE.components)
     assert extraction.NODE.execution is not None and extraction.NODE.execution.require_same_size
+
+
+def test_mesh_uses_actual_width_and_height(tmp_path, monkeypatch):
+    sizes = []
+
+    def model(plane, box):
+        sizes.append(box)
+        return np.zeros_like(plane)
+
+    monkeypatch.setattr(extraction, "_background_model", model)
+    extraction.execute(_context(tmp_path, np.ones((130, 160), dtype="f4"), box_size=128))
+    assert sizes == [(128, 128)]

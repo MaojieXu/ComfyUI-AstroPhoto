@@ -15,7 +15,6 @@ from astrophoto.core.config.cache import CacheSettings
 from astrophoto.host.nodes.views import receipt, view_schema
 from astrophoto.node_sdk import (
     Batch,
-    Geometry,
     Input,
     NodeContext,
     NodeDefinition,
@@ -68,7 +67,7 @@ def _fixture(tmp_path: Path) -> OptionalFixture:
     seen: list[dict[str, object]] = []
 
     def generate(ctx: NodeContext) -> None:
-        header = fits.Header({"APORIGW": 8, "APORIGH": 6, "ROWORDER": "TOP-DOWN"})
+        header = fits.Header({"ROWORDER": "TOP-DOWN"})
         _write(ctx.output_path(SOURCE_IMAGE), np.full((6, 8), 2.0, dtype=np.float32), header.copy())
         _write(ctx.output_path(SOURCE_REFERENCE), np.full((6, 8), 5.0, dtype=np.float32), header.copy())
         for index, value in enumerate((1.0, 10.0)):
@@ -83,8 +82,8 @@ def _fixture(tmp_path: Path) -> OptionalFixture:
                 "image": ctx[IMAGE],
                 "reference": reference,
                 "gain": gain,
-                "reference_geometry": ctx.geometry.get(REFERENCE),
-                "gain_geometry": ctx.geometry.get(GAIN),
+                "reference_size": ctx.input_sizes.get(REFERENCE),
+                "gain_size": ctx.input_sizes.get(GAIN),
             }
         )
         if reference is not None:
@@ -207,8 +206,8 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
     absent = execute_node(fixture.single, fixture.results, 1, "2", {"image": base}, False)
     assert fixture.seen[-1]["reference"] is None
     assert fixture.seen[-1]["gain"] is None
-    assert fixture.seen[-1]["reference_geometry"] is None
-    assert fixture.seen[-1]["gain_geometry"] is None
+    assert fixture.seen[-1]["reference_size"] is None
+    assert fixture.seen[-1]["gain_size"] is None
     np.testing.assert_array_equal(
         _read_output(fixture.results, _single_ref(absent), formal=True)[0],
         np.full((6, 8), 2.0, dtype=np.float32),
@@ -220,7 +219,7 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
     assert connected != absent
     assert fixture.seen[-1]["reference"] is not None
     assert fixture.seen[-1]["gain"] is None
-    assert fixture.seen[-1]["reference_geometry"] == Geometry((8, 6), (8, 6))
+    assert fixture.seen[-1]["reference_size"] == (8, 6)
     assert "reference" in receipt(fixture.single, fixture.results, connected, {"image": base, "reference": reference})["parents"]
     np.testing.assert_array_equal(
         _read_output(fixture.results, _single_ref(connected), formal=True)[0],
@@ -232,7 +231,7 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
     assert gain_only != connected
     assert fixture.seen[-1]["reference"] is None
     assert fixture.seen[-1]["gain"] is not None
-    assert fixture.seen[-1]["gain_geometry"] == Geometry((8, 6), (8, 6))
+    assert fixture.seen[-1]["gain_size"] == (8, 6)
     np.testing.assert_array_equal(
         _read_output(fixture.results, _single_ref(gain_only), formal=True)[0],
         np.full((6, 8), 10.0, dtype=np.float32),
@@ -270,8 +269,8 @@ def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) ->
     assert tuple(ref.port for ref in trial_absent.refs) == ("result.1",)
     assert fixture.seen[-1]["reference"] is None
     pixels, _ = _read_output(fixture.results, trial_absent.refs[0], formal=False)
-    assert pixels.shape == (3, 4)
-    np.testing.assert_array_equal(pixels, np.full((3, 4), 10.0, dtype=np.float32))
+    assert pixels.shape == (6, 8)
+    np.testing.assert_array_equal(pixels, np.full((6, 8), 10.0, dtype=np.float32))
     assert fixture.results.info(trial_absent.refs[0]).frame_count == 2
 
     fixture.seen.clear()
@@ -285,10 +284,10 @@ def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) ->
     )
     assert trial_reference != trial_absent
     assert fixture.seen[-1]["reference"] is not None
-    assert fixture.seen[-1]["reference_geometry"] == Geometry((8, 6), (4, 3))
+    assert fixture.seen[-1]["reference_size"] == (8, 6)
     pixels, _ = _read_output(fixture.results, trial_reference.refs[0], formal=False)
-    assert pixels.shape == (3, 4)
-    np.testing.assert_array_equal(pixels, np.full((3, 4), 15.0, dtype=np.float32))
+    assert pixels.shape == (6, 8)
+    np.testing.assert_array_equal(pixels, np.full((6, 8), 15.0, dtype=np.float32))
 
     fixture.seen.clear()
     trial_all = execute_node(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, True)
@@ -299,15 +298,15 @@ def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) ->
     assert fixture.seen[0]["image"] != fixture.seen[1]["image"]
     for ref, expected in zip(trial_all.refs, (6.0, 15.0), strict=True):
         pixels, _ = _read_output(fixture.results, ref, formal=False)
-        assert pixels.shape == (3, 4)
-        np.testing.assert_array_equal(pixels, np.full((3, 4), expected, dtype=np.float32))
+        assert pixels.shape == (6, 8)
+        np.testing.assert_array_equal(pixels, np.full((6, 8), expected, dtype=np.float32))
 
     fixture.seen.clear()
     formal = execute_node(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, False)
     assert tuple(ref.port for ref in formal.refs) == ("result.0", "result.1")
     assert len(fixture.seen) == 2
     assert fixture.seen[0]["reference"] == fixture.seen[1]["reference"]
-    assert fixture.seen[0]["reference_geometry"] == Geometry((8, 6), (8, 6))
+    assert fixture.seen[0]["reference_size"] == (8, 6)
     for ref, expected in zip(formal.refs, (6.0, 15.0), strict=True):
         pixels, _ = _read_output(fixture.results, ref, formal=True)
         assert pixels.shape == (6, 8)

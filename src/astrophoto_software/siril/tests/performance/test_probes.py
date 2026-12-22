@@ -1,6 +1,5 @@
 """Isolated tests for the Siril performance probes and reports."""
 
-from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -9,11 +8,11 @@ from typing import Any
 import numpy as np
 import pytest
 from astropy.io import fits
-from PIL import Image
+import imagecodecs
 
-from astrophoto.services.nodes import execution
-from astrophoto.services.nodes.preview.frames import reduce_fits
-from astrophoto.services.nodes.results import ResultInfo
+from astrophoto.core.config.cache import CacheSettings
+from astrophoto.services.nodes.results import NodeResults, SourceFile
+from astrophoto.storage.media.reading import source_fingerprint
 from astrophoto_software.siril.tests.performance import comparison_hooks, report_latency, trace_host
 
 
@@ -22,7 +21,7 @@ def test_trace_probe_records_hit_and_miss_on_yield_not_close() -> None:
     monitor = sys.monitoring
     tool = next(index for index in range(6) if monitor.get_tool(index) is None)
     monitor.use_tool_id(tool, "siril probe test")
-    probe = trace_host.ReducedProbe(lambda name, elapsed: emitted.append((name, elapsed)))
+    probe = trace_host.WorkingProbe(lambda name, elapsed: emitted.append((name, elapsed)))
     start, yielded, end = trace_host.build_callbacks(
         monitor,
         tool,
@@ -36,26 +35,36 @@ def test_trace_probe_records_hit_and_miss_on_yield_not_close() -> None:
         monitor.register_callback(tool, monitor.events.PY_RETURN, end)
         monitor.set_events(tool, monitor.events.PY_START)
 
-        def reduce_fits() -> int:
+        def inspect_input():
+            return None, 42
+
+        def convert_fits() -> int:
             return 1
 
-        def acquire_reduced(miss: bool):
+        def acquire_working(miss: bool, direct: bool = False):
+            if not direct:
+                inspect_input()
             if miss:
-                reduce_fits()
+                convert_fits()
             yield "path"
 
-        hit = acquire_reduced(False)
+        hit = acquire_working(False)
         assert next(hit) == "path"
-        assert [name for name, _ in emitted if name.startswith("reduced")] == ["reduced hit"]
-        assert emitted[0][1] >= 0
+        assert [name for name, _ in emitted if name.startswith("working")] == ["working hit"]
+        assert next(value for name, value in emitted if name == "working hit") >= 0
         hit.close()
-        assert [name for name, _ in emitted if name.startswith("reduced")] == ["reduced hit"]
+        assert [name for name, _ in emitted if name.startswith("working")] == ["working hit"]
 
         emitted.clear()
-        miss = acquire_reduced(True)
+        direct = acquire_working(False, direct=True)
+        assert next(direct) == "path"
+        direct.close()
+        assert [name for name, _ in emitted if name.startswith("working")] == ["working direct"]
+        emitted.clear()
+        miss = acquire_working(True)
         assert next(miss) == "path"
         miss.close()
-        assert [name for name, _ in emitted if name.startswith("reduced")] == ["reduced miss"]
+        assert [name for name, _ in emitted if name.startswith("working")] == ["working miss"]
     finally:
         monitor.set_events(tool, 0)
         for event in (monitor.events.PY_START, monitor.events.PY_YIELD, monitor.events.PY_RETURN):
@@ -65,7 +74,7 @@ def test_trace_probe_records_hit_and_miss_on_yield_not_close() -> None:
 
 def _sample(i: int, mode: str, *, spawn: bool = True) -> tuple[list[Any], list[Any]]:
     base = 100_000.0 + i * 1_000
-    width, height = (256, 256) if i < 10 else (4000, 3875)
+    width, height = (512, 512) if i < 10 else (8000, 7750)
     size = f"{width}x{height}"
     events = [
         (base, "parameter", None),
@@ -99,43 +108,46 @@ def _sample(i: int, mode: str, *, spawn: bool = True) -> tuple[list[Any], list[A
             (base + 125, "end render_pixels", None),
         ]
     )
-    if mode == "hit":
-        host.append((base + 28, "reduced hit", 0.42))
+    if mode == "direct":
+        host.append((base + 28, "working direct", 0.42))
+    elif mode == "hit":
+        host.append((base + 28, "working hit", 0.42))
     elif mode == "miss":
         host.extend(
             [
-                (base + 25, "start reduce_fits", None),
-                (base + 30, "end reduce_fits", None),
-                (base + 32, "reduced miss", 7.2),
+                (base + 25, "start convert_fits", None),
+                (base + 30, "end convert_fits", None),
+                (base + 32, "working miss", 7.2),
             ]
         )
-    elif mode == "reducer-only":
-        host.extend([(base + 25, "start reduce_fits", None), (base + 30, "end reduce_fits", None)])
+    elif mode == "converter-only":
+        host.extend([(base + 25, "start convert_fits", None), (base + 30, "end convert_fits", None)])
     return events, host
 
 
 @pytest.mark.parametrize(
-    ("mode", "state", "reduce_ms", "acquire_ms", "prepared_ms", "post_ms"),
+    ("mode", "state", "convert_ms", "acquire_ms", "prepared_ms", "post_ms"),
     [
+        ("direct", "直用", 0.0, 0.42, 13.0, 12.0),
         ("hit", "命中", 0.0, 0.42, 13.0, 12.0),
         ("miss", "未命中", 5.0, 7.2, 10.0, 10.0),
         ("missing", "缺少探针", None, None, None, None),
-        ("reducer-only", "缺少探针", 5.0, None, 10.0, 10.0),
+        ("converter-only", "缺少探针", 5.0, None, 10.0, 10.0),
     ],
 )
 def test_report_latency_distinguishes_cache_probe_states(
     mode: str,
     state: str,
-    reduce_ms: float | None,
+    convert_ms: float | None,
     acquire_ms: float | None,
     prepared_ms: float | None,
     post_ms: float | None,
 ) -> None:
     events, host = _sample(0, mode)
     row = report_latency.build_row(0, events, host)
-    assert row["缩图状态"] == state
-    assert row["缩小FITS"] == reduce_ms
-    assert row["缩图获取"] == acquire_ms
+    assert row["工作帧状态"] == state
+    assert row["转换FITS"] == convert_ms
+    assert row["工作帧获取"] == acquire_ms
     assert row["节点准备"] == prepared_ms
     assert row["输入收尾与驱动准备"] == post_ms
 
@@ -157,87 +169,35 @@ def test_report_latency_builds_rows_when_all_samples_hit(tmp_path: Path) -> None
     )
     rows = report_latency.build_rows(tmp_path)
     assert len(rows) == 13
-    assert {row["缩图状态"] for row in rows} == {"命中"}
+    assert {row["工作帧状态"] for row in rows} == {"命中"}
     report_latency.write_report(tmp_path, rows)
     text = (tmp_path / "latency-ms.csv").read_text(encoding="utf-8-sig")
-    assert "缩图状态" in text and "命中" in text
+    assert "工作帧状态" in text and "命中" in text
 
 
-def _fits_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
+def _fits_fixture(tmp_path: Path) -> tuple[Path, Path]:
     original = tmp_path / "source.fits"
     pixels = np.arange(24 * 32, dtype=np.float32).reshape(24, 32) / 100.0
     fits.writeto(original, pixels)
     work = tmp_path / "work"
     work.mkdir()
-    reduced = work / "formal-reduced.fits"
-    reduce_fits(original, reduced, 2)
-    return original, reduced, work
+    return original, work
 
 
-def test_comparison_cached_input_reuses_formal_reduction_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original, reduced, work = _fits_fixture(tmp_path)
+def test_comparison_leases_full_input_and_records_size(tmp_path, monkeypatch):
+    path, work = _fits_fixture(tmp_path)
     monkeypatch.setenv("SIRIL_COMPARISON", str(work))
-    (work / "case.json").write_text(json.dumps({"factor": 2, "route": "png"}), encoding="utf8")
-    frame = execution._InputFrame(
-        reduced,
-        "output",
-        ResultInfo(original_size=(32, 24), display_range=(0.0, 1.0)),
-        original_path=original,
-    )
-    calls: list[tuple[object, ...]] = []
-    monkeypatch.setattr(execution, "reduce_fits", lambda *args: calls.append(args))
-    path, geometry, bounds = comparison_hooks.cached_input(frame, work / "target.fits", 2)
-    assert path == reduced
-    assert geometry.original_size == (32, 24)
-    assert geometry.current_size == (16, 12)
-    assert bounds == (0.0, 1.0)
-    assert calls == []
-    stage = json.loads((work / "stages.jsonl").read_text(encoding="utf8").splitlines()[-1])
-    assert stage["cache"] == "formal"
-    assert stage["factor"] == 2
-    assert stage["size"] == [16, 12]
+    results = NodeResults(CacheSettings(minimum_free_bytes=0))
+    results.attach(1, "1", work, "source")
+    _, refs = results.publish_references(1, "1", "preview", {"image": SourceFile(path, source_fingerprint(path))}, {}, node_type="source")
+    with comparison_hooks.cached_input(results, refs[0], formal=False) as frame:
+        assert frame.path == path and frame.size == (32, 24)
+    stage = json.loads((work / "stages.jsonl").read_text())
+    assert stage["size"] == [32, 24] and stage["prepare_ms"] >= 0
 
 
-def test_comparison_rejects_mismatched_case_factor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original, reduced, work = _fits_fixture(tmp_path)
-    monkeypatch.setenv("SIRIL_COMPARISON", str(work))
-    (work / "case.json").write_text(json.dumps({"factor": 4, "route": "png"}), encoding="utf8")
-    frame = execution._InputFrame(
-        reduced,
-        "output",
-        ResultInfo(original_size=(32, 24), display_range=(0.0, 1.0)),
-        original_path=original,
-    )
-    with pytest.raises(ValueError, match="factor"):
-        comparison_hooks.cached_input(frame, work / "target.fits", 2)
-
-
-def test_comparison_cached_input_reduces_direct_input_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original, _, work = _fits_fixture(tmp_path)
-    monkeypatch.setenv("SIRIL_COMPARISON", str(work))
-    (work / "case.json").write_text(json.dumps({"factor": 2, "route": "png"}), encoding="utf8")
-    frame = execution._InputFrame(original, "output", ResultInfo())
-    calls: list[int] = []
-    real_reduce = execution.reduce_fits
-
-    def count_reduce(source: Path, destination: Path, factor: int) -> None:
-        calls.append(factor)
-        real_reduce(source, destination, factor)
-
-    monkeypatch.setattr(execution, "reduce_fits", count_reduce)
-    path, geometry, _ = comparison_hooks.cached_input(frame, work / "direct.fits", 2)
-    assert calls == [2]
-    assert path == work / "direct.fits"
-    assert geometry.original_size == (32, 24)
-    assert geometry.current_size == (16, 12)
-    stage = json.loads((work / "stages.jsonl").read_text(encoding="utf8").splitlines()[-1])
-    assert stage["cache"] == "prepared"
-
-
-def test_comparison_presenters_keep_single_reduction_dimensions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, reduced, work = _fits_fixture(tmp_path)
+def test_comparison_presenters_keep_full_dimensions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source, work = _fits_fixture(tmp_path)
     monkeypatch.setenv("SIRIL_COMPARISON", str(work))
     kwargs = {
         "mode": "normal",
@@ -246,21 +206,23 @@ def test_comparison_presenters_keep_single_reduction_dimensions(
         "display_range": (0.0, 1.0),
         "baseline_range": None,
     }
-    (work / "case.json").write_text(json.dumps({"factor": 2, "route": "png"}), encoding="utf8")
-    png_frame, independent_png = comparison_hooks.present(reduced, **kwargs)
-    assert (png_frame.width, png_frame.height) == (16, 12)
+    (work / "case.json").write_text(json.dumps({"route": "png"}), encoding="utf8")
+    png_frame, independent_png = comparison_hooks.present(source, **kwargs)
+    assert (png_frame.width, png_frame.height) == (32, 24)
     assert png_frame.mime == "image/png"
-    with Image.open(BytesIO(png_frame.data)) as image:
-        assert image.size == (16, 12)
+    image = imagecodecs.png_decode(png_frame.data)
+    assert image.dtype == np.uint16
+    raw, _ = comparison_hooks.render(source, **kwargs)
+    np.testing.assert_array_equal(image, np.frombuffer(raw.data, dtype="<u2").reshape(24, 32))
     assert not independent_png
 
-    (work / "case.json").write_text(json.dumps({"factor": 2, "route": "matrix"}), encoding="utf8")
-    matrix_frame, independent_matrix = comparison_hooks.present(reduced, **kwargs)
-    assert (matrix_frame.width, matrix_frame.height) == (16, 12)
+    (work / "case.json").write_text(json.dumps({"route": "matrix"}), encoding="utf8")
+    matrix_frame, independent_matrix = comparison_hooks.present(source, **kwargs)
+    assert (matrix_frame.width, matrix_frame.height) == (32, 24)
     assert matrix_frame.mime == "application/octet-stream"
-    assert len(matrix_frame.data) == 16 + 4 * 16 * 12
+    assert len(matrix_frame.data) == 16 + 4 * 32 * 24
     assert not independent_matrix
     response = comparison_hooks.comparison_response(matrix_frame, {})
-    assert response.headers["X-AstroPhoto-Width"] == "16"
-    assert response.headers["X-AstroPhoto-Height"] == "12"
+    assert response.headers["X-AstroPhoto-Width"] == "32"
+    assert response.headers["X-AstroPhoto-Height"] == "24"
     assert response.body == matrix_frame.data

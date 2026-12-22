@@ -46,7 +46,7 @@ Python 验证使用 Ruff 和 pytest，项目已停用 mypy。前端类型检查�
 | 需要证明的行为 | 测试位置 |
 | --- | --- |
 | 公共注册器拒绝两个同 ID 的最小声明 | `tests/unit/nodes/` |
-| 高斯降噪在不同预览倍率下正确换算半径 | `basic_nodes/tests/unit/nodes/` |
+| 高斯降噪试算与正式运行使用相同的实际像素半径 | `basic_nodes/tests/unit/nodes/` |
 | 裁剪节点的端口和参数声明符合预期 | `basic_nodes/tests/contract/` |
 | 入库接口收到无效字段时返回对应错误 | `tests/contract/http/` |
 | 通用打包器拒绝包含测试数据的构件 | `tests/packaging/`，使用独立构件样本 |

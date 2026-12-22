@@ -77,18 +77,17 @@ def test_trial_chain_formal_reuse_and_batch(results):
     second = run(4, image=first.output(result))
     with results.acquire(second.output(result), formal=False) as path:
         pixels, header = read(path)
-        assert pixels.shape == (16, 16)
-        assert (header["APORIGW"], header["APORIGH"]) == (32, 32)
+        assert pixels.shape == (32, 32)
         assert header["ROWORDER"] == "TOP-DOWN"
     with pytest.raises(RuntimeError):
         run(2, False, image=trial.output(image))
     full = run(1, False)
-    assert execute_node(entries[0], results, 1, "1", {}, True, preview_compute_factor=1) == full
+    assert execute_node(entries[0], results, 1, "1", {}, True) == full
     processed = run(2, False, image=full.output(image))
-    assert execute_node(entries[1], results, 1, "2", {"image": full.output(image)}, True, preview_compute_factor=1) == processed
+    assert execute_node(entries[1], results, 1, "2", {"image": full.output(image)}, True) == processed
     other = run(2, image=full.output(image), factor=3)
     with results.acquire(other.output(result), formal=False) as path:
-        assert read(path)[0].shape == (16, 16)
+        assert read(path)[0].shape == (32, 32)
     with results.acquire(processed.output(result)) as path:
         assert read(path)[0].shape == (32, 32)
     batch = run(3, False, image=full.output(frames))
@@ -103,14 +102,31 @@ def test_trial_chain_formal_reuse_and_batch(results):
         run(2, image=replace(full_image, canvas_id=99))
 
 
-def test_resolution_switch_invalidates_trials_but_preserves_formal(results):
-    source = execute_node(entries[0], results, 1, "1", {}, False)
-    params = {"image": source.output(image)}
-    formal = execute_node(entries[1], results, 1, "2", params, False)
-    reduced = execute_node(entries[1], results, 1, "2", params, True, preview_compute_factor=8)
-    with results.acquire(reduced.refs[0], formal=False) as path:
-        assert read(path)[0].shape == (4, 4)
-    assert execute_node(entries[1], results, 1, "2", params, True, preview_compute_factor=1) == formal
+def test_trial_and_formal_execute_independently_on_same_grid(results):
+    full = execute_node(entries[0], results, 1, "1", {}, False)
+    params = {"image": full.output(image)}
+    calls = []
+    transform_entry = entries[1]
+
+    def recorded(ctx):
+        calls.append(ctx[transform.inputs[0]])
+        transform.backend(ctx)
+
+    entry = replace(transform_entry, node=replace(transform, backend=recorded))
+    trial = execute_node(entry, results, 1, "2", params, True)
+    formal = execute_node(entry, results, 1, "2", params, False)
+    assert trial.kind == "preview" and formal.kind == "output"
+    with results.acquire(full.output(image)) as path:
+        assert calls == [path, path]
+    with results.acquire(trial.refs[0], formal=False) as first, results.acquire(formal.refs[0]) as second:
+        a, a_header = read(first)
+        b, b_header = read(second)
+        assert a.shape == b.shape == (32, 32)
+        assert (a == b).all()
+        for key in ("BITPIX", "NAXIS1", "NAXIS2", "ROWORDER"):
+            assert a_header[key] == b_header[key]
+    assert execute_node(entry, results, 1, "2", params, True) == formal
+    assert len(calls) == 2
 
 
 def test_failed_batch_keeps_complete_generation(results):

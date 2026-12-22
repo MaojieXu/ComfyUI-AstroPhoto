@@ -19,7 +19,6 @@ def _context(tmp_path, pixels, region, *, bayer=False):
         {neutralization.IMAGE: source, neutralization.SKY_REGION: region},
         {neutralization.RESULT: (tmp_path / "output.fits",)},
         BasicNodesEnvironment(),
-        1,
         lambda: None,
     )
 

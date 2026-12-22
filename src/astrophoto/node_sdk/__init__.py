@@ -1,7 +1,7 @@
 """Host-independent node authoring API."""
 
 from .components import Component, NumberField, PointsSelector, Preview, RectSelector, RegionsSelector, Select, Slider, Toggle
-from .context import Geometry, NodeContext
+from .context import NodeContext
 from .definition import Batch, NodeDefinition, ResourceAction, resolve_components
 from .locales import Text
 from .parameters import Parameter, Points, Rect, Region, Regions, ResourceControl
@@ -12,7 +12,6 @@ __all__ = [
     "Batch",
     "Component",
     "ExternalProgram",
-    "Geometry",
     "Input",
     "NodeContext",
     "NodeDefinition",

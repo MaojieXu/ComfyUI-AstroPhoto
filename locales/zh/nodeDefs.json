@@ -292,7 +292,7 @@
       },
       "pattern": {
         "name": "Bayer 排列",
-        "tooltip": "读取 BAYERPAT 或选择矩阵首像素处的排列。缺少头信息时请使用全分辨率。"
+        "tooltip": "读取 BAYERPAT 或选择矩阵首像素处的排列。"
       }
     },
     "outputs": {
@@ -310,7 +310,7 @@
       },
       "pattern": {
         "name": "Bayer 排列",
-        "tooltip": "读取 BAYERPAT 或选择矩阵首像素处的排列。缺少头信息时请使用全分辨率。"
+        "tooltip": "读取 BAYERPAT 或选择矩阵首像素处的排列。"
       }
     },
     "outputs": {
@@ -384,7 +384,7 @@
       },
       "box_size": {
         "name": "网格大小",
-        "tooltip": "背景网格大小，按原图像素计；试算时随预览缩放。"
+        "tooltip": "背景网格大小，按输入图像像素计。"
       }
     },
     "outputs": {
@@ -405,7 +405,7 @@
       },
       "box_size": {
         "name": "网格大小",
-        "tooltip": "背景网格大小，按原图像素计；试算时随预览缩放。"
+        "tooltip": "背景网格大小，按输入图像像素计。"
       }
     },
     "outputs": {

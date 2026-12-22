@@ -17,7 +17,7 @@ pytestmark = [
 ]
 
 
-def context(tmp_path, pixels, stored=None, pattern="header", factor=1):
+def context(tmp_path, pixels, stored=None, pattern="header"):
     source = tmp_path / "input.fits"
     header = fits.Header({"EXPTIME": 120})
     if stored:
@@ -27,7 +27,6 @@ def context(tmp_path, pixels, stored=None, pattern="header", factor=1):
         {debayer.IMAGE: source, debayer.PATTERN: pattern},
         {debayer.RESULT: (tmp_path / "output.fits",)},
         BasicNodesEnvironment(),
-        factor,
         lambda: None,
     )
 
@@ -47,11 +46,8 @@ def test_measured_samples_and_fits_metadata(tmp_path, pattern):
         np.testing.assert_array_equal(result["RGB".index(color), y::2, x::2], pixels[y::2, x::2])
 
 
-def test_manual_pattern_requires_full_resolution_without_metadata(tmp_path):
-    ctx = context(tmp_path, np.ones((8, 8), dtype="f4"), factor=2, pattern="RGGB")
-    with pytest.raises(ValueError, match="full resolution"):
-        debayer.execute(ctx)
-    ctx.compute_factor = 1
+def test_manual_pattern_works_without_metadata(tmp_path):
+    ctx = context(tmp_path, np.ones((8, 8), dtype="f4"), pattern="RGGB")
     debayer.execute(ctx)
     assert ctx.output_path(debayer.RESULT).is_file()
 

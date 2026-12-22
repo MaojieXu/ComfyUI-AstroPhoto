@@ -14,7 +14,6 @@ from astrophoto.host.nodes.views import receipt
 from astrophoto.node_sdk.context import RegionReport
 from astrophoto.node_sdk import (
     Batch,
-    Geometry,
     Input,
     NodeContext,
     NodeDefinition,
@@ -26,6 +25,7 @@ from astrophoto.node_sdk import (
     RegionsSelector,
     SoftwareBundle,
     Text,
+    Toggle,
     register,
 )
 from astrophoto.services.nodes.execution import execute_node
@@ -44,10 +44,9 @@ write: Callable[..., None] = fits.writeto
 
 
 def generate(ctx: NodeContext) -> None:
-    header = fits.Header({"APORIGW": 9, "APORIGH": 7})
     for index in range(frames.members):
         pixels = np.full((7, 9), index, dtype=np.float32)
-        write(ctx.output_path(frames, index), pixels[:: ctx.compute_factor, :: ctx.compute_factor], header=header)
+        write(ctx.output_path(frames, index), pixels)
 
 
 @pytest.fixture
@@ -63,7 +62,7 @@ def sample(tmp_path: Path):
     def crop_frame(ctx: NodeContext) -> None:
         pixels = read(ctx[image])
         area = ctx[rect]
-        selections.append((area, ctx[points], ctx.geometry[image]))
+        selections.append((area, ctx[points], ctx.input_sizes[image]))
         if area is not None:
             left, top, width, height = area
             pixels = pixels[top : top + height, left : left + width]
@@ -90,9 +89,9 @@ def sample(tmp_path: Path):
     return results, source_entry, batch_entry, crop_entry, calls, selections
 
 
-@pytest.mark.parametrize("preview,factor", [(False, 1), (True, 1), (True, 2)])
+@pytest.mark.parametrize("preview", [False, True])
 @pytest.mark.parametrize("dtype,value,expected", [(np.uint16, 32768, 32768 / 65535), (np.uint8, 128, 128 / 255)])
-def test_unsigned_working_samples(sample, tmp_path, preview, factor, dtype, value, expected):
+def test_unsigned_working_samples(sample, tmp_path, preview, dtype, value, expected):
     results, source, _, crop, _, _ = sample
     path = tmp_path / "unsigned.fits"
     write(path, np.full((8, 8), value, dtype=dtype))
@@ -104,7 +103,7 @@ def test_unsigned_working_samples(sample, tmp_path, preview, factor, dtype, valu
 
     def copy_frame(ctx: NodeContext) -> None:
         assert ctx.input_ranges[image] == (0.0, 1.0)
-        assert ctx.geometry[image] == Geometry((8, 8), (8 // factor, 8 // factor))
+        assert ctx.input_sizes[image] == (8, 8)
         pixels = read(ctx[image])
         assert pixels.dtype.kind == "f" and pixels.dtype.itemsize == 4
         np.testing.assert_allclose(pixels, expected, rtol=1e-6)
@@ -119,7 +118,7 @@ def test_unsigned_working_samples(sample, tmp_path, preview, factor, dtype, valu
             root.mkdir()
             results.attach(1, node, root, entry.node.node_id)
         supplied = {"image": upstream if node == "6" else refs[0]}
-        publication = execute_node(entry, results, 1, node, supplied, preview, preview_compute_factor=factor)
+        publication = execute_node(entry, results, 1, node, supplied, preview)
         if node == "4":
             upstream = publication.refs[0]
     assert seen[0] == seen[1] != seen[2]
@@ -138,26 +137,19 @@ def test_integer_node_output_is_rejected(sample):
         execute_node(entry, results, 1, "1", {}, False)
 
 
-def test_batch_cancel_stops_before_reducing_next_frame(sample, monkeypatch):
-    from astrophoto.services.nodes import results as result_service
-
-    results, source, batch, _, _, _ = sample
+def test_batch_cancel_stops_before_next_frame(sample):
+    results, source, batch, _, calls, _ = sample
     generated = execute_node(source, results, 1, "1", {}, False)
-    reduced = []
-    reduce_fits = result_service.reduce_fits
-
-    def reduce(path, target, factor):
-        reduce_fits(path, target, factor)
-        reduced.append(path)
 
     def interrupt():
-        if reduced:
+        if calls:
             raise InterruptedError("Cancelled")
 
-    monkeypatch.setattr(result_service, "reduce_fits", reduce)
     with pytest.raises(InterruptedError, match="Cancelled"):
         execute_node(batch, results, 1, "2", {"image": generated.refs}, True, interrupt=interrupt)
-    assert len(reduced) == 1
+    assert calls == [0]
+    assert not results.nodes[1, "2"].current
+    assert results._reserved == 0
 
 
 def test_trial_batch_preserves_sparse_suffix_through_two_nodes(sample):
@@ -190,9 +182,9 @@ def test_selected_trial_reuses_complete_formal_batch_chain(sample):
     generated = execute_node(source, results, 1, "1", {}, False)
     full_first = execute_node(batch, results, 1, "2", {"image": generated.refs}, False)
     full_second = execute_node(batch, results, 1, "3", {"image": full_first.refs}, False)
-    trial_source = execute_node(source, results, 1, "1", {"astrophoto_frame": 2}, True, preview_compute_factor=1)
-    trial_first = execute_node(batch, results, 1, "2", {"image": trial_source.refs, "astrophoto_frame": 2}, True, preview_compute_factor=1)
-    trial_second = execute_node(batch, results, 1, "3", {"image": trial_first.refs, "astrophoto_frame": 2}, True, preview_compute_factor=1)
+    trial_source = execute_node(source, results, 1, "1", {"astrophoto_frame": 2}, True)
+    trial_first = execute_node(batch, results, 1, "2", {"image": trial_source.refs, "astrophoto_frame": 2}, True)
+    trial_second = execute_node(batch, results, 1, "3", {"image": trial_first.refs, "astrophoto_frame": 2}, True)
     assert trial_first == full_first
     assert trial_second == full_second
     assert calls == [0, 1, 2, 0, 1, 2]
@@ -203,10 +195,10 @@ def test_odd_fits_geometry_and_crop_metadata(sample):
     generated = execute_node(source, results, 1, "1", {}, False)
     supplied = {"image": generated.refs[0], "rect": "[3,2,4,3]", "points": "[[0,0],[8,6]]"}
     trial = execute_node(crop, results, 1, "4", supplied, True)
-    assert selections == [((1, 1, 3, 2), ((0, 0), (3, 3)), Geometry((9, 7), (4, 4)))]
+    assert selections == [((3, 2, 4, 3), ((0, 0), (8, 6)), (9, 7))]
     assert results.info(trial.refs[0]) == ResultInfo((4, 3), (0.0, 10.0), (3, 2, 4, 3), 1)
     with results.acquire(trial.refs[0], formal=False) as path:
-        assert image_size(path) == (3, 2)
+        assert image_size(path) == (4, 3)
 
     with pytest.raises(ValueError, match="outside"):
         execute_node(crop, results, 1, "4", {**supplied, "rect": "[8,0,2,1]"}, True)
@@ -214,27 +206,28 @@ def test_odd_fits_geometry_and_crop_metadata(sample):
         execute_node(crop, results, 1, "4", {**supplied, "points": "[[9,6]]"}, True)
     assert execute_node(crop, results, 1, "4", supplied, True) == trial
     formal = execute_node(crop, results, 1, "4", supplied, False)
-    assert selections[-1] == ((3, 2, 4, 3), ((0, 0), (8, 6)), Geometry((9, 7), (9, 7)))
+    assert len(selections) == 2 and selections[0] == selections[1]
     assert results.info(formal.refs[0]) == results.info(trial.refs[0])
 
 
-def test_regions_map_original_selection_and_report_only_single_frame(sample, tmp_path):
+def test_regions_keep_input_selection_and_report_only_single_frame(sample, tmp_path):
     results, source, _, _, _, _ = sample
     generated = execute_node(source, results, 1, "1", {}, False)
+    automatic = Parameter.boolean("automatic", label=label, default=True)
     regions = Parameter.regions("regions", label=label, relative_to=image)
     seen = []
 
     reports = [
-        RegionReport(index=0, total=6, valid=[5], levels=[1.0], dispersion=[0.2], residual_sigma=[1.4],
-             accepted=[True], reason="accepted"),
-        RegionReport(index=1, total=0, valid=[0], levels=[None], dispersion=[None], residual_sigma=[None],
-             accepted=[False], reason="disabled"),
+        RegionReport(index=0, total=6, valid=[5], levels=[1.0], dispersion=[0.2], residual_sigma=[1.4], accepted=[True], reason="accepted"),
+        RegionReport(
+            index=1, total=0, valid=[0], levels=[None], dispersion=[None], residual_sigma=[None], accepted=[False], reason="disabled"
+        ),
     ]
 
     def select_regions(ctx: NodeContext) -> None:
         pixels = read(ctx[image])
-        seen.append((ctx[regions], dict(ctx.original_regions), ctx.geometry[image]))
-        ctx.sampling_size = ctx.geometry[image].original_size
+        seen.append((ctx[regions], ctx.input_sizes[image]))
+        ctx.sampling_size = ctx.input_sizes[image]
         if ctx[regions] is not None:
             ctx.region_report.extend(reports)
         write(ctx.output_path(result), pixels)
@@ -246,9 +239,9 @@ def test_regions_map_original_selection_and_report_only_single_frame(sample, tmp
         (result,),
         select_regions,
         inputs=(image,),
-        parameters=(regions,),
+        parameters=(regions, automatic),
         execution=Batch(image),
-        components=(view, RegionsSelector(view, regions)),
+        components=(view, Toggle(automatic), RegionsSelector(view, regions, auto_filter=automatic)),
     )
     single, batch = register(SoftwareBundle("region-test", label, label, (node,)))
     for node_id, entry in (("5", single), ("6", batch)):
@@ -256,20 +249,13 @@ def test_regions_map_original_selection_and_report_only_single_frame(sample, tmp
         path.mkdir()
         results.attach(1, node_id, path, entry.node.node_id)
 
-    region_json = (
-        '[{"x":2,"y":1,"width":3,"height":2,"override":{"sigma_high":1.8}},'
-        '{"x":7,"y":6,"width":2,"height":1,"enabled":false}]'
-    )
+    region_json = '[{"x":2,"y":1,"width":3,"height":2,"override":{"sigma_high":1.8}},{"x":7,"y":6,"width":2,"height":1,"enabled":false}]'
     supplied = {"image": generated.refs[0], "regions": region_json}
     original = (
         Region(2, 1, 3, 2, override={"sigma_high": 1.8}),
         Region(7, 6, 2, 1, enabled=False),
     )
-    mapped = (
-        Region(0, 0, 3, 2, override={"sigma_high": 1.8}),
-        Region(3, 3, 1, 1, enabled=False),
-    )
-    expected_seen = (mapped, {regions: original}, Geometry((9, 7), (4, 4)))
+    expected_seen = (original, (9, 7))
 
     published = execute_node(single, results, 1, "5", supplied, True)
     assert seen == [expected_seen]
@@ -301,6 +287,13 @@ def test_regions_map_original_selection_and_report_only_single_frame(sample, tmp
     batch_data = receipt(batch, results, all_frames, batch_supplied)
     assert "region_report" not in batch_data
     assert "sampling_size" not in batch_data
+
+    full = execute_node(batch, results, 1, "6", batch_supplied, False)
+    seen.clear()
+    trial = execute_node(batch, results, 1, "6", {**batch_supplied, "astrophoto_frame": 1}, True)
+    assert trial.kind == "preview" and trial != full
+    assert seen == [expected_seen]
+    assert results.info(trial.refs[0]).region_report == tuple(reports)
 
     with pytest.raises(ValueError, match="Rectangle outside the original image"):
         execute_node(single, results, 1, "5", {**supplied, "regions": '[{"x":8,"y":0,"width":2,"height":1}]'}, True)

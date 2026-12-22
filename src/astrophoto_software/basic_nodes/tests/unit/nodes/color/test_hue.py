@@ -27,7 +27,6 @@ def _context(env, hue=0.0):
         values={IMAGE: Path("input.fits"), HUE: hue},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

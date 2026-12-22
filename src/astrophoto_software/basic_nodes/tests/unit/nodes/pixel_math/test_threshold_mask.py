@@ -54,7 +54,6 @@ def test_threshold_mask_execute_and_declaration():
         values={IMAGE: Path("input.fits"), THRESHOLD: 1.5, INVERT: True},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

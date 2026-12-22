@@ -52,7 +52,12 @@ export function trialPrompt(graph: Record<string, Operation>, target: string, po
   definitions: ReadonlyMap<string, Definition>, frame = 0, readonly = false) {
   const prompt: Record<string, Operation> = {}
   function collect(id: string, selected: number) {
-    if (Object.hasOwn(prompt, id)) return
+    if (Object.hasOwn(prompt, id)) {
+      // A shared producer can feed both a selected frame and a whole-sequence consumer.
+      const existing = prompt[id].inputs.astrophoto_frame
+      if (existing == null || existing === -1 || existing === selected) return
+      selected = -1
+    }
     const op = graph[id]
     const definition = op && definitions.get(op.class_type)
     if (!definition) throw new Error('UNSUPPORTED_PREVIEW_INPUT')

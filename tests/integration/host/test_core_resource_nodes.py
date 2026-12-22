@@ -153,7 +153,8 @@ def test_core_read_only_trial_and_formal_folders(tmp_path):
                         assert response.headers["X-AstroPhoto-Width"] == "8"
                         assert response.headers["X-AstroPhoto-Height"] == "8"
                         assert response.headers["X-AstroPhoto-Channels"] == "1"
-                        assert len(await response.read()) == 64
+                        assert response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
+                        assert len(await response.read()) == 8 * 8 * 2
                     async with http.post(
                         "/astrophoto/v1/nodes/pick-source",
                         headers={**headers, "Sec-Fetch-Site": "cross-site"},
@@ -312,7 +313,7 @@ def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path
                 trial = execute_node(multiplier, results, canvas, "8", {"image": source.refs[0], "factor": 1}, True)
                 chained = execute_node(multiplier, results, canvas, "9", {"image": trial.refs[0], "factor": 1}, True)
                 with results.acquire(chained.refs[0], formal=False) as path:
-                    assert fits.getdata(path).shape == (4, 4)
+                    assert fits.getdata(path).shape == (8, 8)
                 formal_source = run(1, source=str(frame))
                 formal_image = execute_node(multiplier, results, canvas, "8", {"image": formal_source.refs[0], "factor": 1}, False)
                 with results.acquire(formal_image.refs[0]) as path:

@@ -36,7 +36,6 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                     "hover_enabled",
                     "node_auto_preview",
                     "hover_delay_ms",
-                    "preview_compute_factor",
                     "max_edge",
                     "cache_bytes",
                     "conversion_workers",
@@ -46,11 +45,11 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                 for name in ("defaults", "effective", "values"):
                     assert set(result[name]) == expected
                     assert result[name]["node_auto_preview"] is True
-                    assert result[name]["preview_compute_factor"] == 2
-                assert result["choices"]["preview_compute_factor"] == [1, 2, 4, 8, 16, 32]
+                assert "preview_compute_factor" not in result["choices"]
+                assert "preview_compute_factor" not in result["sources"]
                 status = await request(http, LOCAL, "GET", "/status")
                 assert status["preview"]["node_auto_preview"] is True
-                assert status["preview"]["preview_compute_factor"] == 2
+                assert "preview_compute_factor" not in status["preview"]
                 assert result["defaults"]["conversion_workers"] == 4
                 assert not env.path.exists()
                 await request(http, {**headers, RUNTIME: "stale"}, "GET", path, 409)
@@ -61,7 +60,6 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                         "hover_enabled": False,
                         "node_auto_preview": False,
                         "conversion_workers": 2,
-                        "preview_compute_factor": 8,
                         "max_edge": 256,
                     },
                 }
@@ -87,23 +85,24 @@ def test_environment_http_and_live_preview(tmp_path, monkeypatch):
                     for name in ("defaults", "effective", "values"):
                         assert set(saved[name]) == expected
                     assert saved["revision"] == 1 and service.media.settings.conversion_workers == 2
-                    assert saved["values"]["preview_compute_factor"] == 8
                     assert await size() == (256, 256)
                     assert (await request(http, headers, "GET", path))["storage"]["registered"] == file.stat().st_size
                     await request(http, headers, "PATCH", path, 409, json=payload)
                     status = await request(http, LOCAL, "GET", "/status")
                     assert not status["preview"]["hover_enabled"] and not status["preview"]["node_auto_preview"]
-                    assert status["preview"]["preview_compute_factor"] == 8
                     await request(
-                        http, headers, "PATCH", path, 422,
-                        json={"expected_revision": saved["revision"], "changes": {"preview_compute_factor": 3}},
+                        http,
+                        headers,
+                        "PATCH",
+                        path,
+                        422,
+                        json={"expected_revision": saved["revision"], "changes": {"preview_compute_factor": None}},
                     )
                     for edge in (2048, 4096, 8192, 0):
                         saved = await request(
                             http, headers, "PATCH", path, json={"expected_revision": saved["revision"], "changes": {"max_edge": edge}}
                         )
                         assert saved["values"]["max_edge"] == edge
-                        assert saved["values"]["preview_compute_factor"] == 8
                         assert await size() == (1024, 1024)
                     await request(
                         http, {**headers, INSTANCE: app.storage.instance_id}, "POST", path + "/open-folder", 422, json={"path": "other"}

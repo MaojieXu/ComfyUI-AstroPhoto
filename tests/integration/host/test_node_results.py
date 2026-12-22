@@ -6,6 +6,7 @@ import pytest
 
 from astrophoto.core.config.cache import CacheSettings
 from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
+from astrophoto.services.nodes.preview.frames import WorkingFrame
 from astrophoto.services.nodes.results import ResultInfo, SourceFile
 from astrophoto.storage.media.reading import source_fingerprint
 
@@ -17,7 +18,7 @@ def snapshot(canvas="M31", title="Stretch", previous=None, node_type="Test"):
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
     # These lifecycle tests publish byte strings instead of FITS images.
-    monkeypatch.setattr("astrophoto.services.nodes.results.reduced_fits_bytes", lambda source, factor: 5)
+    monkeypatch.setattr("astrophoto.services.nodes.results.inspect_input", lambda path: (WorkingFrame(path, (1, 1), None), 5))
     service = CanvasCache(tmp_path, CacheSettings(cache_limit_bytes=12, minimum_free_bytes=0))
     service.start(frozenset({"Test", "New"}))
     assert service.sync(snapshot()).canvas_id == 1
@@ -137,52 +138,49 @@ def test_free_space_and_path_boundary(cache, monkeypatch):
     assert not list(cache.root.rglob("temp"))
 
 
-def test_reduced_cache_reuses_by_source_port_and_factor(cache, monkeypatch):
+def test_working_cache_reuses_by_source_version_and_port(cache, monkeypatch):
     cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     calls = []
 
-    def reduce(source, destination, factor):
-        calls.append((source, destination, factor))
-        destination.write_bytes(f"reduced:{factor}".encode())
+    def convert(source, destination):
+        calls.append((source, destination))
+        destination.write_bytes(b"working")
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.reduce_fits", reduce)
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
     with cache.results.begin(1, "1", "output", "multi", 11, node_type="Test") as run:
         run.work.output("image", "image.fits").write_bytes(b"source")
         run.work.output("table", "table.fits").write_bytes(b"table")
     image, table = run.ref("image"), run.ref("table")
     used = cache.results.used
-    with cache.results.acquire_reduced(image, 2) as path:
-        assert path.read_bytes() == b"reduced:2"
-        assert path.is_relative_to(cache.root / "M31" / "Stretch #1" / "reduced" / str(image.generation))
-    assert cache.results.used == used + len(b"reduced:2")
-    with cache.results.acquire_reduced(table, 2) as path:
-        assert path.read_bytes() == b"reduced:2"
-    assert cache.results.used == used + 2 * len(b"reduced:2")
+    with cache.results.acquire_working(image, formal=False) as (path, _, _):
+        assert path.read_bytes() == b"working"
+        assert path.is_relative_to(cache.root / "M31" / "Stretch #1" / "working" / str(image.generation))
+    assert cache.results.used == used + len(b"working")
+    with cache.results.acquire_working(table, formal=False) as (path, _, _):
+        assert path.read_bytes() == b"working"
+    assert cache.results.used == used + 2 * len(b"working")
     assert len(calls) == 2
-    with cache.results.acquire_reduced(image, 2) as path:
-        assert path.read_bytes() == b"reduced:2"
+    with cache.results.acquire_working(image, formal=False) as (path, _, _):
+        assert path.read_bytes() == b"working"
     assert len(calls) == 2
-    with cache.results.acquire_reduced(image, 4) as path:
-        assert path.read_bytes() == b"reduced:4"
-    assert len(calls) == 3
     replacement = publish(cache, b"next")
-    assert not list(cache.root.rglob("reduced"))
+    assert not list(cache.root.rglob("working"))
     assert cache.results.used == len(b"next")
-    with cache.results.acquire_reduced(replacement, 2) as path:
-        assert path.read_bytes() == b"reduced:2"
-    assert len(calls) == 4
+    with cache.results.acquire_working(replacement, formal=False) as (path, _, _):
+        assert path.read_bytes() == b"working"
+    assert len(calls) == 3
 
 
-def test_reduced_cache_checks_source_identity_and_reference_chain(cache, monkeypatch):
+def test_working_cache_checks_source_identity_and_reference_chain(cache, monkeypatch):
     cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     calls = 0
 
-    def reduce(source, destination, factor):
+    def convert(source, destination):
         nonlocal calls
         calls += 1
         destination.write_bytes(source.read_bytes())
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.reduce_fits", reduce)
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
     assert (
         cache.sync(
             CanvasSnapshot(
@@ -205,28 +203,28 @@ def test_reduced_cache_checks_source_identity_and_reference_chain(cache, monkeyp
         1, "2", "output", {"image": refs[0]}, {"image": ResultInfo()}, node_type="Test"
     )
     assert wrapper_kind == "output"
-    with cache.results.acquire_reduced(refs[0], 2) as path:
+    with cache.results.acquire_working(refs[0], formal=False) as (path, _, _):
         assert path.read_bytes() == b"original"
-    with cache.results.acquire_reduced(wrapper_refs[0], 2) as path:
+    with cache.results.acquire_working(wrapper_refs[0], formal=False) as (path, _, _):
         assert path.read_bytes() == b"original"
     assert calls == 1
     source_path.write_bytes(b"changed")
     with pytest.raises(ValueError, match="changed"):
-        with cache.results.acquire_reduced(wrapper_refs[0], 2):
+        with cache.results.acquire_working(wrapper_refs[0], formal=False):
             pytest.fail()
-    assert not list(cache.root.rglob("reduced"))
+    assert not list(cache.root.rglob("working"))
     assert cache.results.used == 0
 
 
-def test_reduced_cache_uses_leaf_kind_for_preview_reference(cache, monkeypatch):
+def test_working_cache_uses_leaf_kind_for_preview_reference(cache, monkeypatch):
     cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     calls = []
 
-    def reduce(source, destination, factor):
-        calls.append(factor)
-        destination.write_bytes(b"reduced")
+    def convert(source, destination):
+        calls.append(source)
+        destination.write_bytes(b"working")
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.reduce_fits", reduce)
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
     assert (
         cache.sync(
             CanvasSnapshot(
@@ -241,42 +239,38 @@ def test_reduced_cache_uses_leaf_kind_for_preview_reference(cache, monkeypatch):
         == 1
     )
     output = publish(cache)
-    kind, refs = cache.results.publish_references(
-        1, "2", "preview", {"image": output}, {"image": ResultInfo()}, node_type="Test"
-    )
+    kind, refs = cache.results.publish_references(1, "2", "preview", {"image": output}, {"image": ResultInfo()}, node_type="Test")
     assert kind == "preview"
     preview = refs[0]
     with cache.results.acquire_with_info(preview, formal=False) as (_, outer_kind, _):
         assert outer_kind == "preview"
-    with cache.results.acquire_reduced(preview, 2) as first:
-        assert first.read_bytes() == b"reduced"
-    expected = cache.root / "M31" / "Stretch #1" / "reduced" / str(output.generation) / "image" / "2.fits"
+    with cache.results.acquire_working(preview, formal=False) as (first, _, _):
+        assert first.read_bytes() == b"working"
+    expected = cache.root / "M31" / "Stretch #1" / "working" / str(output.generation) / "image.fits"
     assert expected.is_file()
-    with cache.results.acquire_reduced(preview, 2) as second:
+    with cache.results.acquire_working(preview, formal=False) as (second, _, _):
         assert second == expected
-    assert calls == [2]
+    assert len(calls) == 1
 
 
-def test_reduced_lease_survives_replacement_and_migration_cleans(cache, monkeypatch):
+def test_working_lease_survives_replacement_and_migration_cleans(cache, monkeypatch):
     cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    monkeypatch.setattr(
-        "astrophoto.services.nodes.results.reduce_fits", lambda source, destination, factor: destination.write_bytes(b"reduced")
-    )
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda source, destination: destination.write_bytes(b"working"))
     ref = publish(cache, b"first")
-    with cache.results.acquire_reduced(ref, 2) as reduced:
+    with cache.results.acquire_working(ref, formal=False) as (working, _, _):
         replacement = publish(cache, b"second")
-        assert reduced.read_bytes() == b"reduced"
-        assert cache.results.used == len(b"first") + len(b"second") + len(b"reduced")
-    assert not reduced.exists()
+        assert working.read_bytes() == b"working"
+        assert cache.results.used == len(b"first") + len(b"second") + len(b"working")
+    assert not working.exists()
     assert cache.results.used == len(b"second")
-    with cache.results.acquire_reduced(replacement, 2):
+    with cache.results.acquire_working(replacement, formal=False):
         pass
     assert cache.sync(snapshot("M42", "Moved", "M31")).canvas_id == 1
-    moved = cache.root / "M42" / "Moved #1" / "reduced" / str(replacement.generation) / "image" / "2.fits"
+    moved = cache.root / "M42" / "Moved #1" / "working" / str(replacement.generation) / "image.fits"
     assert moved.is_file()
-    assert cache.results.used == len(b"second") + len(b"reduced")
+    assert cache.results.used == len(b"second") + len(b"working")
     with ThreadPoolExecutor(max_workers=1) as worker:
-        with cache.results.acquire_reduced(replacement, 2):
+        with cache.results.acquire_working(replacement, formal=False):
             closed = worker.submit(cache.discard, "M42")
             with cache.results.lock:
                 assert cache.results.lock.wait_for(lambda: (1, "1") not in cache.results.nodes, timeout=2)
@@ -286,35 +280,36 @@ def test_reduced_lease_survives_replacement_and_migration_cleans(cache, monkeypa
     assert not (cache.root / "M42").exists()
 
 
-def test_reduced_budget_evicts_idle_entries_and_rejects_overflow(cache, monkeypatch):
-    cache.results.settings = CacheSettings(cache_limit_bytes=8, minimum_free_bytes=0)
-    ref = publish(cache, b"one")
-    monkeypatch.setattr(
-        "astrophoto.services.nodes.results.reduce_fits", lambda source, destination, factor: destination.write_bytes(b"12345")
-    )
-    with cache.results.acquire_reduced(ref, 2) as path:
+def test_working_budget_evicts_idle_entries_and_rejects_overflow(cache, monkeypatch):
+    cache.results.settings = CacheSettings(cache_limit_bytes=11, minimum_free_bytes=0)
+    with cache.results.begin(1, "1", "output", "multi", 6, node_type="Test") as run:
+        for port in ("a", "b"):
+            run.work.output(port, port + ".fits").write_bytes(b"one")
+    ref = run.ref("a")
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda source, destination: destination.write_bytes(b"12345"))
+    with cache.results.acquire_working(ref, formal=False) as (path, _, _):
         assert path.read_bytes() == b"12345"
     assert not list(cache.root.rglob("temp"))
-    assert cache.results.used == 8
-    with cache.results.acquire_reduced(ref, 4) as path:
+    assert cache.results.used == 11
+    with cache.results.acquire_working(run.ref("b")) as (path, _, _):
         assert path.read_bytes() == b"12345"
-    assert cache.results.used == 8
-    assert len(list((cache.root / "M31" / "Stretch #1" / "reduced").rglob("*.fits"))) == 1
-    monkeypatch.setattr("astrophoto.services.nodes.results.reduced_fits_bytes", lambda source, factor: 6)
-    monkeypatch.setattr("astrophoto.services.nodes.results.reduce_fits", lambda *args: pytest.fail("Over-budget reduction started"))
+    assert cache.results.used == 11
+    assert len(list((cache.root / "M31" / "Stretch #1" / "working").rglob("*.fits"))) == 1
+    monkeypatch.setattr("astrophoto.services.nodes.results.inspect_input", lambda path: (WorkingFrame(path, (1, 1), None), 6))
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda *args: pytest.fail("Over-budget conversion started"))
     with pytest.raises(OSError, match="Insufficient"):
-        with cache.results.acquire_reduced(ref, 8):
+        with cache.results.acquire_working(ref, formal=False):
             pytest.fail()
-    assert cache.results.used == len(b"one")
-    assert not list(cache.root.rglob("reduced"))
+    assert cache.results.used == 6
+    assert not list(cache.root.rglob("working"))
     assert not list(cache.root.rglob("temp"))
 
 
-def test_reduced_computation_does_not_hold_cache_lock(cache, monkeypatch):
+def test_working_computation_does_not_hold_cache_lock(cache, monkeypatch):
     cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     ref = publish(cache, b"source")
 
-    def reduce(source, destination, factor):
+    def convert(source, destination):
         def probe_lock():
             acquired = cache.results.lock.acquire(timeout=1)
             if acquired:
@@ -324,8 +319,100 @@ def test_reduced_computation_does_not_hold_cache_lock(cache, monkeypatch):
         with ThreadPoolExecutor(max_workers=1) as probe:
             acquired = probe.submit(probe_lock).result(timeout=2)
         assert acquired
-        destination.write_bytes(b"reduced")
+        destination.write_bytes(b"working")
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.reduce_fits", reduce)
-    with cache.results.acquire_reduced(ref, 2) as path:
-        assert path.read_bytes() == b"reduced"
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
+    with cache.results.acquire_working(ref, formal=False) as (path, _, _):
+        assert path.read_bytes() == b"working"
+
+
+def test_concurrent_conversion_publishes_one_file(cache, monkeypatch):
+    from threading import Barrier
+    from types import SimpleNamespace
+
+    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    ref = publish(cache, b"source")
+    barrier = Barrier(2)
+
+    disk = SimpleNamespace(free=10)
+    monkeypatch.setattr("astrophoto.services.nodes.results.disk_usage", lambda path: disk)
+
+    def convert(source, destination):
+        barrier.wait(timeout=5)
+        destination.write_bytes(b"ready")
+        disk.free = 0
+        barrier.wait(timeout=5)
+
+    def acquire():
+        with cache.results.acquire_working(ref) as frame:
+            return frame.path
+
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(acquire) for _ in range(2)]
+        first, second = (future.result(timeout=10) for future in futures)
+    assert first == second and first.read_bytes() == b"ready"
+    assert cache.results.used == 11 and cache.results._reserved == 0
+    assert not list(cache.root.rglob("temp"))
+
+
+def test_cancel_conversion_releases_space_and_staging(cache, monkeypatch):
+    ref = publish(cache)
+
+    def cancel():
+        raise InterruptedError("cancelled")
+
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda src, dest: dest.write_bytes(b"part"))
+    with pytest.raises(InterruptedError, match="cancelled"), cache.results.acquire_working(ref, interrupt=cancel):
+        pytest.fail()
+    assert cache.results.used == 3 and cache.results._reserved == 0
+    assert not list(cache.root.rglob("working"))
+    assert not list(cache.root.rglob("temp"))
+
+
+def test_concurrent_staging_survives_early_cleanup(cache, monkeypatch):
+    from threading import Event
+
+    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    ref = publish(cache, b"source")
+    paused, resume = Event(), Event()
+
+    def convert(source, destination):
+        if not paused.is_set():
+            paused.set()
+            assert resume.wait(timeout=5)
+        destination.write_bytes(b"ready")
+
+    def read():
+        with cache.results.acquire_working(ref) as frame:
+            return frame.path.read_bytes()
+
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(read)
+        assert paused.wait(timeout=5)
+        try:
+            assert read() == b"ready"
+        finally:
+            resume.set()
+        assert first.result(timeout=5) == b"ready"
+    assert not list(cache.root.rglob("temp"))
+
+
+def test_stage_cleanup_failure_releases_reader(cache, monkeypatch):
+    from astrophoto.storage.node_results import NodeDisk
+
+    ref = publish(cache)
+    clean = NodeDisk.clean_stage
+
+    def fail(path):
+        clean(path)
+        raise PermissionError("busy stage")
+
+    monkeypatch.setattr(NodeDisk, "clean_stage", staticmethod(fail))
+    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda src, dest: dest.write_bytes(b"ready"))
+    with pytest.raises(PermissionError, match="busy stage"), cache.results.acquire_working(ref):
+        pytest.fail()
+    publish(cache, b"next")
+    assert cache.results.used == 4 and cache.results._reserved == 0
+    assert not list(cache.root.rglob("working"))

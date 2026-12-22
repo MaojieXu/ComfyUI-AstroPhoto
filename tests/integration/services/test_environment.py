@@ -1,4 +1,5 @@
 import asyncio
+import json
 import socket
 from threading import Event
 from unittest.mock import patch
@@ -146,9 +147,8 @@ def test_environment_validation_and_failed_write(tmp_path, monkeypatch):
         {"data_home": None},
         {"mcp_port": 8188},
         {"max_edge": 128},
-        {"preview_compute_factor": 3},
-        {"preview_compute_factor": 0},
-        {"preview_compute_factor": True},
+        {"preview_compute_factor": 1},
+        {"preview_compute_factor": 2},
         {"conversion_workers": True},
     ]:
         with pytest.raises(AstroPhotoError):
@@ -246,3 +246,27 @@ def test_clean_fits_retry_rechecks_settings(make_media, tmp_path):
     with pytest.raises(AstroPhotoError, match="REVISION_CONFLICT") as error:
         retry_import(media, op, retry, caller_scope="workbench")
     assert error.value.details == {"reason": "import_settings_changed"}
+
+
+@pytest.mark.parametrize("old_value", [1, 2, None])
+def test_environment_cutover_preserves_sparse_settings_and_strict_validation(tmp_path, old_value):
+    path = tmp_path / "environment.json"
+    config = load_config()
+    env = Environment(path, config, 8188)
+    env.save(EnvironmentPatch(expected_revision=0, changes={"node_auto_preview": False, "max_edge": 1024}), None)
+    saved = json.loads(path.read_text(encoding="utf8"))
+    if old_value is not None:
+        saved["values"]["preview_compute_factor"] = old_value
+        path.write_text(json.dumps(saved), encoding="utf8")
+        with pytest.raises(ConfigurationError):
+            Environment(path, config, 8188)
+        # Model the one-time removal by the old host before starting the new one.
+        del saved["values"]["preview_compute_factor"]
+        path.write_text(json.dumps(saved), encoding="utf8")
+    view = Environment(path, config, 8188).snapshot()
+    assert view.values.max_edge == 1024 and view.values.node_auto_preview is False
+    assert "preview_compute_factor" not in view.sources
+    saved["values"]["unknown"] = True
+    path.write_text(json.dumps(saved), encoding="utf8")
+    with pytest.raises(ConfigurationError):
+        Environment(path, config, 8188)

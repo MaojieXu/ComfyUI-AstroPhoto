@@ -44,20 +44,14 @@ AMOUNT = Parameter.float(
 )
 
 
-def build_operation(sigma: float, amount: float, scale: float = 1.0) -> tuple[str, ...]:
+def build_operation(sigma: float, amount: float) -> tuple[str, ...]:
     sigma_value = ranged_number("sigma", sigma, minimum=MIN_SIGMA)
     amount_value = ranged_number("amount", amount, minimum=0.0, maximum=5.0)
-    effective_sigma = sigma_value * scale
-    return ("unsharp", repr(effective_sigma), repr(amount_value))
+    return ("unsharp", repr(sigma_value), repr(amount_value))
 
 
 def execute(ctx: NodeContext) -> None:
-    geometry = ctx.geometry[IMAGE]
-    operation = build_operation(
-        ctx[SIGMA],
-        ctx[AMOUNT],
-        min(geometry.scale_x, geometry.scale_y),
-    )
+    operation = build_operation(ctx[SIGMA], ctx[AMOUNT])
     ctx.env.run_image(
         ctx[IMAGE],
         ctx.output_path(RESULT),

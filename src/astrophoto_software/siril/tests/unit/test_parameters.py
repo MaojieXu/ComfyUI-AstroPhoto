@@ -43,3 +43,10 @@ def _arguments(tokens: Sequence[str]) -> tuple[list[str], list[str]]:
         else:
             positional.append(token)
     return positional, sorted(flags)
+
+
+def test_binning_rejects_nondivisible_input_before_launch(run_node):
+    driver = Mock(spec=SirilDriver)
+    with pytest.raises(ValueError, match="divisible"):
+        run_node(pixel_binning.NODE, driver, coefficient=3)
+    driver.run_image.assert_not_called()

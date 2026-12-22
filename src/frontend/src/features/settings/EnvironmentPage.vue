@@ -43,9 +43,9 @@ let target: ReturnType<typeof props.owner.runtimeTarget>
 function applySettings(result: ReturnType<typeof parseDetails>) {
   info.value = result
   draft.value = { ...result.values }
-  const { hover_enabled, node_auto_preview, hover_delay_ms, preview_compute_factor, max_edge } = result.values
+  const { hover_enabled, node_auto_preview, hover_delay_ms, max_edge } = result.values
   props.owner.applyPreview({
-    revision: result.revision, hover_enabled, node_auto_preview, hover_delay_ms, preview_compute_factor, max_edge,
+    revision: result.revision, hover_enabled, node_auto_preview, hover_delay_ms, max_edge,
   })
 }
 
@@ -171,7 +171,7 @@ onUnmounted(() => controller.abort())
               :tooltip="t('envHelp_' + key, { size: size(info.pixel_limit) })">
               <SingleSelect v-bind="control" size="lg" :accessible-label="t('env_' + key)"
                 :disabled="busy || (key === 'hover_delay_ms' && !draft.hover_enabled)" :model-value="String(draft[key])"
-                :options="info.choices[key].map(n => ({ name: key === 'preview_compute_factor' && n === 1 ? t('envFullResolution') : optionName(key, n), value: String(n) }))"
+                :options="info.choices[key].map(n => ({ name: optionName(key, n), value: String(n) }))"
                 @update:model-value="draft[key] = Number($event)" />
             </FormItem>
           </SettingGroup>

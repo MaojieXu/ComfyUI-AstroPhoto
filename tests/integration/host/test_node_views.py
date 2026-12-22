@@ -48,6 +48,6 @@ def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
     assert str(tmp_path) not in str(data)
     full = execute_node(batch, results, 1, "2", supplied, False)
     assert len(full.refs) == 2
-    hit = execute_node(batch, results, 1, "2", supplied, True, preview_compute_factor=1)
+    hit = execute_node(batch, results, 1, "2", supplied, True)
     assert hit == full
     assert receipt(batch, results, hit, supplied)["ports"] == [{"id": "result", "count": 2, "sequence": True}]

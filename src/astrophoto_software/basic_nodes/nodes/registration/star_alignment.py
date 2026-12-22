@@ -76,7 +76,6 @@ def execute(ctx: NodeContext) -> None:
     require_debayered(image_header)
     require_debayered(reference_header)
     result = align(image, reference)
-    ctx.output_sizes[RESULT] = ctx.geometry[REFERENCE].original_size
     output_header = ctx.env.grid_header(image_header, reference=reference_header)
     ctx.checkpoint()
     ctx.env.save(result, output_header, ctx.output_path(RESULT))

@@ -7,7 +7,6 @@ import pytest
 from tests.support.node_sdk.examples import examples, transform
 from astrophoto.node_sdk import (
     Batch,
-    Geometry,
     NodeContext,
     NumberField,
     Output,
@@ -98,10 +97,15 @@ def test_regions_declaration_selector_and_projection() -> None:
     definition = replace(transform, parameters=(regions,), components=(view, selector))
     for entry in register(replace(examples, nodes=(definition,))):
         assert resolve_components(entry.node) == (view, selector)
-        assert view_schema(entry)["controls"] == [{
-            "id": "regions", "kind": "regions", "view": "0", "relativeTo": "image",
-            "regions": {"grid": None, "defaultSize": [32, 32], "overrides": {}, "indicators": []},
-        }]
+        assert view_schema(entry)["controls"] == [
+            {
+                "id": "regions",
+                "kind": "regions",
+                "view": "0",
+                "relativeTo": "image",
+                "regions": {"grid": None, "defaultSize": [32, 32], "overrides": {}, "indicators": []},
+            }
+        ]
     with pytest.raises(ValueError, match="region control"):
         replace(definition, components=(view, replace(selector, overrides=(("alias", regions),))))
 
@@ -109,17 +113,11 @@ def test_regions_declaration_selector_and_projection() -> None:
         replace(transform, parameters=(regions,), components=(view, RectSelector(view, regions)))
 
 
-def test_geometry_scale_and_context_default() -> None:
-    geometry = Geometry((32, 20), (16, 15))
-    assert (geometry.scale_x, geometry.scale_y) == (0.5, 0.75)
-    assert geometry.map_rect((4, 5, 8, 6)) == (2, 3, 4, 6)
-    with pytest.raises(ValueError, match="outside"):
-        geometry.map_rect((28, 0, 5, 1))
-    ctx = NodeContext({}, {}, None, 1, lambda: None)
-    ctx.geometry[transform.inputs[0]] = geometry
-    empty = NodeContext({}, {}, None, 1, lambda: None)
-    assert empty.geometry == {}
-    assert empty.original_regions == {}
+def test_input_sizes_are_local_to_the_context() -> None:
+    ctx = NodeContext({}, {}, None, lambda: None)
+    ctx.input_sizes[transform.inputs[0]] = (32, 20)
+    empty = NodeContext({}, {}, None, lambda: None)
+    assert empty.input_sizes == {}
     assert empty.region_report == []
     assert empty.sampling_size is None
 
@@ -176,9 +174,12 @@ def test_grouped_select_and_toggle_dependency() -> None:
     definition = replace(transform, parameters=(mode, flag), components=(select, Toggle(flag)))
     for entry in register(replace(examples, nodes=(definition,))):
         assert view_schema(entry)["controls"][0] == {
-            "kind": "select", "id": "mode", "group": {"en": "Sample", "zh": "采样"},
+            "kind": "select",
+            "id": "mode",
+            "group": {"en": "Sample", "zh": "采样"},
             "optionLabels": [{"value": "a", "en": "A", "zh": "甲"}, {"value": "b", "en": "B", "zh": "乙"}],
-            "segmented": True, "visibleWhen": {"field": "flag", "values": [True]},
+            "segmented": True,
+            "visibleWhen": {"field": "flag", "values": [True]},
         }
     with pytest.raises(ValueError, match="Option labels"):
         replace(definition, components=(replace(select, labels=(LABEL,)),))

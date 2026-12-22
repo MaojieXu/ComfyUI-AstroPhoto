@@ -9,7 +9,8 @@ import { required, type Args } from './graph'
 
 export function nodePreviewBridge(host: Host, definitions: ReadonlyMap<string, Definition>, scope: () => Promise<number>,
   display: (id: string) => void) {
-  const jobs = new Map<string, { status: 'running' | 'failed' }>()
+  type Job = { status: 'running' | 'failed'; generation?: number }
+  const jobs = new Map<string, Job>()
   host.api.addEventListener('reconnecting', () => jobs.clear())
   return async (op: string, args: Args) => {
     const app = required(window.app, 'GRAPH_BUSY')
@@ -47,10 +48,11 @@ export function nodePreviewBridge(host: Host, definitions: ReadonlyMap<string, D
     }
     const statusKey = (item: ReturnType<typeof target>) => JSON.stringify(prompt(item))
     function resolve(item: ReturnType<typeof target>) {
+      const job = jobs.size ? jobs.get(statusKey(item)) : undefined
+      if (job && (!item.ref || item.ref.generation === job.generation))
+        throw new Error(job.status === 'running' ? 'PREVIEW_RUNNING' : 'PREVIEW_FAILED')
       if (item.ref) return item.ref
-      const status = jobs.get(statusKey(item))?.status
-      throw new Error(status === 'running' ? 'PREVIEW_RUNNING' : status === 'failed' ? 'PREVIEW_FAILED'
-        : hasPreviewReceipt(item.node) ? 'PREVIEW_STALE' : 'PREVIEW_NOT_READY')
+      throw new Error(hasPreviewReceipt(item.node) ? 'PREVIEW_STALE' : 'PREVIEW_NOT_READY')
     }
     if (op !== 'refresh_preview') {
       return { ok: true, data: { sources: after ? [resolve(before), resolve(after)] : [resolve(before)] } }
@@ -59,7 +61,7 @@ export function nodePreviewBridge(host: Host, definitions: ReadonlyMap<string, D
     const body = prompt(before)
     const key = JSON.stringify(body)
     if (jobs.get(key)?.status === 'running') return { ok: true, data: { status: 'running' } }
-    const job: { status: 'running' | 'failed' } = { status: 'running' }
+    const job: Job = { status: 'running', generation: before.ref?.generation }
     jobs.set(key, job)
     void runTrial(host.api, body, AbortSignal.timeout(180000)).then(({ results }) => {
       if (jobs.get(key) !== job) return

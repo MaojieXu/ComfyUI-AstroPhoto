@@ -1,4 +1,4 @@
-"""Check Gaussian spatial filtering, preview scaling, and execution guards."""
+"""Check Gaussian spatial filtering, input parameters, and execution guards."""
 
 import numpy as np
 import pytest
@@ -38,13 +38,13 @@ def test_gaussian_filters_rgb_planes_independently_without_clipping():
     assert actual[2, 4, 4] > 7.0
 
 
-def test_execute_scales_gaussian_radius_with_preview(run_detail):
+def test_execute_preserves_gaussian_parameter(run_detail):
     pixels = np.random.default_rng(7).normal(size=(11, 11)).astype(np.float32)
 
-    preview = run_detail(gaussian_denoise, pixels, scale_x=0.5, scale_y=0.5)
+    actual = run_detail(gaussian_denoise, pixels, sigma=2.0)
 
-    np.testing.assert_allclose(preview, process(pixels, 0.8, 0.5), rtol=0, atol=1e-6)
-    assert not np.allclose(preview, process(pixels, 0.8))
+    np.testing.assert_allclose(actual, process(pixels, 2.0), rtol=0, atol=1e-6)
+    assert not np.allclose(actual, process(pixels, 1.0))
 
 
 def test_execute_rejects_nonfinite_pixels(run_detail):

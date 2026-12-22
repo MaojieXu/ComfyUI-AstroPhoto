@@ -53,9 +53,6 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
     layout = view_schema(entry)
     resource = definition.resource is not None
 
-    def preview_factor() -> int:
-        return app.environment.saved.values.preview_compute_factor if app.environment else 2
-
     # ComfyUI skips native widget checks for every argument accepted by **kwargs.
     def validate_software(cls: type[io.ComfyNode], astrophoto_canvas_id: int = 0) -> bool | str:
         return app.software.enabled(entry.bundle) or f"Software disabled or unavailable: {entry.bundle.id}. Check Settings > Software."
@@ -113,10 +110,8 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                 params += (app.software.program(entry.bundle),)
             if kwargs.get("astrophoto_readonly"):
                 params += ("readonly",)
-            if kwargs.get("astrophoto_preview"):
-                params += (preview_factor(),)
-                if entry.batch:
-                    params += (kwargs.get("astrophoto_frame", -1),)
+            if kwargs.get("astrophoto_preview") and entry.batch:
+                params += (kwargs.get("astrophoto_frame", -1),)
             return app.node_cache.results.fingerprint(
                 kwargs["astrophoto_canvas_id"],
                 cls.hidden.unique_id.replace(":", "."),
@@ -165,7 +160,6 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                         trial,
                         throw_exception_if_processing_interrupted,
                         media,
-                        preview_compute_factor=preview_factor() if trial else 1,
                         readonly=bool(trial and kwargs.get("astrophoto_readonly")),
                         program=app.software.program(entry.bundle) if entry.bundle.external else None,
                     )

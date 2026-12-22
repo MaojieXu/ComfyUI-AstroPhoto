@@ -1,10 +1,10 @@
-"""Validate original-pixel selections and map them to the delivered FITS grid."""
+"""Parse selections in the input FITS pixel grid."""
 
 from json import loads
 from math import isfinite
 from typing import Literal, overload
 
-from ....node_sdk import Geometry, Points, Rect, Region, Regions
+from ....node_sdk import Points, Rect, Region, Regions
 
 Selection = Rect | Points | Regions
 
@@ -94,21 +94,7 @@ def parse_selection(kind: Literal["rect", "points", "regions"], value: object) -
     return tuple(_region(region) for region in decoded)
 
 
-def map_rect(rect: Rect, geometry: Geometry) -> Rect:
-    return geometry.map_rect(rect)
-
-
-def map_regions(regions: Regions, geometry: Geometry) -> Regions:
-    mapped: list[Region] = []
-    for region in regions:
-        x, y, width, height = map_rect((region.x, region.y, region.width, region.height), geometry)
-        mapped.append(Region(x, y, width, height, region.enabled, region.override))
-    return tuple(mapped)
-
-
-def map_points(points: Points, geometry: Geometry) -> Points:
-    width, height = geometry.original_size
-    current_width, current_height = geometry.current_size
-    if any(x >= width or y >= height for x, y in points):
-        raise ValueError("Point outside the original image")
-    return tuple(((2 * x + 1) * current_width // (2 * width), (2 * y + 1) * current_height // (2 * height)) for x, y in points)
+def check_rect(rect: Rect, size: tuple[int, int]) -> None:
+    x, y, width, height = rect
+    if x + width > size[0] or y + height > size[1]:
+        raise ValueError("Rectangle outside the original image")

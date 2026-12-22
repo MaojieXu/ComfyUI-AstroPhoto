@@ -19,7 +19,6 @@ def _context(tmp_path, pixels, region, *, bayer=False):
         {white_balance.IMAGE: source, white_balance.NEUTRAL_REFERENCE: region},
         {white_balance.RESULT: (tmp_path / "output.fits",)},
         BasicNodesEnvironment(),
-        1,
         lambda: None,
     )
 

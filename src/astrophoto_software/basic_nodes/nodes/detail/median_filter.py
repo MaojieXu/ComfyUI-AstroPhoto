@@ -18,13 +18,10 @@ SIZE = Parameter.choice(
 )
 
 
-def process(pixels: Pixels, size: int, scale: float = 1.0) -> Pixels:
+def process(pixels: Pixels, size: int) -> Pixels:
     from scipy.ndimage import median_filter
 
-    radius = (size - 1) // 2
-    scaled_radius = max(1, round(radius * scale))
-    kernel_size = 2 * scaled_radius + 1
-    filtered = median_filter(pixels, size=kernel_size, axes=(-2, -1))
+    filtered = median_filter(pixels, size=size, axes=(-2, -1))
     return np.asarray(filtered, dtype=np.float32)
 
 
@@ -32,8 +29,7 @@ def execute(ctx: NodeContext) -> None:
     pixels, header = ctx.env.load(ctx[IMAGE])
     require_debayered(header)
     require_finite(pixels)
-    geometry = ctx.geometry[IMAGE]
-    result = process(pixels, int(ctx[SIZE]), min(geometry.scale_x, geometry.scale_y))
+    result = process(pixels, int(ctx[SIZE]))
     ctx.env.save(result, header, ctx.output_path(RESULT))
 
 

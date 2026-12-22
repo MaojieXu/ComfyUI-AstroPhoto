@@ -9,7 +9,7 @@ from numpy.typing import NDArray
 
 from astrophoto.services.media.pixels import PixelFrame
 from astrophoto.services.nodes.preview.display import render_pixels
-from astrophoto.services.nodes.preview.frames import image_size, integer_range, reduce_fits
+from astrophoto.services.nodes.preview.frames import image_size, integer_range, convert_fits
 
 fits = import_module("astropy.io.fits")
 WCS = import_module("astropy.wcs").WCS
@@ -25,23 +25,22 @@ def write_scaled_integer(path: Path, pixels: NDArray[np.int16], header: Any, sca
     write(path)
 
 
-@pytest.mark.parametrize("factor", [1, 2])
-def test_working_float_preserves_signed_and_hdr_samples(tmp_path: Path, factor: int) -> None:
+def test_working_float_preserves_signed_and_hdr_samples(tmp_path: Path) -> None:
     original = tmp_path / "hdr.fits"
     working = tmp_path / "working.fits"
     pixels = np.broadcast_to(np.array([-0.25, 0.5, 1.75])[:, None, None], (3, 6, 8))
     write_fits(original, pixels)
-    reduce_fits(original, working, factor)
+    convert_fits(original, working)
     data, header = read_fits(working, header=True)
     assert header["BITPIX"] == -32
-    np.testing.assert_allclose(data, pixels[:, ::factor, ::factor])
+    np.testing.assert_allclose(data, pixels)
 
 
 def test_calibration_and_blank_survive_conversion(tmp_path: Path) -> None:
     original = tmp_path / "calibrated.fits"
     working = tmp_path / "working.fits"
     write_scaled_integer(original, np.array([[-60, 1, -1]], dtype=np.int16), fits.Header({"BLANK": -1, "BUNIT": "K"}), 2)
-    reduce_fits(original, working, 1)
+    convert_fits(original, working)
     data, header = read_fits(working, header=True)
     assert header["BITPIX"] == -32 and header["BUNIT"] == "K"
     assert not {"BZERO", "BSCALE", "BLANK"}.intersection(header)
@@ -52,7 +51,7 @@ def test_physical_unit_prevents_unsigned_normalization(tmp_path: Path) -> None:
     original = tmp_path / "temperature.fits"
     working = tmp_path / "working.fits"
     write_fits(original, np.array([[1, 32768]], dtype=np.uint16), header=fits.Header({"BUNIT": "K"}))
-    reduce_fits(original, working, 1)
+    convert_fits(original, working)
     data, header = read_fits(working, header=True)
     assert header["BUNIT"] == "K"
     np.testing.assert_array_equal(data, [[1, 32768]])
@@ -107,7 +106,7 @@ def test_shared_baseline_and_channel_mismatch(tmp_path: Path, mode: str, backgro
 
 
 @pytest.mark.parametrize(("pattern", "period"), [("RGGB", 2), ("GRBGGB" * 6, 6)])
-def test_reduce_fits_preserves_cfa_physical_values_nan_and_wcs(tmp_path: Path, pattern: str, period: int) -> None:
+def test_convert_fits_preserves_cfa_physical_values_nan_and_wcs(tmp_path: Path, pattern: str, period: int) -> None:
     source = tmp_path / "cfa.fits"
     destination = tmp_path / "preview.fits"
     phases = np.arange(period**2, dtype=np.int16).reshape(period, period)
@@ -131,35 +130,36 @@ def test_reduce_fits_preserves_cfa_physical_values_nan_and_wcs(tmp_path: Path, p
         }
     )
     write_scaled_integer(source, raw, header, 3)
-    reduce_fits(source, destination, 2)
+    convert_fits(source, destination)
 
     assert image_size(source) == (4 * period, 2 * period)
-    assert image_size(destination) == (2 * period, period)
-    data, reduced_header = read_fits(destination, header=True)
-    assert reduced_header["BITPIX"] == -32
-    assert reduced_header["ROWORDER"] == "TOP-DOWN"
-    assert reduced_header["BAYERPAT"] == pattern
-    assert not {"BSCALE", "BZERO", "BLANK"}.intersection(reduced_header)
-    expected = np.tile(phases.astype(np.float32) * 3 + 100, (1, 2))
-    expected[0, ::period] = np.nan
+    assert image_size(destination) == image_size(source)
+    data, working_header = read_fits(destination, header=True)
+    assert working_header["BITPIX"] == -32
+    assert working_header["ROWORDER"] == "TOP-DOWN"
+    assert working_header["BAYERPAT"] == pattern
+    assert not {"BSCALE", "BZERO", "BLANK"}.intersection(working_header)
+    expected = raw.astype(np.float32) * 3 + 100
+    expected[raw == -1] = np.nan
     np.testing.assert_array_equal(data, expected)
     world_before = WCS(header).pixel_to_world_values(2.5, 0.5)
-    world_after = WCS(reduced_header).pixel_to_world_values(1, 0)
+    world_after = WCS(working_header).pixel_to_world_values(2.5, 0.5)
     np.testing.assert_allclose(world_after, world_before, atol=1e-10, rtol=0)
 
 
-def test_reduce_float_rgb_ignores_nonfinite_neighbors(tmp_path: Path) -> None:
+def test_convert_float_rgb_preserves_grid_with_nonfinite_neighbors(tmp_path: Path) -> None:
     source = tmp_path / "rgb.fits"
     destination = tmp_path / "preview.fits"
     mono = np.array([[0.25, np.nan], [np.inf, 0.25]], dtype=np.float32)
     write_fits(source, np.stack([mono, mono * 2, np.full_like(mono, np.nan)]))
-    reduce_fits(source, destination, 2)
+    convert_fits(source, destination)
 
     data, _ = read_fits(destination, header=True)
     np.testing.assert_array_equal(data[:, 0, 0], [0.25, 0.5, np.nan])
     frame, _ = render_pixels(destination, mode="none", linked=False)
-    assert (frame.width, frame.height, frame.channels) == (1, 1, 3)
-    np.testing.assert_array_equal(decode(frame)[0, 0], [16384, 32768, 0])
+    assert (frame.width, frame.height, frame.channels) == (2, 2, 3)
+    np.testing.assert_array_equal(decode(frame)[1, 0], [16384, 32768, 0])
+    np.testing.assert_array_equal(decode(frame)[0, 0], [0, 0, 0])
 
 
 @pytest.mark.parametrize(
@@ -175,7 +175,7 @@ def test_physical_integer_domain_is_not_a_float_display_default(bits, scale, zer
     assert integer_range(fits.Header({"BITPIX": bits, "BSCALE": scale, "BZERO": zero})) == expected
 
 
-def test_unsigned_display_and_fractional_wcs_strides(tmp_path: Path) -> None:
+def test_unsigned_display_and_unchanged_wcs(tmp_path: Path) -> None:
     source = tmp_path / "unsigned.fits"
     destination = tmp_path / "preview.fits"
     data = np.tile(np.array([0, 16384, 32768, 49152, 65535], dtype=np.uint16), (7, 1))
@@ -187,11 +187,9 @@ def test_unsigned_display_and_fractional_wcs_strides(tmp_path: Path) -> None:
     assert (frame.width, frame.height, frame.channels) == (5, 7, 1)
     np.testing.assert_array_equal(decode(frame)[0], [0, 16384, 32768, 49152, 65535])
 
-    wcs_warning: type[Warning] = import_module("astropy.utils.exceptions").AstropyUserWarning
-    with pytest.warns(wcs_warning, match=r"NAXIS\d+ attribute is not updated"):
-        reduce_fits(source, destination, 2)
-    assert image_size(destination) == (2, 4)
-    _, reduced_header = read_fits(destination, header=True)
+    convert_fits(source, destination)
+    assert image_size(destination) == (5, 7)
+    _, working_header = read_fits(destination, header=True)
     world_before = WCS(header).pixel_to_world_values(3.25, 2.125)
-    world_after = WCS(reduced_header).pixel_to_world_values(1, 1)
+    world_after = WCS(working_header).pixel_to_world_values(3.25, 2.125)
     np.testing.assert_allclose(world_after, world_before, atol=1e-10, rtol=0)

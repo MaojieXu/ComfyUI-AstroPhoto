@@ -101,7 +101,6 @@ def test_image_math_execute_and_declaration():
         values={LEFT: left_path, RIGHT: right_path, OPERATION: "add"},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

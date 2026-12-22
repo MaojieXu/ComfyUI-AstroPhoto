@@ -37,7 +37,6 @@ def _context(env):
         values={RED: Path("red.fits"), GREEN: Path("green.fits"), BLUE: Path("blue.fits")},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

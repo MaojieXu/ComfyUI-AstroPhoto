@@ -8,12 +8,10 @@ import imagecodecs
 import numpy as np
 from numpy.typing import NDArray
 
-from ....node_sdk import Geometry
 from ....schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview, PreviewImage
 from ..results import Kind, NodeResult, NodeResults, ResultInfo
 from .display import _TARGETS, _display_scale, _planes
 from .frames import ImageHDU, default_display_range, open_image
-from .geometry import map_rect
 from .stretch import LINEAR, ChannelStretch, render_panel, statistics
 
 type Size = tuple[int, int]
@@ -44,18 +42,11 @@ class Frame:
         return self.hdu.shape[-1], self.hdu.shape[-2]
 
     @property
-    def original(self) -> Size:
-        return self.info.original_size or self.size
-
-    @property
     def top_down(self) -> bool:
         return str(self.hdu.header.get("ROWORDER", "")).strip().upper() == "TOP-DOWN"
 
     def bounds(self) -> tuple[float, float]:
         return self.info.display_range or default_display_range(self.hdu.header)
-
-    def map(self, rect: Rect) -> Rect:
-        return map_rect(rect, Geometry(self.original, self.size))
 
 
 def observe(
@@ -89,11 +80,10 @@ def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tupl
     if isinstance(request, ComparePreview):
         second = frames[1]
         if scale == "matched":
-            if first.original != second.original or first.info.placement != second.info.placement:
+            if first.size != second.size or first.info.placement != second.info.placement:
                 raise ValueError("PREVIEW_GEOMETRY_MISMATCH")
-            selection = crop(first.original, request.center, request.size)
-            left, right = first.map(selection), second.map(selection)
-            size = fit((min(left[2], right[2]), min(left[3], right[3])), request.max_edge)
+            left = right = crop(first.size, request.center, request.size)
+            size = fit(left[2:], request.max_edge)
             sizes = size, size
         else:
             left, right = (crop(frame.size, request.center, request.size) for frame in frames)
@@ -112,11 +102,7 @@ def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tupl
             size = fit(first.size, request.tile_size)
             panels.append((first, rect, size, "overview", (2 * panels[0][2][0], panels[0][2][1])))
     elif isinstance(request, CropPreview):
-        rect = (
-            first.map(crop(first.original, request.center, request.size))
-            if scale == "matched"
-            else crop(first.size, request.center, request.size)
-        )
+        rect = crop(first.size, request.center, request.size)
         size = fit(rect[2:], request.max_edge) if scale == "matched" else rect[2:]
         panels = [(first, rect, size, "image", (0, 0))]
     else:
@@ -149,7 +135,7 @@ def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tupl
                 frame=int(frame_index) if separator else 0,
                 generation=frame.ref.generation,
                 kind=frame.kind,
-                original_size=frame.original,
+                original_size=frame.size,
                 source_size=frame.size,
                 region=rect,
                 image_size=size,

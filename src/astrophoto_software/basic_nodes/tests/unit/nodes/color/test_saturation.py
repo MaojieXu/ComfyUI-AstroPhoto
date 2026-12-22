@@ -36,7 +36,6 @@ def _context(env, saturation=1.0):
         values={IMAGE: Path("input.fits"), SATURATION: saturation},
         paths={RESULT: (Path("result.fits"),)},
         env=env,
-        compute_factor=1,
         checkpoint=lambda: None,
     )
 

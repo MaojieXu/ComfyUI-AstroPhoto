@@ -12,33 +12,24 @@ type StorageStatus = { reason_code?: string | null } & (
 
 type Capability = { available: boolean; reason_code?: string | null }
 
-export const previewFactors = [1, 2, 4, 8, 16, 32] as const
-export type PreviewComputeFactor = typeof previewFactors[number]
-
 export interface PreviewPreferences {
   revision: number
   node_auto_preview: boolean
   hover_enabled: boolean
   hover_delay_ms: number
-  preview_compute_factor: number
   max_edge: number
-}
-
-function isPreviewComputeFactor(value: unknown): value is PreviewComputeFactor {
-  return previewFactors.some(factor => factor === value)
 }
 
 function parsePreview(value: unknown): PreviewPreferences {
   if (!isRecord(value) || typeof value.revision !== 'number' || typeof value.hover_enabled !== 'boolean'
     || typeof value.node_auto_preview !== 'boolean'
-    || typeof value.hover_delay_ms !== 'number' || !isPreviewComputeFactor(value.preview_compute_factor)
+    || typeof value.hover_delay_ms !== 'number'
     || typeof value.max_edge !== 'number') throw new TypeError('Invalid preview preferences')
   return {
     revision: value.revision,
     hover_enabled: value.hover_enabled,
     node_auto_preview: value.node_auto_preview,
     hover_delay_ms: value.hover_delay_ms,
-    preview_compute_factor: value.preview_compute_factor,
     max_edge: value.max_edge,
   }
 }

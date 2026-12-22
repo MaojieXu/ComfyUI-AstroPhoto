@@ -42,7 +42,6 @@ def snapshot[T](app: Application[T], mcp: McpStatus, groups: tuple[str, ...] = (
             hover_enabled=current.values.hover_enabled,
             node_auto_preview=current.values.node_auto_preview,
             hover_delay_ms=current.values.hover_delay_ms,
-            preview_compute_factor=current.values.preview_compute_factor,
             max_edge=current.values.max_edge,
         )
     return Status(preview=preview, status=overall, runtime_id=app.runtime.runtime_id, storage=storage, mcp=mcp, capabilities=capabilities)

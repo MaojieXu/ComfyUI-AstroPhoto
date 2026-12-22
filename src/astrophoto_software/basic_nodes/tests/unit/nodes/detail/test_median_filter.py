@@ -1,4 +1,4 @@
-"""Check spatial median filtering, preview scaling, and execution guards."""
+"""Check spatial median filtering, input parameters, and execution guards."""
 
 import numpy as np
 import pytest
@@ -32,13 +32,13 @@ def test_median_filter_matches_independent_spatial_windows():
     assert actual.max() > 1.0
 
 
-def test_execute_scales_median_radius_with_preview(run_detail):
+def test_execute_preserves_median_parameter(run_detail):
     pixels = np.random.default_rng(11).integers(-3, 10, size=(9, 9)).astype(np.float32)
 
-    preview = run_detail(median_filter, pixels, scale_x=0.5, scale_y=0.5, size="7")
+    actual = run_detail(median_filter, pixels, size="7")
 
-    np.testing.assert_array_equal(preview, process(pixels, 5))
-    assert not np.array_equal(preview, process(pixels, 7))
+    np.testing.assert_array_equal(actual, process(pixels, 7))
+    assert not np.array_equal(actual, process(pixels, 5))
 
 
 def test_execute_rejects_nonfinite_pixels(run_detail):
