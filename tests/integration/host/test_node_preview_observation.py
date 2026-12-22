@@ -24,7 +24,7 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
     try:
         canvas = cache.sync(CanvasSnapshot(canvas="Preview", nodes=[CacheNode(name="Test", id="1", type="Test")])).canvas_id
         with cache.results.begin(canvas, "1", "preview", (), 0, node_type="Test") as run:
-            fits.writeto(run.work.output("image", "frame.fits"), np.array([[0, 1], [1, 0]], dtype=np.float32))
+            fits.writeto(run.work.output("image", "frame.fits"), np.array([[0, 1], [1, 1 / 65535]], dtype=np.float32))
         png, panels = observe(cache.results, [run.ref("image")], FullPreview(canvas_id=canvas, node_id=1, stretch="none"))
         entry = Entry(
             name="call_tool",
@@ -37,8 +37,8 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
         image = reply.content[0]
         assert image.type == "image" and image.mime_type == "image/png"
         with Image.open(BytesIO(b64decode(image.data))) as decoded:
-            assert decoded.format == "PNG"
-            np.testing.assert_array_equal(np.asarray(decoded), [[255, 0], [0, 255]])
+            assert decoded.format == "PNG" and png[24] == 16
+            np.testing.assert_array_equal(np.asarray(decoded), [[65535, 1], [0, 65535]])
     finally:
         cache.close()
 
@@ -57,7 +57,7 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
         ]
         image, panels = _observe(frames[:1], CropPreview(canvas_id=1, node_id=1, center=[0, 0], size=[4, 4], stretch="none"))
         assert panels[0].region == (0, 0, 4, 4)
-        np.testing.assert_array_equal(np.asarray(image), np.rint(source[:4, :4] * 255).astype(np.uint8))
+        np.testing.assert_array_equal(np.asarray(image), np.rint(source[:4, :4].astype(np.float64) * 65535).astype(np.uint16))
         for scale, expected in (("native", (8, 4)), ("matched", (4, 2))):
             image, panels = _observe(
                 frames,
@@ -70,10 +70,10 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
                     stretch="none",
                 ),
             )
-            assert image.size == expected
+            assert image.shape[1::-1] == expected
             assert [panel.panel for panel in panels] == ["before", "after"]
         image, panels = _observe(frames[:1], InspectPreview(canvas_id=1, node_id=1, tile_size=2, layout="grid_3x3"))
-        assert image.size == (6, 6)
+        assert image.shape[1::-1] == (6, 6)
         assert panels[-1].region == (6, 6, 2, 2)
 
 
@@ -100,7 +100,7 @@ def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch):
         )
         left, right = np.split(np.asarray(image), 2, axis=1)
         np.testing.assert_allclose(left, right, atol=1)
-        assert right.max() == 255
+        assert right.max() == 65535
 
 
 @pytest.mark.parametrize(("factor", "origin", "expected"), [(2, 3, 1), (4, 3, 0), (2, 7, 3), (4, 7, 1)])
@@ -125,4 +125,4 @@ def test_matched_crop_preserves_coverage_and_returns_public_sequence_port(tmp_pa
         assert panels[0].region == (expected, expected, 1, 1)
         assert panels[0].port == "result" and panels[0].frame == 2
         assert panels[0].generation == 5
-        assert img.getpixel((0, 0)) == round(float(pixels[expected, expected]) * 255)
+        assert img[0, 0] == round(float(pixels[expected, expected]) * 65535)

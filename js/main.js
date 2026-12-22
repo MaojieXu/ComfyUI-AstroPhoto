@@ -3770,16 +3770,22 @@ var lc = ["aria-label"], uc = /* @__PURE__ */ B({
 		function a(e, { width: t, height: n, channels: i, data: a }) {
 			try {
 				e.width !== t && (e.width = t), e.height !== n && (e.height = n);
-				let r = e.getContext("2d", { alpha: !1 });
-				if (!r) throw Error("CANVAS_CONTEXT_UNAVAILABLE");
-				let o = r.createImageData(t, Math.min(n, 256)), s = o.data, c = 0;
-				for (let e = 0; e < n; e += o.height) {
-					let l = Math.min(o.height, n - e), u = l * t * 4;
-					for (let e = 0; e < u; e += 4) {
-						let t = a[c++];
-						s[e] = t, s[e + 1] = i === 1 ? t : a[c++], s[e + 2] = i === 1 ? t : a[c++], s[e + 3] = 255;
+				let r = a instanceof Uint16Array, o = { colorType: r ? "float16" : "unorm8" }, s = e.getContext("2d", {
+					alpha: !1,
+					...o
+				});
+				if (!s) throw Error("CANVAS_CONTEXT_UNAVAILABLE");
+				if (r && s.getContextAttributes().colorType !== "float16") throw Error("FLOAT16_CANVAS_UNAVAILABLE");
+				let c = s.createImageData(t, Math.min(n, 256), { pixelFormat: r ? "rgba-float16" : "rgba-unorm8" }), l = c.data;
+				if (r && l.BYTES_PER_ELEMENT !== 2) throw Error("FLOAT16_IMAGE_DATA_UNAVAILABLE");
+				let u = r ? 1 / 65535 : 1, d = 0;
+				for (let e = 0; e < n; e += c.height) {
+					let o = Math.min(c.height, n - e), f = o * t * 4;
+					for (let e = 0; e < f; e += 4) {
+						let t = a[d++] * u;
+						l[e] = t, l[e + 1] = i === 1 ? t : a[d++] * u, l[e + 2] = i === 1 ? t : a[d++] * u, l[e + 3] = r ? 1 : 255;
 					}
-					r.putImageData(o, 0, e, 0, 0, t, l);
+					s.putImageData(c, 0, e, 0, 0, t, o);
 				}
 			} catch {
 				r("error");
@@ -31711,14 +31717,15 @@ function GP(e) {
 	});
 }
 // src/api/pixelFrame.ts
-function KP({ buffer: e, headers: t }) {
-	let n = Number(t.get("X-AstroPhoto-Width")), r = Number(t.get("X-AstroPhoto-Height")), i = Number(t.get("X-AstroPhoto-Channels"));
-	if (t.get("Content-Type")?.split(";")[0]?.trim() !== "application/octet-stream" || !Number.isSafeInteger(n) || n < 1 || !Number.isSafeInteger(r) || r < 1 || i !== 1 && i !== 3 || e.byteLength !== n * r * i) throw TypeError("Invalid preview pixels");
+function KP({ buffer: e, headers: t }, n = !1) {
+	let r = Number(t.get("X-AstroPhoto-Width")), i = Number(t.get("X-AstroPhoto-Height")), a = Number(t.get("X-AstroPhoto-Channels"));
+	if (n && t.get("X-AstroPhoto-Pixel-Format") !== "uint16le") throw TypeError("Expected 16-bit node pixels");
+	if (t.get("Content-Type")?.split(";")[0]?.trim() !== "application/octet-stream" || !Number.isSafeInteger(r) || r < 1 || !Number.isSafeInteger(i) || i < 1 || a !== 1 && a !== 3 || e.byteLength !== r * i * a * (n ? 2 : 1)) throw TypeError("Invalid preview pixels");
 	return {
-		width: n,
-		height: r,
-		channels: i,
-		data: new Uint8Array(e)
+		width: r,
+		height: i,
+		channels: a,
+		data: n ? new Uint16Array(e) : new Uint8Array(e)
 	};
 }
 // src/host/nodeRender.ts
@@ -31759,7 +31766,7 @@ function XP(e, t, n) {
 async function ZP(e, t, n, r, i, a, o) {
 	let s = await e(t, n, r, i, a);
 	a.throwIfAborted();
-	let c = KP(s), { headers: l } = s, u = (e) => {
+	let c = KP(s, !0), { headers: l } = s, u = (e) => {
 		let t = Number(l.get("X-AstroPhoto-" + e));
 		if (!Number.isSafeInteger(t) || t < 1) throw Error("Invalid frame dimensions");
 		return t;

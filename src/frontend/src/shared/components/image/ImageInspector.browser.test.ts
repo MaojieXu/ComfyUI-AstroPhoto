@@ -60,9 +60,9 @@ function picture(
   height = 1,
   overrides: Partial<Picture> = {},
 ): Picture {
-  const data = new Uint8Array(width * height * 3)
+  const data = new Uint16Array(width * height * 3)
   for (let index = 0; index < width * height; index++) {
-    data.set(colors[Math.min(index, colors.length - 1)]!, index * 3)
+    data.set(colors[Math.min(index, colors.length - 1)]!.map(value => value * 257), index * 3)
   }
   return {
     width, height, channels: 3, data,
@@ -113,6 +113,8 @@ async function mountPreview({
     const ratio = dialog.querySelector<HTMLElement>('.view-footer .zoom button:nth-child(2)')?.textContent?.trim()
     return width > 0 && /^(?:\d+:1|1:\d+)$/.test(ratio ?? '')
   }).toBe(true)
+  // The initial ResizeObserver callback updates the zoom button's accessible name.
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
   return dialog
 }
 

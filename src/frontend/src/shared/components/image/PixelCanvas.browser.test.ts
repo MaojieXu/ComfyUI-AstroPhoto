@@ -36,6 +36,21 @@ it('reports a missing canvas context', async () => {
   wrapper.unmount()
 })
 
+it('preserves distinct gray and RGB levels within one 8-bit interval', async () => {
+  const data = new Uint16Array([6554, 6586, 6619, 6652])
+  const wrapper = mount(PixelCanvas, { props: { frame: { width: 4, height: 1, channels: 1, data } } })
+  const ctx = wrapper.get('canvas').element.getContext('2d')!
+  const read = () => Array.from(ctx.getImageData(0, 0, 4, 1, { pixelFormat: 'rgba-float16' }).data)
+  expect(wrapper.emitted('error')).toBeUndefined()
+  expect(new Set(read().filter((_, i) => i % 4 === 0)).size).toBe(4)
+  const rgb = new Uint16Array(12)
+  rgb.set(data.subarray(0, 3))
+  await wrapper.setProps({ frame: { width: 4, height: 1, channels: 3, data: rgb } })
+  expect(new Set(read().slice(0, 3)).size).toBe(3)
+  expect(read()[3]).toBe(1)
+  wrapper.unmount()
+})
+
 it('reports a createImageData failure', async () => {
   vi.spyOn(CanvasRenderingContext2D.prototype, 'createImageData').mockImplementation(() => {
     throw new Error('createImageData failed')

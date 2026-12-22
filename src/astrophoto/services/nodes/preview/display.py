@@ -3,12 +3,10 @@
 from math import isfinite
 from pathlib import Path
 
-from PIL import Image
-
 from ....node_sdk.samples import SampleScale, sample_scale
 from ...media.pixels import PixelFrame
 from .frames import Header, ImageHDU, default_display_range, open_image
-from .stretch import LINEAR, ChannelStretch, Pixels, render_plane, statistics
+from .stretch import LINEAR, ChannelStretch, Pixels, render_panel, statistics
 
 _TARGETS = {"normal": 0.25, "strong": 0.75}
 
@@ -70,11 +68,8 @@ def render_pixels(
         try:
             if curves is None:
                 curves = (LINEAR,) if target is None else statistics(planes, samples, linked, target)
-            images = [render_plane(plane, curves[min(index, len(curves) - 1)], top_down, samples) for index, plane in enumerate(planes)]
+            pixels = render_panel(planes, curves, top_down, samples, (width, height))
         finally:
             del planes, hdu.data
-    if len(images) == 3:
-        frame = PixelFrame(width, height, 3, Image.merge("RGB", images).tobytes())
-    else:
-        frame = PixelFrame(width, height, 1, images[0].tobytes())
+    frame = PixelFrame(width, height, 3 if pixels.ndim == 3 else 1, pixels.astype("<u2", copy=False).tobytes())
     return frame, independent

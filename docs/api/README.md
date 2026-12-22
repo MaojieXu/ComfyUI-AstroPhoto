@@ -33,7 +33,7 @@
 
 1. `source` 为回执指定的精确引用，序列端口的成员后缀从 0 起。可选 `baseline` 同形且必须同画布。通道兼容时对照图与结果图共用基准曲线。引用过期或不存在返回 404，前端提示刷新。
 2. `mode` 取 none、normal 或 strong，`linked` 控制通道联动。环境设置与状态中的 `preview_compute_factor` 为节点试算宽高的除数，可选 1、2、4、8、16、32，默认 2，1 表示全分辨率。节点显示矩阵始终使用当前 FITS 的实际尺寸。试算沿用试算尺寸，正式结果使用输出尺寸。素材预览最大边长仅用于素材库。
-3. 与 `GET /assets/{id}/preview?expected_version=…&file_id=…` 共用 `application/octet-stream` 成功响应。素材的 `file_id` 可省略，默认显示首个成员。`X-AstroPhoto-Width`、`X-AstroPhoto-Height` 是显示尺寸，`X-AstroPhoto-Channels` 为 1 或 3。从左上角逐行紧密排列 UInt8 灰度或交错 RGB，字节数等于宽 × 高 × 通道数。节点额外返回同前缀的 `Original-Width`、`Original-Height` 原始尺寸，`Independent` 为 1 表示独立拉伸，可选 `Placement` 表示相对输入原图左上角的 x,y,w,h。下游仍读 FITS，MCP 继续返回 PNG。
+3. 与 `GET /assets/{id}/preview?expected_version=…&file_id=…` 共用 `application/octet-stream` 成功响应。素材的 `file_id` 可省略，默认显示首个成员。`X-AstroPhoto-Width`、`X-AstroPhoto-Height` 是显示尺寸，`X-AstroPhoto-Channels` 为 1 或 3。从左上角逐行紧密排列灰度或交错 RGB。素材库沿用每通道 UInt8。节点响应带有 `X-AstroPhoto-Pixel-Format: uint16le`，每通道为小端 UInt16，字节数等于宽 × 高 × 通道数 × 2。节点画布要求 Float16 上下文，不支持时报告绘制失败。节点额外返回同前缀的 `Original-Width`、`Original-Height` 原始尺寸，`Independent` 为 1 表示独立拉伸，可选 `Placement` 表示相对输入原图左上角的 x,y,w,h。下游仍读 FITS，MCP 节点观察返回每通道 16 位 PNG。
 4. `astrophoto_result` 由 V3 节点交付，包含当前画布、节点、类型、代次、种类、试算标记、端口、参数与直接上游引用。每个序列端口记录成员总数，单帧试算另记原始帧号。临时预览目标仅回传代次，取图不依赖 History 内嵌图片。
 
 ## 画布缓存目录

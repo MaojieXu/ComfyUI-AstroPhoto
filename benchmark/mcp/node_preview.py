@@ -11,7 +11,7 @@ from PIL import Image
 
 from astrophoto.schemas.node_preview import CropPreview, FullPreview, InspectPreview
 from astrophoto.services.nodes.preview.frames import open_image
-from astrophoto.services.nodes.preview.observation import Frame, _observe
+from astrophoto.services.nodes.preview.observation import Frame, _observe, encode_png
 from astrophoto.services.nodes.results import NodeResult, ResultInfo
 
 
@@ -33,16 +33,15 @@ def run(tmp_path: Path) -> None:
                 start = perf_counter()
                 image, _ = _observe([frame], request)
                 rendered = perf_counter()
-                output = BytesIO()
-                image.save(output, "PNG", compress_level=3)
+                output = BytesIO(encode_png(image))
                 render_ms.append((rendered - start) * 1000)
                 encode_ms.append((perf_counter() - rendered) * 1000)
             byte_count = output.getbuffer().nbytes
             with Image.open(output) as png:
-                assert png.size == image.size
+                assert png.size == image.shape[1::-1]
             assert byte_count > 0
             print(
-                f"{type(request).__name__}: {image.size}, render={np.median(render_ms):.2f} ms, "
+                f"{type(request).__name__}: {image.shape[1::-1]}, render={np.median(render_ms):.2f} ms, "
                 f"encode={np.median(encode_ms):.2f} ms, {byte_count} bytes"
             )
 

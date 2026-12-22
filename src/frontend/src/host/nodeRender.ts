@@ -68,7 +68,7 @@ export async function picture(read: ReadImage, source: Reference, baseline: Refe
   mode: DisplayMode, linked: boolean, signal: AbortSignal, formal: boolean): Promise<Picture> {
   const response = await read(source, baseline, mode, linked, signal)
   signal.throwIfAborted()
-  const frame = readPixelFrame(response)
+  const frame = readPixelFrame(response, true)
   const { headers } = response
   const dimension = (name: string) => {
     const value = Number(headers.get('X-AstroPhoto-' + name))

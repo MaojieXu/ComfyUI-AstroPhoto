@@ -64,8 +64,9 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert response.headers["X-AstroPhoto-Independent"] == "1"
                     assert "X-AstroPhoto-Frame-Count" not in response.headers
                     body = await response.read()
-                    assert len(body) == 1200 * 600
-                    image = np.frombuffer(body, dtype=np.uint8).reshape(600, 1200)
+                    assert response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
+                    assert len(body) == 1200 * 600 * 2
+                    image = np.frombuffer(body, dtype="<u2").reshape(600, 1200)
                     assert image[0, 0] > image[-1, 0]
 
                 mono_payload = {"source": asdict(source), "mode": "none", "linked": True}
@@ -80,11 +81,12 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert response.headers["X-AstroPhoto-Placement"] == "3,5,2400,1200"
                     assert response.headers["X-AstroPhoto-Independent"] == "0"
                     body = await response.read()
-                    assert len(body) == 1200 * 600
-                    image = np.frombuffer(body, dtype=np.uint8).reshape(600, 1200)
-                    np.testing.assert_array_equal(image[0], 255)
+                    assert response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
+                    assert len(body) == 1200 * 600 * 2
+                    image = np.frombuffer(body, dtype="<u2").reshape(600, 1200)
+                    np.testing.assert_array_equal(image[0], 65535)
                     assert image[-1, 0] == 0
-                    np.testing.assert_array_equal(image[-1, 1:], 255)
+                    np.testing.assert_array_equal(image[-1, 1:], 65535)
 
                 formal_payload = {"source": asdict(baseline), "mode": "none", "linked": False}
                 async with http.post(BASE + _PATH, headers=headers, json=formal_payload) as response:
@@ -98,11 +100,12 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert response.headers["X-AstroPhoto-Original-Height"] == "600"
                     assert "X-AstroPhoto-Placement" not in response.headers
                     body = await response.read()
-                    assert len(body) == 1200 * 600 * 3
-                    image = np.frombuffer(body, dtype=np.uint8).reshape(600, 1200, 3)
-                    np.testing.assert_array_equal(image[0, 0], [255, 255, 255])
+                    assert response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
+                    assert len(body) == 1200 * 600 * 2 * 3
+                    image = np.frombuffer(body, dtype="<u2").reshape(600, 1200, 3)
+                    np.testing.assert_array_equal(image[0, 0], [65535, 65535, 65535])
                     np.testing.assert_array_equal(image[-1, 0], [0, 0, 0])
-                    np.testing.assert_array_equal(image[-1, 1], [255, 255, 255])
+                    np.testing.assert_array_equal(image[-1, 1], [65535, 65535, 65535])
                     np.testing.assert_array_equal(image[:, :, 0], image[:, :, 1])
                     np.testing.assert_array_equal(image[:, :, 0], image[:, :, 2])
 

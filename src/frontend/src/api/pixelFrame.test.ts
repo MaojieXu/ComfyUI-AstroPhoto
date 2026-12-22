@@ -27,3 +27,15 @@ it.each([
   const headers = new Headers({ ...metadata, [name]: value })
   expect(() => readPixelFrame({ headers, buffer: new ArrayBuffer(length) })).toThrow(TypeError)
 })
+
+it('requires a labeled 16-bit node response with two bytes per channel', () => {
+  const headers = new Headers(metadata)
+  const buffer = new ArrayBuffer(18)
+  expect(() => readPixelFrame({ headers, buffer }, true)).toThrow(TypeError)
+  headers.set('X-AstroPhoto-Pixel-Format', 'uint16le')
+  expect(() => readPixelFrame({ headers, buffer: new ArrayBuffer(9) }, true)).toThrow(TypeError)
+  new DataView(buffer).setUint16(0, 0x1234, true)
+  const frame = readPixelFrame({ headers, buffer }, true)
+  expect(frame.data[0]).toBe(0x1234)
+  expect(frame.data.buffer).toBe(buffer)
+})

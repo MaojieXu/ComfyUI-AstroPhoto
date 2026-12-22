@@ -93,7 +93,8 @@ def main() -> None:
         images = {}
         for size, path in paths.items():
             frame, _ = render_pixels(path, mode="normal", linked=True)
-            images[size] = Image.frombytes("L", (frame.width, frame.height), frame.data)
+            codes = np.frombuffer(frame.data, dtype="<u2").reshape(frame.height, frame.width)
+            images[size] = Image.fromarray(np.rint(codes / 257).astype(np.uint8))
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(images))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

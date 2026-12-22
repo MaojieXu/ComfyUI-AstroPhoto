@@ -17,9 +17,10 @@ const definitions = new Map<string, Definition>(['Source', 'Multiply'].map(type 
   controls: [{ id: 'factor', kind: 'number', default: 2 }],
 }]))
 const read = async () => ({
-  buffer: new ArrayBuffer(16 * 16),
+  buffer: new ArrayBuffer(16 * 16 * 2),
   headers: new Headers({
     'Content-Type': 'application/octet-stream',
+    'X-AstroPhoto-Pixel-Format': 'uint16le',
     'X-AstroPhoto-Width': '16', 'X-AstroPhoto-Height': '16', 'X-AstroPhoto-Channels': '1',
     'X-AstroPhoto-Original-Width': '32', 'X-AstroPhoto-Original-Height': '32',
   }),

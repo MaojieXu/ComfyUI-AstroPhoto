@@ -1,4 +1,4 @@
-"""Binary browser response for Gray8 and RGB8 previews."""
+"""Binary browser response for packed grayscale and RGB previews."""
 
 from aiohttp import web
 

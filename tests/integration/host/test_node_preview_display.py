@@ -58,8 +58,8 @@ def test_physical_unit_prevents_unsigned_normalization(tmp_path: Path) -> None:
     np.testing.assert_array_equal(data, [[1, 32768]])
 
 
-def decode(frame: PixelFrame) -> NDArray[np.uint8]:
-    pixels = np.frombuffer(frame.data, dtype=np.uint8)
+def decode(frame: PixelFrame) -> NDArray[np.uint16]:
+    pixels = np.frombuffer(frame.data, dtype=np.uint16)
     assert pixels.size == frame.width * frame.height * frame.channels
     shape = (frame.height, frame.width, 3) if frame.channels == 3 else (frame.height, frame.width)
     return pixels.reshape(shape)
@@ -75,13 +75,13 @@ def test_linear_pixels_respect_scale_blank_and_row_order(tmp_path: Path, top_dow
 
     frame, independent = render_pixels(source, mode="none", linked=True, display_range=(100, 300))
     assert (frame.width, frame.height, frame.channels, independent) == (3, 2, 1, False)
-    expected = np.array([[0, 128, 0], [191, 255, 64]], dtype=np.uint8)
+    expected = np.array([[0, 32768, 0], [49151, 65535, 16384]], dtype=np.uint16)
     displayed = expected if top_down else expected[::-1]
     np.testing.assert_array_equal(decode(frame), displayed)
     assert frame.data == displayed.tobytes()
 
 
-@pytest.mark.parametrize(("mode", "background"), [("normal", 64), ("strong", 191)])
+@pytest.mark.parametrize(("mode", "background"), [("normal", 16384), ("strong", 49151)])
 def test_shared_baseline_and_channel_mismatch(tmp_path: Path, mode: str, background: int) -> None:
     baseline = tmp_path / "baseline.fits"
     result = tmp_path / "result.fits"
@@ -101,11 +101,9 @@ def test_shared_baseline_and_channel_mismatch(tmp_path: Path, mode: str, backgro
     linked, _ = render_pixels(rgb, mode=mode, linked=True)
     assert independent
     assert (separated.width, separated.height, separated.channels) == (3, 1, 3)
-    assert len(separated.data) == 9
-    assert separated.data[3:6] == bytes([background] * 3)
+    assert len(separated.data) == 18
     np.testing.assert_array_equal(decode(separated)[0, 1], [background] * 3)
     assert np.unique(decode(linked)[0, 1]).size == 3
-    assert len(set(linked.data[3:6])) == 3
 
 
 @pytest.mark.parametrize(("pattern", "period"), [("RGGB", 2), ("GRBGGB" * 6, 6)])
@@ -161,8 +159,7 @@ def test_reduce_float_rgb_ignores_nonfinite_neighbors(tmp_path: Path) -> None:
     np.testing.assert_array_equal(data[:, 0, 0], [0.25, 0.5, np.nan])
     frame, _ = render_pixels(destination, mode="none", linked=False)
     assert (frame.width, frame.height, frame.channels) == (1, 1, 3)
-    assert frame.data == bytes([64, 128, 0])
-    np.testing.assert_array_equal(decode(frame)[0, 0], [64, 128, 0])
+    np.testing.assert_array_equal(decode(frame)[0, 0], [16384, 32768, 0])
 
 
 @pytest.mark.parametrize(
@@ -188,7 +185,7 @@ def test_unsigned_display_and_fractional_wcs_strides(tmp_path: Path) -> None:
     write_fits(source, data, header=header)
     frame, _ = render_pixels(source, mode="none", linked=True)
     assert (frame.width, frame.height, frame.channels) == (5, 7, 1)
-    np.testing.assert_array_equal(decode(frame)[0], [0, 64, 128, 191, 255])
+    np.testing.assert_array_equal(decode(frame)[0], [0, 16384, 32768, 49152, 65535])
 
     wcs_warning: type[Warning] = import_module("astropy.utils.exceptions").AstropyUserWarning
     with pytest.warns(wcs_warning, match=r"NAXIS\d+ attribute is not updated"):

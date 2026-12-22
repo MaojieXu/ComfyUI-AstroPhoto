@@ -19,12 +19,13 @@ function deferred<T>() {
 }
 
 function frameBytes(marker = 0, independent = false) {
-  const buffer = new ArrayBuffer(4 * 4)
-  new Uint8Array(buffer).fill(marker)
+  const buffer = new ArrayBuffer(4 * 4 * 2)
+  new Uint16Array(buffer).fill(marker)
   return {
     buffer,
     headers: new Headers({
       'Content-Type': 'application/octet-stream',
+      'X-AstroPhoto-Pixel-Format': 'uint16le',
       'X-AstroPhoto-Width': '4',
       'X-AstroPhoto-Height': '4',
       'X-AstroPhoto-Channels': '1',

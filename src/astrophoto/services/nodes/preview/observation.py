@@ -2,10 +2,11 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
+import imagecodecs
+import numpy as np
+from numpy.typing import NDArray
 
 from ....node_sdk import Geometry
 from ....schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview, PreviewImage
@@ -13,7 +14,7 @@ from ..results import Kind, NodeResult, NodeResults, ResultInfo
 from .display import _TARGETS, _display_scale, _planes
 from .frames import ImageHDU, default_display_range, open_image
 from .geometry import map_rect
-from .stretch import LINEAR, ChannelStretch, render_plane, statistics
+from .stretch import LINEAR, ChannelStretch, render_panel, statistics
 
 type Size = tuple[int, int]
 type Rect = tuple[int, int, int, int]
@@ -71,12 +72,14 @@ def observe(
             Frame(ref, kind, info, stack.enter_context(open_image(path))) for ref, (path, kind, info) in zip(refs, acquired, strict=True)
         ]
         image, panels = _observe(frames, request)
-    with BytesIO() as output:
-        image.save(output, "PNG", compress_level=3)
-        return output.getvalue(), panels
+    return encode_png(image), panels
 
 
-def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tuple[Image.Image, list[PreviewImage]]:
+def encode_png(image: NDArray[np.uint16]) -> bytes:
+    return imagecodecs.png_encode(image, level=1, filter=imagecodecs.PNG.FILTER.NONE)
+
+
+def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tuple[NDArray[np.uint16], list[PreviewImage]]:
     first = frames[0]
     target = _TARGETS.get(request.stretch)
     shared = request.stretch_scope == "shared"
@@ -124,10 +127,10 @@ def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tupl
         curves = statistics(_planes(first.hdu), _display_scale(first.hdu.header, first.bounds()), request.linked, target)
         if not request.linked and any(len(frame.hdu.shape) != len(first.hdu.shape) for frame in frames):
             raise ValueError("PREVIEW_CHANNEL_MISMATCH")
-    color = "RGB" if any(len(frame.hdu.shape) == 3 for frame in frames) else "L"
-    image = Image.new(
-        color, (max(pos[0] + size[0] for _, _, size, _, pos in panels), max(pos[1] + size[1] for _, _, size, _, pos in panels))
-    )
+    rgb = any(len(frame.hdu.shape) == 3 for frame in frames)
+    width = max(pos[0] + size[0] for _, _, size, _, pos in panels)
+    height = max(pos[1] + size[1] for _, _, size, _, pos in panels)
+    image = np.zeros((height, width, 3) if rgb else (height, width), dtype=np.uint16)
     metadata = []
     for frame, rect, size, label, position in panels:
         x, y, w, h = rect
@@ -135,14 +138,9 @@ def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tupl
         planes = _planes(frame.hdu)[:, row : row + h, x : x + w]
         samples = _display_scale(frame.hdu.header, frame.bounds())
         computed = curves or ((LINEAR,) if target is None else statistics(planes, samples, request.linked, target))
-        rendered = [
-            render_plane(plane, computed[min(index, len(computed) - 1)], frame.top_down, samples, float32=True)
-            for index, plane in enumerate(planes)
-        ]
-        if rendered[0].size != size:
-            rendered = [channel.resize(size, Image.Resampling.BILINEAR) for channel in rendered]
-        panel = Image.merge("RGB", rendered) if len(rendered) == 3 else rendered[0]
-        image.paste(panel, position)
+        panel = render_panel(planes, computed, frame.top_down, samples, size)
+        left, top = position
+        image[top : top + size[1], left : left + size[0]] = panel[..., None] if rgb and panel.ndim == 2 else panel
         port, separator, frame_index = frame.ref.port.rpartition(".")
         metadata.append(
             PreviewImage(

@@ -10,22 +10,31 @@ function draw(target: HTMLCanvasElement, { width, height, channels, data }: Pixe
   try {
     if (target.width !== width) target.width = width
     if (target.height !== height) target.height = height
-    const ctx = target.getContext('2d', { alpha: false })
+    const high = data instanceof Uint16Array
+    const precision = { colorType: high ? 'float16' : 'unorm8' }
+    const ctx = target.getContext('2d', { alpha: false, ...precision })
     if (!ctx) throw new Error('CANVAS_CONTEXT_UNAVAILABLE')
 
+    if (high && (ctx.getContextAttributes() as { colorType?: string }).colorType !== 'float16')
+      throw new Error('FLOAT16_CANVAS_UNAVAILABLE')
+
     // Reuse one strip instead of allocating another full RGBA image for large FITS frames.
-    const strip = ctx.createImageData(width, Math.min(height, 256))
+    const strip = ctx.createImageData(width, Math.min(height, 256), {
+      pixelFormat: high ? 'rgba-float16' : 'rgba-unorm8',
+    })
     const rgba = strip.data
+    if (high && rgba.BYTES_PER_ELEMENT !== 2) throw new Error('FLOAT16_IMAGE_DATA_UNAVAILABLE')
+    const scale = high ? 1 / 65535 : 1
     let src = 0
     for (let y = 0; y < height; y += strip.height) {
       const rows = Math.min(strip.height, height - y)
       const end = rows * width * 4
       for (let dst = 0; dst < end; dst += 4) {
-        const red = data[src++]!
+        const red = data[src++]! * scale
         rgba[dst] = red
-        rgba[dst + 1] = channels === 1 ? red : data[src++]!
-        rgba[dst + 2] = channels === 1 ? red : data[src++]!
-        rgba[dst + 3] = 255
+        rgba[dst + 1] = channels === 1 ? red : data[src++]! * scale
+        rgba[dst + 2] = channels === 1 ? red : data[src++]! * scale
+        rgba[dst + 3] = high ? 1 : 255
       }
       ctx.putImageData(strip, 0, y, 0, 0, width, rows)
     }
