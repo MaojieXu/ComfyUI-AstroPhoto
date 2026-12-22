@@ -1,93 +1,49 @@
-"""Check the gamma stretch transfer function and clipping."""
+"""Check direct gamma curve, domain validation, and NaN propagation."""
 
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NumberField, Preview, Select, Slider
+from astrophoto.node_sdk import Batch, Preview, Slider
 from astrophoto_software.basic_nodes.nodes.stretch.gamma_stretch import (
-    BLACK_POINT,
     GAMMA,
-    HIGHLIGHT_PROTECTION,
-    MANUAL_HIGH,
-    MANUAL_LOW,
-    MIDTONE,
+    IMAGE,
     NODE,
-    PERCENTILE_HIGH,
-    PERCENTILE_LOW,
-    RANGE_MODE,
-    WHITE_POINT,
+    RESULT,
     process,
 )
 
 
-@pytest.mark.parametrize("gamma", [1.0, 2.2])
-def test_transfer_curve(curve, gamma):
-    data = curve.clip(0, 1)
-    actual = process(curve.copy(), gamma=gamma)
-    np.testing.assert_allclose(actual, data ** (1 / gamma), atol=1e-6)
-    assert (np.diff(actual) >= 0).all()
+def test_uses_reciprocal_gamma_and_preserves_nan_negatives_and_highlights():
+    identity_pixels = np.array([np.nan, -2.0, 0.25, 4.0], dtype=np.float32)
+    np.testing.assert_array_equal(process(identity_pixels.copy(), GAMMA.default), identity_pixels)
+
+    pixels = np.array([np.nan, 0.25, 4.0], dtype=np.float32)
+    actual = process(pixels, 4.0)
+    assert np.isnan(actual[0])
+    np.testing.assert_allclose(actual[1:], np.power(pixels[1:].astype(np.float64), 0.25), atol=1e-6)
+    assert actual.dtype == np.float32
+    assert actual[-1] > 1.0
+
+    integer_power = process(np.array([-2.0, 4.0], dtype=np.float32), 0.5)
+    np.testing.assert_allclose(integer_power, [4.0, 16.0], atol=1e-6)
 
 
-def test_normalized_black_white_and_midtone_control_the_curve():
-    normalized = np.array([0.0, 0.1, 0.5, 0.9, 1.0], dtype=np.float32)
-    samples = normalized * 65535.0
-    mapped = (normalized - 0.1) / 0.8
-    stretched = np.clip(np.maximum(mapped, 0.0) ** 0.5, 0.0, 1.0)
-    expected = 0.75 * stretched / (0.25 + 0.5 * stretched)
-    actual = process(
-        samples,
-        gamma=2.0,
-        black_point=0.1,
-        white_point=0.9,
-        midtone=0.25,
-        input_range=(0.0, 65535.0),
-    )
-    np.testing.assert_allclose(actual, expected, atol=1e-6)
+def test_rejects_negative_pixels_for_a_noninteger_exponent_and_invalid_gamma():
+    with pytest.raises(ValueError, match="domain"):
+        process(np.array([np.nan, -1.0, 4.0], dtype=np.float32), 2.0)
+    for gamma in (0.0, -1.0, np.nan, np.inf):
+        with pytest.raises(ValueError, match="gamma"):
+            process(np.array([0.5], dtype=np.float32), gamma)
 
 
-def test_highlight_protection_compresses_bright_values_before_clipping():
-    pixels = np.array([0.75, 0.8, 1.0, 10.0], dtype=np.float32)
-    actual = process(pixels, gamma=1.0, highlight_protection=0.2, input_range=(0.0, 1.0))
-    assert actual[0] == pytest.approx(0.75)
-    assert actual[1] == pytest.approx(0.8)
-    assert actual[2] == pytest.approx(0.9)
-    assert actual[3] == pytest.approx(0.8 + 0.2 * (1.0 - 1.0 / 47.0))
-    assert np.all((actual >= 0.0) & (actual < 1.0))
-    assert (np.diff(actual) > 0.0).all()
-
-
-def test_declaration_appends_curve_and_range_controls():
-    assert tuple(parameter.id for parameter in NODE.parameters) == (
-        "gamma",
-        "black_point",
-        "white_point",
-        "midtone",
-        "highlight_protection",
-        "range_mode",
-        "percentile_low",
-        "percentile_high",
-        "manual_low",
-        "manual_high",
-    )
-    components = NODE.components
-    assert [component.bind for component in components[:10]] == [
-        GAMMA,
-        BLACK_POINT,
-        WHITE_POINT,
-        MIDTONE,
-        HIGHLIGHT_PROTECTION,
-        RANGE_MODE,
-        PERCENTILE_LOW,
-        PERCENTILE_HIGH,
-        MANUAL_LOW,
-        MANUAL_HIGH,
-    ]
-    assert all(isinstance(component, Slider) and not component.advanced for component in components[:4])
-    assert isinstance(components[4], Slider) and components[4].advanced
-    assert isinstance(components[5], Select) and components[5].advanced
-    assert all(isinstance(component, NumberField) and component.advanced for component in components[6:10])
-    assert components[6].visible_when == (RANGE_MODE, ("percentile",))
-    assert components[7].visible_when == (RANGE_MODE, ("percentile",))
-    assert components[8].visible_when == (RANGE_MODE, ("manual",))
-    assert components[9].visible_when == (RANGE_MODE, ("manual",))
-    assert isinstance(components[10], Preview)
+def test_declaration_uses_gamma_and_linear_display():
+    assert NODE.node_id == "AstroPhotoGammaStretchV2"
+    assert (NODE.category.en, NODE.category.zh) == ("Stretch", "拉伸")
+    assert NODE.execution == Batch(IMAGE)
+    assert tuple(parameter.id for parameter in NODE.parameters) == ("gamma",)
+    assert GAMMA.default == 1.0
+    assert NODE.components[0].bind == GAMMA
+    assert isinstance(NODE.components[0], Slider)
+    preview = NODE.components[1]
+    assert isinstance(preview, Preview) and preview.linear_display is True
+    assert RESULT.display_range == (0.0, 1.0)

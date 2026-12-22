@@ -54,7 +54,6 @@ class NodeRunner:
                         "ROWORDER": (orders or {}).get(port, "TOP-DOWN"),
                         "EXPTIME": (exposures or {}).get(port, 30.0),
                         "BUNIT": "adu",
-                        "BAYERPAT": "RGGB",
                     }
                 )
                 array = np.asarray(image, dtype=np.float32)

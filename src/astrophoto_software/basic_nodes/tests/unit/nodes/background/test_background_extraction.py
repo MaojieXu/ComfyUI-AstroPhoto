@@ -1,196 +1,86 @@
-"""Check per-region background fitting, correction, and node declarations."""
+"""Check per-plane photutils background extraction and preview scaling."""
 
 import numpy as np
 import pytest
-from astrophoto.node_sdk import NumberField, RegionsSelector, Select, Slider, Toggle
+from astropy.io import fits
 
-from astrophoto_software.basic_nodes.nodes.background.background_extraction import (
-    CORRECTION,
-    IMAGE,
-    NODE,
-    PRESERVE_BACKGROUND,
-    SAMPLE_REGIONS,
-    _fit_background,
-    correct_background,
-    extract,
-    fit_background,
-)
+from astrophoto.node_sdk import Geometry, NodeContext, Preview, Slider
+from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
+from astrophoto_software.basic_nodes.nodes.background import background_extraction as extraction
 
 
-def _sky_sample(degree):
-    y, x = np.mgrid[-1:1:64j, -1:1:64j]
-    sky = 0.2 + 0.02 * x - 0.03 * y
-    smooth = sky + 0.002 * np.linspace(-1, 1, 64) ** degree
-    model = np.stack([smooth, smooth + 0.2, smooth * 2])
-    image = model.copy()
-    image[:, 30, 30] += 0.5
-    return image.astype(np.float32), model.astype(np.float32)
-
-
-def _samples(model):
-    grid = np.linspace(4, 59, 6).round().astype(int)
-    centers = np.array([(float(x), float(y)) for y in grid for x in grid], dtype=np.float64)
-    if model.ndim == 2:
-        levels = np.array([[model[int(y), int(x)]] for x, y in centers], dtype=np.float64)
-    else:
-        levels = np.stack([model[:, int(y), int(x)] for x, y in centers]).astype(np.float64)
-    return centers, levels
-
-
-def _assert_subtraction(result, background, image, model, strength, preserve, offset=0.0):
-    np.testing.assert_allclose(background, model, atol=1e-4)
-    adjustment = model - np.median(model, axis=(-2, -1), keepdims=True) if preserve else model
-    np.testing.assert_allclose(result, image - strength * adjustment + offset, atol=1e-4)
-
-
-@pytest.mark.parametrize("degree", [1, 2, 3])
-@pytest.mark.parametrize("strength", [0.0, 0.5, 1.0])
-@pytest.mark.parametrize("preserve", [False, True])
-def test_sky_model(degree, strength, preserve):
-    image, model = _sky_sample(degree)
-    centers, levels = _samples(model)
-    result, background = extract(image, centers, levels, degree, 2.5, strength, preserve)
-    _assert_subtraction(result, background, image, model, strength, preserve)
-
-
-@pytest.mark.parametrize("preserve", [False, True])
-@pytest.mark.parametrize("strength", [0.0, 0.5, 1.0])
-def test_division_matches_normalized_median_model(preserve, strength):
-    image, model = _sky_sample(2)
-    centers, levels = _samples(model)
-    result, background = extract(
-        image,
-        centers,
-        levels,
-        degree=2,
-        rejection_sigma=2.5,
-        strength=strength,
-        preserve_background=preserve,
-        correction="division",
-        offset=0.25,
+def _context(tmp_path, pixels, box_size=8, original_size=None, bayer=False):
+    source = tmp_path / "input.fits"
+    header = fits.Header({"ROWORDER": "TOP-DOWN", "EXPTIME": 60})
+    if bayer:
+        header["BAYERPAT"] = "RGGB"
+    fits.writeto(source, pixels, header, overwrite=True)
+    height, width = pixels.shape[-2:]
+    original_size = original_size or (width, height)
+    return NodeContext(
+        {extraction.IMAGE: source, extraction.BOX_SIZE: box_size},
+        {
+            extraction.RESULT: (tmp_path / "result.fits",),
+            extraction.BACKGROUND: (tmp_path / "background.fits",),
+        },
+        BasicNodesEnvironment(),
+        1,
+        lambda: None,
+        geometry={extraction.IMAGE: Geometry(original_size, (width, height))},
     )
-    np.testing.assert_allclose(background, model, atol=1e-4)
-    level = np.median(background, axis=(-2, -1), keepdims=True)
-    expected = image * ((1.0 - strength) + strength * level / background) + 0.25
-    np.testing.assert_allclose(result, expected, atol=1e-4)
 
 
-def test_division_accepts_tiny_positive_constant_model():
-    model = np.full((4, 4), 1e-9, dtype=np.float32)
-    image = np.full((4, 4), 2e-9, dtype=np.float32)
-    result = correct_background(image, model, correction="division")
-    np.testing.assert_allclose(result, image)
+def test_background_extraction_removes_each_plane_model_and_preserves_nan(tmp_path):
+    backgrounds = np.asarray([-0.25, 0.75, 2.0], dtype=np.float32)
+    pixels = np.broadcast_to(backgrounds[:, None, None], (3, 16, 16)).copy()
+    pixels[:, 8, 8] += 5.0
+    pixels[:, 0, 0] = np.nan
+    ctx = _context(tmp_path, pixels)
+    extraction.execute(ctx)
+
+    result, result_header = fits.getdata(ctx.output_path(extraction.RESULT), header=True)
+    model, model_header = fits.getdata(ctx.output_path(extraction.BACKGROUND), header=True)
+    expected_background = np.broadcast_to(backgrounds[:, None, None], model.shape)
+    np.testing.assert_allclose(model, expected_background, atol=1e-5)
+    expected = np.zeros_like(pixels)
+    expected[:, 8, 8] = 5.0
+    expected[:, 0, 0] = np.nan
+    np.testing.assert_allclose(result, expected, atol=1e-5, equal_nan=True)
+    assert np.isnan(result[:, 0, 0]).all()
+    assert result_header["BITPIX"] == -32 and model_header["BITPIX"] == -32
+    assert result_header["EXPTIME"] == model_header["EXPTIME"] == 60
 
 
-@pytest.mark.parametrize(
-    "background",
-    [
-        np.zeros((4, 4), dtype=np.float32),
-        np.full((4, 4), -1.0, dtype=np.float32),
-        np.full((4, 4), 1.0, dtype=np.float32) * np.array([[1.0, np.finfo(np.float32).eps / 4] * 2] * 4, dtype=np.float32),
-        np.full((4, 4), np.nan, dtype=np.float32),
-    ],
-)
-def test_division_rejects_tiny_or_non_positive_model(background):
-    with pytest.raises(ValueError, match="positive background model"):
-        correct_background(np.ones((4, 4), dtype=np.float32), background, correction="division")
+def test_box_size_scales_from_original_pixels_to_preview(tmp_path):
+    y, x = np.mgrid[0:16, 0:16]
+    pixels = (0.5 + 0.03 * x - 0.02 * y + 0.002 * (x - 7) ** 2).astype(np.float32)
+    ctx = _context(tmp_path, pixels, box_size=16, original_size=(32, 32))
+    extraction.execute(ctx)
+
+    model = fits.getdata(ctx.output_path(extraction.BACKGROUND))
+    _, expected = extraction.process(pixels, box_size=8)
+    _, unscaled = extraction.process(pixels, box_size=16)
+    np.testing.assert_allclose(model, expected, atol=1e-6)
+    assert not np.allclose(model, unscaled)
 
 
-def test_subtraction_offset_preserves_negative_values():
-    model = np.arange(16, dtype=np.float32).reshape(4, 4)
-    image = np.linspace(-8.0, 0.0, 16, dtype=np.float32).reshape(4, 4)
-    preserved = correct_background(image, model, strength=0.5, preserve_background=True, offset=0.25)
-    expected = image - 0.5 * (model - np.median(model)) + 0.25
-    np.testing.assert_allclose(preserved, expected, atol=1e-5)
-    assert preserved.min() < 0
-    full = correct_background(image, model, strength=1.0, preserve_background=False, offset=0.0)
-    np.testing.assert_allclose(full, image - model, atol=1e-5)
+def test_background_extraction_rejects_bayer_and_invalid_inputs(tmp_path):
+    pixels = np.ones((8, 8), dtype=np.float32)
+    with pytest.raises(ValueError, match="Debayer"):
+        extraction.execute(_context(tmp_path, pixels, bayer=True))
+    with pytest.raises(ValueError, match="grayscale or RGB"):
+        extraction.process(np.ones((2, 8, 8), dtype=np.float32))
+    with pytest.raises(ValueError, match="positive"):
+        extraction.process(pixels, box_size=0)
 
 
-@pytest.mark.parametrize("degree,minimum", [(1, 3), (2, 6), (3, 10)])
-def test_insufficient_independent_samples_are_rejected(degree, minimum):
-    centers = np.array([(float(x), 10.0) for x in range(minimum - 1)], dtype=np.float64)
-    levels = np.ones((len(centers), 1), dtype=np.float64)
-    with pytest.raises(ValueError, match=f"{minimum} independent"):
-        fit_background(np.zeros((32, 32), dtype=np.float32), centers, levels, degree, 2.5)
-
-
-def test_fit_rejects_outlier_region():
-    y, x = np.mgrid[-1:1:64j, -1:1:64j]
-    sky = (0.2 + 0.03 * x - 0.02 * y).astype(np.float64)
-    image = sky.astype(np.float32)
-    centers, levels = _samples(sky)
-    levels += np.random.default_rng(7).normal(0, 0.002, levels.shape)
-    outlier = len(centers) // 2
-    levels[outlier] += 5.0
-    filtered = fit_background(image, centers, levels, 1, 2.5, rejection_iterations=3)
-    unfiltered = fit_background(image, centers, levels, 1, 2.5, rejection_iterations=0)
-    x0, y0 = (int(round(value)) for value in centers[outlier])
-    assert abs(filtered[y0, x0] - sky[y0, x0]) < abs(unfiltered[y0, x0] - sky[y0, x0]) * 0.5
-
-
-def test_fit_ignores_non_finite_region_levels():
-    model = np.full((16, 16), 3.0, dtype=np.float32)
-    centers = np.array([(x, y) for y in (2.0, 8.0, 13.0) for x in (2.0, 8.0, 13.0)], dtype=np.float64)
-    levels = np.full((len(centers), 1), 3.0, dtype=np.float64)
-    levels[4] = np.nan
-    fitted = fit_background(model, centers, levels, 1, 2.5)
-    np.testing.assert_allclose(fitted, 3.0, atol=1e-5)
-
-
-def test_mismatched_measurement_channels_are_rejected():
-    image = np.zeros((3, 8, 8), dtype=np.float32)
-    centers = np.array([(1.0, 1.0), (4.0, 1.0), (1.0, 4.0)], dtype=np.float64)
-    with pytest.raises(ValueError, match="do not match image channels"):
-        fit_background(image, centers, np.ones((3, 1), dtype=np.float64), 1, 2.5)
-
-
-def test_node_declares_regions_sampling_and_controls():
-    assert [parameter.id for parameter in NODE.parameters] == [
-        "sample_regions",
-        "grid_size",
-        "sample_statistic",
-        "pixel_method",
-        "sigma_low",
-        "sigma_high",
-        "pixel_iterations",
-        "min_fraction",
-        "correction",
-        "degree",
-        "rejection_sigma",
-        "rejection_iterations",
-        "strength",
-        "preserve_background",
-        "offset",
-        "pixel_channel_mode", "quality_channel_mode", "dispersion_rejection", "dispersion_sigma",
-        "model_channel_mode", "model_rejection", "auto_filter",
-    ]
-    controls = {component.bind.id: component for component in NODE.components if hasattr(component, "bind")}
-    assert isinstance(controls["sample_regions"], RegionsSelector)
-    assert SAMPLE_REGIONS.geometry == "regions"
-    assert SAMPLE_REGIONS.relative_to is IMAGE
-    assert isinstance(controls["sample_statistic"], Select)
-    assert not controls["sample_statistic"].advanced
-    assert controls["pixel_iterations"].advanced
-    assert controls["min_fraction"].advanced
-    assert isinstance(controls["correction"], Select)
-    assert isinstance(controls["preserve_background"], Toggle)
-    assert controls["preserve_background"].visible_when == (CORRECTION, ("subtract",))
-    assert isinstance(controls["rejection_iterations"], Slider)
-    assert controls["rejection_iterations"].advanced
-    assert isinstance(controls["offset"], NumberField)
-    assert controls["offset"].advanced
-    assert PRESERVE_BACKGROUND.default is True
-    assert [port.id for port in NODE.outputs] == ["result", "background"]
-
-
-@pytest.mark.parametrize("mode", ["linked", "independent"])
-def test_rank_loss_keeps_the_last_solved_mask(mode):
-    image = np.zeros((3, 16, 16), dtype=np.float32)
-    centers = np.array([(1, 1), (1, 8), (1, 12), (1, 14), (10, 4), (10, 8)])
-    levels = np.ones((6, 3))
-    levels[:, 2] += [0, 0.1, -0.1, 0, 30, -30]
-    result = _fit_background(image, centers, levels, 1, 1.0, 3, mode)
-    assert result.limited.any()
-    assert result.accepted.all()
-    np.testing.assert_array_equal(result.background, fit_background(image, centers, levels, 1, 1.0, model_rejection=False))
+def test_background_extraction_node_declaration():
+    assert extraction.NODE.node_id == "AstroPhotoBackgroundExtractionV2"
+    assert extraction.NODE.category.en == "Background"
+    assert extraction.NODE.category.zh == "背景"
+    assert [parameter.id for parameter in extraction.NODE.parameters] == ["box_size"]
+    assert extraction.BOX_SIZE.default == 128
+    assert [port.id for port in extraction.NODE.outputs] == ["result", "background"]
+    assert any(isinstance(component, Slider) for component in extraction.NODE.components)
+    assert any(isinstance(component, Preview) for component in extraction.NODE.components)
+    assert extraction.NODE.execution is not None and extraction.NODE.execution.require_same_size

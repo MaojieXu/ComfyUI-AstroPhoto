@@ -21,16 +21,15 @@ def test_software_catalog_and_switch(tmp_path, monkeypatch):
     assert item.enabled and item.name == BasicNodesBundle.name
     assert item.description == BasicNodesBundle.description
     assert [(group.name.en, group.count) for group in item.groups] == [
-        ("Pixel Math", 4),
-        ("Stretch", 4),
-        ("Color", 5),
+        ("Calibration", 2),
+        ("Registration & Stacking", 2),
         ("Geometry", 1),
-        ("Background", 4),
-        ("Denoise", 3),
-        ("Sharpen", 1),
-        ("Registration", 1),
-        ("Stacking", 2),
-        ("Calibration", 1),
+        ("Background", 2),
+        ("Color Calibration", 2),
+        ("Detail", 4),
+        ("Stretch", 5),
+        ("Color Adjustment", 3),
+        ("Channels & Math", 6),
     ]
     expected_types = [entry.node.node_id for entry in register(BasicNodesBundle)]
     assert item.node_ids == expected_types

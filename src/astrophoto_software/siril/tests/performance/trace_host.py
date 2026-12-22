@@ -125,11 +125,12 @@ def main() -> None:
     compare = sys.argv[2:] == ["--compare"]
     assert work.parent == root / ".artifact/benchmark"
     work.mkdir(exist_ok=True)
+    source = Path(os.environ.get("ASTROPHOTO_BENCH_SOURCE", root)).resolve()
     plugin = work / "custom_nodes" / root.name
     plugin.mkdir(parents=True)
-    shutil.copy(root / "__init__.py", plugin)
+    shutil.copy(source / "__init__.py", plugin)
     for sub in ("src/astrophoto", "src/astrophoto_software", "js", "locales"):
-        shutil.copytree(root / sub, plugin / sub, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        shutil.copytree(source / sub, plugin / sub, ignore=shutil.ignore_patterns("__pycache__", "tests"))
     if compare:
         os.environ["SIRIL_COMPARISON"] = str(work)
         shutil.copy(Path(__file__).with_name("comparison_hooks.py"), plugin / "comparison_hooks.py")
@@ -144,7 +145,11 @@ def main() -> None:
             ),
             encoding="utf8",
         )
-    os.environ.update(ASTROPHOTO_DATA_HOME=str(plugin / ".artifact/dev-home/.astrophoto"), ASTROPHOTO_MCP_PORT="18766")
+    os.environ.update(
+        ASTROPHOTO_DATA_HOME=str(plugin / ".artifact/dev-home/.astrophoto"),
+        ASTROPHOTO_MCP_PORT="18766",
+        DBUS_SESSION_BUS_ADDRESS="disabled:",
+    )
     os.chdir(host)
     sys.path.insert(0, str(host))
     sys.argv = ["main.py", "--cpu", "--port", "18189", "--disable-auto-launch", "--base-directory", str(work)]

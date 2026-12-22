@@ -4,7 +4,7 @@
 
 ## 组件选择
 
-Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用宿主高级控件开关，检查器独立折叠。用 `visible_when=(RANGE_MODE, ("manual",))` 关联同一节点的选择字段。显示条件只影响界面，参数保留原生序列化和重置行为，算法只读取当前模式生效的值。参见[拉伸控件](../../src/astrophoto_software/basic_nodes/nodes/stretch/controls.py)及[伽马节点](../../src/astrophoto_software/basic_nodes/nodes/stretch/gamma_stretch.py)。
+Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用宿主高级控件开关，检查器独立折叠。用 `visible_when=(METHOD, ("sigma_clipped_mean",))` 关联同一节点的选择字段。显示条件只影响界面，参数保留原生序列化和重置行为，算法只读取当前模式生效的值。参见[图像叠加](../../src/astrophoto_software/basic_nodes/nodes/stacking/image_stack.py)。
 
 | 用户操作 | 优先复用 | 示例与边界 |
 |---|---|---|

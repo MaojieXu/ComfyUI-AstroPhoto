@@ -12,6 +12,8 @@ try {
   await page.goto('http://127.0.0.1:' + (process.env.TEST_PORT || 18189) + '/')
   await page.waitForFunction(() => window.app?.graph && window.LiteGraph?.registered_node_types.AstroPhotoSirilAutoStretch)
   await page.locator('.pi-globe').first().waitFor()
+  await page.waitForTimeout(500)
+  await page.keyboard.press('Escape')
   await page.evaluate(() => {
     const graph = app.graph
     graph.clear()
@@ -44,9 +46,10 @@ try {
     }
     const timer = window.setTimeout
     window.setTimeout = (cb,ms,...args) => {
-      if (ms !== 50) return timer(cb,ms,...args)
-      mark('timer')
-      return timer(() => {mark('timer fired'); cb(...args)},ms)
+      if ((ms !== 50 && ms !== 0) || !window.watchTimer) return timer(cb,ms,...args)
+      window.watchTimer = false
+      mark('timer',ms)
+      return timer(() => {mark('timer fired',ms); cb(...args)},ms)
     }
     const prompt = app.graphToPrompt.bind(app)
     app.graphToPrompt = async (...args) => {
@@ -81,8 +84,13 @@ try {
     const result = await page.evaluate(async i=>{
       const current = window.draws
       window.events=[]
+      window.watchTimer = true
       mark('parameter')
       setField(outputNode,'targetbg',i%2 ? 0.29 : 0.36)
+      if (window.watchTimer) {
+        window.watchTimer = false
+        mark('timer fired',-1)
+      }
       while (window.draws === current) {
         if (performance.timeOrigin + performance.now() - events[0][0] > 15000) throw Error(JSON.stringify(events))
         await new Promise(requestAnimationFrame)

@@ -16,7 +16,7 @@ from astrophoto.node_sdk import (
 
 from astrophoto.node_sdk.fits import matrix_rect
 
-from ...environment import Pixels
+from ...environment import Pixels, require_debayered
 
 IMAGE = Input.image("image", label=Text("Image", "输入"))
 AREA = Parameter.rect(
@@ -40,6 +40,7 @@ def process(pixels: Pixels, area: tuple[int, int, int, int] | None) -> Pixels:
 
 def execute(ctx: NodeContext) -> None:
     pixels, header = ctx.env.load(ctx[IMAGE])
+    require_debayered(header)
     selection = matrix_rect(ctx[AREA], pixels.shape[-2], header)
     result = process(pixels, selection)
     if result.shape != pixels.shape:

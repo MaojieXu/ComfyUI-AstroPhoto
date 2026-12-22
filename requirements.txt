@@ -15,6 +15,7 @@ rawpy==0.28.0
 av==19.0.2
 photutils>=3.1,<4
 astroalign>=2.6.2
+colour-demosaicing==0.2.7
 scikit-image>=0.25
 tifffile
 pillow>=10,<14

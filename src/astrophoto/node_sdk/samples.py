@@ -21,9 +21,10 @@ class SampleScale:
 
     def apply(self, pixels: NDArray[np.generic]) -> NDArray[np.float64]:
         values = pixels.astype(np.float64)
-        with np.errstate(invalid="ignore", over="ignore"):
-            values *= self.scale
-            values += self.zero
+        if self.scale != 1.0 or self.zero != 0.0:
+            with np.errstate(invalid="ignore", over="ignore"):
+                values *= self.scale
+                values += self.zero
         if self.blank is not None:
             values[pixels == self.blank] = np.nan
         return values

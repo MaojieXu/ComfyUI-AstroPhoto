@@ -103,6 +103,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let pendingTrial = Promise.resolve()
   let displayedRequest: string | undefined
+  let lastChangeAt = -Infinity
 
   function clear() {
     displayedRequest = undefined
@@ -286,6 +287,9 @@ export function previewSession(ctx: Context, viewer: Viewer) {
 
   function changed(upstream: boolean) {
     revision++
+    const now = performance.now()
+    const delay = now - lastChangeAt < NODE_PREVIEW_DEBOUNCE_MS ? NODE_PREVIEW_DEBOUNCE_MS : 0
+    lastChangeAt = now
     if (state.image?.reports) {
       delete state.image.detected
       delete state.image.reports
@@ -298,7 +302,8 @@ export function previewSession(ctx: Context, viewer: Viewer) {
         const filter = control.regions?.autoFilter
         if (filter && automatic.value && visible() && !host.configuringGraph
           && node.widgets?.some(widget => widget.name === filter && widget.value === true)) {
-          timer = setTimeout(() => { if (automatic.value) void load(true, true) }, NODE_PREVIEW_DEBOUNCE_MS)
+          if (delay === 0) void load(true, true)
+          else timer = setTimeout(() => { if (automatic.value) void load(true, true) }, delay)
         }
       }
       return
@@ -308,9 +313,12 @@ export function previewSession(ctx: Context, viewer: Viewer) {
     state.stale = true
     state.status = ''
     if (visible() && (waitingForInput || automatic.value) && !host.configuringGraph) {
-      timer = setTimeout(() => {
-        if (waitingForInput || automatic.value) void load(true)
-      }, NODE_PREVIEW_DEBOUNCE_MS)
+      if (delay === 0) void load(true)
+      else {
+        timer = setTimeout(() => {
+          if (waitingForInput || automatic.value) void load(true)
+        }, delay)
+      }
     }
   }
 

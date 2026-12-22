@@ -1,6 +1,6 @@
 # Software 开发指南
 
-一个 Software 是一组共用算法环境和开关的节点。当前开发宿主接入 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 26 个图像处理节点，覆盖校准、像素运算、拉伸、色彩、几何、背景、降噪、锐化、配准和叠加。其中 20 个定义另派生批量版本，共 46 个具体节点类型。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式发行和 CI 暂停。
+一个 Software 是一组共用算法环境和开关的节点。当前开发宿主接入 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式发行和 CI 暂停。
 
 ## Software 结构
 
@@ -17,15 +17,15 @@
 
 以所属软件和节点声明确定一次执行应完成的变换。软件环境负责文件读写，算法决定数值处理，SDK 传递参数、端口和几何信息，公共预览负责显示。专用能力只由声明该能力的节点承担。
 
-Basic Nodes 按 工作图像的矩阵索引计算。多图运算检查所需尺寸和通道，输入是否已对齐由用户决定，需要时先接星点配准。算法不按 `ROWORDER` 翻转输入，不推导 WCS 或 CFA 相位。显示选区如何落到矩阵见[画布查看器和几何编辑](#画布查看器和几何编辑)。
+Basic Nodes 按工作图像的矩阵索引计算。多图运算检查所需尺寸和通道，输入是否已对齐由用户决定，需要时先接星点配准。算法不按 `ROWORDER` 翻转输入，不推导 WCS 或 CFA 相位。显示选区如何落到矩阵见[画布查看器和几何编辑](#画布查看器和几何编辑)。
 
 ## 节点结构
 
 检查器分组、枚举翻译与分段控件见[检查器参数](../frontend/node-widgets.md#检查器参数)。
 
-一个算法节点一个 Python 文件。以[反双曲正弦拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)为样板，依次声明端口、双语参数、可选的纯算法函数 process、execute(ctx) 和 NODE。NodeDefinition 显式指定稳定 ID、双语分类、组件、批量来源及 backend=execute。单帧和批量共用实现。纯函数可独立验证，参见[乘法](../../src/astrophoto_software/basic_nodes/nodes/pixel_math/multiply.py)。
+一个算法节点一个 Python 文件。以[反双曲正弦拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)为样板，依次声明端口、双语参数、可选的纯算法函数 process、execute(ctx) 和 NODE。NodeDefinition 显式指定稳定 ID、双语分类、组件、批量来源及 backend=execute。单帧和批量共用实现。纯函数可独立验证，参见[乘法](../../src/astrophoto_software/basic_nodes/nodes/pixel_math/pixel_math.py)。
 
-execute 通过 ctx.env 读写 FITS，按算法需要读取 `ctx.input_ranges.get(IMAGE)`，自行决定归一化。跨字段关系由算法判断，例如[线性拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/linear_stretch.py)要求白场大于黑场。内置资源节点各自声明 resource，由[资源服务](../../src/astrophoto/services/nodes/resources.py)处理素材引用和入库。
+execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承诺的映射才改变范围。跨字段关系由算法判断，例如[线性拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/linear_stretch.py)要求白场大于黑场。内置资源节点各自声明 resource，由[资源服务](../../src/astrophoto/services/nodes/resources.py)处理素材引用和入库。
 
 ### 节点间 FITS 契约
 
@@ -36,10 +36,11 @@ execute 通过 ctx.env 读写 FITS，按算法需要读取 `ctx.input_ranges.get
 
 ### 数值范围与图像保护
 
-1. 已声明的端口范围优先。普通无符号整数转换后范围为 0～1，其余整数沿用标定后的上下界。浮点文件没有固有边界，预览默认范围不作为计算依据。
-2. [范围函数](../../src/astrophoto_software/basic_nodes/normalization.py)按需处理。四个拉伸的 `input` 优先沿用输入范围，未知时检查有限像素，落在单位区间内沿用 0 到 1，否则使用极值。`minmax` 强制取极值，`percentile` 确定性均匀抽样至多一百万个位置，`manual` 使用工作像素值。旧工作流按原始 ADU 填写的手动黑白场等绝对参数，普通 uint16 输入需除以 65535，uint8 需除以 255。相对参数保持不变。
-3. 「环境配置 → 预览分辨率」决定节点试算倍率，默认 1/2。完整输入按所选倍率处理一次，下游继续使用试算帧。仅全分辨率试算可直接复用匹配的正式计算结果。来源节点按版本、帧和倍率缓存降采样文件的规则见[基础节点](#基础节点)。试算直接缩小输入时，统计范围可从执行期租用的 `ctx.range_sources` 原图读取。上游只交付试算结果时仅能统计该结果。高光保护在截断前压缩亮部。检查器的饱和和暗部百分比来自显示图近邻抽样，不能据此判断原始 FITS 饱和或算法截断。
-4. 阈值和对比度支点是绝对位置，相对值换算包含下界。双边色差和锐化阈值是差量，只乘跨度。加法、乘法、背景和几何操作不强制截断。RGB 合并按需匹配到红通道。叠加默认不校正，启用时按从 0 开始的参考帧逐通道匹配中位数，可选 MAD 离散度校正。该选项增加一轮分块读取。
+1. Basic Nodes 使用成熟 API 完成科学计算，数组切片、通道组织和四则运算直接实现。保持一个节点一种明确用途。显示范围不决定计算区间，不隐式归一化、填补或截断。
+2. 线性拉伸按工作像素黑白场映射。Asinh、Gamma 和 Log 直接应用 Astropy 曲线，不重复调整范围。数学定义域不满足时请先调整输入。自动拉伸用共享 ZScale 区间和 Asinh 映射到 0～1，可能截断亮星。手动拉伸保留越界值。色相和饱和度需要 0～1 RGB，必要时显式连接 Clip。
+3. 「环境配置 → 预览分辨率」决定试算倍率。缩小后统计、非线性计算与全尺寸可能不同。只用全分辨率核对像素。检查器的饱和和暗部百分比来自显示图抽样。
+4. 无效像素用 NaN 表示。叠加忽略无效样本，无有效帧处仍为 NaN。配准未覆盖区为 NaN。去马赛克和空间滤波要求有限像素，先处理源坏点或裁掉配准空边。TV 权重以实际工作像素为单位。
+5. 旧图中已替换的类型需要重新添加并接线，不复用旧参数位置。四平面 RGGB 拆分改为先 Debayer 再 Split RGB 得到三个全尺寸通道。平均、中值和 Sigma 剔除共用 Image Stack。双边滤波、手动背景采样、点与区域减均值不再注册。
 
 其他输入输出组合直接声明 NodeDefinition，参考 [SDK 测试源](../../tests/support/node_sdk/examples.py)。节点类型保持稳定，画布内的实例由宿主数字编号定位。界面标题更改不影响类型。分类按 AstroPhoto、软件英文名称、分组英文名称组织。
 
@@ -50,7 +51,7 @@ execute 通过 ctx.env 读写 FITS，按算法需要读取 `ctx.input_ranges.get
 3. 用 Preview 指定可查看的输入、输出和默认来源。算法节点省略 components 时按端口自动生成预览，传空元组时不生成预览。资源节点显式声明 components，资源编辑器由参数的 resource 字段决定。手动和自动预览都走宿主，根画布试算只提交所需上游。切换输入时直接定位对应上游输出。
 4. 用 Batch 指定需要逐帧展开的图像输入，生成名称带 Batch 后缀的独立类型。序列由 SDK 按顺序交付，执行层负责发布和复用整组结果。
 5. 多输入、多输出、固定参考图、序列归约和几何选择按实际数据流显式声明。可选固定参考用 `Input.optional_image`，未连接时 `ctx[field]` 为 None。批量来源必须为必填图像，变更参考端口后重新试算。素材入口由公共资源节点提供。新算法接入前先核对 SDK 能力，不把尚未支持的输出类型伪装成图像。
-6. 试算改变网格时，按输出端口给出全尺寸宽高。拆分和配准使用 `ctx.output_sizes`，裁剪沿用选区尺寸。
+6. 试算改变网格时，按输出端口给出全尺寸宽高。配准使用 `ctx.output_sizes`，裁剪沿用选区尺寸。
 
 ### 基础节点
 
@@ -76,9 +77,9 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 - 新增交互前查[节点组件选择表](../frontend/node-widgets.md#组件选择)。前端按[声明与绑定](../frontend/node-widgets.md#声明与绑定)接入已有视图。
 - 展开后按需取图，缺少输入显示端口提示。选择输出时可以在 Inspector 查看输入和结果，比较共用原图坐标。缩放、平移、分割位置由前端处理。切换显示曲线只请求 PNG。显示状态不属于算法参数。
 - Batch 试算按 astrophoto_frame 指定单个成员。匹配正式结果可复用完整发布，未命中时保留原成员后缀。正式运行不读取试算选帧。整组输入节点直接声明序列，不能套用逐帧策略。
-- [图像校准](../../src/astrophoto_software/basic_nodes/nodes/calibration/image_calibration.py)使用固定的单张 Master，批量仅遍历主输入。Flat 减 Bias 或包含偏置的 Dark Flat，按需归一化后供叠加。Light 先扣偏置和暗场，含偏置的 Dark 不再重复扣 Bias，再除以平场并加偏移。默认用全通道共同中位数归一化平场，已归一化时可选 none。无效分母输出 NaN，保留负值。缩小后再除法只用于试算，像素核对用全分辨率。曝光及温度匹配由用户选择 Master 时决定。
-- 背景提取的 `sample_regions` 为 null 时自动生成网格，编辑后保存具体矩形，空数组表示清空。单框可禁用或覆盖 method、sigma_low、sigma_high、iterations。MAD 和 Sigma 按标准差倍数迭代，percentile 按两端百分数一次筛选。背景提取与背景中性化默认手动过滤，框内像素排异独立生效。手动模式保留有可用像素的启用框。输入图的采样区域可按当前帧检测，橙色仅建议排除，部分通道异常保留。确认后把整框禁用写入区域参数，批量共用同一选择，可单独启用或恢复全部。开启自动过滤后每帧按框有效比例和可选离散度筛选，背景提取还可按模型残差排异。各阶段可独立或跨通道联动。初始秩不足时调整框分布或降低阶数。迭代若失去有效解则保留上一轮并提示。报告按原框顺序记录各通道实际参与情况，中性化无模型残差。
-- 减法适用于加性梯度，除法按各通道背景中值校正乘性变化。背景中性化使用手动多框等权估计 RGB 偏移。输入为线性矩阵，显示拉伸不参与计算。试算优先从可用原输入按框读取，否则使用上游实际交付尺寸。
+- [校准](../../src/astrophoto_software/basic_nodes/nodes/calibration/image_calibration.py)批量只遍历主输入。Flat 减 Bias 或 Dark Flat 后叠加。Light 扣暗场时避免重复扣 Bias，再除以统一中位数归一的主平场。无效分母输出 NaN。由用户匹配曝光、增益、温度和 CFA 排列。
+- 彩色原始帧依次经过校准、[Debayer](../../src/astrophoto_software/basic_nodes/nodes/calibration/debayer.py)、配准、叠加和裁剪。Malvar 2004 按矩阵首像素的 BAYERPAT 或手选排列重建 RGB。缺少有效排列头时必须全尺寸手选，普通缩略图已混合相位。参考帧也要去马赛克。制作主校准帧直接叠加同相位矩阵。
+- 背景提取使用 Photutils 自动网格，先观察模型中是否有星云轮廓，再决定是否使用扣减图。残留色偏可选一块空天空做背景中和。白平衡另选可信中性参考区，以 G 为基准调整增益。两种矩形都不能省略。
 - 矩形、矩形组与点集使用原图左上角坐标。拖动仅更新草稿，释放时写一次，Esc 撤销草稿。原生字符串控件保存 JSON，执行时通过 ctx.geometry 映射，矩形边界向外取整，采样点按像素中心定位。SDK 仅在将预览选区转成矩阵索引时处理显示方向。裁剪输出保持真实尺寸，显示可按 Placement 叠回输入。
 - 输出默认沿用可用的输入显示范围，归一化拉伸明确声明 display_range=(0.0, 1.0)。显示曲线不会改写 FITS。见[渲染契约](../api/README.md#节点图像显示)。
 

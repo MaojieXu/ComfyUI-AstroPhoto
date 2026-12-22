@@ -1,24 +1,19 @@
-"""Opt-in small CPU benchmark for range discovery and the Gamma transfer."""
+"""Opt-in small CPU benchmark for the unclipped Gamma transfer."""
 
 import tracemalloc
 from statistics import median
 from time import perf_counter
 
 import numpy as np
-import pytest
 
 from astrophoto_software.basic_nodes.nodes.stretch.gamma_stretch import process
-from astrophoto_software.basic_nodes.normalization import resolve_range
 
 
-@pytest.mark.parametrize("mode", ["declared", "input", "minmax", "percentile"])
-def test_gamma_ranges(mode):
-    pixels = np.linspace(1000, 60000, 1024 * 1024, dtype=np.float32).reshape(1024, 1024)
-    known = (1000.0, 60000.0) if mode == "declared" else None
+def test_gamma_ranges():
+    pixels = np.linspace(0, 1, 1024 * 1024, dtype=np.float32).reshape(1024, 1024)
 
     def render():
-        bounds = resolve_range(pixels, known, "input" if known else mode)
-        return process(pixels, 2.2, input_range=bounds)
+        return process(pixels, 2.2)
 
     baseline = render()
     assert baseline.dtype == np.float32 and baseline.min() == 0 and baseline.max() == 1
@@ -34,4 +29,4 @@ def test_gamma_ranges(mode):
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    print(f"{mode}: median {median(durations):.2f} ms, traced peak {peak / 2**20:.2f} MiB")
+    print(f"Gamma: median {median(durations):.2f} ms, traced peak {peak / 2**20:.2f} MiB")

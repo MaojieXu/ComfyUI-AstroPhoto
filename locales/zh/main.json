@@ -3,19 +3,17 @@
     "Common Nodes": "公用节点",
     "Basic Nodes": "基础节点",
     "Geometry": "几何处理",
-    "Registration": "配准",
     "Integration": "叠加",
-    "Background": "背景处理",
+    "Background": "背景",
     "Channels": "通道",
-    "Pixel Math": "像素运算",
     "Stretch": "拉伸",
-    "Color": "色彩处理",
-    "Denoise": "降噪",
-    "Detail": "细节",
+    "Detail": "细节处理",
     "Output": "输出",
-    "Sharpen": "锐化",
-    "Stacking": "叠加",
     "Calibration": "校准",
-    "Siril": "Siril"
+    "Siril": "Siril",
+    "Registration & Stacking": "配准与叠加",
+    "Color Calibration": "色彩校正",
+    "Color Adjustment": "调色",
+    "Channels & Math": "通道与运算"
   }
 }

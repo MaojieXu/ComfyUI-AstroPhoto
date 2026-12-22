@@ -73,7 +73,7 @@ it('honors the declared display mode without changing other viewers', () => {
   expect(fixture().session.state.mode).toBe('normal')
 })
 
-it('debounces automatic edits for 50ms and replaces the previous trial only after cancellation', async () => {
+it('starts an isolated edit immediately and debounces rapid follow-ups for 50ms', async () => {
   expect(NODE_PREVIEW_DEBOUNCE_MS).toBe(50)
   const { session, fetchApi, receipt } = fixture(true, false, true)
   let prompts = 0
@@ -81,11 +81,15 @@ it('debounces automatic edits for 50ms and replaces the previous trial only afte
   fetchApi.mockImplementation(async (path: string) => {
     calls.push(path)
     if (path === '/prompt') return Response.json({ prompt_id: `job${++prompts}` })
-    if (path === '/jobs/job1/cancel') return Response.json({ cancelled: true })
-    if (path === '/history/job2') return Response.json({ job2: { outputs: {
-      '3': { astrophoto_result: [{ ...receipt, generation: 3 }] },
-      astrophoto_preview_target: { generation: [3] },
-    } } })
+    if (path.endsWith('/cancel')) return Response.json({ cancelled: true })
+    const job = path.match(/^\/history\/(job\d+)$/)?.[1]
+    if (job) {
+      const generation = Number(job.slice(3)) + 1
+      return Response.json({ [job]: { outputs: {
+        '3': { astrophoto_result: [{ ...receipt, generation }] },
+        astrophoto_preview_target: { generation: [generation] },
+      } } })
+    }
     return Response.json({})
   })
   session.actions.expand(true)
@@ -93,14 +97,18 @@ it('debounces automatic edits for 50ms and replaces the previous trial only afte
   expect(prompts).toBe(1)
 
   session.changed(false)
-  await vi.advanceTimersByTimeAsync(NODE_PREVIEW_DEBOUNCE_MS - 1)
-  expect(prompts).toBe(1)
-  await vi.advanceTimersByTimeAsync(1)
+  await vi.advanceTimersByTimeAsync(0)
   expect(prompts).toBe(2)
   expect(calls.indexOf('/jobs/job1/cancel')).toBeGreaterThan(-1)
   expect(calls.indexOf('/jobs/job1/cancel')).toBeLessThan(calls.lastIndexOf('/prompt'))
+
+  session.changed(false)
+  await vi.advanceTimersByTimeAsync(NODE_PREVIEW_DEBOUNCE_MS - 1)
+  expect(prompts).toBe(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(prompts).toBe(3)
   await vi.advanceTimersByTimeAsync(PREVIEW_FALLBACK_MS)
-  expect(session.state.image?.generation).toBe(3)
+  expect(session.state.image?.generation).toBe(4)
   session.close()
 })
 

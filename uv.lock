@@ -598,6 +598,34 @@ wheels = [
 ]
 
 [[package]]
+name = "colour-demosaicing"
+version = "0.2.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colour-science" },
+    { name = "imageio" },
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/8b/d0/db1bab6de6010a1c28a83a36c812012f2c7c1097657c94906433bfdc58c8/colour_demosaicing-0.2.7.tar.gz", hash = "sha256:0d151f7bbd2cb6d57381fc8adbd05a0236c10753d224af9f1d0717e6c6e08239", size = 4000900, upload-time = "2025-12-06T19:00:35.643Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8e/bd/04453183a7a2be2b2778f0e01f70a9fb104759efa4fd9c8d118920b8b5fa/colour_demosaicing-0.2.7-py3-none-any.whl", hash = "sha256:4490d10583b9293d090d651ee9528fb67794e607c9153ee039479f0d431ddd64", size = 3263453, upload-time = "2025-12-06T19:00:40.495Z" },
+]
+
+[[package]]
+name = "colour-science"
+version = "0.4.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f4/66/6e2216ffae6f0008118c99d6f425f7591e688671ab99f5636f7f65021395/colour_science-0.4.7.tar.gz", hash = "sha256:b34773dc4dd3f9ba99cca5297fa10e9f532134d994b3a2308dacbe970dfd5079", size = 13283171, upload-time = "2025-12-06T08:15:08.229Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6d/9e/ce54e33f383d7e1432be9fb39557477779ccb155c60033c491609936dacf/colour_science-0.4.7-py3-none-any.whl", hash = "sha256:fe2383d86e507fc11a4b5206ff31a7399031e0dce527e22ec06eeb491d45d9a7", size = 9065613, upload-time = "2025-12-06T08:15:14.908Z" },
+]
+
+[[package]]
 name = "comfy-cli"
 version = "1.26.0"
 source = { registry = "https://pypi.org/simple" }
@@ -639,6 +667,7 @@ dependencies = [
     { name = "astroalign" },
     { name = "astropy" },
     { name = "av" },
+    { name = "colour-demosaicing" },
     { name = "fastmcp" },
     { name = "filelock" },
     { name = "fitsio" },
@@ -676,6 +705,7 @@ requires-dist = [
     { name = "astroalign", specifier = ">=2.6.2" },
     { name = "astropy", specifier = ">=7,<8" },
     { name = "av", specifier = "==19.0.2" },
+    { name = "colour-demosaicing", specifier = "==0.2.7" },
     { name = "fastmcp", specifier = "==4.2.0" },
     { name = "filelock", specifier = ">=3.16,<5" },
     { name = "fitsio", specifier = "==1.4.2" },

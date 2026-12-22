@@ -11,183 +11,89 @@ from astrophoto.node_sdk import (
     NodeContext,
     NodeDefinition,
     Output,
-    Parameter,
     Preview,
-    RectSelector,
-    Select,
-    Slider,
     Text,
 )
 
-from astrophoto.node_sdk.fits import matrix_rect
-
-from ...environment import Pixels
+from ...environment import Pixels, require_debayered
 
 IMAGE = Input.image("image", label=Text("Image", "图像"))
 REFERENCE = Input.image("reference", label=Text("Reference", "参考图"))
 RESULT = Output.image("result", label=Text("Result", "结果"))
-MASK = Output.image("mask", label=Text("Mask", "无覆盖区域"), display_range=(0.0, 1.0))
-
-MAX_CONTROL_POINTS = Parameter.integer(
-    "max_control_points",
-    label=Text("Max Control Points", "最多星点"),
-    default=50,
-    min=3,
-    max=150,
-    step=1,
-    description=Text("Raise for dense fields.", "密集星场可增加匹配点。"),
-)
-DETECTION_SIGMA = Parameter.float(
-    "detection_sigma",
-    label=Text("Detection Sigma", "检测阈值"),
-    default=5.0,
-    min=1.0,
-    max=20.0,
-    step=0.1,
-    description=Text("Lower to detect fainter stars.", "降低可检测暗星。"),
-)
-MIN_AREA = Parameter.integer(
-    "min_area",
-    label=Text("Min Area", "最小面积"),
-    default=5,
-    min=1,
-    max=100,
-    step=1,
-    description=Text("Raise to ignore hot pixels.", "增大以忽略热像素。"),
-)
-FILL_POLICY = Parameter.choice(
-    "fill_policy",
-    label=Text("Edge Fill", "边缘填充"),
-    default="nan",
-    options=("nan", "zero", "median"),
-    description=Text(
-        "Fill uncovered edge pixels with NaN, zero, or the median value.",
-        "使用 NaN、零或中位数填充无覆盖的边缘像素。",
-    ),
-)
-DETECTION_REGION = Parameter.rect(
-    "detection_region",
-    label=Text("Detection Region", "检测区域"),
-    relative_to=REFERENCE,
-    description=Text(
-        "Restrict reference star detection to this region; empty uses the full frame.",
-        "将参考图星点检测限制在此区域；留空使用整幅图像。",
-    ),
-)
-VIEW = Preview(IMAGE, REFERENCE, RESULT, MASK, default=RESULT)
+VIEW = Preview(IMAGE, REFERENCE, RESULT, default=RESULT)
 
 
-def _fill_value(policy: str) -> float | None:
-    if policy == "nan":
-        return float("nan")
-    if policy == "zero":
-        return 0.0
-    if policy == "median":
-        return None
-    raise ValueError(f"Unknown Star Alignment fill policy: {policy}")
+def _masked_luminance(pixels: Pixels) -> np.ma.MaskedArray:
+    finite = np.isfinite(pixels)
+    if pixels.ndim == 3:
+        invalid = ~finite.all(axis=-1)
+        luminance = np.mean(np.where(finite, pixels, 0.0), axis=-1, dtype=np.float64)
+    else:
+        invalid = ~finite
+        luminance = np.where(finite, pixels, 0.0)
+    return np.ma.MaskedArray(np.asarray(luminance, dtype=np.float32), mask=invalid, copy=False)
 
 
-def align(
-    image: Pixels,
-    reference: Pixels,
-    scale: float,
-    max_control_points: int,
-    detection_sigma: float,
-    min_area: int,
-    fill_policy: str = "nan",
-    detection_region: tuple[int, int, int, int] | None = None,
-) -> tuple[Pixels, Pixels]:
-    import astroalign as aa
+def align(image: Pixels, reference: Pixels) -> Pixels:
+    import astroalign as aa  # type: ignore[import-untyped]
 
-    register: Callable[..., tuple[Any, Any]] = cast(Callable[..., tuple[Any, Any]], aa.register)
-    fill_value = _fill_value(fill_policy)
-    if image.ndim != reference.ndim:
-        raise ValueError(f"Star Alignment needs matching channel counts: {image.shape} vs {reference.shape}")
-    moving = np.ascontiguousarray(np.moveaxis(image, 0, -1) if image.ndim == 3 else image)
-    fixed = np.ascontiguousarray(np.moveaxis(reference, 0, -1) if reference.ndim == 3 else reference)
-    region = None
-    if detection_region is not None:
-        x, y, width, height = detection_region
-        fixed_height, fixed_width = fixed.shape[:2]
-        if width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > fixed_width or y + height > fixed_height:
-            raise ValueError(f"Star Alignment detection region {detection_region} outside {fixed_width}x{fixed_height}")
-        region = np.ascontiguousarray(fixed[y : y + height, x : x + width])
+    if image.ndim != reference.ndim or image.ndim not in (2, 3) or (image.ndim == 3 and (image.shape[0] != 3 or reference.shape[0] != 3)):
+        raise ValueError(f"Star Alignment needs matching grayscale or RGB images: {image.shape} vs {reference.shape}")
+    moving = np.moveaxis(image, 0, -1) if image.ndim == 3 else image
+    fixed = np.moveaxis(reference, 0, -1) if reference.ndim == 3 else reference
+    moving_luminance = _masked_luminance(moving)
+    fixed_luminance = _masked_luminance(fixed)
+    find_transform: Callable[..., tuple[Any, Any]] = cast(Callable[..., tuple[Any, Any]], aa.find_transform)
+    apply_transform: Callable[..., tuple[Any, Any]] = cast(Callable[..., tuple[Any, Any]], aa.apply_transform)
     try:
-        if detection_region is None:
-            registered, mask = register(
-                moving,
-                fixed,
-                fill_value=fill_value,
-                max_control_points=max_control_points,
-                detection_sigma=detection_sigma,
-                min_area=max(1, round(min_area * scale**2)),
-            )
-        else:
-            find_transform: Callable[..., tuple[Any, Any]] = cast(Callable[..., tuple[Any, Any]], aa.find_transform)
-            apply_transform: Callable[..., tuple[Any, Any]] = cast(Callable[..., tuple[Any, Any]], aa.apply_transform)
-            transform, _ = find_transform(
-                moving,
-                region,
-                max_control_points=max_control_points,
-                detection_sigma=detection_sigma,
-                min_area=max(1, round(min_area * scale**2)),
-            )
-            matrix = np.asarray(transform.params, dtype=np.float64).copy()
-            matrix[0, 2] += x
-            matrix[1, 2] += y
-            transform.params = matrix
-            registered, mask = apply_transform(transform, moving, fixed, fill_value=fill_value)
+        transform, _ = find_transform(moving_luminance, fixed_luminance)
     except (ValueError, aa.MaxIterError) as exc:
-        raise ValueError(f"Star Alignment failed matching stars at {detection_sigma} sigma: {exc}") from exc
-    if fill_policy == "median":
-        # astroalign 2.6.2 uses the source median as warp cval; make masked pixels exact.
-        registered[mask] = np.median(moving)
-    result = np.moveaxis(registered, -1, 0) if image.ndim == 3 else registered
-    return np.asarray(result, dtype=np.float32), np.asarray(mask, dtype=np.float32)
+        raise ValueError(f"Star Alignment failed matching stars: {exc}") from exc
+
+    target = fixed_luminance.data
+    planes = (moving,) if image.ndim == 2 else tuple(moving[..., channel] for channel in range(3))
+    aligned_planes: list[Pixels] = []
+    for plane in planes:
+        finite = np.isfinite(plane)
+        safe = np.where(finite, plane, 0.0).astype(np.float32, copy=False)
+        masked = np.ma.MaskedArray(safe, mask=~finite, copy=False)
+        aligned, _ = apply_transform(
+            transform,
+            masked,
+            target,
+            fill_value=float("nan"),
+            propagate_mask=True,
+        )
+        aligned_planes.append(np.asarray(aligned, dtype=np.float32))
+
+    result = np.stack(aligned_planes, axis=0) if image.ndim == 3 else aligned_planes[0]
+    return result
 
 
 def execute(ctx: NodeContext) -> None:
     image, image_header = ctx.env.load(ctx[IMAGE])
     reference, reference_header = ctx.env.load(ctx[REFERENCE])
-    geometry = ctx.geometry[IMAGE]
-    detection_region = matrix_rect(ctx[DETECTION_REGION], reference.shape[-2], reference_header)
-    result, mask = align(
-        image,
-        reference,
-        min(geometry.scale_x, geometry.scale_y),
-        ctx[MAX_CONTROL_POINTS],
-        ctx[DETECTION_SIGMA],
-        ctx[MIN_AREA],
-        ctx[FILL_POLICY],
-        detection_region,
-    )
-    ctx.output_sizes[RESULT] = ctx.output_sizes[MASK] = ctx.geometry[REFERENCE].original_size
+    require_debayered(image_header)
+    require_debayered(reference_header)
+    result = align(image, reference)
+    ctx.output_sizes[RESULT] = ctx.geometry[REFERENCE].original_size
     output_header = ctx.env.grid_header(image_header, reference=reference_header)
-    mask_header = output_header.copy()
-    mask_header.pop("BUNIT", None)
-    if mask.ndim == 2:
-        mask_header.pop("CTYPE3", None)
     ctx.checkpoint()
     ctx.env.save(result, output_header, ctx.output_path(RESULT))
-    ctx.env.save(mask, mask_header, ctx.output_path(MASK))
 
 
 NODE = NodeDefinition(
-    node_id="AstroPhotoStarAlignment",
+    node_id="AstroPhotoStarAlignmentV2",
     title=Text("Star Alignment", "星点对齐"),
-    category=Text("Registration", "配准"),
-    description=Text("Star Alignment on FITS data.", "星点对齐"),
-    inputs=(IMAGE, REFERENCE),
-    outputs=(RESULT, MASK),
-    parameters=(MAX_CONTROL_POINTS, DETECTION_SIGMA, MIN_AREA, FILL_POLICY, DETECTION_REGION),
-    components=(
-        Slider(MAX_CONTROL_POINTS),
-        Slider(DETECTION_SIGMA),
-        Slider(MIN_AREA),
-        Select(FILL_POLICY, advanced=True, labels=(Text("NaN", "无效值"), Text("Zero", "零值"), Text("Median", "中位数"))),
-        VIEW,
-        RectSelector(VIEW, DETECTION_REGION),
+    category=Text("Registration & Stacking", "配准与叠加"),
+    description=Text(
+        "Align grayscale or RGB images to a reference with astroalign defaults; uncovered and invalid pixels become NaN.",
+        "使用 astroalign 默认设置将灰度或 RGB 图像对齐到参考图；无覆盖及无效像素设为 NaN。",
     ),
+    inputs=(IMAGE, REFERENCE),
+    outputs=(RESULT,),
+    parameters=(),
+    components=(VIEW,),
     execution=Batch(IMAGE),
     backend=execute,
 )

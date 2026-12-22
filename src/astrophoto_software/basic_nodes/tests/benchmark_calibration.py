@@ -12,8 +12,7 @@ SIZE = 1024
 
 
 @pytest.mark.parametrize("calibration_type", ["light", "flat"])
-@pytest.mark.parametrize("normalization", ["median", "mean"])
-def test_image_calibration(calibration_type, normalization):
+def test_image_calibration(calibration_type):
     image = np.linspace(1000.0, 50000.0, SIZE * SIZE, dtype=np.float32).reshape(SIZE, SIZE)
     bias = np.full_like(image, 100.0)
     dark = np.full_like(image, 50.0)
@@ -28,14 +27,11 @@ def test_image_calibration(calibration_type, normalization):
                 master_dark=dark,
                 master_flat=flat,
                 dark_contains_bias=False,
-                flat_normalization=normalization,
             )
         return calibrate(
             image,
             calibration_type="flat",
             master_bias=bias,
-            normalize_flat_output=True,
-            flat_normalization=normalization,
         )
 
     baseline = run()
@@ -49,7 +45,4 @@ def test_image_calibration(calibration_type, normalization):
         output = run()
         durations.append((perf_counter() - start) * 1000.0)
         np.testing.assert_array_equal(output, baseline)
-    print(
-        f"calibration_type={calibration_type} normalization={normalization}: "
-        f"median {median(durations):.2f} ms for {SIZE}x{SIZE} float32"
-    )
+    print(f"calibration_type={calibration_type}: median {median(durations):.2f} ms for {SIZE}x{SIZE} float32")

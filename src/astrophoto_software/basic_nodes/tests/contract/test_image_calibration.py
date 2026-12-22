@@ -1,26 +1,23 @@
-"""Check Image Calibration registration and projected controls."""
+"""Check Image Calibration V2 registration and projected controls."""
 
 from astrophoto.host.nodes.views import view_schema
-from astrophoto.node_sdk import NumberField, Preview, Select, Toggle, register
+from astrophoto.node_sdk import Preview, Select, Toggle, register
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
 from astrophoto_software.basic_nodes.nodes.calibration.image_calibration import (
     CALIBRATION_TYPE,
     DARK_CONTAINS_BIAS,
-    FLAT_NORMALIZATION,
     IMAGE,
     MASTER_BIAS,
     MASTER_DARK,
     MASTER_DARK_FLAT,
     MASTER_FLAT,
     NODE,
-    NORMALIZE_FLAT_OUTPUT,
-    OUTPUT_OFFSET,
     RESULT,
 )
 
 
 def test_image_calibration_declaration():
-    assert NODE.node_id == "AstroPhotoImageCalibration"
+    assert NODE.node_id == "AstroPhotoImageCalibrationV2"
     assert NODE.title.en == "Image Calibration" and NODE.title.zh == "图像校准"
     assert NODE.category is not None
     assert NODE.category.en == "Calibration" and NODE.category.zh == "校准"
@@ -39,30 +36,18 @@ def test_image_calibration_declaration():
     assert [parameter.id for parameter in NODE.parameters] == [
         "calibration_type",
         "dark_contains_bias",
-        "flat_normalization",
-        "normalize_flat_output",
-        "output_offset",
     ]
     assert [(parameter.id, parameter.default) for parameter in NODE.parameters] == [
         ("calibration_type", "light"),
         ("dark_contains_bias", True),
-        ("flat_normalization", "median"),
-        ("normalize_flat_output", False),
-        ("output_offset", 0.0),
     ]
     assert CALIBRATION_TYPE.options == ("light", "flat")
-    assert FLAT_NORMALIZATION.options == ("median", "mean", "none")
     assert DARK_CONTAINS_BIAS.default is True
-    assert NORMALIZE_FLAT_OUTPUT.default is False
-    assert OUTPUT_OFFSET.default == 0.0
 
     controls = [component for component in NODE.components if not isinstance(component, Preview)]
-    assert [type(component) for component in controls] == [Select, Toggle, Select, Toggle, NumberField]
+    assert [type(component) for component in controls] == [Select, Toggle]
     assert [component.bind for component in controls] == list(NODE.parameters)
     assert controls[1].visible_when == (CALIBRATION_TYPE, ("light",))
-    assert controls[3].visible_when == (CALIBRATION_TYPE, ("flat",))
-    assert controls[4].visible_when == (CALIBRATION_TYPE, ("light",))
-    assert controls[-1].advanced
     (preview,) = [component for component in NODE.components if isinstance(component, Preview)]
     assert preview.sources == (*NODE.inputs, RESULT)
     assert preview.default is RESULT
@@ -70,8 +55,8 @@ def test_image_calibration_declaration():
 
 def test_image_calibration_single_and_batch_registration():
     entries = {entry.node.node_id: entry for entry in register(BasicNodesBundle)}
-    single = entries["AstroPhotoImageCalibration"]
-    batch = entries["AstroPhotoImageCalibrationBatch"]
+    single = entries["AstroPhotoImageCalibrationV2"]
+    batch = entries["AstroPhotoImageCalibrationV2Batch"]
     assert not single.batch and batch.batch
     assert single.bundle is BasicNodesBundle
     assert [field.id for field in single.inputs] == [field.id for field in NODE.inputs]
@@ -86,7 +71,9 @@ def test_image_calibration_single_and_batch_registration():
     assert view_schema(batch)["batch"] == "image"
     assert layout["controls"] == [
         {
-            "id": "calibration_type", "kind": "select", "segmented": True,
+            "id": "calibration_type",
+            "kind": "select",
+            "segmented": True,
             "optionLabels": [
                 {"value": "light", "en": "Light", "zh": "亮场"},
                 {"value": "flat", "en": "Flat", "zh": "平场"},
@@ -95,25 +82,6 @@ def test_image_calibration_single_and_batch_registration():
         {
             "id": "dark_contains_bias",
             "kind": "toggle",
-            "visibleWhen": {"field": "calibration_type", "values": ["light"]},
-        },
-        {
-            "id": "flat_normalization", "kind": "select",
-            "optionLabels": [
-                {"value": "median", "en": "Median", "zh": "中位数"},
-                {"value": "mean", "en": "Mean", "zh": "均值"},
-                {"value": "none", "en": "None", "zh": "无"},
-            ],
-        },
-        {
-            "id": "normalize_flat_output",
-            "kind": "toggle",
-            "visibleWhen": {"field": "calibration_type", "values": ["flat"]},
-        },
-        {
-            "id": "output_offset",
-            "kind": "number",
-            "advanced": True,
             "visibleWhen": {"field": "calibration_type", "values": ["light"]},
         },
     ]
@@ -134,7 +102,7 @@ def test_image_calibration_single_and_batch_registration():
 
 
 def test_image_calibration_bilingual_resources():
-    locale = next(entry for entry in register(BasicNodesBundle) if entry.node.node_id == "AstroPhotoImageCalibration").locale()
+    locale = next(entry for entry in register(BasicNodesBundle) if entry.node.node_id == "AstroPhotoImageCalibrationV2").locale()
     assert locale["display_name"] == "图像校准"
     assert locale["description"]
     assert set(locale["inputs"]) == {
@@ -145,9 +113,6 @@ def test_image_calibration_bilingual_resources():
         "master_dark_flat",
         "calibration_type",
         "dark_contains_bias",
-        "flat_normalization",
-        "normalize_flat_output",
-        "output_offset",
     }
     assert all(item["name"] for item in locale["inputs"].values())
     assert locale["outputs"] == {"0": {"name": "结果"}}

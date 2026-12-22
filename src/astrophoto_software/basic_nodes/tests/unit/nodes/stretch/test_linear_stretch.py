@@ -1,59 +1,48 @@
-"""Check clipping and black levels in the original FITS range."""
+"""Check manual linear mapping, clipping, and NaN propagation."""
 
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NumberField, Preview, Select
+from astrophoto.node_sdk import Batch, NumberField, Preview
 from astrophoto_software.basic_nodes.nodes.stretch.linear_stretch import (
     BLACK,
+    IMAGE,
     NODE,
-    PERCENTILE_HIGH,
-    PERCENTILE_LOW,
-    RANGE_MODE,
+    RESULT,
     WHITE,
     process,
 )
 
 
-def test_negative_black_and_high_white(curve):
-    result = process(curve * 65635 - 100, black=-100, white=65535)
-    np.testing.assert_allclose(result, curve.clip(0, 1), atol=1e-6)
+def test_maps_physical_bounds_without_clipping_and_preserves_nan():
+    pixels = np.array([np.nan, -0.5, 0.25, 1.125, 2.0, 4.0], dtype=np.float32)
+    np.testing.assert_array_equal(process(pixels.copy(), BLACK.default, WHITE.default), pixels)
 
-
-@pytest.mark.parametrize("white", [0.0, -1.0])
-def test_invalid_white(curve, white):
-    with pytest.raises(ValueError, match="white"):
-        process(curve, black=0, white=white)
-
-
-def test_normalizes_with_resolved_physical_range_and_clips_only_at_the_end():
-    samples = np.array([-100.0, 1000.0, 32767.5, 65535.0, 70000.0], dtype=np.float32)
-    actual = process(samples, black=0.0, white=1.0, input_range=(0.0, 65535.0))
-    np.testing.assert_allclose(actual, [0.0, 1000.0 / 65535.0, 0.5, 1.0, 1.0], atol=1e-6)
+    actual = process(pixels, 0.25, 2.0)
+    assert np.isnan(actual[0])
+    np.testing.assert_allclose(actual[1:], (pixels[1:].astype(np.float64) - 0.25) / 1.75, atol=1e-6)
     assert actual.dtype == np.float32
+    assert actual[1] < 0.0
+    assert actual[-1] > 1.0
 
 
-def test_declaration_appends_range_controls_and_keeps_legacy_order():
-    assert tuple(parameter.id for parameter in NODE.parameters) == (
-        "black",
-        "white",
-        "range_mode",
-        "percentile_low",
-        "percentile_high",
-    )
-    components = NODE.components
-    assert [component.bind for component in components[:5]] == [
-        BLACK,
-        WHITE,
-        RANGE_MODE,
-        PERCENTILE_LOW,
-        PERCENTILE_HIGH,
-    ]
-    assert isinstance(components[0], NumberField) and not components[0].advanced
-    assert isinstance(components[1], NumberField) and not components[1].advanced
-    assert isinstance(components[2], Select) and components[2].advanced
-    assert isinstance(components[3], NumberField) and components[3].advanced
-    assert components[3].visible_when == (RANGE_MODE, ("percentile",))
-    assert isinstance(components[4], NumberField) and components[4].advanced
-    assert components[4].visible_when == (RANGE_MODE, ("percentile",))
-    assert isinstance(components[5], Preview)
+@pytest.mark.parametrize(
+    ("black", "white"),
+    [(0.5, 0.5), (1.0, 0.0), (np.nan, 1.0), (0.0, np.inf)],
+)
+def test_rejects_invalid_bounds(black, white):
+    with pytest.raises(ValueError, match="finite"):
+        process(np.array([0.5], dtype=np.float32), black, white)
+
+
+def test_declaration_uses_manual_bounds_and_linear_display():
+    assert NODE.node_id == "AstroPhotoLinearStretchV2"
+    assert (NODE.category.en, NODE.category.zh) == ("Stretch", "拉伸")
+    assert NODE.execution == Batch(IMAGE)
+    assert tuple(parameter.id for parameter in NODE.parameters) == ("black", "white")
+    assert BLACK.default == 0.0 and WHITE.default == 1.0
+    assert [component.bind for component in NODE.components[:2]] == [BLACK, WHITE]
+    assert all(isinstance(component, NumberField) for component in NODE.components[:2])
+    preview = NODE.components[2]
+    assert isinstance(preview, Preview) and preview.linear_display is True
+    assert RESULT.display_range == (0.0, 1.0)

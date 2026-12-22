@@ -4,7 +4,7 @@ AstroPhoto 在一个 ComfyUI 进程内为工作台和本机 Agent 提供同一�
 
 ## 开发宿主边界
 
-[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 Application。可信本地宿主注册七个公用节点及内部预览目标。使用仓库的 `.artifact/dev-home/.astrophoto` 时还注册 Basic Nodes 的 26 个节点和 20 个批量类型，共 46 个具体类型。Basic Nodes 的启用状态由软件管理控制。见[软件接入指南](modules/software.md)。
+[根入口](../__init__.py)通过 V3 扩展的 `on_load()` 调用[宿主装配](../src/astrophoto/host/extension.py)，在 PromptServer 固化路由表前注册 HTTP 路由及生命周期回调。同一宿主应用重复加载时复用已有 Application。可信本地宿主注册七个公用节点及内部预览目标。使用仓库的 `.artifact/dev-home/.astrophoto` 时还注册 Basic Nodes 的 27 个算法节点及其批量类型。Basic Nodes 的启用状态由软件管理控制。见[软件接入指南](modules/software.md)。
 
 [开发实例](development.md#开发实例)使用原 ComfyUI 的 8188 端口，加载由 `src/frontend/` 构建的 `js/`。内置 MCP 默认监听本机 8765，端口冲突时报告失败，不自动换端口。测试用 Probe 仅在隔离装配中注册。
 

@@ -4,12 +4,12 @@
 
 | 数据流 | 声明与判断 | 参考 |
 |---|---|---|
-| 单图独立计算 | 只需要一帧。需要批量版本时用 Batch 指定展开的图像输入 | [乘法](../../../../src/astrophoto_software/basic_nodes/nodes/pixel_math/multiply.py)不裁剪，[反双曲正弦](../../../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)显式使用输入范围 |
-| 多张具名输入 | 为各角色声明独立 Input，逐项取值。配准区分逐帧目标与固定参考图 | [合并 RGB](../../../../src/astrophoto_software/basic_nodes/nodes/color/merge_rgb.py)、[星点对齐](../../../../src/astrophoto_software/basic_nodes/nodes/registration/star_alignment.py) |
-| 整组输入 | 叠加需要同时取得一组路径，用 Input.sequence；执行时保留输入顺序 | [均值叠加](../../../../src/astrophoto_software/basic_nodes/nodes/pixel_math/average.py)、[Sigma 剔除叠加](../../../../src/astrophoto_software/basic_nodes/nodes/stacking/sigma_stack.py) |
-| 多输出 | 独立结果分别声明 Output，各写 ctx.output_path(port)。固定成员数的序列用 Output.sequence 和成员索引；动态数量先核对 SDK 支持范围 | [背景提取](../../../../src/astrophoto_software/basic_nodes/nodes/background/background_extraction.py)、[拆分 RGGB](../../../../src/astrophoto_software/basic_nodes/nodes/color/split_planes.py) |
+| 单图独立计算 | 只需要一帧。需要批量版本时用 Batch 指定展开的图像输入 | [乘法](../../../../src/astrophoto_software/basic_nodes/nodes/pixel_math/pixel_math.py)不裁剪，[反双曲正弦](../../../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)直接应用曲线 |
+| 多张具名输入 | 为各角色声明独立 Input，逐项取值。配准区分逐帧目标与固定参考图 | [合并 RGB](../../../../src/astrophoto_software/basic_nodes/nodes/pixel_math/merge_rgb.py)、[星点对齐](../../../../src/astrophoto_software/basic_nodes/nodes/registration/star_alignment.py) |
+| 整组输入 | 叠加需要同时取得一组路径，用 Input.sequence；执行时保留输入顺序 | [图像叠加](../../../../src/astrophoto_software/basic_nodes/nodes/stacking/image_stack.py) |
+| 多输出 | 独立结果分别声明 Output，各写 ctx.output_path(port)。固定成员数的序列用 Output.sequence 和成员索引；动态数量先核对 SDK 支持范围 | [背景提取](../../../../src/astrophoto_software/basic_nodes/nodes/background/background_extraction.py)、[拆分 RGB](../../../../src/astrophoto_software/basic_nodes/nodes/pixel_math/split_rgb.py) |
 
-同为双图输入，[加法](../../../../src/astrophoto_software/basic_nodes/nodes/pixel_math/add.py)用非对称矩阵验证同一索引相加，[星点配准](../../../../src/astrophoto_software/basic_nodes/nodes/registration/star_alignment.py)用已知位移验证星点位置，并核对结果和遮罩都采用参考图尺寸。按节点承诺选择断言。
+同为双图输入，[加法](../../../../src/astrophoto_software/basic_nodes/nodes/pixel_math/image_math.py)用非对称矩阵验证同一索引相加，[星点配准](../../../../src/astrophoto_software/basic_nodes/nodes/registration/star_alignment.py)用已知位移验证星点位置，并核对结果采用参考图尺寸。按节点承诺选择断言。
 
 是否实际接入以所属清单为准。测试示例仅供参考，不加入生产 Bundle。
 
