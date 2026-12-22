@@ -1,0 +1,219 @@
+# Commands
+
+The following page lists all the commands available in Siril 1.4.4.
+
+The command index is available below.
+
+Each command entry below indicates whether it is scriptable.
+
+**Tip**
+
+For all the sequence commands typed in the command bar of the GUI, you can replace argument **sequencename** with a `.` if the sequence to be processed is already loaded.
+
+**Tip**
+
+If you want to provide an argument that includes a string with spaces, for example a filename, you need to quote the entire argument not just the string. So for example you should use `command "-filename=My File.fits"`, **not** `command -filename="My File.fits"`.
+
+> Offline Agent conversion: each command below has its own page under `commands/`.
+
+## Command index
+
+- [addmax](commands/addmax.md) - not scriptable
+- [asinh](commands/asinh.md) - scriptable
+- [autoghs](commands/autoghs.md) - scriptable
+- [autostretch](commands/autostretch.md) - scriptable
+- [bg](commands/bg.md) - scriptable
+- [bgnoise](commands/bgnoise.md) - scriptable
+- [binxy](commands/binxy.md) - scriptable
+- [boxselect](commands/boxselect.md) - scriptable
+- [calibrate](commands/calibrate.md) - scriptable
+- [calibrate_single](commands/calibrate_single.md) - scriptable
+- [capabilities](commands/capabilities.md) - scriptable
+- [catsearch](commands/catsearch.md) - scriptable
+- [ccm](commands/ccm.md) - scriptable
+- [cd](commands/cd.md) - scriptable
+- [cdg](commands/cdg.md) - scriptable
+- [clahe](commands/clahe.md) - scriptable
+- [clear](commands/clear.md) - not scriptable
+- [clearstar](commands/clearstar.md) - not scriptable
+- [close](commands/close.md) - scriptable
+- [conesearch](commands/conesearch.md) - scriptable
+- [convert](commands/convert.md) - scriptable
+- [convertraw](commands/convertraw.md) - scriptable
+- [cosme](commands/cosme.md) - scriptable
+- [cosme_cfa](commands/cosme_cfa.md) - scriptable
+- [crop](commands/crop.md) - scriptable
+- [ddp](commands/ddp.md) - not scriptable
+- [denoise](commands/denoise.md) - scriptable
+- [dir](commands/dir.md) - not scriptable
+- [disto](commands/disto.md) - not scriptable
+- [dumpheader](commands/dumpheader.md) - scriptable
+- [entropy](commands/entropy.md) - scriptable
+- [epf](commands/epf.md) - scriptable
+- [exit](commands/exit.md) - scriptable
+- [extract](commands/extract.md) - scriptable
+- [extract_Green](commands/extract_Green.md) - scriptable
+- [extract_Ha](commands/extract_Ha.md) - scriptable
+- [extract_HaOIII](commands/extract_HaOIII.md) - scriptable
+- [fdiv](commands/fdiv.md) - scriptable
+- [ffill](commands/ffill.md) - scriptable
+- [fftd](commands/fftd.md) - scriptable
+- [ffti](commands/ffti.md) - scriptable
+- [fill](commands/fill.md) - scriptable
+- [find_cosme](commands/find_cosme.md) - scriptable
+- [find_cosme_cfa](commands/find_cosme_cfa.md) - scriptable
+- [find_hot](commands/find_hot.md) - scriptable
+- [findcompstars](commands/findcompstars.md) - scriptable
+- [findstar](commands/findstar.md) - scriptable
+- [fix_xtrans](commands/fix_xtrans.md) - scriptable
+- [fixbanding](commands/fixbanding.md) - scriptable
+- [fmedian](commands/fmedian.md) - scriptable
+- [fmul](commands/fmul.md) - scriptable
+- [gauss](commands/gauss.md) - scriptable
+- [get](commands/get.md) - scriptable
+- [getref](commands/getref.md) - scriptable
+- [ght](commands/ght.md) - scriptable
+- [grey_flat](commands/grey_flat.md) - scriptable
+- [help](commands/help.md) - scriptable
+- [histo](commands/histo.md) - scriptable
+- [iadd](commands/iadd.md) - scriptable
+- [icc_assign](commands/icc_assign.md) - scriptable
+- [icc_convert_to](commands/icc_convert_to.md) - scriptable
+- [icc_remove](commands/icc_remove.md) - scriptable
+- [idiv](commands/idiv.md) - scriptable
+- [imul](commands/imul.md) - scriptable
+- [inspector](commands/inspector.md) - not scriptable
+- [invght](commands/invght.md) - scriptable
+- [invmodasinh](commands/invmodasinh.md) - scriptable
+- [invmtf](commands/invmtf.md) - scriptable
+- [isub](commands/isub.md) - scriptable
+- [jsonmetadata](commands/jsonmetadata.md) - scriptable
+- [light_curve](commands/light_curve.md) - scriptable
+- [limit](commands/limit.md) - scriptable
+- [linear_match](commands/linear_match.md) - scriptable
+- [link](commands/link.md) - scriptable
+- [linstretch](commands/linstretch.md) - scriptable
+- [livestack](commands/livestack.md) - scriptable
+- [load](commands/load.md) - scriptable
+- [load_seq](commands/load_seq.md) - not scriptable
+- [log](commands/log.md) - scriptable
+- [ls](commands/ls.md) - not scriptable
+- [makepsf](commands/makepsf.md) - scriptable
+- [merge](commands/merge.md) - scriptable
+- [merge_cfa](commands/merge_cfa.md) - scriptable
+- [mirrorx](commands/mirrorx.md) - scriptable
+- [mirrorx_single](commands/mirrorx_single.md) - scriptable
+- [mirrory](commands/mirrory.md) - scriptable
+- [modasinh](commands/modasinh.md) - scriptable
+- [mtf](commands/mtf.md) - scriptable
+- [neg](commands/neg.md) - scriptable
+- [new](commands/new.md) - not scriptable
+- [nozero](commands/nozero.md) - scriptable
+- [offline](commands/offline.md) - scriptable
+- [offset](commands/offset.md) - scriptable
+- [online](commands/online.md) - scriptable
+- [parse](commands/parse.md) - scriptable
+- [pcc](commands/pcc.md) - scriptable
+- [platesolve](commands/platesolve.md) - scriptable
+- [pm](commands/pm.md) - scriptable
+- [profile](commands/profile.md) - scriptable
+- [psf](commands/psf.md) - scriptable
+- [pwd](commands/pwd.md) - scriptable
+- [pyscript](commands/pyscript.md) - scriptable
+- [register](commands/register.md) - scriptable
+- [reloadscripts](commands/reloadscripts.md) - not scriptable
+- [requires](commands/requires.md) - scriptable
+- [resample](commands/resample.md) - scriptable
+- [rgbcomp](commands/rgbcomp.md) - scriptable
+- [rgradient](commands/rgradient.md) - scriptable
+- [rl](commands/rl.md) - scriptable
+- [rmgreen](commands/rmgreen.md) - scriptable
+- [rotate](commands/rotate.md) - scriptable
+- [rotatePi](commands/rotatePi.md) - scriptable
+- [satu](commands/satu.md) - scriptable
+- [save](commands/save.md) - scriptable
+- [savebmp](commands/savebmp.md) - scriptable
+- [savejpg](commands/savejpg.md) - scriptable
+- [savejxl](commands/savejxl.md) - scriptable
+- [savepng](commands/savepng.md) - scriptable
+- [savepnm](commands/savepnm.md) - scriptable
+- [savetif](commands/savetif.md) - scriptable
+- [savetif32](commands/savetif32.md) - scriptable
+- [savetif8](commands/savetif8.md) - scriptable
+- [sb](commands/sb.md) - scriptable
+- [select](commands/select.md) - scriptable
+- [seqapplyreg](commands/seqapplyreg.md) - scriptable
+- [seqccm](commands/seqccm.md) - scriptable
+- [seqclean](commands/seqclean.md) - scriptable
+- [seqcosme](commands/seqcosme.md) - scriptable
+- [seqcosme_cfa](commands/seqcosme_cfa.md) - scriptable
+- [seqcrop](commands/seqcrop.md) - scriptable
+- [seqextract_Green](commands/seqextract_Green.md) - scriptable
+- [seqextract_Ha](commands/seqextract_Ha.md) - scriptable
+- [seqextract_HaOIII](commands/seqextract_HaOIII.md) - scriptable
+- [seqfind_cosme](commands/seqfind_cosme.md) - scriptable
+- [seqfind_cosme_cfa](commands/seqfind_cosme_cfa.md) - scriptable
+- [seqfindstar](commands/seqfindstar.md) - scriptable
+- [seqfixbanding](commands/seqfixbanding.md) - scriptable
+- [seqght](commands/seqght.md) - scriptable
+- [seqheader](commands/seqheader.md) - scriptable
+- [seqinvght](commands/seqinvght.md) - scriptable
+- [seqinvmodasinh](commands/seqinvmodasinh.md) - scriptable
+- [seqlinstretch](commands/seqlinstretch.md) - scriptable
+- [seqmerge_cfa](commands/seqmerge_cfa.md) - scriptable
+- [seqmodasinh](commands/seqmodasinh.md) - scriptable
+- [seqmtf](commands/seqmtf.md) - scriptable
+- [seqprofile](commands/seqprofile.md) - scriptable
+- [seqpsf](commands/seqpsf.md) - scriptable
+- [seqplatesolve](commands/seqplatesolve.md) - scriptable
+- [seqresample](commands/seqresample.md) - scriptable
+- [seqrl](commands/seqrl.md) - scriptable
+- [seqsb](commands/seqsb.md) - scriptable
+- [seqsetmag](commands/seqsetmag.md) - not scriptable
+- [seqsplit_cfa](commands/seqsplit_cfa.md) - scriptable
+- [seqstarnet](commands/seqstarnet.md) - scriptable
+- [seqstat](commands/seqstat.md) - scriptable
+- [seqsubsky](commands/seqsubsky.md) - scriptable
+- [seqtilt](commands/seqtilt.md) - scriptable
+- [sequnsetmag](commands/sequnsetmag.md) - not scriptable
+- [sequpdate_key](commands/sequpdate_key.md) - scriptable
+- [seqwiener](commands/seqwiener.md) - scriptable
+- [set](commands/set.md) - scriptable
+- [set16bits](commands/set16bits.md) - scriptable
+- [set32bits](commands/set32bits.md) - scriptable
+- [setcompress](commands/setcompress.md) - scriptable
+- [setcpu](commands/setcpu.md) - scriptable
+- [setext](commands/setext.md) - scriptable
+- [setfindstar](commands/setfindstar.md) - scriptable
+- [setmag](commands/setmag.md) - not scriptable
+- [setmem](commands/setmem.md) - scriptable
+- [setphot](commands/setphot.md) - scriptable
+- [setref](commands/setref.md) - scriptable
+- [show](commands/show.md) - not scriptable
+- [spcc](commands/spcc.md) - scriptable
+- [spcc_list](commands/spcc_list.md) - scriptable
+- [split](commands/split.md) - scriptable
+- [split_cfa](commands/split_cfa.md) - scriptable
+- [stack](commands/stack.md) - scriptable
+- [stackall](commands/stackall.md) - scriptable
+- [starnet](commands/starnet.md) - scriptable
+- [start_ls](commands/start_ls.md) - scriptable
+- [stat](commands/stat.md) - scriptable
+- [stop_ls](commands/stop_ls.md) - scriptable
+- [subsky](commands/subsky.md) - scriptable
+- [synthstar](commands/synthstar.md) - scriptable
+- [threshlo](commands/threshlo.md) - scriptable
+- [threshhi](commands/threshhi.md) - scriptable
+- [thresh](commands/thresh.md) - scriptable
+- [tilt](commands/tilt.md) - not scriptable
+- [trixel](commands/trixel.md) - scriptable
+- [unclipstars](commands/unclipstars.md) - scriptable
+- [unpurple](commands/unpurple.md) - scriptable
+- [unselect](commands/unselect.md) - scriptable
+- [unsetmag](commands/unsetmag.md) - not scriptable
+- [unsharp](commands/unsharp.md) - scriptable
+- [update_key](commands/update_key.md) - scriptable
+- [visu](commands/visu.md) - not scriptable
+- [wavelet](commands/wavelet.md) - scriptable
+- [wiener](commands/wiener.md) - scriptable
+- [wrecons](commands/wrecons.md) - scriptable

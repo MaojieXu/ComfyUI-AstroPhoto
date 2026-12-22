@@ -1,0 +1,10 @@
+# merge
+
+- **Scriptable:** yes
+- **Command index:** [Commands](../Commands.md)
+
+```text
+merge sequence1 sequence2 [sequence3 ...] output_sequence
+```
+
+Merges several sequences of the same type (FITS images, FITS sequence or SER) and same image properties into a new sequence with base name **newseq** created in the current working directory, with the same type. The input sequences can be in different directories, can specified either in absolute or relative path, with the exact .seq name or with only the base name with or without the trailing '_'

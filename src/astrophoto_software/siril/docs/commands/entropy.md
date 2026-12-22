@@ -1,0 +1,10 @@
+# entropy
+
+- **Scriptable:** yes
+- **Command index:** [Commands](../Commands.md)
+
+```text
+entropy
+```
+
+Computes the entropy of the loaded image on the displayed layer, only in the selected area if one has been selected or in the whole image. The entropy is one way of measuring the noise or the details in an image

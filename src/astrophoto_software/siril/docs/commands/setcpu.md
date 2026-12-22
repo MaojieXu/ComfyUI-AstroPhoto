@@ -1,0 +1,14 @@
+# setcpu
+
+- **Scriptable:** yes
+- **Command index:** [Commands](../Commands.md)
+
+```text
+setcpu number
+```
+
+Defines the number of processing threads used for calculation.
+
+Can be as high as the number of virtual threads existing on the system, which is the number of CPU cores or twice this number if hyperthreading (Intel HT) is available. The default value is the maximum number of threads available, so this should mostly be used to limit processing power. This is reset on every Siril run. See also SETMEM
+
+Links: [setmem](setmem.md)
