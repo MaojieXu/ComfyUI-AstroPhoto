@@ -1,7 +1,7 @@
 """Balance RGB channels to positive reference medians relative to green."""
 
 import numpy as np
-from photutils.background import MedianBackground  # type: ignore[import-untyped]
+from photutils.background import MedianBackground
 
 from astrophoto.node_sdk import (
     Batch,

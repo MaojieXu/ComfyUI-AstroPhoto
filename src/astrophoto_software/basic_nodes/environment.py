@@ -2,17 +2,17 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 
 import numpy as np
-from astropy.io import fits  # type: ignore[import-untyped]
-from astropy.io.fits.header import Header  # type: ignore[import-untyped]
-from astropy.io.fits.hdu.hdulist import fitsopen  # type: ignore[import-untyped]
+from astropy.io import fits
+from astropy.io.fits.header import Header
+from astropy.io.fits.hdu.hdulist import fitsopen
 from numpy.typing import NDArray
 
 from astrophoto.node_sdk.fits import first_image
 
-Pixels = NDArray[np.float32]
+Pixels: TypeAlias = NDArray[np.float32]
 open_fits: Callable[..., Any] = fitsopen
 write: Callable[..., None] = fits.writeto
 

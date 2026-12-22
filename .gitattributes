@@ -14,5 +14,3 @@ js/** linguist-generated=true -whitespace
 .agents/notes/completed/**/evidence/*.txt -whitespace
 .agents/notes/paused/** whitespace=trailing-space,space-before-tab
 .agents/notes/paused/**/evidence/*.txt -whitespace
-
-js_old/** linguist-generated=true -whitespace

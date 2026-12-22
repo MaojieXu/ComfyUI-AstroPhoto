@@ -3,7 +3,7 @@
 from math import isfinite
 
 import numpy as np
-from astropy.visualization import AsinhStretch  # type: ignore[import-untyped]
+from astropy.visualization import AsinhStretch
 
 from astrophoto.node_sdk import (
     Batch,

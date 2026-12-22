@@ -35,7 +35,7 @@ def _masked_luminance(pixels: Pixels) -> np.ma.MaskedArray:
 
 
 def align(image: Pixels, reference: Pixels) -> Pixels:
-    import astroalign as aa  # type: ignore[import-untyped]
+    import astroalign as aa
 
     if image.ndim != reference.ndim or image.ndim not in (2, 3) or (image.ndim == 3 and (image.shape[0] != 3 or reference.shape[0] != 3)):
         raise ValueError(f"Star Alignment needs matching grayscale or RGB images: {image.shape} vs {reference.shape}")

@@ -20,7 +20,7 @@ const props = defineProps<{
   equipmentOptions: ReturnType<typeof useAssetEquipmentOptions>
   plannedAssetCount: number
   checking: boolean
-  node?: boolean
+  nodeRoles?: readonly string[]
 }>()
 const flow = computed(() => props.flow)
 const { t } = useI18n({ useScope: 'global' })
@@ -28,8 +28,8 @@ const prefix = useId()
 const nameLimit = ref(20)
 
 const frames = ['light', 'dark', 'flat', 'bias', 'dark_flat', 'unknown']
-const roles = computed(() => props.node && flow.value.mediaType === 'image'
-  ? ['result', 'master'] : ['capture', ...(flow.value.mediaType === 'image' ? ['master'] : []), 'intermediate', 'result', 'unknown'])
+const roles = computed(() => props.nodeRoles ??
+  ['capture', ...(flow.value.mediaType === 'image' ? ['master'] : []), 'intermediate', 'result', 'unknown'])
 const equipment = computed(() => props.equipmentOptions.equipment.value.phase === 'ready'
   ? props.equipmentOptions.equipment.value.data : undefined)
 const setups = computed(() => props.equipmentOptions.setups.value.phase === 'ready' ? props.equipmentOptions.setups.value.data : [])
@@ -73,8 +73,8 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
   <fieldset class="fields" :disabled="flow.busy || flow.pendingCommit || checking" :inert="flow.busy">
     <FormLayout>
       <SettingGroup responsive :title="t('basicInfo')">
-        <FormItem size="text" v-if="node || flow.mediaType === 'sequence'" :id="prefix + '-name'" v-slot="{ control }"
-          :required="node" :label="t(flow.mediaType === 'sequence' ? 'assetSequenceName' : 'assetName')">
+        <FormItem size="text" v-if="nodeRoles || flow.mediaType === 'sequence'" :id="prefix + '-name'" v-slot="{ control }"
+          :required="!!nodeRoles" :label="t(flow.mediaType === 'sequence' ? 'assetSequenceName' : 'assetName')">
           <Input v-bind="control" v-model="flow.name" :maxlength="256" :placeholder="flow.activeItems[0]?.asset_name || t('optionalSequenceName')" />
         </FormItem>
         <FormItem size="text" v-else-if="flow.activeItems.length === 1" :id="prefix + '-name'" v-slot="{ control }" :label="t('assetName')">

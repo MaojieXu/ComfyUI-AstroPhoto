@@ -55,8 +55,11 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 ## 开发环境与操作授权
 
+- 项目已停用 mypy。开发、测试、评审和交付均不运行或要求 mypy，未经用户明确要求不重新引入。保留 Python 类型注解、Ruff、pytest 和前端类型检查。
+
 - 日常启动走 Fast，在可见宿主进程和端口的同一环境直接运行[统一入口](docs/development.md#日常开发启动) `.\scripts\start_astrophoto_dev_host.ps1 -Cpu`。脚本负责复用、补启动和就绪检查，成功即返回 URL。仅失败时再定位原因，不重复预查、跨环境轮询或附加业务验收。
-- 独立 uv 环境开发测试，运行依赖经 requirements.txt 装到原宿主 .venv，不复制依赖到 .artifact。日常仅用原 8188、MCP 8765，不另建日常宿主、不重定向日志、不抢端口。Probe 和破坏性测试仅在独立实例。
+- Windows 工作区用原生 PowerShell 和[独立 uv](docs/development.md#环境初始化)。宿主、扩展各用自己的 Python 3.12 环境。项目根用 `uv run --no-sync` 执行开发工具，测试用 `uv run --no-sync python -m pytest`。环境异常时停止相关验证并报告，不用 WSL、Anaconda、系统 Python、临时依赖或绕过项目配置补跑。宿主只装运行依赖，不对宿主执行项目同步。
+- 日常仅用原 8188、MCP 8765，不另建日常宿主、不重定向日志、不抢端口。Probe 和破坏性测试仅在独立实例。宿主仅在明确要求时升级到最新稳定版。
 - 按[宿主验证](docs/development.md#宿主验证)核实进程、端口、入口和数据根。同一环境不能证明归属、释放或路径安全时停止破坏性操作。删除回滚用此前身份，现场值仅比较。不得越过链接、删除原件、其他实例数据或未提交源码。
 - 已授权按任务清理核实过的 .artifact 产物。仅确认结构替换需重建时，停对应宿主并确认锁释放后直接清理旧开发根，保留 .artifact/dev-home/ 中当前 .astrophoto/ 和同级锁，不备份、不迁移。开库失败不自动删库，自动化不得清空日常库。
 - 已授权在当前后端、注册或启动配置确需重载时，批次检查后集中重启一次。开发工作流、临时状态可丢弃，测试任务可中断。变更重启后核实加载。仅要求重启时不额外验证。讨论、文档、测试及纯前端不触发重启。
@@ -66,7 +69,7 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核对完整任务的模型调用成本和失败恢复。
 
-根入口使用 [src/astrophoto](src/astrophoto/AGENTS.md) 和 [src/frontend](src/frontend/AGENTS.md) 构建的 js/。进入相应工程先读目录规则。*_old 仅作参考，不混用、不维护。HTTP、MCP、节点共用业务服务。外部软件经适配器校验，禁止执行 Agent 提供的任意 shell 命令。
+根入口使用 [src/astrophoto](src/astrophoto/AGENTS.md) 和 [src/frontend](src/frontend/AGENTS.md) 构建的 js/。进入相应工程先读目录规则。旧工程仅查 [Git 历史](docs/development.md#历史工程)。HTTP、MCP、节点共用业务服务。外部软件经适配器校验，禁止执行 Agent 提供的任意 shell 命令。
 
 ## 文档与 Feature
 
@@ -88,6 +91,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 ## 命令与验证
 
 - 具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行。节点按[效果验收](docs/modules/software.md#测试结构)交付。公共 tests/ 不依赖具体 Software。Basic Nodes 暂停 CI 与发行。
+- Siril 等[外部软件适配节点](docs/modules/software.md#外部软件适配节点)只测默认执行、代表性参数传递和特殊输出。扩大范围前先说明具体风险并取得用户授权。
 - 按[验证分级](docs/testing.md#选择验证范围)选最小反例，依赖就绪后集中检查。核实全部错误与警告。失败定向复测，保留必要复现环境。交付区分本次、复用、未测及用户验收。修改后给相关命令，闭环给全量及必需检查命令，不据此执行。
 
 ## 依赖管理

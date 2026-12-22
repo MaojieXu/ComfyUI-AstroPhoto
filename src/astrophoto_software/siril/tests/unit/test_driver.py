@@ -229,7 +229,8 @@ def test_validate_rejects_renamed_windows_executable_before_launch(monkeypatch, 
 @pytest.mark.parametrize(
     ("result", "expected"),
     [
-        (subprocess.CompletedProcess([], 0, "siril 1.4.0\n", ""), ("ready", "1.4.0")),
+        (subprocess.CompletedProcess([], 0, "siril 1.4.0\n", ""), ("unsupported", "1.4.0")),
+        (subprocess.CompletedProcess([], 0, "siril 1.4.4\n", ""), ("unsupported", "1.4.4")),
         (subprocess.CompletedProcess([], 0, "siril 1.4.5\n", ""), ("ready", "1.4.5")),
         (subprocess.CompletedProcess([], 0, "siril 1.5.0\n", ""), ("ready", "1.5.0")),
         (subprocess.CompletedProcess([], 0, "siril 2.0.0\n", ""), ("ready", "2.0.0")),
@@ -311,6 +312,82 @@ def test_driver_constructor_stores_validated_path_without_rechecking(monkeypatch
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("process was launched"))
 
     assert driver.SirilDriver(executable).path == executable
+
+
+def test_run_image_sends_fixed_operation_and_cleans_task_directory(monkeypatch, tmp_path, fake_session):
+    executable = tmp_path / "siril-cli.exe"
+    executable.write_bytes(b"")
+    source = tmp_path / "source image.fits"
+    target = tmp_path / "output image.fits"
+    _write_input(source)
+    task_results: list[Path] = []
+
+    def on_run(executable_arg, commands, cancel_arg, timeout) -> None:
+        assert executable_arg == executable.resolve()
+        assert timeout == driver.PROCESS_TIMEOUT_SECONDS
+        task_results.append(_write_result(commands))
+
+    fake_session.on_run = on_run
+    instance = _ready_driver(monkeypatch, executable)
+
+    instance.run_image(
+        source,
+        target,
+        operation=("mtf", "0.0", "0.5", "1.0"),
+        cancel=lambda: None,
+    )
+
+    executable_arg, commands, cancel_arg, timeout = fake_session.calls[0]
+    result = task_results[0]
+    assert executable_arg == instance.path
+    assert timeout == driver.PROCESS_TIMEOUT_SECONDS
+    assert callable(cancel_arg)
+    assert commands == (
+        f'load "{source.resolve().as_posix()}"',
+        "mtf 0.0 0.5 1.0",
+        f'save "{result.as_posix()}"',
+        "close",
+    )
+    assert not result.parent.exists()
+    assert target.is_file()
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        (),
+        ("bad command",),
+        ("mtf", "0.0\n"),
+        ("mtf", 'bad"token'),
+        (1, "0.0"),
+    ],
+)
+def test_run_image_rejects_invalid_operation_tokens_without_running(operation, monkeypatch, tmp_path, fake_session):
+    executable = tmp_path / "siril-cli.exe"
+    executable.write_bytes(b"")
+    source = tmp_path / "source.fits"
+    target = tmp_path / "target.fits"
+    _write_input(source)
+    instance = _ready_driver(monkeypatch, executable)
+
+    with pytest.raises((TypeError, ValueError)):
+        instance.run_image(source, target, operation=operation, cancel=lambda: None)
+
+    assert fake_session.calls == []
+    assert not target.exists()
+
+
+def test_run_image_rejects_non_callable_cancel(monkeypatch, tmp_path, fake_session):
+    executable = tmp_path / "siril-cli.exe"
+    executable.write_bytes(b"")
+    source = tmp_path / "source.fits"
+    _write_input(source)
+    instance = _ready_driver(monkeypatch, executable)
+
+    with pytest.raises(TypeError, match="callable"):
+        instance.run_image(source, tmp_path / "target.fits", operation=("neg",), cancel=None)
+
+    assert fake_session.calls == []
 
 
 @pytest.mark.parametrize("linked", [True, False])
@@ -684,5 +761,3 @@ def test_autostretch_copy_failure_removes_only_the_exclusively_created_target(mo
         instance.autostretch(source, target, shadowsclip=-2.8, targetbg=0.25, linked=True, cancel=lambda: None)
 
     assert not target.exists()
-
-

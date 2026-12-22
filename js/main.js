@@ -29661,7 +29661,7 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 		equipmentOptions: {},
 		plannedAssetCount: {},
 		checking: { type: Boolean },
-		node: { type: Boolean }
+		nodeRoles: {}
 	},
 	setup(e) {
 		let t = e, n = Q(() => t.flow), { t: r } = rk({ useScope: "global" }), i = Ir(), a = /* @__PURE__ */ I(20), o = [
@@ -29671,7 +29671,7 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 			"bias",
 			"dark_flat",
 			"unknown"
-		], s = Q(() => t.node && n.value.mediaType === "image" ? ["result", "master"] : [
+		], s = Q(() => t.nodeRoles ?? [
 			"capture",
 			...n.value.mediaType === "image" ? ["master"] : [],
 			"intermediate",
@@ -29737,11 +29737,11 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 					title: L(r)("basicInfo")
 				}, {
 					default: R(() => [
-						e.node || n.value.mediaType === "sequence" ? (W(), K(Sk, {
+						e.nodeRoles || n.value.mediaType === "sequence" ? (W(), K(Sk, {
 							key: 0,
 							size: "text",
 							id: L(i) + "-name",
-							required: e.node,
+							required: !!e.nodeRoles,
 							label: L(r)(n.value.mediaType === "sequence" ? "assetSequenceName" : "assetName")
 						}, {
 							default: R(({ control: e }) => [J(L(xb), Z(e, {
@@ -29963,7 +29963,7 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 			_: 1
 		})], 8, _P));
 	}
-}), [["__scopeId", "data-v-bcfdaf42"]]), CP = {
+}), [["__scopeId", "data-v-e0ea6a28"]]), CP = {
 	key: 0,
 	role: "alert"
 }, wP = /*#__PURE__*/ mC(/* @__PURE__ */ B({
@@ -29983,18 +29983,29 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 			busy: !1,
 			pendingCommit: !1,
 			activeItems: []
-		}), f = nP(n.owner, n.sync, /* @__PURE__ */ hn(!0));
+		}), f = nP(n.owner, n.sync, /* @__PURE__ */ hn(!0)), p = n.folder ? ["intermediate", "result"] : [
+			"result",
+			"intermediate",
+			"master"
+		];
+		d.role = p[0];
 		try {
-			let e = JSON.parse(String(n.value || "{}")), t = r(e) ? r(e.catalog) ? e.catalog : e : {}, i = (t.asset_type ?? t.kind) === "master_frame";
+			let e = n.value ? JSON.parse(String(n.value)) : { catalog: {} };
+			if (!r(e) || !r(e.catalog)) throw Error();
+			let t = e.catalog;
+			if ("asset_type" in t || "kind" in t || "master_type" in t) throw Error();
+			let i = "role" in t ? p.find((e) => e === t.role) : p[0];
+			if (!i) throw Error();
 			u({
 				...t,
-				frame_type: t.frame_type ?? (i ? t.master_type : void 0)
-			}), d.name = typeof t.name == "string" ? t.name : "", d.role = typeof t.role == "string" ? t.role : n.folder ? "capture" : i ? "master" : "result";
+				role: i
+			}), d.name = typeof t.name == "string" ? t.name : "";
 		} catch {
-			o.value = a("nodeImportSettingsInvalid");
+			o.value = a("nodeImportSettingsReset");
 		}
-		function p() {
+		function m() {
 			if (!n.disabled && d.name.trim()) try {
+				if (!p.some((e) => e === d.role)) throw Error();
 				let e = l({
 					kind: "host_paths",
 					paths: []
@@ -30023,11 +30034,12 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 					"equipment-options": L(f),
 					"planned-asset-count": 1,
 					checking: e.disabled,
-					node: ""
+					"node-roles": L(p)
 				}, null, 8, [
 					"flow",
 					"equipment-options",
-					"checking"
+					"checking",
+					"node-roles"
 				]),
 				o.value ? (W(), G("small", CP, F(o.value), 1)) : X("", !0),
 				q("footer", null, [J(L($), {
@@ -30040,7 +30052,7 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 				}), J(L($), {
 					type: "button",
 					disabled: e.disabled || !d.name.trim(),
-					onClick: p
+					onClick: m
 				}, {
 					default: R(() => [Y(F(L(a)("save")), 1)]),
 					_: 1
@@ -30049,7 +30061,7 @@ var mP = /*#__PURE__*/ mC(dP, [["render", pP], ["__scopeId", "data-v-6bb7a036"]]
 			_: 1
 		}, 8, ["title"]));
 	}
-}), [["__scopeId", "data-v-fb6658a2"]]), TP = /* @__PURE__ */ B({
+}), [["__scopeId", "data-v-f3c3b107"]]), TP = /* @__PURE__ */ B({
 	__name: "RequestReference",
 	props: { error: {} },
 	setup(e) {
@@ -30212,6 +30224,7 @@ var DP = ["aria-label"], OP = {
 }), [["__scopeId", "data-v-b9382fdf"]]), BP = {
 	nodeImportSettings: "Import settings",
 	nodeImportSettingsInvalid: "Check the import settings.",
+	nodeImportSettingsReset: "The previous import settings are invalid. Enter and save new settings before running the node.",
 	nodeSourceUnavailable: "Source unavailable. Select it again or retry.",
 	nodeConnectSource: "Connect a source",
 	nodeLocalSource: "Local",
@@ -30946,6 +30959,7 @@ var DP = ["aria-label"], OP = {
 }, VP = {
 	nodeImportSettings: "入库设置",
 	nodeImportSettingsInvalid: "请检查入库设置。",
+	nodeImportSettingsReset: "原入库设置已失效。请重新填写并保存后再运行。",
 	nodeSourceUnavailable: "来源不可用，请重新选择或重试。",
 	nodeConnectSource: "请连接输入来源",
 	nodeLocalSource: "本地",
@@ -33085,6 +33099,310 @@ var AF = {
 			invert: {
 				name: "反转",
 				tooltip: "交换有限像素的选中与未选中状态。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilAsinhStretch: {
+		display_name: "反双曲正弦拉伸",
+		description: "使用 Siril 的反双曲正弦变换拉伸 FITS 图像。",
+		inputs: {
+			image: { name: "图像" },
+			stretch: {
+				name: "拉伸强度",
+				tooltip: "反双曲正弦拉伸的强度。"
+			},
+			offset: {
+				name: "黑点偏移",
+				tooltip: "以归一化像素值表示的黑点偏移量。"
+			},
+			human: {
+				name: "人眼加权亮度",
+				tooltip: "在彩色图像上使用人眼加权亮度。"
+			},
+			clipmode: {
+				name: "高光处理",
+				tooltip: "如何处理超出显示范围的彩色像素值。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilAsinhStretchBatch: {
+		display_name: "批量反双曲正弦拉伸",
+		description: "使用 Siril 的反双曲正弦变换拉伸 FITS 图像。",
+		inputs: {
+			image: { name: "图像" },
+			stretch: {
+				name: "拉伸强度",
+				tooltip: "反双曲正弦拉伸的强度。"
+			},
+			offset: {
+				name: "黑点偏移",
+				tooltip: "以归一化像素值表示的黑点偏移量。"
+			},
+			human: {
+				name: "人眼加权亮度",
+				tooltip: "在彩色图像上使用人眼加权亮度。"
+			},
+			clipmode: {
+				name: "高光处理",
+				tooltip: "如何处理超出显示范围的彩色像素值。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilLinearStretch: {
+		display_name: "线性拉伸",
+		description: "使用 Siril 从新的黑点对 FITS 图像进行线性拉伸。",
+		inputs: {
+			image: { name: "图像" },
+			blackpoint: {
+				name: "黑点",
+				tooltip: "线性拉伸使用的新黑点。"
+			},
+			saturation: {
+				name: "拉伸饱和度",
+				tooltip: "将线性拉伸应用于三通道 RGB 图像的饱和度通道。"
+			},
+			clipmode: {
+				name: "高光处理",
+				tooltip: "如何处理超出显示范围的彩色像素值。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilLinearStretchBatch: {
+		display_name: "批量线性拉伸",
+		description: "使用 Siril 从新的黑点对 FITS 图像进行线性拉伸。",
+		inputs: {
+			image: { name: "图像" },
+			blackpoint: {
+				name: "黑点",
+				tooltip: "线性拉伸使用的新黑点。"
+			},
+			saturation: {
+				name: "拉伸饱和度",
+				tooltip: "将线性拉伸应用于三通道 RGB 图像的饱和度通道。"
+			},
+			clipmode: {
+				name: "高光处理",
+				tooltip: "如何处理超出显示范围的彩色像素值。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilMidtoneTransfer: {
+		display_name: "中间调变换",
+		description: "使用 Siril 的中间调传递函数处理 FITS 图像。",
+		inputs: {
+			image: { name: "图像" },
+			low: {
+				name: "低场",
+				tooltip: "阴影截断点。"
+			},
+			mid: {
+				name: "中间调平衡",
+				tooltip: "非线性直方图拉伸使用的中间调平衡。"
+			},
+			high: {
+				name: "高场",
+				tooltip: "高光截断点。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilMidtoneTransferBatch: {
+		display_name: "批量中间调变换",
+		description: "使用 Siril 的中间调传递函数处理 FITS 图像。",
+		inputs: {
+			image: { name: "图像" },
+			low: {
+				name: "低场",
+				tooltip: "阴影截断点。"
+			},
+			mid: {
+				name: "中间调平衡",
+				tooltip: "非线性直方图拉伸使用的中间调平衡。"
+			},
+			high: {
+				name: "高场",
+				tooltip: "高光截断点。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilNegative: {
+		display_name: "反相",
+		description: "将图像像素改写为负片，而不是切换显示模式；32 位图像的公式为 1 - value。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilNegativeBatch: {
+		display_name: "批量反相",
+		description: "将图像像素改写为负片，而不是切换显示模式；32 位图像的公式为 1 - value。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilRemoveGreenNoise: {
+		display_name: "去除绿色噪声",
+		description: "去除三通道 RGB 图像中的绿色偏色。Siril 警告此工具面向已拉伸的非线性图像，最好在色彩平衡和背景处理后使用。",
+		inputs: {
+			image: { name: "图像" },
+			preserve_lightness: {
+				name: "保留明度",
+				tooltip: "用红蓝混合替代绿色时保留图像明度。"
+			},
+			protection: {
+				name: "保护方法",
+				tooltip: "用于确定过量绿色如何被替代的方法。"
+			},
+			amount: {
+				name: "强度",
+				tooltip: "仅最大蒙版与加性蒙版方法使用的强度。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilRemoveGreenNoiseBatch: {
+		display_name: "批量去除绿色噪声",
+		description: "去除三通道 RGB 图像中的绿色偏色。Siril 警告此工具面向已拉伸的非线性图像，最好在色彩平衡和背景处理后使用。",
+		inputs: {
+			image: { name: "图像" },
+			preserve_lightness: {
+				name: "保留明度",
+				tooltip: "用红蓝混合替代绿色时保留图像明度。"
+			},
+			protection: {
+				name: "保护方法",
+				tooltip: "用于确定过量绿色如何被替代的方法。"
+			},
+			amount: {
+				name: "强度",
+				tooltip: "仅最大蒙版与加性蒙版方法使用的强度。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilPixelBinning: {
+		display_name: "像素合并",
+		description: "使用 Siril 对正方形像素块求平均或求和；图像宽和高都必须能被合并倍率整除。",
+		inputs: {
+			image: { name: "图像" },
+			coefficient: {
+				name: "合并倍率",
+				tooltip: "沿两个轴应用的整数倍率；每个合并块包含该倍率平方个像素。"
+			},
+			sum: {
+				name: "像素求和",
+				tooltip: "对每个合并块内的像素求和，而不是求平均。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilPixelBinningBatch: {
+		display_name: "批量像素合并",
+		description: "使用 Siril 对正方形像素块求平均或求和；图像宽和高都必须能被合并倍率整除。",
+		inputs: {
+			image: { name: "图像" },
+			coefficient: {
+				name: "合并倍率",
+				tooltip: "沿两个轴应用的整数倍率；每个合并块包含该倍率平方个像素。"
+			},
+			sum: {
+				name: "像素求和",
+				tooltip: "对每个合并块内的像素求和，而不是求平均。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilMirrorX: {
+		display_name: "水平轴翻转",
+		description: "沿水平轴翻转图像，即上下翻转。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilMirrorXBatch: {
+		display_name: "批量水平轴翻转",
+		description: "沿水平轴翻转图像，即上下翻转。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilMirrorY: {
+		display_name: "垂直轴翻转",
+		description: "使用 Siril 沿垂直轴翻转 FITS 图像，即左右镜像。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilMirrorYBatch: {
+		display_name: "批量垂直轴翻转",
+		description: "使用 Siril 沿垂直轴翻转 FITS 图像，即左右镜像。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilRotate180: {
+		display_name: "旋转 180°",
+		description: "绕图像中心旋转 180 度，不改变图像尺寸。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilRotate180Batch: {
+		display_name: "批量旋转 180°",
+		description: "绕图像中心旋转 180 度，不改变图像尺寸。",
+		inputs: { image: { name: "图像" } },
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilGaussianBlur: {
+		display_name: "高斯模糊",
+		description: "使用以全分辨率像素为单位的标准差应用高斯模糊。",
+		inputs: {
+			image: { name: "图像" },
+			sigma: {
+				name: "高斯标准差",
+				tooltip: "以全分辨率像素为单位的高斯模糊标准差。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilGaussianBlurBatch: {
+		display_name: "批量高斯模糊",
+		description: "使用以全分辨率像素为单位的标准差应用高斯模糊。",
+		inputs: {
+			image: { name: "图像" },
+			sigma: {
+				name: "高斯标准差",
+				tooltip: "以全分辨率像素为单位的高斯模糊标准差。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilUnsharpMask: {
+		display_name: "反锐化掩模",
+		description: "使用公式 input + amount * (input - blurred) 锐化图像，其中高斯模糊的 Sigma 以全分辨率像素为单位。",
+		inputs: {
+			image: { name: "图像" },
+			sigma: {
+				name: "高斯标准差",
+				tooltip: "以全分辨率像素为单位的高斯模糊标准差。"
+			},
+			amount: {
+				name: "强度",
+				tooltip: "叠加回输入图像的细节强度。"
+			}
+		},
+		outputs: { 0: { name: "结果" } }
+	},
+	AstroPhotoSirilUnsharpMaskBatch: {
+		display_name: "批量反锐化掩模",
+		description: "使用公式 input + amount * (input - blurred) 锐化图像，其中高斯模糊的 Sigma 以全分辨率像素为单位。",
+		inputs: {
+			image: { name: "图像" },
+			sigma: {
+				name: "高斯标准差",
+				tooltip: "以全分辨率像素为单位的高斯模糊标准差。"
+			},
+			amount: {
+				name: "强度",
+				tooltip: "叠加回输入图像的细节强度。"
 			}
 		},
 		outputs: { 0: { name: "结果" } }
@@ -43325,7 +43643,8 @@ var kU = {
 	"Registration & Stacking": "配准与叠加",
 	"Color Calibration": "色彩校正",
 	"Color Adjustment": "调色",
-	"Channels & Math": "通道与运算"
+	"Channels & Math": "通道与运算",
+	Color: "色彩"
 } }.nodeCategories, FU = AF, IU = new Map(Object.entries(PU).map(([e, t]) => [t, e])), LU = "AstroPhoto.NodeLibrary.SortBy", RU = (e) => e.categories[0] ?? "AstroPhoto";
 function zU() {
 	let { locale: e } = rk(), t = lr(dI), n = /* @__PURE__ */ hn([]), r = /* @__PURE__ */ I(!1), i = Q(() => r.value && !n.value.length), a = /* @__PURE__ */ I(!1), o = /* @__PURE__ */ I(""), s = /* @__PURE__ */ I([]), c = /* @__PURE__ */ I([]), l = /* @__PURE__ */ I({}), u = /* @__PURE__ */ I(localStorage.getItem(LU) === "name" ? "name" : "original"), d = /* @__PURE__ */ I(localStorage.getItem(LU + ".direction") === "desc" ? "desc" : "asc");

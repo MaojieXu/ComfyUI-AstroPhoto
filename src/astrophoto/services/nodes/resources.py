@@ -259,12 +259,19 @@ def execute_resources(
     return Publication(kind, refs)
 
 
-def _catalog(raw: str, folder: bool) -> dict[str, object]:
-    settings = json.loads(raw or "{}")
+def _catalog(raw: str, *, folder: bool) -> dict[str, object]:
+    try:
+        settings = json.loads(raw or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError("Edit import settings") from exc
     if not isinstance(settings, dict):
         raise ValueError("Edit import settings")
-    catalog = settings.get("catalog", settings)
-    if not isinstance(catalog, dict):
+    catalog = settings.get("catalog")
+    if not isinstance(catalog, dict) or {"asset_type", "kind", "master_type"}.intersection(catalog):
+        raise ValueError("Edit import settings")
+    roles = ("intermediate", "result") if folder else ("result", "intermediate", "master")
+    role = catalog.get("role", roles[0])
+    if role not in roles:
         raise ValueError("Edit import settings")
     fields = {
         name: value
@@ -274,7 +281,6 @@ def _catalog(raw: str, folder: bool) -> dict[str, object]:
             "name",
             "notes",
             "frame_type",
-            "role",
             "is_calibrated",
             "capture_fields",
             "camera_id",
@@ -284,14 +290,9 @@ def _catalog(raw: str, folder: bool) -> dict[str, object]:
             "historical",
         )
     }
-    if not folder and "role" not in fields:
-        master = catalog.get("asset_type", catalog.get("kind")) == "master_frame"
-        fields["role"] = "master" if master else "result"
-        if master and "frame_type" not in fields and "master_type" in catalog:
-            fields["frame_type"] = catalog["master_type"]
     if not isinstance(fields.get("name"), str) or not str(fields["name"]).strip():
         raise ValueError("Enter the asset name in import settings")
-    return fields
+    return {**fields, "role": role}
 
 
 def _import(
@@ -309,7 +310,7 @@ def _import(
     except AstroPhotoError as lookup_error:
         if lookup_error.code != ErrorCode.RESOURCE_NOT_FOUND:
             raise
-    fields = _catalog(raw, folder)
+    fields = _catalog(raw, folder=folder)
     leases = ExitStack()
     committed = False
     plan_id: str | None = None

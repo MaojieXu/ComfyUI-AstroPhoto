@@ -13,17 +13,12 @@
 .python-version
 node_modules/
 src/frontend/
-src/frontend_old/
-js_old/
-src/astrophoto_old/
-tests_old/
 src/astrophoto_software/
 reference/
 tests/
 benchmark/
 conftest.py
 scripts/
-scripts_old/
 docs/
 doc/
 dist/

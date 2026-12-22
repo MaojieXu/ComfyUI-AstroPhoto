@@ -24,7 +24,7 @@ SIGMA = Parameter.float(
 
 
 def process(pixels: Pixels, sigma: float, scale: float = 1.0) -> Pixels:
-    from scipy.ndimage import gaussian_filter  # type: ignore[import-untyped]
+    from scipy.ndimage import gaussian_filter
 
     filtered = gaussian_filter(pixels, sigma=sigma * scale, axes=(-2, -1))
     return np.asarray(filtered, dtype=np.float32)

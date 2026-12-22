@@ -19,7 +19,7 @@ SIZE = Parameter.choice(
 
 
 def process(pixels: Pixels, size: int, scale: float = 1.0) -> Pixels:
-    from scipy.ndimage import median_filter  # type: ignore[import-untyped]
+    from scipy.ndimage import median_filter
 
     radius = (size - 1) // 2
     scaled_radius = max(1, round(radius * scale))

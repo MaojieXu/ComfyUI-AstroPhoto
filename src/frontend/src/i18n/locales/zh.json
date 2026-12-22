@@ -1,6 +1,7 @@
 {
   "nodeImportSettings": "入库设置",
   "nodeImportSettingsInvalid": "请检查入库设置。",
+  "nodeImportSettingsReset": "原入库设置已失效。请重新填写并保存后再运行。",
   "nodeSourceUnavailable": "来源不可用，请重新选择或重试。",
   "nodeConnectSource": "请连接输入来源",
   "nodeLocalSource": "本地",

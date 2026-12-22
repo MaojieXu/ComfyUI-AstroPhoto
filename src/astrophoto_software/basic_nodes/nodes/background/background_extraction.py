@@ -1,7 +1,7 @@
 """Estimate and subtract a per-plane photutils background model."""
 
 import numpy as np
-from photutils.background import Background2D  # type: ignore[import-untyped]
+from photutils.background import Background2D
 
 from astrophoto.node_sdk import (
     Batch,

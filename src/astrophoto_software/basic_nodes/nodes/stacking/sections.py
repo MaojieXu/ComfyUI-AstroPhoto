@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from astropy.io import fits  # type: ignore[import-untyped]
-from astropy.io.fits.header import Header  # type: ignore[import-untyped]
+from astropy.io import fits
+from astropy.io.fits.header import Header
 
 from astrophoto.node_sdk.fits import first_image
 

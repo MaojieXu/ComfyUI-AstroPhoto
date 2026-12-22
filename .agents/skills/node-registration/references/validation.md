@@ -1,5 +1,7 @@
 # 节点专项验证
 
+仅改 Siril 等第三方适配节点时，直接按[外部软件适配节点](../../../../docs/modules/software.md#外部软件适配节点)执行默认输入输出、代表性参数传递和必要的特殊输出检查。下表及 Basic Nodes 入口不适用于此类改动。
+
 选择和本次变化相关的行。具体 Software 的测试和样本留在所属软件 tests/，公共机制用隔离夹具。命令见[基础节点专项](../../../../src/astrophoto_software/basic_nodes/tests/README.md)。
 
 | 风险 | 最小反例与断言 |

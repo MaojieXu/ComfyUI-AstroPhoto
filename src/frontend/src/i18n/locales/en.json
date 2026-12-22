@@ -1,6 +1,7 @@
 {
   "nodeImportSettings": "Import settings",
   "nodeImportSettingsInvalid": "Check the import settings.",
+  "nodeImportSettingsReset": "The previous import settings are invalid. Enter and save new settings before running the node.",
   "nodeSourceUnavailable": "Source unavailable. Select it again or retry.",
   "nodeConnectSource": "Connect a source",
   "nodeLocalSource": "Local",

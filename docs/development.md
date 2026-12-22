@@ -7,7 +7,7 @@
 | 路径 | 用途 |
 | --- | --- |
 | [__init__.py](../__init__.py)、[host/](../src/astrophoto/host/) | ComfyUI 扩展入口、宿主装配、服务启动与关闭 |
-| [src/astrophoto_software/](../src/astrophoto_software/) | 各 Software 的实现和独立测试 |
+| [src/astrophoto_software/](../src/astrophoto_software/) | 各 Software 的实现和独立测试。接入第三方 CLI 时遵守[外部软件适配节点测试边界](modules/software.md#外部软件适配节点) |
 | [locales/](../locales/) | 宿主可加载的翻译资源 |
 | [src/astrophoto/](../src/astrophoto/)、[tests/](../tests/) | 8188 新版后端及默认公共 Python 测试套件 |
 | [src/frontend/](../src/frontend/) | 新版工作台、前端测试及构建配置，常规产物写入 `js/` |
@@ -54,14 +54,20 @@
 
 ## 环境初始化
 
-项目使用 uv 管理独立的 `.venv`。[.python-version](../.python-version) 指定默认解释器，[pyproject.toml](../pyproject.toml) 的 `requires-python` 定义支持范围，[uv.lock](../uv.lock) 锁定开发依赖。前端工具版本见 [package.json](../src/frontend/package.json)，操作命令及排障见[前端工程手册](../src/frontend/README.md)。
+Windows 日常目录为 `ComfyUI/custom_nodes/ComfyUI_AstroPhoto`。宿主和项目各有自己的 `.venv`，本地均使用 Python 3.12。[.python-version](../.python-version) 指定项目默认版本，[pyproject.toml](../pyproject.toml) 定义支持范围和依赖，[uv.lock](../uv.lock) 锁定项目环境。CI 保留多版本验证。
+
+在项目根用原生 PowerShell，无需激活环境。用 `Get-Command uv.exe` 核对独立安装的 Windows uv。若其他软件自带的 uv 排在前面，可仅在本次终端执行 `$env:Path = "$HOME\.local\bin;$env:Path"`，确认后再操作。不要将 `UV_PROJECT_ENVIRONMENT` 指向宿主，也不要用 WSL 管理此工作区。
+
+仅在获准初始化、恢复或更新依赖时执行相应安装步骤。锁文件过期时先核对声明，不自动改锁。前端版本与排障见[前端工程手册](../src/frontend/README.md)。
 
 ```powershell
-uv sync
+uv sync --locked
 pnpm -C src/frontend install --frozen-lockfile
 ```
 
-前端依赖变更时同步 pnpm 锁文件。
+日常用 `uv run --no-sync`，缺包或解释器错误时停止相关验证并报告，不改用其他 Python、注入临时依赖或禁用 pytest 配置。前端依赖变更时同步 pnpm 锁文件。
+
+宿主目录不带版本号。运行版本查 `/system_stats`，源码版本查宿主 Git 标签及 `comfyui_version.py`。仅在明确要求时升级至官方最新稳定版，先核对本地修改、运行依赖和回退版本，升级后验证宿主、前端及扩展。启动不更新源码或安装依赖。迁移父目录后重建虚拟环境并核对数据根。
 
 ComfyUI 使用自己的 Python 环境和计算设备配置。扩展放在宿主的 `custom_nodes/ComfyUI_AstroPhoto/` 下。若宿主使用根目录中的 `.venv`，可从扩展根目录安装运行依赖。
 
@@ -142,15 +148,15 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 | 目的 | 命令 |
 | --- | --- |
 | 检查 Python 锁文件 | `uv lock --check` |
-| Python 静态检查 | `uv run ruff check src tests scripts __init__.py` |
-| 公共 Python 测试 | `uv run pytest` |
-| 单个 Software 测试 | `uv run pytest src/astrophoto_software/basic_nodes/tests` |
+| Python 静态检查 | `uv run --no-sync python -m ruff check src tests scripts __init__.py` |
+| 公共 Python 测试 | `uv run --no-sync python -m pytest` |
+| 单个 Software 测试 | `uv run --no-sync python -m pytest src/astrophoto_software/basic_nodes/tests` |
 | 前端监听与单次构建 | `pnpm -C src/frontend watch` 或 `pnpm -C src/frontend build` |
 | 前端检查与测试 | 见[新版验证环境](testing.md#新版前端测试环境)及[工程命令速查](../src/frontend/README.md#4-命令速查) |
 
 ### 测试分层与验证责任
 
-先按[测试所有权](testing.md#测试所有权)选择目录，再按验证目标选择用例。根目录 `uv run pytest` 的收集范围由 `testpaths` 决定，不包含各 Software 的独立测试、前端或真实宿主脚本。完整命令与 CI 范围见[测试规范](testing.md#运行与验证)。
+先按[测试所有权](testing.md#测试所有权)选择目录，再按验证目标选择用例。根目录 `uv run --no-sync python -m pytest` 的收集范围由 `testpaths` 决定，不包含各 Software 的独立测试、前端或真实宿主脚本。完整命令与 CI 范围见[测试规范](testing.md#运行与验证)。
 
 ## 宿主验证
 
@@ -292,7 +298,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 | 脚本 | 职责与使用时机 |
 | --- | --- |
 | [ci_tests.py](../scripts/ci_tests.py) | 运行互补的 `core`、`business` 或完整 `all`，见[验证范围](testing.md#ci-与验证结果) |
-| [release.py](../scripts/release.py) | Python 依赖变化后更新 `uv.lock`，用 `uv run python scripts/release.py sync` 同步 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
+| [release.py](../scripts/release.py) | Python 依赖变化后更新 `uv.lock`，用 `uv run --no-sync python scripts/release.py sync` 同步 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
 | [start_astrophoto_dev_host.ps1](../scripts/start_astrophoto_dev_host.ps1) | 按[日常开发启动](#日常开发启动)启动 ComfyUI 并核对扩展和开发数据根 |
 
 业务实现放在 `src/`，测试与性能实验按[验证目标](testing.md#测试与性能评估)归类。一次性排查脚本放入 `.artifact/temp/`，用完清理。不保留历史开发数据迁移脚本。
@@ -302,9 +308,9 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 用户安装见[项目说明](../README.md)。项目版本在 [pyproject.toml](../pyproject.toml) 的 `project.version` 维护。首版发布前不随开发批次递增，运行时不读取项目元数据。发布前核对依赖、前端产物、节点翻译和[发行过滤规则](../.comfyignore)。
 
 ```powershell
-uv run python scripts/release.py check
-uv run python scripts/release.py registry
-uv run python scripts/release.py artifacts --registry dist/registry.zip
+uv run --no-sync python scripts/release.py check
+uv run --no-sync python scripts/release.py registry
+uv run --no-sync python scripts/release.py artifacts --registry dist/registry.zip
 ```
 
 [发行脚本](../scripts/release.py) 的三个检查入口各有用途。
@@ -315,8 +321,12 @@ uv run python scripts/release.py artifacts --registry dist/registry.zip
 | `registry` | 从 Git 已跟踪文件和未忽略的新文件中按 `.comfyignore` 筛选，在临时目录保留项目与 Comfy 元数据，打包并校验 ZIP。 |
 | `artifacts --registry <路径>` | 对照工作树筛选出的文件清单报告 ZIP 中的缺件和多余文件，独立检查交付边界、必要资源、项目元数据与运行依赖。复核 CI 构件时使用对应提交的干净工作树。 |
 
-正式目录为 `src/astrophoto/`、`src/frontend/`、`tests/` 和 `js/`。源码与生成的 JS/CSS 同步提交。[日常开发启动](#日常开发启动)已包含前端监听，自行刷新浏览器。干净 CI 构建后核对已跟踪和新增产物。`*_old` 仅供阅读，不运行、不打包、不做兼容转发。
+正式目录为 `src/astrophoto/`、`src/frontend/`、`tests/` 和 `js/`。源码与生成的 JS/CSS 同步提交。[日常开发启动](#日常开发启动)已包含前端监听，自行刷新浏览器。干净 CI 构建后核对已跟踪和新增产物。
 
 发行包含正式 Python 运行包、JS/CSS、现行三份 MCP 指南、翻译资源、元数据、许可证和 README。`artifacts --registry dist/registry.zip --verify-install` 在隔离目录用宿主替身加载入口和正式 MCP 目录，以官方工具复打包并比对内容。真实宿主验收另行进行。当前 Software、开发工具、测试和本地数据均不随包发布。
 
 [发布工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时调用[完整 Windows CI](testing.md#ci-与验证结果)。标签与项目版本匹配且全部检查成功后，发布作业下载同次运行的 `distributions`，复核并解压 `registry.zip`，再从暂存目录调用 Windows 环境中的 `comfy.exe` 发布。手动运行 CI 只验证和打包，不发布。发布失败时先核对 Registry 上的实际状态。
+
+### 历史工程
+
+旧工程仅作行为参考。用 `git ls-tree -r --name-only 67513ea8` 定位旧文件，再用 `git show 67513ea8:<路径>` 阅读，无需切换分支或恢复旧目录。

@@ -1,5 +1,7 @@
 # 测试开发规范
 
+Python 验证使用 Ruff 和 pytest，项目已停用 mypy。前端类型检查仍按原有流程执行。
+
 新增测试时先判断它依赖哪个模块，再决定测试层级和运行方式。开发环境与宿主启动见[开发指南](development.md)，脚本执行权限见 [AGENTS.md](../AGENTS.md#沟通与协作)。
 
 ## 测试语言规范
@@ -12,11 +14,13 @@
 
 **凡涉及具体 Software 的测试，一律放在 `src/astrophoto_software/<软件名>/tests/`，独立维护、独立运行。** 节点验收按[软件测试结构](modules/software.md#测试结构)执行。
 
+下文算法数值、公式与容差要求适用于项目自研算法。Siril 等[外部软件适配节点](modules/software.md#外部软件适配节点)按独立边界验收，分别报告真实执行与参数捕获结果。
+
 按以下顺序确定落点，命中后无需继续判断。
 
 1. 用例需要某个 Software 的节点、参数、配置、依赖、夹具、样本或发行文件，归该 Software。一次涉及多个 Software 时，由发起并验证该场景的 Software 维护。
 2. 公共前端测试随 [src/frontend/](../src/frontend/) 维护。单个模块的行为与源码就近存放，跨模块、真实宿主及共享辅助分别进入 `tests/integration/`、`tests/e2e/`、`tests/support/`。
-3. 公共 Python 测试只在 [tests/](../tests/) 开发，验证 Windows 新后端。旧 `tests_old/` 不参与默认收集和 CI，不从中导入夹具或合并套件。
+3. 公共 Python 测试只在 [tests/](../tests/) 开发，验证 Windows 后端。历史用例查[历史工程](development.md#历史工程)。
 
 ### 新增测试的目录结构
 
@@ -134,7 +138,7 @@
 
 ### 专项测试
 
-环境配置使用仓库根的 `.venv/Scripts/python.exe -m pytest -q tests/contract/http/test_environment.py tests/integration/services/test_environment.py tests/contract/http/test_status.py tests/contract/http/test_asset_preview.py`。临时目录覆盖 A→B→A、锁冲突、故障写入、旧计划与已入队任务；使用生成的 FITS 核对 UInt8 预览矩阵尺寸。在 src/frontend 执行 `pnpm test EnvironmentPage runtimeStatus AssetImagePreview AssetPreviewCard AssetImport`，含中英文 320、420、760 px Chromium。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
+环境配置使用仓库根的 `uv run --no-sync python -m pytest -q tests/contract/http/test_environment.py tests/integration/services/test_environment.py tests/contract/http/test_status.py tests/contract/http/test_asset_preview.py`。临时目录覆盖 A→B→A、锁冲突、故障写入、旧计划与已入队任务；使用生成的 FITS 核对 UInt8 预览矩阵尺寸。在 src/frontend 执行 `pnpm test EnvironmentPage runtimeStatus AssetImagePreview AssetPreviewCard AssetImport`，含中英文 320、420、760 px Chromium。日常 8188 仅核对实际配置、实例与构建产物，不为验收切换日常库。
 
 专项风险可跨层验证。回归时复用已有用例，避免另建重复套件。
 
@@ -238,7 +242,7 @@
 
 ### 共享环境故障
 
-分工时主 Chat 在首次消息里给出工作目录、Shell、解释器和获准命令。仓库 Python 专项默认使用根目录的 `uv run --no-sync pytest …`。发现缺包、解释器不符或共享环境损坏时，执行者只回报首个有效错误、命令、环境和受阻范围，暂停依赖该环境的检查，继续独立工作。不要自行切到 WSL 或宿主环境、安装或同步依赖、循环探测，也不要用内联脚本代替检查。
+分工时主 Chat 在首次消息里给出工作目录、Shell、解释器和获准命令。仓库 Python 专项默认使用根目录的 `uv run --no-sync python -m pytest …`。发现缺包、解释器不符或共享环境损坏时，执行者只回报首个有效错误、命令、环境和受阻范围，暂停依赖该环境的检查，继续独立工作。不要自行切到 WSL 或宿主环境、安装或同步依赖、循环探测，也不要用内联脚本代替检查。
 
 主 Chat 合并同因报告，区分项目导入错误和环境故障。在[授权范围](../AGENTS.md#沟通与协作)内统一处理。恢复时以原环境最小受阻检查能实际收集并执行为依据，通知受影响者或集中补测。依赖清单一致仅能证明版本关系。没有直接证据时不推定故障责任人。
 
@@ -248,17 +252,17 @@
 
 | 目的 | 命令 |
 | --- | --- |
-| 根 pytest 默认收集范围 | `uv run pytest -rs` |
-| 定位最慢的 20 个测试阶段（准备、执行、清理） | `uv run pytest --durations=20` |
-| 单个测试函数 | `uv run pytest tests/unit/core/test_paths.py::test_absolute_path_checks_every_component` |
-| 公共单元测试 | `uv run pytest tests/unit` |
-| 公共集成测试 | `uv run pytest tests/integration` |
-| 数据库单元与集成测试 | `uv run pytest tests/unit/database tests/integration/database` |
-| MCP 单元、契约与集成 | `uv run pytest tests/unit/mcp tests/contract/mcp tests/integration/mcp` |
-| HTTP 单元、集成与契约测试 | `uv run pytest tests/unit/api tests/integration/api tests/contract/http` |
-| 新后端全量验证，警告视为错误 | `uv run pytest tests -W error --tb=short -rs` |
-| 新后端扩展静态检查 | `uv run ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto tests` |
-| 新后端格式检查 | `uv run ruff format --check src/astrophoto tests` |
+| 根 pytest 默认收集范围 | `uv run --no-sync python -m pytest -rs` |
+| 定位最慢的 20 个测试阶段（准备、执行、清理） | `uv run --no-sync python -m pytest --durations=20` |
+| 单个测试函数 | `uv run --no-sync python -m pytest tests/unit/core/test_paths.py::test_absolute_path_checks_every_component` |
+| 公共单元测试 | `uv run --no-sync python -m pytest tests/unit` |
+| 公共集成测试 | `uv run --no-sync python -m pytest tests/integration` |
+| 数据库单元与集成测试 | `uv run --no-sync python -m pytest tests/unit/database tests/integration/database` |
+| MCP 单元、契约与集成 | `uv run --no-sync python -m pytest tests/unit/mcp tests/contract/mcp tests/integration/mcp` |
+| HTTP 单元、集成与契约测试 | `uv run --no-sync python -m pytest tests/unit/api tests/integration/api tests/contract/http` |
+| 新后端全量验证，警告视为错误 | `uv run --no-sync python -m pytest tests -W error --tb=short -rs` |
+| 新后端扩展静态检查 | `uv run --no-sync python -m ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto tests` |
+| 新后端格式检查 | `uv run --no-sync python -m ruff format --check src/astrophoto tests` |
 | Basic Nodes 独立专项 | [专项命令](../src/astrophoto_software/basic_nodes/tests/README.md) |
 | 新版前端常规测试 | `pnpm -C src/frontend test` |
 | 前端单模块或单文件 | `pnpm -C src/frontend test EquipmentPage` 或 `pnpm -C src/frontend test src/api/client.test.ts` |
@@ -343,6 +347,8 @@
 | L4 实机 | 独立选择宿主、真实相机、性能和压力测试，不由云端自动运行。Basic Nodes 仅接入开发实例，正式发行与独立 CI 作业暂缓 |
 
 [后端分组](../scripts/ci_tests.py)中 Business 运行 integration 下的 services、host、mcp、runtime，Core 运行 tests 的补集。新增目录默认归 Core。更改分组时比较 `all`、`core`、`business` 的 `--collect-only` 用例 ID，要求两组无交集且并集等于 all。无头 Chromium 不连接本机 ComfyUI。恢复实机测试仍使用独立入口。
+
+以下同步及临时依赖命令仅用于 CI 或明确授权的 CI 复现，不用于日常验证。
 
 ```powershell
 uv run --frozen python scripts/ci_tests.py all

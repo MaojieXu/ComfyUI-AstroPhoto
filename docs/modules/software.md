@@ -63,6 +63,8 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 正式入库复用素材导入计划和任务回执。任务接管节点结果的读取保护，画布关闭后已提交任务仍可完成。若来源是画布临时文件，失败后可重新执行入库节点，或在任务栏重选来源。工作流内的素材引用绑定所属素材库，换库后需要重选。没有库身份的早期引用也需要重选。
 
+入库节点将设置保存在 `catalog` 对象内，用 `role` 和 `frame_type` 表示用途和帧类型。单图允许 `result`（默认）、`intermediate` 和 `master`，序列允许 `intermediate`（默认）和 `result`。仅省略用途时采用默认值。显式传入其他用途（包括 `capture`、`unknown`）、直接保存旧式设置或使用 `asset_type`、`kind`、`master_type` 时，节点拒绝入库。编辑器提示重新填写并保存，取消不改原设置。此限制仅适用于工作流入库，外部素材导入和校准状态规则保持不变。
+
 ### 画布、查看器和几何编辑
 
 下面是[几何示例](../../tests/support/node_sdk/geometry.py)的声明核心，输入、输出和参数保持对象绑定。需要区域编辑时，在节点的 components 中声明选择器及其关联的预览。
@@ -85,11 +87,11 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 ## 软件管理
 
-开发实例中的 [Siril](../../src/astrophoto_software/siril/bundle.py) 通过 ExternalProgram 声明下载链接、检测、验证及驱动工厂。Windows 自动模式按 PATH、标准安装目录发现，手动模式只使用明确选择的本地程序。配置时读取 `siril-cli.exe --version`，最低版本为 1.4，不要求公司名或 Windows 文件版本与发行包一致。更高版本可尝试使用，具体命令是否兼容由节点实际执行确认。
+开发实例中的 [Siril](../../src/astrophoto_software/siril/bundle.py) 通过 ExternalProgram 声明下载链接、检测、验证及驱动工厂。Windows 自动模式按 PATH、标准安装目录发现，手动模式只使用明确选择的本地程序。配置时读取 `siril-cli.exe --version`，最低版本为 1.4.5，不要求公司名或 Windows 文件版本与发行包一致。更高版本可尝试使用，具体命令是否兼容由节点实际执行确认。
 
 程序缺失或变化时保留启用意愿，重新检测并保存后恢复。程序路径、版本和文件身份参与节点缓存判断。有效程序变化时，旧的节点预览回执及其下游结果失效。
 
-[自动拉伸](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py) 首次计算时启动一个离线 Siril CLI，后续节点通过[命名管道会话](../../src/astrophoto_software/siril/session.py)串行复用进程。每帧独立执行 load → autostretch → save → close，检查输入身份、校验输出后无覆盖发布，不跨帧保留图像。执行中取消、超时或管道命令失败时销毁会话，下次计算按需重建。更换程序、受控关闭应用或正常退出 Python 时释放会话。
+首批包含自动拉伸、Asinh、线性拉伸、中间调变换、反相、像素合并、水平/垂直轴翻转、180 度旋转、高斯模糊、反锐化掩模和去除绿色噪声，全部是单图声明并通过公共 `Batch` 派生逐帧类型。节点在各自文件内构造固定的参数 token，由 [驱动](../../src/astrophoto_software/siril/driver.py) 执行 load → 固定命令 → save → close。首次计算时启动离线 Siril CLI，后续通过[命名管道会话](../../src/astrophoto_software/siril/session.py)串行复用进程；每次调用使用独立任务目录，检查输入身份、校验输出后无覆盖发布，不跨帧保留图像。执行中取消、超时或管道命令失败时销毁会话，下次计算按需重建。更换程序、受控关闭应用或正常退出 Python 时释放会话。
 
 默认暗部截断 -2.8、目标背景 0.25、通道联动。缩小预览按实际输入计算统计值，可能与正式结果不同。Siril 直接加载公共层的 float32 输入，驱动仅接受 float32 结果，自动拉伸声明显示范围 0～1，Preview(linear_display=True) 初始不再做显示拉伸。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
 
@@ -113,3 +115,21 @@ Agent 使用 [node-registration](../../.agents/skills/node-registration/SKILL.md
 具体 Software 以用户确认节点效果为验收终点。保留[单元和契约测试](../../src/astrophoto_software/basic_nodes/tests/README.md)，不维护与 AstroPhoto、宿主、浏览器或 MCP 的联测。独立性能工具按需运行，不作为节点验收门槛。
 
 公共 SDK、软件开关、HTTP 和页面使用 Core 或独立测试包验证。SDK 示例和测试节点只在测试目录装配。
+
+### 外部软件适配节点
+
+Siril 等外部软件的节点只验证本项目负责的适配行为。项目自研算法仍按[用例设计](../testing.md#用例设计)验证数值。普通适配节点的自动化验收限于以下三项。
+
+1. **默认执行**。每个节点用一份合法的小型输入、声明的默认参数和真实软件独立执行，回读指定输出，确认可读且非空。缺少软件或版本不兼容时报告未完成的验收，模拟调用和跳过均不能算作通过。
+2. **参数传递**。有可调参数时选一组用户可选的合法非默认值，在软件调用边界核对命令、位置参数和选项语义。允许捕获调用，不穷举组合，不固定无语义的选项顺序。
+3. **特殊输出**。仅在节点改变尺寸、通道、数量或类型时核对相应契约，优先并入默认执行。例如像素合并同时核对实际尺寸和节点报告的尺寸。
+
+同类节点复用正式注册表、SDK 上下文和软件专属夹具，不另建完整清单或逐节点复制测试文件。使用临时目录，退出时释放测试创建的资源。Siril 日常专项在项目根运行：
+
+```powershell
+uv run --no-sync python -m pytest -q src/astrophoto_software/siril/tests/contract/test_nodes.py src/astrophoto_software/siril/tests/unit/test_parameters.py
+```
+
+不复现第三方算法、像素公式或视觉效果，不重复测试公共层已保证的参数约束，不构造正常操作不可达的输入。不测试节点连线、工作流、Batch 派生、公共预览、浏览器、MCP、宿主或用户数据库。不锁定界面文案、控件排列、内部调用路径、注册总数或顺序。
+
+程序识别、文件安全、进程管理、取消、超时与恢复由驱动和会话测试独立负责，按相应改动运行。性能实验独立按需运行。已确认缺陷只补能复现该问题的最小用例。超出上述边界前，Agent 须先说明具体用户风险并取得用户授权。

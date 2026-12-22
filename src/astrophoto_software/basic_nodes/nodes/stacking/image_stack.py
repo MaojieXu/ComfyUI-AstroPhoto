@@ -69,7 +69,7 @@ def combine(
     else:
         if not isfinite(sigma) or sigma <= 0.0:
             raise ValueError("Image Stack sigma must be finite and positive")
-        from astropy.stats import SigmaClip  # type: ignore[import-untyped]
+        from astropy.stats import SigmaClip
 
         clip = SigmaClip(
             sigma=sigma,

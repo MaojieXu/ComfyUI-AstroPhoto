@@ -15,7 +15,7 @@ from numbers import Real
 from pathlib import Path
 from typing import Any, Literal
 
-from astropy.io import fits  # type: ignore[import-untyped]
+from astropy.io import fits
 
 from . import session
 from .workspace import remove_workspace
@@ -25,6 +25,8 @@ ProgramStatus = Literal["ready", "not_found", "invalid", "unsupported"]
 _EXECUTABLE_NAME = "siril-cli.exe"
 _WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
 _VERSION_LINE = re.compile(r"(?im)^[ \t]*siril[ \t]+v?(\d+)\.(\d+)\.(\d+)[^\r\n]*\r?$")
+_OPERATION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
+_OPERATION_TOKEN = re.compile(r"[^\s\"\x00-\x1f]+\Z")
 _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 VERSION_TIMEOUT_SECONDS = 5.0
@@ -165,7 +167,7 @@ def validate(path: Path) -> tuple[ProgramStatus, str | None]:
         return "invalid", None
     major, minor, patch = (int(part) for part in match.groups())
     version = f"{major}.{minor}.{patch}"
-    if (major, minor) < (1, 4):
+    if (major, minor, patch) < (1, 4, 5):
         return "unsupported", version
     return "ready", version
 
@@ -262,17 +264,18 @@ def _script_path(path: Path) -> str:
     return value
 
 
-def _commands(
-    source: Path,
-    result: Path,
-    shadowsclip: float,
-    targetbg: float,
-    linked: bool,
-) -> tuple[str, str, str, str]:
-    linked_option = " -linked" if linked else ""
+def _operation_command(operation: tuple[str, ...]) -> str:
+    if not operation or not _OPERATION_NAME.fullmatch(operation[0]):
+        raise ValueError("Invalid Siril operation")
+    if any(not isinstance(token, str) or not _OPERATION_TOKEN.fullmatch(token) for token in operation[1:]):
+        raise ValueError("Invalid Siril operation argument")
+    return " ".join(operation)
+
+
+def _commands(source: Path, result: Path, operation: tuple[str, ...]) -> tuple[str, str, str, str]:
     return (
         f'load "{_script_path(source)}"',
-        f"autostretch{linked_option} {shadowsclip!r} {targetbg!r}",
+        _operation_command(operation),
         f'save "{_script_path(result)}"',
         "close",
     )
@@ -346,6 +349,41 @@ class SirilDriver:
     def __init__(self, path: Path) -> None:
         self.path = path
 
+    def run_image(
+        self,
+        source: Path,
+        target: Path,
+        *,
+        operation: tuple[str, ...],
+        cancel: Callable[[], None],
+    ) -> None:
+        """Run one fixed operation on a single image in an isolated task directory."""
+        if not callable(cancel):
+            raise TypeError("cancel must be callable")
+        _operation_command(operation)
+        source = _local_input(source)
+        target = _local_target(target, source)
+        source_identity = _stat_identity(source)
+        cancel()
+
+        workdir = Path(tempfile.mkdtemp(prefix="astrophoto-siril-")).resolve()
+        try:
+            commands = _commands(source, workdir / "result", operation)
+            session.run(
+                self.path,
+                commands,
+                cancel=cancel,
+                timeout=PROCESS_TIMEOUT_SECONDS,
+            )
+            cancel()
+            if _stat_identity(source) != source_identity:
+                raise RuntimeError("Source image changed during Siril processing")
+            result = _siril_output(workdir)
+            _validate_output(result)
+            _publish_no_overwrite(result, target)
+        finally:
+            remove_workspace(workdir)
+
     def autostretch(
         self,
         source: Path,
@@ -362,27 +400,8 @@ class SirilDriver:
             raise ValueError("targetbg must be between 0 and 1")
         if type(linked) is not bool:
             raise TypeError("linked must be a boolean")
-        if not callable(cancel):
-            raise TypeError("cancel must be callable")
-        source = _local_input(source)
-        target = _local_target(target, source)
-        source_identity = _stat_identity(source)
-        cancel()
-
-        workdir = Path(tempfile.mkdtemp(prefix="astrophoto-siril-")).resolve()
-        try:
-            commands = _commands(source, workdir / "result", shadowsclip, targetbg, linked)
-            session.run(
-                self.path,
-                commands,
-                cancel=cancel,
-                timeout=PROCESS_TIMEOUT_SECONDS,
-            )
-            cancel()
-            if _stat_identity(source) != source_identity:
-                raise RuntimeError("Source image changed during Siril processing")
-            result = _siril_output(workdir)
-            _validate_output(result)
-            _publish_no_overwrite(result, target)
-        finally:
-            remove_workspace(workdir)
+        operation: tuple[str, ...] = ("autostretch",)
+        if linked:
+            operation += ("-linked",)
+        operation += (repr(shadowsclip), repr(targetbg))
+        self.run_image(source, target, operation=operation, cancel=cancel)

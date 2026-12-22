@@ -1,7 +1,7 @@
 """Automatic ZScale and asinh stretch for FITS images."""
 
 import numpy as np
-from astropy.visualization import AsinhStretch, ManualInterval, ZScaleInterval  # type: ignore[import-untyped]
+from astropy.visualization import AsinhStretch, ManualInterval, ZScaleInterval
 
 from astrophoto.node_sdk import (
     Batch,

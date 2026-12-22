@@ -1,4 +1,5 @@
 import asyncio
+import json
 from dataclasses import asdict
 from threading import Event
 
@@ -371,7 +372,7 @@ def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path
 
                 with monkeypatch.context() as patch:
                     patch.setattr(media.runner, "submit", full)
-                    operation = run(7, prompt_id="job", source=copied.refs, catalog='{"name":"Sequence"}')
+                    operation = run(7, prompt_id="job", source=copied.refs, catalog='{"catalog":{"name":"Sequence","role":"result"}}')
                 assert import_receipt(media, operation).status == "blocked"
                 with pytest.raises(AstroPhotoError) as error:
                     retry_import(media, operation, RetryImportInput(unit_indices=[0], idempotency_key="retry"), caller_scope="workbench")
@@ -401,19 +402,31 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                 folder = run(2, source=str(source))
                 selection = run(5, folder_path=folder.refs, selection='["B.fits","A.fits"]')
                 with pytest.raises(ValueError, match="formal run"):
-                    run(6, True, source=first.refs[0], catalog='{"name":"Preview"}')
+                    run(6, True, source=first.refs[0], catalog='{"catalog":{"name":"Preview","role":"result"}}')
+                for obsolete in ('{"name":"Flat"}', '{"catalog":{"name":"Master","asset_type":"master_frame","master_type":"dark"}}'):
+                    with pytest.raises(ValueError, match="Edit import settings"):
+                        run(6, prompt_id="obsolete", source=first.refs[0], catalog=obsolete)
+                invalid_roles = ("capture", "unknown", None, "invalid")
+                for index, refs, roles in ((6, first.refs[0], invalid_roles), (7, selection.refs, (*invalid_roles, "master"))):
+                    for role in roles:
+                        catalog = json.dumps({"catalog": {"name": "Invalid", "role": role}})
+                        with pytest.raises(ValueError, match="Edit import settings"):
+                            run(index, prompt_id="invalid", source=refs, catalog=catalog)
                 with media.database.read() as db:
                     assert list(db.scalars(select(Asset))) == []
                 block = media.runner.submit(-1, lambda _: release.wait(20))
-                operation = run(7, prompt_id="job", source=selection.refs, catalog='{"name":"Sequence"}')
-                assert operation == run(7, prompt_id="job", source=selection.refs, catalog='{"name":"Sequence"}')
+                catalog = '{"catalog":{"name":"Sequence"}}'
+                operation = run(7, prompt_id="job", source=selection.refs, catalog=catalog)
+                assert operation == run(7, prompt_id="job", source=selection.refs, catalog=catalog)
                 single = run(
                     6,
                     prompt_id="job",
                     source=first.refs[0],
-                    catalog='{"catalog":{"name":"Master","kind":"image_result","asset_type":"master_frame","master_type":"dark"}}',
+                    catalog='{"catalog":{"name":"Master","role":"master","frame_type":"dark"}}',
                 )
                 assert operation != single
+                default_image = run(6, prompt_id="result", source=first.refs[0], catalog='{"catalog":{"name":"Result"}}')
+                intermediate = run(6, prompt_id="stage", source=first.refs[0], catalog='{"catalog":{"name":"Stage","role":"intermediate"}}')
                 with results.acquire(selection.refs[0]) as copied:
                     assert copied.is_file()
                 closing = asyncio.create_task(asyncio.to_thread(app.node_cache.discard, "Core Fixture"))
@@ -425,12 +438,14 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                 release.set()
                 await asyncio.wait_for(closing, 20)
                 assert block.done() and not copied.exists()
-                for job in (operation, single):
+                for job in (operation, single, default_image, intermediate):
                     outcome = import_receipt(media, job)
                     assert outcome.status == "completed", outcome
                 with media.database.write() as tx:
                     seq = tx.session.scalar(select(Asset).where(Asset.name == "Sequence"))
-                    assert seq and seq.origin == "workflow"
+                    assert seq and seq.origin == "workflow" and seq.role == "intermediate"
+                    assert tx.session.scalar(select(Asset.role).where(Asset.name == "Stage")) == "intermediate"
+                    assert tx.session.scalar(select(Asset.role).where(Asset.name == "Result")) == "result"
                     frames = list(
                         tx.session.scalars(select(ManagedFile).where(ManagedFile.asset_id == seq.id).order_by(ManagedFile.position))
                     )

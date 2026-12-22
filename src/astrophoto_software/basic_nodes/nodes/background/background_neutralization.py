@@ -1,7 +1,7 @@
 """Neutralize RGB sky levels to the median of their channel medians."""
 
 import numpy as np
-from photutils.background import MedianBackground  # type: ignore[import-untyped]
+from photutils.background import MedianBackground
 
 from astrophoto.node_sdk import (
     Batch,
