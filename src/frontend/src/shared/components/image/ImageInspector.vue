@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch, type CSSProperties } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch, type CSSProperties } from 'vue'
 import type { Picture, Rect, ViewProps } from '@/contracts/nodeEditor'
 import { Button } from '@/shared/ui'
 import PixelCanvas from './PixelCanvas.vue'
+import {
+  anchoredPan, clampPan, fitZoom, panBounds, sharedPanBounds, stepZoom, zoomLabel, zoomScale,
+  type ZoomDirection, type ZoomLevel, type ZoomPoint,
+} from './zoom'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<ViewProps>()
@@ -18,7 +22,7 @@ const modes: Mode[] = ['side', 'wipe', 'single']
 const labels = {
   side: ['并排', 'Side by side'], wipe: ['滑动对比', 'Wipe'], single: ['单图', 'Single'],
   before: ['处理前', 'Before'], after: ['处理后', 'After'], close: ['关闭', 'Close'],
-  fit: ['适应窗口', 'Fit'], native: ['预览原始像素大小', 'Native preview pixels'],
+  fit: ['适应窗口', 'Fit'],
   zoomIn: ['放大', 'Zoom in'], zoomOut: ['缩小', 'Zoom out'],
   resize: ['调整窗口大小', 'Resize window'], split: ['调整预览与参数区大小', 'Resize preview and parameters'],
   empty: ['暂无预览图像', 'No preview image'], loading: ['正在加载预览…', 'Loading preview…'],
@@ -49,9 +53,9 @@ const split = computed({
 const mode = ref<Mode>('side')
 const single = ref<Side>('after')
 const divider = ref(50)
-const native = ref(false)
-const zoom = ref(1)
-const pan = ref({ x: 0, y: 0 })
+const fitMode = ref(true)
+const zoom = ref<ZoomLevel>(1)
+const pan = ref<ZoomPoint>({ x: 0, y: 0 })
 const space = ref(false)
 const selected = computed(() => props.state.sources[props.state.selected])
 const input = computed(() => selected.value?.direction === 'input')
@@ -78,9 +82,52 @@ const panes = computed(() => {
       : undefined,
   }))
 })
+
+function paneSize() {
+  return {
+    width: stageSize.value.width / (activeMode.value === 'side' ? 2 : 1),
+    height: stageSize.value.height,
+  }
+}
+
+function basisFor(image?: Picture) {
+  return (activeMode.value !== 'single' && aligned.value ? before.value : image) ?? image
+}
+
+const fitLevel = computed<ZoomLevel>(() => {
+  const pane = paneSize()
+  if (!pane.width || !pane.height) return zoom.value
+  let raw = Infinity
+  for (const entry of panes.value) {
+    const basis = basisFor(entry.image)
+    if (!basis) continue
+    raw = Math.min(raw, pane.width / basis.width, pane.height / basis.height)
+  }
+  return Number.isFinite(raw) ? fitZoom(raw) : zoom.value
+})
+
+const effectiveZoom = computed<ZoomLevel>(() => fitMode.value ? fitLevel.value : zoom.value)
+const effectiveScale = computed(() => zoomScale(effectiveZoom.value))
+const zoomText = computed(() => zoomLabel(effectiveZoom.value))
+const canZoomIn = computed(() => !!after.value && stepZoom(effectiveZoom.value, 1) !== effectiveZoom.value)
+const canZoomOut = computed(() => !!after.value && stepZoom(effectiveZoom.value, -1) !== effectiveZoom.value)
+const isOriginalSize = computed(() => !fitMode.value && effectiveZoom.value === 1)
+const ratioTitle = computed(() => props.zh
+  ? `当前比例 ${zoomText.value}，点击切换至 1:1`
+  : `Current ratio ${zoomText.value}, click to switch to 1:1`)
+
+function imageBounds(image: Picture) {
+  const { basis, factor } = planeLayout(image)
+  return panBounds({ width: basis.width * factor, height: basis.height * factor }, paneSize())
+}
+
+const bounds = computed(() => sharedPanBounds(
+  panes.value.flatMap(({ image }) => image ? [imageBounds(image)] : []),
+))
+
 function fit() {
-  native.value = false
-  zoom.value = 1
+  resetWheel()
+  fitMode.value = true
   pan.value = { x: 0, y: 0 }
 }
 
@@ -89,22 +136,58 @@ function retry() {
   canvasAttempt.value += 1
 }
 
-function scale(factor: number) {
-  zoom.value = clamp(zoom.value * factor, 0.1, 50)
+function applyZoom(level: ZoomLevel, offset: ZoomPoint = { x: 0, y: 0 }, origin = pan.value) {
+  resetWheel()
+  const previous = effectiveScale.value
+  const next = zoomScale(level)
+  zoom.value = level
+  fitMode.value = false
+  pan.value = clampPan(anchoredPan(origin, previous, next, offset), bounds.value)
 }
 
+function step(direction: ZoomDirection) {
+  const next = stepZoom(effectiveZoom.value, direction)
+  if (next !== effectiveZoom.value) applyZoom(next)
+}
+
+let wheelDelta = 0
+let wheelTimer: ReturnType<typeof setTimeout> | undefined
+function resetWheel() {
+  wheelDelta = 0
+  if (wheelTimer) clearTimeout(wheelTimer)
+  wheelTimer = undefined
+}
+onBeforeUnmount(resetWheel)
+
 function wheel(event: WheelEvent) {
-  if (!event.deltaY) return
-  const pane = event.target instanceof Element && event.target.closest('.pane')
-  const previous = zoom.value
-  scale(event.deltaY < 0 ? 1.12 : 1 / 1.12)
-  if (!pane) return
-  const rect = pane.getBoundingClientRect()
-  const ratio = zoom.value / previous
-  pan.value = {
-    x: pan.value.x * ratio + (event.clientX - rect.left - rect.width / 2) * (1 - ratio),
-    y: pan.value.y * ratio + (event.clientY - rect.top - rect.height / 2) * (1 - ratio),
+  if (!after.value || !event.deltaY) return
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
+  const delta = event.deltaY * unit
+  if (wheelDelta && Math.sign(wheelDelta) !== Math.sign(delta)) wheelDelta = 0
+  wheelDelta += delta
+  if (wheelTimer) clearTimeout(wheelTimer)
+  wheelTimer = setTimeout(resetWheel, 160)
+  if (Math.abs(wheelDelta) < 40) return
+  const direction = wheelDelta < 0 ? 1 : -1
+  wheelDelta = 0
+  const previous = effectiveZoom.value
+  const next = stepZoom(previous, direction)
+  if (next === previous) return
+  const pane = event.target instanceof Element && event.target.closest<HTMLElement>('.pane')
+  if (pane) {
+    const rect = pane.getBoundingClientRect()
+    const image = panes.value.find(entry => entry.side === pane.dataset.side)?.image
+    applyZoom(next, {
+      x: event.clientX - rect.left - rect.width / 2,
+      y: event.clientY - rect.top - rect.height / 2,
+    }, image ? clampPan(pan.value, imageBounds(image)) : pan.value)
+  } else {
+    applyZoom(next)
   }
+}
+
+function originalSize() {
+  applyZoom(1)
 }
 
 function sideLabel(side: Side) {
@@ -119,42 +202,43 @@ function imageAlt(side: Side) {
 }
 
 function planeLayout(image: Picture) {
-  const basis = (activeMode.value !== 'single' && aligned.value ? before.value : image) ?? image
-  const availableWidth = stageSize.value.width / (activeMode.value === 'side' ? 2 : 1)
-  const availableHeight = stageSize.value.height
-  const fitScale = Math.min(availableWidth / basis.width, availableHeight / basis.height)
-  const base = native.value ? 1 : fitScale
-  const factor = zoom.value * base
-  return { basis, availableWidth, availableHeight, base, factor }
+  const basis = basisFor(image) ?? image
+  const { width: availableWidth, height: availableHeight } = paneSize()
+  return { basis, availableWidth, availableHeight, factor: effectiveScale.value }
 }
 
 function planeStyle(image: Picture): CSSProperties {
-  const { basis, factor } = planeLayout(image)
+  const { basis, availableWidth, availableHeight, factor } = planeLayout(image)
+  const width = basis.width * factor
+  const height = basis.height * factor
+  const position = clampPan(pan.value, imageBounds(image))
   return {
-    width: basis.width * factor + 'px',
-    height: basis.height * factor + 'px',
-    transform: `translate(calc(-50% + ${pan.value.x}px), calc(-50% + ${pan.value.y}px))`,
+    width: width + 'px',
+    height: height + 'px',
+    left: Math.round((availableWidth - width) / 2 + position.x) + 'px',
+    top: Math.round((availableHeight - height) / 2 + position.y) + 'px',
   }
 }
 
 function focusRegion(box: Rect) {
   const image = after.value
   if (!image || !stageSize.value.width || !stageSize.value.height) return
-  const { basis, availableWidth, availableHeight, base } = planeLayout(image)
+  const { basis, availableWidth, availableHeight } = planeLayout(image)
   const [originalWidth, originalHeight] = basis.original
   const [, , boxWidth, boxHeight] = box
   if (originalWidth < 1 || originalHeight < 1 || boxWidth < 1 || boxHeight < 1) return
-  const scaleX = basis.width * base / originalWidth
-  const scaleY = basis.height * base / originalHeight
-  zoom.value = clamp(Math.min(
-    availableWidth * FOCUS_FILL / (boxWidth * scaleX),
-    availableHeight * FOCUS_FILL / (boxHeight * scaleY),
-  ), 0.1, 50)
-  const factor = zoom.value * base
-  pan.value = {
+  const target = Math.min(
+    availableWidth * FOCUS_FILL * originalWidth / (boxWidth * basis.width),
+    availableHeight * FOCUS_FILL * originalHeight / (boxHeight * basis.height),
+  )
+  const level = fitZoom(target)
+  const factor = zoomScale(level)
+  zoom.value = level
+  fitMode.value = false
+  pan.value = clampPan({
     x: basis.width * factor * (0.5 - (box[0] + boxWidth / 2) / originalWidth),
     y: basis.height * factor * (0.5 - (box[1] + boxHeight / 2) / originalHeight),
-  }
+  }, bounds.value)
 }
 
 const placement = computed<CSSProperties | undefined>(() => {
@@ -200,10 +284,15 @@ function startPan(event: PointerEvent) {
   const inEditor = event.target instanceof Element && event.target.closest('.editor')
   const editorPan = event.button === 1 || (event.button === 0 && (space.value || event.ctrlKey))
   if (inEditor && !editorPan) return
-  const { clientX, clientY } = event
-  const origin = pan.value
+  let { clientX, clientY } = event
   startDrag(event, next => {
-    pan.value = { x: origin.x + next.clientX - clientX, y: origin.y + next.clientY - clientY }
+    if (!after.value) return
+    pan.value = clampPan(
+      { x: pan.value.x + next.clientX - clientX, y: pan.value.y + next.clientY - clientY },
+      bounds.value,
+    )
+    clientX = next.clientX
+    clientY = next.clientY
   })
   if (drag?.target === event.currentTarget) event.stopPropagation()
 }
@@ -241,11 +330,6 @@ function sliderKey(event: KeyboardEvent, value: number, step: number, min: numbe
   return clamp(value, min, max)
 }
 
-function nativeSize() {
-  fit()
-  native.value = true
-}
-
 function resizeWindow(event: PointerEvent) {
   const bounds = dialog.value?.getBoundingClientRect()
   if (!bounds) return
@@ -277,11 +361,16 @@ function keydown(event: KeyboardEvent) {
 watch(stage, (element, _, cleanup) => {
   if (!element) return
   const observer = new ResizeObserver(([entry]) => {
-    stageSize.value = { width: entry.contentRect.width, height: entry.contentRect.height }
+    setStageSize(entry.contentRect.width, entry.contentRect.height)
   })
   observer.observe(element)
   cleanup(() => observer.disconnect())
 }, { flush: 'post' })
+
+function setStageSize(width: number, height: number) {
+  if (width === stageSize.value.width && height === stageSize.value.height) return
+  stageSize.value = { width, height }
+}
 
 watch(dialog, (element, _, cleanup) => {
   if (!element) return
@@ -295,6 +384,9 @@ watch(dialog, (element, _, cleanup) => {
   window.addEventListener('keyup', keyup)
   window.addEventListener('blur', blur)
   element.show()
+  if (stage.value) {
+    setStageSize(stage.value.clientWidth, stage.value.clientHeight)
+  }
   cleanup(() => {
     blur()
     media.removeEventListener('change', updateNarrow)
@@ -312,6 +404,36 @@ watch(() => props.state.selected, () => {
 watch([after, before], () => {
   failed.value = false
 })
+// Retain only dimensions across loading gaps, never the old pixel buffer.
+type FrameSize = Pick<Picture, 'width' | 'height' | 'original'>
+let previousSizes: Partial<Record<Side, FrameSize>> = {}
+watch(
+  [effectiveZoom, stageSize, panes],
+  () => {
+    if (!after.value) return
+    const sizes: Partial<Record<Side, FrameSize>> = {}
+    let center = pan.value
+    // Both panes share one target. Prefer the result if both scales change.
+    for (const { image, side } of panes.value) {
+      const basis = basisFor(image)
+      if (!basis) continue
+      const { width, height, original } = basis
+      sizes[side] = { width, height, original }
+      const previous = previousSizes[side]
+      if (!previous || previous.original[0] !== original[0] || previous.original[1] !== original[1]
+        || (previous.width === width && previous.height === height)) continue
+      center = {
+        x: pan.value.x * (width / previous.width),
+        y: pan.value.y * (height / previous.height),
+      }
+    }
+    previousSizes = sizes
+    if (fitMode.value) return
+    const next = clampPan(center, bounds.value)
+    if (next.x !== pan.value.x || next.y !== pan.value.y) pan.value = next
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -351,12 +473,12 @@ watch([after, before], () => {
             @wheel.prevent="wheel"
             @dblclick="!(input && $slots.editor) && fit()"
           >
-            <div v-for="{ side, image, background } in panes" :key="side" class="pane"
+            <div v-for="{ side, image, background } in panes" :key="side" class="pane" :data-side="side"
               :class="{ 'wipe-layer': activeMode === 'wipe' && side === 'after' }"
               :style="activeMode === 'wipe' && side === 'after' ? { clipPath: 'inset(0 0 0 ' + divider + '%)' } : undefined"
             >
               <template v-if="image">
-                <div class="plane" :style="planeStyle(image)">
+                <div class="plane" :class="{ magnified: effectiveScale > 1 }" :style="planeStyle(image)">
                   <PixelCanvas v-if="background" :key="'before-' + canvasAttempt" :frame="background" alt=""
                     @error="failed = true"
                   />
@@ -366,7 +488,7 @@ watch([after, before], () => {
                     @error="failed = true"
                   />
                   <div v-if="side === 'after' && input && $slots.editor && !failed" class="editor">
-                    <slot name="editor" :zoom="zoom" :focus-region="focusRegion" />
+                    <slot name="editor" :zoom="effectiveScale" :focus-region="focusRegion" />
                   </div>
                 </div>
                 <span v-if="paired" class="image-label" :class="{ end: activeMode === 'wipe' && side === 'after' }">{{ sideLabel(side) }}</span>
@@ -386,13 +508,19 @@ watch([after, before], () => {
           <div class="view-footer">
             <small v-if="paired && !aligned">{{ label('unaligned') }}</small>
             <div class="zoom">
-              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomOut')" @click="scale(0.8)">−</Button>
-              <Button type="button" size="sm" :variant="native ? 'primary' : 'secondary'"
-                :aria-label="label('native')" :title="label('native')" :aria-pressed="native"
-                @click="nativeSize"
-              >{{ Math.round(zoom * 100) }}%</Button>
-              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomIn')" @click="scale(1.25)">+</Button>
-              <Button type="button" size="sm" variant="secondary" @click="fit">{{ label('fit') }}</Button>
+              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomOut')"
+                :title="label('zoomOut')" :disabled="!canZoomOut" @click="step(-1)"
+              >−</Button>
+              <Button type="button" size="sm" :variant="isOriginalSize ? 'primary' : 'secondary'"
+                :aria-label="ratioTitle" :title="ratioTitle" :aria-pressed="isOriginalSize" :disabled="!after"
+                @click="originalSize"
+              >{{ zoomText }}</Button>
+              <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomIn')"
+                :title="label('zoomIn')" :disabled="!canZoomIn" @click="step(1)"
+              >+</Button>
+              <Button type="button" size="sm" :variant="fitMode ? 'primary' : 'secondary'"
+                :aria-pressed="fitMode" :title="label('fit')" @click="fit"
+              >{{ label('fit') }}</Button>
             </div>
           </div>
         </section>
@@ -485,9 +613,10 @@ watch([after, before], () => {
 .pane:active { cursor: grabbing; }
 .side .pane + .pane { box-shadow: inset 1px 0 var(--border, #555); }
 .wipe-layer { position: absolute; inset: 0; background: #101010; }
-.plane { position: absolute; top: 50%; left: 50%; }
+.plane { position: absolute; }
 .plane canvas, .editor { position: absolute; inset: 0; }
 .plane canvas { width: 100%; height: 100%; max-width: none; pointer-events: none; }
+.plane.magnified canvas { image-rendering: pixelated; }
 .image-label {
   position: absolute;
   top: 8px;
