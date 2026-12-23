@@ -5,6 +5,20 @@ import type { PixelFrame } from '@/contracts/pixelFrame'
 const props = defineProps<{ frame: PixelFrame; alt?: string }>()
 const emit = defineEmits<{ error: [] }>()
 const canvas = useTemplateRef('canvas')
+const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1
+
+function paintRgb(ctx: CanvasRenderingContext2D, strip: ImageData, rgb: Uint8Array, height: number) {
+  const pixels = new Uint32Array(strip.data.buffer, strip.data.byteOffset, strip.data.length / 4)
+  let src = 0
+  for (let y = 0; y < height; y += strip.height) {
+    const rows = Math.min(strip.height, height - y)
+    const count = rows * strip.width
+    for (let dst = 0; dst < count; dst++, src += 3) {
+      pixels[dst] = 0xff000000 | rgb[src]! | (rgb[src + 1]! << 8) | (rgb[src + 2]! << 16)
+    }
+    ctx.putImageData(strip, 0, y, 0, 0, strip.width, rows)
+  }
+}
 
 function draw(target: HTMLCanvasElement, { width, height, channels, data }: PixelFrame) {
   try {
@@ -23,6 +37,7 @@ function draw(target: HTMLCanvasElement, { width, height, channels, data }: Pixe
       pixelFormat: high ? 'rgba-float16' : 'rgba-unorm8',
     })
     const rgba = strip.data
+    if (!high && channels === 3 && littleEndian) return paintRgb(ctx, strip, data, height)
     if (high && rgba.BYTES_PER_ELEMENT !== 2) throw new Error('FLOAT16_IMAGE_DATA_UNAVAILABLE')
     const scale = high ? 1 / 65535 : 1
     let src = 0

@@ -23,6 +23,8 @@ export function useAssetImportPlan(
   const { files } = selection
   let indexedFiles: File[] = []
   const hostPaths = ref('')
+  // Explorer's Copy as path wraps each absolute Windows path in double quotes.
+  const paths = computed(() => hostPaths.value.split(/\r?\n/).map(line => line.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean))
   const hostDirectory = ref('')
   const plan = shallowRef<ImportPlan>()
   const planItems = ref<PlanItem[]>([])
@@ -38,7 +40,7 @@ export function useAssetImportPlan(
   const canInspect = computed(() => enabled.value && (
     !!sourceOverride
     || (sourceKind.value === 'browser' && files.value.length > 0)
-    || (sourceKind.value === 'host_paths' && hostPaths.value.split(/\r?\n/).some(value => value.trim()))
+    || (sourceKind.value === 'host_paths' && paths.value.length > 0)
     || (sourceKind.value === 'host_directory' && !!hostDirectory.value.trim())
   ))
   const uploading = ref(false)
@@ -137,8 +139,7 @@ export function useAssetImportPlan(
       return directory ? { kind: 'host_directory', directory } : undefined
     }
     if (sourceKind.value === 'host_paths') {
-      const paths = hostPaths.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
-      return paths.length ? { kind: 'host_paths', paths } : undefined
+      return paths.value.length ? { kind: 'host_paths', paths: paths.value } : undefined
     }
     return undefined
   }

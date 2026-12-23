@@ -190,7 +190,7 @@ class ImportPlanItem(OutputModel):
     stored_filename: SourceFilename | None
     duplicate_of: NonNegativeInt | None
     source_format: str | None
-    action: Literal["checking", "copy", "to_fits", "to_ser", "blocked"]
+    action: Literal["checking", "copy", "to_fits", "to_npy", "to_ser", "blocked"]
     internal_format: str | None
     estimated_output_bytes: NonNegativeInt | None
     warnings: list[str]

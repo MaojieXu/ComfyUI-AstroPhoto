@@ -8,4 +8,4 @@
 | [ci_tests.py](ci_tests.py) | 从仓库根按 `core`、`business` 或 `all` 运行公共后端，额外参数交给 pytest |
 | [release.py](release.py) | 同步依赖与发行元数据、检查和打包。构建授权不包含发布 |
 
-重启前核对[原实例与恢复条件](../docs/development.md#宿主验证)，保留实际设备参数。前端已由 watch 生成对应产物时，核对加载版本即可。一次性文件放在 .artifact/temp/，性能实验见[实验规范](../benchmark/README.md)。
+重启前核对[原实例与恢复条件](../docs/development.md#宿主验证)，保留实际设备参数。前端已由 watch 生成对应产物时，核对加载版本即可。一次性文件放在 .artifact/temp/，性能实验见[实验规范](../tests/performance/README.md)。

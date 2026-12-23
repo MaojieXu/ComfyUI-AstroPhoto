@@ -16,7 +16,6 @@ src/frontend/
 src/astrophoto_software/
 reference/
 tests/
-benchmark/
 conftest.py
 scripts/
 docs/

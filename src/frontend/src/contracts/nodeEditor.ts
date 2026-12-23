@@ -21,7 +21,7 @@ export type VisibleWhen = {
 export type Control = {
   id: string
   kind: 'slider' | 'number' | 'toggle' | 'select' | 'rect' | 'points' | 'regions'
-    | 'file-source' | 'folder-source' | 'member' | 'members' | 'image-catalog' | 'folder-catalog'
+    | 'matrix-source' | 'file-source' | 'folder-source' | 'member' | 'members' | 'image-catalog' | 'folder-catalog'
   default: unknown
   min?: number
   max?: number
@@ -47,8 +47,8 @@ export type Definition = {
   importSink?: boolean
   managedSoftware?: boolean
 }
-export type ResourceControl = 'file-source' | 'folder-source' | 'member' | 'members' | 'image-catalog' | 'folder-catalog'
-export const resourceControls: readonly string[] = ['file-source', 'folder-source', 'member', 'members', 'image-catalog', 'folder-catalog']
+export type ResourceControl = 'matrix-source' | 'file-source' | 'folder-source' | 'member' | 'members' | 'image-catalog' | 'folder-catalog'
+export const resourceControls: readonly string[] = ['matrix-source', 'file-source', 'folder-source', 'member', 'members', 'image-catalog', 'folder-catalog']
 
 export function isResettable(field: Control) {
   return field.default !== undefined && !resourceControls.includes(field.kind)
@@ -76,6 +76,8 @@ export type RegionReport = {
   reason: string
 }
 export type Picture = PixelFrame & {
+  readPixel?: (x: number, y: number, signal: AbortSignal) => Promise<string>
+  loadView?: (size: Size | Rect, signal: AbortSignal, level?: number) => Promise<PixelFrame>
   original: Size
   reports?: RegionReport[]
   detected?: boolean
@@ -95,6 +97,7 @@ export type ViewState = {
   count: number
   mode: DisplayMode
   linked: boolean
+  sharedStretch?: boolean
   busy: boolean
   status: string
   stale: boolean
@@ -107,7 +110,7 @@ export type ViewerActions = {
   select(index: number): void
   compare(index: number): void
   frame(index: number): void
-  display(mode: DisplayMode, linked: boolean): void
+  display(mode: DisplayMode, linked: boolean, sharedStretch?: boolean): void
   refresh(): void
   detectRegions?(): void
   beginSlider?(): void

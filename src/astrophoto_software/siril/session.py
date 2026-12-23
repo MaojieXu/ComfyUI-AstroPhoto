@@ -232,9 +232,11 @@ class _PipeSession:
         self._in_fd = -1
         self._out_fd = -1
         self._lines: queue.Queue[str | None] = queue.Queue()
+        self._worker_active = False
         self._reader_thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._closed = False
+        self.worker_key: bytes | None = None
 
     def start(
         self,
@@ -248,6 +250,10 @@ class _PipeSession:
         suffix = f"astrophoto-{uuid.uuid4().hex}"
         in_name = rf"\\.\pipe\{suffix}-in"
         out_name = rf"\\.\pipe\{suffix}-out"
+        env = isolated_environment(self.workdir)
+        if self.worker_key:
+            env["ASTROPHOTO_WORKER_KEY"] = self.worker_key.hex()
+            env.pop("PYTHONPATH", None)
         self._process = subprocess.Popen(
             [
                 str(self.executable),
@@ -261,7 +267,7 @@ class _PipeSession:
                 out_name,
             ],
             cwd=self.workdir,
-            env=isolated_environment(self.workdir),
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -335,7 +341,8 @@ class _PipeSession:
                     break
                 raw = bytes(pending[:newline])
                 del pending[: newline + 1]
-                self._lines.put(raw.decode("utf-8", errors="replace").rstrip("\r"))
+                if not self._worker_active:
+                    self._lines.put(raw.decode("utf-8", errors="replace").rstrip("\r"))
         if pending and not self._stop.is_set():
             self._lines.put(bytes(pending).decode("utf-8", errors="replace").rstrip("\r"))
         self._lines.put(None)
@@ -478,9 +485,7 @@ def run(
         _wait_remaining(cancel, deadline, timeout)
         resolved, identity = _executable_state(executable)
         current = _session
-        if current is not None and (
-            not current.matches(resolved, identity) or not current.is_alive()
-        ):
+        if current is not None and (not current.matches(resolved, identity) or not current.is_alive()):
             _session = None
             current.close()
             current = None

@@ -1,4 +1,4 @@
-export const MAX_MAGNIFICATION = 32
+export const MAX_MAGNIFICATION = 64
 export const MAX_REDUCTION = 64
 
 const EPSILON = 1e-9

@@ -55,8 +55,8 @@ onScopeDispose(task.dispose)
 <template>
   <section class="astrophoto-ui resource-stack" @pointerdown.stop @wheel.stop @keydown.stop>
     <template v-for="field in fields" :key="field.id">
-      <component :is="sourcePicker" v-if="field.kind === 'file-source' || field.kind === 'folder-source'" :owner :sync
-        :folder="field.kind === 'folder-source'" :value="field.value" :disabled="field.disabled" @select="(value: string) => write(field.id, value)" />
+      <component :is="sourcePicker" v-if="field.kind === 'matrix-source' || field.kind === 'file-source' || field.kind === 'folder-source'" :owner :sync
+        :matrix-only="field.kind === 'matrix-source'" :folder="field.kind === 'folder-source'" :value="field.value" :disabled="field.disabled" @select="(value: string) => write(field.id, value)" />
       <NodeFileSelection v-else-if="field.kind === 'member' || field.kind === 'members'" :field :revision :members @select="value => write(field.id, value)" />
       <template v-else>
         <small>{{ upstream || t('nodeConnectSource') }}</small>

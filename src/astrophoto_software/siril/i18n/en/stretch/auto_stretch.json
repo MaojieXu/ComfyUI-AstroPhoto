@@ -1,0 +1,41 @@
+{
+  "title": "Siril Auto Stretch",
+  "category": "Stretch",
+  "description": "Set the black point and midtones from the image's brightness distribution to reveal faint structures in linear data. The stretch changes the pixels sent to downstream nodes. The preview applies no additional stretch by default.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Stretched Image"
+  },
+  "parameters": {
+    "shadowsclip": {
+      "label": "Shadows Clip",
+      "summary": "Set the black point. More negative values generally preserve more faint detail and background noise.",
+      "description": "The offset from the main histogram peak is measured in standard deviations (σ). Negative values place the black point on the dark side of the peak. Increasing the value raises the threshold and can turn more faint pixels black. Galaxy outskirts, faint nebulosity and background noise can occupy similar brightness ranges, making them difficult to separate by clipping alone.",
+      "tips": [
+        "If the outskirts of a galaxy disappear, hold Target Background fixed, make Shadows Clip more negative and rerun from the same input.",
+        "If the sky looks washed out, lower Target Background and check shadow detail before raising the clipping threshold.",
+        "A display stretch cannot recover details already clipped to black in this output."
+      ]
+    },
+    "targetbg": {
+      "label": "Target Background",
+      "summary": "Set the background brightness after stretching. Higher values reveal faint signals and make noise more visible.",
+      "description": "Siril adjusts the midtone mapping to target a normalized background brightness between 0 and 1. The target applies to the background, not the mean brightness of the entire image. Raising it can reveal faint nebulosity and galaxy halos along with gradients, noise and calibration artifacts. Lowering it emphasizes bright structures but can make faint features harder to see.",
+      "tips": [
+        "Keep Shadows Clip and the preview mode fixed. Compare the edges of the object with a nearby patch of empty sky.",
+        "If brightening reveals only noise, check for excessive shadow clipping. Raising the target cannot reconstruct clipped signals."
+      ]
+    },
+    "linked": {
+      "label": "Linked Channels",
+      "summary": "Apply one curve to all RGB channels. Independent stretching can change white balance.",
+      "description": "A common transformation for red, green and blue helps preserve the existing color balance. When disabled, Siril derives a separate curve from each channel's brightness distribution. This can reduce a visible background color cast but can also change star and nebula colors. Independent stretching cannot replace color calibration. A grayscale image has no other channels to link.",
+      "tips": [
+        "Keep channels linked after photometric color calibration to avoid changing the calibrated white balance.",
+        "For uncalibrated RGB images, try an unlinked comparison. Check star colors and color differences in the nebula as well as the background."
+      ]
+    }
+  }
+}

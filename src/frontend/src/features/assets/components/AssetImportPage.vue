@@ -46,8 +46,9 @@ const flow = reactive(useAssetImport(
 ))
 const showDraft = computed(() => !flow.draftExpired && !flow.pendingCommit)
 const canCheck = computed(() => flow.canInspect)
+const equipmentRequested = ref(false)
 const equipmentOptions = useAssetEquipmentOptions(props.owner, props.sync,
-  computed(() => showDraft.value && flow.phase === 'details' && !props.appendTarget))
+  computed(() => equipmentRequested.value && showDraft.value && flow.phase === 'details' && !props.appendTarget))
 const combining = props.sourceOverride?.kind === 'images'
 const title = computed(() => t(flow.pendingCommit ? 'checkOperationStatus' : combining ? 'assetCreateSequence' : 'importAssets'))
 const stepKeys = { selecting: 'importSelect', review: 'importOrganize', details: 'importFill' }
@@ -169,7 +170,7 @@ const action = computed(() => {
           <p v-if="checking" role="status">{{ t('assetImportChecking') }}</p>
           <AssetImportReview v-else-if="!details" :flow :reason :size :combining />
           <template v-else>
-            <AssetImportDetails v-if="!props.appendTarget" :flow :equipment-options="equipmentOptions"
+            <AssetImportDetails v-if="!props.appendTarget" :flow :equipment-options="equipmentOptions" @request-equipment="equipmentRequested = true"
               :planned-asset-count="flow.plan.planned_asset_count" :checking="checking" />
             <p v-if="combining" class="hint">{{ t('assetCopyNotice', { count }) }}</p>
             <p v-else-if="!props.sourceOverride" class="hint">{{ t(flow.mediaType === 'video' ? 'importVideoNote' : 'importOriginals') }}</p>

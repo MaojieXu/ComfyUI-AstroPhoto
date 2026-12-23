@@ -1,6 +1,6 @@
 import { reactive, type Ref } from 'vue'
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types'
-import type { Definition, Picture, Viewer, ViewState, ViewerActions } from '@/contracts/nodeEditor'
+import type { Definition, Picture, Size, Viewer, ViewState, ViewerActions } from '@/contracts/nodeEditor'
 import type { Host } from './types'
 import { picture, reference, type ReadImage, type Reference, type Results, type Receipt } from './nodeRender'
 import { runTrial, trialPrompt, type Operation } from './nodeTrial'
@@ -91,7 +91,7 @@ export function readGraph(host: Pick<Host, 'rootGraphOrUndefined'>, definitions:
 export function previewSession(ctx: Context, viewer: Viewer) {
   const { node, host, zh, automatic, definitions } = ctx
   const state = reactive<ViewState>({
-    expanded: false, inspector: false, sources: [], selected: viewer.default,
+    expanded: false, inspector: false, sources: [], selected: viewer.default, sharedStretch: false,
     comparison: viewer.compareInputs === false ? -1 : viewer.sources.findIndex(source => source.direction === 'input'),
     frame: 0, count: 1, mode: viewer.linearDisplay ? 'none' : 'normal', linked: true, busy: false, status: '', stale: false,
   })
@@ -203,16 +203,19 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       const base = edge ? results.get(edge[0]) : undefined
       const baseline = edge && base ? reference(base, edge[1], frame) : undefined
       // A shared baseline changes the rendered pixels even at the same generation.
-      const renderRequest = JSON.stringify([source, baseline, state.mode, state.linked])
+      const curveSource = state.sharedStretch && state.mode !== 'none' ? baseline : undefined
+      const renderRequest = JSON.stringify([source, curveSource, state.mode, state.linked])
       const existing = openingInspector && !state.stale && displayedRequest === renderRequest ? state.image : undefined
+      const dpr = window.devicePixelRatio || 1
+      const size: Size | undefined = node.size?.[0] ? [Math.ceil(node.size[0] * dpr), Math.ceil(320 * dpr)] : undefined
       let before: Picture | undefined
       if (baseline && base) {
-        before = await picture(ctx.read, baseline, undefined, state.mode, state.linked, signal, base.kind === 'output')
+        before = await picture(ctx.read, baseline, undefined, state.mode, state.linked, signal, base.kind === 'output', size)
       } else if (state.inspector && !comparison && selected.direction === 'output') {
         const mode = state.mode === 'none' ? 'normal' : 'none'
-        before = await picture(ctx.read, source, undefined, mode, state.linked, signal, entry.kind === 'output')
+        before = await picture(ctx.read, source, undefined, mode, state.linked, signal, entry.kind === 'output', size)
       }
-      const next = existing ?? await picture(ctx.read, source, baseline, state.mode, state.linked, signal, entry.kind === 'output')
+      const next = existing ?? await picture(ctx.read, source, curveSource, state.mode, state.linked, signal, entry.kind === 'output', size)
       if (!active()) return
       if (regions && snapshot === revision) {
         const own = filter ? results.get(id) : selected.direction === 'output' ? entry
@@ -227,7 +230,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       state.image = next
       state.before = before
       const prefix = next.formal ? text('正式 · ', 'Full · ') : ''
-      state.status = prefix + next.width + '×' + next.height
+      state.status = prefix + next.original.join('×')
       if (next.independent) state.status += text(' · 通道不同，独立拉伸', ' · Different channels, independent stretch')
       state.stale = false
     } catch (error) {
@@ -264,6 +267,7 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       else {
         stop()
         state.before = undefined
+        if (state.sharedStretch && state.mode !== 'none' && state.expanded && !state.stale) void load(false)
       }
     },
     select(index) {
@@ -280,7 +284,12 @@ export function previewSession(ctx: Context, viewer: Viewer) {
       void load(false)
     },
     frame(index) { state.frame = index; clear(); void load(true) },
-    display(mode, linked) { state.mode = mode; state.linked = linked; void load(false) },
+    display(mode, linked, sharedStretch = state.sharedStretch) {
+      state.mode = mode
+      state.linked = linked
+      state.sharedStretch = sharedStretch
+      void load(false)
+    },
     refresh() { void load(true, true) },
     detectRegions() { void load(true, true, true) },
   }

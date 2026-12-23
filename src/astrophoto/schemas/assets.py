@@ -251,6 +251,7 @@ class AssetSummary(OutputModel):
     origin: AssetOrigin
     row_version: RowVersion
     file_count: NonNegativeInt
+    source_node_type: Literal["AstroPhotoImageSource"] | MISSING = MISSING
     excluded_count: NonNegativeInt
     created_at_utc: UtcTimestamp
     updated_at_utc: UtcTimestamp

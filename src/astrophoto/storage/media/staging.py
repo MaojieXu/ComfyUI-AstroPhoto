@@ -143,12 +143,13 @@ class _BudgetedWriter:
         self._max_bytes = max_bytes
         self.size = 0
 
-    def write(self, value: bytes) -> int:
-        projected = self._stream.tell() + len(value)
+    def write(self, value: bytes | memoryview) -> int:
+        size = value.nbytes if isinstance(value, memoryview) else len(value)
+        projected = self._stream.tell() + size
         if projected > self._max_bytes:
             raise ValueError("Stage exceeds byte budget")
         written = self._stream.write(value)
-        if written != len(value):
+        if written != size:
             raise OSError("Incomplete stage write")
         self.size = max(self.size, projected)
         return written

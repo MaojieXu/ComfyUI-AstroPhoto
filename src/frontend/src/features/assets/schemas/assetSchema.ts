@@ -24,6 +24,7 @@ const readStates = ['unchecked', 'readable', 'partial', 'missing', 'unavailable'
 export function parseAssetSummary(value: unknown): AssetSummary {
   if (!isRecord(value) || !isId(value.id) || typeof value.name !== 'string' || !value.name.trim()
     || !mediaTypes.includes(value.media_type as MediaType) || typeof value.role !== 'string'
+    || (value.source_node_type !== undefined && value.source_node_type !== 'AstroPhotoImageSource')
     || !(value.is_calibrated === null || typeof value.is_calibrated === 'boolean')
     || !(value.frame_type === null || typeof value.frame_type === 'string')
     || !['imported', 'workflow', 'library_copy'].includes(String(value.origin))

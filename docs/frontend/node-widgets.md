@@ -1,6 +1,6 @@
 # 节点组件开发指南
 
-从[节点声明](../modules/software.md#节点结构)找到参数与预览来源，再决定是否需要前端改动。开发步骤见 [Node Registration](../../.agents/skills/node-registration/SKILL.md)。
+从[节点声明](../modules/software.md#节点结构)找到参数与预览来源，再决定是否需要前端改动。新版节点的短提示和展开说明共用[所属软件的参数帮助](../modules/software.md#每个-software-独立维护参数帮助)。
 
 ## 组件选择
 
@@ -40,4 +40,12 @@ Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用�
 2. [Widget 构造器](../../src/frontend/src/host/widgets/registration.ts) 用 addDOMWidget 创建容器。纯展示项通过 socketless 禁止新增端口，分别关闭 widget.serialize 和 widget.options.serialize，避免进入工作流与执行 Prompt。[MCP 定义读取](../../src/frontend/src/host/workflow/graph.ts)另行排除展示项。内部试算字段保留原有执行语义。
 3. nodeCreated 时原生参数已创建，[绑定层](../../src/frontend/src/host/widgets/bindings.ts)优先使用 comfyClass。[挂载层](../../src/frontend/src/host/widgets/mount.ts)按实例接管容器、挂载 Vue、创建预览会话，移除时释放并恢复原回调。一个容器可承载多个视图。刷新期间避免把临时占位高度当作用户调整。
 
-官方 ImageCropV2 可参考其声明与交互，扩展注册参考 [AudioWidget](../../reference/ComfyUI_frontend/src/extensions/core/uploadAudio.ts)。宿主版本与公开接口核对见[宿主扩展与节点](development.md#宿主扩展与节点)。交付时按[专项验证](../../.agents/skills/node-registration/references/validation.md)选择适用反例。
+官方 ImageCropV2 可参考其声明与交互，扩展注册参考 [AudioWidget](../../reference/ComfyUI_frontend/src/extensions/core/uploadAudio.ts)。宿主版本与公开接口核对见[宿主扩展与节点](development.md#宿主扩展与节点)。交付时按[验证范围](../testing.md#选择验证范围)选择适用反例。
+
+## 原生 IMAGE 实验节点
+
+实验库素材按 `source_node_type` 拖出图像来源，选择器限定矩阵素材。来源和自动拉伸都复用既有预览控件。结果由画布、节点、端口及代次定位。展开预览、手动刷新和自动试算继续有效。显示拉伸只请求渲染。节点渲染按响应头读取 uint8 或 uint16le，缩略图协议保持原状。
+
+原生 IMAGE 检查器适应窗口时请求屏幕尺寸，局部查看按设备像素比例选择金字塔层并合并相邻块。点击比例回到 1:1，继续滚轮放大至 64:1。8 倍起可开启像素网格。1:1 起停留可读原图坐标、Float32 和当前 uint8。暴力拉伸用于检查弱背景和噪点，可能截断显示高光。切换模式不会写回计算结果。
+
+检查器在输入与输出对照时默认独立计算显示曲线，避免将暗输入的曲线再次套到已经拉伸的输出上。要比较亮度变化，在显示设置里选择「统一（以输入为准）」。不拉伸时对照选项停用。RGB 通道联动独立设置。

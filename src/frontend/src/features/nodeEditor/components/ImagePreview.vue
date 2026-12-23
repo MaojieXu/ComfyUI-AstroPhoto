@@ -5,7 +5,7 @@ import PixelCanvas from '@/shared/components/image/PixelCanvas.vue'
 import { Button } from '@/shared/ui'
 
 const props = defineProps<{ image: Picture; alt: string; busy: boolean; status: string; zh?: boolean }>()
-const pictureMaxWidth = computed(() => (320 * props.image.width / props.image.height) + 'px')
+const pictureMaxWidth = computed(() => (320 * props.image.original[0] / props.image.original[1]) + 'px')
 const failed = ref(false)
 const attempt = ref(0)
 

@@ -23,6 +23,7 @@ export interface AssetSummary {
   origin: 'imported' | 'workflow' | 'library_copy'
   row_version: number
   file_count: number
+  source_node_type?: 'AstroPhotoImageSource'
   excluded_count: number
   created_at_utc: string
   updated_at_utc: string

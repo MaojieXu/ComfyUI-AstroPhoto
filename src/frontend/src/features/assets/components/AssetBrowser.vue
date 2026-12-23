@@ -118,7 +118,7 @@ function dragAsset(node: TreeEntry<LibraryRow>, event: DragEvent) {
   const file = node.data?.frame?.file
   const target = props.owner.availableStorageTarget('assets')
   if (!asset || file?.excluded || selectingImages.value || !target) return event.preventDefault()
-  const id = !file && asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource'
+  const id = asset.source_node_type ?? (!file && asset.media_type === 'sequence' ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource')
   preview.value = undefined
   startDrag(event, { id, title: file?.name ?? asset.name, source: assetSource(target.instanceId, asset.id, file?.file_id) })
 }

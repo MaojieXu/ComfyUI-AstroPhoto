@@ -18,7 +18,8 @@ it('steps through PixInsight style integer zoom levels without crossing zero', (
   expect(stepZoom(-2, 1)).toBe(1)
   expect(stepZoom(1, 1)).toBe(2)
   expect(stepZoom(31, 1)).toBe(32)
-  expect(stepZoom(32, 1)).toBe(32)
+  expect(stepZoom(32, 1)).toBe(33)
+  expect(stepZoom(64, 1)).toBe(64)
   expect(stepZoom(2, -1)).toBe(1)
   expect(stepZoom(1, -1)).toBe(-2)
   expect(stepZoom(-2, -1)).toBe(-3)
@@ -26,7 +27,7 @@ it('steps through PixInsight style integer zoom levels without crossing zero', (
 })
 
 it('selects the largest legal ratio that fits, extending reduction for narrow panes', () => {
-  expect(fitZoom(100)).toBe(32)
+  expect(fitZoom(100)).toBe(64)
   expect(fitZoom(2.75)).toBe(2)
   expect(fitZoom(2)).toBe(2)
   expect(fitZoom(1.999)).toBe(1)

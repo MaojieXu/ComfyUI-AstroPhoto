@@ -78,6 +78,10 @@ function select(files?: FileList | null, replace = false) {
           <Button type="button" variant="secondary" size="md" @click="choose()">
             {{ t(flow.files.length ? 'importAddFiles' : 'importSelect') }}
           </Button>
+          <Button v-if="flow.mediaType === 'image' && !flow.files.length" type="button" variant="muted-textonly"
+            size="md" @click="flow.sourceKind = 'host_paths'">
+            {{ t('importDirectPath') }}
+          </Button>
           <Menu v-if="flow.files.length" :items="fileActions">
             <template #trigger>
               <Button type="button" size="icon" variant="muted-textonly" icon="icon-[lucide--ellipsis]" :aria-label="t('moreActions')" />
@@ -95,7 +99,10 @@ function select(files?: FileList | null, replace = false) {
           <label :for="pathId">{{ pathLabel }}</label>
           <FieldHelp :label="pathLabel" :text="t('assetPathHelp')" />
         </div>
-        <Textarea v-if="flow.sourceKind === 'host_paths'" :id="pathId" v-model="flow.hostPaths" rows="4" :placeholder="t('onePathPerLine')" />
+        <template v-if="flow.sourceKind === 'host_paths'">
+          <Textarea :id="pathId" v-model="flow.hostPaths" rows="4" :placeholder="t('onePathPerLine')" />
+          <small>{{ t('importDirectHint') }}</small>
+        </template>
         <Input v-else :id="pathId" v-model="flow.hostDirectory" :placeholder="t('absoluteLocalDirectory')" />
       </template>
       <Menu :items="choices">

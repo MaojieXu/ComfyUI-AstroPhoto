@@ -34,6 +34,73 @@ def publish(cache, value=b"one", kind="output", canvas=1):
     return run.ref("image")
 
 
+def test_native_display_sample_bounds_and_lease(cache):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from astrophoto.api.routes.node_preview import AstroPhotoError, NodeRenderRequest, _render
+
+    data = np.zeros((1, 3, 5, 3), np.float32)
+    data[0, -1, -1] = [-0.2, 0.5, 1.3]
+    data.flags.writeable = False
+    tensor = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: data))
+    with cache.results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
+        first = publish_image("image", tensor, ResultInfo(), None)
+    source = dict(canvas_id=1, node_id="1", generation=first.generation, port="image")
+
+    def read(level, viewport):
+        request = NodeRenderRequest.model_validate(dict(source=source, mode="none", linked=True, level=level, viewport=viewport))
+        return _render(cache, request)
+
+    frame, headers = read(0, [4, 2, 1, 1])
+    assert bytes(frame.data) == bytes([0, 128, 255])
+    np.testing.assert_array_equal(np.array(headers["X-AstroPhoto-Sample"].split(","), np.float32), data[0, -1, -1])
+    reduced, headers = read(1, [2, 1, 1, 1])
+    assert "X-AstroPhoto-Sample" not in headers
+    assert reduced.width == reduced.height == 1
+    with pytest.raises(AstroPhotoError):
+        read(1, [3, 1, 1, 1])
+    for level, viewport in [(7, [0, 0, 1, 1]), (1, [2, 2])]:
+        with pytest.raises(ValueError):
+            read(level, viewport)
+    with cache.results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
+        publish_image("image", tensor, ResultInfo(), None)
+    with pytest.raises(AstroPhotoError):
+        read(1, [2, 1, 1, 1])
+
+
+def test_native_image_has_no_path_and_pins_a_single_generation(cache):
+    import numpy as np
+
+    class Tensor:
+        def detach(self):
+            return self
+
+        def numpy(self):
+            return np.ones((1, 2, 3, 1), dtype=np.float32)
+
+    results = cache.results
+    tensor = Tensor()
+    with results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
+        first = publish_image("image", tensor, ResultInfo(), None)
+    assert results.image_ref(1, "1", 0, tensor, formal=False) == first
+    with pytest.raises(RuntimeError, match="Stale"):
+        results.image_ref(1, "1", 0, tensor, formal=True)
+    with pytest.raises(ValueError, match="no file path"), results.acquire(first, formal=False):
+        pytest.fail()
+    with results.observe_image(first) as (frame, kind, _):
+        results.display_cache.put((first.generation,), np.zeros(10, dtype=np.uint8))
+        with results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
+            second = publish_image("image", Tensor(), ResultInfo(), None)
+        assert results.display_cache.used == 0
+        assert frame.data.shape == (2, 3) and kind == "preview"
+        assert second.generation > first.generation
+        with pytest.raises(RuntimeError, match="Stale"), results.observe_image(first):
+            pytest.fail()
+    assert results.used == 0
+
+
 def test_private_run_and_multifile_failure(cache):
     path = cache.root / "M31" / "Stretch #1"
     assert not list(path.iterdir())

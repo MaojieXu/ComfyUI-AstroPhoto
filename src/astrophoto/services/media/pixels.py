@@ -9,4 +9,4 @@ class PixelFrame:
     width: int
     height: int
     channels: Literal[1, 3]
-    data: bytes
+    data: bytes | memoryview

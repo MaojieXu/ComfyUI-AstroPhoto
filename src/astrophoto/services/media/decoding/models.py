@@ -9,7 +9,7 @@ import numpy as np
 
 from ....domain.assets import AssetMediaType, PixelRepresentation
 
-MediaAction = Literal["copy", "to_fits", "to_ser", "blocked"]
+MediaAction = Literal["copy", "to_fits", "to_npy", "to_ser", "blocked"]
 ImportStatus = Literal["supported", "conditional", "unsupported"]
 
 
@@ -24,6 +24,7 @@ class MediaFacts:
     bit_depth: int | None
     sample_type: str | None
     media_properties: dict[str, object]
+    nonstandard_scaling: bool = False
 
     @property
     def estimated_decoded_bytes(self) -> int | None:

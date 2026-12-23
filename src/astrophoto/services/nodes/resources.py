@@ -62,6 +62,11 @@ def asset_node_source(media: MediaRuntime, asset_id: int, file_id: int | None) -
             folder = False
 
     source = f"asset:{media.database.instance_id}:{asset_id}"
+    if media.image_demo:
+        matrix_source(media, source)
+        if file_id is not None or folder:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+        return AssetNodeSource("AstroPhotoImageSource", title, source)
     if file_id is not None:
         source += f":{file_id}"
     return AssetNodeSource("AstroPhotoFolderSource" if folder else "AstroPhotoFileSource", title, source)
@@ -116,6 +121,23 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
             )
             for row in rows
         )
+
+
+def matrix_source(media: MediaRuntime, value: str):
+    prefix = f"asset:{media.database.instance_id}:"
+    key = value.removeprefix(prefix)
+    if not media.image_demo or key == value or not key.isascii() or not key.isdecimal():
+        raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+    with media.database.read() as session:
+        asset = get_asset(session, int(key))
+        if asset is None or asset.media_type != "image":
+            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        row = session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset.id)).one_or_none()
+        if not row or row.file_format != "npy" or row.excluded:
+            raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+        name = media.files.asset_relative_key("image", asset.name, row.stored_filename)
+        source = SourceFile(media.files.managed_path(name), _file_identity(row.registered_fingerprint), managed=True)
+        return asset.row_version, row.id, source
 
 
 def _references(raw: object, canvas: int) -> tuple[NodeResult, ...]:

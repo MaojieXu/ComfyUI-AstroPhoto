@@ -14,6 +14,7 @@ export type ReadState<T> =
 
 interface Consumer {
   scope: ChangeScope
+  mediaType?: string
   refresh(): void
   reconcile(): void
   dispose(): void
@@ -41,10 +42,11 @@ export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
     if (!offline.value && !disposed) void owner.refresh().catch(() => undefined)
   }
 
-  function invalidateScope(scope: ChangeScope) {
+  function invalidateScope(scope: ChangeScope, mediaType?: 'image') {
     changes[scope]++
     for (const consumer of consumers)
-      if (consumer.scope === scope) consumer.refresh()
+      if (consumer.scope === scope && (!mediaType || !consumer.mediaType || consumer.mediaType === mediaType))
+        consumer.refresh()
   }
 
   const unsubscribe = api && subscribeRuntimeEvents(api, {
@@ -76,7 +78,7 @@ export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
   function observe<T>(
     scope: ChangeScope,
     read: (target: Storage, signal: AbortSignal) => Promise<T>,
-    options: { capability?: string; instanceId?: string } = {},
+    options: { capability?: string; instanceId?: string; mediaType?: 'image' | 'sequence' | 'video' } = {},
   ) {
     if (disposed) throw new InvalidTargetError()
     const state = shallowRef<ReadState<T>>({ phase: 'unavailable' })
@@ -160,7 +162,7 @@ export function useRuntimeSync(api: EventApi | undefined, owner: Owner) {
     }
 
     const consumer: Consumer = {
-      scope, refresh, reconcile,
+      scope, mediaType: options.mediaType, refresh, reconcile,
       dispose() {
         consumers.delete(consumer)
         cancel()

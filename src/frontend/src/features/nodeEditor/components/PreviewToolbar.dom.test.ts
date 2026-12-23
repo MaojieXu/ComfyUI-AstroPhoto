@@ -28,6 +28,17 @@ function setup(overrides: Partial<ViewState> = {}) {
 }
 
 describe('PreviewToolbar', () => {
+  it('switches comparison curves independently of channel linking', async () => {
+    const { wrapper, calls } = setup({ inspector: true, linked: false })
+    await wrapper.setProps({ inspector: true })
+    await wrapper.get('button[aria-label="显示设置"]').trigger('click')
+    await nextTick()
+    const group = document.body.querySelector<HTMLElement>('.scope-toggle')!
+    group.querySelectorAll('button')[1].click()
+    expect(calls.display).toHaveBeenCalledWith('normal', false, true)
+    wrapper.unmount()
+  })
+
   it('keeps primary preview actions in the compact row', async () => {
     const { wrapper, calls } = setup()
     await wrapper.get('button[aria-label="刷新预览"]').trigger('click')
@@ -46,7 +57,7 @@ describe('PreviewToolbar', () => {
     await nextTick()
     const content = document.body.querySelector<HTMLElement>('.astrophoto-node-display-popover')!
     expect(content.textContent).toContain('显示拉伸')
-    const strong = Array.from(content.querySelectorAll('button')).find(button => button.textContent?.trim() === '增强')!
+    const strong = Array.from(content.querySelectorAll('button')).find(button => button.textContent?.trim() === '暴力拉伸')!
     strong.click()
     await nextTick()
     expect(calls.display).toHaveBeenCalledWith('strong', true)

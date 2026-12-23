@@ -14,7 +14,7 @@ from ...schemas.assets import (
 )
 
 
-def _summary(asset: Asset, file_count: int, excluded_count: int, match=None) -> AssetSummary:
+def _summary(asset: Asset, file_count: int, excluded_count: int, match=None, matrix=False) -> AssetSummary:
     names = {member["id"]: member["name"] for member in (asset.equipment_snapshot or {}).get("members", [])}
     total, remaining = sequence_exposure(asset.media_type, asset.exposure_s, file_count, excluded_count)
     return AssetSummary(
@@ -27,6 +27,9 @@ def _summary(asset: Asset, file_count: int, excluded_count: int, match=None) -> 
         origin=asset.origin,
         row_version=asset.row_version,
         file_count=file_count,
+        source_node_type="AstroPhotoImageSource"
+        if matrix and file_count == 1 and not excluded_count and asset.media_type == "image"
+        else MISSING,
         excluded_count=excluded_count,
         created_at_utc=asset.created_at_utc,
         updated_at_utc=asset.updated_at_utc,
@@ -76,8 +79,8 @@ def _snapshot(asset: Asset):
 
 
 def _detail(session: Session, asset: Asset) -> AssetDetail:
-    file_count, excluded_count, size = file_totals(session, asset.id)
-    summary = _summary(asset, file_count, excluded_count)
+    file_count, excluded_count, size, matrix = file_totals(session, asset.id)
+    summary = _summary(asset, file_count, excluded_count, matrix=matrix)
     return AssetDetail(
         **summary.model_dump(),
         notes=asset.notes,

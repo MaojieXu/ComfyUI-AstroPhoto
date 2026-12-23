@@ -93,12 +93,12 @@ export function registerExtension(host: Host, client: ApiClient) {
           return result.names
         },
       }
-      read = async (source, baseline, mode, linked, signal) => {
+      read = async (source, baseline, mode, linked, signal, viewport, level) => {
         if (runtime.state.value.phase !== 'ready') await runtime.refresh()
         const target = runtime.availableStorageTarget('canvas_cache')
         if (!target) throw new Error('Canvas cache unavailable')
         return runtime.client.binary('/nodes/render', {
-          target, signal, body: { source, baseline, mode, linked }, timeoutMs: null, cache: 'no-store',
+          target, signal, body: { source, baseline, mode, linked, viewport, level }, timeoutMs: null, cache: 'no-store',
         })
       }
       cache = observeCanvases(host, async body => {

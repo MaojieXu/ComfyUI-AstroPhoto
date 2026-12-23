@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, useId, watch, type CSSProperties } from 'vue'
 import type { Picture, Rect, ViewProps } from '@/contracts/nodeEditor'
 import { Button } from '@/shared/ui'
-import PixelCanvas from './PixelCanvas.vue'
+import InspectorCanvas from './InspectorCanvas.vue'
 import {
   anchoredPan, clampPan, fitZoom, panBounds, sharedPanBounds, stepZoom, zoomLabel, zoomScale,
   type ZoomDirection, type ZoomLevel, type ZoomPoint,
@@ -91,7 +91,9 @@ function paneSize() {
 }
 
 function basisFor(image?: Picture) {
-  return (activeMode.value !== 'single' && aligned.value ? before.value : image) ?? image
+  const basis = (activeMode.value !== 'single' && aligned.value ? before.value : image) ?? image
+  if (!basis?.loadView) return basis
+  return { original: basis.original, width: basis.original[0], height: basis.original[1] }
 }
 
 const fitLevel = computed<ZoomLevel>(() => {
@@ -207,17 +209,63 @@ function planeLayout(image: Picture) {
   return { basis, availableWidth, availableHeight, factor: effectiveScale.value }
 }
 
-function planeStyle(image: Picture): CSSProperties {
+function planeBox(image: Picture) {
   const { basis, availableWidth, availableHeight, factor } = planeLayout(image)
   const width = basis.width * factor
   const height = basis.height * factor
   const position = clampPan(pan.value, imageBounds(image))
-  return {
-    width: width + 'px',
-    height: height + 'px',
-    left: Math.round((availableWidth - width) / 2 + position.x) + 'px',
-    top: Math.round((availableHeight - height) / 2 + position.y) + 'px',
-  }
+  const left = Math.round((availableWidth - width) / 2 + position.x)
+  const top = Math.round((availableHeight - height) / 2 + position.y)
+  return { width, height, left, top, availableWidth, availableHeight, factor }
+}
+
+function planeStyle(image: Picture): CSSProperties {
+  const { width, height, left, top } = planeBox(image)
+  return { width: width + 'px', height: height + 'px', left: left + 'px', top: top + 'px' }
+}
+
+const grid = ref(false)
+const sample = ref('')
+let probe: AbortController | undefined
+let timer: ReturnType<typeof setTimeout> | undefined
+function clearSample() {
+  clearTimeout(timer)
+  probe?.abort()
+  sample.value = ''
+}
+onBeforeUnmount(clearSample)
+watch([effectiveScale, pan, after, before, activeMode, () => props.state.inspector], clearSample)
+function inspect(event: PointerEvent, image: Picture) {
+  clearSample()
+  if (event.buttons || effectiveScale.value < 1 || !image.readPixel) return
+  const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const [dx, dy] = image.placement && activeMode.value !== 'single' ? image.placement : [0, 0]
+  const x = Math.floor((event.clientX - box.left) / effectiveScale.value) - dx
+  const y = Math.floor((event.clientY - box.top) / effectiveScale.value) - dy
+  if (x < 0 || y < 0 || x >= image.original[0] || y >= image.original[1]) return
+  const read = image.readPixel
+  const controller = probe = new AbortController()
+  timer = setTimeout(async () => {
+    try {
+      const values = await read(x, y, controller.signal)
+      if (!controller.signal.aborted) sample.value = '(' + x + ', ' + y + ')  ' + values
+    } catch {
+      if (!controller.signal.aborted) sample.value = props.zh ? '像素读取失败' : 'Pixel unavailable'
+    }
+  }, 120)
+}
+
+function visibleArea(image: Picture): Rect | undefined {
+  if (!image.loadView || !stageSize.value.width || !stageSize.value.height) return
+  const { left, top, availableWidth, availableHeight, factor } = planeBox(image)
+  const [w, h] = image.original
+  const [dx, dy] = image.placement && activeMode.value !== 'single' ? image.placement : [0, 0]
+  if (factor < 1 && w * factor <= availableWidth && h * factor <= availableHeight) return
+  const x = Math.max(0, Math.floor(-left / factor) - dx)
+  const y = Math.max(0, Math.floor(-top / factor) - dy)
+  const right = Math.min(w, Math.ceil((availableWidth - left) / factor) - dx)
+  const bottom = Math.min(h, Math.ceil((availableHeight - top) / factor) - dy)
+  if (right > x && bottom > y) return [x, y, right - x, bottom - y]
 }
 
 function focusRegion(box: Rect) {
@@ -457,11 +505,18 @@ watch(
               :style="activeMode === 'wipe' && side === 'after' ? { clipPath: 'inset(0 0 0 ' + divider + '%)' } : undefined"
             >
               <template v-if="image">
-                <div class="plane" :class="{ magnified: effectiveScale > 1 }" :style="planeStyle(image)">
-                  <PixelCanvas v-if="background" :key="'before-' + canvasAttempt" :frame="background" alt=""
+                <div class="plane" :class="{ magnified: effectiveScale > 1 }" :style="planeStyle(image)"
+                  @pointermove="inspect($event, image)" @pointerleave="clearSample"
+                >
+                  <div v-if="grid && effectiveScale >= 8" class="pixel-grid" :style="{ backgroundSize: effectiveScale + 'px ' + effectiveScale + 'px' }" />
+                  <InspectorCanvas v-if="background" :key="'before-' + canvasAttempt" :frame="background" alt=""
+                    :area="visibleArea(background)"
+                    :scale="stageSize.width ? effectiveScale : 0"
                     @error="failed = true"
                   />
-                  <PixelCanvas
+                  <InspectorCanvas
+                    :area="visibleArea(image)"
+                    :scale="stageSize.width ? effectiveScale : 0"
                     :key="'after-' + canvasAttempt" :frame="image" :alt="imageAlt(side)"
                     :style="side === 'after' ? placement : undefined"
                     @error="failed = true"
@@ -486,6 +541,10 @@ watch(
           </div>
           <div class="view-footer">
             <small v-if="paired && !aligned">{{ label('unaligned') }}</small>
+            <div v-if="sample" class="sample">{{ sample }}</div>
+            <Button v-if="effectiveScale >= 8" size="sm" type="button" :variant="grid ? 'primary' : 'secondary'"
+              :aria-pressed="grid" @click="grid = !grid"
+            >{{ zh ? '像素网格' : 'Pixel grid' }}</Button>
             <div class="zoom">
               <Button type="button" size="sm" variant="secondary" :aria-label="label('zoomOut')"
                 :title="label('zoomOut')" :disabled="!canZoomOut" @click="step(-1)"
@@ -567,6 +626,7 @@ watch(
   grid-template-rows: minmax(0, var(--preview-share)) 10px minmax(0, 1fr);
 }
 .view {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: grid;
@@ -593,9 +653,16 @@ watch(
 .side .pane + .pane { box-shadow: inset 1px 0 var(--border, #555); }
 .wipe-layer { position: absolute; inset: 0; background: #101010; }
 .plane { position: absolute; }
-.plane canvas, .editor { position: absolute; inset: 0; }
-.plane canvas { width: 100%; height: 100%; max-width: none; pointer-events: none; }
-.plane.magnified canvas { image-rendering: pixelated; }
+.editor { position: absolute; inset: 0; }
+.pixel-grid {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background-image: linear-gradient(#ffffff55 1px, transparent 1px), linear-gradient(90deg, #ffffff55 1px, transparent 1px);
+}
+.sample {
+  position: absolute; left: 8px; bottom: 44px; z-index: 2; pointer-events: none;
+  background: #101010e6; color: white; padding: 4px 8px; font: 12px monospace;
+}
+.plane.magnified :deep(canvas) { image-rendering: pixelated; }
 .image-label {
   position: absolute;
   top: 8px;

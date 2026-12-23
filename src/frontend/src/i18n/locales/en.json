@@ -470,6 +470,8 @@
   "selectFiles": "Files from this device",
   "selectDirectory": "Folder from this device",
   "hostPaths": "Enter file paths",
+  "importDirectPath": "Import directly by path",
+  "importDirectHint": "Paste full paths on the computer running ComfyUI. Files are read directly without uploading. Keep them in place and unchanged until import finishes.",
   "hostDirectory": "Enter a folder path",
   "sourceFiles": "Files",
   "sourceFileCount": "{count} selected",

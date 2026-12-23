@@ -6,7 +6,7 @@ from typing import Any, Literal, cast
 from .locales import Text
 from .ports import Input
 
-type ResourceControl = Literal["file-source", "folder-source", "member", "members", "image-catalog", "folder-catalog"]
+type ResourceControl = Literal["matrix-source", "file-source", "folder-source", "member", "members", "image-catalog", "folder-catalog"]
 type Rect = tuple[int, int, int, int]
 type Points = tuple[tuple[int, int], ...]
 

@@ -151,7 +151,6 @@ function closeImport() {
 function importAccepted(operationId: number, creatingSequence = false) {
   selection.finishSelection(creatingSequence ? operationId : undefined)
   closeImport()
-  library.refresh()
   emit('operationAccepted', operationId)
 }
 

@@ -58,6 +58,15 @@ def _stretch(image: np.ndarray, settings: PreviewSettings) -> np.ndarray:
     return np.rint(image).astype(np.uint8)
 
 
+def render_matrix_preview(stream: BinaryIO, settings: PreviewSettings) -> PixelFrame:
+    from .decoding.matrix import load_matrix
+
+    image = _sample(load_matrix(stream)[0].transpose(2, 0, 1), settings.max_edge)
+    stretched = _stretch(image, settings)
+    height, width = stretched.shape[:2]
+    return PixelFrame(width, height, 3 if stretched.ndim == 3 else 1, stretched.tobytes())
+
+
 def render_preview(stream: BinaryIO, settings: PreviewSettings) -> PixelFrame:
     # A common positive linear scale and offset cancel in percentile normalization.
     # Read raw values to avoid materializing unsigned or scaled FITS arrays.

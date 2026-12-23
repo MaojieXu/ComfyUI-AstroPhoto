@@ -52,6 +52,7 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
     ports = entry.outputs
     layout = view_schema(entry)
     resource = definition.resource is not None
+    native = definition.resource == "matrix" or definition.image_backend is not None
 
     # ComfyUI skips native widget checks for every argument accepted by **kwargs.
     def validate_software(cls: type[io.ComfyNode], astrophoto_canvas_id: int = 0) -> bool | str:
@@ -61,7 +62,7 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
         @classmethod
         def define_schema(cls) -> io.Schema:
             components = {**layout, "managedSoftware": entry.bundle.id in app.software.items}
-            inputs = [_input(p, resource) for p in entry.inputs]
+            inputs = [io.Image.Input(p.id, display_name=p.label.en) if native else _input(p, resource) for p in entry.inputs]
             inputs.extend(_widget(p, spec["kind"]) for p, spec in zip(definition.parameters, layout["controls"], strict=True))
             inputs.extend(
                 [
@@ -87,10 +88,12 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                 category="/".join(["AstroPhoto", entry.bundle.name.en] + ([definition.category.en] if definition.category else [])),
                 description=definition.description.en,
                 inputs=inputs,
-                hidden=[io.Hidden.unique_id],
+                hidden=[io.Hidden.unique_id, io.Hidden.prompt] if native else [io.Hidden.unique_id],
                 search_aliases=[definition.title.zh],
                 outputs=[
-                    io.Custom(
+                    io.Image.Output(id=p.id, display_name=p.label.en)
+                    if native
+                    else io.Custom(
                         ("FOLDER_PATH" if p.kind == "folder" else "IMAGE_PATH") if resource else "ASTROPHOTO_" + p.kind.upper()
                     ).Output(id=p.id, display_name=p.label.en)
                     for p in ports
@@ -106,6 +109,11 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
 
                 return current_prompt_id.get()
             params = tuple(kwargs.get(p.id, p.default) for p in definition.parameters)
+            if definition.resource == "matrix":
+                from .image import source_signature
+
+                with app.storage.acquire() as binding:
+                    params += source_signature(cast(Services, binding.services).media, kwargs["source"])
             if entry.bundle.external:
                 params += (app.software.program(entry.bundle),)
             if kwargs.get("astrophoto_readonly"):
@@ -132,6 +140,12 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                 results = services.cache.results
                 canvas, node = kwargs["astrophoto_canvas_id"], cls.hidden.unique_id.replace(":", ".")
                 trial = kwargs.get("astrophoto_preview", False)
+                if native:
+                    from .image import execute_image
+
+                    return execute_image(
+                        app, services, entry, canvas, node, trial, kwargs, cls.hidden.prompt, throw_exception_if_processing_interrupted
+                    )
                 if resource:
                     from comfy_execution.utils import current_prompt_id
 

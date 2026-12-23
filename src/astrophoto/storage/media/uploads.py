@@ -106,7 +106,7 @@ class UploadWriter:
             raise OSError("Incomplete upload write")
         self._size_bytes += len(chunk)
 
-    def finish(self) -> UploadFile:
+    def finish(self, *, durable: bool = True) -> UploadFile:
         if self._finished or self._stream.closed:
             raise ValueError("Upload is already finished")
         if self._size_bytes == 0:
@@ -114,7 +114,8 @@ class UploadWriter:
             raise ValueError("Upload is empty")
         try:
             self._stream.flush()
-            os.fsync(self._stream.fileno())
+            if durable:
+                os.fsync(self._stream.fileno())
             self._stream.close()
         except BaseException as exc:
             try:

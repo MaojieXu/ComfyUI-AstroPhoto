@@ -120,7 +120,8 @@ export function useAssetImport(
   function finish(operationId: number) {
     phase.value = 'accepted'
     forgetCommit()
-    sync.invalidateScope('library')
+    if (plan.value && draft.mediaType.value === 'image') sync.invalidateScope('library', 'image')
+    else sync.invalidateScope('library')
     accepted(operationId)
     close()
   }

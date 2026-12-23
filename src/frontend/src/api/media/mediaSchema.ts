@@ -4,7 +4,7 @@ import type { AcceptedOperation, AppendReceipt, AssetDeletionImpact, CancelRecei
 
 const mediaTypes: MediaType[] = ['image', 'sequence', 'video']
 const planStates = ['checking', 'ready', 'blocked']
-const actions = ['checking', 'copy', 'to_fits', 'to_ser', 'blocked']
+const actions = ['checking', 'copy', 'to_fits', 'to_npy', 'to_ser', 'blocked']
 const operationKinds = ['import', 'export', 'delete', 'delete_frame', 'repair', 'publish']
 const operationStates = ['queued', 'running', 'completed', 'partial', 'failed', 'paused', 'blocked', 'cancelled', 'unconfirmed']
 const frameTypes: FrameType[] = ['light', 'dark', 'dark_flat', 'flat', 'bias', 'unknown']

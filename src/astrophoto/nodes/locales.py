@@ -12,7 +12,10 @@ if __name__ == "__main__":
 
     target = Path(__file__).resolve().parents[3] / "locales/zh"
     bundles = installed_bundles()
+    from .image_demo import image_bundles
+
     export_locales(target / "nodeDefs.json", core_nodes, *bundles)
+    export_locales(target / "nodeDefs.json", *image_bundles())
     path = target / "main.json"
     messages = json.loads(path.read_text(encoding="utf-8"))
     categories = {

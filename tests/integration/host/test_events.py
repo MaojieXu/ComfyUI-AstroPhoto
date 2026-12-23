@@ -8,6 +8,13 @@ from tests.support.probe import Probe, Record
 from astrophoto.app import Application
 from astrophoto.core.config import AppSettings
 from astrophoto.host.events import publish_change
+from astrophoto.database.session import ChangeScope
+
+
+def test_image_import_keeps_library_scope():
+    events = []
+    publish_change(lambda name, data: events.append(data), "host", "store", ChangeScope.LIBRARY_IMAGES)
+    assert events == [{"scope": "library", "runtime_id": "host", "instance_id": "store", "media_type": "image"}]
 
 
 def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):

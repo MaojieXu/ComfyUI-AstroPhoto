@@ -31,6 +31,15 @@ class AppSettings(BaseModel):
     media: MediaSettings = Field(default_factory=MediaSettings)
     data_home: Path = Field(default_factory=_default_home)
 
+    @property
+    def image_demo(self) -> bool:
+        expected = Path(__file__).resolve().parents[4] / ".artifact/image-demo/.astrophoto"
+        if self.data_home != expected:
+            return False
+        if expected.resolve() != expected:
+            raise ValueError("Image demo requires a dedicated physical data directory")
+        return True
+
     @field_validator("data_home")
     @classmethod
     def validate_home(cls, value: Path) -> Path:

@@ -27,6 +27,25 @@ def uploaded(service, count):
     return MediaImportInput(media_type="image", source=UploadSource(kind="uploads", items=items))
 
 
+def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(make_media, monkeypatch):
+    service, _ = make_media()
+    service.image_demo = True
+    with monkeypatch.context() as patch:
+        syncs = []
+        patch.setattr(media_uploads.os, "fsync", syncs.append)
+        data = uploaded(service, 1)
+        assert not syncs
+        service.image_demo = False
+        uploaded(service, 1)
+        assert len(syncs) == 1
+    restarted, _ = make_media()
+    restarted.image_demo = True
+    assert media_uploads.upload_path(restarted.files, data.source.items[0].upload_id).exists()
+    with pytest.raises(AstroPhotoError) as error:
+        preview(restarted, data)
+    assert error.value.details["reason"] == "upload_expired_or_unavailable"
+
+
 @pytest.mark.parametrize("count", [1, 8])
 def test_completed_upload_release_queries(make_media, database, monkeypatch, count, fits_probe):
     service, runner = make_media()

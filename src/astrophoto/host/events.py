@@ -14,7 +14,10 @@ def publish_software(send: Callable[[str, dict[str, str | bool]], None], runtime
 
 
 def publish_change(send: Callable[[str, dict[str, str]], None], runtime_id: str, instance_id: str, scope: ChangeScope) -> None:
-    send(RESOURCE_CHANGED, {"runtime_id": runtime_id, "instance_id": instance_id, "scope": scope.value})
+    payload = {"runtime_id": runtime_id, "instance_id": instance_id, "scope": scope.value}
+    if scope == ChangeScope.LIBRARY_IMAGES:
+        payload.update(scope="library", media_type="image")
+    send(RESOURCE_CHANGED, payload)
 
 
 def publish_activity(send: Callable[[str, dict[str, str]], None], runtime_id: str) -> None:

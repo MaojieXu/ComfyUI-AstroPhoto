@@ -37,6 +37,7 @@ def build_services(
     operation_runner: AssetOperationRunner,
     environment: Environment | None = None,
     cache_settings: CacheSettings = CacheSettings(),
+    image_demo: bool = False,
 ) -> Services:
     tokens = EquipmentTokens(runtime_id, database.instance_id)
     files = ManagedMediaFiles(layout)
@@ -47,6 +48,7 @@ def build_services(
         assets=assets,
         files=files,
         runner=operation_runner,
+        image_demo=image_demo,
         settings=environment.saved.values.media(operation_runner.settings) if environment else operation_runner.settings,
         runtime_id=runtime_id,
     )

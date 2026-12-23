@@ -33,6 +33,7 @@ class AssetListItem:
     unexcluded_exposure_s: float | None
     unknown_exposure_count: int
     match: AssetFileMatch | None
+    matrix: bool = False
 
 
 @dataclass(frozen=True, slots=True)

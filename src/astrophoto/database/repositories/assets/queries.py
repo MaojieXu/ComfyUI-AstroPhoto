@@ -25,6 +25,7 @@ class _FileCounts:
     file_count: int
     excluded_count: int
     size_bytes: int
+    matrix: bool = False
 
 
 def _file_match(query: str):
@@ -140,13 +141,14 @@ def _file_count_rows(session: Session, asset_ids: Sequence[int]) -> dict[int, _F
             func.count(ManagedFile.id),
             func.coalesce(func.sum(case((ManagedFile.excluded.is_(True), 1), else_=0)), 0),
             func.coalesce(func.sum(ManagedFile.size_bytes), 0),
+            func.min(ManagedFile.file_format),
         )
         .where(ManagedFile.asset_id.in_(asset_ids))
         .group_by(ManagedFile.asset_id)
     )
     return {
-        asset_id: _FileCounts(file_count, excluded_count, size_bytes)
-        for asset_id, file_count, excluded_count, size_bytes in session.execute(statement)
+        asset_id: _FileCounts(file_count, excluded_count, size_bytes, fmt == "npy")
+        for asset_id, file_count, excluded_count, size_bytes, fmt in session.execute(statement)
     }
 
 
@@ -224,6 +226,7 @@ def list_assets(
                 unexcluded_exposure,
                 unknown,
                 matches.get(item.id),
+                facts.matrix,
             )
         )
     return AssetPageResult(projected, total, next_key)

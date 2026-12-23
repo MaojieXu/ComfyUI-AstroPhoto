@@ -17,6 +17,7 @@ from ...schemas.node_preview import NodeRenderRequest, NodeResultReference
 from ...services.media.pixels import PixelFrame
 from ...services.nodes.cache import CanvasCache
 from ...services.nodes.preview.display import render_pixels
+from ...services.nodes.preview.frames import MatrixFrame
 from ...services.nodes.results import NodeResult, NodeResults, ResultInfo
 from ..dependencies import RequestContext, Scope, require_services
 from ..middleware.security import AccessPolicy, BrowserTarget, CallerKind
@@ -45,9 +46,9 @@ def _pick(data: SourcePicker) -> dict[str, str | None]:
     return pick_source(data.kind, "选择天文素材" if data.language == "zh" else "Select astrophotography source")
 
 
-def _lease(results: NodeResults, reference: NodeResultReference, leases: ExitStack) -> tuple[Path, ResultInfo]:
+def _lease(results: NodeResults, reference: NodeResultReference, leases: ExitStack) -> tuple[Path | MatrixFrame, ResultInfo]:
     ref = NodeResult(reference.canvas_id, reference.node_id, reference.generation, reference.port)
-    path, _, info = leases.enter_context(results.acquire_with_info(ref, formal=False))
+    path, _, info = leases.enter_context(results.observe_image(ref))
     return path, info
 
 
@@ -67,8 +68,19 @@ def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[PixelFrame, di
                     baseline_range = baseline_info.display_range
             except (FileNotFoundError, KeyError, RuntimeError) as exc:
                 raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND) from exc
+        original = path.shape[-2:] if isinstance(path, MatrixFrame) else None
+        raw = None
+        if data.viewport and len(data.viewport) == 4:
+            x, y, width, height = data.viewport
+            step = 1 << data.level
+            if not original or (x + width - 1) * step >= original[1] or (y + height - 1) * step >= original[0]:
+                raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+            if not data.level and width == height == 1 and isinstance(path, MatrixFrame):
+                raw = ",".join(str(float(v)) for v in path.data.reshape(-1, *original)[:, y, x])
         frame, independent = render_pixels(
             path,
+            level=data.level,
+            viewport=data.viewport,
             mode=data.mode,
             linked=data.linked,
             baseline=baseline,
@@ -76,11 +88,13 @@ def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[PixelFrame, di
             baseline_range=baseline_range,
         )
     headers = {
-        "X-AstroPhoto-Pixel-Format": "uint16le",
-        "X-AstroPhoto-Original-Width": str(frame.width),
-        "X-AstroPhoto-Original-Height": str(frame.height),
+        "X-AstroPhoto-Pixel-Format": "uint16le" if isinstance(path, Path) else "uint8",
+        "X-AstroPhoto-Original-Width": str(original[1] if original else frame.width),
+        "X-AstroPhoto-Original-Height": str(original[0] if original else frame.height),
         "X-AstroPhoto-Independent": "1" if independent else "0",
     }
+    if raw is not None:
+        headers["X-AstroPhoto-Sample"] = raw
     if info.placement is not None:
         headers["X-AstroPhoto-Placement"] = ",".join(map(str, info.placement))
     return frame, headers

@@ -12,6 +12,7 @@ from typing import Literal
 from ...core.config.cache import CacheSettings
 from ...core.logging import fallback
 from ...core.paths import checked_path
+from ...node_sdk import Registration
 from ...node_sdk.context import RegionReport
 from ...storage.cache import remove
 from ...storage.media import FileIdentity
@@ -28,6 +29,13 @@ class NodeResult:
     node_id: str
     generation: int
     port: str
+
+
+@dataclass(frozen=True, slots=True)
+class ImageTrial:
+    entry: Registration
+    source: NodeResult
+    parameters: dict[str, float | int | bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +85,7 @@ class _Version:
     inputs: object
     metadata: dict[str, ResultInfo]
     readers: int = 0
+    tensor: object | None = field(default=None, repr=False, compare=False)
     references: dict[str, SourceFile | NodeResult] = field(default_factory=dict)
     working: dict[str, "_Working"] = field(default_factory=dict, repr=False)
 
@@ -125,6 +134,9 @@ class _Node:
 
 class NodeResults:
     def __init__(self, settings: CacheSettings):
+        from .preview.frames import DisplayCache
+
+        self.display_cache = DisplayCache()
         self.settings = settings
         self.lock = Condition()
         self._numbers = count(1)
@@ -154,6 +166,9 @@ class NodeResults:
                 waiting.append(state)
         self.lock.wait_for(lambda: all(not state.users for state in waiting))
         for state in retired:
+            for version in state.current.values():
+                if version.tensor is not None:
+                    self.display_cache.discard(version.generation)
             self.used -= sum(item.size + item.working_size for item in state.current.values())
         for state in waiting:
             state.retiring = False
@@ -174,6 +189,8 @@ class NodeResults:
             fallback(f"stage=retire_result exception={type(error).__name__}")
         else:
             self.used -= version.size
+        if version.tensor is not None:
+            self.display_cache.discard(version.generation)
         if state.current.get(kind) is version:
             del state.current[kind]
             state.stamps.pop(kind, None)
@@ -293,6 +310,55 @@ class NodeResults:
                     fallback(f"stage=clean_work exception={type(error).__name__}")
                 self._release(state)
 
+    @contextmanager
+    def image_writer(self, canvas: int, node: str, kind: Kind, node_type: str):
+        with self.lock:
+            state = self._node(canvas, node, node_type)
+            if kind in state.writers:
+                raise RuntimeError("Node already running")
+            state.writers.add(kind)
+            state.users += 1
+
+        def publish(
+            port: str, tensor: object, info: ResultInfo, parent: NodeResult | None, *, trial: ImageTrial | None = None
+        ) -> NodeResult:
+            with self.lock:
+                if self._node(canvas, node, node_type) is not state or state.cancelled.is_set():
+                    raise RuntimeError("Node removed during calculation")
+                if parent:
+                    self._published(self._node(canvas, parent.node_id), parent, formal=kind == "output")
+                generation = next(self._numbers)
+                previous = state.current.get(kind)
+                if previous is not None and previous.tensor is not None:
+                    self.display_cache.discard(previous.generation)
+                state.current[kind] = _Version(generation, {}, 0, trial, {port: info}, tensor=tensor)
+                if kind == "output":
+                    state.stamps.pop("preview", None)
+                return NodeResult(canvas, node, generation, port)
+
+        try:
+            yield state.cancelled, publish
+        finally:
+            with self.lock:
+                state.writers.remove(kind)
+                self._release(state)
+
+    def image_trial(self, ref: NodeResult) -> ImageTrial:
+        with self.lock:
+            _, item, _ = self._published(self._node(ref.canvas_id, ref.node_id), ref)
+            if not isinstance(item.inputs, ImageTrial):
+                raise ValueError("PREVIEW_UNSUPPORTED")
+            source = item.inputs.source
+            self._published(self._node(ref.canvas_id, source.node_id), source)
+            return item.inputs
+
+    def image_ref(self, canvas: int, node: str, slot: int, tensor: object, *, formal: bool) -> NodeResult:
+        with self.lock:
+            for kind, item in self._node(canvas, node).current.items():
+                if slot == 0 and tensor is not None and item.tensor is tensor and (not formal or kind == "output"):
+                    return NodeResult(canvas, node, item.generation, next(iter(item.metadata)))
+        raise RuntimeError("Stale IMAGE publication")
+
     def _release(self, state: _Node) -> None:
         state.users -= 1
         self.lock.notify_all()
@@ -331,6 +397,8 @@ class NodeResults:
     def _published(state: _Node, ref: NodeResult, *, formal: bool = False) -> tuple[Kind, _Version, Path | SourceFile | NodeResult]:
         for kind, item in state.current.items():
             if item.generation == ref.generation and (not formal or kind == "output"):
+                if item.tensor is not None and ref.port in item.metadata:
+                    return kind, item, ref
                 if ref.port in item.references:
                     return kind, item, item.references[ref.port]
                 relative = item.ports.get(ref.port)
@@ -341,8 +409,7 @@ class NodeResults:
 
     def describe(self, canvas: int, node: str, generation: int, port: str) -> tuple[NodeResult, Kind]:
         ref = NodeResult(canvas, node, generation, port)
-        with self.acquire_with_info(ref, formal=False) as (_, kind, _):
-            pass
+        with self.observe_image(ref) as (_, kind, _):
             return ref, kind
 
     def info(self, ref: NodeResult) -> ResultInfo:
@@ -358,7 +425,28 @@ class NodeResults:
                 return info.origin
             if isinstance(source, SourceFile):
                 return source.path
-            return self.origin(source) if isinstance(source, NodeResult) else ref
+            return self.origin(source) if isinstance(source, NodeResult) and source != ref else ref
+
+    @contextmanager
+    def observe_image(self, ref: NodeResult):
+        from .preview.frames import MatrixFrame
+
+        with self.lock:
+            state = self._node(ref.canvas_id, ref.node_id)
+            kind, item, _ = self._published(state, ref)
+            if item.tensor is not None:
+                state.users += 1
+        if item.tensor is None:
+            with self.acquire_with_info(ref, formal=False) as value:
+                yield value
+            return
+        try:
+            yield MatrixFrame(item.tensor, self.display_cache, item.generation), kind, item.metadata[ref.port]
+        finally:
+            with self.lock:
+                if state.current.get(kind) is not item:
+                    self.display_cache.discard(item.generation)
+                self._release(state)
 
     def member_names(self, ref: NodeResult) -> list[str]:
         with self.lock:
@@ -411,6 +499,8 @@ class NodeResults:
             seen.add(ref)
             state = self._node(ref.canvas_id, ref.node_id)
             kind, item, value = self._published(state, ref, formal=formal)
+            if item.tensor is not None:
+                raise ValueError("Native IMAGE has no file path")
             if not isinstance(value, NodeResult):
                 return state, kind, item, ref, value if isinstance(value, SourceFile) else None
             ref = value
@@ -428,6 +518,8 @@ class NodeResults:
                 seen.add(current)
                 state = self._node(current.canvas_id, current.node_id)
                 kind, item, value = self._published(state, current, formal=formal)
+                if item.tensor is not None:
+                    raise ValueError("Native IMAGE has no file path")
                 local = item.metadata.get(current.port, ResultInfo())
                 chain.append((state, kind, item, current, local))
                 if isinstance(value, NodeResult):

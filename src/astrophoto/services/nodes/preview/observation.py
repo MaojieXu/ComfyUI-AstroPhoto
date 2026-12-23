@@ -10,9 +10,9 @@ from numpy.typing import NDArray
 
 from ....schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview, PreviewImage
 from ..results import Kind, NodeResult, NodeResults, ResultInfo
-from .display import _TARGETS, _display_scale, _planes
-from .frames import ImageHDU, default_display_range, open_image
-from .stretch import LINEAR, ChannelStretch, render_panel, statistics
+from .display import _TARGETS, _curves, _display_scale, _matrix_view, _overview, _planes
+from .frames import ImageHDU, MatrixFrame, default_display_range, open_image
+from .stretch import ChannelStretch, render_panel
 
 type Size = tuple[int, int]
 type Rect = tuple[int, int, int, int]
@@ -43,7 +43,7 @@ class Frame:
 
     @property
     def top_down(self) -> bool:
-        return str(self.hdu.header.get("ROWORDER", "")).strip().upper() == "TOP-DOWN"
+        return isinstance(self.hdu, MatrixFrame) or str(self.hdu.header.get("ROWORDER", "")).strip().upper() == "TOP-DOWN"
 
     def bounds(self) -> tuple[float, float]:
         return self.info.display_range or default_display_range(self.hdu.header)
@@ -55,10 +55,10 @@ def observe(
     request: FullPreview | ComparePreview,
 ) -> tuple[bytes, list[PreviewImage]]:
     with ExitStack() as stack:
-        acquired: list[tuple[Path, Kind, ResultInfo]] = []
+        acquired: list[tuple[Path | MatrixFrame, Kind, ResultInfo]] = []
         with results.lock:
             for ref in refs:
-                acquired.append(stack.enter_context(results.acquire_with_info(ref, formal=False)))
+                acquired.append(stack.enter_context(results.observe_image(ref)))
         frames = [
             Frame(ref, kind, info, stack.enter_context(open_image(path))) for ref, (path, kind, info) in zip(refs, acquired, strict=True)
         ]
@@ -66,11 +66,13 @@ def observe(
     return encode_png(image), panels
 
 
-def encode_png(image: NDArray[np.uint16]) -> bytes:
+def encode_png(image: NDArray[np.uint16] | NDArray[np.uint8]) -> bytes:
     return imagecodecs.png_encode(image, level=1, filter=imagecodecs.PNG.FILTER.NONE)
 
 
-def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tuple[NDArray[np.uint16], list[PreviewImage]]:
+def _observe(
+    frames: list[Frame], request: FullPreview | ComparePreview
+) -> tuple[NDArray[np.uint16] | NDArray[np.uint8], list[PreviewImage]]:
     first = frames[0]
     target = _TARGETS.get(request.stretch)
     shared = request.stretch_scope == "shared"
@@ -110,21 +112,31 @@ def _observe(frames: list[Frame], request: FullPreview | ComparePreview) -> tupl
 
     curves: tuple[ChannelStretch, ...] | None = None
     if shared and target is not None:
-        curves = statistics(_planes(first.hdu), _display_scale(first.hdu.header, first.bounds()), request.linked, target)
+        curves = _curves(first.hdu, _display_scale(first.hdu.header, first.bounds()), request.linked, target)
         if not request.linked and any(len(frame.hdu.shape) != len(first.hdu.shape) for frame in frames):
             raise ValueError("PREVIEW_CHANNEL_MISMATCH")
     rgb = any(len(frame.hdu.shape) == 3 for frame in frames)
     width = max(pos[0] + size[0] for _, _, size, _, pos in panels)
     height = max(pos[1] + size[1] for _, _, size, _, pos in panels)
-    image = np.zeros((height, width, 3) if rgb else (height, width), dtype=np.uint16)
+    matrix = isinstance(first.hdu, MatrixFrame)
+    image = np.zeros((height, width, 3) if rgb else (height, width), dtype=np.uint8 if matrix else np.uint16)
     metadata = []
+    local_curves: dict[int, tuple[ChannelStretch, ...]] = {}
     for frame, rect, size, label, position in panels:
         x, y, w, h = rect
         row = y if frame.top_down else frame.size[1] - y - h
         planes = _planes(frame.hdu)[:, row : row + h, x : x + w]
         samples = _display_scale(frame.hdu.header, frame.bounds())
-        computed = curves or ((LINEAR,) if target is None else statistics(planes, samples, request.linked, target))
-        panel = render_panel(planes, computed, frame.top_down, samples, size)
+        if not curves and id(frame) not in local_curves:
+            local_curves[id(frame)] = _curves(frame.hdu, samples, request.linked, target)
+        computed = curves or local_curves[id(frame)]
+        if matrix and isinstance(frame.hdu, MatrixFrame):
+            area = None if (w, h) == frame.size else list(rect)
+            panel = _matrix_view(frame.hdu, _planes(frame.hdu), computed, samples, area, 0)
+            if size != (w, h):
+                panel = _overview(panel, *size)
+        else:
+            panel = render_panel(planes, computed, frame.top_down, samples, size, byte_pixels=matrix)
         left, top = position
         image[top : top + size[1], left : left + size[0]] = panel[..., None] if rgb and panel.ndim == 2 else panel
         port, separator, frame_index = frame.ref.port.rpartition(".")

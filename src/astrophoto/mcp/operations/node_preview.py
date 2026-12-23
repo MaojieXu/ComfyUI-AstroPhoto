@@ -7,6 +7,7 @@ from pydantic import TypeAdapter
 
 from ...schemas.common import InputModel
 from ...schemas.node_preview import (
+    CompareParameters,
     ComparePreview,
     CropPreview,
     FullPreview,
@@ -17,6 +18,7 @@ from ...schemas.node_preview import (
 )
 from ...schemas.workflow import Result
 from ...services.nodes.preview.observation import observe
+from ...services.nodes.preview.trials import InvalidVariant, compare_parameters
 from ...services.nodes.results import NodeResult
 from ..discovery import ImageReply, Operation
 
@@ -41,7 +43,11 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
         if not app.cache_available:
             return PreviewResult(ok=False, error="CACHE_UNAVAILABLE")
         public = cast(RefreshPreview | ComparePreview, request)
-        resolved = bridge.call(name, request)
+        lookup = request
+        if isinstance(request, CompareParameters):
+            lookup = FullPreview(**request.model_dump(exclude={"variants", "search"}))
+            name = "get_preview"
+        resolved = bridge.call(name, lookup)
         if not resolved.ok or name == "refresh_preview":
             return PreviewResult(ok=resolved.ok, data=resolved.data, error=resolved.error)
         sources = _SOURCES.validate_python(resolved.data.get("sources"))
@@ -58,7 +64,17 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
         refs = [NodeResult(source.canvas_id, source.node_id, source.generation, source.port) for source in sources]
         display = cast(FullPreview | ComparePreview, request)
         try:
+            if isinstance(request, CompareParameters):
+                png, data = compare_parameters(app.node_cache.results, app.software, refs[0], request, lambda: app.stopping)
+                latest = bridge.call(name, lookup)
+                if not latest.ok or latest.data.get("sources") != resolved.data.get("sources"):
+                    return PreviewResult(ok=False, error="PREVIEW_STALE")
+                return ImageReply(
+                    png, PreviewResult(ok=True, data=data, stretch=request.stretch, stretch_scope=request.stretch_scope)
+                )
             png, images = observe(app.node_cache.results, refs, display)
+        except InvalidVariant as exc:
+            return PreviewResult(ok=False, error="INVALID_PARAMETER", data={"variant": exc.index, "field": exc.field})
         except (KeyError, OSError, RuntimeError):
             return PreviewResult(ok=False, error="PREVIEW_UNAVAILABLE")
         except ValueError as exc:
@@ -77,7 +93,7 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
             ),
         )
 
-    return [
+    operations = [
         Operation(
             name=name,
             category=CATEGORY,
@@ -102,3 +118,23 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
             ("refresh_preview", RefreshPreview, "Explicitly request a preview on the active tab. Poll read operations while it runs."),
         )
     ]
+    if app.image_demo:
+        operations.append(
+            Operation(
+                name="compare_parameters",
+                category=CATEGORY,
+                parameters=CompareParameters,
+                output=PreviewResult,
+                execute=partial(execute, "compare_parameters"),
+                description=(
+                    "Compare 1–10 parameter sets on a current native IMAGE preview. Returns one labelled PNG grid "
+                    "with original input, current output and trials. Use variants or Auto Stretch search={} "
+                    "then pass ranked leaders and finalists with expected_generation. Does not edit the canvas."
+                ),
+                read_only=False,
+                visible=available,
+                allowed=available,
+                raw_fields=frozenset({"variants", "search"}),
+            )
+        )
+    return operations

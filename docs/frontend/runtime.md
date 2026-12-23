@@ -31,6 +31,7 @@
 
 1. [运行时](../../src/frontend/src/runtime/composables/useRuntimeStatus.ts) 统一管理状态查询及目标有效性。按[跨端契约](../contracts.md)区分运行时、存储实例、资源 ID 与修订号。操作开始时绑定目标，发送前及响应解析后复核。不能用新库身份替换旧操作的目标。
 2. [宿主事件](../../src/frontend/src/host/runtimeEvents.ts) 校验 `astrophoto.resources.changed` 的双身份和作用域。通知只提示数据可能过期，HTTP 重读决定最终显示内容。
+   图片批量导入发布后仍发送 `library`，附带 `media_type=image`。只有按分类读取的观察器可以跳过无关分类。无分类提示、未知分类和无原计划的回执核对保留全库刷新。导入详情中的可选设置首次展开时挂载，设备选项此时才开始请求，收起后保留编辑状态。
 3. [同步逻辑](../../src/frontend/src/runtime/composables/useRuntimeSync.ts) 合并同一消费者的连续通知。读取中再次变化时，结束后补一次仍需执行的查询。隐藏时暂停，重新激活时校准。断线撤销旧目标，重连先取状态再读数据。仅同目标刷新失败可以保留上次数据并标明过期，换库清除旧展示。
 4. [草稿保护](../../src/frontend/src/runtime/composables/useDraftGuard.ts) 负责目标、版本和提交回执。表单负责离开确认，业务模块持有可编辑输入与最近一次成功读取的修订对象。编辑或视图解绑时撤销旧确认。同库重启后重读版本并明确恢复，跨库同 ID 也不能续交。结果未知时只核对原目标，不自动重发。回读一致不能证明是哪次请求写入。
 

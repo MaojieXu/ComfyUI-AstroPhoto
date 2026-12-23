@@ -12,6 +12,15 @@ from .preview import preview_target
 
 
 def load_nodes(app: Application[object], root: Path) -> tuple[type[io.ComfyNode], ...]:
+    if app.image_demo:
+        from ...nodes.image_demo import image_bundles
+
+        source, siril = image_bundles()
+        entries = register(source, siril)
+        app.software.install((siril,), entries)
+        app.node_types = frozenset(entry.node.node_id for entry in entries)
+        return (*(build_node(app, entry) for entry in entries), preview_target(app))
+
     core = register(core_nodes) if app.runtime.trusted_local else ()
     nodes = [build_node(app, entry) for entry in core]
     if core:

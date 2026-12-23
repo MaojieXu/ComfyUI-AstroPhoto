@@ -1,7 +1,7 @@
 import type { ApiClient } from '@/api/client'
 import { isRecord } from '@/api/errors'
 import { readPixelFrame } from '@/api/pixelFrame'
-import type { DisplayMode, Picture, Rect, RegionReport } from '@/contracts/nodeEditor'
+import type { DisplayMode, Picture, Rect, RegionReport, Size } from '@/contracts/nodeEditor'
 
 type Port = { id: string; count: number; sequence: boolean; frame?: number; previewable?: boolean }
 export type Receipt = {
@@ -20,7 +20,7 @@ export type Receipt = {
 export type Results = Map<string, Receipt>
 export type Reference = Pick<Receipt, 'canvas_id' | 'node_id' | 'generation'> & { port: string }
 export type ReadImage = (source: Reference, baseline: Reference | undefined, mode: DisplayMode,
-  linked: boolean, signal: AbortSignal) => ReturnType<ApiClient['binary']>
+  linked: boolean, signal: AbortSignal, viewport?: Size | Rect, level?: number) => ReturnType<ApiClient['binary']>
 
 type ImportTask = { id: number; canvas_id: number; node_id: string }
 export function readImportTask(output: unknown): ImportTask | undefined {
@@ -65,10 +65,10 @@ export function reference(receipt: Receipt, slot: number, frame: number): Refere
 }
 
 export async function picture(read: ReadImage, source: Reference, baseline: Reference | undefined,
-  mode: DisplayMode, linked: boolean, signal: AbortSignal, formal: boolean): Promise<Picture> {
-  const response = await read(source, baseline, mode, linked, signal)
+  mode: DisplayMode, linked: boolean, signal: AbortSignal, formal: boolean, viewport?: Size): Promise<Picture> {
+  const response = await read(source, baseline, mode, linked, signal, viewport)
   signal.throwIfAborted()
-  const frame = readPixelFrame(response, true)
+  const frame = readPixelFrame(response, response.headers.get('X-AstroPhoto-Pixel-Format') !== 'uint8')
   const { headers } = response
   const dimension = (name: string) => {
     const value = Number(headers.get('X-AstroPhoto-' + name))
@@ -76,12 +76,36 @@ export async function picture(read: ReadImage, source: Reference, baseline: Refe
     return value
   }
   const placement = headers.get('X-AstroPhoto-Placement')?.split(',').map(Number)
+  const original: Size = [dimension('Original-Width'), dimension('Original-Height')]
+  const reduced = frame.data instanceof Uint8Array && (frame.width < original[0] || frame.height < original[1])
+  const loadView: Picture['loadView'] = reduced ? async (size, requestSignal, level) => {
+    const result = await read(source, baseline, mode, linked, requestSignal, size, level)
+    requestSignal.throwIfAborted()
+    const pixels = readPixelFrame(result)
+    const wrongSize = size.length === 4 ? pixels.width !== size[2] || pixels.height !== size[3]
+      : pixels.width > size[0] || pixels.height > size[1]
+    if (result.headers.get('X-AstroPhoto-Pixel-Format') !== 'uint8' || pixels.channels !== frame.channels
+      || Number(result.headers.get('X-AstroPhoto-Original-Width')) !== original[0]
+      || Number(result.headers.get('X-AstroPhoto-Original-Height')) !== original[1]
+      || wrongSize) throw new Error('Invalid viewport')
+    return pixels
+  } : undefined
   if (placement && (placement.length !== 4 || !placement.every(Number.isSafeInteger)))
     throw new Error('Invalid preview')
   return {
     ...frame,
     generation: source.generation, formal, placement: placement as Rect | undefined,
-    original: [dimension('Original-Width'), dimension('Original-Height')],
+    original, loadView,
+    readPixel: frame.data instanceof Uint8Array ? async (x, y, signal) => {
+      const result = await read(source, baseline, mode, linked, signal, [x, y, 1, 1])
+      signal.throwIfAborted()
+      const raw = result.headers.get('X-AstroPhoto-Sample')?.split(',')
+      const display = readPixelFrame(result)
+      if (raw?.length !== frame.channels || display.data.length !== frame.channels
+        || display.width !== 1 || display.height !== 1 || !(display.data instanceof Uint8Array))
+        throw new Error('Invalid pixel sample')
+      return 'Float32 ' + raw.map(v => Number(v).toPrecision(9)).join(' / ') + ' · uint8 ' + display.data.join(' / ')
+    } : undefined,
     independent: headers.get('X-AstroPhoto-Independent') === '1',
   }
 }

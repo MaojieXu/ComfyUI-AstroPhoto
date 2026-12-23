@@ -472,7 +472,7 @@ def _publish_image_batch(
             if control.stopping:
                 raise _OperationCancelled
             if last_asset_id is not None:
-                tx.changed(ChangeScope.LIBRARY)
+                tx.changed(ChangeScope.LIBRARY_IMAGES)
                 if plan.equipment_basis is not None:
                     tx.changed(ChangeScope.EQUIPMENT)
                 update_operation(

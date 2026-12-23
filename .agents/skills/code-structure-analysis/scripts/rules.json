@@ -1,0 +1,41 @@
+{
+  "files": {
+    "package": [1,60,100],
+    "declaration": [10,300,500],
+    "business": [30,200,320],
+    "registration": [30,200,320],
+    "workflow": [80,300,450],
+    "adapter": [80,300,450],
+    "node": [15,120,200],
+    "web": [15,160,260],
+    "composable": [40,200,300],
+    "host": [40,200,300],
+    "page": [60,250,350],
+    "component": [30,180,280],
+    "test": [40,300,500],
+    "probe": [40,250,400]
+  },
+  "functions": {
+    "validation": [1,20,40],
+    "event": [1,20,40],
+    "ordinary": [3,30,50],
+    "algorithm": [3,30,50],
+    "query": [3,30,50],
+    "workflow": [10,60,100],
+    "registration": [5,60,120],
+    "container": [5,50,80],
+    "test": [5,40,80],
+    "probe": [10,60,100]
+  },
+  "vue": {"script": [150,220], "template": [80,120], "style": [80,150]},
+  "container_span": [150,250],
+  "complexity": {
+    "depth": [3,5],
+    "params": [5,8],
+    "fanout": [8,15],
+    "children": [2,4],
+    "container_children": [15,25]
+  },
+  "short": {"file_below": 20, "function_at_most": 3, "max_consumers": 1},
+  "growth": [50,100]
+}

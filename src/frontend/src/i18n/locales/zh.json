@@ -470,6 +470,8 @@
   "selectFiles": "从此设备选择文件",
   "selectDirectory": "从此设备选择文件夹",
   "hostPaths": "输入文件路径",
+  "importDirectPath": "从路径直接导入",
+  "importDirectHint": "粘贴运行 ComfyUI 的电脑上的完整文件路径。直接读取原件，无需上传。导入完成前请勿移动或修改文件。",
   "hostDirectory": "输入文件夹路径",
   "sourceFiles": "文件",
   "sourceFileCount": "已选择 {count} 个文件",

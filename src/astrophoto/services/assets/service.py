@@ -94,7 +94,7 @@ class AssetService:
             page = list_assets(session, query, sort=query.sort, direction=query.direction, after=after, limit=query.limit)
             summaries = []
             for item in page.items:
-                summary = _summary(item.asset, item.file_count, item.excluded_count, item.match)
+                summary = _summary(item.asset, item.file_count, item.excluded_count, item.match, item.matrix)
                 summaries.append(summary)
             return AssetPage(
                 items=summaries,

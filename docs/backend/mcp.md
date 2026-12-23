@@ -28,6 +28,16 @@
 
 ## 发现与调用
 
+### 原生 IMAGE Demo 多组调参
+
+首轮和手动比较的 Current 显示画布当前输出。后续搜索的 Current 显示最新排名第一的候选，标明原编号并从上游原图重新计算一次。每轮仍有 10 个新候选，`computations` 包含重算，三轮依次为 10、11、11。画布参数保持不变。
+
+Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固定种子 42 在暗部截断 −6～−0.5、目标背景 0.10～0.45 内做拉丁超立方采样。第二轮传 `{"leaders":[1,2]}`，按视觉排序围绕前两名各试 6、3 组并补 1 组全局探索。第三轮保留 leaders 并加 `"finalists":[16,12]`，在前两轮中选两名，测试首选的八邻域及沿次选到首选方向的两组。步长分别为 0.1 和 0.01，越界或重复时取邻近未试点。每轮计算 10 组，按 #1～30 连续编号，后两轮必须沿用首次的 `expected_generation`。
+
+`node_preview.compare_parameters` 通过 `call_tool` 一次提交 1～10 组 `variants`，例如 `[{"targetbg":0.15},{"targetbg":0.35,"linked":false}]`。先用 `get_node` 确认目标，传入 `canvas_id`、`node_id`，多页面时带 `client_id`。需要有效预览，缺失时先 `refresh_preview`。可用 `expected_generation` 固定基准。
+
+每组独立覆盖当前结果的参数，整批校验后串行调用节点的 IMAGE 后端。每次都从同一上游全分辨率输入开始。相同参数复用已渲染的面板。默认不加显示拉伸，单格长边默认 512，范围 128～1024。上限控制单次计算量和拼图内存。返回一张 PNG8，依次为上游原图、当前输出、编号候选，`data.panels` 给出位置和参数。候选不发布、不写画布。错误参数返回从 1 开始的组号及字段。结果代次变化时放弃整张图，重新读取当前节点后再试。
+
 ### 复用边界
 
 - 先查锁定版本的 [FastMCP Tools](https://gofastmcp.com/docs/servers/tools)、[Tool Search](https://gofastmcp.com/docs/servers/transforms/tool-search) 和 [Pydantic JSON Schema](https://docs.pydantic.dev/latest/concepts/json_schema/)。复用 SDK 的协议、客户端与工具结果，复用业务模型的校验和 Schema 生成。保留适配时说明框架在哪个实际场景无法满足项目契约。
@@ -68,7 +78,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 |---|---|---|
 | 01 | 从 Agent 可获得的信息出发 | 写出用户目标、已给出的信息、还需查证的事实和完成标志。数据库生成的主键、内部状态和推导结果不要求 Agent 预填。 |
 | 02 | 渐进式发现 | 沿用[四个公开入口](#公开入口)。分类说明能完成什么，操作描述说明何时选用、必要前提和副作用。按[公开入口](#公开入口)批量取所需定义。 |
-| 03 | 控制调用成本 | 沿用户任务统计调用次数、输入、输出、反复回填的标识和失败恢复成本。按需发现和分页，保留身份、版本、单位、顺序和限制。计量见 [Token 基准](../../benchmark/mcp/README.md#token-基准)。 |
+| 03 | 控制调用成本 | 沿用户任务统计调用次数、输入、输出、反复回填的标识和失败恢复成本。按需发现和分页，保留身份、版本、单位、顺序和限制。计量见 [Token 基准](../../tests/performance/mcp/README.md#token-基准)。 |
 | 04 | 减少无效往返 | 已知目标且满足操作前提时，直接使用已有输入或上次结果。仅为搬运标识符而增加的查询可以优化。消歧、版本核对、影响预检和用户确认不得省略。 |
 | 05 | 区分当前名称与稳定身份 | 先明确唯一范围、大小写、空白、改名和名称复用规则。名称只能在确定的范围内精确解析。用户已选定实物、引用历史记录或确认破坏性操作时，沿用已核实的稳定 ID。 |
 | 06 | 明确参数语义 | 在 `arguments` 内直接表达业务字段。用[输入模型](schemas.md#何时新增模型)声明类型、必填、缺省、可空、互斥、数组顺序与替换语义。Schema 和运行时校验保持一致，跨字段前提在操作描述中说明。 |
@@ -216,3 +226,7 @@ Operation(
 按管理指南进入素材 Skill，按需读取 assets 分类中的[素材](../../src/astrophoto/mcp/operations/assets.py)和[媒体](../../src/astrophoto/mcp/operations/media.py)声明。先用已知字段定位，精确名称出现多个候选时让用户选定。更新、导出或永久删除使用已确认的整数 ID，必要的版本或影响凭据来自正式读取。检查结果 Schema 时解析引用和联合分支，验证实际序列化结果。
 
 导入预检给出来源、类型及已知资料，确认范围未变化后用 preview_id 提交。受理响应丢失先用 asset_operation_lookup 查原预检，再用 asset_operation_get 查进度。按当前目录确认可用参数，避免把浏览器的重试核账字段直接发给 MCP。跨端只读共享与写权限见[长任务核账](../contracts.md#长任务核账)。
+
+## 原生 IMAGE 实验观察
+
+使用 `list_category_tools` 发现 node_preview。以 `list_canvas` 的活动画布和节点号请求 `get_preview`，用返回的 generation 固定后续观察。矩阵结果提供灰度或 RGB PNG8。需要改变计算结果时调用 `refresh_preview`，遇到 PREVIEW_RUNNING 再轮询。PREVIEW_STALE 表示应重新确认结果。独立调整 stretch 和 linked 不写回节点参数。

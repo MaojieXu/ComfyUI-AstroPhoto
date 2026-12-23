@@ -23,6 +23,7 @@ _logger = get_logger(__name__)
 class ChangeScope(StrEnum):
     EQUIPMENT = "equipment"
     LIBRARY = "library"
+    LIBRARY_IMAGES = "library_images"
 
 
 @dataclass(slots=True)

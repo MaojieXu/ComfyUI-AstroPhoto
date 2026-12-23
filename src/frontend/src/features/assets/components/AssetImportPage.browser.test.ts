@@ -88,7 +88,9 @@ it('keeps the copy scope and checks edited metadata automatically before submitt
     expect(wrapper.text()).not.toContain('M42 · Copy')
     await page.getByRole('button', { name: 'Next' }).click()
     expect(wrapper.get('[aria-current=step]').text()).toBe('2Enter details')
+    expect(wrapper.find('input[aria-label="Gain"]').exists()).toBe(false)
     await page.getByText('More capture settings', { exact: true }).click()
+    await expect.element(page.getByRole('spinbutton', { name: 'Gain', exact: true })).toBeVisible()
     const panel = wrapper.element as HTMLElement
     panel.classList.add('astrophoto-ui')
     const gain = wrapper.get<HTMLInputElement>('input[aria-label="Gain"]').element
@@ -97,6 +99,9 @@ it('keeps the copy scope and checks edited metadata automatically before submitt
     expect(document.activeElement).toBe(gain)
     await page.getByRole('spinbutton', { name: 'Gain', exact: true }).fill('0')
     await userEvent.keyboard('{Tab}')
+    await page.getByText('More capture settings', { exact: true }).click()
+    await page.getByText('More capture settings', { exact: true }).click()
+    expect(wrapper.get('input[aria-label="Gain"]').element).toBe(gain)
     expect(wrapper.findAll('.calibration > div button')).toHaveLength(4)
     await page.getByRole('button', { name: 'Help for Gain', exact: true }).hover()
     await expect.element(page.getByTestId('tooltip-text')).toHaveTextContent('The camera gain used during capture.')

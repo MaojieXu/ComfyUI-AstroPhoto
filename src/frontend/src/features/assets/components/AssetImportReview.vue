@@ -23,7 +23,7 @@ const calibration = computed(() => flow.value.plan?.blockers.find(code => ['conf
 const warnings = computed(() => {
   const values = new Set(flow.value.plan?.warnings)
   for (const item of flow.value.activeItems) {
-    if (item.source_format === 'fits' && item.action === 'to_fits') values.add('primary')
+    if (item.source_format === 'fits' && (item.action === 'to_fits' || item.action === 'to_npy')) values.add('primary')
   }
   return [...values].map(code => code === 'primary' ? t('importFitsNote') : props.reason(code))
 })

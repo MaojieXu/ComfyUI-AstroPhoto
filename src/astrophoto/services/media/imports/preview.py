@@ -57,7 +57,7 @@ from ..runtime import MediaRuntime
 
 
 def check_settings(plan: _Plan, current: MediaSettings) -> None:
-    if plan.settings != current and any(entry.probe.action == "to_fits" or entry.probe.can_copy_fits for entry in plan.entries):
+    if plan.settings != current and any(entry.probe.action in ("to_fits", "to_npy") or entry.probe.can_copy_fits for entry in plan.entries):
         raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "import_settings_changed"})
 
 
@@ -92,9 +92,8 @@ def preview(
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
         if data.retry_for is not None and data.retry_for != previous.request.retry_for:
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
-        if (
-            data.media_type != previous.request.media_type
-            or (previous.request.retry_for is None and data.append_to != previous.request.append_to)
+        if data.media_type != previous.request.media_type or (
+            previous.request.retry_for is None and data.append_to != previous.request.append_to
         ):
             raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_target_changed"})
         source_by_index = {entry.source_index: entry for entry in previous.entries}
@@ -202,6 +201,10 @@ def preview(
                 occupied_names.add(unique_name.casefold())
             folder_names[unit_index] = unique_name
             file_names[unit_index] = {name.casefold() for name in append_target["manifest"]} if append_target is not None else set()
+        if runtime.image_demo and probe.supported:
+            from ..decoding.matrix import matrix_probe
+
+            probe = matrix_probe(probe, single=data.media_type == "image" and len(sources) == 1)
         item_blockers = list(probe.blockers)
         if previous is not None and source.fingerprint != fingerprint:
             item_blockers.append("source_changed")
@@ -209,7 +212,7 @@ def preview(
             unknown_video_size |= probe.estimated_output_bytes is None
             if probe.estimated_decoded_bytes is None or probe.estimated_decoded_bytes > runtime.runner.settings.max_decoded_bytes:
                 item_blockers.append("decoded_memory_limit")
-        if (probe.action == "to_fits" or probe.can_copy_fits) and (
+        if (probe.action in ("to_fits", "to_npy") or probe.can_copy_fits) and (
             probe.estimated_decoded_bytes is None
             or probe.estimated_decoded_bytes > min(settings.max_decoded_bytes, settings.import_pixel_budget)
         ):
@@ -227,7 +230,7 @@ def preview(
             probe = replace(probe, action="copy")
             target_extension = _FITS_SUFFIX
         else:
-            target_extension = {"to_fits": _FITS_SUFFIX, "to_ser": ".ser"}.get(probe.action)
+            target_extension = {"to_fits": _FITS_SUFFIX, "to_ser": ".ser", "to_npy": ".npy"}.get(probe.action)
         try:
             stored_filename = runtime.files.stored_filename(
                 source.path.name if source.source_asset_id is not None else source.name,

@@ -35,7 +35,7 @@ class AssetPreviewService:
         self.database = database
         self.files = files
         self.settings = settings if settings is not None else PreviewSettings()
-        self._cache: OrderedDict[tuple[int, FileIdentity], PixelFrame] = OrderedDict()
+        self._cache: OrderedDict[tuple[int, FileIdentity, str], PixelFrame] = OrderedDict()
         self._size = 0
         self._slot = asyncio.Lock()
 
@@ -55,11 +55,11 @@ class AssetPreviewService:
             if row is None:
                 raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
             path = self.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename)
-            return path, (row.id, FileIdentity(**row.registered_fingerprint))
+            return path, (row.id, FileIdentity(**row.registered_fingerprint), row.file_format)
 
     def _read(self, asset_id: int, version: int, file_id: int | None) -> PixelFrame:
         relative, key = self._resolve(asset_id, version, file_id)
-        fid, expected = key
+        fid, expected, file_format = key
         try:
             with open_read(self.files, relative) as stream:
                 stat = os.fstat(stream.fileno())
@@ -73,7 +73,12 @@ class AssetPreviewService:
                 if key in self._cache:
                     self._cache.move_to_end(key)
                     return self._cache[key]
-                frame = render_preview(stream, self.settings)
+                if file_format == "npy":
+                    from ..media.preview import render_matrix_preview
+
+                    frame = render_matrix_preview(stream, self.settings)
+                else:
+                    frame = render_preview(stream, self.settings)
             assert_path_matches(self.files.managed_path(relative), stat)
         except (ValueError, OSError, TypeError, OverflowError, EOFError) as exc:
             reason = "missing" if isinstance(exc, FileNotFoundError) else "unavailable"

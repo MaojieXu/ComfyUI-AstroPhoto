@@ -9,10 +9,10 @@ import AssetPicker from './AssetPicker.vue'
 import { assetService } from '../services/assetService'
 import { assetSource, readAssetSource } from '../model/nodeSource'
 
-const props = defineProps<{ owner: Owner; sync: Sync; folder: boolean; value: unknown; disabled: boolean }>()
+const props = defineProps<{ owner: Owner; sync: Sync; matrixOnly?: boolean; folder: boolean; value: unknown; disabled: boolean }>()
 const emit = defineEmits<{ select: [value: string] }>()
 const { t, locale } = useI18n()
-const library = ref(/^asset:/.test(String(props.value)))
+const library = ref(props.matrixOnly || /^asset:/.test(String(props.value)))
 const text = ref('')
 const busy = ref(false)
 const error = ref('')
@@ -91,7 +91,7 @@ function select(assets: AssetSummary[]) {
 
 <template>
   <div class="resource-stack">
-    <div class="resource-actions">
+    <div v-if="!matrixOnly" class="resource-actions">
       <Button size="sm" :variant="library ? 'secondary' : 'primary'" :disabled="disabled || busy" @click="library = false">{{ t('nodeLocalSource') }}</Button>
       <Button size="sm" :variant="library ? 'primary' : 'secondary'" :disabled="disabled || busy" @click="library = true">{{ t('assetLibrary') }}</Button>
     </div>
@@ -102,7 +102,7 @@ function select(assets: AssetSummary[]) {
     </div>
     <small v-if="error" role="alert">{{ error }}</small>
     <ResourceDialog :open="selecting" :title="t('nodeChooseAsset')" @close="selecting = false">
-      <AssetPicker :owner :sync single :media-types="folder ? ['sequence'] : ['image', 'video']" @select="select" @cancel="selecting = false" />
+      <AssetPicker :owner :sync single :media-types="matrixOnly ? ['image'] : folder ? ['sequence'] : ['image', 'video']" @select="select" @cancel="selecting = false" />
     </ResourceDialog>
   </div>
 </template>

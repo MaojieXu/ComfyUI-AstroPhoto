@@ -24,6 +24,7 @@ Use `matched` to compare the same field, `native` to inspect pixels at the cache
 For a missing or stale result, explicitly call `refresh_preview` on the active canvas. After a running reply, read again when ready. A preview request does not run the workflow or write assets.
 
 For parameter tuning across preview trials, load `skill://astrophoto-node-tuning/SKILL.md`.
+When available, `compare_parameters` runs several native IMAGE trials and returns a labelled grid without changing the current node.
 
 Use returned integer references verbatim. Pass next_cursor as after with the same filters. On SELECT_CLIENT choose a returned client_id and list_canvas again. Refresh canvas IDs after reconnecting. Obtain temporary references through MCP. If a reference expires, refresh the original query or approval. For uncertain writes check the original operation first.
 

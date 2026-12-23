@@ -97,7 +97,32 @@ def prepare_file(
     expected = entry.fingerprint
     if expected is None:
         raise ValueError("Missing source identity")
-    if entry.probe.action == "to_fits":
+    if entry.probe.action == "to_npy":
+        from ..decoding.matrix import write_matrix
+
+        if not runtime.image_demo or not entry.probe.estimated_output_bytes:
+            raise ValueError("Unexpected matrix import")
+
+        def write_image(output: BinaryIO):
+            nonlocal facts
+            if control.stopping:
+                raise _OperationCancelled
+            if reading.source_fingerprint(entry.path) != expected:
+                raise ValueError("Source changed after preview")
+            facts = write_matrix(entry.path, entry.probe, output)
+            verify_source_after_read(entry.path, expected)
+            if control.stopping:
+                raise _OperationCancelled
+
+        staged = staging.write_stage(
+            runtime.files,
+            stage_key,
+            write_image,
+            max_bytes=entry.probe.estimated_output_bytes,
+            stage_identity=stage_identity,
+        )
+        conversion = {"source_format": "fits", "conversion_method": "to_npy"}
+    elif entry.probe.action == "to_fits":
         converted, payload = take(entry)
         if control.stopping:
             raise _OperationCancelled

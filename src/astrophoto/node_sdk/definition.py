@@ -3,13 +3,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
+from numpy.typing import NDArray
+
 from .components import Component, Control, NumberField, PointsSelector, Preview, RectSelector, RegionsSelector, Select, Slider, Toggle
 from .context import NodeContext
 from .locales import Text
 from .parameters import Parameter
 from .ports import Input, Output
 
-type ResourceAction = Literal["file", "folder", "aggregate", "extract", "select", "collect_image", "collect_folder"]
+type ResourceAction = Literal["file", "folder", "aggregate", "extract", "select", "collect_image", "collect_folder", "matrix"]
 
 
 @dataclass(frozen=True)
@@ -32,12 +35,14 @@ class NodeDefinition:
     category: Text | None = None
     resource: ResourceAction | None = None
     terminal: bool = False
+    image_backend: Callable[..., NDArray[np.float32]] | None = None
 
     def __post_init__(self) -> None:
         names = {"astrophoto_canvas_id", "astrophoto_preview", "astrophoto_frame", "astrophoto_readonly", "astrophoto_view"}
         if (
             not self.node_id.isidentifier()
-            or (self.resource is None and (not self.outputs or not callable(self.backend)))
+            or (self.resource is None and (not self.outputs or callable(self.backend) == callable(self.image_backend)))
+            or (self.image_backend is not None and (self.resource or self.execution or len(self.inputs) != 1 or len(self.outputs) != 1))
             or (self.resource is not None and (self.backend is not None or self.execution is not None or self.components is None))
         ):
             raise ValueError(self.node_id)
@@ -89,7 +94,9 @@ def resolve_components(node: NodeDefinition) -> tuple[Component, ...]:
             raise ValueError(f"Option labels must match {parameter.id}")
         if isinstance(component, Control) and component.visible_when:
             selector, options = component.visible_when
-            valid = all(type(v) is bool for v in options) if isinstance(selector.default, bool) else all(v in selector.options for v in options)
+            valid = (
+                all(type(v) is bool for v in options) if isinstance(selector.default, bool) else all(v in selector.options for v in options)
+            )
             if selector not in node.parameters or selector is parameter or not options or not valid:
                 raise ValueError(f"Invalid visibility condition for {parameter.id}")
         if isinstance(component, (RectSelector, PointsSelector, RegionsSelector)):

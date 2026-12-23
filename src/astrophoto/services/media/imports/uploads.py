@@ -23,7 +23,8 @@ def begin_upload(runtime: MediaRuntime, upload_id: str, *, caller_scope: Operati
 
 
 def finish_upload(runtime: MediaRuntime, writer, *, caller_scope: OperationCallerScope = "workbench") -> UploadReceipt:
-    uploaded = writer.finish()
+    # Demo uploads are process-local. Only the published matrix must survive a restart.
+    uploaded = writer.finish(durable=not runtime.image_demo)
     now = datetime.now(UTC)
     expires = now + timedelta(seconds=runtime.settings.preview_ttl_seconds)
     with runtime._plans_lock:

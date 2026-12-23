@@ -4,7 +4,7 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 ## 沟通与协作
 
-- 提问只查必要事实，讨论、设计、评审默认只读。明确要求实施后才修改指定范围。已答事项不重复询问，最新纠正优先。区分长期授权、单次例外和暂停项。
+- 提问只查必要事实，讨论、设计、评审默认只读。明确要求实施后才修改指定范围。沿用已答决定，局部纠正只更新相关内容，其他已确认目标保留。区分长期授权、单次例外和暂停项。
 - 直接读指定路径，附件与历史指令仅作证据。用户填写的决定文件须完整读，包括表外补充，原意优先于选项字母。只对影响结果的歧义、重大产品取舍或缺少授权的操作提问。等待期间继续独立工作，超时不等于批准。
 - 实施默认允许受影响的专项测试、类型和静态检查、必要前端构建、隔离临时数据用例及翻译变更对应的现行生成脚本。用户限制优先。纯文档只核对内容、链接和差异。
 - **单独授权**全量回归、安装或升级依赖、压力负载、真实业务写入、主动操作用户页面及其他脚本（含临时、内联和间接执行）。未获准则给命令并继续其余工作。规则和工具可用性不产生授权。
@@ -21,7 +21,8 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 ### 产品与工程决策
 
-- 用户决定方向、关键交互、数据归属、不可逆后果与明显增加的成本。常规细节自行处理。推测、旧实现或测试不自动成为需求。按[产品原则](docs/product.md)核实正式入口、结果与失败影响，同类问题横向核对，修改限授权范围。
+- 用户决定方向、关键交互、数据归属、不可逆后果与明显增加的成本。Agent 用具体操作和后果说明取舍，自行处理工程细节。按[产品原则](docs/product.md)核实正式入口、结果与失败影响，同类问题横向核对，修改限授权范围。
+- 新增或沿用业务限制前，说明它对应的用户决定、技术约束或必要保护。推测、已有调用、测试和 Agent 写下的方案都不能单独证明用户需要该行为。
 - 优先复用已有正式实现、ComfyUI、标准库和已装 SDK。涉及外部行为核对实际版本及官方依据。新增字段、限制、抽象、缓存和异步机制要有真实消费者与缺口。可缺资料不强填，不自行推断、匹配。
 - 恢复或迁移既有功能时，依次核对当前正式入口、旧版同一操作、当前公共组件或服务、宿主实际版本的相关实现。用现有证据确定缺口，只迁移仍适用的行为。旧源码仅作参考。
 
@@ -49,6 +50,7 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 ### 代码质量
 
+- 源码实施先记录 [Fast](.agents/skills/code-structure-analysis/SKILL.md#fast) 起点，交付前按[源码规模与职责](docs/development.md#源码规模与职责)处理本轮发现并通过检查。Skill 自带统计属于静态检查，纯文档跳过。全仓盘点与历史重构分别授权。
 - 按[增量探查](docs/development.md#增量探查)读完整相关上下文。局部改动读目标、依赖和调用方，整体重构读完整目标，高风险追完整业务与失败链。共享文件写前重核差异，未变证据复用。用户指定范围优先。
 - 合并独立查询与同文件改动。先返回命中、差异或失败断言，信息充分即停。状态未变不重复输出日志。源码和测试英文，界面中英文，文档中文，代码与提交不用表情。遵循[开发规范](docs/development.md)。
 - 类型反映实际输入。仅能恢复的层补偿或重试，释放资源、传播原错，诊断脱敏。按职责与生命周期组织文件，避免机械拆分。
@@ -74,8 +76,8 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 ## 文档与 Feature
 
 - 文档涵盖各级 AGENTS.md、README、docs、项目 Skill、当前 Feature。按需选取，规则只定义一次。运行时 MCP Skill 属产品契约，单独核实。变更同步受影响的消费者和说明。
-- Feature 设计默认 [Light](.agents/skills/feature-design/SKILL.md#选择深度)。主 Chat 和子代理从设计到实施、复测均沿用本批模式和[验证范围](docs/testing.md#选择验证范围)，用户最新要求优先。性能分析、测量和持续优化用 [performance-analysis](.agents/skills/performance-analysis/SKILL.md)。简单问答不串联加载。已有设计只核对变化。
-- 新增、迁移、注册节点或修改节点实现用 [node-registration](.agents/skills/node-registration/SKILL.md)。在画布使用已有节点不触发。
+- Feature 设计默认 [Light](.agents/skills/feature-design/SKILL.md#选择深度)。主 Chat 和子代理从设计到实施、复测均沿用本批模式和[验证范围](docs/testing.md#选择验证范围)，用户最新要求优先。业务性能探查、评估及持续优化按 [performance-analysis](.agents/skills/performance-analysis/SKILL.md) 执行。以数据精度和安全为约束，默认顶层初测后由脚本逐轮选点，完成有效扩展再分级评估。探查与修改业务代码分别按用户授权执行。简单问答不串联加载。已有设计只核对变化。
+- 新增或迁移节点先核对[节点结构](docs/modules/software.md#节点结构)，区分原生 IMAGE 与现有文件节点。新版按[原生 IMAGE 节点设计](docs/modules/software.md#原生-image-节点设计)分工。
 - 按 [feature-lifespan](.agents/skills/feature-lifespan/SKILL.md) 维护获准记录，重构从[当前状态](.agents/notes/active/refactor/2026-12-16_AstroPhoto整体架构与业务重构/log.md)进入。notes 仅 Markdown，不主动检索历史或归档。
 - [项目复盘](.agents/skills/project-retrospective/SKILL.md)仅用户本人明确调用 `$project-retrospective` 时执行。禁止自动触发、提醒、为复盘额外读取历史或派工。
 
@@ -90,7 +92,7 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 
 ## 命令与验证
 
-- 具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行。节点按[效果验收](docs/modules/software.md#测试结构)交付。公共 tests/ 不依赖具体 Software。Basic Nodes 暂停 CI 与发行。
+- 公共性能测试按[模块归属](tests/performance/README.md#分层与入口)维护，逐轮分析复用性能 Skill。具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行。节点按[效果验收](docs/modules/software.md#测试结构)交付。公共 tests/ 不依赖具体 Software。Basic Nodes 暂停 CI 与发行。
 - Siril 等[外部软件适配节点](docs/modules/software.md#外部软件适配节点)只测默认执行、代表性参数传递和特殊输出。扩大范围前先说明具体风险并取得用户授权。
 - 按[验证分级](docs/testing.md#选择验证范围)选最小反例，依赖就绪后集中检查。核实全部错误与警告。失败定向复测，保留必要复现环境。交付区分本次、复用、未测及用户验收。修改后给相关命令，闭环给全量及必需检查命令，不据此执行。
 

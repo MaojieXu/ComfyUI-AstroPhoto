@@ -393,6 +393,17 @@ describe('useAssetImport library prefill', () => {
     expect(useAssetImport(owner, sync, vi.fn(), vi.fn()).pendingCommit.value).toBe(false)
   })
 
+  it('reads quoted host paths in order without uploading browser files', async () => {
+    const { owner, sync } = dependencies()
+    const workflow = useAssetImport(owner, sync, vi.fn(), vi.fn())
+    workflow.mediaType.value = 'image'
+    workflow.sourceKind.value = 'host_paths'
+    workflow.hostPaths.value = ' "D:\\NGC 7000\\light.fit"\r\n\r\nD:/dark.fit '
+    await workflow.inspect()
+    expect(api.upload).not.toHaveBeenCalled()
+    expect(api.preview.mock.calls[0][0].source).toEqual({ kind: 'host_paths', paths: ['D:\\NGC 7000\\light.fit', 'D:/dark.fit'] })
+  })
+
   it('recovers an uncertain append by its original key without submitting again', async () => {
     const { owner, sync } = dependencies()
     const append = { asset_id: 44, expected_version: 8 }

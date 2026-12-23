@@ -23,6 +23,13 @@ const props = defineProps<{
   nodeRoles?: readonly string[]
 }>()
 const flow = computed(() => props.flow)
+const emit = defineEmits<{ requestEquipment: [] }>()
+const mountedGroups = ref({ equipment: false, capture: false, advanced: false })
+function openGroup(event: Event, group: keyof typeof mountedGroups.value) {
+  if (!(event.currentTarget as HTMLDetailsElement).open || mountedGroups.value[group]) return
+  mountedGroups.value[group] = true
+  if (group === 'equipment') emit('requestEquipment')
+}
 const { t } = useI18n({ useScope: 'global' })
 const prefix = useId()
 const nameLimit = ref(20)
@@ -107,9 +114,9 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
         <AssetCaptureNumber v-if="flow.mediaType !== 'video'" v-model="flow.exposure" field="exposureSeconds" />
       </SettingGroup>
       <section class="optional">
-        <details>
+        <details @toggle="openGroup($event, 'equipment')">
           <AssetSummaryRow>{{ t('assetDeviceFilter') }}</AssetSummaryRow>
-          <SettingGroup responsive>
+          <SettingGroup v-if="mountedGroups.equipment" responsive>
             <FormItem v-for="[field, key, items] in equipmentFields" :key="field" :id="prefix + field" v-slot="{ control }" :label="t(key)"
               :tooltip="field === 'equipmentSetupId' ? t('helpAssetSetup') : undefined">
               <SingleSelect v-bind="control" size="lg" :accessible-label="t(key)" :model-value="flow[field] ?? 'none'" :options="equipmentChoices(items)"
@@ -119,18 +126,18 @@ function setEquipmentId(field: typeof equipmentFields.value[number][0], value: u
             <AssetHistorySwitch v-model="flow.historical" />
           </SettingGroup>
         </details>
-        <details>
+        <details @toggle="openGroup($event, 'capture')">
           <AssetSummaryRow>{{ t('assetAdvancedCapture') }}</AssetSummaryRow>
-          <SettingGroup responsive>
+          <SettingGroup v-if="mountedGroups.capture" responsive>
             <AssetCaptureNumber v-for="[, field] in extraFields" :key="field" v-model="flow[field]" :field />
             <FormItem :id="prefix + '-date'" v-slot="{ control }" size="date" :label="t('capturedAt')">
               <Input v-bind="control" v-model="flow.capturedAt" type="datetime-local" step="1" />
             </FormItem>
           </SettingGroup>
         </details>
-        <details>
+        <details @toggle="openGroup($event, 'advanced')">
           <AssetSummaryRow>{{ t('importAdvance') }}<small v-if="flow.role !== 'capture'"> · {{ t('role_' + flow.role) }}</small></AssetSummaryRow>
-          <SettingGroup responsive>
+          <SettingGroup v-if="mountedGroups.advanced" responsive>
             <FormItem :id="prefix + '-role'" v-slot="{ control }" :label="t('assetRole')" :tooltip="t('help_assetRole')">
               <SingleSelect v-bind="control" size="lg" :accessible-label="t('assetRole')" :model-value="flow.role" :options="choices(roles, 'role_')"
                 @update:model-value="flow.role = roles.find(item => item === $event) ?? flow.role" />

@@ -1,14 +1,16 @@
 """Prepare full-size FITS inputs for trial and formal computation."""
 
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from importlib import import_module
 from pathlib import Path
+from threading import Lock
 from typing import Any, NamedTuple, Protocol, cast
 
 from ....node_sdk.fits import first_image
 from ....node_sdk.samples import sample_scale, working_divisor, working_scale
-from .stretch import Pixels
+from .stretch import ChannelStretch, Pixels
 
 
 class Header(Protocol):
@@ -33,9 +35,76 @@ _open_fits: Callable[..., AbstractContextManager[Iterable[object]]] = fits.open
 _write_fits: Callable[..., None] = fits.writeto
 
 
+class DisplayCache:
+    """Bound display-only, owned byte buffers across all canvases of one result store."""
+
+    def __init__(self, budget: int = 160 << 20):
+        self.budget = budget
+        self.entries: OrderedDict[tuple, Pixels] = OrderedDict()
+        self.curves: OrderedDict[tuple, tuple[ChannelStretch, ...]] = OrderedDict()
+        self.used = 0
+        self.lock = Lock()
+
+    def curve(self, key: tuple, calculate: Callable[[], tuple[ChannelStretch, ...]]) -> tuple[ChannelStretch, ...]:
+        with self.lock:
+            if key in self.curves:
+                self.curves.move_to_end(key)
+                return self.curves[key]
+        result = calculate()
+        with self.lock:
+            self.curves[key] = result
+            if len(self.curves) > 64:
+                self.curves.popitem(last=False)
+        return result
+
+    def get(self, key: tuple) -> Pixels | None:
+        with self.lock:
+            value = self.entries.get(key)
+            if value is not None:
+                self.entries.move_to_end(key)
+            return value
+
+    def put(self, key: tuple, value: Pixels) -> None:
+        if value.nbytes > self.budget:
+            return
+        with self.lock:
+            if key in self.entries:
+                return
+            while self.used + value.nbytes > self.budget:
+                self.used -= self.entries.popitem(last=False)[1].nbytes
+            value.flags.writeable = False
+            self.entries[key] = value
+            self.used += value.nbytes
+
+    def discard(self, generation: int) -> None:
+        with self.lock:
+            for key in list(self.curves):
+                if key[0] == generation:
+                    del self.curves[key]
+            for key in list(self.entries):
+                if key[0] == generation:
+                    self.used -= self.entries.pop(key).nbytes
+
+
+class MatrixFrame:
+    """A borrowed top-down view of the published CPU tensor."""
+
+    def __init__(self, tensor: Any, cache: DisplayCache | None = None, generation: int = 0):
+        self.cache = cache
+        self.generation = generation
+        self.data = tensor.detach().numpy()[0].transpose(2, 0, 1)
+        if self.data.shape[0] == 1:
+            self.data = self.data[0]
+        self.shape = self.data.shape
+        self.header = {"BITPIX": -32}
+
+
 @contextmanager
-def open_image(path: Path) -> Iterator[ImageHDU]:
+def open_image(path: Path | MatrixFrame) -> Iterator[ImageHDU]:
     """Read only paths already resolved by the asset service or held under a publication lease."""
+    if isinstance(path, MatrixFrame):
+        yield path
+        return
     with _open_fits(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
         yield cast(ImageHDU, first_image(hdus))
 

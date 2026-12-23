@@ -79,7 +79,21 @@ def inspect_fits(source: Path, size: int) -> tuple[MediaFacts, bool]:
         width, height, channels, representation = _fits_shape(shape)
 
         sample = _fits_sample_type(bitpix, header.get("BZERO", 0), header.get("BSCALE", 1))
-        facts = MediaFacts("fits", size, width, height, channels, representation, abs(bitpix), sample, {"array_shape": list(shape)})
+        scaled = (
+            header.get("BSCALE", 1) != 1 or "BLANK" in header or (header.get("BZERO", 0) != 0 and sample == _BITPIX_SAMPLE_TYPES[bitpix])
+        )
+        facts = MediaFacts(
+            "fits",
+            size,
+            width,
+            height,
+            channels,
+            representation,
+            abs(bitpix),
+            sample,
+            {"array_shape": list(shape)},
+            nonstandard_scaling=scaled,
+        )
         copy = data_start == 2880 and size == data_start + data_span == estimated_fits_size(facts)
         return facts, copy and _can_copy_primary(header, shape, bitpix, sample)
 
@@ -90,6 +104,26 @@ def _fits_shape(shape):
     if len(shape) == 3:
         return shape[2], shape[1], shape[0], "unknown"
     raise MediaDecodeError("unsupported_image_dimensions")
+
+
+def _native_pixels(pixels: np.ndarray, *, private_fits: bool) -> np.ndarray:
+    native = pixels.dtype.newbyteorder("=")
+    # Only the private primary HDU read with memmap=False may be mutated.
+    flags = pixels.flags
+    # Astropy reshapes a private 1-D allocation and exposes its big-endian view.
+    owner = pixels if flags.owndata else pixels.base
+    if (
+        private_fits
+        and not pixels.dtype.isnative
+        and flags.writeable
+        and flags.c_contiguous
+        and type(owner) is np.ndarray
+        and owner.flags.owndata
+        and owner.flags.writeable
+        and owner.nbytes == pixels.nbytes
+    ):
+        return pixels.byteswap(inplace=True).view(native)
+    return np.ascontiguousarray(pixels, dtype=native)
 
 
 def read_pixels(source: Path, facts: MediaFacts) -> np.ndarray:
@@ -113,7 +147,7 @@ def read_pixels(source: Path, facts: MediaFacts) -> np.ndarray:
             pixels = visible.copy()
     else:
         pixels = read_raster(source, facts)
-    raw = np.ascontiguousarray(pixels, dtype=pixels.dtype.newbyteorder("="))
+    raw = _native_pixels(pixels, private_fits=source_format == "fits")
     return _fits_storage_samples(raw, facts.sample_type) if source_format == "fits" else raw
 
 

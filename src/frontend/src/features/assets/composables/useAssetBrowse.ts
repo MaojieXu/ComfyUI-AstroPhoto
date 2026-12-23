@@ -78,7 +78,7 @@ export function useAssetBrowse(owner: Owner, sync: Sync, active: Ref<boolean>, b
       const query = filters(mediaType)
       pageFilters.set(mediaType, JSON.stringify(query))
       return assetService(owner.client, target).list(query, signal)
-    }, { capability: 'assets' })
+    }, { capability: 'assets', mediaType })
     categoriesState.set(mediaType, observer)
     sections.set(mediaType, observer.state)
     watch(observer.state, state => {

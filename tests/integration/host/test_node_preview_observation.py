@@ -78,6 +78,12 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
         assert panels[-1].region == (6, 6, 2, 2)
 
 
+def test_compare_defaults_to_independent_curves():
+    compare = ComparePreview(canvas_id=1, before={"node_id": 1}, after={"node_id": 2})
+    assert compare.stretch_scope == "independent"
+    assert InspectPreview(canvas_id=1, node_id=2).stretch_scope == "shared"
+
+
 @pytest.mark.parametrize("stretch", ["none", "normal", "strong"])
 def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch):
     pixels = np.array([[0, 8192, 32768, 65535], [0, 4096, 16384, 49152]], dtype=np.uint16)
@@ -96,6 +102,7 @@ def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch):
                 before={"node_id": 1},
                 after={"node_id": 2},
                 size=[4, 2],
+                stretch_scope="shared",
                 stretch=stretch,
             ),
         )

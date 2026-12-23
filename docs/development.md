@@ -11,7 +11,7 @@
 | [locales/](../locales/) | 宿主可加载的翻译资源 |
 | [src/astrophoto/](../src/astrophoto/)、[tests/](../tests/) | 8188 新版后端及默认公共 Python 测试套件 |
 | [src/frontend/](../src/frontend/) | 新版工作台、前端测试及构建配置，常规产物写入 `js/` |
-| [benchmark/](../benchmark/README.md#分层与入口) | 按被测边界分层的按需性能评估 |
+| [tests/performance/](../tests/performance/README.md#分层与入口) | 按被测边界分层的按需性能评估 |
 | [scripts/](../scripts/) | [工程脚本](#工程脚本) |
 | [docs/](README.md)、[.github/workflows/](../.github/workflows/) | 开发文档、持续集成与发布流程 |
 
@@ -25,16 +25,12 @@
 
 ## 源码规模与职责
 
-按单文件物理行数参考下表。建议范围没有最低要求，两档提示均在严格超过对应值时触发。行数不作为 CI、评审或交付门槛。即使未超出，职责混杂、生命周期不同或明显偏离同类实现时也要评估。先对比改动原因、依赖和资源归属，能独立变更、验证或释放的部分优先拆出。若拆开会割裂同一事务、状态或清理流程，可说明理由保留。避免按行数切段、用 Mixin 拼回同一对象或新增纯转发层。
+按实际职责选 [rules.json](../.agents/skills/code-structure-analysis/scripts/rules.json) 中的范围，见[分类和统计口径](../.agents/skills/code-structure-analysis/references/metrics.md)。短代码检查独立语义、消费者与注册入口，避免凑行。超过建议上限须评估精简，混入独立职责时即使未超限也要处理。
 
-| 文件类型 | 建议范围 | 评估拆分 | 强烈建议拆分 |
-|---|---:|---:|---:|
-| Python 业务逻辑、Repository | 150–300 | >400 | >600 |
-| Schema | 200–400 | >500 | >800 |
-| Vue 页面 | 150–300 | >350 | >500 |
-| Vue 组件 | 80–200 | >250 | >400 |
-| Composable | 100–250 | >300 | >450 |
-| 测试 | 150–350 | >450 | >700 |
+- 新增或实质修改的文件、类、具名函数首行用一句英文概括职责。简单取值属性、匿名回调和名称清晰的测试用例可省略。既有缺口随对应对象的修改补齐。
+- Python 使用 [Google 风格 docstring](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings)。摘要后空一行，按需写 `Args:`、`Returns:`（生成器用 `Yields:`）和 `Raises:`。说明调用者需要知道的单位、形状、精度、副作用和可处理的异常。简单函数可只写摘要，不复述类型注解。见[图像节点示例](modules/software.md#原生-image-节点设计)。
+- 新增、修改后仍超常规上限的函数及新增或继续增长的超限文件，本轮先精简，再按独立变更、验证或释放的边界组织。保留时写明具体约束和拆分后果，如事务、共享锁、清理顺序、宿主接口或完整声明。禁止靠转发、改分类、压行或 Mixin 规避。
+- 按 [Fast](../.agents/skills/code-structure-analysis/SKILL.md#fast) 核销实际变化。同文件未触及的旧函数留在全仓基线。核对说明含义和例外依据，未通过时报告缺口，不扩大重构范围。
 
 ## 防御性编程示例
 
@@ -88,6 +84,8 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 查到正式调用路径、字段或方法声明、异常处理和对应测试即可进入实施。只有依赖或文件变化、上下文缺失、动态注册需核实、出现新消费者或实际结果与预期冲突时才补查对应部分。多人协作共用已核实的入口索引，各自核对受影响的最新声明，避免全员重复扫描。
 
 ### 增量探查
+
+在 Windows 上用目录和 `rg -g` 筛文件。定位宿主先按端口取 PID，只读归属所需字段。查询无命中先核对范围、通配符和退出原因。
 
 | 当前问题 | 首选证据 | 何时停止 |
 |---|---|---|
@@ -188,7 +186,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 | --- | --- | --- |
 | `dev-home/` | 仅存放扩展数据根 `.astrophoto/` 和同级 `.astrophoto.lock` | 主动重置时先停用对应宿主 |
 | `tests/integration/<运行编号>/`、`tests/e2e/<运行编号>/` | 跨进程使用的隔离数据根、输入与输出 | 测试结束后释放资源，只清理本轮目录 |
-| `benchmark/` | 合成数据集和[产品性能实验](../benchmark/README.md)结果 | 实验结束后按需清理 |
+| `benchmark/` | 合成数据集和[产品性能实验](../tests/performance/README.md)结果 | 实验结束后按需清理 |
 | `reports/coverage/`、`reports/performance/` | 覆盖率及需要留存的测试套件耗时报告 | 按需覆盖或删除 |
 | `reports/host/`、`reports/screenshots/` | 宿主验证报告及配套截图、独立截图 | 核对结果后按需删除 |
 | `temp/` | 一次性脚本、补丁、临时响应和验证用 ZIP | 任务结束时清理本次文件 |
@@ -243,6 +241,8 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 先核对已有验证的依赖版本、配置、调用入口和失败边界。新增 MCP 领域可复用渐进发现结论，仍须验证该领域的可见性、参数和执行结果。新依赖、重大升级、未覆盖能力或现场不符时说明差异，按授权做最小验证并记录适用条件。技术验证不能替代业务验收，无需按模块重跑整套实验。
 
 ### 契约与分工
+
+例如多个性能探针共享聚合器，先让一条真实事件经过采集、关联、汇总与回读，再把这条输入和期望结果交给各负责人。互不依赖的软件调研可直接并行。
 
 先查本批目标、[跨端交接表](contracts.md#跨端交接表)、关键反例、实际文件及[验收依据](testing.md#用例设计)。已获实施授权且契约明确时直接推进。若设计与工作树不一致，按影响复核；普通实现差异由负责人处理，改变产品结果的冲突再请用户选择。设计、派工、脚本与验收分别按原授权执行。
 

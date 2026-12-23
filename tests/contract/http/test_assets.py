@@ -65,7 +65,7 @@ def test_invalid_queries_fail_before_resource_lookup(tmp_path):
                     "/assets/1/provenance?after=",
                     "/assets?unassigned=1",
                     "/assets/statistics?filter_id=1,1",
-                    "/projects?limit=01",
+                    "/assets?limit=01",
                 ):
                     error = await request(http, headers, "GET", path, status=422)
                     assert error["details"]["location"] == "query"
@@ -128,6 +128,8 @@ def test_asset_routes_are_registered_only_in_complete_capability_groups():
 def test_copy_and_append_require_all_shared_routes(missing):
     app = SimpleNamespace(
         production_services=True,
+        environment=None,
+        workflow=None,
         listener=None,
         stopping=False,
         storage=SimpleNamespace(snapshot=lambda: ("ready", "db", None)),

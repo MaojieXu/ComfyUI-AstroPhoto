@@ -37,8 +37,10 @@ class MediaRuntime:
         runner: AssetOperationRunner,
         settings: MediaSettings,
         runtime_id: str,
+        image_demo: bool = False,
     ) -> None:
         self.database = database
+        self.image_demo = image_demo
         self.assets = assets
         self.files = files
         self.runner = runner

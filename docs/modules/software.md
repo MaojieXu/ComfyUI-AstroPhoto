@@ -21,6 +21,8 @@ Basic Nodes 按工作图像的矩阵索引计算。多图运算检查所需尺�
 
 ## 节点结构
 
+新版单图算法节点采用下文的[原生 IMAGE 节点设计](#原生-image-节点设计)。本节的文件路径、`execute(ctx)` 和 Batch 派生约定适用于现有 FITS 节点。
+
 检查器分组、枚举翻译与分段控件见[检查器参数](../frontend/node-widgets.md#检查器参数)。
 
 一个算法节点一个 Python 文件。以[反双曲正弦拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)为样板，依次声明端口、双语参数、可选的纯算法函数 process、execute(ctx) 和 NODE。NodeDefinition 显式指定稳定 ID、双语分类、组件、批量来源及 backend=execute。单帧和批量共用实现。纯函数可独立验证，参见[乘法](../../src/astrophoto_software/basic_nodes/nodes/pixel_math/pixel_math.py)。
@@ -103,7 +105,7 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 ## 接入流程
 
-Agent 使用 [node-registration](../../.agents/skills/node-registration/SKILL.md) 选择样板与专项用例。
+以下流程适用于现有文件节点。原生 IMAGE 的当前入口见 [Siril 实验](#siril-原生-image-实验)。
 
 1. 在软件包内实现节点，在 registry.py 导入模块并将模块的 NODE 加入 NODES。新增软件才需在软件清单中登记。
 2. 按[声明式节点接入](../architecture.md#声明式节点接入)生成节点和分组的中文资源，核对已有翻译和派生版本。
@@ -117,6 +119,8 @@ Agent 使用 [node-registration](../../.agents/skills/node-registration/SKILL.md
 公共 SDK、软件开关、HTTP 和页面使用 Core 或独立测试包验证。SDK 示例和测试节点只在测试目录装配。
 
 ### 外部软件适配节点
+
+选择接入路线时，在对应软件说明按需记录平台和版本、输入输出方式、会话复用、精度限制及证据来源（官方说明、本机源码或实测）。未确认的能力留空或标明待验证。仅某个适配器需要的文件交接不推及公共节点接口。
 
 Siril 等外部软件的节点只验证本项目负责的适配行为。项目自研算法仍按[用例设计](../testing.md#用例设计)验证数值。普通适配节点的自动化验收限于以下三项。
 
@@ -133,3 +137,63 @@ uv run --no-sync python -m pytest -q src/astrophoto_software/siril/tests/contrac
 不复现第三方算法、像素公式或视觉效果，不重复测试公共层已保证的参数约束，不构造正常操作不可达的输入。不测试节点连线、工作流、Batch 派生、公共预览、浏览器、MCP、宿主或用户数据库。不锁定界面文案、控件排列、内部调用路径、注册总数或顺序。
 
 程序识别、文件安全、进程管理、取消、超时与恢复由驱动和会话测试独立负责，按相应改动运行。性能实验独立按需运行。已确认缺陷只补能复现该问题的最小用例。超出上述边界前，Agent 须先说明具体用户风险并取得用户授权。
+
+## Siril 原生 IMAGE 实验
+
+[Demo 注册入口](../../src/astrophoto/nodes/image_demo.py)使用[自动拉伸节点](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py)的 `IMAGE_NODE`，类型为 `AstroPhotoSirilImageAutoStretch`。[宿主](../../src/astrophoto/host/nodes/image.py)接收一张灰度或 RGB 图像，转成 CPU Float32 BHWC 数组，调用 `image_backend` 后返回 IMAGE。
+
+[图像桥接](../../src/astrophoto_software/siril/image_bridge.py)可按上游结果引用复用 XISF 输入。[常驻工作进程](../../src/astrophoto_software/siril/image_worker.py)每次重新加载输入，执行 Siril 命令并保存 TIFF32，桥接层映射读取结果。复用输入仍会重新计算。见[性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+
+## 原生 IMAGE 节点设计
+
+以下是已确定的目标接口。当前 Demo 仍使用上面的 `image_backend` 和内联双语文本。示例中的适配器方法、参数绑定和独立翻译加载尚未接入 SDK。
+
+### 节点与执行入口
+
+一个普通算法节点用一个 Python 文件，通常约 40～80 行，规模检查沿用[源码规模与职责](../development.md#源码规模与职责)。保留稳定的节点 ID、分类、端口、参数、独立的 `execute()` 和绑定它的 `NODE`。迁移 Demo 时保持原生类型 ID 和端口顺序，避免同名 FITS 节点接错线。
+
+- 画布传递原生 `IMAGE → IMAGE`。SDK 绑定参数、转换 Tensor 与数组、发布结果，并把软件环境和取消回调交给适配层。节点只接收图像和算法参数。
+- `execute()` 明确调用算法，必要时组织多步计算和参数转换。软件适配层管理程序路径、会话、命令映射、文件交换、输入复用和资源释放。其他软件可采用各自的交换方式。
+- 自动拉伸默认预览输出，显示模式为不拉伸，避免二次拉伸。用户切换显示模式只影响观察。参数详细帮助放在翻译资源，函数按[开发规范](../development.md#源码规模与职责)说明调用契约。
+
+以下片段展示目标执行函数，`siril` 表示由软件层提供的适配器。节点声明通过 `backend=execute` 绑定它。
+
+```python
+def execute(image, shadowsclip, targetbg, linked):
+    """Apply Siril automatic stretching to a single image.
+
+    Args:
+        image: Float32 pixels with shape (1, height, width, channels), gray or RGB.
+        shadowsclip: Black point offset from the histogram peak in sigma units.
+        targetbg: Target background brightness on a scale from 0 to 1.
+        linked: Whether RGB channels share the same stretch curve.
+
+    Returns:
+        Stretched Float32 pixels with the same shape as the input.
+    """
+    return siril.autostretch(
+        image, shadowsclip=shadowsclip, targetbg=targetbg, linked=linked
+    )
+```
+
+### 每个 Software 独立维护参数帮助
+
+节点源码与翻译文件按相同的分类和文件名对应。例如 `siril/nodes/stretch/auto_stretch.py` 对应 `siril/i18n/zh-CN/stretch/auto_stretch.json` 和 `siril/i18n/en/stretch/auto_stretch.json`。静态帮助随软件版本提交 Git，无需写入数据库。
+
+| 唯一维护位置 | 内容 |
+| --- | --- |
+| Python 节点声明 | 稳定 ID、参数类型、默认值、上下界、步长、选项值、控件和预览策略 |
+| 各语言 JSON | 节点 `title`、`description`，按端口 ID 对应的 `inputs`、`outputs` 标签，按参数 ID 对应的 `parameters` 帮助 |
+
+每个参数维护 `label`、`summary` 和 `description`。摘要说明作用和调整方向，详情写清单位、原理、适用场景、副作用及参数关联。可选 `tips` 记录有依据的操作建议，区分经验起点和软件默认值。以 `parameters.shadowsclip` 的中文条目为例：
+
+```json
+{
+  "label": "暗部截断",
+  "summary": "控制黑场位置。数值越负，通常保留越多暗部信号和噪声。",
+  "description": "以直方图主峰为参考，用标准差（σ）表示黑场偏移。观察星系外围时，向负方向调整可保留更多弱信号。向零靠近可能把微弱结构截成黑色。提高目标背景只能提亮剩余信号，无法恢复本次输出中被截掉的细节。",
+  "tips": ["若星系外围消失，先降低暗部截断值并从原图重新计算，再调整目标背景。"]
+}
+```
+
+前端悬停与 MCP 节点摘要共用短说明，展开帮助和 Agent 深入调参时再读取详情与建议。接入时核对中英文键集与节点声明一致、参数约束来自 Python、切换语言不改变工作流值。通用加载与展示在 SDK 层验证一次。

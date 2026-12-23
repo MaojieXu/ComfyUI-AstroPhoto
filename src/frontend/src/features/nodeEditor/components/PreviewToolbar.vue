@@ -25,9 +25,9 @@ const frames = computed(() => Array.from({ length: current.value?.sequence ? pro
   name: props.zh ? '第 ' + (index + 1) + ' 帧' : 'Frame ' + (index + 1),
 })))
 const modes: { id: DisplayMode; en: string; zh: string }[] = [
-  { id: 'none', en: 'None', zh: '无' },
+  { id: 'none', en: 'Linear', zh: '不拉伸' },
   { id: 'normal', en: 'Normal', zh: '常规' },
-  { id: 'strong', en: 'Strong', zh: '增强' },
+  { id: 'strong', en: 'Extreme', zh: '暴力拉伸' },
 ]
 
 function selectSource(value: unknown) {
@@ -94,6 +94,15 @@ function setLinked(value: boolean) {
               <span>{{ zh ? '联动通道' : 'Link channels' }}</span>
               <Switch :aria-label="zh ? '联动通道' : 'Link channels'" :disabled="disabled || state.mode === 'none'"
                 :model-value="state.linked" @update:model-value="setLinked" />
+            </label>
+            <label v-if="inspector && current?.direction === 'output' && state.comparison >= 0" class="display-field">
+              <span>{{ zh ? '对照拉伸' : 'Comparison stretch' }}</span>
+              <ToggleGroup class="scope-toggle" type="single" :allow-empty="false" :disabled="disabled || state.mode === 'none'"
+                :aria-label="zh ? '对照拉伸' : 'Comparison stretch'" :model-value="state.sharedStretch ? 'shared' : 'independent'"
+                @update:model-value="actions.display(state.mode, state.linked, $event === 'shared')">
+                <ToggleGroupItem value="independent">{{ zh ? '独立' : 'Independent' }}</ToggleGroupItem>
+                <ToggleGroupItem value="shared">{{ zh ? '统一（以输入为准）' : 'Use input curve' }}</ToggleGroupItem>
+              </ToggleGroup>
             </label>
           </PopoverContent>
         </PopoverRoot>

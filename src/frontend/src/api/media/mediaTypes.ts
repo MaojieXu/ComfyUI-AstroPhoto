@@ -67,7 +67,7 @@ export interface PlanItem {
   stored_filename?: string | null
   duplicate_of?: number | null
   source_format?: string | null
-  action: 'checking' | 'copy' | 'to_fits' | 'to_ser' | 'blocked'
+  action: 'checking' | 'copy' | 'to_fits' | 'to_npy' | 'to_ser' | 'blocked'
   internal_format?: string | null
   estimated_output_bytes?: number | null
   warnings: string[]

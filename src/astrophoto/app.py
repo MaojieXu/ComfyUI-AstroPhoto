@@ -36,6 +36,9 @@ class Application[T]:
         publish_change: Callable[[str, str, ChangeScope], None] | None = None,
     ) -> None:
         self.settings = settings
+        self.image_demo = settings.image_demo
+        if self.image_demo and not trusted_local:
+            raise ValueError("Image demo requires a trusted local host")
         self.environment = environment
         self.software = Software(environment)
         self.listener = listener
@@ -53,6 +56,7 @@ class Application[T]:
                 operation_runner=self.media_operations,
                 environment=environment,
                 cache_settings=settings.cache,
+                image_demo=self.image_demo,
             ),
             database_settings=settings.database,
             on_change=partial(publish_change, runtime_id) if publish_change else None,

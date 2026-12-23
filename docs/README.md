@@ -29,9 +29,9 @@
 | 定位前端实现 | [前端导航](frontend/README.md) | [视觉与交互](frontend/design.md) · [公共组件](frontend/components.md) · [状态与重连](frontend/runtime.md) |
 | 了解 Software 开发边界 | [节点与软件指南](modules/software.md) | [软件专属测试](modules/software.md#测试结构) · [实际宿主入口](../__init__.py) |
 | 选择检查与验收 | [验证分级](testing.md#选择验证范围) | [验证命令](testing.md#验证命令) · [真实宿主](testing.md#真实宿主验证) · [CI](testing.md#ci-与验证结果) |
-| 分析慢操作、性能回归或基准覆盖 | [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) · [三个案例](../.agents/skills/performance-analysis/references/evidence.md#三个可复用案例) | [基准入口](../benchmark/README.md#统一-cli) · [测量与正确性](testing.md#测试与性能评估) |
+| 分析慢操作、性能回归或模块基准 | [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) · [探查与恢复](../.agents/skills/performance-analysis/references/workflow.md) · [三个案例](../.agents/skills/performance-analysis/references/evidence.md#三个可复用案例) | [基准入口](../tests/performance/README.md#按模块运行) · [测量与正确性](testing.md#测试与性能评估) |
 | 设计用户可见操作 | [默认展示与确认](product.md#默认展示与确认) · [页面复用](frontend/components.md#组件复用顺序) | [交互设计](feature-design.md#03-工作台交互) · [视觉验收](frontend/design.md#视觉验收) |
-| 管理脚本、实验与发行 | [脚本入口](../scripts/README.md) | [开发产物](development.md#开发产物管理) · [性能实验](../benchmark/README.md) · [发行边界](development.md#发行与安装) |
+| 管理脚本、实验与发行 | [脚本入口](../scripts/README.md) | [开发产物](development.md#开发产物管理) · [性能实验](../tests/performance/README.md) · [发行边界](development.md#发行与安装) |
 
 ## 文档维护
 

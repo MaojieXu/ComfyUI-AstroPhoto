@@ -6,7 +6,7 @@ export type ChangeScope = 'equipment' | 'library'
 
 interface RuntimeHandlers {
   currentStorage(): Extract<RequestTarget, { scope: 'storage' }> | undefined
-  changed(scope: ChangeScope): void
+  changed(scope: ChangeScope, mediaType?: 'image'): void
   checkIdentity(): void
   disconnected(): void
   reconnected(): void
@@ -28,7 +28,8 @@ export function subscribeRuntimeEvents(api: HostEvents, handlers: RuntimeHandler
       handlers.checkIdentity()
       return
     }
-    handlers.changed(scope)
+    if (scope === 'library' && detail.media_type === 'image') handlers.changed(scope, 'image')
+    else handlers.changed(scope)
   }
 
   function onDisconnect() {

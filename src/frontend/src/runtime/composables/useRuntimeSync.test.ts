@@ -10,6 +10,22 @@ async function setup() {
   return { api, sync: useRuntimeSync(api, owner) }
 }
 
+it('limits image hints to images and unfiltered consumers, keeping generic changes global', async () => {
+  const { api, sync } = await setup()
+  const reads = (['image', 'sequence', 'video', undefined] as const).map(mediaType => {
+    const read = vi.fn(async () => [])
+    sync.observe('library', read, { mediaType }).setVisible(true)
+    return read
+  })
+  const counts = () => reads.map(read => read.mock.calls.length)
+  await vi.waitFor(() => expect(counts()).toEqual([1, 1, 1, 1]))
+  api.change({ ...resourceChange(), scope: 'library', media_type: 'image' })
+  await vi.waitFor(() => expect(counts()).toEqual([2, 1, 1, 2]))
+  api.change({ ...resourceChange(), scope: 'library' })
+  await vi.waitFor(() => expect(counts()).toEqual([3, 2, 2, 3]))
+  sync.dispose()
+})
+
 it('coalesces bursts and keeps the last change even during the trailing read', async () => {
   const { api, sync } = await setup()
   const reads = [deferred<number>(), deferred<number>(), deferred<number>()]
