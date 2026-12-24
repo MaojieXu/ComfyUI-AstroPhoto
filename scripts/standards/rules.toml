@@ -34,6 +34,7 @@ cv2 = "cv"
 "logging.Handler" = ["emit", "close"]
 "threading.Event" = ["set"]
 "io.BytesIO" = ["read"]
+"io.BufferedWriter" = ["write", "seek"]
 "concurrent.futures.ThreadPoolExecutor" = ["submit"]
 
 # Pre-existing published names only. Owner paths include the enclosing function, if present.
