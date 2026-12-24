@@ -16,7 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from tests.support.host.environment import E2E, HTTP_PORT, MCP_PORT, MCP_URL, PROJECT
 from tests.support.host.environment import LOOPBACK as HOST
-from tests.support.postgres import connection
+from tests.support.postgres import open_postgres_connection
 
 WEB = Path("host/custom_nodes/isolated/web")
 ASSETS = ("main.js", "assets/main.css")
@@ -129,8 +129,8 @@ async def operate(run: Path, action: str, value: str | None, version: int | None
             payload = {"name": "probe_set", "arguments": {"value": value, "expected_version": version}}
         result = await client.call_tool("call_tool", payload, raise_on_error=False)
         evidence.update(request=payload, is_error=result.is_error, result=json.loads(result.content[0].text))
-    with connection(run / ".astrophoto") as db:
-        current = db.execute("SELECT instance_id FROM storage_identity WHERE id=1").fetchone()[0]
+    with open_postgres_connection(run / ".astrophoto") as db:
+        current = db.execute("SELECT library_instance_id FROM storage_identity WHERE library_identity_id=1").fetchone()[0]
         if current != target["instance"]:
             raise RuntimeError("Database identity changed")
         record = db.execute("SELECT value,row_version FROM harness.probe WHERE id=1").fetchone()

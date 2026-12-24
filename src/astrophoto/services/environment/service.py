@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ...core.config import RuntimeSettingsManager
 from ...core.config.preferences import RuntimePreferenceFile, RuntimePreferenceSettings
 from ...core.errors.exceptions import AstroPhotoError
-from ...database.repositories.assets.queries import registered_bytes
+from ...database.repositories.assets.queries import read_registered_size_bytes
 from ...schemas.environment import EnvironmentDetails, EnvironmentPatch, EnvironmentResult
 from ...storage.library.layout import StorageLayout, can_initialize
 from ...storage.library.postgres import validate_postgres
@@ -85,8 +85,8 @@ class Environment:
         server = None
         if media:
             try:
-                with media.database.read() as session:
-                    storage["registered"] = registered_bytes(session)
+                with media.database.open_read_session() as session:
+                    storage["registered"] = read_registered_size_bytes(session)
                     server = session.execute(
                         text("SELECT current_setting(\x27server_version\x27), pg_database_size(current_database())")
                     ).one()

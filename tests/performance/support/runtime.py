@@ -101,7 +101,7 @@ class InlineRunner:
 
     @contextmanager
     def acquire_storage(self):
-        yield StorageBinding(self.database.instance_id, object())
+        yield StorageBinding(self.database.library_instance_id, object())
 
     def submit(self, operation_id, work) -> None:
         self.jobs[operation_id] = work

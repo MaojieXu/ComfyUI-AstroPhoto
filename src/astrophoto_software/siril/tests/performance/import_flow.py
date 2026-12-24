@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 from perf_resources import Sampler
 from perf_tree import cli, read, save
-from tests.support.postgres import connection as inspect_library
+from tests.support.postgres import open_postgres_connection as inspect_library
 
 here = Path(__file__).resolve().parent
 root = here.parents[4]
@@ -160,7 +160,7 @@ def recover(folder, expanded):
     data = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
     with inspect_library(data) as db:
         count = db.execute("select count(*) from assets").fetchone()[0]
-        status = db.execute("select status from asset_operations where kind='import'").fetchall()
+        status = db.execute("select media_operation_status from asset_operations where media_operation_kind='import'").fetchall()
     if count != 1 or status != [("completed",)]:
         raise AssertionError((count, status))
     files = list(data.rglob("*.npy"))

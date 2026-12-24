@@ -2,39 +2,36 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, Text, TypeDecorator
+from sqlalchemy import BigInteger, Text
 from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
-class WholeNumber(TypeDecorator[int]):
-    """Prevent PostgreSQL assignment casts from rounding fractional integers."""
+class DatabaseMappingBase(DeclarativeBase):
+    """Map integer columns to PostgreSQL big integers."""
 
-    impl = BigInteger
-    cache_ok = True
-
-    def process_bind_param(self, value, dialect):
-        """Reject fractions before the server can coerce them to a valid count."""
-        if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
-            raise ValueError("Expected an integer")
-        return value
+    type_annotation_map = {int: BigInteger}
 
 
-class Base(DeclarativeBase):
-    """Map integer columns to strict PostgreSQL whole numbers."""
-
-    type_annotation_map = {int: WholeNumber}
-
-
-def _utc_now() -> str:
+def _generate_utc_timestamp() -> str:
+    """Generate a sortable UTC timestamp with fixed microsecond precision."""
     return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _initial_update(context: DefaultExecutionContext) -> str:
-    # Reuse the row's creation instant, including for executemany inserts.
-    return context.get_current_parameters()["created_at_utc"]
+def _copy_creation_timestamp(insert_default_context: DefaultExecutionContext) -> str:
+    """Reuse each row's creation instant, including for bulk inserts.
+
+    Args:
+        insert_default_context: Current SQLAlchemy parameter set.
+
+    Returns:
+        The exact creation timestamp assigned to this row.
+    """
+    return insert_default_context.get_current_parameters()["created_at_utc"]
 
 
-class TimestampMixin:
-    created_at_utc: Mapped[str] = mapped_column(Text, default=_utc_now)
-    updated_at_utc: Mapped[str] = mapped_column(Text, default=_initial_update, onupdate=_utc_now)
+class RecordTimestampMixin:
+    """Keep creation time stable while recording the last ORM update."""
+
+    created_at_utc: Mapped[str] = mapped_column(Text, default=_generate_utc_timestamp)
+    updated_at_utc: Mapped[str] = mapped_column(Text, default=_copy_creation_timestamp, onupdate=_generate_utc_timestamp)

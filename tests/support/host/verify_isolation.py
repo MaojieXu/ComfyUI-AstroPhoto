@@ -25,7 +25,7 @@ from tests.support.host.environment import (
     child_command,
     prepare,
 )
-from tests.support.postgres import connection
+from tests.support.postgres import open_postgres_connection
 
 LOOPBACK = "127.0.0.1"
 PREFIX = "/api/astrophoto/v1"
@@ -40,8 +40,8 @@ def read(path):
 
 def database(root, *, formal=False):
     """Check the database identity of the isolated host."""
-    with connection(root) as db:
-        identity = db.execute("SELECT instance_id FROM storage_identity WHERE id=1").fetchone()[0]
+    with open_postgres_connection(root) as db:
+        identity = db.execute("SELECT library_instance_id FROM storage_identity WHERE library_identity_id=1").fetchone()[0]
         assert identity == read(root / "database/identity.json")["instance_id"]
         if formal:
             assert db.execute("SELECT count(*) FROM pg_tables WHERE tablename='probe'").fetchone()[0] == 0

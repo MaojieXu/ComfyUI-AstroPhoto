@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ....database.models.media_operations import AssetOperationItem
+from ....database.models.media_operations import MediaOperationItemRecord
 from ....domain.assets import AssetMediaType
 
 
@@ -28,14 +28,14 @@ class _OperationItemSnapshot:
     error: dict[str, object] | None
 
 
-def _operation_item_snapshot(item: AssetOperationItem) -> _OperationItemSnapshot:
+def _operation_item_snapshot(item: MediaOperationItemRecord) -> _OperationItemSnapshot:
     return _OperationItemSnapshot(
-        item.item_index,
-        item.unit_index,
-        item.asset_id,
-        item.file_id,
-        item.stage,
-        dict(item.intent) if item.intent is not None else None,
-        dict(item.result) if item.result is not None else None,
-        dict(item.error) if item.error is not None else None,
+        item.operation_item_index,
+        item.operation_unit_index,
+        item.media_asset_id,
+        item.managed_file_id,
+        item.media_operation_item_stage,
+        dict(item.media_operation_item_intent) if item.media_operation_item_intent is not None else None,
+        dict(item.operation_item_receipt) if item.operation_item_receipt is not None else None,
+        dict(item.media_operation_item_error) if item.media_operation_item_error is not None else None,
     )

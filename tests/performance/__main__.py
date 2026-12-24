@@ -37,7 +37,8 @@ def _select_scenarios(args: argparse.Namespace) -> list[Scenario]:
     if not target.is_file() or parts[0] == "support" or parts[1].startswith("test_"):
         raise SystemExit(f"Unknown performance module: {args.module}")
     module = import_module(f"tests.performance.{args.module}")
-    cases = getattr(module, "SCENARIOS", ())
+    scenario_export_name = "DATABASE_BENCHMARK_SCENARIOS" if parts[0] == "database" else "SCENARIOS"
+    cases = getattr(module, scenario_export_name, ())
     selected = [case for case in cases if not args.scenario or case.id == args.scenario]
     if not selected or len({case.id for case in selected}) != len(selected):
         raise SystemExit("Missing or duplicate scenario in the selected module")

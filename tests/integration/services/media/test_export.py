@@ -6,8 +6,8 @@ from sqlalchemy import select
 from tests.support.media import create_asset_file, create_two_frame_sequence, mark_unconfirmed
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database.models.assets import Asset, ManagedFile
-from astrophoto.database.models.media_operations import AssetOperationItem
+from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
+from astrophoto.database.models.media_operations import MediaOperationItemRecord
 from astrophoto.schemas.assets import DeleteInput
 from astrophoto.schemas.media import (
     AppendTarget,
@@ -30,9 +30,11 @@ from astrophoto.services.media.runner import OperationControl
 from astrophoto.storage.media import reading as media_reading
 
 
-def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_limit(make_media, database, tmp_path, fits_probe):
+def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_limit(
+    make_media, isolated_transaction_manager, tmp_path, fits_probe
+):
     service, runner = make_media(RuntimeMediaSettings(max_plan_items=2))
-    asset_id, _, _, version, _ = create_two_frame_sequence(database, service)
+    asset_id, _, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, service)
     third = tmp_path / "third.fit"
     third.write_bytes(b"THIRD-FRAME!")
     plan = preview(
@@ -57,7 +59,7 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
         asset_id,
         ExportInput(expected_version=added.row_version, destination=target.destination, idempotency_key="export-three"),
     )
-    with patch.object(service.database, "write", wraps=service.database.write) as writes:
+    with patch.object(service.database, "open_write_transaction", wraps=service.database.open_write_transaction) as writes:
         runner.jobs.pop(exported.operation_id)(OperationControl(Event(), Event()))
     assert writes.call_count == 3 * 2 + 1  # Copying and progress per file, then completion.
     receipt = export_receipt(service, exported.operation_id)
@@ -86,17 +88,21 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
     deleted = delete(service, asset_id, request)
     assert deleted.deleted and deleted.managed_file_count == 3 and not deleted.cleanup_pending
     assert media_reading.inspect_asset_entries(service.files, "sequence", "Source") is None
-    with database.read() as session:
-        assert session.get(Asset, asset_id) is None
-        assert session.scalar(select(ManagedFile.id).where(ManagedFile.asset_id == asset_id)) is None
-        stages = session.scalars(select(AssetOperationItem.stage).where(AssetOperationItem.operation_id == deletion.operation_id))
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.get(MediaAssetRecord, asset_id) is None
+        assert session.scalar(select(ManagedFileRecord.managed_file_id).where(ManagedFileRecord.media_asset_id == asset_id)) is None
+        stages = session.scalars(
+            select(MediaOperationItemRecord.media_operation_item_stage).where(
+                MediaOperationItemRecord.media_operation_id == deletion.operation_id
+            )
+        )
         assert list(stages) == ["committed"] * 3
     assert {path.name: path.read_bytes() for path in output.iterdir()} == expected
 
 
-def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(make_media, database, tmp_path):
+def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(make_media, isolated_transaction_manager, tmp_path):
     service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(database, service.files)
+    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     destination_root = tmp_path / "exported"
     destination_root.mkdir()
     destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
@@ -119,16 +125,16 @@ def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(mak
     assert (destination_root / f"Source ({accepted.operation_id})" / "source.fit").read_bytes() == b"FITS-CONTENT"
 
 
-def test_export_rolls_back_item_and_progress_together(make_media, database, tmp_path, monkeypatch):
+def test_export_rolls_back_item_and_progress_together(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
     service, runner = make_media()
-    asset_id, _, _, version, _ = create_two_frame_sequence(database, service)
+    asset_id, _, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, service)
     output = tmp_path / "out"
     output.mkdir()
     target = export_destination(service, ExportDestinationInput(directory=str(output)))
     op = export_asset(
         service, asset_id, ExportInput(expected_version=version, destination=target.destination, idempotency_key="progress")
     ).operation_id
-    update = export.update_operation
+    update = export.update_media_operation
 
     def fail_second_progress(session, operation_id, changes):
         result = update(session, operation_id, changes)
@@ -137,22 +143,24 @@ def test_export_rolls_back_item_and_progress_together(make_media, database, tmp_
             raise OSError("progress write failed")
         return result
 
-    monkeypatch.setattr(export, "update_operation", fail_second_progress)
+    monkeypatch.setattr(export, "update_media_operation", fail_second_progress)
     runner.jobs[op](OperationControl(Event(), Event()))
     receipt = export_receipt(service, op)
     assert receipt.status == "partial"
     assert receipt.copied_count == receipt.processed == 1
     assert receipt.verified_bytes == len(b"FITS-CONTENT")
-    with database.read() as session:
-        assert session.get(AssetOperationItem, (op, 0)).stage == "committed"
-        second = session.get(AssetOperationItem, (op, 1))
-        assert second.stage == "copying" and not second.result
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.get(MediaOperationItemRecord, (op, 0)).media_operation_item_stage == "committed"
+        second = session.get(MediaOperationItemRecord, (op, 1))
+        assert second.media_operation_item_stage == "copying" and not second.operation_item_receipt
     assert list(output.iterdir()) == []
 
 
-def test_published_export_can_be_verified_after_first_completion_write_fails(make_media, database, tmp_path, monkeypatch):
+def test_published_export_can_be_verified_after_first_completion_write_fails(
+    make_media, isolated_transaction_manager, tmp_path, monkeypatch
+):
     service, runner = make_media()
-    asset_id, _, version = create_asset_file(database, service.files)
+    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files)
     destination = tmp_path / "published"
     destination.mkdir()
     directory = ExportDestinationInput(directory=str(destination))
@@ -163,7 +171,7 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(mak
     operation_id = accepted.operation_id
     output = destination / f"Source ({operation_id})"
     published = output / "source.fit"
-    update = operations.update_operation
+    update = operations.update_media_operation
     failed = False
 
     def fail_first_completion(session, current_id, changes):
@@ -175,7 +183,7 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(mak
             raise OSError("completion write failed after publication")
         return result
 
-    monkeypatch.setattr(operations, "update_operation", fail_first_completion)
+    monkeypatch.setattr(operations, "update_media_operation", fail_first_completion)
     runner.jobs.pop(operation_id)(OperationControl(Event(), Event()))
     receipt = export_receipt(service, operation_id)
     assert failed and receipt.operation_id == operation_id
@@ -195,9 +203,11 @@ def test_published_export_can_be_verified_after_first_completion_write_fails(mak
     assert published.read_bytes() == b"FITS-CONTENT"
 
 
-def test_export_verification_after_restart_requires_recorded_copy_even_for_identical_content(make_media, database, tmp_path):
+def test_export_verification_after_restart_requires_recorded_copy_even_for_identical_content(
+    make_media, isolated_transaction_manager, tmp_path
+):
     service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(database, service.files)
+    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     destination_root = tmp_path / "original-export"
     destination_root.mkdir()
     initial_destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
@@ -232,9 +242,9 @@ def test_export_verification_after_restart_requires_recorded_copy_even_for_ident
     assert (output / "source.fit").read_bytes() == b"FITS-CONTENT"
 
 
-def test_export_verification_rejects_identical_replacement_and_never_reexports(make_media, database, tmp_path):
+def test_export_verification_rejects_identical_replacement_and_never_reexports(make_media, isolated_transaction_manager, tmp_path):
     service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(database, service.files)
+    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     destination_root = tmp_path / "unknown-export"
     destination_root.mkdir()
     initial_destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
@@ -273,9 +283,9 @@ def test_export_verification_rejects_identical_replacement_and_never_reexports(m
     assert media_reading.source_fingerprint(published) == replacement
 
 
-def test_cancelled_export_never_publishes_final_directory(make_media, database, tmp_path, monkeypatch):
+def test_cancelled_export_never_publishes_final_directory(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
     service, runner = make_media()
-    asset_id, _, version = create_asset_file(database, service.files)
+    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files)
     destination = tmp_path / "out"
     destination.mkdir()
     target = export_destination(service, ExportDestinationInput(directory=str(destination)))
@@ -297,11 +307,11 @@ def test_cancelled_export_never_publishes_final_directory(make_media, database, 
     assert list(destination.iterdir()) == []
 
 
-def test_external_cleanup_pending_does_not_own_source(make_media, database, tmp_path, monkeypatch):
+def test_external_cleanup_pending_does_not_own_source(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
     from pathlib import Path
 
     runtime, runner = make_media()
-    asset_id, _, version = create_asset_file(database, runtime.files)
+    asset_id, _, version = create_asset_file(isolated_transaction_manager, runtime.files)
     output = tmp_path / "out"
     output.mkdir()
     token = export_destination(runtime, ExportDestinationInput(directory=str(output)))
@@ -334,19 +344,21 @@ def test_external_cleanup_pending_does_not_own_source(make_media, database, tmp_
     assert list(output.rglob("source.fit"))
 
 
-def test_export_admission_checks_identity_outside_write_transaction(make_media, database, database_path, tmp_path, monkeypatch):
-    from astrophoto.database.engine import create_database_engine
+def test_export_admission_checks_identity_outside_write_transaction(
+    make_media, isolated_transaction_manager, application_database_endpoint, tmp_path, monkeypatch
+):
+    from astrophoto.database.connection.engine import create_database_engine
     from astrophoto.storage.media import identity
 
     runtime, _ = make_media()
-    asset_id, _, _, version, _ = create_two_frame_sequence(database, runtime)
+    asset_id, _, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, runtime)
     destination = export_destination(runtime, ExportDestinationInput(directory=str(tmp_path)))
     reads = []
     original = identity.file_identity
 
     def track(path, **kwargs):
         """Track the transaction state during identity verification."""
-        engine = create_database_engine(database_path)
+        engine = create_database_engine(application_database_endpoint)
         try:
             with engine.begin() as other:
                 blocked = not other.exec_driver_sql("SELECT pg_try_advisory_xact_lock(1095980111)").scalar_one()

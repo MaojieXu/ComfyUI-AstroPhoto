@@ -8,7 +8,7 @@ def test_unconnected_dependencies(monkeypatch):
     assert not snapshot.available and not snapshot.postgres_connected and not snapshot.zarr_connected
     assert snapshot.database_bytes is None and snapshot.media_path is None
     assert all(item.status == "ready" for item in snapshot.dependencies), snapshot.dependencies
-    monkeypatch.setattr(diagnostics, "resolve_tools", lambda: (_ for _ in ()).throw(FileNotFoundError("private-path")))
+    monkeypatch.setattr(diagnostics, "resolve_postgres_tools", lambda: (_ for _ in ()).throw(FileNotFoundError("private-path")))
     broken = diagnostics.inspect_storage(None)
     assert broken.dependencies[0].status == "broken"
     assert "private-path" not in broken.model_dump_json()

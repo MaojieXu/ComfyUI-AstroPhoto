@@ -1,24 +1,24 @@
-"""Import every mapped model here before creation and inspection use Base.metadata.
+"""Register every mapped table before creating or inspecting the catalog.
 
 Registration must not depend on HTTP, MCP or a later repository import.
 """
 
-from .assets import Asset, AssetSource, ManagedFile
-from .base import Base, TimestampMixin
-from .equipment import Equipment, EquipmentSetup, EquipmentSetupMember
-from .identity import StorageIdentity
-from .media_operations import AssetOperation, AssetOperationItem
+from .assets import AssetSourceRecord, ManagedFileRecord, MediaAssetRecord
+from .base import DatabaseMappingBase, RecordTimestampMixin
+from .equipment import EquipmentProfileRecord, EquipmentSetupLinkRecord, EquipmentSetupRecord
+from .identity import LibraryIdentityRecord
+from .media_operations import MediaOperationItemRecord, MediaOperationRecord
 
 __all__ = [
-    "Asset",
-    "AssetOperation",
-    "AssetOperationItem",
-    "AssetSource",
-    "Base",
-    "Equipment",
-    "EquipmentSetup",
-    "EquipmentSetupMember",
-    "ManagedFile",
-    "StorageIdentity",
-    "TimestampMixin",
+    "MediaAssetRecord",
+    "MediaOperationRecord",
+    "MediaOperationItemRecord",
+    "AssetSourceRecord",
+    "DatabaseMappingBase",
+    "EquipmentProfileRecord",
+    "EquipmentSetupRecord",
+    "EquipmentSetupLinkRecord",
+    "ManagedFileRecord",
+    "LibraryIdentityRecord",
+    "RecordTimestampMixin",
 ]

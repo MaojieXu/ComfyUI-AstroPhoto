@@ -112,7 +112,7 @@ async def inspect_host(mode, root):
 def status_window(root, evidence, mode):
     """Verify host readiness and library identity during the observation window."""
     from server import PromptServer
-    from tests.support.postgres import connection
+    from tests.support.postgres import open_postgres_connection
 
     from astrophoto.core.filesystem.operations import write_atomic_json
     from astrophoto.host.extension import _APPLICATION
@@ -121,8 +121,8 @@ def status_window(root, evidence, mode):
     probe = mode in PROBE_MODES
     seconds = 0 if mode == "status" else 600
     try:
-        with connection(root) as db:
-            identity = db.execute("SELECT instance_id FROM storage_identity WHERE id=1").fetchone()[0]
+        with open_postgres_connection(root) as db:
+            identity = db.execute("SELECT library_instance_id FROM storage_identity WHERE library_identity_id=1").fetchone()[0]
         manifest = json.loads((root / "database/identity.json").read_text(encoding="utf-8"))
         assert identity == manifest["instance_id"] == evidence["instance"]
         conn = http.client.HTTPConnection(*ADDRESS, timeout=5)

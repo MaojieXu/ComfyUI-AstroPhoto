@@ -14,7 +14,7 @@ from pydantic import MISSING, TypeAdapter
 from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
-from ...database.repositories.equipment.queries import PageKey
+from ...database.repositories.equipment.queries import EquipmentPageCursor
 from ...domain.equipment import name_key
 from ...schemas.common import ResourceId
 from ...schemas.equipment import EquipmentListInput
@@ -84,7 +84,7 @@ class EquipmentTokens:
             raise ValueError("Invalid signature")
         return payload
 
-    def _cursor(self, purpose: str, scope: tuple, key: PageKey | int | None) -> str | None:
+    def _cursor(self, purpose: str, scope: tuple, key: EquipmentPageCursor | int | None) -> str | None:
         if key is None:
             return None
         payload = base64.urlsafe_b64encode(json.dumps(key, ensure_ascii=False).encode()).decode("ascii")
@@ -99,10 +99,10 @@ class EquipmentTokens:
                 ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"after": "invalid_cursor"}}
             ) from None
 
-    def list_cursor(self, query: ListInput, key: PageKey | None) -> str | None:
+    def list_cursor(self, query: ListInput, key: EquipmentPageCursor | None) -> str | None:
         return self._cursor("list", _list_scope(query), key)
 
-    def list_key(self, query: ListInput) -> PageKey | None:
+    def list_key(self, query: ListInput) -> EquipmentPageCursor | None:
         if query.after is MISSING:
             return None
         return self._read_cursor("list", _list_scope(query), query.after, _PAGE)

@@ -277,9 +277,9 @@ class SQLInstrumentation:
     def active(self, database: Any | None = None) -> Iterator[None]:
         """Track database activity only during the measured interval."""
         if database is not None:
-            self.attach_engine(database._reader, "read")
-            self.attach_engine(database._writer, "write")
-        original_callback = getattr(database, "_on_change", None) if database is not None else None
+            self.attach_engine(database._database_read_engine, "read")
+            self.attach_engine(database._database_write_engine, "write")
+        original_callback = getattr(database, "_database_change_listener", None) if database is not None else None
         if database is not None and original_callback is not None:
 
             def profiled_callback(scope: Any) -> Any:
@@ -290,7 +290,7 @@ class SQLInstrumentation:
                 ):
                     return original_callback(scope)
 
-            database._on_change = profiled_callback
+            database._database_change_listener = profiled_callback
         original_execute = Session.execute
         original_scalars = Session.scalars
         original_flush = Session.flush
@@ -338,7 +338,7 @@ class SQLInstrumentation:
                 yield
         finally:
             if database is not None and original_callback is not None:
-                database._on_change = original_callback
+                database._database_change_listener = original_callback
             self.detach_engines()
 
 

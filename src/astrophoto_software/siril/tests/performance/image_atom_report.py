@@ -14,7 +14,7 @@ from astropy.io import fits
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from tests.support.postgres import connection as inspect_library
+from tests.support.postgres import open_postgres_connection as inspect_library
 
 ROOT = Path(__file__).resolve().parents[5]
 
@@ -52,9 +52,9 @@ def collect(label, original):
     home = work / "custom_nodes" / ROOT.name / ".artifact/image-demo/.astrophoto"
     with inspect_library(home) as connection:
         assert connection.execute("select count(*) from assets").fetchone() == (1,)
-        assert connection.execute("select file_format,size_bytes,position,sample_type from managed_files").fetchall() == [
-            ("npy", 133252992, 0, "float32")
-        ]
+        assert connection.execute(
+            "select managed_file_format,managed_file_size_bytes,managed_file_position,managed_file_sample_type from managed_files"
+        ).fetchall() == [("npy", 133252992, 0, "float32")]
     registered = list(home.rglob("*.npy"))
     assert len(registered) == 1 and not list(home.rglob("*.fit*"))
     matrix = np.load(registered[0], mmap_mode="r", allow_pickle=False)
@@ -215,7 +215,7 @@ def collect(label, original):
         data_time = line("_BudgetedWriter.write", "self._stream.write", "NPY stream writes")
         add("NPY serialization and checks", save_time - data_time, kind="residual")
         line("write_stage", "os.fsync", "NPY fsync")
-        line("_publish_image_batch", "runtime.database.write()", "operation transaction boundaries")
+        line("_publish_image_batch", "runtime.database.open_write_transaction()", "operation transaction boundaries")
         for name in ("UploadWriter.write", "_BudgetedWriter.write"):
             items = buckets[name]
             files.append([label, name, len(items), sum(x[6] for x in items), sum(x[1] - x[0] for x in items) / 1e6])

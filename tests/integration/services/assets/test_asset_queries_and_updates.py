@@ -9,9 +9,9 @@ from astrophoto.core.config import RuntimeDatabaseSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.receipts import CommittedWriteReceipt
-from astrophoto.database import Database
-from astrophoto.database.models.assets import Asset, ManagedFile
-from astrophoto.database.models.equipment import Equipment
+from astrophoto.database import DatabaseTransactionManager
+from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
+from astrophoto.database.models.equipment import EquipmentProfileRecord
 from astrophoto.domain.equipment import name_key
 from astrophoto.schemas.assets import AssetPatch, AssetQuery
 from astrophoto.services.assets.service import AssetService
@@ -39,14 +39,24 @@ def test_asset_detail_preserves_media_type_and_file_count(asset_service, asset_f
     ]
 
 
-def test_camera_filter_returns_only_assets_with_selected_camera(database, asset_service, asset_factory):
-    with database.write() as tx:
-        first_camera = Equipment(name="Camera A", name_key=name_key("Camera A"), equipment_type="camera", product_name="Model")
-        second_camera = Equipment(name="Camera B", name_key=name_key("Camera B"), equipment_type="camera", product_name="Model")
-        tx.session.add_all([first_camera, second_camera])
-        tx.session.flush()
-        first_camera_id = first_camera.id
-        second_camera_id = second_camera.id
+def test_camera_filter_returns_only_assets_with_selected_camera(isolated_transaction_manager, asset_service, asset_factory):
+    with isolated_transaction_manager.open_write_transaction() as tx:
+        first_camera = EquipmentProfileRecord(
+            equipment_profile_name="Camera A",
+            equipment_name_key=name_key("Camera A"),
+            equipment_profile_equipment_type="camera",
+            equipment_profile_product_name="Model",
+        )
+        second_camera = EquipmentProfileRecord(
+            equipment_profile_name="Camera B",
+            equipment_name_key=name_key("Camera B"),
+            equipment_profile_equipment_type="camera",
+            equipment_profile_product_name="Model",
+        )
+        tx.database_write_session.add_all([first_camera, second_camera])
+        tx.database_write_session.flush()
+        first_camera_id = first_camera.equipment_profile_id
+        second_camera_id = second_camera.equipment_profile_id
     selected_id = asset_factory(name="Selected", camera_id=first_camera_id)
     asset_factory(name="Other", camera_id=second_camera_id)
     asset_factory(name="Unspecified")
@@ -72,47 +82,47 @@ def test_stale_metadata_update_preserves_first_commit(asset_service, asset_facto
     assert current.notes == "First writer"
 
 
-def test_simultaneous_same_version_updates_commit_once(database_path, tmp_path):
-    database = Database(
-        database_path,
-        instance_id="first",
-        settings=RuntimeDatabaseSettings(lock_timeout_seconds=3),
+def test_simultaneous_same_version_updates_commit_once(application_database_endpoint, tmp_path):
+    database = DatabaseTransactionManager(
+        application_database_endpoint,
+        library_instance_id="first",
+        database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=3),
     )
     storage_root = tmp_path / "concurrent-storage"
     storage_root.mkdir()
     files = ManagedMediaFiles(StorageLayout(storage_root))
-    service = AssetService(database, AssetTokens("phase2-concurrency", database.instance_id), files)
+    service = AssetService(database, AssetTokens("phase2-concurrency", database.library_instance_id), files)
     try:
         directory = media_directories.create_asset_directory(files, "image", "Concurrent")
         source = directory / "frame.fit"
         source.write_bytes(b"fits-frame")
         identity = media_reading.inspect(files, files.asset_relative_key("image", "Concurrent", source.name))
-        with database.write() as tx:
-            asset = Asset(
-                media_type="image",
-                origin="imported",
-                name="Concurrent",
-                name_key=name_key("Concurrent"),
-                role="capture",
-                frame_type="light",
-                is_calibrated=False,
+        with database.open_write_transaction() as tx:
+            asset = MediaAssetRecord(
+                asset_media_type="image",
+                media_asset_origin="imported",
+                media_asset_name="Concurrent",
+                asset_name_key=name_key("Concurrent"),
+                media_asset_role="capture",
+                asset_frame_type="light",
+                is_asset_calibrated=False,
             )
-            tx.session.add(asset)
-            tx.session.flush()
-            asset_id = asset.id
-            tx.session.add(
-                ManagedFile(
-                    asset_id=asset_id,
-                    position=0,
-                    original_filename=source.name,
-                    stored_filename=source.name,
+            tx.database_write_session.add(asset)
+            tx.database_write_session.flush()
+            asset_id = asset.media_asset_id
+            tx.database_write_session.add(
+                ManagedFileRecord(
+                    media_asset_id=asset_id,
+                    managed_file_position=0,
+                    managed_file_original_filename=source.name,
+                    managed_file_stored_filename=source.name,
                     stored_name_key=source.name.casefold(),
-                    file_format="fits",
-                    size_bytes=identity.size_bytes,
-                    pixel_representation="mono",
-                    registered_fingerprint=identity.as_json(),
-                    media_properties={},
-                    conversion={"source_format": "fits", "conversion_method": "copy"},
+                    managed_file_format="fits",
+                    managed_file_size_bytes=identity.size_bytes,
+                    managed_file_pixel_representation="mono",
+                    managed_file_registered_fingerprint=identity.as_json(),
+                    managed_file_media_properties={},
+                    managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
                 )
             )
 
@@ -137,4 +147,4 @@ def test_simultaneous_same_version_updates_commit_once(database_path, tmp_path):
         assert current.row_version == committed[0].confirmed_write_result.row_version == 2
         assert current.notes == committed[0].confirmed_write_result.notes
     finally:
-        database.close()
+        database.close_database_engines()

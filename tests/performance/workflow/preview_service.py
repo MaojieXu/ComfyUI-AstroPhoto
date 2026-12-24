@@ -16,7 +16,7 @@ from tests.performance.support.media import create_media, import_inline
 from tests.performance.support.scenario import Scenario, ScenarioContext
 
 from astrophoto.core.config.preferences import RuntimePreviewSettings
-from astrophoto.database.models import ManagedFile
+from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.assets.preview import AssetPreviewService
 from astrophoto.services.media.pixels import PixelFrame
@@ -47,17 +47,23 @@ def _prepared_assets(root: Path, sources: list[Path]):
     _plan, receipt, _operation_id = import_inline(media, request, f"preview-setup-{root.name}")
     assert receipt.status == "completed"
     assets = []
-    with media.database.read() as session:
+    with media.database.open_read_session() as session:
         for created in receipt.created:
             detail = media.runtime.assets.get(created.asset_id)
             file_id = session.scalar(
-                select(ManagedFile.id).where(ManagedFile.asset_id == detail.id).order_by(ManagedFile.position).limit(1)
+                select(ManagedFileRecord.managed_file_id)
+                .where(ManagedFileRecord.media_asset_id == detail.id)
+                .order_by(ManagedFileRecord.managed_file_position)
+                .limit(1)
             )
             relative = media.runtime.files.asset_relative_key(
                 "image",
                 detail.name,
                 session.scalar(
-                    select(ManagedFile.stored_filename).where(ManagedFile.asset_id == detail.id).order_by(ManagedFile.position).limit(1)
+                    select(ManagedFileRecord.managed_file_stored_filename)
+                    .where(ManagedFileRecord.media_asset_id == detail.id)
+                    .order_by(ManagedFileRecord.managed_file_position)
+                    .limit(1)
                 ),
             )
             assets.append(

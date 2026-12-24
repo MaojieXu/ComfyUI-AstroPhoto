@@ -14,11 +14,11 @@ from threading import Event
 import av
 import numpy as np
 from sqlalchemy import select
-from tests.performance.support.postgres import BenchmarkDatabase
+from tests.performance.support.postgres import BenchmarkDatabaseManager
 from tests.performance.support.runtime import InlineRunner
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database.models import ManagedFile
+from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.media import MediaRuntime
@@ -100,7 +100,7 @@ def verify(source, output, case):
 
 def run(root, source, case, plain):
     """Run the isolated SER import benchmark."""
-    db = BenchmarkDatabase()
+    db = BenchmarkDatabaseManager()
     storage = root / ".astrophoto"
     storage.mkdir()
     files = ManagedMediaFiles(StorageLayout(storage))
@@ -135,11 +135,11 @@ def run(root, source, case, plain):
                 assert asset.file_count == 1 and asset.media_type == "video"
             elapsed = time.perf_counter() - start
             cpu = time.process_time() - cpu
-        with db.read() as session:
-            file = session.scalars(select(ManagedFile)).one()
-            final = files.asset_directory("video", asset.name) / file.stored_filename
+        with db.open_read_session() as session:
+            file = session.scalars(select(ManagedFileRecord)).one()
+            final = files.asset_directory("video", asset.name) / file.managed_file_stored_filename
             verify(source, final, case)
-            assert file.size_bytes == final.stat().st_size
+            assert file.managed_file_size_bytes == final.stat().st_size
             return dict(
                 **stats.metrics(),
                 case=case,
@@ -147,11 +147,11 @@ def run(root, source, case, plain):
                 total=elapsed,
                 cpu=cpu,
                 input_bytes=source.stat().st_size,
-                output_bytes=file.size_bytes,
+                output_bytes=file.managed_file_size_bytes,
                 fps=CASES[case][-1] / elapsed,
             )
     finally:
-        db.close()
+        db.close_benchmark_database()
 
 
 def main():

@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.receipts import CommittedWriteReceipt
-from ...database.models import Equipment
-from ...database.repositories.assets.equipment import equipment_usage
-from ...database.repositories.equipment.devices import list_devices
-from ...database.repositories.equipment.usage import count_setup_references, list_equipment_usage, list_setup_references
-from ...database.session import ChangeScope, Database
+from ...database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
+from ...database.models import EquipmentProfileRecord
+from ...database.repositories.assets.equipment import get_equipment_asset_reference_count, list_equipment_usage_assets
+from ...database.repositories.equipment.devices import list_device_profile_page
+from ...database.repositories.equipment.references import get_setup_reference_count, list_equipment_reference_page, list_setup_references
 from ...domain.equipment import name_key
 from ...schemas.equipment import EquipmentCreate, EquipmentDetail, EquipmentListInput, EquipmentPage, EquipmentPatch
 from ...schemas.equipment_common import (
@@ -30,9 +30,9 @@ from .rules import resolve_specifications, type_change_allowed
 from .tokens import DeletionScope, EquipmentTokens
 
 
-def _deletion_facts(session: Session, item: Equipment) -> tuple[int, int, list[DeletionBlocker]]:
-    setup_count = count_setup_references(session, item.id)
-    asset_count = equipment_usage(session, item.equipment_type, item.id).total
+def _deletion_facts(session: Session, item: EquipmentProfileRecord) -> tuple[int, int, list[DeletionBlocker]]:
+    setup_count = get_setup_reference_count(session, item.equipment_profile_id)
+    asset_count = get_equipment_asset_reference_count(session, item.equipment_profile_equipment_type, item.equipment_profile_id)
     blockers: list[DeletionBlocker] = []
     if setup_count:
         blockers.append("equipment_setup")
@@ -43,134 +43,160 @@ def _deletion_facts(session: Session, item: Equipment) -> tuple[int, int, list[D
 
 @dataclass(frozen=True, slots=True)
 class EquipmentService:
-    database: Database
+    database: DatabaseTransactionManager
     tokens: EquipmentTokens
 
     def list(self, query: EquipmentListInput) -> EquipmentPage:
         after = self.tokens.list_key(query)
-        with self.database.read() as session:
-            page = list_devices(
+        with self.database.open_read_session() as session:
+            page = list_device_profile_page(
                 session,
-                keyword=query.q,
-                exact_name=None if query.exact_name is MISSING else query.exact_name,
-                equipment_type=None if query.type is MISSING else query.type,
-                status=None if query.status == "all" else query.status,
-                sort=query.sort,
-                direction=query.direction,
-                after=after,
-                limit=query.limit,
+                search_keyword_text=query.q,
+                exact_profile_name=None if query.exact_name is MISSING else query.exact_name,
+                device_equipment_type=None if query.type is MISSING else query.type,
+                profile_status_filter=None if query.status == "all" else query.status,
+                profile_sort_field=query.sort,
+                profile_sort_direction=query.direction,
+                after_page_cursor=after,
+                requested_page_item_count=query.limit,
             )
             return EquipmentPage(
-                items=[equipment_summary(item) for item in page.items],
-                total=page.total,
-                next_cursor=self.tokens.list_cursor(query, page.next_key),
+                items=[equipment_summary(item) for item in page.page_item_records],
+                total=page.matched_record_count,
+                next_cursor=self.tokens.list_cursor(query, page.next_page_cursor),
             )
 
     def get(self, equipment_id: int | str) -> EquipmentDetail:
-        with self.database.read() as session:
-            item = require_profile(session, Equipment, equipment_id)
-            return equipment_detail(item, list_setup_references(session, item.id))
+        with self.database.open_read_session() as session:
+            item = require_profile(session, EquipmentProfileRecord, equipment_id)
+            return equipment_detail(item, list_setup_references(session, item.equipment_profile_id))
 
     def create(self, data: EquipmentCreate) -> CommittedWriteReceipt:
-        item = Equipment(
-            name=data.name,
-            name_key=name_key(data.name),
-            equipment_type=data.equipment_type,
-            product_name=data.product_name,
-            notes=data.notes,
-            specifications={} if data.specifications is MISSING else data.specifications.model_dump(),
+        item = EquipmentProfileRecord(
+            equipment_profile_name=data.name,
+            equipment_name_key=name_key(data.name),
+            equipment_profile_equipment_type=data.equipment_type,
+            equipment_profile_product_name=data.product_name,
+            equipment_profile_notes=data.notes,
+            equipment_profile_specifications={} if data.specifications is MISSING else data.specifications.model_dump(),
         )
-        with self.database.write() as tx:
-            tx.session.add(item)
-            flush_profile(tx.session, Equipment)
+        with self.database.open_write_transaction() as tx:
+            tx.database_write_session.add(item)
+            flush_profile(tx.database_write_session, EquipmentProfileRecord)
             result = equipment_detail(item, [])
-            tx.reference = {"resource_id": item.id}
-            tx.changed(ChangeScope.EQUIPMENT)
-        return CommittedWriteReceipt(result, tx.reference)
+            tx.write_receipt_reference = {"resource_id": item.equipment_profile_id}
+            tx.register_change_scope(DatabaseChangeScope.EQUIPMENT)
+        return CommittedWriteReceipt(result, tx.write_receipt_reference)
 
     def update(self, equipment_id: int, data: EquipmentPatch) -> EquipmentDetail | CommittedWriteReceipt:
-        with self.database.write() as tx:
-            item = require_profile(tx.session, Equipment, equipment_id, expected_version=data.expected_version)
+        with self.database.open_write_transaction() as tx:
+            item = require_profile(tx.database_write_session, EquipmentProfileRecord, equipment_id, expected_version=data.expected_version)
             # Even unchanged requests exit through the transaction's commit boundary.
-            tx.reference = {"resource_id": item.id}
-            references = list_setup_references(tx.session, item.id)
-            kind = item.equipment_type if data.equipment_type is MISSING else data.equipment_type
-            if kind != item.equipment_type and not type_change_allowed(
+            tx.write_receipt_reference = {"resource_id": item.equipment_profile_id}
+            references = list_setup_references(tx.database_write_session, item.equipment_profile_id)
+            kind = item.equipment_profile_equipment_type if data.equipment_type is MISSING else data.equipment_type
+            if kind != item.equipment_profile_equipment_type and not type_change_allowed(
                 referenced=bool(references), has_history=item.first_used_at_utc is not None
             ):
                 raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "type_locked"})
-            specs = resolve_specifications(item.equipment_type, kind, item.specifications, data.specifications)
+            specs = resolve_specifications(
+                item.equipment_profile_equipment_type, kind, item.equipment_profile_specifications, data.specifications
+            )
 
             # Only explicitly writable fields participate, including for flat MCP inputs.
             if data.name is not MISSING:
-                item.name = data.name
-                item.name_key = name_key(data.name)
+                item.equipment_profile_name = data.name
+                item.equipment_name_key = name_key(data.name)
             if data.product_name is not MISSING:
-                item.product_name = data.product_name
+                item.equipment_profile_product_name = data.product_name
             if data.notes is not MISSING:
-                item.notes = data.notes
+                item.equipment_profile_notes = data.notes
             if data.status is not MISSING:
-                item.status = data.status
-            item.equipment_type = kind
-            item.specifications = specs
-            if not tx.session.is_modified(item, include_collections=False):
+                item.equipment_profile_status = data.status
+            item.equipment_profile_equipment_type = kind
+            item.equipment_profile_specifications = specs
+            if not tx.database_write_session.is_modified(item, include_collections=False):
                 return equipment_detail(item, references)
 
-            item.row_version += 1
-            flush_profile(tx.session, Equipment)
+            item.profile_row_version += 1
+            flush_profile(tx.database_write_session, EquipmentProfileRecord)
             result = equipment_detail(item, references)
-            tx.changed(ChangeScope.EQUIPMENT)
-        return CommittedWriteReceipt(result, tx.reference)
+            tx.register_change_scope(DatabaseChangeScope.EQUIPMENT)
+        return CommittedWriteReceipt(result, tx.write_receipt_reference)
 
     def usage(self, equipment_id: int | str, query: EquipmentUsageInput) -> UsagePage:
-        with self.database.read() as session:
-            device = require_profile(session, Equipment, equipment_id)
-            after = self.tokens.usage_key(device.id, query)
+        with self.database.open_read_session() as session:
+            device = require_profile(session, EquipmentProfileRecord, equipment_id)
+            after = self.tokens.usage_key(device.equipment_profile_id, query)
             # Finish setup pages first. Asset IDs and setup IDs may overlap.
             on_assets = isinstance(after, tuple)
-            page = list_equipment_usage(session, device.id, after=after if isinstance(after, int) else None, limit=query.limit)
-            items = [] if on_assets else [UsageItem(relation="equipment_setup", id=row.id, name=row.name) for row in page.items]
-            counts = {"equipment_setup": page.total}
-            key = None if on_assets else page.next_key
-            if query.relation is MISSING:
-                remaining = query.limit - len(items)
-                assets = equipment_usage(
-                    session, device.equipment_type, device.id, after=after[1] if isinstance(after, tuple) else None, limit=max(1, remaining)
+            if on_assets:
+                equipment_usage_items = []
+                usage_counts_by_relation = {"equipment_setup": get_setup_reference_count(session, device.equipment_profile_id)}
+                next_usage_cursor = None
+            else:
+                page = list_equipment_reference_page(
+                    session, device.equipment_profile_id, after_setup_id=after, requested_page_item_count=query.limit
                 )
-                if assets.total:
-                    counts["asset"] = assets.total
+                equipment_usage_items = [
+                    UsageItem(relation="equipment_setup", id=row.referenced_setup_id, name=row.referenced_setup_name)
+                    for row in page.page_item_records
+                ]
+                usage_counts_by_relation = {"equipment_setup": page.matched_record_count}
+                next_usage_cursor = page.next_page_cursor
+            if query.relation is MISSING:
+                remaining = query.limit - len(equipment_usage_items)
+                assets = list_equipment_usage_assets(
+                    session,
+                    device.equipment_profile_equipment_type,
+                    device.equipment_profile_id,
+                    after_asset_id=after[1] if isinstance(after, tuple) else None,
+                    maximum_item_count=max(1, remaining),
+                )
+                if assets.matched_record_count:
+                    usage_counts_by_relation["asset"] = assets.matched_record_count
                 if remaining:
-                    items.extend(UsageItem(relation="asset", id=row.id, name=row.name) for row in assets.items)
-                    if assets.next_key is not None:
-                        key = ("asset", assets.next_key)
-                elif key is None and assets.total:
-                    key = items[-1].id
-            return UsagePage(counts=counts, items=items, next_cursor=self.tokens.usage_cursor(device.id, query, key))
+                    equipment_usage_items.extend(
+                        UsageItem(relation="asset", id=row.media_asset_id, name=row.media_asset_name) for row in assets.page_item_records
+                    )
+                    if assets.next_page_cursor is not None:
+                        next_usage_cursor = ("asset", assets.next_page_cursor)
+                elif next_usage_cursor is None and assets.matched_record_count:
+                    next_usage_cursor = equipment_usage_items[-1].id
+            return UsagePage(
+                counts=usage_counts_by_relation,
+                items=equipment_usage_items,
+                next_cursor=self.tokens.usage_cursor(device.equipment_profile_id, query, next_usage_cursor),
+            )
 
     def deletion_impact(self, equipment_id: int | str) -> DeletionImpact:
-        with self.database.read() as session:
-            item = require_profile(session, Equipment, equipment_id)
+        with self.database.open_read_session() as session:
+            item = require_profile(session, EquipmentProfileRecord, equipment_id)
             setup_count, asset_count, blockers = _deletion_facts(session, item)
             # Only a device with no dependencies can receive a confirmation.
             return DeletionImpact(
-                id=item.id,
-                row_version=item.row_version,
+                id=item.equipment_profile_id,
+                row_version=item.profile_row_version,
                 allowed=not blockers,
                 blockers=blockers,
                 counts={"equipment_setup": setup_count, "asset": asset_count},
-                confirmation=MISSING if blockers else self.tokens.confirmation(DeletionScope("equipment", item.id, item.row_version)),
+                confirmation=MISSING
+                if blockers
+                else self.tokens.confirmation(DeletionScope("equipment", item.equipment_profile_id, item.profile_row_version)),
             )
 
     def delete(self, equipment_id: int, data: DeleteInput) -> CommittedWriteReceipt:
-        with self.database.write() as tx:
-            item = require_profile(tx.session, Equipment, equipment_id, expected_version=data.expected_version)
-            _, _, blockers = _deletion_facts(tx.session, item)
+        with self.database.open_write_transaction() as tx:
+            item = require_profile(tx.database_write_session, EquipmentProfileRecord, equipment_id, expected_version=data.expected_version)
+            _, _, blockers = _deletion_facts(tx.database_write_session, item)
             if blockers:
                 raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
-            self.tokens.verify_confirmation(DeletionScope("equipment", item.id, item.row_version), data.confirmation)
-            tx.session.delete(item)
-            tx.session.flush()
-            result = DeletedResource(id=item.id)
-            tx.reference = {"resource_id": item.id}
-            tx.changed(ChangeScope.EQUIPMENT)
-        return CommittedWriteReceipt(result, tx.reference)
+            self.tokens.verify_confirmation(
+                DeletionScope("equipment", item.equipment_profile_id, item.profile_row_version), data.confirmation
+            )
+            tx.database_write_session.delete(item)
+            tx.database_write_session.flush()
+            result = DeletedResource(id=item.equipment_profile_id)
+            tx.write_receipt_reference = {"resource_id": item.equipment_profile_id}
+            tx.register_change_scope(DatabaseChangeScope.EQUIPMENT)
+        return CommittedWriteReceipt(result, tx.write_receipt_reference)

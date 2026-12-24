@@ -17,7 +17,7 @@
 
 ## 按模块运行
 
-从仓库根运行。模块自行声明 SCENARIOS，无需集中注册。先列出 ID、规模及模式，再选择单项。省略 `--scenario` 会执行该模块的所有场景，包括可能需要额外授权的浏览器或宿主。
+从仓库根运行。数据库模块声明 DATABASE_BENCHMARK_SCENARIOS，其他模块声明 SCENARIOS。先列出 ID、规模及模式，再选择单项。省略 `--scenario` 会执行该模块的所有场景，包括可能需要额外授权的浏览器或宿主。
 
 ```powershell
 uv run --no-sync python -m pytest tests/performance/check_entrypoints.py tests/performance/support/check_measurement.py tests/unit/storage/test_import_transaction_audit.py -q

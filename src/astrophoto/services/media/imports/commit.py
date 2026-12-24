@@ -10,16 +10,16 @@ from pathlib import Path
 
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.repositories.assets import (
-    OperationCreate,
-    OperationItemCreate,
+from ....database.repositories.media_operations import (
+    MediaOperationInput,
+    MediaOperationItemInput,
     add_operation_items,
-    create_operation,
-    find_operation,
-    find_operation_by_preview,
-    get_operation,
-    update_operation,
-    update_operation_item,
+    create_media_operation,
+    find_media_operation,
+    find_media_operation_by_preview,
+    get_media_operation,
+    update_media_operation,
+    update_media_operation_item,
 )
 from ....domain.operations import OperationCallerScope, OperationPhase, OperationStatus
 from ....schemas.media import AcceptedOperation
@@ -48,13 +48,15 @@ def commit(
     on_scheduled: Callable[[Future[None]], None] | None = None,
 ) -> AcceptedOperation:
     with runtime._plans_lock:
-        with runtime.database.read() as session:
-            prior = find_operation(session, kind="import", caller_scope=caller_scope, idempotency_key=idempotency_key)
-            if prior is not None and prior.preview_id != preview_id:
+        with runtime.database.open_read_session() as session:
+            prior = find_media_operation(
+                session, media_operation_kind="import", operation_caller_scope=caller_scope, operation_idempotency_key=idempotency_key
+            )
+            if prior is not None and prior.media_operation_preview_id != preview_id:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
-            prior = prior or find_operation_by_preview(session, caller_scope, preview_id)
-            if prior is not None and (not _queue_blocked(prior) or (prior.receipt or {}).get("pending_retry")):
-                return AcceptedOperation(operation_id=prior.id, kind="import", status=prior.status)
+            prior = prior or find_media_operation_by_preview(session, caller_scope, preview_id)
+            if prior is not None and (not _queue_blocked(prior) or (prior.media_operation_receipt or {}).get("pending_retry")):
+                return AcceptedOperation(operation_id=prior.media_operation_id, kind="import", status=prior.media_operation_status)
         plan = _get_plan(runtime, preview_id)
         if plan.caller_scope != caller_scope:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
@@ -65,35 +67,35 @@ def commit(
         check_settings(plan, runtime.settings)
         digest = _plan_digest(plan)
         should_schedule = False
-        with runtime.database.write() as tx:
-            existing = find_operation_by_preview(tx.session, caller_scope, preview_id)
+        with runtime.database.open_write_transaction() as tx:
+            existing = find_media_operation_by_preview(tx.database_write_session, caller_scope, preview_id)
             if existing is not None:
-                operation_id = existing.id
-                if not _queue_blocked(existing) or (existing.receipt or {}).get("pending_retry"):
-                    return AcceptedOperation(operation_id=operation_id, kind="import", status=existing.status)
-                update_operation(tx.session, operation_id, {"status": "queued", "phase": "queued", "error": None})
+                operation_id = existing.media_operation_id
+                if not _queue_blocked(existing) or (existing.media_operation_receipt or {}).get("pending_retry"):
+                    return AcceptedOperation(operation_id=operation_id, kind="import", status=existing.media_operation_status)
+                update_media_operation(tx.database_write_session, operation_id, {"status": "queued", "phase": "queued", "error": None})
                 stage_keys = {
-                    index: items[0].intent["asset_stage_key"]
-                    for index, items in _import_units(tx.session, operation_id).items()
-                    if (items[0].intent or {}).get("asset_stage_key")
+                    index: items[0].media_operation_item_intent["asset_stage_key"]
+                    for index, items in _import_units(tx.database_write_session, operation_id).items()
+                    if (items[0].media_operation_item_intent or {}).get("asset_stage_key")
                 }
                 should_schedule = True
             else:
                 if plan.consumed_operation_id is not None:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
-                operation = create_operation(
-                    tx.session,
-                    OperationCreate(
-                        kind="import",
-                        caller_scope=caller_scope,
-                        idempotency_key=idempotency_key,
-                        request_digest=digest,
-                        preview_id=preview_id,
+                operation = create_media_operation(
+                    tx.database_write_session,
+                    MediaOperationInput(
+                        media_operation_kind="import",
+                        media_operation_caller_scope=caller_scope,
+                        media_operation_idempotency_key=idempotency_key,
+                        media_operation_request_digest=digest,
+                        preview_resource_id=preview_id,
                         target_asset_id=plan.append_target_id,
-                        total=len(plan.entries),
-                        status="queued",
-                        phase="queued",
-                        receipt={
+                        total_item_count=len(plan.entries),
+                        media_operation_status="queued",
+                        media_operation_phase="queued",
+                        media_operation_receipt={
                             "planned_asset_count": 0
                             if plan.append_target_id is not None
                             else len({entry.unit_index for entry in plan.entries}),
@@ -118,16 +120,16 @@ def commit(
                         },
                     ),
                 )
-                stage_keys = _image_stage_keys(runtime, operation.id, plan)
+                stage_keys = _image_stage_keys(runtime, operation.media_operation_id, plan)
                 add_operation_items(
-                    tx.session,
-                    operation.id,
+                    tx.database_write_session,
+                    operation.media_operation_id,
                     [
-                        OperationItemCreate(
-                            item_index=entry.item_index,
-                            unit_index=entry.unit_index,
-                            stage="queued",
-                            intent={
+                        MediaOperationItemInput(
+                            operation_item_index=entry.item_index,
+                            operation_unit_index=entry.unit_index,
+                            operation_stage_name="queued",
+                            operation_intent_record={
                                 **({"asset_stage_key": stage_keys[entry.unit_index]} if stage_keys else {}),
                                 "source_index": entry.source_index,
                                 "asset_name": entry.asset_name,
@@ -146,17 +148,17 @@ def commit(
                         for entry in plan.entries
                     ],
                 )
-                tx.reference = {"operation_id": operation.id}
-                operation_id = operation.id
+                tx.write_receipt_reference = {"operation_id": operation.media_operation_id}
+                operation_id = operation.media_operation_id
                 should_schedule = True
         runtime._plans[preview_id] = _with_consumed(plan, operation_id)
     if should_schedule:
         try:
             job = runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, plan, control, stage_keys))
         except (OperationQueueFull, OperationRunnerStopped):
-            with runtime.database.write() as tx:
-                update_operation(
-                    tx.session,
+            with runtime.database.open_write_transaction() as tx:
+                update_media_operation(
+                    tx.database_write_session,
                     operation_id,
                     {
                         "status": "blocked",
@@ -177,14 +179,14 @@ def commit(
 
 def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: OperationControl, stage_keys: dict[int, str]) -> None:
     with runtime.runner.acquire_storage() as binding:
-        if binding.instance_id != runtime.database.instance_id:
+        if binding.instance_id != runtime.database.library_instance_id:
             return
         # A cancellation can commit before the runner registers this job.
-        with runtime.database.read() as session:
-            operation = get_operation(session, operation_id)
+        with runtime.database.open_read_session() as session:
+            operation = get_media_operation(session, operation_id)
             if operation is None:
                 return
-            if operation.cancel_requested:
+            if operation.is_cancellation_requested:
                 control.cancel_requested.set()
         units: dict[int, list[_Entry]] = {}
         for entry in plan.entries:
@@ -271,20 +273,20 @@ def _fail_unit(
 ) -> None:
     code = "insufficient_space" if isinstance(exc, OSError) and getattr(exc, "winerror", None) == 112 else "import_failed"
     request_id = None
-    with runtime.database.write() as tx:
-        operation = get_operation(tx.session, operation_id)
+    with runtime.database.open_write_transaction() as tx:
+        operation = get_media_operation(tx.database_write_session, operation_id)
         if operation is None:
             return
         for entry in entries:
-            update_operation_item(
-                tx.session,
+            update_media_operation_item(
+                tx.database_write_session,
                 operation_id,
                 entry.item_index,
                 {
                     "stage": "failed",
                     "error": {
                         "code": code,
-                        "stage": phase or operation.phase,
+                        "stage": phase or operation.media_operation_phase,
                         "reason_code": code,
                         "request_id": request_id,
                         "retryable": True,
@@ -294,43 +296,43 @@ def _fail_unit(
 
 
 def _finish_operation(runtime: MediaRuntime, operation_id: int, *, status: OperationStatus, phase: OperationPhase) -> None:
-    with runtime.database.write() as tx:
-        operation = get_operation(tx.session, operation_id)
+    with runtime.database.open_write_transaction() as tx:
+        operation = get_media_operation(tx.database_write_session, operation_id)
         if operation is None:
             return
-        receipt = dict(operation.receipt or {})
-        groups = _import_units(tx.session, operation_id)
+        receipt = dict(operation.media_operation_receipt or {})
+        groups = _import_units(tx.database_write_session, operation_id)
         upload_ids: set[str] = set()
         created: list[dict[str, object]] = []
         failed: list[dict[str, object]] = []
         remaining: list[int] = []
         for unit_index, items in sorted(groups.items()):
             for item in items:
-                key = (item.intent or {}).get("upload_key")
+                key = (item.media_operation_item_intent or {}).get("upload_key")
                 if key:
                     upload_ids.add(Path(key).stem)
-            succeeded = next((item for item in items if item.result and item.result.get("asset_id")), None)
-            failed_item = next((item for item in items if item.error), None)
+            succeeded = next((item for item in items if item.operation_item_receipt and item.operation_item_receipt.get("asset_id")), None)
+            failed_item = next((item for item in items if item.media_operation_item_error), None)
             if succeeded is not None:
-                created.append({"unit_index": unit_index, **(succeeded.result or {})})
+                created.append({"unit_index": unit_index, **(succeeded.operation_item_receipt or {})})
             elif failed_item is not None:
-                error = failed_item.error or {}
+                error = failed_item.media_operation_item_error or {}
                 failed.append(
                     {
                         "unit_index": unit_index,
-                        "source_index": (failed_item.intent or {}).get("source_index"),
+                        "source_index": (failed_item.media_operation_item_intent or {}).get("source_index"),
                         "code": error.get("code", "operation_failed"),
-                        "stage": error.get("stage", failed_item.stage),
+                        "stage": error.get("stage", failed_item.media_operation_item_stage),
                         "reason_code": error.get("reason_code", "operation_failed"),
                         "request_id": error.get("request_id"),
                         "retryable": bool(error.get("retryable", False)),
                     }
                 )
             else:
-                if status == "cancelled" and not operation.cleanup_pending:
+                if status == "cancelled" and not operation.is_cleanup_pending:
                     for item in items:
-                        if item.result and "fingerprint" in item.result:
-                            item.result = None
+                        if item.operation_item_receipt and "fingerprint" in item.operation_item_receipt:
+                            item.operation_item_receipt = None
                 remaining.append(unit_index)
         planned = 0 if receipt.get("append") else len(groups)
         receipt.update({"planned_asset_count": planned, "created": created, "failed": failed, "remaining": remaining})
@@ -339,13 +341,13 @@ def _finish_operation(runtime: MediaRuntime, operation_id: int, *, status: Opera
         receipt["remaining_count"] = len(remaining)
         if status not in ("cancelled", "unconfirmed"):
             status = "completed" if not remaining and not failed else "partial" if created else "failed" if failed else "blocked"
-        update_operation(
-            tx.session,
+        update_media_operation(
+            tx.database_write_session,
             operation_id,
             {
                 "status": status,
                 "phase": phase,
-                "processed": operation.processed,
+                "processed": operation.processed_item_count,
                 "receipt": receipt,
             },
         )

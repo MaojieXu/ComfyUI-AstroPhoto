@@ -1,7 +1,7 @@
 """Manage packaged PostgreSQL without using the distributor's lifecycle wrapper."""
 
 import socket
-from importlib.metadata import distribution
+import stat
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,176 +12,277 @@ from psycopg import sql
 from ...core.config.system import RuntimePostgresSettings
 from ...core.filesystem.operations import write_atomic_bytes
 from ...core.filesystem.paths import resolve_checked_path
-from .credentials import Credentials
-from .postmaster import Handle, inspect, run
-
-TOOLS = ("postgres", "initdb", "pg_ctl", "pg_dump", "pg_restore")
-
-
-def _select_candidate_port(host: str) -> int:
-    """Choose an ephemeral port without reserving it during server startup."""
-    with socket.socket() as candidate:
-        candidate.bind((host, 0))
-        return candidate.getsockname()[1]
+from .credentials import PostgresCredentialRecord
+from .platform import resolve_postgres_tools
+from .processes import PostgresProcessRecord, inspect_postgres_process, run_postgres_command
 
 
-def resolve_tools() -> dict[str, Path]:
-    """Locate Windows tools without importing the vendor lifecycle wrapper.
+def _select_postgres_listener_port(postgres_listener_host: str) -> int:
+    """Choose an ephemeral PostgreSQL port without reserving it during startup.
 
-    Raises:
-        FileNotFoundError: A required program is absent or empty.
+    Args:
+        postgres_listener_host: Loopback host used for the candidate bind.
+
+    Returns:
+        An ephemeral TCP listener port on the requested host.
     """
-    package = distribution("embedded-postgres")
-    folder = Path(package.locate_file("embedded_postgres/pginstall/bin"))
-    tools = {name: resolve_checked_path(folder / f"{name}.exe") for name in TOOLS}
-    for path in tools.values():
-        if not path.is_file() or not path.stat().st_size:
-            raise FileNotFoundError(path.name)
-    return tools
+    with socket.socket() as port_probe_socket:
+        port_probe_socket.bind((postgres_listener_host, 0))
+        return int(port_probe_socket.getsockname()[1])
 
 
-class Cluster:
+class PostgresServerController:
     """Own a single PostgreSQL server under the caller's exclusive root lock."""
 
-    def __init__(self, data: Path, logs: Path, settings: RuntimePostgresSettings):
-        """Bind checked paths and resolve the packaged toolchain without launching it."""
-        self.data = resolve_checked_path(data)
-        self.logs = resolve_checked_path(logs)
-        self.settings = settings
-        self.tools = resolve_tools()
-        self.handle: Handle | None = None
+    def __init__(
+        self,
+        postgres_data_directory: Path,
+        postgres_log_directory: Path,
+        postgres_runtime_settings: RuntimePostgresSettings,
+    ):
+        """Bind checked paths and resolve the packaged toolchain without launching it.
 
-    def initialize(self, password: str) -> None:
-        """Initialize an empty cluster without credentials in argv or the environment."""
-        code = run(
+        Args:
+            postgres_data_directory: PostgreSQL cluster data directory.
+            postgres_log_directory: Directory receiving PostgreSQL server logs.
+            postgres_runtime_settings: Startup, connection and authentication limits.
+        """
+        self.postgres_data_directory = resolve_checked_path(postgres_data_directory)
+        self.postgres_log_directory = resolve_checked_path(postgres_log_directory)
+        self.postgres_runtime_settings = postgres_runtime_settings
+        self.postgres_tool_paths_by_name = resolve_postgres_tools()
+        self.postgres_process_handle: PostgresProcessRecord | None = None
+
+    def initialize_postgres_cluster(self, postgres_administrator_password: str) -> None:
+        """Initialize an empty cluster without credentials in argv or the environment.
+
+        Args:
+            postgres_administrator_password: Password assigned to the built-in postgres role.
+
+        Raises:
+            RuntimeError: PostgreSQL initialization exits unsuccessfully.
+        """
+        process_return_code = run_postgres_command(
             [
-                self.tools["initdb"],
+                self.postgres_tool_paths_by_name["initdb"],
                 "-D",
-                self.data,
+                self.postgres_data_directory,
                 "-U",
                 "postgres",
                 "--encoding=UTF8",
-                f"--auth={self.settings.auth}",
+                f"--auth={self.postgres_runtime_settings.auth}",
                 "--pwprompt",
             ],
-            self.settings.startup_seconds,
-            prompts=(password + "\n").encode() * 2,
+            self.postgres_runtime_settings.startup_seconds,
+            stdin_prompt_bytes=(postgres_administrator_password + "\n").encode() * 2,
         )
-        if code:
+        if process_return_code:
             raise RuntimeError("PostgreSQL initialization failed")
 
-    def status(self) -> Handle | None:
-        """Return verified live process identity, never just a PID."""
-        return inspect(self.data, self.tools["postgres"])
+    def read_postgres_process_status(self) -> PostgresProcessRecord | None:
+        """Return verified live process identity instead of trusting just a PID.
 
-    def recover(self) -> None:
-        """Retire a proven orphan under the lock before a fresh start."""
-        if self.handle is not None:
+        Returns:
+            Verified process identity, or no handle when the server is not running.
+        """
+        return inspect_postgres_process(self.postgres_data_directory, self.postgres_tool_paths_by_name["postgres"])
+
+    def recover_postgres_process(self) -> None:
+        """Retire a proven orphan under the lock before a fresh start.
+
+        Raises:
+            RuntimeError: This controller already tracks a process handle.
+        """
+        if self.postgres_process_handle is not None:
             raise RuntimeError("Cluster already in use")
-        self.handle = self.status()
-        if self.handle:
-            self.stop()
+        self.postgres_process_handle = self.read_postgres_process_status()
+        if self.postgres_process_handle:
+            self.stop_postgres_server()
 
-    def _launch(self, port: int, token: str) -> int:
-        """Persist the launch token before invoking pg_ctl with explicit durability."""
-        policy = self.settings
-        options = (
-            f"-h {policy.host} -p {port} -c cluster_name=ap_{token} -c max_connections={policy.max_connections} "
-            f"-c fsync=on -c synchronous_commit=on -c password_encryption={policy.auth}"
+    def _launch_postgres_process(self, postgres_listener_port: int, postgres_launch_token: str) -> int:
+        """Persist the launch token before invoking pg_ctl with explicit durability.
+
+        Args:
+            postgres_listener_port: Loopback listener port assigned to this launch.
+            postgres_launch_token: Per-launch token verified through the cluster name.
+
+        Returns:
+            The pg_ctl process exit status.
+
+        Raises:
+            ValueError: The PostgreSQL log path is shared or not a regular file.
+        """
+        postgres_runtime_policy = self.postgres_runtime_settings
+        postgres_server_options = (
+            f"-h {postgres_runtime_policy.host} -p {postgres_listener_port} "
+            f"-c cluster_name=ap_{postgres_launch_token} -c max_connections={postgres_runtime_policy.max_connections} "
+            f"-c fsync=on -c synchronous_commit=on -c password_encryption={postgres_runtime_policy.auth}"
         )
-        write_atomic_bytes(resolve_checked_path(self.data.parent / "launch"), token.encode())
-        log = resolve_checked_path(self.logs / "postgres.log")
-        if log.exists() and log.stat().st_nlink != 1:
-            raise ValueError("Shared PostgreSQL log")
-        return run(
+        write_atomic_bytes(
+            resolve_checked_path(self.postgres_data_directory.parent / "launch"),
+            postgres_launch_token.encode(),
+        )
+        postgres_log_path = resolve_checked_path(self.postgres_log_directory / "postgres.log")
+        try:
+            postgres_log_stat_info = postgres_log_path.stat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(postgres_log_stat_info.st_mode) or postgres_log_stat_info.st_nlink != 1:
+                raise ValueError("Shared PostgreSQL log")
+        return run_postgres_command(
             [
-                self.tools["pg_ctl"],
+                self.postgres_tool_paths_by_name["pg_ctl"],
                 "-D",
-                self.data,
+                self.postgres_data_directory,
                 "-w",
                 "-t",
-                str(policy.startup_seconds),
+                str(postgres_runtime_policy.startup_seconds),
                 "-l",
-                log,
+                postgres_log_path,
                 "-o",
-                options,
+                postgres_server_options,
                 "start",
             ],
-            policy.startup_seconds,
+            postgres_runtime_policy.startup_seconds,
         )
 
-    def start(self) -> Handle:
-        """Verify each candidate after binding and never connect to a competing server."""
-        if self.handle or self.status():
+    def start_postgres_server(self) -> PostgresProcessRecord:
+        """Verify each candidate after binding and never connect to a competing server.
+
+        Returns:
+            Verified handle for the newly started PostgreSQL process.
+
+        Raises:
+            RuntimeError: The server is already running, fails to start or does not confirm identity.
+        """
+        if self.postgres_process_handle or self.read_postgres_process_status():
             raise RuntimeError("Cluster already running")
-        for _ in range(self.settings.port_attempts):
-            port, token = _select_candidate_port(self.settings.host), uuid4().hex
+        for _ in range(self.postgres_runtime_settings.port_attempts):
+            selected_listener_port = _select_postgres_listener_port(self.postgres_runtime_settings.host)
+            generated_launch_token = uuid4().hex
             try:
-                result = self._launch(port, token)
+                startup_return_code = self._launch_postgres_process(selected_listener_port, generated_launch_token)
             finally:
-                live = self.status()
-                if live and live.token == token:
-                    self.handle = live
-            if self.handle is not None:
-                if result or self.handle.port != port:
+                live_process_handle = self.read_postgres_process_status()
+                if live_process_handle and live_process_handle.postgres_launch_token == generated_launch_token:
+                    self.postgres_process_handle = live_process_handle
+            if self.postgres_process_handle is not None:
+                if startup_return_code or self.postgres_process_handle.postgres_listener_port != selected_listener_port:
                     raise RuntimeError("PostgreSQL did not confirm startup")
-                return self.handle
-            if live or not result or (self.data / "postmaster.pid").exists():
+                return self.postgres_process_handle
+            if live_process_handle or not startup_return_code or (self.postgres_data_directory / "postmaster.pid").exists():
                 break
         raise RuntimeError("PostgreSQL failed to start")
 
-    def stop(self) -> None:
-        """Stop only the original process, checking the result even on timeout."""
-        if self.handle is None:
+    def stop_postgres_server(self) -> None:
+        """Stop only the original process, checking the result even on timeout.
+
+        Raises:
+            RuntimeError: Ownership changed or shutdown cannot be confirmed.
+        """
+        if self.postgres_process_handle is None:
             return
-        live = self.status()
-        if live is None and not (self.data / "postmaster.pid").exists() and not psutil.pid_exists(self.handle.pid):
-            self.handle = None
+        live_process_handle = self.read_postgres_process_status()
+        if (
+            live_process_handle is None
+            and not (self.postgres_data_directory / "postmaster.pid").exists()
+            and not psutil.pid_exists(self.postgres_process_handle.postgres_process_identifier)
+        ):
+            self.postgres_process_handle = None
             return
-        if live != self.handle:
+        if live_process_handle != self.postgres_process_handle:
             raise RuntimeError("PostgreSQL ownership changed")
-        timeout = self.settings.shutdown_seconds
+        shutdown_timeout_seconds = self.postgres_runtime_settings.shutdown_seconds
         try:
-            run([self.tools["pg_ctl"], "-D", self.data, "-w", "-t", str(timeout), "-m", "fast", "stop"], timeout)
+            run_postgres_command(
+                [
+                    self.postgres_tool_paths_by_name["pg_ctl"],
+                    "-D",
+                    self.postgres_data_directory,
+                    "-w",
+                    "-t",
+                    str(shutdown_timeout_seconds),
+                    "-m",
+                    "fast",
+                    "stop",
+                ],
+                shutdown_timeout_seconds,
+            )
         finally:
-            if not (self.data / "postmaster.pid").exists() and not psutil.pid_exists(live.pid):
-                self.handle = None
-        if self.handle:
+            if not (self.postgres_data_directory / "postmaster.pid").exists() and not psutil.pid_exists(
+                live_process_handle.postgres_process_identifier
+            ):
+                self.postgres_process_handle = None
+        if self.postgres_process_handle:
             raise RuntimeError("PostgreSQL shutdown unconfirmed")
 
-    def connect(self, password: str, *, admin: bool = False, database: str | None = None) -> psycopg.Connection:
-        """Require local SCRAM and verify the exact launch before returning a session."""
-        live = self.handle
-        if not live or self.status() != live:
+    def connect_postgres_database(
+        self,
+        postgres_login_password: str,
+        *,
+        is_administrator_login: bool = False,
+        target_database_name: str | None = None,
+    ) -> psycopg.Connection:
+        """Require local SCRAM and verify the exact launch before returning a session.
+
+        Args:
+            postgres_login_password: Password for the selected PostgreSQL login role.
+            is_administrator_login: Use the built-in postgres administrator role.
+            target_database_name: Database to open, defaulting to the selected role name.
+
+        Returns:
+            An open autocommit PostgreSQL connection to the verified cluster.
+
+        Raises:
+            RuntimeError: The process identity is not running or cluster verification fails.
+        """
+        live_process_handle = self.postgres_process_handle
+        if not live_process_handle or self.read_postgres_process_status() != live_process_handle:
             raise RuntimeError("PostgreSQL is not running")
-        user = "postgres" if admin else "astrophoto"
-        conn = psycopg.connect(
-            host=self.settings.host,
-            hostaddr=self.settings.host,
-            port=live.port,
-            user=user,
-            dbname=database or user,
-            password=password,
-            connect_timeout=self.settings.connect_seconds,
+        database_login_name = "postgres" if is_administrator_login else "astrophoto"
+        postgres_database_connection = psycopg.connect(
+            host=self.postgres_runtime_settings.host,
+            hostaddr=self.postgres_runtime_settings.host,
+            port=live_process_handle.postgres_listener_port,
+            user=database_login_name,
+            dbname=target_database_name or database_login_name,
+            password=postgres_login_password,
+            connect_timeout=self.postgres_runtime_settings.connect_seconds,
             autocommit=True,
-            require_auth=self.settings.auth,
+            require_auth=self.postgres_runtime_settings.auth,
             sslmode="disable",
             gssencmode="disable",
         )
         try:
-            if conn.execute("SHOW cluster_name").fetchone() != (f"ap_{live.token}",):
+            if postgres_database_connection.execute("SHOW cluster_name").fetchone() != (f"ap_{live_process_handle.postgres_launch_token}",):
                 raise RuntimeError("Incorrect PostgreSQL instance")
         except BaseException:
-            conn.close()
+            postgres_database_connection.close()
             raise
-        return conn
+        return postgres_database_connection
 
-    def bootstrap(self, credentials: Credentials) -> None:
-        """Create a non-owner login without global privileges or public database access."""
-        with self.connect(credentials.admin, admin=True) as conn:
-            verifier = conn.pgconn.encrypt_password(credentials.application.encode(), b"astrophoto", self.settings.auth.encode("ascii"))
-            conn.execute(sql.SQL("CREATE ROLE astrophoto LOGIN PASSWORD {}").format(verifier.decode()))
-            conn.execute("CREATE DATABASE astrophoto")
-            for database in ("postgres", "template1", "astrophoto"):
-                conn.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(database)))
-            conn.execute("GRANT CONNECT ON DATABASE astrophoto TO astrophoto")
+    def initialize_postgres_database(self, postgres_login_credentials: PostgresCredentialRecord) -> None:
+        """Create a non-owner login without global privileges or public database access.
+
+        Args:
+            postgres_login_credentials: Administrator and application login passwords.
+        """
+        with self.connect_postgres_database(
+            postgres_login_credentials.database_administrator_password,
+            is_administrator_login=True,
+        ) as administrator_database_connection:
+            encrypted_password_verifier = administrator_database_connection.pgconn.encrypt_password(
+                postgres_login_credentials.database_application_password.encode(),
+                b"astrophoto",
+                self.postgres_runtime_settings.auth.encode("ascii"),
+            )
+            administrator_database_connection.execute(
+                sql.SQL("CREATE ROLE astrophoto LOGIN PASSWORD {}").format(encrypted_password_verifier.decode())
+            )
+            administrator_database_connection.execute("CREATE DATABASE astrophoto")
+            for managed_database_name in ("postgres", "template1", "astrophoto"):
+                administrator_database_connection.execute(
+                    sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(managed_database_name))
+                )
+            administrator_database_connection.execute("GRANT CONNECT ON DATABASE astrophoto TO astrophoto")

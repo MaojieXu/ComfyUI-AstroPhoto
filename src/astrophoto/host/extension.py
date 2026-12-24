@@ -13,7 +13,7 @@ from ..api.router import Route, register_routes
 from ..app import Application
 from ..core.config import load_runtime_settings
 from ..core.constants import DEFAULT_MCP_HOST
-from ..database.session import Database
+from ..database.connection.transactions import DatabaseTransactionManager
 from ..mcp.discovery import Catalog
 from ..mcp.lifecycle import Listener
 from ..services.environment.service import Environment
@@ -72,7 +72,7 @@ def _is_image_demo(home: Path) -> bool:
 
 def load_extension(
     *,
-    services: Callable[[Database, StorageLayout], object] | None = None,
+    services: Callable[[DatabaseTransactionManager, StorageLayout], object] | None = None,
     listener_factory: Callable[..., Listener] | None = Listener,
     routes: Sequence[Route] = (),
     catalog: Callable[[Application[object]], Catalog] = _production_catalog,

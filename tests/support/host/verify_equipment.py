@@ -12,7 +12,7 @@ from fastmcp import Client
 from tests.support.equipment import call as tool
 from tests.support.host.environment import E2E, PROJECT, prepare
 from tests.support.host.verify_isolation import LOCAL, database, endpoint, host, owner, production, target, url
-from tests.support.postgres import connection
+from tests.support.postgres import open_postgres_connection
 
 
 async def inspect_instance(http, mcp, data, evidence):
@@ -20,7 +20,7 @@ async def inspect_instance(http, mcp, data, evidence):
     base = endpoint(data)
     assert owner(data["ports"]) == data["pid"]
     assert database(Path(data["root"]), formal=True) == data["instance"]
-    with connection(Path(data["root"])) as db:
+    with open_postgres_connection(Path(data["root"])) as db:
         tables = {row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname='public'")}
         assert {"storage_identity", "equipment", "equipment_setups", "equipment_setup_members"} <= tables
         assert not db.execute("SELECT 1 FROM pg_constraint WHERE contype='f' AND NOT convalidated").fetchall()

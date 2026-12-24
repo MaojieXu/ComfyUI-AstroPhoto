@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from ....database.models.assets import Asset, ManagedFile
-from ....database.repositories.assets import get_operation, list_operation_items, update_operation, update_operation_item
+from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ....database.repositories.media_operations import (
+    get_media_operation,
+    list_media_operation_items,
+    update_media_operation,
+    update_media_operation_item,
+)
 from ....domain.equipment import name_key
 from ....domain.operations import OperationStatus
 from ....storage.media import DirectoryIdentity, FileIdentity, StagedFile
@@ -19,31 +24,35 @@ from ..runtime import MediaRuntime
 
 
 def _recover_import_operation(runtime: MediaRuntime, operation_id: int) -> None:
-    with runtime.database.read() as session:
-        operation = get_operation(session, operation_id)
-        if operation is None or operation.kind != "import":
+    with runtime.database.open_read_session() as session:
+        operation = get_media_operation(session, operation_id)
+        if operation is None or operation.media_operation_kind != "import":
             return
         items: list[_OperationItemSnapshot] = []
         cursor = None
         while True:
-            page = list_operation_items(
+            page = list_media_operation_items(
                 session,
                 operation_id,
-                after=cursor,
-                limit=max(100, runtime.settings.max_plan_items),
+                after_operation_item_index=cursor,
+                maximum_item_count=max(100, runtime.settings.max_plan_items),
             )
-            items.extend(_operation_item_snapshot(item) for item in page.items)
-            cursor = page.next_key
+            items.extend(_operation_item_snapshot(item) for item in page.page_item_records)
+            cursor = page.next_page_cursor
             if cursor is None:
                 break
-        receipt = dict(operation.receipt or {})
+        receipt = dict(operation.media_operation_receipt or {})
         append_result = receipt.get("append_result")
         committed = isinstance(append_result, dict) and isinstance(append_result.get("added_count"), int)
         registered: set[str] = set()
         if receipt.get("append") and not committed:
             if operation.target_asset_id is None or any(item.asset_id is not None for item in items):
                 raise ValueError("Inconsistent append registration")
-            registered = set(session.scalars(select(ManagedFile.stored_name_key).where(ManagedFile.asset_id == operation.target_asset_id)))
+            registered = set(
+                session.scalars(
+                    select(ManagedFileRecord.stored_name_key).where(ManagedFileRecord.media_asset_id == operation.target_asset_id)
+                )
+            )
 
     recovered_items: list[int] = []
     if bool(receipt.get("append")):
@@ -85,12 +94,12 @@ def _recover_import_operation(runtime: MediaRuntime, operation_id: int) -> None:
             "request_id": None,
         }
     )
-    with runtime.database.write() as tx:
+    with runtime.database.open_write_transaction() as tx:
         # Clear only compensated checkpoints. A fingerprint alone is not a committed result.
         for index in recovered_items:
-            update_operation_item(tx.session, operation_id, index, {"result": None})
-        update_operation(
-            tx.session,
+            update_media_operation_item(tx.database_write_session, operation_id, index, {"result": None})
+        update_media_operation(
+            tx.database_write_session,
             operation_id,
             {"status": status, "phase": "finished", "cleanup_pending": False, "error": error},
         )
@@ -160,12 +169,12 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
         actual = dict(entries)
         if actual != expected_entries:
             raise ValueError("Published uncommitted import changed before recovery")
-        with runtime.database.read() as session:
+        with runtime.database.open_read_session() as session:
             existing = list(
                 session.scalars(
-                    select(Asset).where(
-                        Asset.media_type == media_type,
-                        Asset.name_key == name_key(asset_name),
+                    select(MediaAssetRecord).where(
+                        MediaAssetRecord.asset_media_type == media_type,
+                        MediaAssetRecord.asset_name_key == name_key(asset_name),
                     )
                 )
             )

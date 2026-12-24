@@ -8,7 +8,7 @@ from tests.support.media import create_asset_file
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models.assets import ManagedFile
+from astrophoto.database.models.assets import ManagedFileRecord
 from astrophoto.schemas.media import MediaImportInput, RetryImportInput
 from astrophoto.services.media.imports.commit import commit
 from astrophoto.services.media.imports.preview import preview
@@ -18,7 +18,7 @@ from astrophoto.services.media.runner import OperationControl
 from astrophoto.storage.media import publication
 
 
-def test_conversion_retry_reselects_source_without_hashing(make_media, database, tmp_path, monkeypatch):
+def test_conversion_retry_reselects_source_without_hashing(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
     runtime, runner = make_media()
     path = tmp_path / "M31.png"
     Image.fromarray(np.arange(16, dtype=np.uint16).reshape(4, 4)).save(path)
@@ -51,16 +51,16 @@ def test_conversion_retry_reselects_source_without_hashing(make_media, database,
     )
     runner.jobs[op](OperationControl(Event(), Event()))
     assert import_receipt(runtime, op).created_count == 1
-    with database.read() as session:
-        row = session.scalar(select(ManagedFile))
-        assert "source_sha256" not in row.conversion
-        assert set(row.registered_fingerprint) == {"size_bytes", "modified_ns", "device", "inode"}
+    with isolated_transaction_manager.open_read_session() as session:
+        row = session.scalar(select(ManagedFileRecord))
+        assert "source_sha256" not in row.managed_file_conversion
+        assert set(row.managed_file_registered_fingerprint) == {"size_bytes", "modified_ns", "device", "inode"}
 
 
-def test_library_plan_cannot_change_into_append_or_external_source(make_media, database, fits_probe):
+def test_library_plan_cannot_change_into_append_or_external_source(make_media, isolated_transaction_manager, fits_probe):
     runtime, runner = make_media()
-    aid, _, version = create_asset_file(database, runtime.files, name="Existing")
-    target, _, v = create_asset_file(database, runtime.files, media_type="sequence", name="Ha")
+    aid, _, version = create_asset_file(isolated_transaction_manager, runtime.files, name="Existing")
+    target, _, v = create_asset_file(isolated_transaction_manager, runtime.files, media_type="sequence", name="Ha")
     directory = runtime.files.asset_directory("image", "Existing")
     for source in [
         {"kind": "host_paths", "paths": [str(directory / "source.fit")]},
@@ -97,15 +97,15 @@ def test_palette_is_budgeted_before_expansion(make_media, tmp_path, monkeypatch)
     assert not result.allowed and "decoded_memory_limit" in result.blockers
 
 
-def test_calibration_confirmation_rechecks_selection_without_changing_sources(make_media, database, fits_probe):
-    from astrophoto.database.models.assets import Asset
+def test_calibration_confirmation_rechecks_selection_without_changing_sources(make_media, isolated_transaction_manager, fits_probe):
+    from astrophoto.database.models.assets import MediaAssetRecord
 
     runtime, _ = make_media()
     images = []
     for name, state in (("Known", True), ("Other", None)):
-        aid, _, v = create_asset_file(database, runtime.files, name=name, filename=name + ".fit")
-        with database.write() as tx:
-            tx.session.get(Asset, aid).is_calibrated = state
+        aid, _, v = create_asset_file(isolated_transaction_manager, runtime.files, name=name, filename=name + ".fit")
+        with isolated_transaction_manager.open_write_transaction() as tx:
+            tx.database_write_session.get(MediaAssetRecord, aid).is_asset_calibrated = state
         images.append({"asset_id": aid, "expected_version": v})
     plan = preview(runtime, MediaImportInput(media_type="sequence", source={"kind": "images", "items": images}))
     assert not plan.allowed and "confirm_calibrated" in plan.blockers
@@ -130,12 +130,14 @@ def test_expired_export_target_is_removed(make_media, tmp_path):
     assert list(runtime._export_targets) == [fresh.destination]
 
 
-def test_blocked_plan_and_changed_append_version_do_not_schedule(make_media, database, tmp_path, fits_probe, monkeypatch):
-    from astrophoto.database.models.assets import Asset
+def test_blocked_plan_and_changed_append_version_do_not_schedule(
+    make_media, isolated_transaction_manager, tmp_path, fits_probe, monkeypatch
+):
+    from astrophoto.database.models.assets import MediaAssetRecord
     from astrophoto.services.media.runner import OperationQueueFull
 
     runtime, runner = make_media()
-    target, _, version = create_asset_file(database, runtime.files, media_type="sequence", name="Ha")
+    target, _, version = create_asset_file(isolated_transaction_manager, runtime.files, media_type="sequence", name="Ha")
     path = tmp_path / "frame.fit"
     path.write_bytes(b"original")
     data = MediaImportInput(
@@ -151,8 +153,8 @@ def test_blocked_plan_and_changed_append_version_do_not_schedule(make_media, dat
     with monkeypatch.context() as patch:
         patch.setattr(runner, "submit", full)
         op = commit(runtime, plan.preview_id, "first-append").operation_id
-    with database.write() as tx:
-        tx.session.get(Asset, target).row_version += 1
+    with isolated_transaction_manager.open_write_transaction() as tx:
+        tx.database_write_session.get(MediaAssetRecord, target).asset_row_version += 1
     next_plan = preview(runtime, data.model_copy(update={"append_to": data.append_to.model_copy(update={"expected_version": version + 1})}))
     with pytest.raises(AstroPhotoError):
         retry_import(

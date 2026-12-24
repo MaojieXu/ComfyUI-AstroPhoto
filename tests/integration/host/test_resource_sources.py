@@ -11,7 +11,7 @@ from tests.support.nodes.canvas import bind_canvas, resource_app, write_frame
 from tests.support.nodes.resources import file_source, folder_source, resource_entries
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models.assets import ManagedFile
+from astrophoto.database.models.assets import ManagedFileRecord
 from astrophoto.host.nodes.views import receipt
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.media.decoding.ser import Layout, write_ser
@@ -104,11 +104,13 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
                 outcome = import_receipt(media, operation.operation_id)
                 assert outcome.status == "completed"
                 asset_id = outcome.created[0].asset_id
-                with media.database.read() as session:
+                with media.database.open_read_session() as session:
                     members = session.scalars(
-                        select(ManagedFile).where(ManagedFile.asset_id == asset_id).order_by(ManagedFile.position)
+                        select(ManagedFileRecord)
+                        .where(ManagedFileRecord.media_asset_id == asset_id)
+                        .order_by(ManagedFileRecord.managed_file_position)
                     ).all()
-                    first, second = (row.id for row in members)
+                    first, second = (row.managed_file_id for row in members)
                 run, results, *_ = bind_canvas(app, media, entries)
                 folder = asset_node_source(media, asset_id, None)
                 assert (folder.node_type, folder.title) == ("AstroPhotoFolderSource", "Frames")
@@ -122,8 +124,8 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
                         assert len(picked.refs) == 1
                         with results.acquire(picked.refs[0], formal=not trial) as path:
                             assert np.all(fits.getdata(path) == expected)
-                with media.database.write() as tx:
-                    tx.session.get_one(ManagedFile, first).excluded = True
+                with media.database.open_write_transaction() as tx:
+                    tx.database_write_session.get_one(ManagedFileRecord, first).is_file_excluded = True
                 with pytest.raises(AstroPhotoError) as rejected:
                     asset_node_source(media, asset_id, first)
                 assert rejected.value.code == "RESOURCE_NOT_FOUND"

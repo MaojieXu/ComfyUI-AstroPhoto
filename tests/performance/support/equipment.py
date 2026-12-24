@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from astrophoto.database.models import Equipment
+from astrophoto.database.models import EquipmentProfileRecord
 from astrophoto.domain.equipment import EQUIPMENT_TYPES, name_key
 from astrophoto.schemas.equipment import EquipmentListInput
 
@@ -27,20 +27,20 @@ def seed_equipment(database, count: int) -> None:
         timestamp = (base + timedelta(seconds=index)).isoformat(timespec="microseconds").replace("+00:00", "Z")
         name = f"{kind.replace('_', ' ').title()} {index:04d}"
         rows.append(
-            Equipment(
-                name=name,
-                name_key=name_key(name),
-                product_name=products[index % len(products)],
-                equipment_type=kind,
-                status="inactive" if index % 5 == 4 else "active",
-                notes=None,
+            EquipmentProfileRecord(
+                equipment_profile_name=name,
+                equipment_name_key=name_key(name),
+                equipment_profile_product_name=products[index % len(products)],
+                equipment_profile_equipment_type=kind,
+                equipment_profile_status="inactive" if index % 5 == 4 else "active",
+                equipment_profile_notes=None,
                 first_used_at_utc=None,
                 created_at_utc=timestamp,
                 updated_at_utc=timestamp,
             )
         )
-    with database.write() as tx:
-        tx.session.add_all(rows)
+    with database.open_write_transaction() as tx:
+        tx.database_write_session.add_all(rows)
 
 
 def _last_page_cursor(service, limit: int) -> str | None:

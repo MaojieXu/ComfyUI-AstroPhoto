@@ -35,7 +35,7 @@ def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(make_med
 
 
 @pytest.mark.parametrize("count", [1, 8])
-def test_completed_upload_release_queries(make_media, database, monkeypatch, count, fits_probe):
+def test_completed_upload_release_queries(make_media, isolated_transaction_manager, monkeypatch, count, fits_probe):
     service, runner = make_media()
     data = uploaded(service, count)
     plan = preview(service, data)
@@ -56,11 +56,11 @@ def test_completed_upload_release_queries(make_media, database, monkeypatch, cou
     release = commit_module._release_operation_uploads
 
     def measured(runtime, operation_id, upload_ids):
-        event.listen(database._reader, "before_cursor_execute", observe)
+        event.listen(isolated_transaction_manager._database_read_engine, "before_cursor_execute", observe)
         try:
             release(runtime, operation_id, upload_ids)
         finally:
-            event.remove(database._reader, "before_cursor_execute", observe)
+            event.remove(isolated_transaction_manager._database_read_engine, "before_cursor_execute", observe)
 
     monkeypatch.setattr(commit_module, "_release_operation_uploads", measured)
     runner.jobs[op](OperationControl(Event(), Event()))
@@ -91,7 +91,7 @@ def test_cancel_previews_preserves_shared_upload(make_media, tmp_path, fits_prob
     assert not list(tmp_path.rglob("*.upload"))
 
 
-def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(make_media, database, tmp_path):
+def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(make_media, isolated_transaction_manager, tmp_path):
     service, _ = make_media()
     data = uploaded(service, 8)
     ids = {item.upload_id for item in data.source.items}
@@ -103,14 +103,14 @@ def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(ma
     def observe(connection):
         reads.append(connection)
 
-    event.listen(database._reader, "begin", observe)
+    event.listen(isolated_transaction_manager._database_read_engine, "begin", observe)
     try:
         release_uploads(service, set(sorted(ids)[:4]), caller_scope="workbench")
         assert len(reads) == 1 and len(service._uploads) == 4
         _cleanup_expired_uploads(service, datetime.now(UTC) + timedelta(days=1))
         assert len(reads) == 2 and not service._uploads
     finally:
-        event.remove(database._reader, "begin", observe)
+        event.remove(isolated_transaction_manager._database_read_engine, "begin", observe)
     assert not list(tmp_path.rglob("*.upload"))
 
 

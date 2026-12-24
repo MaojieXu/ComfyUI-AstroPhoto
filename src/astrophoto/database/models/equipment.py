@@ -1,73 +1,75 @@
 """Physical equipment, named setups and their ordered membership."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, UniqueConstraint, column
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, Text, UniqueConstraint, column
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ...domain.equipment import EQUIPMENT_TYPES, PROFILE_STATUSES, EquipmentType, ProfileStatus
-from .base import Base, TimestampMixin, WholeNumber
+from .base import DatabaseMappingBase, RecordTimestampMixin
 
 
-class _Profile(TimestampMixin):
+class _EquipmentProfileMixin(RecordTimestampMixin):
     """Share profile fields across equipment and setup records."""
 
-    id: Mapped[int] = mapped_column(WholeNumber, primary_key=True)
-    name: Mapped[str] = mapped_column(Text)
-    name_key: Mapped[str] = mapped_column(Text, unique=True)
-    notes: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[ProfileStatus] = mapped_column(Text, server_default="active")
-    row_version: Mapped[int] = mapped_column(server_default="1")
+    equipment_profile_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    equipment_profile_name: Mapped[str] = mapped_column(Text)
+    equipment_name_key: Mapped[str] = mapped_column(Text, unique=True)
+    equipment_profile_notes: Mapped[str | None] = mapped_column(Text)
+    equipment_profile_status: Mapped[ProfileStatus] = mapped_column(Text, server_default="active")
+    profile_row_version: Mapped[int] = mapped_column(server_default="1")
     first_used_at_utc: Mapped[str | None] = mapped_column(Text)
 
 
-def _profile_constraints() -> tuple[CheckConstraint | Index, ...]:
+def _build_profile_constraints() -> tuple[CheckConstraint | Index, ...]:
     """Build independent constraints for each profile table."""
     # SQLAlchemy binds each constraint and index to a single table.
     return (
-        CheckConstraint("id BETWEEN 1 AND 9007199254740991"),
-        CheckConstraint("trim(name) <> '' AND trim(name_key) <> ''"),
-        CheckConstraint(column("status").in_(PROFILE_STATUSES)),
-        CheckConstraint("row_version > 0"),
-        Index(None, "created_at_utc", "id"),
+        CheckConstraint("equipment_profile_id BETWEEN 1 AND 9007199254740991"),
+        CheckConstraint("trim(equipment_profile_name) <> '' AND trim(equipment_name_key) <> ''"),
+        CheckConstraint(column("equipment_profile_status").in_(PROFILE_STATUSES)),
+        CheckConstraint("profile_row_version > 0"),
+        Index(None, "created_at_utc", "equipment_profile_id"),
     )
 
 
-class Equipment(_Profile, Base):
+class EquipmentProfileRecord(_EquipmentProfileMixin, DatabaseMappingBase):
     """Represent a registered equipment profile."""
 
     __tablename__ = "equipment"
     __table_args__ = (
-        *_profile_constraints(),
-        CheckConstraint(column("equipment_type").in_(EQUIPMENT_TYPES)),
-        CheckConstraint("trim(product_name) <> ''"),
-        CheckConstraint("jsonb_typeof(specifications) = 'object'"),
+        *_build_profile_constraints(),
+        CheckConstraint(column("equipment_profile_equipment_type").in_(EQUIPMENT_TYPES)),
+        CheckConstraint("trim(equipment_profile_product_name) <> ''"),
+        CheckConstraint("jsonb_typeof(equipment_profile_specifications) = 'object'"),
     )
 
-    equipment_type: Mapped[EquipmentType] = mapped_column(Text)
-    product_name: Mapped[str] = mapped_column(Text)
-    specifications: Mapped[dict[str, str]] = mapped_column(JSONB, server_default="{}")
+    equipment_profile_equipment_type: Mapped[EquipmentType] = mapped_column(Text)
+    equipment_profile_product_name: Mapped[str] = mapped_column(Text)
+    equipment_profile_specifications: Mapped[dict[str, str]] = mapped_column(JSONB, server_default="{}")
 
 
-class EquipmentSetup(_Profile, Base):
+class EquipmentSetupRecord(_EquipmentProfileMixin, DatabaseMappingBase):
     """Represent a named collection of equipment."""
 
     __tablename__ = "equipment_setups"
-    __table_args__ = _profile_constraints()
+    __table_args__ = _build_profile_constraints()
 
 
-class EquipmentSetupMember(Base):
+class EquipmentSetupLinkRecord(DatabaseMappingBase):
     """Associate a device with a setup."""
 
     __tablename__ = "equipment_setup_members"
     __table_args__ = (
-        UniqueConstraint("setup_id", "role", "position"),
-        CheckConstraint(column("role").in_(EQUIPMENT_TYPES)),
-        CheckConstraint("position >= 0"),
-        CheckConstraint("role NOT IN ('camera', 'primary_optics') OR position = 0"),
-        Index(None, "equipment_id", "setup_id"),
+        UniqueConstraint("equipment_setup_id", "equipment_setup_link_role", "equipment_setup_link_position"),
+        CheckConstraint(column("equipment_setup_link_role").in_(EQUIPMENT_TYPES)),
+        CheckConstraint("equipment_setup_link_position >= 0"),
+        CheckConstraint("equipment_setup_link_role NOT IN ('camera', 'primary_optics') OR equipment_setup_link_position = 0"),
+        Index(None, "equipment_profile_id", "equipment_setup_id"),
     )
 
-    setup_id: Mapped[int] = mapped_column(ForeignKey("equipment_setups.id", ondelete="CASCADE"), primary_key=True)
-    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id", ondelete="RESTRICT"), primary_key=True)
-    role: Mapped[EquipmentType] = mapped_column(Text)
-    position: Mapped[int]
+    equipment_setup_id: Mapped[int] = mapped_column(
+        ForeignKey("equipment_setups.equipment_profile_id", ondelete="CASCADE"), primary_key=True
+    )
+    equipment_profile_id: Mapped[int] = mapped_column(ForeignKey("equipment.equipment_profile_id", ondelete="RESTRICT"), primary_key=True)
+    equipment_setup_link_role: Mapped[EquipmentType] = mapped_column(Text)
+    equipment_setup_link_position: Mapped[int]

@@ -3,17 +3,17 @@ from sqlalchemy import event
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models.assets import Asset
+from astrophoto.database.models.assets import MediaAssetRecord
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto.schemas.equipment_common import EquipmentUsageInput
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupListInput, SetupUsageInput
 
 
-def test_signed_device_pages_keep_filter_and_status_scope(devices, camera, notifications):
+def test_signed_device_pages_keep_filter_and_status_scope(devices, camera, committed_change_scopes):
     other = devices.create(EquipmentCreate(name="Backup", product_name=camera.product_name, equipment_type="camera")).confirmed_write_result
     devices.create(EquipmentCreate(name="ASI2600 Filter", product_name="Ha", equipment_type="filter"))
     devices.update(other.id, EquipmentPatch(expected_version=1, status="inactive"))
-    notifications.clear()
+    committed_change_scopes.clear()
     assert devices.list(EquipmentListInput()).total == 2
     assert devices.list(EquipmentListInput(status="inactive")).items[0].id == other.id
     query = EquipmentListInput(q="ASI2600", type="camera", status="all", limit=1, sort="name", direction="asc")
@@ -26,15 +26,15 @@ def test_signed_device_pages_keep_filter_and_status_scope(devices, camera, notif
         devices.list(EquipmentListInput(after=first.next_cursor))
     assert caught.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
     assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
-    assert not notifications
+    assert not committed_change_scopes
 
 
-def test_usage_cursor_is_bound_to_target_and_counts_inactive_setups(devices, camera, notifications, attach_setup):
+def test_usage_cursor_is_bound_to_target_and_counts_inactive_setups(devices, camera, committed_change_scopes, attach_setup):
     zulu = attach_setup(camera.id, name="Zulu", status="inactive")
     alpha = attach_setup(camera.id, name="Alpha")
     first_id, second_id = sorted((zulu, alpha))
     other = devices.create(EquipmentCreate(name="Other", product_name="Model", equipment_type="camera")).confirmed_write_result
-    notifications.clear()
+    committed_change_scopes.clear()
     assert [item.id for item in devices.get(camera.id).usage_summary] == [alpha, zulu]
     first = devices.usage(camera.id, EquipmentUsageInput(limit=1, relation="equipment_setup"))
     assert first.items[0].id == first_id and first.next_cursor
@@ -46,10 +46,10 @@ def test_usage_cursor_is_bound_to_target_and_counts_inactive_setups(devices, cam
     with pytest.raises(AstroPhotoError) as caught:
         devices.usage(other.name, query)
     assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
-    assert not notifications
+    assert not committed_change_scopes
 
 
-def test_no_current_usage_or_list_match_does_not_invent_rows(devices, camera, mark_used, notifications):
+def test_no_current_usage_or_list_match_does_not_invent_rows(devices, camera, mark_used, committed_change_scopes):
     mark_used(camera.id)
     assert devices.get(camera.id).has_capture_references
     assert devices.usage(camera.id, EquipmentUsageInput()).model_dump() == {
@@ -58,7 +58,7 @@ def test_no_current_usage_or_list_match_does_not_invent_rows(devices, camera, ma
         "next_cursor": None,
     }
     assert devices.list(EquipmentListInput(q="absent")).model_dump() == {"total": 0, "items": [], "next_cursor": None}
-    assert not notifications
+    assert not committed_change_scopes
 
 
 def test_setup_pages_search_inactive_members_once_and_keep_all_components(devices, setups, kit):
@@ -95,7 +95,7 @@ def test_empty_setup_usage_rejects_unknown_cursor(setups, camera, attach_setup):
     assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
 
 
-def test_service_batch_reads_do_not_scale_with_setup_count(database, setups, camera, kit):
+def test_service_batch_reads_do_not_scale_with_setup_count(isolated_transaction_manager, setups, camera, kit):
     for index in range(50):
         setups.create(SetupCreate(name=f"Group {index}", camera_id=camera.id, filter_ids=kit.filter_ids))
     reads = []
@@ -104,7 +104,7 @@ def test_service_batch_reads_do_not_scale_with_setup_count(database, setups, cam
         if statement.lstrip().upper().startswith("SELECT") and "equipment" in statement.lower():
             reads.append(statement)
 
-    event.listen(database._reader, "before_cursor_execute", observe)
+    event.listen(isolated_transaction_manager._database_read_engine, "before_cursor_execute", observe)
     try:
         counts = []
         for limit in (1, 50):
@@ -115,7 +115,7 @@ def test_service_batch_reads_do_not_scale_with_setup_count(database, setups, cam
             counts.append(len(reads))
         assert 0 < counts[0] == counts[1] <= 3
     finally:
-        event.remove(database._reader, "before_cursor_execute", observe)
+        event.remove(isolated_transaction_manager._database_read_engine, "before_cursor_execute", observe)
 
 
 def test_exact_name_uses_only_the_profile_key(devices, setups, camera):
@@ -131,12 +131,19 @@ def test_exact_name_uses_only_the_profile_key(devices, setups, camera):
     assert setups.list(SetupListInput(exact_name="STRASSE")).items[0].id == group.id
 
 
-def test_usage_crosses_setup_and_asset_pages_without_skipping_or_repeating(database, devices, camera, attach_setup):
+def test_usage_crosses_setup_and_asset_pages_without_skipping_or_repeating(isolated_transaction_manager, devices, camera, attach_setup):
     attach_setup(camera.id, name="Kit")
-    with database.write() as tx:
+    with isolated_transaction_manager.open_write_transaction() as tx:
         for name in ("A", "B"):
-            tx.session.add(
-                Asset(media_type="image", origin="imported", name=name, name_key=name.lower(), role="capture", camera_id=camera.id)
+            tx.database_write_session.add(
+                MediaAssetRecord(
+                    asset_media_type="image",
+                    media_asset_origin="imported",
+                    media_asset_name=name,
+                    asset_name_key=name.lower(),
+                    media_asset_role="capture",
+                    media_asset_camera_id=camera.id,
+                )
             )
     page = devices.usage(camera.id, EquipmentUsageInput(limit=1))
     assert page.counts == {"equipment_setup": 1, "asset": 2}

@@ -13,7 +13,7 @@ from pydantic import MISSING
 from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
-from ...database.repositories.assets.types import AssetPageKey
+from ...database.repositories.assets.projections import AssetPageKey
 from ...schemas.assets import AssetFilters, AssetQuery, OpaqueToken
 
 
@@ -62,7 +62,7 @@ class AssetTokens:
     def list_cursor(self, query: AssetQuery, key: AssetPageKey | None, *, purpose: str = "list") -> str | None:
         if key is None:
             return None
-        payload = json.dumps((key.sort_value, key.asset_id), separators=(",", ":")).encode("utf-8")
+        payload = json.dumps((key.asset_sort_value, key.asset_record_id), separators=(",", ":")).encode("utf-8")
         return self._sign(self._scope(purpose, query), payload)
 
     def scoped_key(self, purpose: str, query: AssetFilters, after: OpaqueToken | object, extra: tuple[object, ...] = ()) -> int | None:

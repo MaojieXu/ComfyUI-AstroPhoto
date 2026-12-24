@@ -18,7 +18,7 @@ from sqlalchemy import select
 from tests.performance.support.media import IsolatedMedia, create_media, import_inline
 from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.media.decoding.ser import HEADER as SER_HEADER
 
@@ -202,11 +202,14 @@ def _write_samples(root: Path, width: int, height: int, frames: int, seed: int) 
 
 
 def _product_file(media: IsolatedMedia) -> tuple[str, Path, int]:
-    with media.database.read() as session:
+    with media.database.open_read_session() as session:
         asset_name, media_type, stored_filename, size_bytes = session.execute(
-            select(Asset.name, Asset.media_type, ManagedFile.stored_filename, ManagedFile.size_bytes).join(
-                ManagedFile, ManagedFile.asset_id == Asset.id
-            )
+            select(
+                MediaAssetRecord.media_asset_name,
+                MediaAssetRecord.asset_media_type,
+                ManagedFileRecord.managed_file_stored_filename,
+                ManagedFileRecord.managed_file_size_bytes,
+            ).join(ManagedFileRecord, ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id)
         ).one()
         relative = media.runtime.files.asset_relative_key(media_type, asset_name, stored_filename)
         return asset_name, media.runtime.files.managed_path(relative), int(size_bytes)

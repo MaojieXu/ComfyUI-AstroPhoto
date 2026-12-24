@@ -11,10 +11,10 @@ from filelock import FileLock
 from ...core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS, RuntimePostgresSettings
 from ...core.filesystem.operations import read_json_document, rename_without_replacement, write_atomic_json
 from ...core.filesystem.paths import resolve_checked_path
-from ...database.engine import Endpoint, create_database_engine
-from ...database.postgres.cluster import Cluster
-from ...database.postgres.credentials import CredentialStore
-from ...database.schema import create_database, validate_database
+from ...database.connection.engine import PostgresConnectionSettings, create_database_engine
+from ...database.connection.schema import initialize_database_schema, validate_database_schema
+from ...database.postgres.cluster import PostgresServerController
+from ...database.postgres.credentials import PostgresCredentialStore
 from .layout import StorageLayout, acquire_root, can_initialize
 
 IDENTITY_MAX_BYTES = 1024
@@ -64,34 +64,34 @@ class PostgresRuntime:
     """Manage an isolated library from acquisition to confirmed shutdown."""
 
     def __init__(
-        self, layout: StorageLayout, store: CredentialStore, settings: RuntimePostgresSettings = RUNTIME_DEFAULT_POSTGRES_SETTINGS
+        self, layout: StorageLayout, store: PostgresCredentialStore, settings: RuntimePostgresSettings = RUNTIME_DEFAULT_POSTGRES_SETTINGS
     ):
         """Configure one exclusive root with user-scoped credentials."""
         self.layout = layout
         self.store = store
         self.settings = settings
-        self.cluster: Cluster | None = None
+        self.cluster: PostgresServerController | None = None
         self._lock: FileLock | None = None
 
     def _recover_stage(self) -> None:
         """Retire only our recorded staging process, never scan or delete adjacent roots."""
         root = self.layout.root
-        identity = self.store.interrupted(root)
+        identity = self.store.read_interrupted_instance(root)
         if identity is None:
             return
         stage = StorageLayout(root, UUID(identity))
         if not resolve_checked_path(stage.database).exists():
             if validate_postgres(self.layout, self.settings) != identity:
                 raise ValueError("Missing staging directory")
-            self.store.load(identity, self.layout.postgres)
-            self.store.pending(root).unlink()
+            self.store.load_postgres_credentials(identity, self.layout.postgres)
+            self.store.resolve_pending_record_path(root).unlink()
             return
-        self.store.load(identity, stage.postgres)
-        self.cluster = Cluster(stage.postgres, stage.postgres_logs, self.settings)
-        self.cluster.recover()
+        self.store.load_postgres_credentials(identity, stage.postgres)
+        self.cluster = PostgresServerController(stage.postgres, stage.postgres_logs, self.settings)
+        self.cluster.recover_postgres_process()
         self.cluster = None
         _discard_stage(stage)
-        self.store.discard_unpublished(root, identity)
+        self.store.remove_unpublished_credentials(root, identity)
 
     def _initialize(self) -> None:
         """Initialize a sibling, shut it down and publish without replacing any files."""
@@ -103,23 +103,31 @@ class PostgresRuntime:
         stage.database.mkdir()
         stage.postgres.mkdir()
         stage.postgres_logs.mkdir()
-        credentials = self.store.create(identity, stage.postgres)
-        self.cluster = Cluster(stage.postgres, stage.postgres_logs, self.settings)
-        self.store.remember(root, identity)
-        self.cluster.initialize(credentials.admin)
-        self.cluster.start()
-        self.cluster.bootstrap(credentials)
-        create_database(Endpoint(self.cluster.handle.port, credentials.admin, "postgres", postgres=self.settings), identity)
-        self.cluster.stop()
+        credentials = self.store.create_postgres_credentials(identity, stage.postgres)
+        self.cluster = PostgresServerController(stage.postgres, stage.postgres_logs, self.settings)
+        self.store.write_pending_record(root, identity)
+        self.cluster.initialize_postgres_cluster(credentials.database_administrator_password)
+        self.cluster.start_postgres_server()
+        self.cluster.initialize_postgres_database(credentials)
+        initialize_database_schema(
+            PostgresConnectionSettings(
+                self.cluster.postgres_process_handle.postgres_listener_port,
+                credentials.database_administrator_password,
+                "postgres",
+                postgres_runtime_settings=self.settings,
+            ),
+            identity,
+        )
+        self.cluster.stop_postgres_server()
         self.cluster = None
         write_atomic_json(stage.identity, {"instance_id": identity}, should_replace_destination=False)
         validate_postgres(stage, self.settings)
         if not can_initialize(self.layout):
             raise ValueError("The target directory changed during initialization")
         rename_without_replacement(resolve_checked_path(stage.database), resolve_checked_path(self.layout.database))
-        self.store.pending(root).unlink()
+        self.store.resolve_pending_record_path(root).unlink()
 
-    def open(self) -> tuple[str, Endpoint]:
+    def open(self) -> tuple[str, PostgresConnectionSettings]:
         """Publish readiness only after application authentication succeeds."""
         if self._lock is not None:
             raise RuntimeError("Already open")
@@ -129,14 +137,16 @@ class PostgresRuntime:
             if can_initialize(self.layout):
                 self._initialize()
             identity = validate_postgres(self.layout, self.settings)
-            credentials = self.store.load(identity, self.layout.postgres)
-            self.cluster = Cluster(self.layout.postgres, self.layout.postgres_logs, self.settings)
-            self.cluster.recover()
-            handle = self.cluster.start()
-            endpoint = Endpoint(handle.port, credentials.application, postgres=self.settings)
-            engine = create_database_engine(endpoint, read_only=True)
+            credentials = self.store.load_postgres_credentials(identity, self.layout.postgres)
+            self.cluster = PostgresServerController(self.layout.postgres, self.layout.postgres_logs, self.settings)
+            self.cluster.recover_postgres_process()
+            handle = self.cluster.start_postgres_server()
+            endpoint = PostgresConnectionSettings(
+                handle.postgres_listener_port, credentials.database_application_password, postgres_runtime_settings=self.settings
+            )
+            engine = create_database_engine(endpoint, is_read_only=True)
             try:
-                validate_database(engine, identity)
+                validate_database_schema(engine, identity)
             finally:
                 engine.dispose()
             return identity, endpoint
@@ -147,7 +157,7 @@ class PostgresRuntime:
     def close(self) -> None:
         """Retain the lock if shutdown cannot be confirmed."""
         if self.cluster:
-            self.cluster.stop()
+            self.cluster.stop_postgres_server()
             self.cluster = None
         if self._lock:
             self._lock.release()

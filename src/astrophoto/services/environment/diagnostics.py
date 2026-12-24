@@ -3,7 +3,7 @@
 import shutil
 from importlib import import_module, metadata
 
-from ...database.postgres.cluster import resolve_tools
+from ...database.postgres.platform import resolve_postgres_tools
 from ...schemas.environment import DependencyCheck, StorageDiagnostics
 from ...storage.library.layout import StorageLayout
 
@@ -35,7 +35,7 @@ def _check(name: str, expected: str | None) -> DependencyCheck:
         if expected and version != expected:
             return DependencyCheck(name=name, version=version, status="incompatible")
         if name == "embedded-postgres":
-            resolve_tools()
+            resolve_postgres_tools()
         elif name == "psycopg-binary":
             import_module("psycopg_binary.pq")
         else:

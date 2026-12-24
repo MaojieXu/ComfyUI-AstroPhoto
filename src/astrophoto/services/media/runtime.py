@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ...core.config.system import RuntimeMediaSettings
-from ...database.session import Database
+from ...database.connection.transactions import DatabaseTransactionManager
 from ...domain.operations import OperationCallerScope
 from ...storage.media import FileIdentity, ManagedMediaFiles
 from ..assets.service import AssetService
@@ -31,7 +31,7 @@ class MediaRuntime:
     def __init__(
         self,
         *,
-        database: Database,
+        database: DatabaseTransactionManager,
         assets: AssetService,
         files: ManagedMediaFiles,
         runner: AssetOperationRunner,

@@ -5,7 +5,7 @@ from fastmcp import Client
 from tests.support.application import application
 from tests.support.mcp import failure
 
-from astrophoto.database.models import Asset
+from astrophoto.database.models import MediaAssetRecord
 from astrophoto.mcp.registry import build_catalog
 from astrophoto.mcp.server import create_server
 
@@ -37,18 +37,18 @@ def test_project_operations_are_retired(tmp_path):
 def test_master_reclassification_moves_groups_without_changing_inventory(tmp_path):
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            with app.storage.acquire() as binding, binding.services.assets.database.write() as tx:
-                master = Asset(
-                    name="Master",
-                    name_key="master",
-                    media_type="image",
-                    origin="imported",
-                    role="master",
-                    frame_type="dark",
+            with app.storage.acquire() as binding, binding.services.assets.database.open_write_transaction() as tx:
+                master = MediaAssetRecord(
+                    media_asset_name="Master",
+                    asset_name_key="master",
+                    asset_media_type="image",
+                    media_asset_origin="imported",
+                    media_asset_role="master",
+                    asset_frame_type="dark",
                 )
-                tx.session.add(master)
-                tx.session.flush()
-                key = master.id
+                tx.database_write_session.add(master)
+                tx.database_write_session.flush()
+                key = master.media_asset_id
             call = partial(invoke, client)
             for version, frame in enumerate(("dark", "flat", "light"), start=1):
                 if version > 1:

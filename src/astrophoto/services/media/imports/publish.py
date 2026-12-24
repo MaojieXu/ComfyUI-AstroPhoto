@@ -10,17 +10,10 @@ from sqlalchemy.exc import IntegrityError
 
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.models.assets import Asset, ManagedFile
-from ....database.repositories.assets import (
-    AssetSourceInput,
-    append_sources,
-    get_asset,
-    get_file,
-    get_operation,
-    update_operation,
-    update_operation_item,
-)
-from ....database.session import ChangeScope
+from ....database.connection.transactions import DatabaseChangeScope
+from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ....database.repositories.assets import AssetSourceInput, append_asset_sources, get_asset_file, get_asset_record
+from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....domain.assets import AssetMediaType
 from ....domain.equipment import name_key
 from ....domain.operations import OperationPhase
@@ -65,26 +58,26 @@ def _register_asset(
     for entry in entries:
         if entry.source_asset_id is None or entry.source_row_version is None or entry.source_file_id is None:
             continue
-        source_asset = get_asset(session, entry.source_asset_id)
-        source_file = get_file(session, entry.source_asset_id, entry.source_file_id)
-        if source_asset is None or source_file is None or source_asset.row_version != entry.source_row_version:
+        source_asset = get_asset_record(session, entry.source_asset_id)
+        source_file = get_asset_file(session, entry.source_asset_id, entry.source_file_id)
+        if source_asset is None or source_file is None or source_asset.asset_row_version != entry.source_row_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         provenance.append(
             AssetSourceInput(
-                source_asset_id=source_asset.id,
-                source_file_id=source_file.id,
-                source_summary=entry.source_summary or {},
+                source_asset_id=source_asset.media_asset_id,
+                source_file_id=source_file.managed_file_id,
+                source_summary_payload=entry.source_summary or {},
             )
         )
-    asset = Asset(
-        media_type=plan.request.media_type,
-        origin=plan.origin,
-        name=first.asset_name,
-        name_key=name_key(first.asset_name),
-        notes=plan.request.notes,
-        frame_type=plan.request.frame_type,
-        role=plan.request.role,
-        is_calibrated=(
+    asset = MediaAssetRecord(
+        asset_media_type=plan.request.media_type,
+        media_asset_origin=plan.origin,
+        media_asset_name=first.asset_name,
+        asset_name_key=name_key(first.asset_name),
+        media_asset_notes=plan.request.notes,
+        asset_frame_type=plan.request.frame_type,
+        media_asset_role=plan.request.role,
+        is_asset_calibrated=(
             plan.request.is_calibrated
             if plan.request.is_calibrated is not MISSING
             else True
@@ -93,22 +86,22 @@ def _register_asset(
             if plan.request.role == "capture"
             else None
         ),
-        target=_capture_value(plan.request.capture_fields, "target"),
+        media_asset_target=_capture_value(plan.request.capture_fields, "target"),
         captured_at_utc=_capture_value(plan.request.capture_fields, "captured_at"),
-        exposure_s=_capture_value(plan.request.capture_fields, "exposure_s"),
-        gain=_capture_value(plan.request.capture_fields, "gain"),
-        offset=_capture_value(plan.request.capture_fields, "offset"),
-        temperature_c=_capture_value(plan.request.capture_fields, "temperature_c"),
+        asset_exposure_seconds=_capture_value(plan.request.capture_fields, "exposure_s"),
+        media_asset_gain=_capture_value(plan.request.capture_fields, "gain"),
+        media_asset_offset=_capture_value(plan.request.capture_fields, "offset"),
+        sensor_temperature_celsius=_capture_value(plan.request.capture_fields, "temperature_c"),
         focal_length_mm=_capture_value(plan.request.capture_fields, "focal_length_mm"),
-        f_number=_capture_value(plan.request.capture_fields, "f_number"),
-        iso=_capture_value(plan.request.capture_fields, "iso"),
-        bin=_capture_value(plan.request.capture_fields, "bin"),
+        lens_aperture_number=_capture_value(plan.request.capture_fields, "f_number"),
+        media_asset_iso=_capture_value(plan.request.capture_fields, "iso"),
+        sensor_binning_factor=_capture_value(plan.request.capture_fields, "bin"),
     )
     session.add(asset)
     session.flush()
     if plan.equipment_basis is not None:
         patch_fields: dict[str, object] = {
-            "expected_version": asset.row_version,
+            "expected_version": asset.asset_row_version,
             "equipment_basis": plan.equipment_basis,
             "historical": plan.request.historical,
         }
@@ -118,46 +111,46 @@ def _register_asset(
                 patch_fields[field_name] = value
         apply_equipment_change(session, asset, AssetPatch.model_validate(patch_fields))
     created_result = {
-        "asset_id": asset.id,
-        "media_type": asset.media_type,
+        "asset_id": asset.media_asset_id,
+        "media_type": asset.asset_media_type,
         "file_count": len(entries),
-        "row_version": asset.row_version,
+        "row_version": asset.asset_row_version,
     }
     for position, entry in enumerate(entries):
         facts, conversion = converted_by_index[entry.item_index]
         filename = entry.stored_filename or entry.name
         identity = expected_entries[filename]
         session.add(
-            ManagedFile(
-                asset_id=asset.id,
-                position=position,
-                original_filename=entry.name,
-                stored_filename=filename,
+            ManagedFileRecord(
+                media_asset_id=asset.media_asset_id,
+                managed_file_position=position,
+                managed_file_original_filename=entry.name,
+                managed_file_stored_filename=filename,
                 stored_name_key=filename.casefold(),
-                file_format=facts.file_format,
-                size_bytes=identity.size_bytes,
-                width=facts.width,
-                height=facts.height,
-                channels=facts.channels,
-                pixel_representation=facts.pixel_representation,
-                bit_depth=facts.bit_depth,
-                sample_type=facts.sample_type,
-                registered_fingerprint=identity.as_json(),
-                media_properties=facts.media_properties,
-                conversion=conversion,
+                managed_file_format=facts.file_format,
+                managed_file_size_bytes=identity.size_bytes,
+                image_width_pixels=facts.width,
+                image_height_pixels=facts.height,
+                image_channel_count=facts.channels,
+                managed_file_pixel_representation=facts.pixel_representation,
+                managed_file_bit_depth=facts.bit_depth,
+                managed_file_sample_type=facts.sample_type,
+                managed_file_registered_fingerprint=identity.as_json(),
+                managed_file_media_properties=facts.media_properties,
+                managed_file_conversion=conversion,
             )
         )
     session.flush()
-    append_sources(session, asset.id, provenance)
+    append_asset_sources(session, asset.media_asset_id, provenance)
     for position, entry in enumerate(entries):
         filename = entry.stored_filename or entry.name
         relative_key = runtime.files.asset_relative_key(plan.request.media_type, first.asset_name, filename)
-        update_operation_item(
+        update_media_operation_item(
             session,
             operation_id,
             entry.item_index,
             {
-                "asset_id": asset.id,
+                "asset_id": asset.media_asset_id,
                 "file_id": None,
                 "stage": "committed",
                 "error": None,
@@ -183,10 +176,10 @@ def _publish_unit(
     if plan.append_target_id is not None:
         return _append_unit(runtime, operation_id, plan, entries, control, take)
     asset_stage_key = runtime.files.new_asset_stage_key(operation_id, first.unit_index)
-    with runtime.database.write() as tx:
-        update_operation(tx.session, operation_id, {"status": "running", "phase": "preparing"})
+    with runtime.database.open_write_transaction() as tx:
+        update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "preparing"})
         _set_item(
-            tx.session,
+            tx.database_write_session,
             operation_id,
             first.item_index,
             stage="preparing",
@@ -224,12 +217,12 @@ def _publish_unit(
         if control.stopping:
             raise _OperationCancelled
         published_asset = media_publication.publish_asset_stage(runtime.files, asset_stage, expected_entries)
-        with runtime.database.write() as tx:
-            operation = get_operation(tx.session, operation_id)
+        with runtime.database.open_write_transaction() as tx:
+            operation = get_media_operation(tx.database_write_session, operation_id)
             if operation is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             created_result = _register_asset(
-                tx.session,
+                tx.database_write_session,
                 runtime,
                 operation_id,
                 plan,
@@ -237,16 +230,16 @@ def _publish_unit(
                 expected_entries,
                 converted_by_index,
             )
-            tx.changed(ChangeScope.LIBRARY)
+            tx.register_change_scope(DatabaseChangeScope.LIBRARY)
             if plan.equipment_basis is not None:
-                tx.changed(ChangeScope.EQUIPMENT)
+                tx.register_change_scope(DatabaseChangeScope.EQUIPMENT)
             # Item rows and Asset commit together. Materialize the receipt once at termination.
-            update_operation(
-                tx.session,
+            update_media_operation(
+                tx.database_write_session,
                 operation_id,
-                {"processed": operation.processed + len(entries), "target_asset_id": created_result["asset_id"]},
+                {"processed": operation.processed_item_count + len(entries), "target_asset_id": created_result["asset_id"]},
             )
-            tx.reference = {"resource_id": created_result["asset_id"], "operation_id": operation_id}
+            tx.write_receipt_reference = {"resource_id": created_result["asset_id"], "operation_id": operation_id}
         return created_result
     except BaseException as original:
         if not isinstance(original, AstroPhotoError) or original.code != ApplicationErrorCode.WRITE_UNCONFIRMED:
@@ -334,12 +327,12 @@ def _publish_image_batch(
                 raise _BatchRecoveryRequired(f"Cannot persist cleanup for import {operation_id}") from exc
 
     try:
-        with runtime.database.write() as tx:
-            update_operation(tx.session, operation_id, {"status": "running", "phase": "preparing"})
+        with runtime.database.open_write_transaction() as tx:
+            update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "preparing"})
             for unit in units:
                 first = unit.members[0]
                 _set_item(
-                    tx.session,
+                    tx.database_write_session,
                     operation_id,
                     first.item_index,
                     stage="preparing",
@@ -393,13 +386,13 @@ def _publish_image_batch(
     if not pending:
         return 0
     try:
-        with runtime.database.write() as tx:
-            update_operation(tx.session, operation_id, {"status": "running", "phase": "publishing"})
+        with runtime.database.open_write_transaction() as tx:
+            update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "publishing"})
             for unit in pending:
                 first = unit.members[0]
                 filename = first.stored_filename or first.name
                 _set_item(
-                    tx.session,
+                    tx.database_write_session,
                     operation_id,
                     first.item_index,
                     stage="publishing",
@@ -435,19 +428,19 @@ def _publish_image_batch(
     rejected: list[_ImageUnit] = []
 
     def register(*, isolate: bool) -> None:
-        with runtime.database.write() as tx:
-            operation = get_operation(tx.session, operation_id)
+        with runtime.database.open_write_transaction() as tx:
+            operation = get_media_operation(tx.database_write_session, operation_id)
             if operation is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            if operation.cancel_requested or control.stopping:
+            if operation.is_cancellation_requested or control.stopping:
                 raise _OperationCancelled
-            processed = operation.processed
+            processed = operation.processed_item_count
             last_asset_id: object = None
             for unit in published_units:
                 try:
-                    with tx.session.begin_nested() if isolate else nullcontext():
+                    with tx.database_write_session.begin_nested() if isolate else nullcontext():
                         created_result = _register_asset(
-                            tx.session,
+                            tx.database_write_session,
                             runtime,
                             operation_id,
                             plan,
@@ -472,15 +465,15 @@ def _publish_image_batch(
             if control.stopping:
                 raise _OperationCancelled
             if last_asset_id is not None:
-                tx.changed(ChangeScope.LIBRARY_IMAGES)
+                tx.register_change_scope(DatabaseChangeScope.LIBRARY_IMAGES)
                 if plan.equipment_basis is not None:
-                    tx.changed(ChangeScope.EQUIPMENT)
-                update_operation(
-                    tx.session,
+                    tx.register_change_scope(DatabaseChangeScope.EQUIPMENT)
+                update_media_operation(
+                    tx.database_write_session,
                     operation_id,
                     {"processed": processed, "target_asset_id": last_asset_id},
                 )
-                tx.reference = {"resource_id": last_asset_id, "operation_id": operation_id}
+                tx.write_receipt_reference = {"resource_id": last_asset_id, "operation_id": operation_id}
 
     try:
         try:

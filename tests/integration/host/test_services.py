@@ -16,7 +16,7 @@ from astrophoto.api.middleware.security import INSTANCE_HEADER, AccessPolicy
 from astrophoto.api.router import BASE, JsonRoute
 from astrophoto.core.concurrency import run_blocking_work
 from astrophoto.core.logging import RuntimeLogHandler
-from astrophoto.database.session import Database
+from astrophoto.database.connection.transactions import DatabaseTransactionManager
 from astrophoto.storage.media import uploads as media_uploads
 
 
@@ -130,7 +130,7 @@ def test_failed_service_construction_releases_root(make_app):
         """Verify that failed assembly leaves the root available to a later owner."""
 
         def fail(db, layout):
-            assert isinstance(db, Database)
+            assert isinstance(db, DatabaseTransactionManager)
             assert layout is app.storage.layout
             raise ValueError("invalid service")
 
@@ -222,7 +222,7 @@ def test_cleanup_failure_retains_lock_and_retries_remaining_steps(make_app, tmp_
 
             monkeypatch.setattr(cls, method, release)
 
-        intercept(Database, "close", "db")
+        intercept(DatabaseTransactionManager, "close_database_engines", "db")
         intercept(RuntimeLogHandler, "close", "log")
         intercept(FileLock, "release", "lock")
         with pytest.raises(OSError, match="busy"):

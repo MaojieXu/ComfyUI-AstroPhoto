@@ -23,13 +23,15 @@ from astrophoto.storage.library.runtime import StorageBinding
 
 
 @pytest.fixture
-def media_queue(database, asset_service, asset_files, monkeypatch):
+def media_queue(isolated_transaction_manager, asset_service, asset_files, monkeypatch):
     settings = RuntimeMediaSettings(max_workers=1, max_pending=0)
     runner = AssetOperationRunner(settings)
-    monkeypatch.setattr(runner, "acquire_storage", lambda: nullcontext(StorageBinding(database.instance_id, asset_service)))
+    monkeypatch.setattr(
+        runner, "acquire_storage", lambda: nullcontext(StorageBinding(isolated_transaction_manager.library_instance_id, asset_service))
+    )
     try:
         yield MediaRuntime(
-            database=database,
+            database=isolated_transaction_manager,
             assets=asset_service,
             files=asset_files,
             runner=runner,
@@ -48,9 +50,9 @@ def export_request(service, destination, version):
 
 
 @pytest.mark.parametrize("kind", ["export", "repair"])
-def test_full_queue_replays_original_operation_once(database, media_queue, tmp_path, monkeypatch, kind):
+def test_full_queue_replays_original_operation_once(isolated_transaction_manager, media_queue, tmp_path, monkeypatch, kind):
     service = media_queue
-    asset_id, file_id, version = create_asset_file(database, service.files)
+    asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     managed = service.files.asset_directory("image", "Source") / "source.fit"
     destination = tmp_path / "exported"
     if kind == "export":
@@ -116,7 +118,7 @@ def test_full_queue_replays_original_operation_once(database, media_queue, tmp_p
 
 
 @pytest.mark.parametrize("kind", ["import", "export"])
-def test_cancel_after_commit_before_runner_registration(database, media_queue, tmp_path, monkeypatch, fits_probe, kind):
+def test_cancel_after_commit_before_runner_registration(isolated_transaction_manager, media_queue, tmp_path, monkeypatch, fits_probe, kind):
     service = media_queue
     submit = service.runner.submit
     jobs = []
@@ -135,7 +137,7 @@ def test_cancel_after_commit_before_runner_registration(database, media_queue, t
         plan = preview(service, MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source)])))
         accepted = commit(service, plan.preview_id, "cancel-before-import")
     else:
-        asset_id, _, version = create_asset_file(database, service.files)
+        asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files)
         destination = tmp_path / "exported"
         accepted = export_asset(service, asset_id, export_request(service, destination, version))
     jobs[0].result(timeout=10)

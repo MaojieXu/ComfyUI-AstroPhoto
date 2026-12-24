@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from ...database.models.assets import Asset, ManagedFile
-from ...database.repositories.assets import list_references
+from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ...database.repositories.assets import list_asset_references
 from ...domain.assets import AssetMediaType
 from ...schemas.assets import AssetReference
 from ...storage.media import FileIdentity
@@ -45,25 +45,42 @@ class _AssetDeletionState:
     blockers: tuple[str, ...]
 
 
-def _asset_deletion_state(runtime: MediaRuntime, session, asset: Asset, *, exclude_operation_id: int | None = None) -> _AssetDeletionState:
-    rows = list(session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset.id).order_by(ManagedFile.position, ManagedFile.id)))
+def _asset_deletion_state(
+    runtime: MediaRuntime, session, asset: MediaAssetRecord, *, exclude_operation_id: int | None = None
+) -> _AssetDeletionState:
+    rows = list(
+        session.scalars(
+            select(ManagedFileRecord)
+            .where(ManagedFileRecord.media_asset_id == asset.media_asset_id)
+            .order_by(ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
+        )
+    )
     files: list[_AssetFileState] = []
     expected: dict[str, FileIdentity] = {}
     blockers: list[str] = []
     for row in rows:
         try:
-            identity = FileIdentity(**row.registered_fingerprint)
+            identity = FileIdentity(**row.managed_file_registered_fingerprint)
         except (TypeError, ValueError, KeyError):
             identity = None
             blockers.append("registered_file_identity_invalid")
-        files.append(_AssetFileState(row.id, row.position, row.stored_filename, identity, row.size_bytes, row.excluded))
+        files.append(
+            _AssetFileState(
+                row.managed_file_id,
+                row.managed_file_position,
+                row.managed_file_stored_filename,
+                identity,
+                row.managed_file_size_bytes,
+                row.is_file_excluded,
+            )
+        )
         if identity is not None:
-            expected[row.stored_filename] = identity
+            expected[row.managed_file_stored_filename] = identity
     directory_present = False
     directory_available = False
     actual: dict[str, FileIdentity] = {}
     try:
-        entries = media_reading.inspect_asset_entries(runtime.files, asset.media_type, asset.name)
+        entries = media_reading.inspect_asset_entries(runtime.files, asset.asset_media_type, asset.media_asset_name)
         directory_available = True
         directory_present = entries is not None
         actual = dict(entries or ())
@@ -83,18 +100,20 @@ def _asset_deletion_state(runtime: MediaRuntime, session, asset: Asset, *, exclu
         blockers.append("managed_file_changed")
     if unregistered_names:
         blockers.append("unregistered_file")
-    affected = list_references(session, asset.id, "derived_result", limit=runtime.settings.max_plan_items)
-    affected_results = tuple(item.id for item in affected.items)
-    references = tuple(AssetReference(relation="derived_result", id=item.id, name=item.name) for item in affected.items)
-    if affected.next_key is not None:
+    affected = list_asset_references(session, asset.media_asset_id, "derived_result", maximum_item_count=runtime.settings.max_plan_items)
+    affected_results = tuple(item.media_asset_id for item in affected.page_item_records)
+    references = tuple(
+        AssetReference(relation="derived_result", id=item.media_asset_id, name=item.media_asset_name) for item in affected.page_item_records
+    )
+    if affected.next_page_cursor is not None:
         blockers.append("reference_limit_exceeded")
-    if asset_has_active_operations(session, asset.id, exclude_operation_id=exclude_operation_id):
+    if asset_has_active_operations(session, asset.media_asset_id, exclude_operation_id=exclude_operation_id):
         blockers.append("asset_operation_in_progress")
     return _AssetDeletionState(
-        asset.id,
-        asset.name,
-        asset.media_type,
-        asset.row_version,
+        asset.media_asset_id,
+        asset.media_asset_name,
+        asset.asset_media_type,
+        asset.asset_row_version,
         len(files),
         sum(item.size_bytes for item in files),
         directory_present,

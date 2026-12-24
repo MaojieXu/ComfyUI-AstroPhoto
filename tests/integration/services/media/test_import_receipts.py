@@ -6,8 +6,8 @@ from sqlalchemy import event, select
 from tests.support.media import create_asset_file
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models.assets import ManagedFile
-from astrophoto.database.repositories.assets import get_operation, update_operation_item
+from astrophoto.database.models.assets import ManagedFileRecord
+from astrophoto.database.repositories.media_operations import get_media_operation, update_media_operation_item
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RetryImportInput
 from astrophoto.services.media.deletion import deletion_impact
 from astrophoto.services.media.imports.commit import commit
@@ -25,18 +25,18 @@ def test_historical_project_import_receipt_is_readable_but_cannot_retry_to_retir
     request = MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source)]))
     accepted = commit(media, preview(media, request).preview_id, "historic-import")
     runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-    with media.database.write() as tx:
-        operation = get_operation(tx.session, accepted.operation_id)
-        saved = dict(operation.receipt)
+    with media.database.open_write_transaction() as tx:
+        operation = get_media_operation(tx.database_write_session, accepted.operation_id)
+        saved = dict(operation.media_operation_receipt)
         saved["request_metadata"] = {**saved["request_metadata"], "project_target": {"project_id": 1, "folder_id": 2}}
-        operation.receipt = saved
+        operation.media_operation_receipt = saved
     old = import_receipt(media, accepted.operation_id)
     assert old.status == "completed" and old.created_count == 1
     assert media.assets.get(old.created[0].asset_id).name == "Light"
 
-    with media.database.write() as tx:
-        operation = get_operation(tx.session, accepted.operation_id)
-        operation.status = "failed"
+    with media.database.open_write_transaction() as tx:
+        operation = get_media_operation(tx.database_write_session, accepted.operation_id)
+        operation.media_operation_status = "failed"
     with pytest.raises(AstroPhotoError) as retry:
         retry_import(
             media,
@@ -77,14 +77,14 @@ def test_simultaneous_same_preview_commit_returns_one_operation(make_media, tmp_
 
 
 @pytest.fixture
-def item_queries(database):
+def item_queries(isolated_transaction_manager):
     queries = []
 
     def record(connection, cursor, statement, parameters, context, executemany):
         if statement.startswith("SELECT") and "asset_operation_items" in statement:
             queries.append((connection.engine, statement))
 
-    engines = (database._reader, database._writer)
+    engines = (isolated_transaction_manager._database_read_engine, isolated_transaction_manager._database_write_engine)
     for engine in engines:
         event.listen(engine, "before_cursor_execute", record)
     try:
@@ -127,7 +127,7 @@ def test_failed_import_unit_can_retry_and_receipt_replaces_stale_failure(make_me
         caller_scope="workbench",
     )
     assert retry.operation_id == accepted.operation_id
-    assert [engine for engine, _ in item_queries] == [service.database._reader, service.database._writer]
+    assert [engine for engine, _ in item_queries] == [service.database._database_read_engine, service.database._database_write_engine]
     assert all("unit_index IN" in sql for _, sql in item_queries)
     runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
 
@@ -172,8 +172,8 @@ def test_retry_rechecks_all_sequence_members_at_write(make_media, tmp_path, monk
     get_plan = retry._get_plan
 
     def commit_second_member(*args):
-        with service.database.write() as tx:
-            update_operation_item(tx.session, operation_id, 1, {"result": {"asset_id": 9}})
+        with service.database.open_write_transaction() as tx:
+            update_media_operation_item(tx.database_write_session, operation_id, 1, {"result": {"asset_id": 9}})
         return get_plan(*args)
 
     monkeypatch.setattr(retry, "_get_plan", commit_second_member)
@@ -303,7 +303,9 @@ def test_reselection_replaces_changed_source_only_after_bound_preview(make_media
 
 
 @pytest.mark.parametrize("media_type", ["image", "sequence"])
-def test_reselection_keeps_unit_mapping_and_manifest_order(make_media, tmp_path, fits_probe, monkeypatch, database, media_type):
+def test_reselection_keeps_unit_mapping_and_manifest_order(
+    make_media, tmp_path, fits_probe, monkeypatch, isolated_transaction_manager, media_type
+):
     runtime, runner = make_media()
 
     def plan(names, **options):
@@ -340,18 +342,22 @@ def test_reselection_keeps_unit_mapping_and_manifest_order(make_media, tmp_path,
     receipt = import_receipt(runtime, op)
     assert receipt.status == "completed"
     assert receipt.created_count == (1 if sequence else 2)
-    with database.read() as session:
-        names = session.scalars(select(ManagedFile.original_filename).order_by(ManagedFile.asset_id, ManagedFile.position)).all()
+    with isolated_transaction_manager.open_read_session() as session:
+        names = session.scalars(
+            select(ManagedFileRecord.managed_file_original_filename).order_by(
+                ManagedFileRecord.media_asset_id, ManagedFileRecord.managed_file_position
+            )
+        ).all()
     assert names == (["Z.fit", "C.fit"] if sequence else ["A.fit", "Z.fit"])
 
 
-def test_retry_cannot_replace_library_reference_with_same_named_file(make_media, database, monkeypatch):
+def test_retry_cannot_replace_library_reference_with_same_named_file(make_media, isolated_transaction_manager, monkeypatch):
     from astrophoto.schemas.media import LibraryImagesSource
 
     runtime, runner = make_media()
 
     def library_source(name):
-        asset_id, _, version = create_asset_file(database, runtime.files, name=name)
+        asset_id, _, version = create_asset_file(isolated_transaction_manager, runtime.files, name=name)
         return LibraryImagesSource(kind="images", items=[{"asset_id": asset_id, "expected_version": version}])
 
     first = preview(runtime, MediaImportInput(media_type="sequence", source=library_source("First"), name="Lights"))
@@ -373,7 +379,9 @@ def test_retry_cannot_replace_library_reference_with_same_named_file(make_media,
     assert not runner.jobs
 
 
-def test_retry_cannot_redirect_new_import_to_same_named_sequence(make_media, database, tmp_path, fits_probe, monkeypatch):
+def test_retry_cannot_redirect_new_import_to_same_named_sequence(
+    make_media, isolated_transaction_manager, tmp_path, fits_probe, monkeypatch
+):
     from astrophoto.schemas.media import AppendTarget
 
     runtime, runner = make_media()
@@ -389,7 +397,7 @@ def test_retry_cannot_redirect_new_import_to_same_named_sequence(make_media, dat
 
         patch.setattr(media_publication, "publish_asset_stage", interrupt)
         runner.jobs.pop(op)(OperationControl(Event(), Event()))
-    target, _, version = create_asset_file(database, runtime.files, media_type="sequence", name="Ha")
+    target, _, version = create_asset_file(isolated_transaction_manager, runtime.files, media_type="sequence", name="Ha")
     with pytest.raises(AstroPhotoError) as exc:
         preview(
             runtime,

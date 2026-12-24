@@ -8,7 +8,7 @@ from typing import Any
 
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
-from ...database.repositories.assets.files import node_members
+from ...database.repositories.assets.files import load_node_file_members
 from ...nodes import Input, NodeContext, Output, Parameter, Rect, RectSelector, RegionsSelector, Registration
 from ...nodes.declarations.ports import resolve_display_range
 from ...storage.media.reading import inspect
@@ -28,19 +28,22 @@ class AssetMember:
 
 def resolve_members(media: MediaRuntime, refs: set[AssetMember]) -> dict[AssetMember, Path]:
     """Resolve once per unique member. Keep the caller's order, including repeated references."""
-    with media.database.read() as session:
-        rows = node_members(session, {r.asset_id for r in refs}, {r.file_id for r in refs})
+    with media.database.open_read_session() as session:
+        rows = load_node_file_members(session, {r.asset_id for r in refs}, {r.file_id for r in refs})
         pending = {}
         for ref in refs:
             match = rows.get(ref.file_id)
-            if not match or match[0].id != ref.asset_id:
+            if not match or match[0].media_asset_id != ref.asset_id:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             asset, row = match
-            if asset.row_version != ref.version:
+            if asset.asset_row_version != ref.version:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            if asset.media_type == "video" or row.excluded:
+            if asset.asset_media_type == "video" or row.is_file_excluded:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-            pending[ref] = (media.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename), row.registered_fingerprint)
+            pending[ref] = (
+                media.files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename),
+                row.managed_file_registered_fingerprint,
+            )
     paths = {}
     for ref, (key, expected) in pending.items():
         try:

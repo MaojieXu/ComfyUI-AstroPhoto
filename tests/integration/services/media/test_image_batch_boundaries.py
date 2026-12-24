@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database.models import Asset, AssetOperationItem, ManagedFile
+from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord, MediaOperationItemRecord
 from astrophoto.schemas.media import MediaImportInput, RetryImportInput
 from astrophoto.services.media.imports import commit, prepare, publish
 from astrophoto.services.media.imports.preview import preview
@@ -37,8 +37,10 @@ def schedule_images(make_media, tmp_path, names=("a", "b")):
 
 
 def registered(media):
-    with media.database.read() as session:
-        return list(session.scalars(select(Asset.name).join(ManagedFile).order_by(Asset.id)))
+    with media.database.open_read_session() as session:
+        return list(
+            session.scalars(select(MediaAssetRecord.media_asset_name).join(ManagedFileRecord).order_by(MediaAssetRecord.media_asset_id))
+        )
 
 
 def test_stage_redirect_during_conversion_never_writes_outside(make_media, tmp_path, monkeypatch):
@@ -253,10 +255,10 @@ def test_cancel_with_unrecorded_cleanup_is_recovered_on_startup(make_media, tmp_
 
 def test_stage_intents_are_durable_before_any_directory_is_created(make_media, tmp_path, monkeypatch):
     media, runner, op = schedule_images(make_media, tmp_path)
-    with media.database.read() as session:
-        items = list(session.scalars(select(AssetOperationItem)))
-        keys = {item.intent["asset_stage_key"] for item in items}
-        assert len(keys) == 2 and all(item.stage == "queued" for item in items)
+    with media.database.open_read_session() as session:
+        items = list(session.scalars(select(MediaOperationItemRecord)))
+        keys = {item.media_operation_item_intent["asset_stage_key"] for item in items}
+        assert len(keys) == 2 and all(item.media_operation_item_stage == "queued" for item in items)
     assert all(not media.files.asset_stage_path(key).exists() for key in keys)
     create = publication.create_asset_stage
 

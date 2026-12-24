@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
-from tests.performance.support.postgres import BenchmarkDatabase
+from tests.performance.support.postgres import BenchmarkDatabaseManager
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database import ChangeScope, Database
+from astrophoto.database import DatabaseChangeScope
 from astrophoto.schemas.media import MediaImportInput
 from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.media import MediaRuntime
@@ -27,13 +27,13 @@ from .runtime import InlineRunner
 
 @dataclass(slots=True)
 class IsolatedMedia:
-    database: Database
+    database: BenchmarkDatabaseManager
     runtime: MediaRuntime
     runner: InlineRunner
     storage_root: Path
 
     def close(self) -> None:
-        self.database.close()
+        self.database.close_benchmark_database()
 
 
 def create_media(
@@ -42,11 +42,11 @@ def create_media(
     workers: int = 4,
     checkpoint: int = 64,
     instance_id: str = "bench",
-    on_change: Callable[[ChangeScope], None] | None = None,
+    on_change: Callable[[DatabaseChangeScope], None] | None = None,
 ) -> IsolatedMedia:
     """Prepare media fixtures in a private benchmark library."""
     root.mkdir(parents=True, exist_ok=True)
-    database = BenchmarkDatabase(on_change=on_change)
+    database = BenchmarkDatabaseManager(database_change_listener=on_change)
     storage_root = root / ".astrophoto"
     storage_root.mkdir()
     files = ManagedMediaFiles(StorageLayout(storage_root))

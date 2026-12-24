@@ -16,8 +16,8 @@ from ...core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS, RuntimePost
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 from ...core.logging import write_fallback_message
-from ...database.postgres.credentials import CredentialStore
-from ...database.session import ChangeScope, Database
+from ...database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
+from ...database.postgres.credentials import PostgresCredentialStore
 from .layout import StorageLayout
 from .postgres import PostgresRuntime
 
@@ -36,10 +36,10 @@ class StorageRuntime[T]:
     def __init__(
         self,
         root: Path,
-        services: Callable[[Database, StorageLayout], T],
+        services: Callable[[DatabaseTransactionManager, StorageLayout], T],
         *,
         postgres_settings: RuntimePostgresSettings = RUNTIME_DEFAULT_POSTGRES_SETTINGS,
-        on_change: Callable[[str, ChangeScope], None] | None = None,
+        on_change: Callable[[str, DatabaseChangeScope], None] | None = None,
     ) -> None:
         """Initialize the storage lease and PostgreSQL lifecycle state."""
         self.layout = StorageLayout(root)
@@ -49,8 +49,8 @@ class StorageRuntime[T]:
         self._services = services
         self._on_change = on_change
         self._binding: StorageBinding[T] | None = None
-        self._postgres = PostgresRuntime(self.layout, CredentialStore(), postgres_settings)
-        self._db: Database | None = None
+        self._postgres = PostgresRuntime(self.layout, PostgresCredentialStore(), postgres_settings)
+        self._db: DatabaseTransactionManager | None = None
         self._guard = Lock()
         self._drained: Future[None] | None = None
         self._users = 0
@@ -73,14 +73,17 @@ class StorageRuntime[T]:
         try:
             identity, endpoint = self._postgres.open()
 
-            def notify(scope: ChangeScope) -> None:
+            def notify(scope: DatabaseChangeScope) -> None:
                 # A draining transaction may commit after its binding was withdrawn.
                 """Notify observers only while the committing library is still active."""
                 if self._on_change is not None and self.instance_id == identity:
                     self._on_change(identity, scope)
 
-            self._db = Database(
-                endpoint, instance_id=identity, settings=self._database_settings, on_change=notify if self._on_change else None
+            self._db = DatabaseTransactionManager(
+                endpoint,
+                library_instance_id=identity,
+                database_runtime_settings=self._database_settings,
+                database_change_listener=notify if self._on_change else None,
             )
             binding = StorageBinding(identity, self._services(self._db, self.layout))
         except Timeout:
@@ -147,7 +150,7 @@ class StorageRuntime[T]:
     def close_database(self) -> None:
         """Close the database before the library lock is released."""
         if self._db is not None:
-            self._db.close()
+            self._db.close_database_engines()
             self._db = None
 
     def release_lock(self) -> None:

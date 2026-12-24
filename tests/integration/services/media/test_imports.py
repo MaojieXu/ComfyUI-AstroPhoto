@@ -5,7 +5,7 @@ from sqlalchemy import select
 from tests.support.media import create_asset_file
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database.models.assets import AssetSource, ManagedFile
+from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord
 from astrophoto.schemas.assets import CaptureFieldsInput
 from astrophoto.schemas.media import (
     AppendTarget,
@@ -54,7 +54,7 @@ def test_fits_preflight_commit_and_task_receipt_create_one_managed_asset(make_me
     assert detail.origin == "imported"
 
 
-def test_sequence_import_preserves_one_asset_with_ordered_file_identities(make_media, database, tmp_path, fits_probe):
+def test_sequence_import_preserves_one_asset_with_ordered_file_identities(make_media, isolated_transaction_manager, tmp_path, fits_probe):
     first = tmp_path / "Light_1.fit"
     second = tmp_path / "Light_2.fit"
     first.write_bytes(b"FIRST-FRAME")
@@ -75,10 +75,24 @@ def test_sequence_import_preserves_one_asset_with_ordered_file_identities(make_m
     receipt = import_receipt(service, accepted.operation_id)
     asset_id = receipt.created[0].asset_id
 
-    with database.read() as session:
-        rows = list(session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset_id).order_by(ManagedFile.position)))
-        frame_id = rows[1].id
-        row_data = [(row.position, row.original_filename, row.stored_filename, row.registered_fingerprint) for row in rows]
+    with isolated_transaction_manager.open_read_session() as session:
+        rows = list(
+            session.scalars(
+                select(ManagedFileRecord)
+                .where(ManagedFileRecord.media_asset_id == asset_id)
+                .order_by(ManagedFileRecord.managed_file_position)
+            )
+        )
+        frame_id = rows[1].managed_file_id
+        row_data = [
+            (
+                row.managed_file_position,
+                row.managed_file_original_filename,
+                row.managed_file_stored_filename,
+                row.managed_file_registered_fingerprint,
+            )
+            for row in rows
+        ]
     detail = service.assets.get(asset_id)
     assert receipt.created_count == 1
     assert receipt.created[0].media_type == "sequence"
@@ -155,9 +169,9 @@ def test_preflight_rejects_a_source_that_changes_before_publication(make_media, 
     assert receipt.remaining == []
 
 
-def test_library_images_copy_prefills_common_values_and_records_provenance(make_media, database, fits_probe):
+def test_library_images_copy_prefills_common_values_and_records_provenance(make_media, isolated_transaction_manager, fits_probe):
     service, runner = make_media()
-    source_id, _file_id, source_version = create_asset_file(database, service.files)
+    source_id, _file_id, source_version = create_asset_file(isolated_transaction_manager, service.files)
 
     plan = preview(
         service,
@@ -181,18 +195,18 @@ def test_library_images_copy_prefills_common_values_and_records_provenance(make_
     receipt = import_receipt(service, accepted.operation_id)
     copied_id = receipt.created[0].asset_id
     assert service.assets.get(copied_id).origin == "library_copy"
-    with database.read() as session:
-        provenance = list(session.scalars(select(AssetSource).where(AssetSource.result_asset_id == copied_id)))
+    with isolated_transaction_manager.open_read_session() as session:
+        provenance = list(session.scalars(select(AssetSourceRecord).where(AssetSourceRecord.result_asset_id == copied_id)))
         provenance_sources = [(row.source_asset_id, row.source_file_id) for row in provenance]
     assert len(provenance) == 1
     assert provenance_sources[0][0] == source_id
 
 
-def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media, database, fits_probe):
+def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media, isolated_transaction_manager, fits_probe):
     service, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=2))
     items = []
     for i in range(5):
-        asset_id, _, version = create_asset_file(database, service.files, name=f"Image{i}", filename=f"file{i}.fit")
+        asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files, name=f"Image{i}", filename=f"file{i}.fit")
         items.append({"asset_id": asset_id, "expected_version": version})
     source = LibraryImagesSource(kind="images", items=items)
     for name in ("Original", "Replaced"):
@@ -201,7 +215,7 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media,
         op = commit(service, plan.preview_id, name).operation_id
         if name == "Replaced":
             (service.files.asset_directory("image", "Image3") / "file3.fit").write_bytes(b"wrong pixels")
-        with patch.object(database, "read", wraps=database.read) as reads:
+        with patch.object(isolated_transaction_manager, "open_read_session", wraps=isolated_transaction_manager.open_read_session) as reads:
             runner.jobs[op](OperationControl(Event(), Event()))
         result = import_receipt(service, op)
         if name == "Original":
@@ -213,10 +227,10 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media,
             assert not service.files.asset_directory("sequence", name).exists()
 
 
-def test_sequence_append_adds_files_to_existing_asset_once(make_media, database, tmp_path, fits_probe):
+def test_sequence_append_adds_files_to_existing_asset_once(make_media, isolated_transaction_manager, tmp_path, fits_probe):
     service, runner = make_media()
     sequence_id, _file_id, version = create_asset_file(
-        database,
+        isolated_transaction_manager,
         service.files,
         media_type="sequence",
         name="Ha",
@@ -285,9 +299,9 @@ def test_plan_selection_rechecks_only_selected_original_sources(make_media, tmp_
     assert revised.items[0].name == "Light_2.fit"
 
 
-def test_append_rollback_keeps_replaced_file(make_media, database, tmp_path, monkeypatch, fits_probe):
+def test_append_rollback_keeps_replaced_file(make_media, isolated_transaction_manager, tmp_path, monkeypatch, fits_probe):
     service, runner = make_media()
-    asset_id, _, version = create_asset_file(database, service.files, media_type="sequence")
+    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files, media_type="sequence")
     paths = [tmp_path / name for name in ("a.fit", "b.fit")]
     for source in paths:
         source.write_bytes(b"FITS-CONTENT")

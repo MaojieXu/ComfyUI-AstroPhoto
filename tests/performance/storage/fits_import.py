@@ -12,8 +12,8 @@ from sqlalchemy import select
 from tests.performance.support.media import create_media, import_inline
 from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.database import Database
-from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.database import DatabaseTransactionManager
+from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.media import MediaRuntime
 
@@ -56,7 +56,7 @@ def _datasets(root: Path, count: int, width: int, height: int, seed: int) -> tup
 
 
 def _assert_products(
-    database: Database,
+    database: DatabaseTransactionManager,
     runtime: MediaRuntime,
     storage_root: Path,
     *,
@@ -67,26 +67,26 @@ def _assert_products(
 ) -> None:
     products = sorted(storage_root.rglob("*.fits"))
     assert len(products) == len(expected), (len(products), len(expected))
-    with database.read() as session:
+    with database.open_read_session() as session:
         rows = list(
             (
-                asset.id,
-                asset.media_type,
-                asset.name,
-                managed.position,
-                managed.original_filename,
-                managed.stored_filename,
-                managed.file_format,
-                managed.width,
-                managed.height,
-                managed.channels,
-                managed.bit_depth,
-                managed.sample_type,
+                asset.media_asset_id,
+                asset.asset_media_type,
+                asset.media_asset_name,
+                managed.managed_file_position,
+                managed.managed_file_original_filename,
+                managed.managed_file_stored_filename,
+                managed.managed_file_format,
+                managed.image_width_pixels,
+                managed.image_height_pixels,
+                managed.image_channel_count,
+                managed.managed_file_bit_depth,
+                managed.managed_file_sample_type,
             )
             for asset, managed in session.execute(
-                select(Asset, ManagedFile)
-                .join(ManagedFile, ManagedFile.asset_id == Asset.id)
-                .order_by(Asset.id, ManagedFile.position, ManagedFile.id)
+                select(MediaAssetRecord, ManagedFileRecord)
+                .join(ManagedFileRecord, ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id)
+                .order_by(MediaAssetRecord.media_asset_id, ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
             )
         )
     assert len(rows) == len(expected), (len(rows), len(expected))
@@ -223,7 +223,7 @@ def run(context: ScenarioContext) -> None:
                             metrics=phase,
                         )
                     finally:
-                        database.close()
+                        database.close_benchmark_database()
 
 
 SCENARIOS = (

@@ -4,7 +4,7 @@ import asyncio
 import json
 from threading import Barrier, Event
 
-from tests.support.postgres import connection
+from tests.support.postgres import open_postgres_connection
 from tests.support.probe import Probe
 from tests.support.runtime_http import opened
 
@@ -192,8 +192,8 @@ def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch
         root = tmp_path / "owner"
         async with opened(root, monkeypatch, send, isolated=True) as (http, mcp, headers):
             assert await read(http, headers) == {"value": "before", "row_version": 1}
-            with connection(root, admin=True, write=True) as db:
-                db.execute("UPDATE storage_identity SET instance_id='other'")
+            with open_postgres_connection(root, is_administrator_login=True, is_write_enabled=True) as db:
+                db.execute("UPDATE storage_identity SET library_instance_id='other'")
             update = {"value": "must-not-write", "expected_version": 1}
             for response in (await http.get(PATH, headers=headers), await http.patch(PATH, headers=headers, json=update)):
                 assert response.status == 503
@@ -201,7 +201,7 @@ def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch
             for result in (await mcp.call_tool("call_tool", {"name": "probe_get"}, raise_on_error=False), await write(mcp, update)):
                 assert result.is_error
                 assert result.structured_content["error"]["code"] == "DATABASE_IDENTITY_MISMATCH"
-            with connection(root) as db:
+            with open_postgres_connection(root) as db:
                 assert db.execute("SELECT value,row_version FROM harness.probe").fetchall() == [("before", 1)]
         assert changes == []
 

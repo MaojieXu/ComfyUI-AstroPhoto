@@ -16,7 +16,7 @@ from sqlalchemy import select
 from tests.performance.support.media import IsolatedMedia, create_media, import_inline
 from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 
 _FORMATS = ("fits-uint16", "dng-uint16", "tiff-uint16", "png-uint16")
@@ -137,27 +137,27 @@ def _require_plan(plan, count: int) -> None:
 
 
 def _product_rows(media: IsolatedMedia) -> list[tuple[object, ...]]:
-    with media.database.read() as session:
+    with media.database.open_read_session() as session:
         return [
             (
-                asset.id,
-                asset.media_type,
-                asset.name,
-                managed.position,
-                managed.original_filename,
-                managed.stored_filename,
-                managed.file_format,
-                managed.size_bytes,
-                managed.width,
-                managed.height,
-                managed.channels,
-                managed.bit_depth,
-                managed.sample_type,
+                asset.media_asset_id,
+                asset.asset_media_type,
+                asset.media_asset_name,
+                managed.managed_file_position,
+                managed.managed_file_original_filename,
+                managed.managed_file_stored_filename,
+                managed.managed_file_format,
+                managed.managed_file_size_bytes,
+                managed.image_width_pixels,
+                managed.image_height_pixels,
+                managed.image_channel_count,
+                managed.managed_file_bit_depth,
+                managed.managed_file_sample_type,
             )
             for asset, managed in session.execute(
-                select(Asset, ManagedFile)
-                .join(ManagedFile, ManagedFile.asset_id == Asset.id)
-                .order_by(Asset.id, ManagedFile.position, ManagedFile.id)
+                select(MediaAssetRecord, ManagedFileRecord)
+                .join(ManagedFileRecord, ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id)
+                .order_by(MediaAssetRecord.media_asset_id, ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
             )
         ]
 

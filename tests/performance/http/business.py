@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import numpy as np
 from astropy.io import fits
-from tests.performance.database.business import _seed_library
+from tests.performance.database.business import create_asset_library_fixture
 from tests.performance.support.async_bridge import AsyncBridge
 from tests.performance.support.equipment import build_scenarios, seed_equipment, validate_page
 from tests.performance.support.runtime import application, http_client
@@ -200,7 +200,7 @@ def run_library(context: ScenarioContext) -> None:
         headers = {**headers, "Sec-Fetch-Site": "same-origin"}
         try:
             with app.storage.acquire() as binding:
-                state = _seed_library(
+                state = create_asset_library_fixture(
                     binding.services.media.database,
                     binding.services.media.files.layout.root,
                     rows,

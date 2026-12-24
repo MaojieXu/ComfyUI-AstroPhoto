@@ -28,7 +28,7 @@ def test_default_services_share_verified_binding_and_restart_invalidates_confirm
                 assert devices.database is setups.database
                 assert devices.tokens is setups.tokens
                 assert devices.tokens.runtime_id == first.runtime.runtime_id
-                assert devices.database.instance_id == devices.tokens.instance_id == identity
+                assert devices.database.library_instance_id == devices.tokens.instance_id == identity
                 page = devices.list(EquipmentListInput())
                 groups = setups.list(SetupListInput())
                 assert page.items == groups.items == []
@@ -68,7 +68,7 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(make_app):
         entered, release, exited = Event(), Event(), Event()
         closing = None
         with app.storage.acquire() as initial:
-            engine = initial.services.equipment.database._writer
+            engine = initial.services.equipment.database._database_write_engine
 
         def pause(conn):
             entered.set()

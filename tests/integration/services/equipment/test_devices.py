@@ -3,12 +3,12 @@ import pytest
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.receipts import CommittedWriteReceipt
-from astrophoto.database import ChangeScope
+from astrophoto.database import DatabaseChangeScope
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 
 
 @pytest.mark.parametrize("kind", ["camera", "primary_optics", "optical_accessory", "filter", "other"])
-def test_create_minimal_device_returns_committed_defaults(devices, notifications, kind):
+def test_create_minimal_device_returns_committed_defaults(devices, committed_change_scopes, kind):
     receipt = devices.create(EquipmentCreate(equipment_type=kind, name="Phone", product_name="Mobile"))
     assert isinstance(receipt, CommittedWriteReceipt)
     item = receipt.confirmed_write_result
@@ -19,14 +19,14 @@ def test_create_minimal_device_returns_committed_defaults(devices, notifications
     assert item.type_change_allowed and not item.has_capture_references
     assert item.specifications.model_dump() == {} and item.usage_summary == []
     assert devices.get(item.id) == item
-    assert notifications == [ChangeScope.EQUIPMENT]
+    assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
 
-def test_inactive_name_stays_reserved_across_types_and_rename_rolls_back(devices, camera, notifications):
+def test_inactive_name_stays_reserved_across_types_and_rename_rolls_back(devices, camera, committed_change_scopes):
     other = devices.create(EquipmentCreate(name="Straße", product_name=camera.product_name, equipment_type="camera")).confirmed_write_result
     assert other.id != camera.id
     devices.update(other.id, EquipmentPatch(expected_version=1, status="inactive"))
-    notifications.clear()
+    committed_change_scopes.clear()
     with pytest.raises(AstroPhotoError) as creating:
         devices.create(EquipmentCreate(name="  STRASSE ", product_name="Other", equipment_type="filter"))
     with pytest.raises(AstroPhotoError) as renaming:
@@ -36,10 +36,10 @@ def test_inactive_name_stays_reserved_across_types_and_rename_rolls_back(devices
         assert error.value.details == {"reason": "name_taken"}
     assert devices.get(camera.id) == camera
     assert devices.list(EquipmentListInput(status="all")).total == 2
-    assert not notifications
+    assert not committed_change_scopes
 
 
-def test_display_case_and_multiple_fields_each_commit_once(devices, camera, notifications):
+def test_display_case_and_multiple_fields_each_commit_once(devices, camera, committed_change_scopes):
     case = devices.update(camera.id, EquipmentPatch(expected_version=1, name="MAIN"))
     assert case.confirmed_write_result.name == "MAIN" and case.confirmed_write_result.row_version == 2
     updated = devices.update(
@@ -51,19 +51,19 @@ def test_display_case_and_multiple_fields_each_commit_once(devices, camera, noti
     assert updated.confirmed_write_result.specifications == camera.specifications and updated.confirmed_write_result.notes == "Site"
     assert devices.list(EquipmentListInput(q="main")).total == 0
     assert devices.list(EquipmentListInput(q="new")).total == 1
-    assert notifications == [ChangeScope.EQUIPMENT] * 2
+    assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT] * 2
 
 
-def test_equal_update_is_not_a_commit_and_stale_equal_update_is_rejected(devices, camera, notifications):
+def test_equal_update_is_not_a_commit_and_stale_equal_update_is_rejected(devices, camera, committed_change_scopes):
     patch = EquipmentPatch(expected_version=1, name=" Main ", notes=None, status="active", specifications={"cfa_pattern": "Mono"})
     assert devices.update(camera.id, patch) == camera
-    assert devices.get(camera.id) == camera and not notifications
+    assert devices.get(camera.id) == camera and not committed_change_scopes
     saved = devices.update(camera.id, EquipmentPatch(expected_version=1, notes="Site")).confirmed_write_result
     with pytest.raises(AstroPhotoError) as caught:
         devices.update(camera.id, EquipmentPatch(expected_version=1, notes="Site"))
     assert caught.value.code is ApplicationErrorCode.REVISION_CONFLICT
     assert devices.get(camera.id) == saved
-    assert notifications == [ChangeScope.EQUIPMENT]
+    assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
 
 def test_specifications_survive_new_sessions_and_clear_independently(devices, camera):
@@ -98,7 +98,7 @@ def test_type_correction_preserves_identity_and_removes_old_specs(devices, camer
 
 
 @pytest.mark.parametrize("protection", ["active", "inactive", "history"])
-def test_correction_is_locked_but_same_type_can_be_edited(devices, camera, protection, attach_setup, mark_used, notifications):
+def test_correction_is_locked_but_same_type_can_be_edited(devices, camera, protection, attach_setup, mark_used, committed_change_scopes):
     if protection == "history":
         mark_used(camera.id)
     else:
@@ -108,13 +108,13 @@ def test_correction_is_locked_but_same_type_can_be_edited(devices, camera, prote
     with pytest.raises(AstroPhotoError) as caught:
         devices.update(camera.id, EquipmentPatch(expected_version=1, equipment_type="other", name="Rejected"))
     assert caught.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT and caught.value.details == {"reason": "type_locked"}
-    assert devices.get(camera.id) == before and not notifications
+    assert devices.get(camera.id) == before and not committed_change_scopes
     saved = devices.update(camera.id, EquipmentPatch(expected_version=1, equipment_type="camera", name="Edited"))
     assert saved.confirmed_write_result.name == "Edited" and not saved.confirmed_write_result.type_change_allowed
     assert saved.confirmed_write_result.usage_summary == before.usage_summary
 
 
-def test_status_changes_keep_inactive_setup_and_membership(setups, devices, camera, attach_setup, notifications):
+def test_status_changes_keep_inactive_setup_and_membership(setups, devices, camera, attach_setup, committed_change_scopes):
     setup_id = attach_setup(camera.id, status="inactive")
     before = setups.get(setup_id)
     for version, status in enumerate(("inactive", "active"), 1):
@@ -124,4 +124,4 @@ def test_status_changes_keep_inactive_setup_and_membership(setups, devices, came
         group = setups.get(setup_id)
         assert (group.status, group.row_version) == ("inactive", before.row_version)
         assert group.components[0].equipment.status == status
-    assert notifications == [ChangeScope.EQUIPMENT] * 2
+    assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT] * 2

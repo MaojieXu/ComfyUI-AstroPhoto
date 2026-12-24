@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 from tests.support.media import create_asset_file, create_two_frame_sequence
 
-from astrophoto.database.models.assets import Asset, ManagedFile
+from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.assets import DeleteInput
 from astrophoto.services.media.deletion import delete, deletion_impact
 from astrophoto.services.media.frame_deletion import delete_frame, frame_deletion_impact
@@ -14,9 +14,9 @@ from astrophoto.services.media.runner import OperationControl, OperationQueueFul
 from astrophoto.storage.media import reading as media_reading
 
 
-def test_asset_delete_stages_managed_files_then_removes_database_asset(make_media, database):
+def test_asset_delete_stages_managed_files_then_removes_database_asset(make_media, isolated_transaction_manager):
     service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(database, service.files)
+    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     impact = deletion_impact(service, asset_id)
     request = DeleteInput(
         expected_version=version,
@@ -35,14 +35,14 @@ def test_asset_delete_stages_managed_files_then_removes_database_asset(make_medi
     receipt = delete(service, asset_id, request)
     assert receipt.deleted, operation_detail(service, accepted.operation_id).error
     assert receipt.managed_file_count == 1
-    with database.read() as session:
-        assert session.get(Asset, asset_id) is None
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.get(MediaAssetRecord, asset_id) is None
     assert media_reading.inspect_asset_entries(service.files, "image", "Source") is None
 
 
-def test_asset_delete_preserves_original_file_returned_after_acceptance(make_media, database, tmp_path):
+def test_asset_delete_preserves_original_file_returned_after_acceptance(make_media, isolated_transaction_manager, tmp_path):
     service, runner = make_media()
-    asset_id, file_id, version = create_asset_file(database, service.files)
+    asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     target = service.files.asset_directory("image", "Source") / "source.fit"
     original = target.rename(tmp_path / "moved.fit")
     impact = deletion_impact(service, asset_id)
@@ -58,15 +58,15 @@ def test_asset_delete_preserves_original_file_returned_after_acceptance(make_med
     assert detail.error.reason_code == "delete_plan_changed"
     assert not delete(service, asset_id, request).deleted
     assert target.read_bytes() == b"FITS-CONTENT"
-    with database.read() as session:
-        assert session.get(Asset, asset_id).row_version == version
-        assert session.get(ManagedFile, file_id).asset_id == asset_id
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.get(MediaAssetRecord, asset_id).asset_row_version == version
+        assert session.get(ManagedFileRecord, file_id).media_asset_id == asset_id
 
 
 @pytest.mark.parametrize("frame", [False, True])
-def test_delete_preserves_identical_replacement_after_acceptance(make_media, database, tmp_path, frame):
+def test_delete_preserves_identical_replacement_after_acceptance(make_media, isolated_transaction_manager, tmp_path, frame):
     service, runner = make_media()
-    asset_id, file_id, _, version, second_path = create_two_frame_sequence(database, service)
+    asset_id, file_id, _, version, second_path = create_two_frame_sequence(isolated_transaction_manager, service)
     impact = frame_deletion_impact(service, asset_id, file_id) if frame else deletion_impact(service, asset_id)
     request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="delete-replaced")
     accepted = delete_frame(service, asset_id, file_id, request) if frame else delete(service, asset_id, request)
@@ -83,13 +83,13 @@ def test_delete_preserves_identical_replacement_after_acceptance(make_media, dat
     assert detail.status == "failed"
     assert detail.error.reason_code == ("frame_delete_snapshot_changed" if frame else "asset_delete_blocked")
     assert media_reading.source_fingerprint(target) == replacement
-    with database.read() as session:
-        assert session.get(ManagedFile, file_id).asset_id == asset_id
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.get(ManagedFileRecord, file_id).media_asset_id == asset_id
 
 
-def test_sequence_frame_delete_preserves_survivor_position(make_media, database):
+def test_sequence_frame_delete_preserves_survivor_position(make_media, isolated_transaction_manager):
     service, runner = make_media()
-    asset_id, first_file_id, second_file_id, version, second_path = create_two_frame_sequence(database, service)
+    asset_id, first_file_id, second_file_id, version, second_path = create_two_frame_sequence(isolated_transaction_manager, service)
     impact = frame_deletion_impact(service, asset_id, first_file_id)
     request = DeleteInput(
         expected_version=impact.row_version,
@@ -99,11 +99,17 @@ def test_sequence_frame_delete_preserves_survivor_position(make_media, database)
     accepted = delete_frame(service, asset_id, first_file_id, request)
     runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
 
-    with database.read() as session:
-        remaining = list(session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset_id).order_by(ManagedFile.position)))
-        remaining_data = [(row.id, row.position) for row in remaining]
-        asset = session.get(Asset, asset_id)
-        row_version = asset.row_version
+    with isolated_transaction_manager.open_read_session() as session:
+        remaining = list(
+            session.scalars(
+                select(ManagedFileRecord)
+                .where(ManagedFileRecord.media_asset_id == asset_id)
+                .order_by(ManagedFileRecord.managed_file_position)
+            )
+        )
+        remaining_data = [(row.managed_file_id, row.managed_file_position) for row in remaining]
+        asset = session.get(MediaAssetRecord, asset_id)
+        row_version = asset.asset_row_version
     assert remaining_data == [(second_file_id, 1)]
     assert row_version == version + 1
     assert second_path.is_file()
@@ -116,9 +122,9 @@ def test_sequence_frame_delete_preserves_survivor_position(make_media, database)
     assert impact.allowed and impact.managed_file_count == 1
 
 
-def test_queue_full_keeps_delete_receipt_replayable(make_media, database, monkeypatch):
+def test_queue_full_keeps_delete_receipt_replayable(make_media, isolated_transaction_manager, monkeypatch):
     service, runner = make_media()
-    asset_id, _, version = create_asset_file(database, service.files)
+    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files)
     impact = deletion_impact(service, asset_id)
     request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="queue-full")
     submit = runner.submit

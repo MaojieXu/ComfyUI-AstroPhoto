@@ -1,14 +1,24 @@
+"""Provide isolated equipment records and business query observation helpers."""
+
 import pytest
 from sqlalchemy import event
 
-from astrophoto.database.models import Equipment, EquipmentSetup, EquipmentSetupMember
+from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupLinkRecord, EquipmentSetupRecord
 from astrophoto.domain.equipment import name_key
 
 
 @pytest.fixture
-def catalog(database):
+def equipment_catalog_records(isolated_transaction_manager):
+    """Seed stable device, setup, and membership records for repository tests.
+
+    Args:
+        isolated_transaction_manager: Isolated database manager used to seed records.
+
+    Returns:
+        A mapping from seeded profile names to assigned identifiers.
+    """
     # Fixed ties and opposite ID/name order exercise keyset boundaries and usage ordering.
-    devices = [
+    seeded_device_entries = [
         ("Main", "camera", "ASI2600", "active"),
         ("Backup", "camera", "ASI2600", "inactive"),
         ("镜筒", "primary_optics", "FRA500", "active"),
@@ -18,29 +28,44 @@ def catalog(database):
         ("SII", "filter", "Retired", "inactive"),
         ("Focus", "other", "EAF", "active"),
     ]
-    groups = [("Zulu", "active"), ("Alpha", "inactive"), ("Gamma", "active")]
-    ids = {name: i for i, (name, *_) in enumerate(devices + groups, 1)}
-    stamp = "2026-12-18T10:00:00.000000Z"
-    with database.write() as tx:
-        for name, kind, product, status in devices:
-            tx.session.add(
-                Equipment(
-                    id=ids[name],
-                    name=name,
-                    name_key=name_key(name),
-                    product_name=product,
-                    equipment_type=kind,
-                    status=status,
-                    created_at_utc=stamp,
-                    notes="private note",
+    seeded_setup_entries = [("Zulu", "active"), ("Alpha", "inactive"), ("Gamma", "active")]
+    equipment_identifiers_by_name = {
+        seeded_profile_entry[0]: seeded_numeric_identifier
+        for seeded_numeric_identifier, seeded_profile_entry in enumerate(seeded_device_entries + seeded_setup_entries, 1)
+    }
+    shared_creation_timestamp = "2026-12-18T10:00:00.000000Z"
+    with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+        for (
+            seeded_device_name,
+            seeded_equipment_type,
+            seeded_product_name,
+            seeded_profile_status,
+        ) in seeded_device_entries:
+            database_write_transaction.database_write_session.add(
+                EquipmentProfileRecord(
+                    equipment_profile_id=equipment_identifiers_by_name[seeded_device_name],
+                    equipment_profile_name=seeded_device_name,
+                    equipment_name_key=name_key(seeded_device_name),
+                    equipment_profile_product_name=seeded_product_name,
+                    equipment_profile_equipment_type=seeded_equipment_type,
+                    equipment_profile_status=seeded_profile_status,
+                    created_at_utc=shared_creation_timestamp,
+                    equipment_profile_notes="private note",
                 )
             )
-        for name, status in groups:
-            tx.session.add(
-                EquipmentSetup(id=ids[name], name=name, name_key=name_key(name), status=status, created_at_utc=stamp, notes="private note")
+        for seeded_setup_name, seeded_setup_status in seeded_setup_entries:
+            database_write_transaction.database_write_session.add(
+                EquipmentSetupRecord(
+                    equipment_profile_id=equipment_identifiers_by_name[seeded_setup_name],
+                    equipment_profile_name=seeded_setup_name,
+                    equipment_name_key=name_key(seeded_setup_name),
+                    equipment_profile_status=seeded_setup_status,
+                    created_at_utc=shared_creation_timestamp,
+                    equipment_profile_notes="private note",
+                )
             )
-        tx.session.flush()
-        links = {
+        database_write_transaction.database_write_session.flush()
+        setup_member_links = {
             "Zulu": [
                 ("Main", "camera"),
                 ("镜筒", "primary_optics"),
@@ -53,28 +78,60 @@ def catalog(database):
             "Alpha": [("Main", "camera")],
             "Gamma": [("Backup", "camera")],
         }
-        for group, members in links.items():
-            positions = {}
-            for item, role in members:
-                position = positions.get(role, 0)
-                tx.session.add(EquipmentSetupMember(setup_id=ids[group], equipment_id=ids[item], role=role, position=position))
-                positions[role] = position + 1
-    return ids
+        for seeded_setup_name, seeded_member_entries in setup_member_links.items():
+            role_position_counts: dict[str, int] = {}
+            for seeded_device_name, seeded_member_role in seeded_member_entries:
+                current_member_position = role_position_counts.get(seeded_member_role, 0)
+                database_write_transaction.database_write_session.add(
+                    EquipmentSetupLinkRecord(
+                        equipment_setup_id=equipment_identifiers_by_name[seeded_setup_name],
+                        equipment_profile_id=equipment_identifiers_by_name[seeded_device_name],
+                        equipment_setup_link_role=seeded_member_role,
+                        equipment_setup_link_position=current_member_position,
+                    )
+                )
+                role_position_counts[seeded_member_role] = current_member_position + 1
+    return equipment_identifiers_by_name
 
 
 @pytest.fixture
-def observe_reads():
+def business_read_observations():
     """Observe only business SELECTs on the current connection, after identity verification."""
 
-    def observe(session):
-        connection = session.connection()
-        statements = []
+    def record_business_reads(observed_database_session):
+        """Return statements captured for one business database session.
 
-        @event.listens_for(connection, "before_cursor_execute")
-        def record(conn, cursor, statement, parameters, context, executemany):
-            if statement.lstrip().upper().startswith("SELECT"):
-                statements.append(statement)
+        Args:
+            observed_database_session: Session whose business SELECTs are observed.
 
-        return statements
+        Returns:
+            The list that receives subsequent SELECT statement text.
+        """
+        observed_database_connection = observed_database_session.connection()
+        observed_select_statements: list[str] = []
 
-    return observe
+        @event.listens_for(observed_database_connection, "before_cursor_execute")
+        def record_select_statement(
+            event_database_connection,
+            database_query_cursor,
+            executed_sql_statement,
+            bound_query_parameters,
+            statement_execution_context,
+            is_batch_execution,
+        ):
+            """Record one SELECT statement issued on the observed connection.
+
+            Args:
+                event_database_connection: Database connection emitting the event.
+                database_query_cursor: Driver cursor used for the statement.
+                executed_sql_statement: SQL text about to execute.
+                bound_query_parameters: Parameters bound to the statement.
+                statement_execution_context: SQLAlchemy statement execution context.
+                is_batch_execution: Whether the driver is executing a parameter batch.
+            """
+            if executed_sql_statement.lstrip().upper().startswith("SELECT"):
+                observed_select_statements.append(executed_sql_statement)
+
+        return observed_select_statements
+
+    return record_business_reads

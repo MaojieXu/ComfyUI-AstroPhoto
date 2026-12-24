@@ -4,32 +4,61 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from astrophoto.core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS
-from astrophoto.database.postgres.cluster import Cluster
-from astrophoto.database.postgres.credentials import CredentialStore
+from astrophoto.database.postgres.cluster import PostgresServerController
+from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.storage.library.layout import StorageLayout
 from astrophoto.storage.library.postgres import PostgresRuntime, validate_postgres
 
 
 @contextmanager
-def connection(root: Path, *, admin=False, write=False):
-    """Use a verified host or open a closed test library for this inspection only."""
-    layout = StorageLayout(root.resolve())
-    store = CredentialStore()
-    identity = validate_postgres(layout)
-    credentials = store.load(identity, layout.postgres)
-    server = Cluster(layout.postgres, layout.postgres_logs, RUNTIME_DEFAULT_POSTGRES_SETTINGS)
-    server.handle = server.status()
-    runtime = None
-    if not server.handle:
-        runtime = PostgresRuntime(layout, store)
-        runtime.open()
-        server = runtime.cluster
+def open_postgres_connection(
+    library_storage_root: Path,
+    *,
+    is_administrator_login: bool = False,
+    is_write_enabled: bool = False,
+):
+    """Use a verified host or open a closed test library for this inspection only.
+
+    Args:
+        library_storage_root: Local library root containing PostgreSQL metadata.
+        is_administrator_login: Connect with the administrator role under the host lock.
+        is_write_enabled: Permit writes; otherwise request a read-only session.
+
+    Yields:
+        An inspection connection to the verified isolated PostgreSQL database.
+    """
+    library_storage_layout = StorageLayout(library_storage_root.resolve())
+    postgres_credential_store = PostgresCredentialStore()
+    library_instance_identifier = validate_postgres(library_storage_layout)
+    postgres_credential_record = postgres_credential_store.load_postgres_credentials(
+        library_instance_identifier,
+        library_storage_layout.postgres,
+    )
+    postgres_server_controller = PostgresServerController(
+        library_storage_layout.postgres,
+        library_storage_layout.postgres_logs,
+        RUNTIME_DEFAULT_POSTGRES_SETTINGS,
+    )
+    postgres_server_controller.postgres_process_handle = postgres_server_controller.read_postgres_process_status()
+    postgres_library_runtime: PostgresRuntime | None = None
+    if not postgres_server_controller.postgres_process_handle:
+        postgres_library_runtime = PostgresRuntime(library_storage_layout, postgres_credential_store)
+        postgres_library_runtime.open()
+        postgres_server_controller = postgres_library_runtime.cluster
     try:
-        password = credentials.admin if admin else credentials.application
-        with server.connect(password, admin=admin, database="astrophoto") as db:
-            if not write:
-                db.execute("SET default_transaction_read_only = on")
-            yield db
+        postgres_login_password = (
+            postgres_credential_record.database_administrator_password
+            if is_administrator_login
+            else postgres_credential_record.database_application_password
+        )
+        with postgres_server_controller.connect_postgres_database(
+            postgres_login_password,
+            is_administrator_login=is_administrator_login,
+            target_database_name="astrophoto",
+        ) as postgres_database_connection:
+            if not is_write_enabled:
+                postgres_database_connection.execute("SET default_transaction_read_only = on")
+            yield postgres_database_connection
     finally:
-        if runtime:
-            runtime.close()
+        if postgres_library_runtime:
+            postgres_library_runtime.close()

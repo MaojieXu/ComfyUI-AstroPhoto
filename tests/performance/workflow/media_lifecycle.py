@@ -20,9 +20,9 @@ from tests.performance.support.scenario import Scenario, ScenarioContext
 from astrophoto.core.config import RuntimeAppSettings, RuntimeMediaSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database import Database
-from astrophoto.database.models import Asset, ManagedFile
-from astrophoto.database.repositories.assets.sources import append_sources as real_append_sources
+from astrophoto.database import DatabaseTransactionManager
+from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
+from astrophoto.database.repositories.assets.sources import append_asset_sources as real_append_sources
 from astrophoto.schemas.assets import AssetQuery, DeleteInput
 from astrophoto.schemas.media import (
     AppendTarget,
@@ -71,7 +71,7 @@ def _dataset(root: Path, count: int, width: int, height: int, seed: int) -> tupl
 def _assert_products(
     media: IsolatedMedia | None,
     *,
-    database: Database | None = None,
+    database: DatabaseTransactionManager | None = None,
     storage_root: Path | None = None,
     count: int,
     width: int,
@@ -82,9 +82,9 @@ def _assert_products(
     root = storage_root or media.storage_root
     products = sorted(root.rglob("*.fits"))
     assert len(products) == count, (len(products), count)
-    with db.read() as session:
-        assert session.scalar(select(func.count()).select_from(Asset)) is not None
-        assert session.scalar(select(func.count()).select_from(ManagedFile)) == count
+    with db.open_read_session() as session:
+        assert session.scalar(select(func.count()).select_from(MediaAssetRecord)) is not None
+        assert session.scalar(select(func.count()).select_from(ManagedFileRecord)) == count
     for path in products:
         with fits.open(path, memmap=False) as hdus:
             assert len(hdus) == 1
@@ -365,7 +365,7 @@ def _run_inline_variant(
 
                 def operation():
                     with _scope(trial):
-                        with patch.object(import_publish_module, "append_sources", fail_registration):
+                        with patch.object(import_publish_module, "append_asset_sources", fail_registration):
                             media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
                         receipt = import_receipt(media.runtime, accepted.operation_id, limit=copy_count + 1)
                         return receipt
@@ -481,17 +481,17 @@ def _run_inline_variant(
                 )
                 _plan, receipt, operation_id = import_inline(media, request, f"reopen-{trial_index}")
                 assert receipt.status == "completed"
-                media.database.suspend()
-                reopened: Database | None = None
+                media.database.close_database_server()
+                reopened: DatabaseTransactionManager | None = None
 
                 def operation():
                     """Run the measured media operation inside its assigned phase."""
                     nonlocal reopened
                     with _scope(trial):
-                        reopened = media.database.reopen()
+                        reopened = media.database.open_database_cluster()
                         if trial.profiler is not None:
-                            trial.profiler.attach_engine(reopened._reader)
-                            trial.profiler.attach_engine(reopened._writer)
+                            trial.profiler.attach_engine(reopened._database_read_engine)
+                            trial.profiler.attach_engine(reopened._database_write_engine)
                         files = ManagedMediaFiles(StorageLayout(media.storage_root))
                         runtime = MediaRuntime(
                             database=reopened,
@@ -517,7 +517,7 @@ def _run_inline_variant(
                     )
                 finally:
                     if reopened is not None:
-                        reopened.close()
+                        reopened.close_database_engines()
             elif label == "recovery-unconfirmed":
                 initial_path = paths[0]
                 extra_path = paths[1]
@@ -553,8 +553,8 @@ def _run_inline_variant(
                             media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
                         unconfirmed = import_receipt(media.runtime, accepted.operation_id)
                         assert unconfirmed.status == "unconfirmed", unconfirmed
-                        media.database.suspend()
-                        reopened = media.database.reopen()
+                        media.database.close_database_server()
+                        reopened = media.database.open_database_cluster()
                         try:
                             files = ManagedMediaFiles(StorageLayout(media.storage_root))
                             runtime = MediaRuntime(
@@ -573,7 +573,7 @@ def _run_inline_variant(
                             phases["recovered"] = 1
                             return detail, runtime.assets.get(asset_id), files
                         finally:
-                            reopened.close()
+                            reopened.close_database_engines()
 
                 def validate(outcome) -> None:
                     detail, asset, files = outcome
@@ -659,7 +659,7 @@ def _run_inline_variant(
         finally:
             if media.database is not None:
                 try:
-                    media.database.close()
+                    media.database.close_benchmark_database()
                 except Exception:
                     pass
     finally:

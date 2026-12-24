@@ -15,7 +15,7 @@ from sqlalchemy import select
 from tests.support.image_samples import write_dng, write_png16
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database.models import ManagedFile
+from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput, SequenceFrameSource
 from astrophoto.services.media import decoding
 from astrophoto.services.media.imports.commit import commit
@@ -108,10 +108,10 @@ def test_fits_nonstandard_scaling_and_blank_keep_raw_samples(tmp_path, make_medi
     receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
 
     assert receipt.status == "completed", receipt
-    with media.database.read() as db:
-        stored = db.scalars(select(ManagedFile)).one()
-        assert (stored.file_format, stored.bit_depth, stored.sample_type) == ("fits", 16, "int16")
-        stored_filename = stored.stored_filename
+    with media.database.open_read_session() as db:
+        stored = db.scalars(select(ManagedFileRecord)).one()
+        assert (stored.managed_file_format, stored.managed_file_bit_depth, stored.managed_file_sample_type) == ("fits", 16, "int16")
+        stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
     result = media.files.asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
@@ -131,10 +131,10 @@ def test_tiff_float16_is_stored_as_float32(tmp_path, make_media):
     receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
 
     assert receipt.status == "completed", receipt
-    with media.database.read() as db:
-        stored = db.scalars(select(ManagedFile)).one()
-        assert (stored.file_format, stored.bit_depth, stored.sample_type) == ("fits", 32, "float32")
-        stored_filename = stored.stored_filename
+    with media.database.open_read_session() as db:
+        stored = db.scalars(select(ManagedFileRecord)).one()
+        assert (stored.managed_file_format, stored.managed_file_bit_depth, stored.managed_file_sample_type) == ("fits", 32, "float32")
+        stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
     result = media.files.asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
@@ -155,10 +155,10 @@ def test_tiff_palette_is_stored_as_uint16_rgb(tmp_path, make_media):
     receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
 
     assert receipt.status == "completed", receipt
-    with media.database.read() as db:
-        stored = db.scalars(select(ManagedFile)).one()
-        assert (stored.channels, stored.bit_depth, stored.sample_type) == (3, 16, "uint16")
-        stored_filename = stored.stored_filename
+    with media.database.open_read_session() as db:
+        stored = db.scalars(select(ManagedFileRecord)).one()
+        assert (stored.image_channel_count, stored.managed_file_bit_depth, stored.managed_file_sample_type) == (3, 16, "uint16")
+        stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
     result = media.files.asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
@@ -178,10 +178,10 @@ def test_16_bit_rgb_png_is_stored_as_uint16(tmp_path, make_media):
     receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
 
     assert receipt.status == "completed", receipt
-    with media.database.read() as db:
-        stored = db.scalars(select(ManagedFile)).one()
-        assert (stored.channels, stored.bit_depth, stored.sample_type) == (3, 16, "uint16")
-        stored_filename = stored.stored_filename
+    with media.database.open_read_session() as db:
+        stored = db.scalars(select(ManagedFileRecord)).one()
+        assert (stored.image_channel_count, stored.managed_file_bit_depth, stored.managed_file_sample_type) == (3, 16, "uint16")
+        stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
     result = media.files.asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
@@ -317,8 +317,11 @@ def test_out_of_order_append_and_copy(tmp_path, make_media, monkeypatch):
         key="more",
     )
     assert appended.status == "completed"
-    with media.database.read() as db:
-        members = [(f.id, f.stored_filename) for f in db.scalars(select(ManagedFile).order_by(ManagedFile.position))]
+    with media.database.open_read_session() as db:
+        members = [
+            (f.managed_file_id, f.managed_file_stored_filename)
+            for f in db.scalars(select(ManagedFileRecord).order_by(ManagedFileRecord.managed_file_position))
+        ]
     assert len(members) == 4
     directory = media.files.asset_directory("sequence", item.name)
     for i, (_, filename) in enumerate(members):
@@ -375,8 +378,8 @@ def test_clean_fits_copy_preserves_exact_bytes_and_uses_fits_suffix(make_media, 
     assert result.status == "completed"
     product = media.files.asset_directory("image", "clean") / "clean.fits"
     assert product.read_bytes() == path.read_bytes() and not product.samefile(path)
-    with media.database.read() as session:
-        assert session.scalar(select(ManagedFile)).conversion["conversion_method"] == "copy"
+    with media.database.open_read_session() as session:
+        assert session.scalar(select(ManagedFileRecord)).managed_file_conversion["conversion_method"] == "copy"
 
 
 @pytest.mark.parametrize("field,value", [("OBJECT", "remove"), ("BLANK", 1), ("BSCALE", 2), ("BZERO", 7), ("BAYERPAT", "RGGB")])

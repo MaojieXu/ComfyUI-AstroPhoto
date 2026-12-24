@@ -2,7 +2,7 @@
 
 import asyncio
 import errno
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
 from threading import get_ident
 from unittest.mock import Mock
 
@@ -18,7 +18,7 @@ from astrophoto.api.request import HTTP_BODY_CHUNK_BYTES, read_json_body
 from astrophoto.api.router import BASE, JsonRoute, NativeRoute, register_routes
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.receipts import CommittedWriteReceipt
-from astrophoto.database import ChangeScope, Database
+from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
 from astrophoto.runtime import Runtime
 from astrophoto.schemas.common import InputModel
 from astrophoto.storage.library.runtime import StorageBinding
@@ -145,14 +145,14 @@ def test_authorization_precedes_json_and_chunked_budget_precedes_action():
     asyncio.run(exercise())
 
 
-def test_http_write_is_not_replayed_after_committed_receipt_fails(database_path):
-    path = database_path
+def test_http_write_is_not_replayed_after_committed_receipt_fails(application_database_endpoint, create_sample_table):
+    create_sample_table("samples", "value INTEGER", ("SELECT", "INSERT"))
     changes = []
 
     def save(ctx, call):
-        with ctx.storage.services.write() as tx:
-            tx.session.execute(text("INSERT INTO samples(value) VALUES (:v)"), {"v": call.body.value})
-            tx.changed(ChangeScope.LIBRARY)
+        with ctx.storage.services.open_write_transaction() as tx:
+            tx.database_write_session.execute(text("INSERT INTO samples(value) VALUES (:v)"), {"v": call.body.value})
+            tx.register_change_scope(DatabaseChangeScope.LIBRARY)
         return CommittedWriteReceipt({"count": "invalid"}, {"record_id": call.body.value})
 
     async def exercise(db):
@@ -177,13 +177,13 @@ def test_http_write_is_not_replayed_after_committed_receipt_fails(database_path)
             error = (await response.json())["error"]
             assert error["code"] == "WRITE_UNCONFIRMED" and error["details"] == {"record_id": 7}
 
-    with closing(Database(path, instance_id="first", on_change=changes.append)) as db:
-        with db.write() as tx:
-            tx.session.execute(text("CREATE TABLE samples(value INTEGER)"))
+    with DatabaseTransactionManager(
+        application_database_endpoint, library_instance_id="first", database_change_listener=changes.append
+    ) as db:
         asyncio.run(exercise(db))
-        with db.read() as reader:
+        with db.open_read_session() as reader:
             assert reader.scalars(text("SELECT value FROM samples")).all() == [7]
-    assert changes == [ChangeScope.LIBRARY]
+    assert changes == [DatabaseChangeScope.LIBRARY]
 
 
 def test_async_json_runs_on_loop_and_upload_reads_the_original_stream():

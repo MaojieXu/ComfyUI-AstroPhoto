@@ -12,7 +12,7 @@ from astropy.io import fits
 from tests.performance.support.media import IsolatedMedia, create_media, import_inline
 from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.database.models import ManagedFile
+from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.assets import AssetPatch
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RepairInput
 from astrophoto.services.media.receipts import operation_detail
@@ -36,9 +36,9 @@ def _import_one(root: Path, source: Path, media: IsolatedMedia, key: str) -> tup
     _plan, receipt, _operation_id = import_inline(media, request, key)
     assert receipt.status == "completed" and receipt.created_count == 1
     asset = media.runtime.assets.get(receipt.created[0].asset_id)
-    with media.database.read() as session:
-        file = session.query(ManagedFile).filter(ManagedFile.asset_id == asset.id).one()
-        return asset.id, asset.row_version, file.id, file.stored_filename
+    with media.database.open_read_session() as session:
+        file = session.query(ManagedFileRecord).filter(ManagedFileRecord.media_asset_id == asset.id).one()
+        return asset.id, asset.row_version, file.managed_file_id, file.managed_file_stored_filename
 
 
 def run(context: ScenarioContext) -> None:

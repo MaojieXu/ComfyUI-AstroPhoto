@@ -7,6 +7,12 @@ MINIMAL = {"equipment_type": "camera", "name": "Main", "product_name": "ASI2600"
 SUMMARY = {**MINIMAL, "id": 1, "status": "active", "row_version": 1}
 
 
+@pytest.mark.parametrize("invalid_profile_version", [1.5, True])
+def test_equipment_patch_rejects_non_integer_versions(invalid_profile_version):
+    with pytest.raises(ValidationError):
+        EquipmentPatch(expected_version=invalid_profile_version, notes="Changed")
+
+
 @pytest.mark.parametrize("kind", ["camera", "filter", "optical_accessory", "primary_optics", "other"])
 def test_minimal_profile_and_camera_only_specs(kind):
     fields = {**MINIMAL, "equipment_type": kind}

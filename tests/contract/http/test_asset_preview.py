@@ -10,7 +10,7 @@ from tests.support.media import create_asset_file
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE
 from astrophoto.core.config.preferences import RuntimePreviewSettings
-from astrophoto.database.models import ManagedFile
+from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.assets import preview
 from astrophoto.services.media.preview import render_preview
 from astrophoto.storage.media.reading import inspect
@@ -83,10 +83,10 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
                 path = files.asset_directory("image", "Source") / "source.fit"
                 fits.writeto(path, np.arange(4096, dtype=np.uint16).reshape(64, 64), overwrite=True)
                 identity = inspect(files, files.asset_relative_key("image", "Source", "source.fit"))
-                with db.write() as tx:
-                    row = tx.session.get(ManagedFile, fid)
-                    row.registered_fingerprint = identity.as_json()
-                    row.size_bytes = identity.size_bytes
+                with db.open_write_transaction() as tx:
+                    row = tx.database_write_session.get(ManagedFileRecord, fid)
+                    row.managed_file_registered_fingerprint = identity.as_json()
+                    row.managed_file_size_bytes = identity.size_bytes
                 with path.open("rb") as stream:
                     expected = render_preview(stream, RuntimePreviewSettings())
                 headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
@@ -133,10 +133,10 @@ def test_asset_preview_http_returns_interleaved_rgb(tmp_path):
                 rgb = np.stack([np.full((2, 3), level, dtype=np.uint16) for level in (10, 100, 200)])
                 fits.writeto(path, rgb, overwrite=True)
                 identity = inspect(files, files.asset_relative_key("image", "Color", "source.fit"))
-                with db.write() as tx:
-                    row = tx.session.get(ManagedFile, fid)
-                    row.registered_fingerprint = identity.as_json()
-                    row.size_bytes = identity.size_bytes
+                with db.open_write_transaction() as tx:
+                    row = tx.database_write_session.get(ManagedFileRecord, fid)
+                    row.managed_file_registered_fingerprint = identity.as_json()
+                    row.managed_file_size_bytes = identity.size_bytes
                 headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
                 async with http.get(f"{BASE}/assets/{aid}/preview?expected_version={version}", headers=headers) as res:
                     assert res.status == 200, await res.text()

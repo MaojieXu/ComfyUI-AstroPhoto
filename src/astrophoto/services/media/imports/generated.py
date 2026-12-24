@@ -6,7 +6,7 @@ from itertools import batched
 
 from ....core.config.system import RuntimeMediaSettings
 from ....core.filesystem.paths import validate_storage_filename
-from ....database.repositories.assets import update_operation
+from ....database.repositories.media_operations import update_media_operation
 from ....storage.media import AssetDirectoryStage, FileIdentity
 from ..decoding import MediaFacts
 from ..operations import _OperationCancelled, _set_item
@@ -72,14 +72,14 @@ def stage_members(
             if not persist_progress:
                 continue
             final = batch[-1] is entries[-1]
-            with runtime.database.write() as tx:
+            with runtime.database.open_write_transaction() as tx:
                 if final:
-                    update_operation(tx.session, operation_id, {"status": "running", "phase": "publishing"})
+                    update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "publishing"})
                 for item in batch:
                     filename = item.stored_filename or item.name
                     fingerprint = manifest[filename]
                     _set_item(
-                        tx.session,
+                        tx.database_write_session,
                         operation_id,
                         item.item_index,
                         stage="publishing" if final else "staged",

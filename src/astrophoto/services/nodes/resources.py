@@ -13,9 +13,9 @@ from sqlalchemy import select
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.filesystem.paths import validate_storage_filename
-from ...database.models.assets import ManagedFile
-from ...database.repositories.assets import get_asset
-from ...database.repositories.assets.files import node_members
+from ...database.models.assets import ManagedFileRecord
+from ...database.repositories.assets import get_asset_record
+from ...database.repositories.assets.files import load_node_file_members
 from ...nodes import Registration
 from ...schemas.media import HostPathsSource, MediaImportInput
 from ...storage.media.reading import fingerprint_authorized_source
@@ -47,21 +47,21 @@ class AssetNodeSource:
 
 def asset_node_source(media: MediaRuntime, asset_id: int, file_id: int | None) -> AssetNodeSource:
     """Bind a library selection as the sidebar does, without opening the media."""
-    with media.database.read() as session:
+    with media.database.open_read_session() as session:
         if file_id is None:
-            asset = get_asset(session, asset_id)
+            asset = get_asset_record(session, asset_id)
             if asset is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            title = asset.name
-            folder = asset.media_type == "sequence"
+            title = asset.media_asset_name
+            folder = asset.asset_media_type == "sequence"
         else:
-            match = node_members(session, {asset_id}, {file_id}).get(file_id)
-            if match is None or match[0].media_type != "sequence" or match[1].excluded:
+            match = load_node_file_members(session, {asset_id}, {file_id}).get(file_id)
+            if match is None or match[0].asset_media_type != "sequence" or match[1].is_file_excluded:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            title = match[1].original_filename
+            title = match[1].managed_file_original_filename
             folder = False
 
-    source = f"asset:{media.database.instance_id}:{asset_id}"
+    source = f"asset:{media.database.library_instance_id}:{asset_id}"
     if media.image_demo:
         matrix_source(media, source)
         if file_id is not None or folder:
@@ -88,34 +88,36 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
     instance, _, source = value[6:].partition(":")
     number, separator, member = source.partition(":")
     if (
-        instance != media.database.instance_id
+        instance != media.database.library_instance_id
         or not number.isascii()
         or not number.isdecimal()
         or (separator and (folder or not member.isascii() or not member.isdecimal()))
     ):
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
     asset_id = int(number)
-    with media.database.read() as session:
-        asset = get_asset(session, asset_id)
+    with media.database.open_read_session() as session:
+        asset = get_asset_record(session, asset_id)
         accepted = ("sequence",) if folder or separator else ("image", "video")
-        if asset is None or asset.media_type not in accepted:
+        if asset is None or asset.asset_media_type not in accepted:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
         query = (
-            select(ManagedFile)
-            .where(ManagedFile.asset_id == asset.id, ManagedFile.excluded.is_(False))
-            .order_by(ManagedFile.position, ManagedFile.id)
+            select(ManagedFileRecord)
+            .where(ManagedFileRecord.media_asset_id == asset.media_asset_id, ManagedFileRecord.is_file_excluded.is_(False))
+            .order_by(ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
         )
         if separator:
-            query = query.where(ManagedFile.id == int(member))
+            query = query.where(ManagedFileRecord.managed_file_id == int(member))
         rows = session.scalars(query).all()
         if separator and not rows:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
         return tuple(
             Member(
-                row.stored_filename,
+                row.managed_file_stored_filename,
                 SourceFile(
-                    media.files.managed_path(media.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename)),
-                    _file_identity(cast(dict[str, int], row.registered_fingerprint)),
+                    media.files.managed_path(
+                        media.files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename)
+                    ),
+                    _file_identity(cast(dict[str, int], row.managed_file_registered_fingerprint)),
                     managed=True,
                 ),
             )
@@ -124,20 +126,20 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
 
 
 def matrix_source(media: MediaRuntime, value: str):
-    prefix = f"asset:{media.database.instance_id}:"
+    prefix = f"asset:{media.database.library_instance_id}:"
     key = value.removeprefix(prefix)
     if not media.image_demo or key == value or not key.isascii() or not key.isdecimal():
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-    with media.database.read() as session:
-        asset = get_asset(session, int(key))
-        if asset is None or asset.media_type != "image":
+    with media.database.open_read_session() as session:
+        asset = get_asset_record(session, int(key))
+        if asset is None or asset.asset_media_type != "image":
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        row = session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset.id)).one_or_none()
-        if not row or row.file_format != "npy" or row.excluded:
+        row = session.scalars(select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == asset.media_asset_id)).one_or_none()
+        if not row or row.managed_file_format != "npy" or row.is_file_excluded:
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-        name = media.files.asset_relative_key("image", asset.name, row.stored_filename)
-        source = SourceFile(media.files.managed_path(name), _file_identity(row.registered_fingerprint), managed=True)
-        return asset.row_version, row.id, source
+        name = media.files.asset_relative_key("image", asset.media_asset_name, row.managed_file_stored_filename)
+        source = SourceFile(media.files.managed_path(name), _file_identity(row.managed_file_registered_fingerprint), managed=True)
+        return asset.asset_row_version, row.managed_file_id, source
 
 
 def _references(raw: object, canvas: int) -> tuple[NodeResult, ...]:

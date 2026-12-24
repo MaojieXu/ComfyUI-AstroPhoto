@@ -10,7 +10,7 @@
 
 ## 2. 装配与生命周期
 
-[Application](../../src/astrophoto/app.py) 将运行身份绑定到 [build_services](../../src/astrophoto/services/__init__.py)。存储验证根和库身份后，构造本次绑定使用的 Database 和服务集合。各服务共享当前库，设备与素材各自绑定签名上下文。测试显式传入的工厂替换默认工厂。
+[Application](../../src/astrophoto/app.py) 将运行身份绑定到 [build_services](../../src/astrophoto/services/__init__.py)。存储验证根和库身份后，构造本次绑定使用的 DatabaseTransactionManager 和服务集合。各服务共享当前库，设备与素材各自绑定签名上下文。测试显式传入的工厂替换默认工厂。
 
 - HTTP 在请求绑定内使用 `ctx.storage.services`。MCP 在实际执行时通过 `app.storage.acquire()` 借用一次服务。构造目录时不借库。
 - 每次操作独立打开 Session。服务不保存请求、会话或上一次操作的 ORM 对象。将阻塞调用交给已有工作线程，持有租约直到实际工作结束。关闭顺序见[应用与宿主](runtime.md#取消与关闭)。
@@ -24,7 +24,7 @@
 | Service | 何时读哪些事实、如何合并、拒绝或提交，如何提供回读依据 |
 | [Repository](database.md#设备-repository) | 如何筛选、排序、统计、批量读取和替换关系 |
 | [结果投影](../../src/astrophoto/services/equipment/projections.py) | 将已加载字段转换为公开结果，不额外查询 |
-| [数据库会话](../../src/astrophoto/database/session.py) | 取得写锁、验证库身份、提交或回滚、发布已登记的通知 |
+| [数据库会话](../../src/astrophoto/database/connection/transactions.py) | 取得写锁、验证库身份、提交或回滚、发布已登记的通知 |
 
 ### 何时拆分实现
 
@@ -51,7 +51,7 @@
 
 ## 4. 查询与分页
 
-在一个 `database.read()` 快照内完成统计、父记录分页、成员批读及结果构造。列表返回摘要，详情使用有序成员 ID。组合按自身状态筛选，停用成员仍可参与搜索。匹配一个成员时仍返回完整组合。
+在一个 `database.open_read_session()` 快照内完成统计、父记录分页、成员批读及结果构造。列表返回摘要，详情使用有序成员 ID。组合按自身状态筛选，停用成员仍可参与搜索。匹配一个成员时仍返回完整组合。
 
 [签名上下文](../../src/astrophoto/services/equipment/tokens.py)负责校验游标。Repository 只接收验证后的末项键。切换库、资源、筛选或排序后重新查询。每一页有独立快照，不能假设多次请求期间数据冻结。
 
@@ -59,12 +59,12 @@
 
 1. 创建时写入领域名称键，flush 后取得 PostgreSQL 分配的整数 ID。仅把对应名称唯一约束冲突映射为 name_taken。数据库其他错误沿原路径传播。
 2. 修改在写事务内用 [require_profile](../../src/astrophoto/services/equipment/persistence.py) 取得当前记录，先核对 expected_version，再根据最新引用及历史做判断。即使输入与当前值相同，过期版本仍然冲突。
-3. 确定目标后登记 `tx.reference = {"resource_id": item.id}`。无变化分支也会经过事务退出时的提交步骤，需要保留同一个回读 ID。
+3. 确定目标后登记 `tx.write_receipt_reference = {"resource_id": item.id}`。无变化分支也会经过事务退出时的提交步骤，需要保留同一个回读 ID。
 4. 合并明确字段。相机规格整体赋值，原位改动 JSON 字典可能不会被 ORM 识别。普通字段用 Session.is_modified 判断净变化。无变化返回详情，不增加版本、不登记通知。
 
 ## 6. 并发裁决
 
-`database.write()` 在业务读取前执行 `pg_advisory_xact_lock`。竞争者取得写锁后重查最新版本和依赖。在同一 Session 内完成判断及写入，避免从写事务调用会再开事务的公开 get 或 list。
+`database.open_write_transaction()` 在业务读取前执行 `pg_advisory_xact_lock`。竞争者取得写锁后重查最新版本和依赖。在同一 Session 内完成判断及写入，避免从写事务调用会再开事务的公开 get 或 list。
 
 | 先提交 | 后执行的操作 | 结果 |
 |---|---|---|
@@ -96,7 +96,7 @@
 |---|---|
 | 校验拒绝、事务内结果构造失败、驱动明确拒绝提交 | 回滚，不发布变更。检查错误阶段和可纠正条件 |
 | 提交结果无法确认 | WRITE_UNCONFIRMED，凭 resource_id 在原库回读，不自动重放。删除后 404 只说明当前不存在 |
-| 已确认提交 | 有效写入登记 tx.changed，成功退出后返回 CommittedWriteReceipt。通知失败不撤销提交 |
+| 已确认提交 | 有效写入登记 tx.register_change_scope，成功退出后返回 CommittedWriteReceipt。通知失败不撤销提交 |
 | 已提交后协议输出失败 | 公共适配层保留安全回读引用，参见[HTTP](http.md)和[MCP](mcp.md) |
 
 通知用于提醒调用方重读，不能证明客户端已收到结果，也不能依靠到达顺序推断最新版本。

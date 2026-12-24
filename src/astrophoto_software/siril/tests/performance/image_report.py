@@ -13,7 +13,7 @@ from astropy.io import fits
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
-from tests.support.postgres import connection as inspect_library
+from tests.support.postgres import open_postgres_connection as inspect_library
 
 root = Path(__file__).resolve().parents[5]
 
@@ -44,7 +44,9 @@ for case in sys.argv[2:]:
     home = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
     with inspect_library(home) as connection:
         assert connection.execute("select count(*) from assets").fetchone() == (1,)
-        row = connection.execute("select file_format,size_bytes,position,sample_type from managed_files").fetchall()
+        row = connection.execute(
+            "select managed_file_format,managed_file_size_bytes,managed_file_position,managed_file_sample_type from managed_files"
+        ).fetchall()
         assert row == [("npy", 133252992, 0, "float32")], row
     files = list(home.rglob("*.npy"))
     assert len(files) == 1 and not list(home.rglob("*.fit*"))

@@ -15,9 +15,9 @@ from ...core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
 from ...core.filesystem.operations import read_json_document, write_atomic_json
 from ...core.filesystem.paths import join_storage_key, resolve_checked_path
 from ...core.logging import get_module_logger
-from ...database.models.assets import Asset, ManagedFile
-from ...database.repositories.assets import get_asset
-from ...database.session import Database
+from ...database.connection.transactions import DatabaseTransactionManager
+from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ...database.repositories.assets import get_asset_record
 from ...domain.assets import AssetMediaType
 from ...schemas.common import InputModel, ResourceId
 from ...storage.media import DirectoryIdentity, FileIdentity, ManagedMediaFiles
@@ -47,7 +47,11 @@ class _Intent(InputModel):
 
 
 def _manifest(session: Session, asset_id: int) -> tuple[dict[str, FileIdentity], str]:
-    rows = session.execute(select(ManagedFile.stored_filename, ManagedFile.registered_fingerprint).where(ManagedFile.asset_id == asset_id))
+    rows = session.execute(
+        select(ManagedFileRecord.managed_file_stored_filename, ManagedFileRecord.managed_file_registered_fingerprint).where(
+            ManagedFileRecord.media_asset_id == asset_id
+        )
+    )
     registered = {name: fingerprint for name, fingerprint in rows}
     digest = hashlib.sha256(json.dumps(registered, sort_keys=True).encode()).hexdigest()
     return {name: FileIdentity(**identity) for name, identity in registered.items()}, digest
@@ -67,30 +71,32 @@ class AssetRename:
     fingerprint: FileIdentity
 
     @classmethod
-    def prepare(cls, session: Session, database: Database, files: ManagedMediaFiles, asset: Asset, new_name: str) -> "AssetRename":
-        if asset_has_active_operations(session, asset.id):
+    def prepare(
+        cls, session: Session, database: DatabaseTransactionManager, files: ManagedMediaFiles, asset: MediaAssetRecord, new_name: str
+    ) -> "AssetRename":
+        if asset_has_active_operations(session, asset.media_asset_id):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "in_use"})
-        marker = resolve_checked_path(_directory(files) / f"{asset.id}.json")
+        marker = resolve_checked_path(_directory(files) / f"{asset.media_asset_id}.json")
         if marker.exists():
-            raise WriteUnconfirmedError(details={"resource_id": asset.id, "reason": "asset_rename_pending"})
-        expected, digest = _manifest(session, asset.id)
+            raise WriteUnconfirmedError(details={"resource_id": asset.media_asset_id, "reason": "asset_rename_pending"})
+        expected, digest = _manifest(session, asset.media_asset_id)
         try:
-            identity = media_directories.asset_directory_identity(files, asset.media_type, asset.name)
-            target = files.asset_directory(asset.media_type, new_name)
-            case_only = asset.name.casefold() == new_name.casefold()
+            identity = media_directories.asset_directory_identity(files, asset.asset_media_type, asset.media_asset_name)
+            target = files.asset_directory(asset.asset_media_type, new_name)
+            case_only = asset.media_asset_name.casefold() == new_name.casefold()
             if target.exists() and not case_only:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
-            actual = media_reading.inspect_asset_entries(files, asset.media_type, asset.name)
+            actual = media_reading.inspect_asset_entries(files, asset.asset_media_type, asset.media_asset_name)
             if actual is None or dict(actual) != expected:
                 raise ValueError("Asset manifest changed")
         except (ValueError, OSError) as exc:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"}) from exc
         intent = _Intent(
-            instance_id=database.instance_id,
-            asset_id=asset.id,
-            version=asset.row_version,
-            media_type=asset.media_type,
-            old_name=asset.name,
+            instance_id=database.library_instance_id,
+            asset_id=asset.media_asset_id,
+            version=asset.asset_row_version,
+            media_type=asset.asset_media_type,
+            old_name=asset.media_asset_name,
             new_name=new_name,
             temporary_name=f".ap-rename-{uuid.uuid4().hex}" if case_only else None,
             device=identity.device,
@@ -145,26 +151,26 @@ class AssetRename:
         except (OSError, ValueError) as exc:
             _logger.warning("asset.rename_cleanup_pending", resource_id=self.intent.asset_id, error=exc)
 
-    def reconcile(self, database: Database) -> None:
+    def reconcile(self, database: DatabaseTransactionManager) -> None:
         """Only an unchanged old row authorizes moving the original directory back."""
         intent = self.intent
-        with database.write() as tx:
+        with database.open_write_transaction() as tx:
             self._check_marker()
-            asset = get_asset(tx.session, intent.asset_id)
+            asset = get_asset_record(tx.database_write_session, intent.asset_id)
             if (
-                database.instance_id != intent.instance_id
+                database.library_instance_id != intent.instance_id
                 or asset is None
-                or asset.media_type != intent.media_type
+                or asset.asset_media_type != intent.media_type
                 or intent.old_name == intent.new_name
                 or (intent.old_name.casefold() == intent.new_name.casefold()) != (intent.temporary_name is not None)
-                or asset_has_active_operations(tx.session, intent.asset_id)
+                or asset_has_active_operations(tx.database_write_session, intent.asset_id)
             ):
                 raise ValueError("Rename ownership is uncertain")
-            expected, digest = _manifest(tx.session, asset.id)
+            expected, digest = _manifest(tx.database_write_session, asset.media_asset_id)
             if digest != intent.manifest_digest:
                 raise ValueError("Registered files changed")
-            if (asset.name, asset.row_version) == (intent.old_name, intent.version):
-                old = self.files.asset_directory(asset.media_type, intent.old_name)
+            if (asset.media_asset_name, asset.asset_row_version) == (intent.old_name, intent.version):
+                old = self.files.asset_directory(asset.asset_media_type, intent.old_name)
                 names = {path.name for path in old.parent.iterdir()}
                 if intent.old_name not in names:
                     candidates = [name for name in (intent.new_name, intent.temporary_name) if name and name in names]
@@ -172,23 +178,23 @@ class AssetRename:
                         raise ValueError("Ambiguous rename location")
                     media_directories.rename_asset_directory(
                         self.files,
-                        asset.media_type,
+                        asset.asset_media_type,
                         candidates[0],
-                        asset.name,
+                        asset.media_asset_name,
                         expected_entries=expected,
                         expected_identity=intent.identity,
                         temporary_name=intent.temporary_name,
                     )
-            elif (asset.name, asset.row_version) != (intent.new_name, intent.version + 1):
+            elif (asset.media_asset_name, asset.asset_row_version) != (intent.new_name, intent.version + 1):
                 raise ValueError("Unexpected Asset revision")
-            if media_directories.asset_directory_identity(self.files, asset.media_type, asset.name) != intent.identity:
+            if media_directories.asset_directory_identity(self.files, asset.asset_media_type, asset.media_asset_name) != intent.identity:
                 raise ValueError("Asset directory was replaced")
-            if dict(media_reading.list_asset_entries(self.files, asset.media_type, asset.name)) != expected:
+            if dict(media_reading.list_asset_entries(self.files, asset.asset_media_type, asset.media_asset_name)) != expected:
                 raise ValueError("Asset files were replaced")
             self.finish()
 
 
-def recover_asset_renames(database: Database, files: ManagedMediaFiles) -> None:
+def recover_asset_renames(database: DatabaseTransactionManager, files: ManagedMediaFiles) -> None:
     """Reconcile owned markers and leave conflicting entries untouched."""
     directory = _directory(files)
     if not directory.exists():

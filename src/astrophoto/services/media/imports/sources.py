@@ -12,8 +12,8 @@ from sqlalchemy import select
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
 from ....core.filesystem.paths import resolve_checked_path
-from ....database.models.assets import Asset, ManagedFile
-from ....database.repositories.assets import get_asset
+from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ....database.repositories.assets import get_asset_record
 from ....domain.assets import AssetMediaType
 from ....schemas.assets import CaptureFieldsInput, CaptureFieldsOutput
 from ....schemas.media import HostDirectorySource, HostPathsSource, ImportDefaults, ImportPrefillSource, MediaImportInput
@@ -78,27 +78,31 @@ def _asset_names(data: MediaImportInput, sources: list[_Source], *, append_name:
 def _append_target(runtime: MediaRuntime, data: MediaImportInput):
     if data.append_to is None:
         return None
-    with runtime.database.read() as session:
-        asset = get_asset(session, data.append_to.asset_id)
+    with runtime.database.open_read_session() as session:
+        asset = get_asset_record(session, data.append_to.asset_id)
         if asset is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if asset.media_type != "sequence":
+        if asset.asset_media_type != "sequence":
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_target_required"})
-        if asset.row_version != data.append_to.expected_version:
+        if asset.asset_row_version != data.append_to.expected_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         files = list(
-            session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset.id).order_by(ManagedFile.position, ManagedFile.id))
+            session.scalars(
+                select(ManagedFileRecord)
+                .where(ManagedFileRecord.media_asset_id == asset.media_asset_id)
+                .order_by(ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
+            )
         )
-        expected_manifest = {row.stored_filename: _file_identity(row.registered_fingerprint) for row in files}
-        actual_manifest = dict(media_reading.list_asset_entries(runtime.files, asset.media_type, asset.name))
+        expected_manifest = {row.managed_file_stored_filename: _file_identity(row.managed_file_registered_fingerprint) for row in files}
+        actual_manifest = dict(media_reading.list_asset_entries(runtime.files, asset.asset_media_type, asset.media_asset_name))
         if actual_manifest != expected_manifest:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
         return {
-            "asset_id": asset.id,
-            "asset_name": asset.name,
-            "row_version": asset.row_version,
-            "structures": {(row.width, row.height, row.channels) for row in files},
-            "is_calibrated": asset.is_calibrated,
+            "asset_id": asset.media_asset_id,
+            "asset_name": asset.media_asset_name,
+            "row_version": asset.asset_row_version,
+            "structures": {(row.image_width_pixels, row.image_height_pixels, row.image_channel_count) for row in files},
+            "is_calibrated": asset.is_asset_calibrated,
             "configuration": _asset_configuration(asset),
             "manifest": actual_manifest,
             "before_count": len(files),
@@ -106,8 +110,8 @@ def _append_target(runtime: MediaRuntime, data: MediaImportInput):
 
 
 def _occupied_names(runtime: MediaRuntime, media_type: AssetMediaType) -> set[str]:
-    with runtime.database.read() as session:
-        return set(session.scalars(select(Asset.name_key).where(Asset.media_type == media_type)))
+    with runtime.database.open_read_session() as session:
+        return set(session.scalars(select(MediaAssetRecord.asset_name_key).where(MediaAssetRecord.asset_media_type == media_type)))
 
 
 def _library_checks(runtime: MediaRuntime, entries: tuple[_Entry, ...]) -> dict[int, tuple[str, dict]]:
@@ -117,28 +121,28 @@ def _library_checks(runtime: MediaRuntime, entries: tuple[_Entry, ...]) -> dict[
         return {}
     statement = (
         select(
-            ManagedFile.id,
-            ManagedFile.asset_id,
-            Asset.row_version,
-            Asset.media_type,
-            Asset.name,
-            ManagedFile.stored_filename,
-            ManagedFile.registered_fingerprint,
+            ManagedFileRecord.managed_file_id,
+            ManagedFileRecord.media_asset_id,
+            MediaAssetRecord.asset_row_version,
+            MediaAssetRecord.asset_media_type,
+            MediaAssetRecord.media_asset_name,
+            ManagedFileRecord.managed_file_stored_filename,
+            ManagedFileRecord.managed_file_registered_fingerprint,
         )
-        .join(Asset, Asset.id == ManagedFile.asset_id)
-        .where(ManagedFile.id.in_(ids))
+        .join(MediaAssetRecord, MediaAssetRecord.media_asset_id == ManagedFileRecord.media_asset_id)
+        .where(ManagedFileRecord.managed_file_id.in_(ids))
     )
-    with runtime.database.read() as session:
-        rows = {row.id: row for row in session.execute(statement)}
+    with runtime.database.open_read_session() as session:
+        rows = {row.managed_file_id: row for row in session.execute(statement)}
     checks = {}
     for entry in entries:
         if entry.source_asset_id is None:
             continue
         row = rows.get(entry.source_file_id)
-        if row is None or row.asset_id != entry.source_asset_id or row.row_version != entry.source_row_version:
+        if row is None or row.media_asset_id != entry.source_asset_id or row.asset_row_version != entry.source_row_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-        relative = runtime.files.asset_relative_key(row.media_type, row.name, row.stored_filename)
-        checks[entry.item_index] = (relative, row.registered_fingerprint)
+        relative = runtime.files.asset_relative_key(row.asset_media_type, row.media_asset_name, row.managed_file_stored_filename)
+        checks[entry.item_index] = (relative, row.managed_file_registered_fingerprint)
     return checks
 
 
@@ -149,61 +153,63 @@ def _verify_library_source(runtime: MediaRuntime, entry: _Entry, checks: dict[in
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
 
 
-def _library_source(files: ManagedMediaFiles, asset: Asset, media_file: ManagedFile) -> _Source:
-    path = files.asset_directory(asset.media_type, asset.name) / media_file.stored_filename
-    current = media_reading.inspect(files, files.asset_relative_key(asset.media_type, asset.name, media_file.stored_filename))
-    if current.as_json() != media_file.registered_fingerprint:
+def _library_source(files: ManagedMediaFiles, asset: MediaAssetRecord, media_file: ManagedFileRecord) -> _Source:
+    path = files.asset_directory(asset.asset_media_type, asset.media_asset_name) / media_file.managed_file_stored_filename
+    current = media_reading.inspect(
+        files, files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, media_file.managed_file_stored_filename)
+    )
+    if current.as_json() != media_file.managed_file_registered_fingerprint:
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
     source_summary: dict[str, object] = {
-        "asset_id": asset.id,
-        "name": asset.name,
-        "media_type": asset.media_type,
-        "row_version": asset.row_version,
-        "file_id": media_file.id,
-        "original_filename": media_file.original_filename,
-        "stored_filename": media_file.stored_filename,
-        "file_format": media_file.file_format,
-        "size_bytes": media_file.size_bytes,
-        "registered_fingerprint": media_file.registered_fingerprint,
-        "frame_type": asset.frame_type,
-        "role": asset.role,
-        "is_calibrated": asset.is_calibrated,
-        "notes": asset.notes,
-        "camera_id": asset.camera_id,
+        "asset_id": asset.media_asset_id,
+        "name": asset.media_asset_name,
+        "media_type": asset.asset_media_type,
+        "row_version": asset.asset_row_version,
+        "file_id": media_file.managed_file_id,
+        "original_filename": media_file.managed_file_original_filename,
+        "stored_filename": media_file.managed_file_stored_filename,
+        "file_format": media_file.managed_file_format,
+        "size_bytes": media_file.managed_file_size_bytes,
+        "registered_fingerprint": media_file.managed_file_registered_fingerprint,
+        "frame_type": asset.asset_frame_type,
+        "role": asset.media_asset_role,
+        "is_calibrated": asset.is_asset_calibrated,
+        "notes": asset.media_asset_notes,
+        "camera_id": asset.media_asset_camera_id,
         "primary_optics_id": asset.primary_optics_id,
         "equipment_setup_id": asset.equipment_setup_id,
-        "filter_id": asset.filter_id,
+        "filter_id": asset.media_asset_filter_id,
         "capture_fields": {
-            "target": asset.target,
+            "target": asset.media_asset_target,
             "captured_at": asset.captured_at_utc,
-            "exposure_s": asset.exposure_s,
-            "gain": asset.gain,
-            "offset": asset.offset,
-            "iso": asset.iso,
-            "temperature_c": asset.temperature_c,
-            "bin": asset.bin,
+            "exposure_s": asset.asset_exposure_seconds,
+            "gain": asset.media_asset_gain,
+            "offset": asset.media_asset_offset,
+            "iso": asset.media_asset_iso,
+            "temperature_c": asset.sensor_temperature_celsius,
+            "bin": asset.sensor_binning_factor,
             "focal_length_mm": asset.focal_length_mm,
-            "f_number": asset.f_number,
+            "f_number": asset.lens_aperture_number,
         },
     }
     facts = MediaFacts(
-        media_file.file_format,
-        media_file.size_bytes,
-        media_file.width,
-        media_file.height,
-        media_file.channels,
-        media_file.pixel_representation,
-        media_file.bit_depth,
-        media_file.sample_type,
-        media_file.media_properties,
+        media_file.managed_file_format,
+        media_file.managed_file_size_bytes,
+        media_file.image_width_pixels,
+        media_file.image_height_pixels,
+        media_file.image_channel_count,
+        media_file.managed_file_pixel_representation,
+        media_file.managed_file_bit_depth,
+        media_file.managed_file_sample_type,
+        media_file.managed_file_media_properties,
     )
     return _Source(
         path=path,
-        name=media_file.original_filename,
+        name=media_file.managed_file_original_filename,
         upload_id=None,
-        source_asset_id=asset.id,
-        source_file_id=media_file.id,
-        source_row_version=asset.row_version,
+        source_asset_id=asset.media_asset_id,
+        source_file_id=media_file.managed_file_id,
+        source_row_version=asset.asset_row_version,
         source_summary=source_summary,
         fingerprint=current,
         probe=ProbeResult(
@@ -257,27 +263,27 @@ def _source_configuration(summary: dict[str, object]) -> tuple[object, ...]:
     )
 
 
-def _asset_configuration(asset: Asset) -> tuple[object, ...]:
+def _asset_configuration(asset: MediaAssetRecord) -> tuple[object, ...]:
     return _source_configuration(
         {
-            "frame_type": asset.frame_type,
-            "role": asset.role,
-            "is_calibrated": asset.is_calibrated,
-            "camera_id": asset.camera_id,
+            "frame_type": asset.asset_frame_type,
+            "role": asset.media_asset_role,
+            "is_calibrated": asset.is_asset_calibrated,
+            "camera_id": asset.media_asset_camera_id,
             "primary_optics_id": asset.primary_optics_id,
             "equipment_setup_id": asset.equipment_setup_id,
-            "filter_id": asset.filter_id,
+            "filter_id": asset.media_asset_filter_id,
             "capture_fields": {
-                "target": asset.target,
+                "target": asset.media_asset_target,
                 "captured_at": asset.captured_at_utc,
-                "exposure_s": asset.exposure_s,
-                "gain": asset.gain,
-                "offset": asset.offset,
-                "iso": asset.iso,
-                "temperature_c": asset.temperature_c,
-                "bin": asset.bin,
+                "exposure_s": asset.asset_exposure_seconds,
+                "gain": asset.media_asset_gain,
+                "offset": asset.media_asset_offset,
+                "iso": asset.media_asset_iso,
+                "temperature_c": asset.sensor_temperature_celsius,
+                "bin": asset.sensor_binning_factor,
                 "focal_length_mm": asset.focal_length_mm,
-                "f_number": asset.f_number,
+                "f_number": asset.lens_aperture_number,
             },
         }
     )

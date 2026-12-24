@@ -10,8 +10,14 @@ from pathlib import Path
 from tests.performance.support.media import create_media
 from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.database import ChangeScope
-from astrophoto.database.models import Asset, Equipment, EquipmentSetup, EquipmentSetupMember, ManagedFile
+from astrophoto.database import DatabaseChangeScope
+from astrophoto.database.models import (
+    EquipmentProfileRecord,
+    EquipmentSetupLinkRecord,
+    EquipmentSetupRecord,
+    ManagedFileRecord,
+    MediaAssetRecord,
+)
 from astrophoto.schemas.assets import AssetPatch, FramePatch
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto.schemas.equipment_common import DeleteInput
@@ -25,70 +31,90 @@ def _scope(trial):
     return trial.profiler.span("scenario.total", category="scenario") if trial.profiler is not None else nullcontext()
 
 
-def _seed_asset(media, notifications: list[ChangeScope]) -> tuple[int, int, int]:
-    with media.database.write() as tx:
-        camera = Equipment(name="Camera", name_key="camera", equipment_type="camera", product_name="ASI")
-        filter_device = Equipment(name="Ha", name_key="ha", equipment_type="filter", product_name="7nm")
-        setup = EquipmentSetup(name="Night rig", name_key="night rig", status="active")
-        tx.session.add_all([camera, filter_device, setup])
-        tx.session.flush()
-        tx.session.add_all(
+def _seed_asset(media, notifications: list[DatabaseChangeScope]) -> tuple[int, int, int]:
+    with media.database.open_write_transaction() as tx:
+        camera = EquipmentProfileRecord(
+            equipment_profile_name="Camera",
+            equipment_name_key="camera",
+            equipment_profile_equipment_type="camera",
+            equipment_profile_product_name="ASI",
+        )
+        filter_device = EquipmentProfileRecord(
+            equipment_profile_name="Ha",
+            equipment_name_key="ha",
+            equipment_profile_equipment_type="filter",
+            equipment_profile_product_name="7nm",
+        )
+        setup = EquipmentSetupRecord(equipment_profile_name="Night rig", equipment_name_key="night rig", equipment_profile_status="active")
+        tx.database_write_session.add_all([camera, filter_device, setup])
+        tx.database_write_session.flush()
+        tx.database_write_session.add_all(
             [
-                EquipmentSetupMember(setup_id=setup.id, equipment_id=camera.id, role="camera", position=0),
-                EquipmentSetupMember(setup_id=setup.id, equipment_id=filter_device.id, role="filter", position=0),
+                EquipmentSetupLinkRecord(
+                    equipment_setup_id=setup.equipment_profile_id,
+                    equipment_profile_id=camera.equipment_profile_id,
+                    equipment_setup_link_role="camera",
+                    equipment_setup_link_position=0,
+                ),
+                EquipmentSetupLinkRecord(
+                    equipment_setup_id=setup.equipment_profile_id,
+                    equipment_profile_id=filter_device.equipment_profile_id,
+                    equipment_setup_link_role="filter",
+                    equipment_setup_link_position=0,
+                ),
             ]
         )
-        asset = Asset(
-            media_type="sequence",
-            origin="imported",
-            name="Journey sequence",
-            name_key="journey sequence",
-            role="capture",
-            frame_type="light",
-            is_calibrated=False,
-            exposure_s=300.0,
-            camera_id=camera.id,
-            filter_id=filter_device.id,
-            equipment_setup_id=setup.id,
-            row_version=1,
+        asset = MediaAssetRecord(
+            asset_media_type="sequence",
+            media_asset_origin="imported",
+            media_asset_name="Journey sequence",
+            asset_name_key="journey sequence",
+            media_asset_role="capture",
+            asset_frame_type="light",
+            is_asset_calibrated=False,
+            asset_exposure_seconds=300.0,
+            media_asset_camera_id=camera.equipment_profile_id,
+            media_asset_filter_id=filter_device.equipment_profile_id,
+            equipment_setup_id=setup.equipment_profile_id,
+            asset_row_version=1,
         )
-        tx.session.add(asset)
-        tx.session.flush()
+        tx.database_write_session.add(asset)
+        tx.database_write_session.flush()
         rows = []
         for position in range(2):
-            row = ManagedFile(
-                asset_id=asset.id,
-                position=position,
-                original_filename=f"frame_{position}.fits",
-                stored_filename=f"frame_{position}.fits",
+            row = ManagedFileRecord(
+                media_asset_id=asset.media_asset_id,
+                managed_file_position=position,
+                managed_file_original_filename=f"frame_{position}.fits",
+                managed_file_stored_filename=f"frame_{position}.fits",
                 stored_name_key=f"frame_{position}.fits",
-                file_format="fits",
-                size_bytes=128,
-                width=16,
-                height=16,
-                channels=1,
-                pixel_representation="mono",
-                bit_depth=16,
-                sample_type="uint16",
-                registered_fingerprint={
+                managed_file_format="fits",
+                managed_file_size_bytes=128,
+                image_width_pixels=16,
+                image_height_pixels=16,
+                image_channel_count=1,
+                managed_file_pixel_representation="mono",
+                managed_file_bit_depth=16,
+                managed_file_sample_type="uint16",
+                managed_file_registered_fingerprint={
                     "size_bytes": 128,
                     "modified_ns": position + 1,
                     "device": 1,
                     "inode": position + 1,
                 },
-                media_properties={"array_shape": [16, 16]},
-                conversion={"source_format": "fits", "conversion_method": "copy"},
+                managed_file_media_properties={"array_shape": [16, 16]},
+                managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
             )
-            tx.session.add(row)
+            tx.database_write_session.add(row)
             rows.append(row)
-        tx.session.flush()
-        ids = asset.id, rows[0].id, rows[1].id
+        tx.database_write_session.flush()
+        ids = asset.media_asset_id, rows[0].managed_file_id, rows[1].managed_file_id
     notifications.clear()
     return ids
 
 
 def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, warmup: bool) -> None:
-    notifications: list[ChangeScope] = []
+    notifications: list[DatabaseChangeScope] = []
     media = create_media(root, on_change=notifications.append)
     try:
         trial = context.trial(
@@ -130,8 +156,8 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             def validate(outcome) -> None:
                 updated, changes = outcome
                 assert updated.notes == "Bench" and updated.row_version == 2
-                assert changes.count(ChangeScope.EQUIPMENT) == 3
-                assert not any(change is ChangeScope.LIBRARY for change in changes)
+                assert changes.count(DatabaseChangeScope.EQUIPMENT) == 3
+                assert not any(change is DatabaseChangeScope.LIBRARY for change in changes)
 
             trial.measure(operation, validate=validate, check="equipment CRUD records three notifications", metrics=phases)
             return
@@ -172,7 +198,7 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             def validate(outcome) -> None:
                 changed, changes = outcome
                 assert changed.notes == "Bench" and changed.row_version == 2
-                assert changes.count(ChangeScope.EQUIPMENT) >= 7
+                assert changes.count(DatabaseChangeScope.EQUIPMENT) >= 7
 
             trial.measure(operation, validate=validate, check="setup CRUD and member notifications succeed", metrics=phases)
             return
@@ -200,7 +226,7 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
                 value, changes = outcome
                 assert value.notes == "Edited" and value.frame_type == "flat"
                 assert value.is_calibrated is True and value.role == "intermediate"
-                assert changes.count(ChangeScope.LIBRARY) == 2
+                assert changes.count(DatabaseChangeScope.LIBRARY) == 2
 
             trial.measure(operation, validate=validate, check="asset edits preserve version and notifications", metrics=phases)
             return
@@ -224,7 +250,7 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             def validate(outcome) -> None:
                 changed, restored, changes = outcome
                 assert changed.excluded_count == 1 and restored.excluded_count == 2
-                assert changes.count(ChangeScope.LIBRARY) == 2
+                assert changes.count(DatabaseChangeScope.LIBRARY) == 2
 
             trial.measure(operation, validate=validate, check="frame exclusion updates counts and versions", metrics=phases)
             return

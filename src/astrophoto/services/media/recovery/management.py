@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-from ....database.repositories.assets import (
-    get_asset,
-    get_file,
-    get_operation,
-    list_operation_items,
-)
+from ....database.repositories.assets import get_asset_file, get_asset_record
+from ....database.repositories.media_operations import get_media_operation, list_media_operation_items
 from ....domain.operations import MediaOperationKind
 from ....storage.media import FileIdentity, StagedFile
 from ....storage.media import deletions as media_deletions
@@ -20,26 +16,30 @@ from ..runtime import MediaRuntime
 
 
 def _recover_management_operation(runtime: MediaRuntime, operation_id: int, kind: MediaOperationKind) -> None:
-    with runtime.database.read() as session:
-        operation = get_operation(session, operation_id)
-        if operation is None or operation.kind != kind:
+    with runtime.database.open_read_session() as session:
+        operation = get_media_operation(session, operation_id)
+        if operation is None or operation.media_operation_kind != kind:
             return
-        asset_row = get_asset(session, operation.target_asset_id) if operation.target_asset_id else None
-        asset = _AssetSnapshot(asset_row.id, asset_row.name, asset_row.media_type, asset_row.row_version) if asset_row is not None else None
+        asset_row = get_asset_record(session, operation.target_asset_id) if operation.target_asset_id else None
+        asset = (
+            _AssetSnapshot(asset_row.media_asset_id, asset_row.media_asset_name, asset_row.asset_media_type, asset_row.asset_row_version)
+            if asset_row is not None
+            else None
+        )
         items: list[_OperationItemSnapshot] = []
         cursor = None
         while True:
-            page = list_operation_items(
+            page = list_media_operation_items(
                 session,
                 operation_id,
-                after=cursor,
-                limit=max(100, runtime.settings.max_plan_items),
+                after_operation_item_index=cursor,
+                maximum_item_count=max(100, runtime.settings.max_plan_items),
             )
-            items.extend(_operation_item_snapshot(item) for item in page.items)
-            cursor = page.next_key
+            items.extend(_operation_item_snapshot(item) for item in page.page_item_records)
+            cursor = page.next_page_cursor
             if cursor is None:
                 break
-        receipt = dict(operation.receipt or {})
+        receipt = dict(operation.media_operation_receipt or {})
 
     if kind == "delete":
         _recover_asset_delete(runtime, operation_id, asset, items, receipt)
@@ -127,8 +127,8 @@ def _recover_frame_delete(
     staged = isinstance(stage_key, str) and media_deletions.staged_file_exists(runtime.files, stage_key)
     row_exists = False
     if asset is not None and item.file_id is not None:
-        with runtime.database.read() as session:
-            row_exists = get_file(session, asset.id, item.file_id) is not None
+        with runtime.database.open_read_session() as session:
+            row_exists = get_asset_file(session, asset.id, item.file_id) is not None
     if row_exists and receipt.get("deleted") is True:
         raise ValueError("Frame row remains after a committed delete receipt")
     if not row_exists and receipt.get("deleted") is not True:
@@ -182,15 +182,15 @@ def _recover_file_repair(
         identity = None
 
     if receipt.get("repaired") is True:
-        with runtime.database.read() as session:
-            row = get_file(session, asset.id, item.file_id)
+        with runtime.database.open_read_session() as session:
+            row = get_asset_file(session, asset.id, item.file_id)
             if (
                 item.stage != "committed"
                 or candidate is None
                 or identity != candidate
                 or row is None
-                or row.registered_fingerprint != staged
-                or row.size_bytes != candidate.size_bytes
+                or row.managed_file_registered_fingerprint != staged
+                or row.managed_file_size_bytes != candidate.size_bytes
                 or asset.row_version != receipt.get("row_version")
             ):
                 raise ValueError("Repair row and operation receipt disagree")

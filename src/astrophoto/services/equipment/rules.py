@@ -6,8 +6,8 @@ from pydantic import MISSING
 
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
-from ...database.models import Equipment
-from ...database.repositories.equipment.setups import Member
+from ...database.models import EquipmentProfileRecord
+from ...database.repositories.equipment.setups import EquipmentSetupMemberRecord
 from ...domain.equipment import EQUIPMENT_TYPES, EquipmentType, ProfileStatus
 from ...schemas.equipment import EquipmentSpecificationsPatch
 from ...schemas.equipment_setup import MEMBER_NAMES, SetupAvailability, SetupBlocker, SetupCreate, SetupPatch, SetupSelection, SetupWarning
@@ -45,11 +45,11 @@ def resolve_specifications(
     return {} if patch.cfa_pattern is None else {"cfa_pattern": patch.cfa_pattern}
 
 
-def current_members(rows: Sequence[Member]) -> Members:
+def current_members(rows: Sequence[EquipmentSetupMemberRecord]) -> Members:
     """Repository rows already follow role and position order."""
     grouped: dict[EquipmentType, list[int]] = {role: [] for role in EQUIPMENT_TYPES}
     for member in rows:
-        grouped[member.role].append(member.equipment_id)
+        grouped[member.member_equipment_role].append(member.member_equipment_id)
     return {role: tuple(ids) for role, ids in grouped.items()}
 
 
@@ -76,7 +76,7 @@ def named_members(data: SetupSelection) -> dict[EquipmentType, tuple[str, ...]]:
 
 def validate_members(
     target: Members,
-    devices: Mapping[int, Equipment | Member],
+    devices: Mapping[int, EquipmentProfileRecord | EquipmentSetupMemberRecord],
     *,
     previous: Members | None = None,
     named_roles: Collection[EquipmentType] = (),
@@ -98,9 +98,13 @@ def validate_members(
                 errors[field] = "duplicate"
             elif device is None:
                 errors.setdefault(field, "missing_equipment")
-            elif device.equipment_type != role:
+            elif (
+                device.member_equipment_type if isinstance(device, EquipmentSetupMemberRecord) else device.equipment_profile_equipment_type
+            ) != role:
                 errors.setdefault(field, "invalid_value")
-            elif device.status == "inactive" and key not in retained:
+            elif (
+                device.member_profile_status if isinstance(device, EquipmentSetupMemberRecord) else device.equipment_profile_status
+            ) == "inactive" and key not in retained:
                 inactive = True
             seen.add(key)
     if errors:
@@ -125,17 +129,25 @@ def requires_save_as(changes: Members, *, has_history: bool) -> bool:
     return has_history and bool(changes.keys() - _OPTIONAL_SETS)
 
 
-def calculate_availability(status: ProfileStatus, members: Sequence[Member]) -> SetupAvailability:
+def calculate_availability(status: ProfileStatus, members: Sequence[EquipmentSetupMemberRecord]) -> SetupAvailability:
     """Preserve the repository's role and position order, including all inactive members."""
     blockers: list[SetupBlocker] = []
     warnings: list[SetupWarning] = []
     if status == "inactive":
         blockers.append(SetupBlocker(code="setup_inactive", equipment_id=None))
     for member in members:
-        if member.status == "active":
+        if member.member_profile_status == "active":
             continue
-        if member.role in _OPTIONAL_SETS:
-            warnings.append(SetupWarning.model_validate({"code": f"{member.role}_inactive", "equipment_id": member.equipment_id}))
+        if member.member_equipment_role in _OPTIONAL_SETS:
+            warnings.append(
+                SetupWarning.model_validate(
+                    {"code": f"{member.member_equipment_role}_inactive", "equipment_id": member.member_equipment_id}
+                )
+            )
         else:
-            blockers.append(SetupBlocker.model_validate({"code": f"{member.role}_inactive", "equipment_id": member.equipment_id}))
+            blockers.append(
+                SetupBlocker.model_validate(
+                    {"code": f"{member.member_equipment_role}_inactive", "equipment_id": member.member_equipment_id}
+                )
+            )
     return SetupAvailability(available=not blockers, blockers=blockers, warnings=warnings)

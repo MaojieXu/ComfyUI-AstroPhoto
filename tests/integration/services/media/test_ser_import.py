@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from sqlalchemy import select
 
-from astrophoto.database.models import Asset
+from astrophoto.database.models import MediaAssetRecord
 from astrophoto.schemas.media import ExportDestinationInput, ExportInput, HostPathsSource, MediaImportInput, RetryImportInput
 from astrophoto.services.media.decoding import video
 from astrophoto.services.media.exports.export import export_asset, export_destination
@@ -32,7 +32,7 @@ def clip(path):
     return path
 
 
-def test_import_separate_videos_and_export(make_media, database, tmp_path):
+def test_import_separate_videos_and_export(make_media, isolated_transaction_manager, tmp_path):
     svc, runner = make_media()
     paths = [clip(tmp_path / f"movie{i}.avi") for i in range(2)]
     plan = preview(
@@ -59,7 +59,7 @@ def test_import_separate_videos_and_export(make_media, database, tmp_path):
 
 
 @pytest.mark.parametrize("cancel", [True, False])
-def test_interrupt_stream_and_retry(make_media, database, tmp_path, monkeypatch, cancel):
+def test_interrupt_stream_and_retry(make_media, isolated_transaction_manager, tmp_path, monkeypatch, cancel):
     svc, runner = make_media()
     source = clip(tmp_path / "source.avi")
     original = source.read_bytes()
@@ -83,8 +83,8 @@ def test_interrupt_stream_and_retry(make_media, database, tmp_path, monkeypatch,
     receipt = import_receipt(svc, op)
     assert receipt.status == ("cancelled" if cancel else "failed")
     assert source.read_bytes() == original and not list(svc.files.root.rglob("*.ser"))
-    with database.read() as db:
-        assert db.scalar(select(Asset.id)) is None
+    with isolated_transaction_manager.open_read_session() as db:
+        assert db.scalar(select(MediaAssetRecord.media_asset_id)) is None
     if not cancel:
         retry_import(svc, op, RetryImportInput(unit_indices=[0], idempotency_key="retry"), caller_scope="workbench")
         runner.jobs.pop(op)(OperationControl(Event(), Event()))

@@ -2,57 +2,108 @@
 
 import os
 import shutil
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from types import TracebackType
 from uuid import uuid4
 
-from astrophoto.database import Database
-from astrophoto.database.postgres.credentials import CredentialStore
+from astrophoto.core.config.system import RUNTIME_DEFAULT_DATABASE_SETTINGS, RuntimeDatabaseSettings
+from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
+from astrophoto.database.connection.engine import PostgresConnectionSettings
+from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.storage.library.layout import StorageLayout
 from astrophoto.storage.library.postgres import PostgresRuntime
 
 
-class BenchmarkDatabase(Database):
+class BenchmarkDatabaseManager(DatabaseTransactionManager):
     """Own a real server separately from any temporary media directory."""
 
-    def __init__(self, **kwargs):
-        """Create a private benchmark cluster with separate credentials."""
-        self.root = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True) / f"astrophoto-bench-{uuid4().hex}"
-        self.root.mkdir()
-        self.created = self.root.lstat()
-        self.server = PostgresRuntime(StorageLayout(self.root / "library"), CredentialStore(self.root / "keys"))
-        self.options = kwargs
+    def __init__(
+        self,
+        *,
+        database_runtime_settings: RuntimeDatabaseSettings = RUNTIME_DEFAULT_DATABASE_SETTINGS,
+        database_change_listener: Callable[[DatabaseChangeScope], None] | None = None,
+    ) -> None:
+        """Create a private benchmark cluster with separate credentials.
+
+        Args:
+            database_runtime_settings: Lock wait policy passed to both connection pools.
+            database_change_listener: Optional observer of committed database changes.
+        """
+        resolved_parent_path = Path(tempfile.gettempdir()).resolve(strict=True)
+        self.benchmark_root_path = resolved_parent_path / f"astrophoto-bench-{uuid4().hex}"
+        self.benchmark_root_path.mkdir()
+        self.benchmark_root_stat = self.benchmark_root_path.lstat()
+        self.postgres_runtime_server = PostgresRuntime(
+            StorageLayout(self.benchmark_root_path / "library"),
+            PostgresCredentialStore(self.benchmark_root_path / "keys"),
+        )
+        self._database_runtime_settings = database_runtime_settings
+        self._database_change_listener = database_change_listener
+        self._database_connection_settings: PostgresConnectionSettings | None = None
         try:
-            self._connect()
+            self._connect_database_engines()
         except BaseException:
-            self.server.close()
-            self._cleanup()
+            self.postgres_runtime_server.close()
+            self._remove_benchmark_directory()
             raise
 
-    def _connect(self):
+    @property
+    def database_connection_settings(self) -> PostgresConnectionSettings:
+        """Return connection settings for the active benchmark cluster."""
+        if self._database_connection_settings is None:
+            raise RuntimeError("Benchmark database connection is unavailable")
+        return self._database_connection_settings
+
+    def _connect_database_engines(self) -> None:
         """Open the same library on a fresh local port."""
-        identity, self.endpoint = self.server.open()
-        super().__init__(self.endpoint, instance_id=identity, **self.options)
+        library_identity_value, database_connection_settings = self.postgres_runtime_server.open()
+        try:
+            super().__init__(
+                database_connection_settings,
+                library_instance_id=library_identity_value,
+                database_runtime_settings=self._database_runtime_settings,
+                database_change_listener=self._database_change_listener,
+            )
+        except BaseException:
+            self.postgres_runtime_server.close()
+            raise
+        self._database_connection_settings = database_connection_settings
 
-    def suspend(self):
-        """Close pools and server, retaining the benchmark for a reopen measurement."""
-        super().close()
-        self.server.close()
+    def close_database_server(self) -> None:
+        """Close pools and server while retaining the benchmark for a reopen measurement."""
+        super().close_database_engines()
+        self.postgres_runtime_server.close()
+        self._database_connection_settings = None
 
-    def reopen(self):
+    def open_database_cluster(self):
         """Reopen persisted state without resetting the measured data."""
-        self._connect()
+        self._connect_database_engines()
         return self
 
-    def _cleanup(self):
+    def _remove_benchmark_directory(self) -> None:
         """Remove only the verified temporary directory after confirmed shutdown."""
-        if self.root.resolve(strict=True) != self.root or not os.path.samestat(self.created, self.root.lstat()):
+        if not self.benchmark_root_path.exists():
+            return
+        if self.benchmark_root_path.resolve(strict=True) != self.benchmark_root_path or not os.path.samestat(
+            self.benchmark_root_stat, self.benchmark_root_path.lstat()
+        ):
             raise RuntimeError("Benchmark root replaced")
-        if list(self.root.rglob("postmaster.pid")):
+        if any(self.benchmark_root_path.rglob("postmaster.pid")):
             raise RuntimeError("Benchmark still running")
-        shutil.rmtree(self.root)
+        shutil.rmtree(self.benchmark_root_path)
 
-    def close(self):
-        """Finish the benchmark and dispose of its isolated files."""
-        if self.root.exists():
-            self.suspend()
-            self._cleanup()
+    def close_benchmark_database(self) -> None:
+        """Stop the server and remove its isolated files."""
+        self.close_database_server()
+        self._remove_benchmark_directory()
+
+    def __exit__(
+        self,
+        operation_exception_type: type[BaseException] | None,
+        operation_exception_value: BaseException | None,
+        operation_exception_traceback: TracebackType | None,
+    ) -> None:
+        """Stop and remove the isolated server when leaving its context."""
+        self.close_benchmark_database()

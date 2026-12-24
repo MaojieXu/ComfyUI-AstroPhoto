@@ -12,7 +12,7 @@ from sqlalchemy import select
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models import AssetOperationItem, ManagedFile
+from astrophoto.database.models import ManagedFileRecord, MediaOperationItemRecord
 from astrophoto.schemas.media import HostDirectorySource, HostPathsSource, MediaImportInput
 from astrophoto.services.media.imports.commit import commit
 from astrophoto.services.media.imports.preview import preview
@@ -39,31 +39,41 @@ def test_import_without_content_digest_and_durable_manifest(make_media, tmp_path
     publish = publication.publish_asset_stage
 
     def verify(paths, stage, expected):
-        with media.database.read() as db:
-            items = list(db.scalars(select(AssetOperationItem)))
+        with media.database.open_read_session() as db:
+            items = list(db.scalars(select(MediaOperationItemRecord)))
             assert len(items) == len(expected) == 5
-            assert all(i.result == {"fingerprint": expected[i.intent["stored_filename"]].as_json()} for i in items)
-            assert all(set(i.intent["source_fingerprint"]) == {"size_bytes", "modified_ns", "device", "inode"} for i in items)
-            assert all("source_sha256" not in i.intent and "source_size_bytes" not in i.intent for i in items)
-            assert all("stage_key" not in i.intent for i in items)
+            assert all(
+                i.operation_item_receipt == {"fingerprint": expected[i.media_operation_item_intent["stored_filename"]].as_json()}
+                for i in items
+            )
+            assert all(
+                set(i.media_operation_item_intent["source_fingerprint"]) == {"size_bytes", "modified_ns", "device", "inode"} for i in items
+            )
+            assert all(
+                "source_sha256" not in i.media_operation_item_intent and "source_size_bytes" not in i.media_operation_item_intent
+                for i in items
+            )
+            assert all("stage_key" not in i.media_operation_item_intent for i in items)
         return publish(paths, stage, expected)
 
     monkeypatch.setattr(publication, "publish_asset_stage", verify)
     with (
         patch("hashlib.file_digest") as digest,
-        patch.object(media.database, "write", wraps=media.database.write) as writes,
+        patch.object(media.database, "open_write_transaction", wraps=media.database.open_write_transaction) as writes,
     ):
         run(OperationControl(Event(), Event()))
         digest.assert_not_called()
         # 3 member checkpoints, up to 4 fixed transactions for preparation, registration and completion.
         assert writes.call_count <= 7
     assert import_receipt(media, op).status == "completed"
-    with media.database.read() as db:
-        for i, file in enumerate(db.scalars(select(ManagedFile).order_by(ManagedFile.position))):
-            path = media.files.asset_directory("sequence", "sky") / file.stored_filename
-            assert file.registered_fingerprint == identity.file_identity(path, single_link=True).as_json()
-            assert file.conversion["source_size_bytes"] == (tmp_path / "sky" / file.original_filename).stat().st_size
-            assert "source_sha256" not in file.conversion
+    with media.database.open_read_session() as db:
+        for i, file in enumerate(db.scalars(select(ManagedFileRecord).order_by(ManagedFileRecord.managed_file_position))):
+            path = media.files.asset_directory("sequence", "sky") / file.managed_file_stored_filename
+            assert file.managed_file_registered_fingerprint == identity.file_identity(path, single_link=True).as_json()
+            assert (
+                file.managed_file_conversion["source_size_bytes"] == (tmp_path / "sky" / file.managed_file_original_filename).stat().st_size
+            )
+            assert "source_sha256" not in file.managed_file_conversion
             assert np.all(fits.getdata(path) == i)
 
 
@@ -86,7 +96,7 @@ def test_independent_image_batch_checks_each_read_once_and_batches_commits(make_
         return fingerprint(path)
 
     monkeypatch.setattr(reading, "source_fingerprint", record_read)
-    with patch.object(media.database, "write", wraps=media.database.write) as writes:
+    with patch.object(media.database, "open_write_transaction", wraps=media.database.open_write_transaction) as writes:
         runner.jobs[operation_id](OperationControl(Event(), Event()))
     result = import_receipt(media, operation_id)
     assert result.status == "completed" and result.created_count == 10
@@ -200,8 +210,8 @@ def test_replacement_blocks_registration_and_remains_in_place(make_media, tmp_pa
     run(OperationControl(Event(), Event()))
     result = import_receipt(media, op)
     assert result.status == "failed" and result.cleanup_pending
-    with media.database.read() as db:
-        assert db.scalar(select(ManagedFile)) is None
+    with media.database.open_read_session() as db:
+        assert db.scalar(select(ManagedFileRecord)) is None
     directory = media.files.asset_directory("sequence", "sky")
     assert directory.exists() is after_move
     retained = directory / "p0.fits" if after_move else next(media.files.root.rglob("p0.fits"))

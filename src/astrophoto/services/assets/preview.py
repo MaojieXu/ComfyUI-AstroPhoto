@@ -12,9 +12,9 @@ from ...core.concurrency import run_blocking_work
 from ...core.config.preferences import RuntimePreviewSettings
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
-from ...database.models import ManagedFile
-from ...database.repositories.assets import get_asset
-from ...database.session import Database
+from ...database.connection.transactions import DatabaseTransactionManager
+from ...database.models import ManagedFileRecord
+from ...database.repositories.assets import get_asset_record
 from ...storage.media import ManagedMediaFiles
 from ...storage.media.identity import FileIdentity, assert_path_matches
 from ...storage.media.reading import open_read
@@ -25,7 +25,7 @@ from ..media.preview import render_preview
 class AssetPreviewService:
     def __init__(
         self,
-        database: Database,
+        database: DatabaseTransactionManager,
         files: ManagedMediaFiles,
         settings: RuntimePreviewSettings | None = None,
         *,
@@ -40,22 +40,22 @@ class AssetPreviewService:
         self._slot = asyncio.Lock()
 
     def _resolve(self, asset_id: int, version: int, file_id: int | None):
-        with self.database.read() as session:
-            asset = get_asset(session, asset_id)
+        with self.database.open_read_session() as session:
+            asset = get_asset_record(session, asset_id)
             if asset is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            if asset.row_version != version:
+            if asset.asset_row_version != version:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            if asset.media_type == "video":
+            if asset.asset_media_type == "video":
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-            query = select(ManagedFile).where(ManagedFile.asset_id == asset_id)
+            query = select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == asset_id)
             if file_id is not None:
-                query = query.where(ManagedFile.id == file_id)
-            row = session.scalar(query.order_by(ManagedFile.position).limit(1))
+                query = query.where(ManagedFileRecord.managed_file_id == file_id)
+            row = session.scalar(query.order_by(ManagedFileRecord.managed_file_position).limit(1))
             if row is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            path = self.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename)
-            return path, (row.id, FileIdentity(**row.registered_fingerprint), row.file_format)
+            path = self.files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename)
+            return path, (row.managed_file_id, FileIdentity(**row.managed_file_registered_fingerprint), row.managed_file_format)
 
     def _read(self, asset_id: int, version: int, file_id: int | None) -> PixelFrame:
         relative, key = self._resolve(asset_id, version, file_id)

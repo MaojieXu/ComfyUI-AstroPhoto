@@ -2,7 +2,7 @@ import pytest
 from tests.support.media import create_two_frame_sequence
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models import ManagedFile
+from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.nodes.execution import AssetMember, resolve_members
 
 
@@ -14,8 +14,8 @@ def test_managed_node_inputs(make_media):
     with pytest.raises(AstroPhotoError) as stale:
         resolve_members(media, {AssetMember(aid, version + 1, first)})
     assert stale.value.code == "REVISION_CONFLICT"
-    with media.database.write() as tx:
-        tx.session.get(ManagedFile, first).excluded = True
+    with media.database.open_write_transaction() as tx:
+        tx.database_write_session.get(ManagedFileRecord, first).is_file_excluded = True
     with pytest.raises(AstroPhotoError) as excluded:
         resolve_members(media, {one})
     assert excluded.value.code == "INVALID_REQUEST"

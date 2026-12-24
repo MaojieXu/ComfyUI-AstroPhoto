@@ -59,7 +59,7 @@ minimum_free_bytes = 1234
                 media = binding.services.media
                 assert media.settings.max_workers == 2
                 assert media.settings.conversion_workers == 3
-                with media.database.read() as session:
+                with media.database.open_read_session() as session:
                     assert session.scalar(text("SHOW max_connections")) == "28"
                     assert session.scalar(text("SHOW lock_timeout")) == "1250ms"
                     assert session.get_bind().pool.size() == 2
@@ -136,7 +136,7 @@ def test_stale_and_manual_edits_are_not_overwritten(tmp_path, monkeypatch):
 @pytest.mark.parametrize("published", [False, True])
 def test_interrupted_publication_preserves_settings(tmp_path, monkeypatch, published):
     """Retry unpublished work or reopen the committed database without touching TOML."""
-    from astrophoto.database.postgres.credentials import CredentialStore
+    from astrophoto.database.postgres.credentials import PostgresCredentialStore
     from astrophoto.storage.library import postgres
     from astrophoto.storage.library.layout import StorageLayout
 
@@ -146,7 +146,7 @@ def test_interrupted_publication_preserves_settings(tmp_path, monkeypatch, publi
     for name, contents in files.items():
         (root / name).write_bytes(contents)
     layout = StorageLayout(root)
-    store = CredentialStore(tmp_path / "credentials")
+    store = PostgresCredentialStore(tmp_path / "credentials")
     publish = postgres.rename_without_replacement
 
     def interrupt(source, destination):
@@ -159,13 +159,13 @@ def test_interrupted_publication_preserves_settings(tmp_path, monkeypatch, publi
         patch.setattr(postgres, "rename_without_replacement", interrupt)
         with pytest.raises(InterruptedError):
             postgres.PostgresRuntime(layout, store).open()
-    pending = store.interrupted(root)
+    pending = store.read_interrupted_instance(root)
     assert pending and layout.identity.exists() == layout.postgres.exists() == published
     reopened = postgres.PostgresRuntime(layout, store)
     try:
         identity, _ = reopened.open()
         assert (identity == pending) == published
-        assert store.interrupted(root) is None
+        assert store.read_interrupted_instance(root) is None
         assert not list(tmp_path.glob(".ap-init-*"))
         for name, contents in files.items():
             assert (root / name).read_bytes() == contents

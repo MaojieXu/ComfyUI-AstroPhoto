@@ -7,13 +7,13 @@ from tests.support.probe import Probe, Record
 
 from astrophoto.app import Application
 from astrophoto.core.config import RuntimeAppSettings
-from astrophoto.database.session import ChangeScope
+from astrophoto.database.connection.transactions import DatabaseChangeScope
 from astrophoto.host.events import publish_change
 
 
 def test_image_import_keeps_library_scope():
     events = []
-    publish_change(lambda name, data: events.append(data), "host", "store", ChangeScope.LIBRARY_IMAGES)
+    publish_change(lambda name, data: events.append(data), "host", "store", DatabaseChangeScope.LIBRARY_IMAGES)
     assert events == [{"scope": "library", "runtime_id": "host", "instance_id": "store", "media_type": "image"}]
 
 

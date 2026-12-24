@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from astrophoto.core.filesystem import operations as core_files
 from astrophoto.core.filesystem import paths as core_paths
-from astrophoto.database import schema as database_schema
-from astrophoto.database import session as db_session
+from astrophoto.database.connection import schema as database_catalog_schema
+from astrophoto.database.connection import transactions as database_transaction_module
 from astrophoto.services.assets import preview as asset_preview
 from astrophoto.services.assets import service as asset_service
 from astrophoto.services.equipment.devices import EquipmentService
@@ -296,26 +296,28 @@ def _decoder_boundaries(profiler: Any, stack: ExitStack) -> None:
 def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
     profiler.patch_attribute(
         stack,
-        db_session.Database,
-        "read",
+        database_transaction_module.DatabaseTransactionManager,
+        "open_read_session",
         "db.transaction.read",
         category="db",
         contextmanager=True,
     )
     profiler.patch_attribute(
         stack,
-        db_session.Database,
-        "write",
+        database_transaction_module.DatabaseTransactionManager,
+        "open_write_transaction",
         "db.transaction.write",
         category="db",
         contextmanager=True,
     )
-    profiler.patch_attribute(stack, db_session.Database, "_publish_changes", "db.publish_changes", category="db")
-    profiler.patch_attribute(stack, db_session, "_commit", "db.commit", category="db")
-    profiler.patch_attribute(stack, db_session, "verify_identity", "db.identity_verify", category="db")
+    profiler.patch_attribute(
+        stack, database_transaction_module.DatabaseTransactionManager, "_publish_committed_changes", "db.publish_changes", category="db"
+    )
+    profiler.patch_attribute(stack, database_transaction_module, "_commit_write_transaction", "db.commit", category="db")
+    profiler.patch_attribute(stack, database_transaction_module, "verify_database_identity", "db.identity_verify", category="db")
     profiler.patch_callable(
         stack,
-        database_schema.verify_identity,
+        database_catalog_schema.verify_database_identity,
         "db.identity_verify",
         category="db",
     )

@@ -9,8 +9,8 @@ from sqlalchemy import select
 
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
-from ...database.models.assets import ManagedFile
-from ...database.repositories.assets import get_asset
+from ...database.models.assets import ManagedFileRecord
+from ...database.repositories.assets import get_asset_record
 from ...schemas.assets import OpenFolderResult, ResolvedFile, ResolvedFiles
 from ...schemas.media import MediaCapabilities, MediaCapability
 from ...storage.media import reading as media_reading
@@ -37,17 +37,20 @@ def capabilities(runtime: MediaRuntime) -> MediaCapabilities:
 
 
 def resolve_files(runtime: MediaRuntime, asset_id: int, file_id: int | None = None) -> ResolvedFiles:
-    with runtime.database.read() as session:
-        asset = get_asset(session, asset_id)
+    with runtime.database.open_read_session() as session:
+        asset = get_asset_record(session, asset_id)
         if asset is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        version, kind, name = asset.row_version, asset.media_type, asset.name
-        statement = select(ManagedFile).where(ManagedFile.asset_id == asset_id)
+        version, kind, name = asset.asset_row_version, asset.asset_media_type, asset.media_asset_name
+        statement = select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == asset_id)
         if file_id is not None:
-            statement = statement.where(ManagedFile.id == file_id)
+            statement = statement.where(ManagedFileRecord.managed_file_id == file_id)
         rows = [
-            (ResolvedFile(file_id=row.id, position=row.position, filename=row.stored_filename), row.registered_fingerprint)
-            for row in session.scalars(statement.order_by(ManagedFile.position, ManagedFile.id))
+            (
+                ResolvedFile(file_id=row.managed_file_id, position=row.managed_file_position, filename=row.managed_file_stored_filename),
+                row.managed_file_registered_fingerprint,
+            )
+            for row in session.scalars(statement.order_by(ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id))
         ]
     if not rows:
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
@@ -60,19 +63,19 @@ def resolve_files(runtime: MediaRuntime, asset_id: int, file_id: int | None = No
             reason = "missing" if isinstance(exc, FileNotFoundError) else "unavailable"
             raise AstroPhotoError(ApplicationErrorCode.ASSET_FILE_UNAVAILABLE, details={"reason": reason, "file_id": item.file_id}) from exc
     directory = runtime.files.asset_directory(kind, name)
-    with runtime.database.read() as session:
-        current = get_asset(session, asset_id)
-        if current is None or current.row_version != version:
+    with runtime.database.open_read_session() as session:
+        current = get_asset_record(session, asset_id)
+        if current is None or current.asset_row_version != version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
     return ResolvedFiles(asset_id=asset_id, row_version=version, directory=str(directory), files=[item for item, _ in rows])
 
 
 def open_folder(runtime: MediaRuntime, asset_id: int) -> OpenFolderResult:
-    with runtime.database.read() as session:
-        asset = get_asset(session, asset_id)
+    with runtime.database.open_read_session() as session:
+        asset = get_asset_record(session, asset_id)
         if asset is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        media_type, name = asset.media_type, asset.name
+        media_type, name = asset.asset_media_type, asset.media_asset_name
     entries = media_reading.inspect_asset_entries(runtime.files, media_type, name)
     if entries is None:
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "asset_directory_missing"})

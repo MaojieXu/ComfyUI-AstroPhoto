@@ -4,7 +4,6 @@ import asyncio
 import os
 import shutil
 from dataclasses import replace
-from pathlib import Path
 from uuid import uuid4
 
 import psycopg
@@ -15,334 +14,485 @@ from sqlalchemy import text
 from astrophoto.app import Application
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS, RuntimePostgresSettings
-from astrophoto.database.engine import Endpoint, create_database_engine
-from astrophoto.database.postgres import cluster as cluster_module
-from astrophoto.database.postgres.cluster import Cluster
-from astrophoto.database.postgres.credentials import CredentialStore
+from astrophoto.database.connection.engine import PostgresConnectionSettings, create_database_engine
+from astrophoto.database.postgres import cluster as postgres_cluster_module
+from astrophoto.database.postgres.cluster import PostgresServerController
+from astrophoto.database.postgres.credentials import PostgresCredentialStore
+from astrophoto.database.postgres.platform import resolve_local_app_data_directory
 from astrophoto.services.environment.service import _check_home
 from astrophoto.storage.library.postgres import PostgresRuntime, StorageLayout, validate_postgres
 
 
 @pytest.fixture
-def home():
+def isolated_home_root():
     """Give child processes an inherited directory, never change the parent ACL."""
-    base = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True)
-    root = base / f"astrophoto-test-{uuid4().hex}"
-    root.mkdir()
-    created = root.lstat()
+    local_app_data_root = resolve_local_app_data_directory().resolve(strict=True)
+    isolated_test_root = local_app_data_root / f"astrophoto-test-{uuid4().hex}"
+    isolated_test_root.mkdir()
+    initial_directory_stat = isolated_test_root.lstat()
     try:
-        yield root
+        yield isolated_test_root
     finally:
-        if root.resolve(strict=True) != root or not os.path.samestat(created, root.lstat()):
+        if isolated_test_root.resolve(strict=True) != isolated_test_root or not os.path.samestat(
+            initial_directory_stat, isolated_test_root.lstat()
+        ):
             pytest.fail("Test directory changed identity")
-        if list(root.rglob("postmaster.pid")):
-            pytest.fail(f"PostgreSQL may still be running in {root}")
-        shutil.rmtree(root)
+        if list(isolated_test_root.rglob("postmaster.pid")):
+            pytest.fail(f"PostgreSQL may still be running in {isolated_test_root}")
+        shutil.rmtree(isolated_test_root)
 
 
-def runtime(home, name="isolated storage"):
-    """Build an isolated root with a separate credential directory."""
-    return PostgresRuntime(StorageLayout(home / name), CredentialStore(home / "credentials"))
+def create_isolated_runtime(isolated_home_root, runtime_directory_name="isolated storage"):
+    """Build an isolated root with a separate credential directory.
+
+    Args:
+        isolated_home_root: Inherited test directory that owns the library and credentials.
+        runtime_directory_name: Directory name under the test root for library storage.
+
+    Returns:
+        A PostgreSQL library runtime with user-scoped credentials isolated in the test root.
+    """
+    return PostgresRuntime(
+        StorageLayout(isolated_home_root / runtime_directory_name),
+        PostgresCredentialStore(isolated_home_root / "credentials"),
+    )
 
 
-def assert_private_credentials(db, passwords):
-    """Neither stored records, repr nor PostgreSQL logs should expose a password."""
-    protected = next(db.store.directory.glob("*.dpapi")).read_bytes()
-    log = (db.layout.postgres_logs / "postgres.log").read_bytes()
-    for secret in (passwords.admin, passwords.application):
-        assert secret not in repr(passwords)
-        assert secret.encode() not in protected
-        assert secret.encode() not in log
+def assert_private_credentials(postgres_database_runtime, postgres_credential_record):
+    """Neither stored records, repr nor PostgreSQL logs should expose a password.
+
+    Args:
+        postgres_database_runtime: Library runtime owning the credentials and log.
+        postgres_credential_record: Credential values expected to remain private.
+    """
+    protected_credential_bytes = next(postgres_database_runtime.store.credential_storage_directory.glob("*.dpapi")).read_bytes()
+    postgres_log_bytes = (postgres_database_runtime.layout.postgres_logs / "postgres.log").read_bytes()
+    for database_password_text in (
+        postgres_credential_record.database_administrator_password,
+        postgres_credential_record.database_application_password,
+    ):
+        assert database_password_text not in repr(postgres_credential_record)
+        assert database_password_text.encode() not in protected_credential_bytes
+        assert database_password_text.encode() not in postgres_log_bytes
 
 
-def test_auth_and_reopen(home):
-    db = runtime(home)
-    db.open()
+def test_auth_and_reopen(isolated_home_root):
+    """Authenticate both real roles and verify a clean reopen."""
+    postgres_database_runtime = create_isolated_runtime(isolated_home_root)
+    postgres_database_runtime.open()
     try:
-        identity = validate_postgres(db.layout)
-        passwords = db.store.load(identity, db.layout.postgres)
-        server = db.cluster
-        assert server.handle == server.status()
-        assert (db.layout.postgres / "PG_VERSION").is_file()
-        assert passwords.admin != passwords.application
-        assert_private_credentials(db, passwords)
-        with server.connect(passwords.admin, admin=True) as admin:
-            assert admin.execute("SHOW listen_addresses").fetchone() == ("127.0.0.1",)
-            assert admin.execute("SELECT bool_and(auth_method='scram-sha-256') FROM pg_hba_file_rules").fetchone() == (True,)
-            assert admin.execute("SHOW fsync").fetchone() == ("on",)
-            assert admin.execute("SHOW synchronous_commit").fetchone() == ("on",)
-        with server.connect(passwords.application) as conn:
-            assert conn.execute("SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname=current_user").fetchone() == (
+        library_instance_identity = validate_postgres(postgres_database_runtime.layout)
+        postgres_credential_record = postgres_database_runtime.store.load_postgres_credentials(
+            library_instance_identity,
+            postgres_database_runtime.layout.postgres,
+        )
+        postgres_server_controller = postgres_database_runtime.cluster
+        assert postgres_server_controller.postgres_process_handle == postgres_server_controller.read_postgres_process_status()
+        assert (postgres_database_runtime.layout.postgres / "PG_VERSION").is_file()
+        assert postgres_credential_record.database_administrator_password != postgres_credential_record.database_application_password
+        assert_private_credentials(postgres_database_runtime, postgres_credential_record)
+        with postgres_server_controller.connect_postgres_database(
+            postgres_credential_record.database_administrator_password,
+            is_administrator_login=True,
+        ) as administrator_database_connection:
+            assert administrator_database_connection.execute("SHOW listen_addresses").fetchone() == ("127.0.0.1",)
+            assert administrator_database_connection.execute(
+                "SELECT bool_and(auth_method='scram-sha-256') FROM pg_hba_file_rules"
+            ).fetchone() == (True,)
+            assert administrator_database_connection.execute("SHOW fsync").fetchone() == ("on",)
+            assert administrator_database_connection.execute("SHOW synchronous_commit").fetchone() == ("on",)
+        with postgres_server_controller.connect_postgres_database(
+            postgres_credential_record.database_application_password
+        ) as postgres_database_connection:
+            assert postgres_database_connection.execute(
+                "SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname=current_user"
+            ).fetchone() == (
                 False,
                 False,
                 False,
             )
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
-                conn.execute("CREATE DATABASE forbidden")
-        for bad in ("", "wrong"):
+                postgres_database_connection.execute("CREATE DATABASE forbidden")
+        for invalid_login_password in ("", "wrong"):
             with pytest.raises(psycopg.OperationalError):
-                server.connect(bad)
-        verify_engine(server.handle.port, passwords.application)
+                postgres_server_controller.connect_postgres_database(invalid_login_password)
+        verify_database_engine(
+            postgres_server_controller.postgres_process_handle.postgres_listener_port,
+            postgres_credential_record.database_application_password,
+        )
         with pytest.raises(Timeout):
-            runtime(home).open()
+            create_isolated_runtime(isolated_home_root).open()
         with pytest.raises(RuntimeError):
-            db.open()
+            postgres_database_runtime.open()
     finally:
-        db.close()
-    assert server.status() is None
-    db.open()
+        postgres_database_runtime.close()
+    assert postgres_server_controller.read_postgres_process_status() is None
+    postgres_database_runtime.open()
     try:
-        assert validate_postgres(db.layout) == identity
+        assert validate_postgres(postgres_database_runtime.layout) == library_instance_identity
     finally:
-        db.close()
+        postgres_database_runtime.close()
 
 
-def verify_engine(port, password):
-    """Confirm the configured pool works with a real restricted login."""
-    engine = create_database_engine(Endpoint(port, password))
+def verify_database_engine(postgres_listener_port, postgres_login_password):
+    """Confirm the configured pool works with a real restricted login.
+
+    Args:
+        postgres_listener_port: Loopback listener port exposed by the running server.
+        postgres_login_password: Password for the restricted application login.
+    """
+    database_connection_engine = create_database_engine(PostgresConnectionSettings(postgres_listener_port, postgres_login_password))
     try:
-        with engine.connect() as conn:
-            assert conn.scalar(text("SELECT current_user")) == "astrophoto"
-            assert engine.pool.size() == RUNTIME_DEFAULT_POSTGRES_SETTINGS.pool_size
+        with database_connection_engine.connect() as postgres_database_connection:
+            assert postgres_database_connection.scalar(text("SELECT current_user")) == "astrophoto"
+            assert database_connection_engine.pool.size() == RUNTIME_DEFAULT_POSTGRES_SETTINGS.pool_size
     finally:
-        engine.dispose()
+        database_connection_engine.dispose()
 
 
-def test_host_lifecycle_and_offline_checks(home):
-    db = runtime(home)
-    app = Application(RuntimeAppSettings(data_home=db.layout.root), trusted_local=True, services=lambda database, layout: database)
-    app.storage._postgres = db
+def test_host_lifecycle_and_offline_checks(isolated_home_root):
+    """Run normal host startup and shutdown, then verify offline checks."""
+    postgres_database_runtime = create_isolated_runtime(isolated_home_root)
+    host_runtime_application = Application(
+        RuntimeAppSettings(data_home=postgres_database_runtime.layout.root),
+        trusted_local=True,
+        services=lambda database_service_instance, library_storage_layout: database_service_instance,
+    )
+    host_runtime_application.storage._postgres = postgres_database_runtime
 
-    async def exercise():
+    async def run_application_lifecycle():
         """Exercise normal application shutdown with business storage active."""
-        await app.start()
+        await host_runtime_application.start()
         try:
-            server = db.cluster
-            await app.start()
-            assert server.status() == server.handle
-            assert app.storage.status == "ready"
+            postgres_server_controller = postgres_database_runtime.cluster
+            await host_runtime_application.start()
+            assert postgres_server_controller.read_postgres_process_status() == postgres_server_controller.postgres_process_handle
+            assert host_runtime_application.storage.status == "ready"
         finally:
-            await app.close()
-        assert server.status() is None
+            await host_runtime_application.close()
+        assert postgres_server_controller.read_postgres_process_status() is None
 
-    asyncio.run(exercise())
-    _check_home(home / "current", db.layout.root)
-    assert not (db.layout.postgres / "postmaster.pid").exists()
-    version = db.layout.postgres / "PG_VERSION"
-    version.write_text("17", encoding="ascii")
+    asyncio.run(run_application_lifecycle())
+    _check_home(isolated_home_root / "current", postgres_database_runtime.layout.root)
+    assert not (postgres_database_runtime.layout.postgres / "postmaster.pid").exists()
+    postgres_version_path = postgres_database_runtime.layout.postgres / "PG_VERSION"
+    postgres_version_path.write_text("17", encoding="ascii")
     with pytest.raises(ValueError, match="version"):
-        db.open()
-    assert version.read_text() == "17"
-    version.write_text("18", encoding="ascii")
-    secret = next(db.store.directory.glob("*.dpapi"))
-    secret.write_bytes(b"corrupt")
+        postgres_database_runtime.open()
+    assert postgres_version_path.read_text() == "17"
+    postgres_version_path.write_text("18", encoding="ascii")
+    credential_record_path = next(postgres_database_runtime.store.credential_storage_directory.glob("*.dpapi"))
+    credential_record_path.write_bytes(b"corrupt")
     with pytest.raises(OSError):
-        db.open()
-    secret.unlink()
+        postgres_database_runtime.open()
+    credential_record_path.unlink()
     with pytest.raises(FileNotFoundError):
-        db.open()
-    assert not (db.layout.postgres / "postmaster.pid").exists()
+        postgres_database_runtime.open()
+    assert not (postgres_database_runtime.layout.postgres / "postmaster.pid").exists()
 
 
-def test_port_collision_and_isolation(home, monkeypatch):
-    first, second = runtime(home, "first"), runtime(home, "second")
-    first.open()
+def test_port_collision_and_isolation(isolated_home_root, monkeypatch):
+    """Force a port collision, then verify both servers remain isolated."""
+    first_database_runtime = create_isolated_runtime(isolated_home_root, "first")
+    second_database_runtime = create_isolated_runtime(isolated_home_root, "second")
+    first_database_runtime.open()
     try:
-        original = cluster_module._select_candidate_port
-        ports = [first.cluster.handle.port]
+        original_port_selector = postgres_cluster_module._select_postgres_listener_port
+        available_listener_ports = [first_database_runtime.cluster.postgres_process_handle.postgres_listener_port]
 
-        def candidate(host):
-            """Force one real bind conflict before asking Windows again."""
-            return ports.pop() if ports else original(host)
+        def select_candidate_port(postgres_listener_host):
+            """Force one real bind conflict before asking Windows again.
 
-        monkeypatch.setattr(cluster_module, "_select_candidate_port", candidate)
-        second.open()
+            Args:
+                postgres_listener_host: Loopback host requested by the cluster.
+            """
+            return available_listener_ports.pop() if available_listener_ports else original_port_selector(postgres_listener_host)
+
+        monkeypatch.setattr(
+            postgres_cluster_module,
+            "_select_postgres_listener_port",
+            select_candidate_port,
+        )
+        second_database_runtime.open()
         try:
-            assert not ports
-            assert second.cluster.handle.port != first.cluster.handle.port
-            assert second.cluster.handle.pid != first.cluster.handle.pid
-            assert validate_postgres(first.layout) != validate_postgres(second.layout)
+            assert not available_listener_ports
+            assert (
+                second_database_runtime.cluster.postgres_process_handle.postgres_listener_port
+                != first_database_runtime.cluster.postgres_process_handle.postgres_listener_port
+            )
+            assert (
+                second_database_runtime.cluster.postgres_process_handle.postgres_process_identifier
+                != first_database_runtime.cluster.postgres_process_handle.postgres_process_identifier
+            )
+            assert validate_postgres(first_database_runtime.layout) != validate_postgres(second_database_runtime.layout)
         finally:
-            second.close()
-        assert first.cluster.status() == first.cluster.handle
+            second_database_runtime.close()
+        assert first_database_runtime.cluster.read_postgres_process_status() == first_database_runtime.cluster.postgres_process_handle
     finally:
-        first.close()
+        first_database_runtime.close()
 
 
-def test_orphan_recovery_and_foreign_identity(home):
-    db = runtime(home)
-    db.open()
-    orphan = db.cluster
-    started = orphan.handle
+def test_orphan_recovery_and_foreign_identity(isolated_home_root):
+    """Recover only a proven orphan and reject mismatched process identity."""
+    postgres_database_runtime = create_isolated_runtime(isolated_home_root)
+    postgres_database_runtime.open()
+    orphan_server_controller = postgres_database_runtime.cluster
+    started_process_handle = orphan_server_controller.postgres_process_handle
     try:
-        orphan.handle = replace(started, created=started.created + 1)
+        orphan_server_controller.postgres_process_handle = replace(
+            started_process_handle,
+            process_creation_time=started_process_handle.process_creation_time + 1,
+        )
         with pytest.raises(RuntimeError, match="ownership"):
-            db.close()
+            postgres_database_runtime.close()
         with pytest.raises(Timeout):
-            runtime(home).open()
-        orphan.handle = started
-        marker = db.layout.postgres.parent / "launch"
-        marker.write_text(uuid4().hex, encoding="ascii")
+            create_isolated_runtime(isolated_home_root).open()
+        orphan_server_controller.postgres_process_handle = started_process_handle
+        launch_marker_path = postgres_database_runtime.layout.postgres.parent / "launch"
+        launch_marker_path.write_text(uuid4().hex, encoding="ascii")
         try:
             with pytest.raises(ValueError, match="Unrecognized"):
-                orphan.stop()
+                orphan_server_controller.stop_postgres_server()
         finally:
-            marker.write_text(started.token, encoding="ascii")
-        assert orphan.status() == started
+            launch_marker_path.write_text(started_process_handle.postgres_launch_token, encoding="ascii")
+        assert orphan_server_controller.read_postgres_process_status() == started_process_handle
         # Simulate loss of the host lock without stopping its actual postmaster.
-        db._lock.release()
-        recovered = runtime(home)
-        recovered.open()
+        postgres_database_runtime._lock.release()
+        recovered_database_runtime = create_isolated_runtime(isolated_home_root)
+        recovered_database_runtime.open()
         try:
-            assert recovered.cluster.handle.token != started.token
-            assert recovered.cluster.status() == recovered.cluster.handle
+            assert (
+                recovered_database_runtime.cluster.postgres_process_handle.postgres_launch_token
+                != started_process_handle.postgres_launch_token
+            )
+            assert (
+                recovered_database_runtime.cluster.read_postgres_process_status()
+                == recovered_database_runtime.cluster.postgres_process_handle
+            )
         finally:
-            recovered.close()
+            recovered_database_runtime.close()
     finally:
-        if orphan.status() == started:
-            orphan.handle = started
-            orphan.stop()
-        db._lock.release()
+        if orphan_server_controller.read_postgres_process_status() == started_process_handle:
+            orphan_server_controller.postgres_process_handle = started_process_handle
+            orphan_server_controller.stop_postgres_server()
+        postgres_database_runtime._lock.release()
 
 
-def test_failure_does_not_publish_or_replace(home, monkeypatch):
-    db = runtime(home)
+def test_failure_does_not_publish_or_replace(isolated_home_root, monkeypatch):
+    """Verify failed initialization cleans staging without touching existing data."""
+    postgres_database_runtime = create_isolated_runtime(isolated_home_root)
 
-    def fail_bootstrap(server, credentials):
-        """Force a failure after the first actual start."""
-        assert server.status() == server.handle
+    def run_failing_bootstrap(postgres_server_controller, postgres_credential_record):
+        """Force a failure after the first actual start.
+
+        Args:
+            postgres_server_controller: Running controller whose bootstrap fails.
+            postgres_credential_record: Credentials generated for the staging cluster.
+        """
+        assert postgres_server_controller.read_postgres_process_status() == postgres_server_controller.postgres_process_handle
         raise RuntimeError("bootstrap failed")
 
-    monkeypatch.setattr(Cluster, "bootstrap", fail_bootstrap)
+    monkeypatch.setattr(
+        PostgresServerController,
+        "initialize_postgres_database",
+        run_failing_bootstrap,
+    )
     with pytest.raises(RuntimeError, match="bootstrap failed"):
-        db.open()
-    assert not db.layout.database.exists()
-    assert not list(home.rglob("postmaster.pid"))
-    sentinel = db.layout.root / "keep"
-    sentinel.write_bytes(b"existing")
+        postgres_database_runtime.open()
+    assert not postgres_database_runtime.layout.database.exists()
+    assert not list(isolated_home_root.rglob("postmaster.pid"))
+    existing_sentinel_path = postgres_database_runtime.layout.root / "keep"
+    existing_sentinel_path.write_bytes(b"existing")
     with pytest.raises(FileNotFoundError):
-        db.open()
-    assert sentinel.read_bytes() == b"existing"
-    assert not list(home.glob(".ap-init-*"))
-    assert not list(db.store.directory.glob("*.dpapi"))
+        postgres_database_runtime.open()
+    assert existing_sentinel_path.read_bytes() == b"existing"
+    assert not list(isolated_home_root.glob(".ap-init-*"))
+    assert not list(postgres_database_runtime.store.credential_storage_directory.glob("*.dpapi"))
 
 
-def test_late_stop_completion(home, monkeypatch):
-    db = runtime(home)
-    db.open()
-    server = db.cluster
-    real_run = cluster_module.run
-    calls = []
+def test_late_stop_completion(isolated_home_root, monkeypatch):
+    """Verify shutdown stays unconfirmed until the original process actually exits."""
+    postgres_database_runtime = create_isolated_runtime(isolated_home_root)
+    postgres_database_runtime.open()
+    postgres_server_controller = postgres_database_runtime.cluster
+    real_command_runner = postgres_cluster_module.run_postgres_command
+    recorded_stop_commands = []
 
-    def delayed_stop(command, timeout):
-        """Model pg_ctl returning before server shutdown has finished."""
-        assert command[-1] == "stop"
-        calls.append(command)
+    def run_delayed_stop(stop_command_parts, command_timeout_seconds):
+        """Model pg_ctl returning before server shutdown has finished.
+
+        Args:
+            stop_command_parts: Packaged pg_ctl command requested by the controller.
+            command_timeout_seconds: Shutdown timeout requested by runtime settings.
+        """
+        assert stop_command_parts[-1] == "stop"
+        recorded_stop_commands.append(stop_command_parts)
         return 1
 
     try:
-        with monkeypatch.context() as patch:
-            patch.setattr(cluster_module, "run", delayed_stop)
+        with monkeypatch.context() as temporary_patch_context:
+            temporary_patch_context.setattr(
+                postgres_cluster_module,
+                "run_postgres_command",
+                run_delayed_stop,
+            )
             with pytest.raises(RuntimeError, match="unconfirmed"):
-                db.close()
+                postgres_database_runtime.close()
             with pytest.raises(Timeout):
-                runtime(home).open()
-        assert real_run(calls[0], RUNTIME_DEFAULT_POSTGRES_SETTINGS.shutdown_seconds) == 0
-        assert server.status() is None
+                create_isolated_runtime(isolated_home_root).open()
+        assert (
+            real_command_runner(
+                recorded_stop_commands[0],
+                RUNTIME_DEFAULT_POSTGRES_SETTINGS.shutdown_seconds,
+            )
+            == 0
+        )
+        assert postgres_server_controller.read_postgres_process_status() is None
     finally:
-        db.close()
-    assert db.cluster is None
+        postgres_database_runtime.close()
+    assert postgres_database_runtime.cluster is None
 
 
-def test_interrupted_stage_recovery(home, monkeypatch):
-    db = runtime(home)
-    launched = []
-    original = Cluster.bootstrap
+def test_interrupted_stage_recovery(isolated_home_root, monkeypatch):
+    """Recover a running staging server and retire only its recorded files."""
+    postgres_database_runtime = create_isolated_runtime(isolated_home_root)
+    launched_server_controllers = []
+    original_initialize_database = PostgresServerController.initialize_postgres_database
 
-    def interrupt(server, credentials):
-        """Leave a running stage and a persisted recovery record like a lost host."""
-        original(server, credentials)
-        launched.append(server)
+    def run_interrupted_bootstrap(postgres_server_controller, postgres_credential_record):
+        """Leave a running stage and persisted recovery record like a lost host.
+
+        Args:
+            postgres_server_controller: Controller that completed cluster bootstrap.
+            postgres_credential_record: Credentials generated for the staging cluster.
+        """
+        original_initialize_database(postgres_server_controller, postgres_credential_record)
+        launched_server_controllers.append(postgres_server_controller)
         raise InterruptedError
 
-    with monkeypatch.context() as patch:
-        patch.setattr(Cluster, "bootstrap", interrupt)
-        patch.setattr(db, "close", lambda: None)
+    with monkeypatch.context() as temporary_patch_context:
+        temporary_patch_context.setattr(
+            PostgresServerController,
+            "initialize_postgres_database",
+            run_interrupted_bootstrap,
+        )
+        temporary_patch_context.setattr(postgres_database_runtime, "close", lambda: None)
         with pytest.raises(InterruptedError):
-            db.open()
-    db._lock.release()
-    orphan = launched[0]
-    replacement = runtime(home)
+            postgres_database_runtime.open()
+    postgres_database_runtime._lock.release()
+    orphan_server_controller = launched_server_controllers[0]
+    replacement_database_runtime = create_isolated_runtime(isolated_home_root)
     try:
-        assert orphan.status() == orphan.handle
-        pending = db.store.interrupted(db.layout.root)
-        assert pending
-        identity, _ = replacement.open()
-        assert identity != pending and not orphan.data.parent.exists()
-        assert not (db.store.directory / f"{pending}.dpapi").exists()
-        assert orphan.status() is None
-        assert replacement.cluster.status() == replacement.cluster.handle
-        assert db.store.interrupted(db.layout.root) is None
+        assert orphan_server_controller.read_postgres_process_status() == orphan_server_controller.postgres_process_handle
+        pending_instance_identifier = postgres_database_runtime.store.read_interrupted_instance(postgres_database_runtime.layout.root)
+        assert pending_instance_identifier
+        replacement_library_identity, _ = replacement_database_runtime.open()
+        assert (
+            replacement_library_identity != pending_instance_identifier
+            and not orphan_server_controller.postgres_data_directory.parent.exists()
+        )
+        assert not (postgres_database_runtime.store.credential_storage_directory / f"{pending_instance_identifier}.dpapi").exists()
+        assert orphan_server_controller.read_postgres_process_status() is None
+        assert (
+            replacement_database_runtime.cluster.read_postgres_process_status()
+            == replacement_database_runtime.cluster.postgres_process_handle
+        )
+        assert postgres_database_runtime.store.read_interrupted_instance(postgres_database_runtime.layout.root) is None
     finally:
-        replacement.close()
-        orphan.stop()
+        replacement_database_runtime.close()
+        orphan_server_controller.stop_postgres_server()
 
 
-@pytest.mark.parametrize("change", ["parent", "junction", "foreign_file"])
-def test_staging_recovery_preserves_unowned_data(home, change):
+@pytest.mark.parametrize("damage_scenario_kind", ["parent", "junction", "foreign_file"])
+def test_staging_recovery_preserves_unowned_data(isolated_home_root, damage_scenario_kind):
     """Refuse cleanup even when the original PostgreSQL subdirectory still exists."""
     import _winapi
 
-    db = runtime(home)
-    key = uuid4()
-    stage = StorageLayout(db.layout.root, key)
-    stage.postgres.mkdir(parents=True)
-    stage.postgres_logs.mkdir()
-    db.store.create(str(key), stage.postgres)
-    db.store.remember(db.layout.root, str(key))
-    outside = home / "outside"
-    outside.mkdir()
-    link = stage.postgres / "redirect"
-    if change == "parent":
-        saved = stage.database.rename(home / "original")
-        stage.database.mkdir()
-        (saved / "postgres").rename(stage.postgres)
-        stage.postgres_logs.mkdir()
-    elif change == "junction":
-        _winapi.CreateJunction(str(outside), str(link))
+    postgres_database_runtime = create_isolated_runtime(isolated_home_root)
+    staging_instance_key = uuid4()
+    staging_storage_layout = StorageLayout(
+        postgres_database_runtime.layout.root,
+        staging_instance_key,
+    )
+    staging_storage_layout.postgres.mkdir(parents=True)
+    staging_storage_layout.postgres_logs.mkdir()
+    postgres_database_runtime.store.create_postgres_credentials(
+        str(staging_instance_key),
+        staging_storage_layout.postgres,
+    )
+    postgres_database_runtime.store.write_pending_record(
+        postgres_database_runtime.layout.root,
+        str(staging_instance_key),
+    )
+    outside_storage_root = isolated_home_root / "outside"
+    outside_storage_root.mkdir()
+    junction_link_path = staging_storage_layout.postgres / "redirect"
+    if damage_scenario_kind == "parent":
+        saved_database_directory = staging_storage_layout.database.rename(isolated_home_root / "original")
+        staging_storage_layout.database.mkdir()
+        (saved_database_directory / "postgres").rename(staging_storage_layout.postgres)
+        staging_storage_layout.postgres_logs.mkdir()
+    elif damage_scenario_kind == "junction":
+        _winapi.CreateJunction(str(outside_storage_root), str(junction_link_path))
     else:
-        (stage.database / "foreign").touch()
-    sentinel = outside / "keep"
-    sentinel.write_bytes(b"keep")
+        (staging_storage_layout.database / "foreign").touch()
+    outside_sentinel_path = outside_storage_root / "keep"
+    outside_sentinel_path.write_bytes(b"keep")
     try:
         with pytest.raises(ValueError, match="binding mismatch|Unexpected link|Unexpected staging contents"):
-            db.open()
-        assert stage.postgres.is_dir() and sentinel.read_bytes() == b"keep"
-        assert db.store.interrupted(db.layout.root) == str(key)
-        assert not db.layout.database.exists()
+            postgres_database_runtime.open()
+        assert staging_storage_layout.postgres.is_dir() and outside_sentinel_path.read_bytes() == b"keep"
+        assert postgres_database_runtime.store.read_interrupted_instance(postgres_database_runtime.layout.root) == str(staging_instance_key)
+        assert not postgres_database_runtime.layout.database.exists()
     finally:
-        if link.is_junction():
-            link.rmdir()
+        if junction_link_path.is_junction():
+            junction_link_path.rmdir()
 
 
-def test_bootstrap_uses_private_pipe(home, monkeypatch):
-    server = Cluster(home, home, RUNTIME_DEFAULT_POSTGRES_SETTINGS)
-    password = uuid4().hex
+def test_bootstrap_uses_private_pipe(isolated_home_root, monkeypatch):
+    """Verify initialization passes the administrator password only through stdin."""
+    postgres_server_controller = PostgresServerController(
+        isolated_home_root,
+        isolated_home_root,
+        RUNTIME_DEFAULT_POSTGRES_SETTINGS,
+    )
+    administrator_password_value = uuid4().hex
 
-    def capture(command, timeout, *, prompts):
-        """Check exactly which channel carries the password."""
-        assert "--pwprompt" in command
-        assert not any(password in str(part) or "--pwfile" in str(part) for part in command)
-        assert prompts == (password + "\n").encode() * 2
-        assert not list(home.iterdir())
+    def capture_initialization_command(
+        postgres_command_parts,
+        command_timeout_seconds,
+        *,
+        stdin_prompt_bytes,
+    ):
+        """Check exactly which channel carries the password.
+
+        Args:
+            postgres_command_parts: Packaged initdb command being launched.
+            command_timeout_seconds: Initialization timeout requested by runtime settings.
+            stdin_prompt_bytes: Prompt response bytes written to the child process.
+
+        Returns:
+            Simulated successful child exit status.
+        """
+        assert "--pwprompt" in postgres_command_parts
+        assert not any(
+            administrator_password_value in str(command_argument_part) or "--pwfile" in str(command_argument_part)
+            for command_argument_part in postgres_command_parts
+        )
+        assert stdin_prompt_bytes == (administrator_password_value + "\n").encode() * 2
+        assert not list(isolated_home_root.iterdir())
         return 0
 
-    monkeypatch.setattr(cluster_module, "run", capture)
-    server.initialize(password)
+    monkeypatch.setattr(
+        postgres_cluster_module,
+        "run_postgres_command",
+        capture_initialization_command,
+    )
+    postgres_server_controller.initialize_postgres_cluster(administrator_password_value)
 
 
 @pytest.mark.parametrize(
-    "override",
+    "invalid_setting_override",
     [
         {"host": "0.0.0.0"},
         {"auth": "trust"},
@@ -350,6 +500,7 @@ def test_bootstrap_uses_private_pipe(home, monkeypatch):
         {"max_connections": 3},
     ],
 )
-def test_invalid_cluster_policy(override):
+def test_invalid_cluster_policy(invalid_setting_override):
+    """Reject unsafe or unbounded PostgreSQL runtime policy overrides."""
     with pytest.raises(ValueError):
-        RuntimePostgresSettings(**override)
+        RuntimePostgresSettings(**invalid_setting_override)

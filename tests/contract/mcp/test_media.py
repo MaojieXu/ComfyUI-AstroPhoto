@@ -106,36 +106,38 @@ def test_flat_import_input_requires_one_source_and_exclusive_equipment_selector(
 def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
     from sqlalchemy import event
 
-    from astrophoto.database.repositories.assets import OperationCreate, OperationItemCreate, create_operation
+    from astrophoto.database.repositories.media_operations import MediaOperationInput, MediaOperationItemInput, create_media_operation
 
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
             with app.storage.acquire() as binding:
                 database = binding.services.media.database
-                with database.write() as tx:
+                with database.open_write_transaction() as tx:
                     ids = {}
                     for kind in ("import", "export", "delete"):
-                        ids[kind] = create_operation(
-                            tx.session,
-                            OperationCreate(
-                                kind=kind,
-                                caller_scope="agent",
-                                status="failed",
-                                phase="finished",
+                        ids[kind] = create_media_operation(
+                            tx.database_write_session,
+                            MediaOperationInput(
+                                media_operation_kind=kind,
+                                media_operation_caller_scope="agent",
+                                media_operation_status="failed",
+                                media_operation_phase="finished",
                                 target_asset_id=5,
-                                idempotency_key=kind,
-                                request_digest="a" * 64,
-                                receipt={"path": "private"},
+                                media_operation_idempotency_key=kind,
+                                media_operation_request_digest="a" * 64,
+                                media_operation_receipt={"path": "private"},
                             ),
-                            (OperationItemCreate(item_index=0, unit_index=0, stage="queued"),) if kind == "import" else (),
-                        ).id
+                            (MediaOperationItemInput(operation_item_index=0, operation_unit_index=0, operation_stage_name="queued"),)
+                            if kind == "import"
+                            else (),
+                        ).media_operation_id
             queries = []
 
             def record(connection, cursor, statement, parameters, context, executemany):
                 if statement.startswith("SELECT") and "asset_operation" in statement:
                     queries.append(statement)
 
-            event.listen(database._reader, "before_cursor_execute", record)
+            event.listen(database._database_read_engine, "before_cursor_execute", record)
             try:
                 for kind, operation_id in ids.items():
                     queries.clear()
@@ -151,7 +153,7 @@ def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
                     else:
                         assert result["resource_id"] == 5 and result["result"] == {}
             finally:
-                event.remove(database._reader, "before_cursor_execute", record)
+                event.remove(database._database_read_engine, "before_cursor_execute", record)
 
     asyncio.run(exercise())
 

@@ -4,9 +4,9 @@ from astrophoto.services.media import access
 from astrophoto.services.media.access import open_folder
 
 
-def test_open_folder_uses_only_the_registered_asset_directory(make_media, database, monkeypatch):
+def test_open_folder_uses_only_the_registered_asset_directory(make_media, isolated_transaction_manager, monkeypatch):
     service, _runner = make_media()
-    asset_id, _file_id, _version = create_asset_file(database, service.files)
+    asset_id, _file_id, _version = create_asset_file(isolated_transaction_manager, service.files)
     opened: list[str] = []
     monkeypatch.setattr(access.os, "startfile", opened.append, raising=False)
 

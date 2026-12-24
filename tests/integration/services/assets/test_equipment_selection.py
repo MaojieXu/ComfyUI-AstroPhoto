@@ -7,7 +7,7 @@ import pytest
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models import Equipment
+from astrophoto.database.models import EquipmentProfileRecord
 from astrophoto.schemas.assets import AssetPatch
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
@@ -66,7 +66,7 @@ def disable(services, key):
 
 
 @pytest.mark.parametrize("select_red", [False, True])
-def test_optional_members_in_import_and_edit(kit, services, preview, asset_factory, database, select_red):
+def test_optional_members_in_import_and_edit(kit, services, preview, asset_factory, isolated_transaction_manager, select_red):
     disable(services, kit.ha)
     disable(services, kit.mount)
     fields = {"equipment_setup_id": kit.setup}
@@ -88,9 +88,9 @@ def test_optional_members_in_import_and_edit(kit, services, preview, asset_facto
         assert [row.id for row in detail.equipment_snapshot.members] == expected
         if select_red:
             assert detail.equipment_snapshot.members[3].position == 1
-    with database.read() as session:
-        assert session.get(Equipment, kit.ha).first_used_at_utc is None
-        assert session.get(Equipment, kit.mount).first_used_at_utc is not None
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.get(EquipmentProfileRecord, kit.ha).first_used_at_utc is None
+        assert session.get(EquipmentProfileRecord, kit.mount).first_used_at_utc is not None
 
 
 @pytest.mark.parametrize("inactive", ["setup", "camera", "scope", "reducer", "ha"])

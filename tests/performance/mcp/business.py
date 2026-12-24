@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from fastmcp import Client
-from tests.performance.database.business import _seed_library
+from tests.performance.database.business import create_asset_library_fixture
 from tests.performance.support.async_bridge import AsyncBridge
 from tests.performance.support.equipment import build_scenarios, seed_equipment, validate_page
 from tests.performance.support.runtime import application
@@ -241,7 +241,7 @@ def run_library(context: ScenarioContext) -> None:
         manager, app, _url, client_manager, client = _open_mcp(root, bridge)
         try:
             with app.storage.acquire() as binding:
-                state = _seed_library(
+                state = create_asset_library_fixture(
                     binding.services.media.database,
                     binding.services.media.files.layout.root,
                     rows,

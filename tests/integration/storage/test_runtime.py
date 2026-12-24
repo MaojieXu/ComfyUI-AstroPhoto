@@ -15,7 +15,7 @@ from astrophoto.app import Application
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.logging import get_module_logger
-from astrophoto.database.models.identity import StorageIdentity
+from astrophoto.database.models.identity import LibraryIdentityRecord
 from astrophoto.services.environment.service import _check_home
 from astrophoto.storage.library import postgres
 from astrophoto.storage.library.layout import StorageLayout
@@ -77,8 +77,8 @@ def test_exclusive_open_and_reopen(tmp_path, existing):
             identity = first.storage.instance_id
             assert identity and json.loads((root / "database/identity.json").read_bytes()) == {"instance_id": identity}
             assert not (root / "config").exists()
-            with first.storage.acquire() as binding, binding.services.read() as session:
-                assert session.get(StorageIdentity, 1).instance_id == identity
+            with first.storage.acquire() as binding, binding.services.open_read_session() as session:
+                assert session.get(LibraryIdentityRecord, 1).library_instance_id == identity
             before = layout.identity.read_bytes()
             await second.start()
             assert second.storage.reason == "storage_in_use"
@@ -162,8 +162,8 @@ def test_lease_drains_before_release_even_when_close_cancelled(tmp_path):
             with instance.storage.acquire() as binding:
                 entered.set()
                 assert release.wait(5)
-                with binding.services.read() as session:
-                    assert session.get(StorageIdentity, 1)
+                with binding.services.open_read_session() as session:
+                    assert session.get(LibraryIdentityRecord, 1)
 
         worker = asyncio.create_task(asyncio.to_thread(use))
         assert await asyncio.to_thread(entered.wait, 3)

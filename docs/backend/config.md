@@ -15,7 +15,7 @@
 
 系统参数和用户偏好各有唯一归属。两份文件共享写锁，单文件原子发布。启动时发现磁盘值与已加载快照冲突会停止写入。中断后下次启动再次检查缺项。请停机手改，不要填写数据库口令或访问密钥。
 
-配置模型声明字段、默认值和约束。[数据库启动](../../src/astrophoto/database/postgres/cluster.py)选择候选端口，[引擎](../../src/astrophoto/database/engine.py)设置连接池，[矩阵存储](../../src/astrophoto/storage/matrices.py)按实际形状构造 Zarr 参数。读取配置不会启动数据库或创建数组。
+配置模型声明字段、默认值和约束。[数据库启动](../../src/astrophoto/database/postgres/cluster.py)选择候选端口，[引擎](../../src/astrophoto/database/connection/engine.py)设置连接池，[矩阵存储](../../src/astrophoto/storage/matrices.py)按实际形状构造 Zarr 参数。读取配置不会启动数据库或创建数组。
 
 ### system.toml
 
@@ -145,10 +145,10 @@ conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor�
 
 ```python
 from astrophoto.core.config import RuntimeDatabaseSettings
-from astrophoto.database import Database
+from astrophoto.database import DatabaseTransactionManager
 
 settings = RuntimeDatabaseSettings(lock_timeout_seconds=0)
-database = Database(endpoint, instance_id=identity, settings=settings)
+database = DatabaseTransactionManager(endpoint, library_instance_id=identity, database_runtime_settings=settings)
 ```
 
 示例中的 `endpoint` 是已验证的业务连接地址，`identity` 来自当前受管根，调用方负责关闭。零秒使用最短的一毫秒锁等待，不能用来绕开存储所有权检查。

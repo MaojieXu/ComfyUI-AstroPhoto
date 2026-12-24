@@ -1,208 +1,291 @@
+"""Asset records, managed files, and provenance constraints on PostgreSQL."""
+
 import pytest
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from astrophoto.database.engine import create_database_engine
-from astrophoto.database.models import Asset, AssetSource, Equipment, ManagedFile
-from astrophoto.database.schema import validate_database
+from astrophoto.database.connection.engine import create_database_engine
+from astrophoto.database.connection.schema import validate_database_schema
+from astrophoto.database.models import AssetSourceRecord, EquipmentProfileRecord, ManagedFileRecord, MediaAssetRecord
 
 
-def asset(**overrides) -> Asset:
-    values = {
-        "media_type": "image",
-        "origin": "imported",
-        "name": "Nebula",
-        "name_key": "nebula",
+def construct_asset_record(**asset_field_overrides) -> MediaAssetRecord:
+    """Build an asset row with compact defaults.
+
+    Args:
+        **asset_field_overrides: Fields replacing the baseline asset values.
+    """
+    asset_record_fields = {
+        "asset_media_type": "image",
+        "media_asset_origin": "imported",
+        "media_asset_name": "Nebula",
+        "asset_name_key": "nebula",
     }
-    values.update(overrides)
-    return Asset(**values)
+    asset_record_fields.update(asset_field_overrides)
+    return MediaAssetRecord(**asset_record_fields)
 
 
-def managed_file(asset_id: int, **overrides) -> ManagedFile:
-    values = {
-        "asset_id": asset_id,
-        "position": 0,
-        "original_filename": "frame.fits",
-        "stored_filename": "frame.fits",
+def construct_managed_file_record(asset_record_identifier: int, **managed_file_overrides) -> ManagedFileRecord:
+    """Build a managed file row with valid defaults.
+
+    Args:
+        asset_record_identifier: Owning asset identifier.
+        **managed_file_overrides: Fields replacing the baseline file values.
+    """
+    managed_file_fields = {
+        "media_asset_id": asset_record_identifier,
+        "managed_file_position": 0,
+        "managed_file_original_filename": "frame.fits",
+        "managed_file_stored_filename": "frame.fits",
         "stored_name_key": "frame.fits",
-        "file_format": "fits",
-        "size_bytes": 1,
-        "pixel_representation": "unknown",
-        "registered_fingerprint": {"size_bytes": 1, "modified_ns": 2, "device": 3, "inode": 4},
-        "media_properties": {},
-        "conversion": {},
+        "managed_file_format": "fits",
+        "managed_file_size_bytes": 1,
+        "managed_file_pixel_representation": "unknown",
+        "managed_file_registered_fingerprint": {"size_bytes": 1, "modified_ns": 2, "device": 3, "inode": 4},
+        "managed_file_media_properties": {},
+        "managed_file_conversion": {},
     }
-    values.update(overrides)
-    return ManagedFile(**values)
+    managed_file_fields.update(managed_file_overrides)
+    return ManagedFileRecord(**managed_file_fields)
 
 
-def test_fresh_database_registers_asset_tables_and_reopens_without_changing_equipment(engine, database_path):
-    tables = set(inspect(engine).get_table_names())
-    assert {"assets", "managed_files", "asset_sources"} <= tables
-    assert {"equipment", "equipment_setups", "equipment_setup_members"} <= tables
-    validate_database(engine, "first")
+def test_fresh_database_registers_asset_tables_and_reopens_without_changing_equipment(
+    application_database_engine, application_database_endpoint
+):
+    schema_table_names = set(inspect(application_database_engine).get_table_names())
+    assert {"assets", "managed_files", "asset_sources"} <= schema_table_names
+    assert {"equipment", "equipment_setups", "equipment_setup_members"} <= schema_table_names
+    validate_database_schema(application_database_engine, "first")
 
-    with Session(engine) as session, session.begin():
-        record = asset()
-        session.add(record)
-        session.flush()
-        session.add(managed_file(record.id))
-        assert session.scalar(select(Equipment.id).limit(1)) is None
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        saved_asset_record = construct_asset_record()
+        asset_database_session.add(saved_asset_record)
+        asset_database_session.flush()
+        asset_database_session.add(construct_managed_file_record(saved_asset_record.media_asset_id))
+        assert asset_database_session.scalar(select(EquipmentProfileRecord.equipment_profile_id).limit(1)) is None
 
-    reopened = create_database_engine(database_path, read_only=True)
+    reopened_database_engine = create_database_engine(application_database_endpoint, is_read_only=True)
     try:
-        validate_database(reopened, "first")
-        with Session(reopened) as session:
-            assert session.scalar(select(Asset.name)) == "Nebula"
-            assert session.scalar(select(ManagedFile.registered_fingerprint)) == {
+        validate_database_schema(reopened_database_engine, "first")
+        with Session(reopened_database_engine) as reopened_database_session:
+            assert reopened_database_session.scalar(select(MediaAssetRecord.media_asset_name)) == "Nebula"
+            assert reopened_database_session.scalar(select(ManagedFileRecord.managed_file_registered_fingerprint)) == {
                 "size_bytes": 1,
                 "modified_ns": 2,
                 "device": 3,
                 "inode": 4,
             }
     finally:
-        reopened.dispose()
+        reopened_database_engine.dispose()
 
 
-def test_name_key_is_unique_per_media_type(engine):
-    with Session(engine) as session, session.begin():
-        session.add_all([asset(), asset(media_type="sequence")])
+def test_name_key_is_unique_per_media_type(application_database_engine):
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        asset_database_session.add_all([construct_asset_record(), construct_asset_record(asset_media_type="sequence")])
 
     with pytest.raises(IntegrityError):
-        with Session(engine) as session, session.begin():
-            duplicate = asset(name="Nebula duplicate", name_key="nebula")
-            session.add(duplicate)
-            session.flush()
+        with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+            duplicate_asset_record = construct_asset_record(
+                media_asset_name="Nebula duplicate",
+                asset_name_key="nebula",
+            )
+            asset_database_session.add(duplicate_asset_record)
+            asset_database_session.flush()
 
 
-def test_asset_checks_enums_master_eligibility_and_numeric_domains(engine):
-    invalid = [
-        asset(media_type="still"),
-        asset(origin="legacy"),
-        asset(role="master", media_type="video"),
-        asset(frame_type="luminance"),
-        asset(exposure_s=0),
-        asset(gain=float("inf")),
-        asset(iso=0),
+def test_asset_checks_enums_master_eligibility_and_numeric_domains(application_database_engine):
+    invalid_asset_records = [
+        construct_asset_record(asset_media_type="still"),
+        construct_asset_record(media_asset_origin="legacy"),
+        construct_asset_record(media_asset_role="master", asset_media_type="video"),
+        construct_asset_record(asset_frame_type="luminance"),
+        construct_asset_record(asset_exposure_seconds=0),
+        construct_asset_record(media_asset_gain=float("inf")),
+        construct_asset_record(lens_aperture_number=0),
+        construct_asset_record(media_asset_iso=0),
+        construct_asset_record(sensor_binning_factor=0),
+        construct_asset_record(asset_row_version=0),
     ]
-    from sqlalchemy.exc import StatementError
 
-    with pytest.raises(StatementError, match="Expected an integer"), Session(engine) as session, session.begin():
-        session.add(asset(bin=1.5))
-    for record in invalid:
+    for invalid_asset_record in invalid_asset_records:
         with pytest.raises(IntegrityError):
-            with Session(engine) as session, session.begin():
-                session.add(record)
-                session.flush()
+            with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+                asset_database_session.add(invalid_asset_record)
+                asset_database_session.flush()
 
-    with Session(engine) as session, session.begin():
-        session.add_all(
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        asset_database_session.add_all(
             [
-                asset(name="Ordinary", name_key="ordinary", role="capture"),
-                asset(name="Master", name_key="master", role="master", frame_type="dark"),
+                construct_asset_record(
+                    media_asset_name="Ordinary",
+                    asset_name_key="ordinary",
+                    media_asset_role="capture",
+                ),
+                construct_asset_record(
+                    media_asset_name="Master",
+                    asset_name_key="master",
+                    media_asset_role="master",
+                    asset_frame_type="dark",
+                ),
             ]
         )
 
 
-def test_managed_file_constraints_and_asset_cascade(engine):
-    with Session(engine) as session, session.begin():
-        owner = asset()
-        session.add(owner)
-        session.flush()
-        file_record = managed_file(owner.id)
-        session.add(file_record)
-        session.flush()
-        asset_id = owner.id
-        file_id = file_record.id
+def test_managed_file_constraints_and_asset_cascade(application_database_engine):
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        asset_owner_record = construct_asset_record()
+        asset_database_session.add(asset_owner_record)
+        asset_database_session.flush()
+        managed_file_record = construct_managed_file_record(asset_owner_record.media_asset_id)
+        asset_database_session.add(managed_file_record)
+        asset_database_session.flush()
+        owned_asset_identifier = asset_owner_record.media_asset_id
+        owned_file_identifier = managed_file_record.managed_file_id
 
-    invalid = [
-        managed_file(asset_id, position=-1),
-        managed_file(asset_id, position=1),
-        managed_file(asset_id, position=2, stored_filename="..\\outside.fits"),
-        managed_file(asset_id, position=3, width=0),
-        managed_file(asset_id, position=4, pixel_representation="bayer"),
+    invalid_managed_files = [
+        construct_managed_file_record(
+            owned_asset_identifier,
+            managed_file_position=-1,
+            managed_file_stored_filename="negative-position.fits",
+            stored_name_key="negative-position.fits",
+        ),
+        construct_managed_file_record(
+            owned_asset_identifier,
+            managed_file_position=0,
+            managed_file_stored_filename="duplicate-position.fits",
+            stored_name_key="duplicate-position.fits",
+        ),
+        construct_managed_file_record(
+            owned_asset_identifier,
+            managed_file_position=1,
+            managed_file_stored_filename="frame.fits",
+            stored_name_key="frame.fits",
+        ),
+        construct_managed_file_record(
+            owned_asset_identifier,
+            managed_file_position=2,
+            managed_file_stored_filename="..\\outside.fits",
+            stored_name_key="outside.fits",
+        ),
+        construct_managed_file_record(
+            owned_asset_identifier,
+            managed_file_position=3,
+            managed_file_stored_filename="zero-width.fits",
+            stored_name_key="zero-width.fits",
+            image_width_pixels=0,
+        ),
+        construct_managed_file_record(
+            owned_asset_identifier,
+            managed_file_position=4,
+            managed_file_stored_filename="bad-pixel-format.fits",
+            stored_name_key="bad-pixel-format.fits",
+            managed_file_pixel_representation="bayer",
+        ),
     ]
-    for record in invalid:
+    for invalid_managed_file in invalid_managed_files:
         with pytest.raises(IntegrityError):
-            with Session(engine) as session, session.begin():
-                session.add(record)
-                session.flush()
+            with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+                asset_database_session.add(invalid_managed_file)
+                asset_database_session.flush()
 
-    with Session(engine) as session, session.begin():
-        owner = session.get(Asset, asset_id)
-        session.delete(owner)
-    with Session(engine) as session:
-        assert session.get(ManagedFile, file_id) is None
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        asset_owner_record = asset_database_session.get(MediaAssetRecord, owned_asset_identifier)
+        asset_database_session.delete(asset_owner_record)
+    with Session(application_database_engine) as asset_database_session:
+        assert asset_database_session.get(ManagedFileRecord, owned_file_identifier) is None
 
 
-def test_source_identity_survives_source_delete_and_result_delete_cascades(engine):
-    with Session(engine) as session, session.begin():
-        source = asset(name="Source", name_key="source")
-        result = asset(name="Result", name_key="result", origin="workflow")
-        session.add_all([source, result])
-        session.flush()
-        source_id, result_id = source.id, result.id
-        provenance = AssetSource(
-            result_asset_id=result_id,
-            position=0,
-            source_asset_id=source_id,
-            source_summary={"name": source.name, "media_type": source.media_type, "row_version": 1},
+def test_source_identity_survives_source_delete_and_result_delete_cascades(application_database_engine):
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        source_asset_record = construct_asset_record(
+            media_asset_name="Source",
+            asset_name_key="source",
         )
-        session.add(provenance)
+        result_asset_record = construct_asset_record(
+            media_asset_name="Result",
+            asset_name_key="result",
+            media_asset_origin="workflow",
+        )
+        asset_database_session.add_all([source_asset_record, result_asset_record])
+        asset_database_session.flush()
+        source_asset_identifier = source_asset_record.media_asset_id
+        result_asset_identifier = result_asset_record.media_asset_id
+        provenance_asset_source = AssetSourceRecord(
+            result_asset_id=result_asset_identifier,
+            asset_source_position=0,
+            source_asset_id=source_asset_identifier,
+            asset_source_summary={
+                "name": source_asset_record.media_asset_name,
+                "media_type": source_asset_record.asset_media_type,
+                "row_version": 1,
+            },
+        )
+        asset_database_session.add(provenance_asset_source)
 
-    with Session(engine) as session, session.begin():
-        session.delete(session.get(Asset, source_id))
-    with Session(engine) as session:
-        saved = session.get(AssetSource, (result_id, 0))
-        assert saved.source_asset_id == source_id
-        assert saved.source_deleted is False
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        asset_database_session.delete(asset_database_session.get(MediaAssetRecord, source_asset_identifier))
+    with Session(application_database_engine) as asset_database_session:
+        saved_asset_source = asset_database_session.get(AssetSourceRecord, (result_asset_identifier, 0))
+        assert saved_asset_source.source_asset_id == source_asset_identifier
+        assert saved_asset_source.is_source_deleted is False
 
-    with Session(engine) as session, session.begin():
-        session.delete(session.get(Asset, result_id))
-    with Session(engine) as session:
-        assert session.get(AssetSource, (result_id, 0)) is None
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        asset_database_session.delete(asset_database_session.get(MediaAssetRecord, result_asset_identifier))
+    with Session(application_database_engine) as asset_database_session:
+        assert asset_database_session.get(AssetSourceRecord, (result_asset_identifier, 0)) is None
 
 
-def test_source_rejects_self_reference(engine):
+def test_source_rejects_self_reference(application_database_engine):
     with pytest.raises(IntegrityError):
-        with Session(engine) as session, session.begin():
-            result = asset()
-            session.add(result)
-            session.flush()
-            relation = AssetSource(
-                result_asset_id=result.id,
-                position=0,
-                source_asset_id=result.id,
-                source_summary={"name": result.name, "media_type": result.media_type, "row_version": 1},
+        with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+            result_asset_record = construct_asset_record()
+            asset_database_session.add(result_asset_record)
+            asset_database_session.flush()
+            self_source_relation = AssetSourceRecord(
+                result_asset_id=result_asset_record.media_asset_id,
+                asset_source_position=0,
+                source_asset_id=result_asset_record.media_asset_id,
+                asset_source_summary={
+                    "name": result_asset_record.media_asset_name,
+                    "media_type": result_asset_record.asset_media_type,
+                    "row_version": 1,
+                },
             )
-            session.add(relation)
-            session.flush()
+            asset_database_session.add(self_source_relation)
+            asset_database_session.flush()
 
 
-def test_asset_and_file_ids_are_not_reissued_after_deletion(engine):
-    with Session(engine) as session, session.begin():
-        first = asset()
-        session.add(first)
-        session.flush()
-        first_asset_id = first.id
-        first_file = managed_file(first.id)
-        session.add(first_file)
-        session.flush()
-        first_file_id = first_file.id
+def test_asset_and_file_ids_are_not_reissued_after_deletion(application_database_engine):
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        first_asset_record = construct_asset_record()
+        asset_database_session.add(first_asset_record)
+        asset_database_session.flush()
+        first_asset_id = first_asset_record.media_asset_id
+        first_file_record = construct_managed_file_record(first_asset_record.media_asset_id)
+        asset_database_session.add(first_file_record)
+        asset_database_session.flush()
+        first_file_id = first_file_record.managed_file_id
 
-    with Session(engine) as session, session.begin():
-        session.delete(session.get(Asset, first_asset_id))
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        asset_database_session.delete(asset_database_session.get(MediaAssetRecord, first_asset_id))
 
-    with Session(engine) as session, session.begin():
-        second = asset(name="Second", name_key="second")
-        session.add(second)
-        session.flush()
-        second_asset_id = second.id
-        second_file = managed_file(second.id, stored_filename="second.fits", stored_name_key="second.fits")
-        session.add(second_file)
-        session.flush()
-        second_file_id = second_file.id
+    with Session(application_database_engine) as asset_database_session, asset_database_session.begin():
+        second_asset_record = construct_asset_record(
+            media_asset_name="Second",
+            asset_name_key="second",
+        )
+        asset_database_session.add(second_asset_record)
+        asset_database_session.flush()
+        second_asset_id = second_asset_record.media_asset_id
+        second_file_record = construct_managed_file_record(
+            second_asset_record.media_asset_id,
+            managed_file_stored_filename="second.fits",
+            stored_name_key="second.fits",
+        )
+        asset_database_session.add(second_file_record)
+        asset_database_session.flush()
+        second_file_id = second_file_record.managed_file_id
 
     assert second_asset_id > first_asset_id
     assert second_file_id > first_file_id

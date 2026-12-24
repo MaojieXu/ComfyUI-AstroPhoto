@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from ..database.session import ChangeScope
+from ..database.connection.transactions import DatabaseChangeScope
 
 MCP_ACTIVITY = "astrophoto.mcp.activity"
 RESOURCE_CHANGED = "astrophoto.resources.changed"
@@ -13,9 +13,9 @@ def publish_software(send: Callable[[str, dict[str, str | bool]], None], runtime
     send(SOFTWARE_CHANGED, {"runtime_id": runtime_id, "program_changed": program_changed})
 
 
-def publish_change(send: Callable[[str, dict[str, str]], None], runtime_id: str, instance_id: str, scope: ChangeScope) -> None:
+def publish_change(send: Callable[[str, dict[str, str]], None], runtime_id: str, instance_id: str, scope: DatabaseChangeScope) -> None:
     payload = {"runtime_id": runtime_id, "instance_id": instance_id, "scope": scope.value}
-    if scope == ChangeScope.LIBRARY_IMAGES:
+    if scope == DatabaseChangeScope.LIBRARY_IMAGES:
         payload.update(scope="library", media_type="image")
     send(RESOURCE_CHANGED, payload)
 

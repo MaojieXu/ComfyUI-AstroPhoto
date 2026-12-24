@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..core.config.system import RuntimeCacheSettings
-from ..database.session import Database
+from ..database.connection.transactions import DatabaseTransactionManager
 from ..storage.library.layout import StorageLayout
 from ..storage.media import ManagedMediaFiles
 from .assets import AssetService, AssetTokens
@@ -30,7 +30,7 @@ class Services:
 
 
 def build_services(
-    database: Database,
+    database: DatabaseTransactionManager,
     layout: StorageLayout,
     *,
     runtime_id: str,
@@ -40,9 +40,9 @@ def build_services(
     image_demo: bool = False,
 ) -> Services:
     """Bind the opened library to the host budget and preview providers."""
-    tokens = EquipmentTokens(runtime_id, database.instance_id)
+    tokens = EquipmentTokens(runtime_id, database.library_instance_id)
     files = ManagedMediaFiles(layout)
-    assets = AssetService(database, AssetTokens(runtime_id, database.instance_id), files)
+    assets = AssetService(database, AssetTokens(runtime_id, database.library_instance_id), files)
 
     media = MediaRuntime(
         database=database,

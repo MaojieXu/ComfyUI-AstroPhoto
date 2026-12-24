@@ -14,8 +14,9 @@ from sqlalchemy import select
 from ....core.config.system import RuntimeMediaSettings
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.models.assets import Asset, ManagedFile
-from ....database.repositories.assets import get_asset, get_file, get_operation
+from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
+from ....database.repositories.assets import get_asset_file, get_asset_record
+from ....database.repositories.media_operations import get_media_operation
 from ....domain.assets import AssetOrigin
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
@@ -361,15 +362,15 @@ def _inspect_source(source: _Source, data: MediaImportInput):
 
 def _retry_request(runtime: MediaRuntime, data: MediaImportInput, caller_scope: OperationCallerScope, origin: AssetOrigin):
     target = data.retry_for
-    with runtime.database.read() as session:
-        operation = get_operation(session, target.operation_id)
-        if operation is None or operation.caller_scope != caller_scope or operation.kind != "import":
+    with runtime.database.open_read_session() as session:
+        operation = get_media_operation(session, target.operation_id)
+        if operation is None or operation.media_operation_caller_scope != caller_scope or operation.media_operation_kind != "import":
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        groups = _import_units(session, operation.id, [target.unit_index])
-        if not _can_retry_import(operation) or operation.cleanup_pending or target.unit_index not in _retryable_units(operation, groups):
+        groups = _import_units(session, operation.media_operation_id, [target.unit_index])
+        if not _can_retry_import(operation) or operation.is_cleanup_pending or target.unit_index not in _retryable_units(operation, groups):
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
         count = len(groups[target.unit_index])
-        receipt = operation.receipt
+        receipt = operation.media_operation_receipt
         saved_origin = (receipt or {}).get("origin")
         allowed_origin = origin == saved_origin or (origin == "imported" and saved_origin == "workflow")
         if not allowed_origin or data.media_type != receipt["request_metadata"]["media_type"]:
@@ -471,35 +472,38 @@ def _get_plan(runtime: MediaRuntime, preview_id: str) -> _Plan:
 
 def _library_sources(runtime: MediaRuntime, source: LibraryImagesSource | SequenceFrameSource) -> list[_Source]:
     sources: list[_Source] = []
-    with runtime.database.read() as session:
+    with runtime.database.open_read_session() as session:
         if isinstance(source, LibraryImagesSource):
             ids = {item.asset_id for item in source.items}
-            assets = {asset.id: asset for asset in session.scalars(select(Asset).where(Asset.id.in_(ids)))}
-            files: dict[int, list[ManagedFile]] = {}
-            for row in session.scalars(select(ManagedFile).where(ManagedFile.asset_id.in_(ids))):
-                files.setdefault(row.asset_id, []).append(row)
+            assets = {
+                asset.media_asset_id: asset
+                for asset in session.scalars(select(MediaAssetRecord).where(MediaAssetRecord.media_asset_id.in_(ids)))
+            }
+            files: dict[int, list[ManagedFileRecord]] = {}
+            for row in session.scalars(select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id.in_(ids))):
+                files.setdefault(row.media_asset_id, []).append(row)
             for input_item in source.items:
                 asset = assets.get(input_item.asset_id)
                 if asset is None:
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                if asset.media_type != "image":
+                if asset.asset_media_type != "image":
                     raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "image_source_required"})
-                if asset.row_version != input_item.expected_version:
+                if asset.asset_row_version != input_item.expected_version:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-                rows = files.get(asset.id, [])
+                rows = files.get(asset.media_asset_id, [])
                 if len(rows) != 1:
                     raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "single_image_file_required"})
                 media_file = rows[0]
                 sources.append(_library_source(runtime.files, asset, media_file))
         else:
-            asset = get_asset(session, source.asset_id)
+            asset = get_asset_record(session, source.asset_id)
             if asset is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            if asset.media_type != "sequence":
+            if asset.asset_media_type != "sequence":
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_source_required"})
-            if asset.row_version != source.expected_version:
+            if asset.asset_row_version != source.expected_version:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            media_file = get_file(session, asset.id, source.file_id)
+            media_file = get_asset_file(session, asset.media_asset_id, source.file_id)
             if media_file is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             sources.append(_library_source(runtime.files, asset, media_file))

@@ -14,9 +14,9 @@ from unittest.mock import patch
 
 import psycopg
 from sqlalchemy import text
-from tests.performance.support.postgres import BenchmarkDatabase
+from tests.performance.support.postgres import BenchmarkDatabaseManager
 
-from astrophoto.database import Database
+from astrophoto.database import DatabaseTransactionManager
 
 from .common import prepare_output
 from .profiler import Profiler, sql_fingerprint
@@ -92,15 +92,15 @@ def _async_queue_wait() -> None:
 def _sql_and_result_consumption() -> None:
     """Check that SQL instrumentation distinguishes execution from consuming rows."""
     connect = psycopg.connect
-    database = BenchmarkDatabase()
+    database = BenchmarkDatabaseManager()
     profiler = Profiler()
     try:
         with profiler.active(database=database, futures=False, services=False):
-            with database.read() as session:
+            with database.open_read_session() as session:
                 value = session.execute(text("SELECT 42 AS answer")).scalar_one()
                 assert value == 42
     finally:
-        database.close()
+        database.close_benchmark_database()
     assert psycopg.connect is connect
     summary = profiler.summary()
     assert summary["sql"]["db.sql"]["calls"] >= 1, summary
@@ -144,7 +144,7 @@ def test_profiled_descriptors_keep_the_calling_class() -> None:
 
 def _restore_and_repeat() -> None:
     original_fsync = os.fsync
-    original_read = Database.read
+    original_read = DatabaseTransactionManager.read
     first = Profiler()
     second = Profiler()
     with first.active(sql=False, futures=False):
@@ -153,7 +153,7 @@ def _restore_and_repeat() -> None:
     with second.active(sql=False, futures=False):
         assert os.fsync is not original_fsync
     assert os.fsync is original_fsync
-    assert Database.read is original_read
+    assert DatabaseTransactionManager.read is original_read
 
     failing = Profiler()
     try:

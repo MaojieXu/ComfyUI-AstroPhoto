@@ -8,17 +8,10 @@ from sqlalchemy import func, select
 
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.models.assets import ManagedFile
-from ....database.repositories.assets import (
-    AssetSourceInput,
-    append_sources,
-    get_asset,
-    get_file,
-    get_operation,
-    update_operation,
-    update_operation_item,
-)
-from ....database.session import ChangeScope
+from ....database.connection.transactions import DatabaseChangeScope
+from ....database.models.assets import ManagedFileRecord
+from ....database.repositories.assets import AssetSourceInput, append_asset_sources, get_asset_file, get_asset_record
+from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....storage.media import FileIdentity, PublishedFile, StagedFile
 from ....storage.media import publication as media_publication
 from ....storage.media import reading as media_reading
@@ -54,11 +47,11 @@ def _append_unit(
                 raise _OperationCancelled
             checks = _library_checks(runtime, batch)
             keys = [runtime.files.new_operation_stage_key(operation_id, entry.item_index) for entry in batch]
-            with runtime.database.write() as tx:
+            with runtime.database.open_write_transaction() as tx:
                 if batch[0] is first:
-                    update_operation(tx.session, operation_id, {"status": "running", "phase": "preparing"})
+                    update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "preparing"})
                 for entry, stage_key in zip(batch, keys, strict=True):
-                    _set_item(tx.session, operation_id, entry.item_index, stage="staging", intent={"stage_key": stage_key})
+                    _set_item(tx.database_write_session, operation_id, entry.item_index, stage="staging", intent={"stage_key": stage_key})
             for entry, stage_key in zip(batch, keys, strict=True):
                 if control.stopping:
                     raise _OperationCancelled
@@ -74,18 +67,18 @@ def _append_unit(
                 staged_rows.append((entry, staged, facts, conversion))
 
             # A rename can finish before the next checkpoint. Persist both names and the identity first.
-            with runtime.database.write() as tx:
+            with runtime.database.open_write_transaction() as tx:
                 for entry, staged, _, _ in staged_rows[-len(batch) :]:
                     target = runtime.files.asset_relative_key("sequence", first.asset_name, entry.stored_filename or entry.name)
                     _set_item(
-                        tx.session,
+                        tx.database_write_session,
                         operation_id,
                         entry.item_index,
                         stage="staged",
                         result={"relative_key": target, "fingerprint": staged.fingerprint},
                     )
                 if batch[-1] is entries[-1]:
-                    update_operation(tx.session, operation_id, {"phase": "publishing"})
+                    update_media_operation(tx.database_write_session, operation_id, {"phase": "publishing"})
 
         if control.stopping:
             raise _OperationCancelled
@@ -102,26 +95,33 @@ def _append_unit(
                     stored_filename=entry.stored_filename or entry.name,
                 )
                 published_rows.append((entry, published, facts, conversion))
-            with runtime.database.write() as tx:
+            with runtime.database.open_write_transaction() as tx:
                 for entry, published, _, _ in published_rows[-len(staged_batch) :]:
                     _set_item(
-                        tx.session, operation_id, entry.item_index, stage="published", result={"relative_key": published.relative_key}
+                        tx.database_write_session,
+                        operation_id,
+                        entry.item_index,
+                        stage="published",
+                        result={"relative_key": published.relative_key},
                     )
                 if len(published_rows) == len(entries):
-                    update_operation(tx.session, operation_id, {"phase": "committing"})
+                    update_media_operation(tx.database_write_session, operation_id, {"phase": "committing"})
 
         _verify_append_directory(runtime, plan, published_rows)
         if control.stopping:
             raise _OperationCancelled
-        with runtime.database.write() as tx:
-            asset = get_asset(tx.session, plan.append_target_id)
+        with runtime.database.open_write_transaction() as tx:
+            asset = get_asset_record(tx.database_write_session, plan.append_target_id)
             current_count = (
-                tx.session.scalar(select(func.count()).select_from(ManagedFile).where(ManagedFile.asset_id == plan.append_target_id)) or 0
+                tx.database_write_session.scalar(
+                    select(func.count()).select_from(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == plan.append_target_id)
+                )
+                or 0
             )
             if (
                 asset is None
-                or asset.media_type != "sequence"
-                or asset.row_version != plan.append_target_version
+                or asset.asset_media_type != "sequence"
+                or asset.asset_row_version != plan.append_target_version
                 or current_count != plan.append_before_count
             ):
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
@@ -129,60 +129,62 @@ def _append_unit(
             for entry, _published, _facts, _conversion in published_rows:
                 if entry.source_asset_id is None or entry.source_file_id is None or entry.source_row_version is None:
                     continue
-                source_asset = get_asset(tx.session, entry.source_asset_id)
-                source_file = get_file(tx.session, entry.source_asset_id, entry.source_file_id)
-                if source_asset is None or source_file is None or source_asset.row_version != entry.source_row_version:
+                source_asset = get_asset_record(tx.database_write_session, entry.source_asset_id)
+                source_file = get_asset_file(tx.database_write_session, entry.source_asset_id, entry.source_file_id)
+                if source_asset is None or source_file is None or source_asset.asset_row_version != entry.source_row_version:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 provenance.append(
                     AssetSourceInput(
-                        source_asset_id=source_asset.id,
-                        source_file_id=source_file.id,
-                        source_summary=entry.source_summary or {},
+                        source_asset_id=source_asset.media_asset_id,
+                        source_file_id=source_file.managed_file_id,
+                        source_summary_payload=entry.source_summary or {},
                     )
                 )
-            asset.row_version += 1
-            last_position = tx.session.scalar(select(func.max(ManagedFile.position)).where(ManagedFile.asset_id == asset.id))
+            asset.asset_row_version += 1
+            last_position = tx.database_write_session.scalar(
+                select(func.max(ManagedFileRecord.managed_file_position)).where(ManagedFileRecord.media_asset_id == asset.media_asset_id)
+            )
             for position, (entry, published, facts, conversion) in enumerate(published_rows, start=last_position + 1):
-                tx.session.add(
-                    ManagedFile(
-                        asset_id=asset.id,
-                        position=position,
-                        original_filename=entry.name,
-                        stored_filename=published.stored_filename,
+                tx.database_write_session.add(
+                    ManagedFileRecord(
+                        media_asset_id=asset.media_asset_id,
+                        managed_file_position=position,
+                        managed_file_original_filename=entry.name,
+                        managed_file_stored_filename=published.stored_filename,
                         stored_name_key=published.stored_filename.casefold(),
-                        file_format=facts.file_format,
-                        size_bytes=published.size_bytes,
-                        width=facts.width,
-                        height=facts.height,
-                        channels=facts.channels,
-                        pixel_representation=facts.pixel_representation,
-                        bit_depth=facts.bit_depth,
-                        sample_type=facts.sample_type,
-                        registered_fingerprint=published.fingerprint,
-                        media_properties=facts.media_properties,
-                        conversion=conversion,
+                        managed_file_format=facts.file_format,
+                        managed_file_size_bytes=published.size_bytes,
+                        image_width_pixels=facts.width,
+                        image_height_pixels=facts.height,
+                        image_channel_count=facts.channels,
+                        managed_file_pixel_representation=facts.pixel_representation,
+                        managed_file_bit_depth=facts.bit_depth,
+                        managed_file_sample_type=facts.sample_type,
+                        managed_file_registered_fingerprint=published.fingerprint,
+                        managed_file_media_properties=facts.media_properties,
+                        managed_file_conversion=conversion,
                     )
                 )
-            tx.session.flush()
-            append_sources(tx.session, asset.id, provenance)
-            operation = get_operation(tx.session, operation_id)
+            tx.database_write_session.flush()
+            append_asset_sources(tx.database_write_session, asset.media_asset_id, provenance)
+            operation = get_media_operation(tx.database_write_session, operation_id)
             if operation is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            receipt = dict(operation.receipt or {})
+            receipt = dict(operation.media_operation_receipt or {})
             append_result = {
-                "asset_id": asset.id,
+                "asset_id": asset.media_asset_id,
                 "added_count": len(published_rows),
                 "file_count": plan.append_before_count + len(published_rows),
-                "row_version": asset.row_version,
+                "row_version": asset.asset_row_version,
             }
             receipt.update({"append": True, "append_result": append_result})
             for position, (entry, published, _facts, _conversion) in enumerate(published_rows):
-                update_operation_item(
-                    tx.session,
+                update_media_operation_item(
+                    tx.database_write_session,
                     operation_id,
                     entry.item_index,
                     {
-                        "asset_id": asset.id,
+                        "asset_id": asset.media_asset_id,
                         "stage": "committed",
                         "error": None,
                         "result": {**append_result, "relative_key": published.relative_key}
@@ -190,13 +192,17 @@ def _append_unit(
                         else {"relative_key": published.relative_key},
                     },
                 )
-            update_operation(
-                tx.session,
+            update_media_operation(
+                tx.database_write_session,
                 operation_id,
-                {"processed": operation.processed + len(published_rows), "receipt": receipt, "target_asset_id": asset.id},
+                {
+                    "processed": operation.processed_item_count + len(published_rows),
+                    "receipt": receipt,
+                    "target_asset_id": asset.media_asset_id,
+                },
             )
-            tx.reference = {"resource_id": asset.id, "operation_id": operation_id}
-            tx.changed(ChangeScope.LIBRARY)
+            tx.write_receipt_reference = {"resource_id": asset.media_asset_id, "operation_id": operation_id}
+            tx.register_change_scope(DatabaseChangeScope.LIBRARY)
         return append_result
     except BaseException as original:
         if isinstance(original, AstroPhotoError) and original.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
@@ -217,13 +223,18 @@ def _append_unit(
 def _verify_append_target(runtime: MediaRuntime, plan: _Plan) -> None:
     if plan.append_target_id is None or plan.append_target_version is None or plan.append_before_count is None:
         raise ValueError("Append target snapshot is incomplete")
-    with runtime.database.read() as session:
-        asset = get_asset(session, plan.append_target_id)
-        count = session.scalar(select(func.count()).select_from(ManagedFile).where(ManagedFile.asset_id == plan.append_target_id)) or 0
+    with runtime.database.open_read_session() as session:
+        asset = get_asset_record(session, plan.append_target_id)
+        count = (
+            session.scalar(
+                select(func.count()).select_from(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == plan.append_target_id)
+            )
+            or 0
+        )
         if (
             asset is None
-            or asset.media_type != "sequence"
-            or asset.row_version != plan.append_target_version
+            or asset.asset_media_type != "sequence"
+            or asset.asset_row_version != plan.append_target_version
             or count != plan.append_before_count
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)

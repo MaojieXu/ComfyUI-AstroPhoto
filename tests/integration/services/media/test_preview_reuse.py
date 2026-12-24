@@ -47,9 +47,9 @@ def test_selection_reuses_original_indices_and_requires_confirmation_after_repro
     assert calls == ["c.png"]
 
 
-def test_library_reuses_registered_fields_but_checks_physical_identity(make_media, database, monkeypatch):
+def test_library_reuses_registered_fields_but_checks_physical_identity(make_media, isolated_transaction_manager, monkeypatch):
     runtime, _ = make_media()
-    aid, _, version = create_asset_file(database, runtime.files)
+    aid, _, version = create_asset_file(isolated_transaction_manager, runtime.files)
     monkeypatch.setattr(decoding, "probe", lambda *args, **kwargs: pytest.fail("Library copy must use registered fields"))
     source = {"kind": "images", "items": [{"asset_id": aid, "expected_version": version}]}
     plan = preview(runtime, MediaImportInput(media_type="sequence", source=source))

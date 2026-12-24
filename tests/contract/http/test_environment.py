@@ -9,7 +9,7 @@ from tests.support.media import create_asset_file
 
 from astrophoto.api.registry import build_routes
 from astrophoto.app import Application
-from astrophoto.database.models import ManagedFile
+from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.environment.service import Environment
 from astrophoto.storage.media.reading import inspect
 
@@ -140,10 +140,10 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
                 file = files.asset_directory("image", "Source") / "source.fit"
                 fits.writeto(file, np.arange(1024**2, dtype=np.int32).reshape(1024, 1024), overwrite=True)
                 identity = inspect(files, files.asset_relative_key("image", "Source", "source.fit"))
-                with db.write() as tx:
-                    row = tx.session.get(ManagedFile, fid)
-                    row.registered_fingerprint = identity.as_json()
-                    row.size_bytes = identity.size_bytes
+                with db.open_write_transaction() as tx:
+                    row = tx.database_write_session.get(ManagedFileRecord, fid)
+                    row.managed_file_registered_fingerprint = identity.as_json()
+                    row.managed_file_size_bytes = identity.size_bytes
 
                 async def size():
                     """Read the active preview size after changing settings."""

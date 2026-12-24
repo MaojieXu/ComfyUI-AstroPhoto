@@ -1,76 +1,125 @@
 """Trusted PostgreSQL metadata archives. Media remains in managed storage."""
 
-import os
-import subprocess
 from pathlib import Path
 from uuid import uuid4
 
 from ...core.filesystem.operations import rename_without_replacement
 from ...core.filesystem.paths import resolve_checked_path
-from ..engine import Endpoint, create_database_engine
-from ..schema import grant_application, validate_database
-from .cluster import resolve_tools
+from ..connection.engine import PostgresConnectionSettings, create_database_engine
+from ..connection.schema import apply_application_permissions, validate_database_schema
+from .cluster import resolve_postgres_tools
+from .platform import run_platform_command
 
 
-def _tool(name: str, endpoint: Endpoint, path: Path) -> None:
-    """Use a child-only credential and never run SQL received from a client."""
-    args = [
-        resolve_tools()[name],
+def _run_postgres_tool(
+    postgres_tool_name: str,
+    database_connection_settings: PostgresConnectionSettings,
+    archive_file_path: Path,
+) -> None:
+    """Use a child-only credential and never run SQL received from a client.
+
+    Args:
+        postgres_tool_name: Packaged PostgreSQL archive utility to execute.
+        database_connection_settings: Verified server listener and login settings.
+        archive_file_path: Archive source or destination path for the utility.
+    """
+    postgres_command_parts = [
+        resolve_postgres_tools()[postgres_tool_name],
         "-h",
-        endpoint.postgres.host,
+        database_connection_settings.postgres_runtime_settings.host,
         "-p",
-        str(endpoint.port),
+        str(database_connection_settings.postgres_listener_port),
         "-U",
-        endpoint.user,
+        database_connection_settings.database_login_name,
         "-d",
-        endpoint.database,
+        database_connection_settings.target_database_name,
         "--no-password",
         "--no-owner",
         "--no-privileges",
     ]
-    if name == "pg_dump":
-        args.extend(["-Fc", "-f", str(path)])
+    if postgres_tool_name == "pg_dump":
+        postgres_command_parts.extend(["-Fc", "-f", str(archive_file_path)])
     else:
-        args.extend(["--single-transaction", "--exit-on-error", str(path)])
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PG")}
-    env.update(PGPASSWORD=endpoint.password, PGREQUIREAUTH=endpoint.postgres.auth, PGSSLMODE="disable")
-    subprocess.run(args, check=True, env=env, creationflags=subprocess.CREATE_NO_WINDOW, stderr=subprocess.PIPE)
+        postgres_command_parts.extend(["--single-transaction", "--exit-on-error", str(archive_file_path)])
+    run_platform_command(
+        postgres_command_parts,
+        None,
+        additional_environment_map={
+            "PGPASSWORD": database_connection_settings.database_login_password,
+            "PGREQUIREAUTH": database_connection_settings.postgres_runtime_settings.auth,
+            "PGSSLMODE": "disable",
+        },
+        is_error_output_captured=True,
+        should_raise_on_error=True,
+    )
 
 
-def backup_database(source: Endpoint, destination: Path, *, instance_id: str) -> None:
-    """Validate the source and publish the finished archive without overwriting."""
-    resolve_checked_path(destination)
-    if destination.exists():
-        raise FileExistsError(destination)
-    engine = create_database_engine(source, read_only=True)
-    stage = destination.with_name(f".backup-{uuid4().hex}")
+def create_postgres_backup(
+    source_connection_settings: PostgresConnectionSettings,
+    backup_destination_path: Path,
+    *,
+    library_instance_id: str,
+) -> None:
+    """Validate the source and publish the finished archive without overwriting.
+
+    Args:
+        source_connection_settings: Application-role connection to the live source database.
+        backup_destination_path: Final archive path that must not already exist.
+        library_instance_id: Expected identity of the source library.
+
+    Raises:
+        FileExistsError: The destination path already exists.
+    """
+    resolve_checked_path(backup_destination_path)
+    if backup_destination_path.exists():
+        raise FileExistsError(backup_destination_path)
+    backup_database_engine = create_database_engine(source_connection_settings, is_read_only=True)
+    backup_stage_directory = backup_destination_path.with_name(f".backup-{uuid4().hex}")
     try:
-        validate_database(engine, instance_id)
-        stage.mkdir()
-        archive = stage / "metadata.dump"
+        validate_database_schema(backup_database_engine, library_instance_id)
+        backup_stage_directory.mkdir()
+        archive_file_path = backup_stage_directory / "metadata.dump"
         try:
-            _tool("pg_dump", source, archive)
-            rename_without_replacement(archive, destination)
+            _run_postgres_tool("pg_dump", source_connection_settings, archive_file_path)
+            rename_without_replacement(archive_file_path, backup_destination_path)
         finally:
-            archive.unlink(missing_ok=True)
-            stage.rmdir()
+            archive_file_path.unlink(missing_ok=True)
+            backup_stage_directory.rmdir()
     finally:
-        engine.dispose()
+        backup_database_engine.dispose()
 
 
-def restore_database(archive: Path, admin: Endpoint, *, instance_id: str) -> None:
-    """Restore a trusted archive into an empty isolated target and recheck identity."""
-    resolve_checked_path(archive)
-    if admin.database in {"postgres", "template0", "template1", "astrophoto"}:
+def restore_postgres_database(
+    archive_file_path: Path,
+    administrator_connection_settings: PostgresConnectionSettings,
+    *,
+    library_instance_id: str,
+) -> None:
+    """Restore a trusted archive into an empty isolated target and recheck identity.
+
+    Args:
+        archive_file_path: Trusted custom-format PostgreSQL archive to restore.
+        administrator_connection_settings: Administrator connection to a separate empty database.
+        library_instance_id: Expected identity of the restored library.
+
+    Raises:
+        ValueError: The target is a reserved database or contains any public relation.
+    """
+    resolve_checked_path(archive_file_path)
+    if administrator_connection_settings.target_database_name in {"postgres", "template0", "template1", "astrophoto"}:
         raise ValueError("Restore requires a separate database")
-    engine = create_database_engine(admin)
+    restore_database_engine = create_database_engine(administrator_connection_settings)
     try:
-        with engine.connect() as conn:
-            if conn.exec_driver_sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'").scalar():
+        with restore_database_engine.connect() as target_database_connection:
+            public_relation_count = target_database_connection.exec_driver_sql(
+                "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f')"
+            ).scalar()
+            if public_relation_count:
                 raise ValueError("Restore requires an empty target")
-        _tool("pg_restore", admin, archive)
-        validate_database(engine, instance_id)
-        with engine.begin() as conn:
-            grant_application(conn)
+        _run_postgres_tool("pg_restore", administrator_connection_settings, archive_file_path)
+        validate_database_schema(restore_database_engine, library_instance_id)
+        with restore_database_engine.begin() as target_database_connection:
+            apply_application_permissions(target_database_connection)
     finally:
-        engine.dispose()
+        restore_database_engine.dispose()

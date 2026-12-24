@@ -132,19 +132,24 @@ def install(plugin, work):
         batch("staging_parent =", "root")
         batch("runtime.files.ensure_directory(staging_parent)", "mkdir")
         batch("stage = media_publication.create_asset_stage", "create")
-        batch("with runtime.database.write()", "preparing", "DB_TRANSACTION", 2)
+        batch("with runtime.database.open_write_transaction()", "preparing", "DB_TRANSACTION", 2)
         batch("stage_members(", "stage", "FILE_WRITE", 1)
-        batch("with runtime.database.write()", "publishing", "DB_TRANSACTION", 3)
+        batch("with runtime.database.open_write_transaction()", "publishing", "DB_TRANSACTION", 3)
         batch("runtime.files.ensure_directory(publish_parent)", "directory")
         batch("unit.published = media_publication.publish_asset_stage", "publish")
         batch("register(isolate=False)", "register", "DB_TRANSACTION")
         if "background.batch.preparing" in expanded:
-            batch('update_operation(tx.session, operation_id, {"status": "running", "phase": "preparing"', "preparing.state", "DB_WRITE", 1)
+            batch(
+                'update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "preparing"',
+                "preparing.state",
+                "DB_WRITE",
+                1,
+            )
             batch("_set_item(", "preparing.item", "DB_WRITE", 1)
         if "background.batch.register" in expanded:
-            batch("operation = get_operation(", "register.read", "DB_READ", -1)
+            batch("operation = get_media_operation(", "register.read", "DB_READ", -1)
             batch("created_result = _register_asset(", "register.asset", "DB_WRITE", -1)
-            batch("update_operation(", "register.progress", "DB_WRITE", -1)
+            batch("update_media_operation(", "register.progress", "DB_WRITE", -1)
         if "background.batch.mkdir" in expanded:
             for prefix, key, kind in [
                 ("path = validate_storage_path(path)", "validate", "VALIDATION"),
@@ -183,11 +188,11 @@ def install(plugin, work):
         wrap(staging, "written = self._stream.write", stage + "save.write", "FILE_WRITE", "external", ", io_bytes=len(value)")
         wrap(staging, "os.fsync(stream", stage + "sync", "FILE_SYNC", "external")
     if "background.complete" in expanded:
-        wrap(commit, "with runtime.database.write()", "background.complete.transaction", "DB_TRANSACTION", index=-1)
+        wrap(commit, "with runtime.database.open_write_transaction()", "background.complete.transaction", "DB_TRANSACTION", index=-1)
         wrap(commit, "_release_operation_uploads(runtime", "background.complete.release", "FILE_MANAGEMENT", index=-1)
     if "submit" in expanded:
-        wrap(commit, "with runtime.database.read()", "submit.read", "DB_READ", index=0)
-        wrap(commit, "with runtime.database.write()", "submit.write", "DB_TRANSACTION", index=0)
+        wrap(commit, "with runtime.database.open_read_session()", "submit.read", "DB_READ", index=0)
+        wrap(commit, "with runtime.database.open_write_transaction()", "submit.write", "DB_TRANSACTION", index=0)
     if "preview" in expanded:
         preview = "services/media/imports/preview.py"
         for key, prefix, kind in [

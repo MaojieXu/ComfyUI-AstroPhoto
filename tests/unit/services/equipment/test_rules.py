@@ -3,8 +3,8 @@ from pydantic import MISSING
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models import Equipment
-from astrophoto.database.repositories.equipment.setups import Member
+from astrophoto.database.models import EquipmentProfileRecord
+from astrophoto.database.repositories.equipment.setups import EquipmentSetupMemberRecord
 from astrophoto.schemas.equipment import EquipmentSpecificationsPatch
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
 from astrophoto.services.equipment.rules import (
@@ -47,7 +47,7 @@ def test_non_camera_target_requires_omitted_specifications(current, patch):
 
 def test_camera_only_and_merge_keep_unspecified_roles():
     original = merge_members(SetupCreate(name="Main", camera_id=C))
-    camera = Equipment(equipment_type="camera", status="active")
+    camera = EquipmentProfileRecord(equipment_profile_equipment_type="camera", equipment_profile_status="active")
     validate_members(original, {C: camera})
     added = merge_members(SetupPatch(expected_version=1, primary_optics_id=P, filter_ids=[F]), original)
     assert changed_roles(original, added) == {"primary_optics": (P,), "filter": (F,)}
@@ -71,9 +71,9 @@ def test_camera_only_and_merge_keep_unspecified_roles():
 )
 def test_invalid_complete_target_reports_only_public_field_and_reason(fields, field, reason):
     devices = {
-        C: Equipment(equipment_type="camera", status="active"),
-        F: Equipment(equipment_type="filter", status="active"),
-        P: Equipment(equipment_type="primary_optics", status="active"),
+        C: EquipmentProfileRecord(equipment_profile_equipment_type="camera", equipment_profile_status="active"),
+        F: EquipmentProfileRecord(equipment_profile_equipment_type="filter", equipment_profile_status="active"),
+        P: EquipmentProfileRecord(equipment_profile_equipment_type="primary_optics", equipment_profile_status="active"),
     }
     with pytest.raises(AstroPhotoError) as caught:
         validate_members({"camera": (C,), **fields}, devices)
@@ -83,9 +83,9 @@ def test_invalid_complete_target_reports_only_public_field_and_reason(fields, fi
 
 def test_inactive_member_can_be_retained_or_removed_but_not_added_replaced_or_copied():
     devices = {
-        C: Equipment(equipment_type="camera", status="active"),
-        A: Equipment(equipment_type="filter", status="inactive"),
-        B: Equipment(equipment_type="filter", status="inactive"),
+        C: EquipmentProfileRecord(equipment_profile_equipment_type="camera", equipment_profile_status="active"),
+        A: EquipmentProfileRecord(equipment_profile_equipment_type="filter", equipment_profile_status="inactive"),
+        B: EquipmentProfileRecord(equipment_profile_equipment_type="filter", equipment_profile_status="inactive"),
     }
     original = {"camera": (C,), "filter": (A,)}
     validate_members(original, devices, previous=original)
@@ -99,9 +99,9 @@ def test_inactive_member_can_be_retained_or_removed_but_not_added_replaced_or_co
 
 def test_reordering_existing_accessories_keeps_membership_but_changes_the_optical_path():
     devices = {
-        C: Equipment(equipment_type="camera", status="active"),
-        A: Equipment(equipment_type="optical_accessory", status="inactive"),
-        B: Equipment(equipment_type="optical_accessory", status="active"),
+        C: EquipmentProfileRecord(equipment_profile_equipment_type="camera", equipment_profile_status="active"),
+        A: EquipmentProfileRecord(equipment_profile_equipment_type="optical_accessory", equipment_profile_status="inactive"),
+        B: EquipmentProfileRecord(equipment_profile_equipment_type="optical_accessory", equipment_profile_status="active"),
     }
     original = {"camera": (C,), "optical_accessory": (A, B)}
     target = merge_members(SetupPatch(expected_version=1, optical_accessory_ids=[B, A]), original)
@@ -125,7 +125,7 @@ def test_order_is_significant_only_for_accessories_and_history_protects_core_rol
 
 def test_all_reasons_follow_repository_order_and_warnings_do_not_block():
     members = [
-        Member(role, position, key, role, "Name", "Model", "inactive", 1)
+        EquipmentSetupMemberRecord(role, position, key, role, "Name", "Model", "inactive", 1)
         for role, position, key in [
             ("camera", 0, C),
             ("primary_optics", 0, P),

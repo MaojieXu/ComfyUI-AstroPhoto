@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.repositories.assets import get_operation, update_operation, update_operation_item
+from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import AcceptedOperation, ExportVerifyInput
 from ....storage.media import FileIdentity
@@ -24,20 +24,20 @@ def verify_export(
     caller_scope: OperationCallerScope = "workbench",
 ) -> AcceptedOperation:
     target = _get_export_target(runtime, data.destination, caller_scope)
-    with runtime.database.write() as tx:
-        operation = get_operation(tx.session, operation_id)
-        if operation is None or operation.kind != "export" or operation.caller_scope != caller_scope:
+    with runtime.database.open_write_transaction() as tx:
+        operation = get_media_operation(tx.database_write_session, operation_id)
+        if operation is None or operation.media_operation_kind != "export" or operation.media_operation_caller_scope != caller_scope:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if operation.status == "completed":
-            return AcceptedOperation(operation_id=operation.id, kind="export", status="completed")
-        if operation.status in ("queued", "running"):
-            if operation.phase == "verifying":
-                return AcceptedOperation(operation_id=operation.id, kind="export", status=operation.status)
+        if operation.media_operation_status == "completed":
+            return AcceptedOperation(operation_id=operation.media_operation_id, kind="export", status="completed")
+        if operation.media_operation_status in ("queued", "running"):
+            if operation.media_operation_phase == "verifying":
+                return AcceptedOperation(operation_id=operation.media_operation_id, kind="export", status=operation.media_operation_status)
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_still_running"})
-        if operation.status != "unconfirmed":
+        if operation.media_operation_status != "unconfirmed":
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_not_verifiable"})
-        update_operation(
-            tx.session,
+        update_media_operation(
+            tx.database_write_session,
             operation_id,
             {"status": "queued", "phase": "verifying", "cancel_requested": False, "error": None},
         )
@@ -78,7 +78,7 @@ def _run_export_verification(
 ) -> None:
     try:
         with runtime.runner.acquire_storage() as binding:
-            if binding.instance_id != runtime.database.instance_id:
+            if binding.instance_id != runtime.database.library_instance_id:
                 _finish_management_operation(
                     runtime,
                     operation_id,
@@ -92,17 +92,21 @@ def _run_export_verification(
                     },
                 )
                 return
-            with runtime.database.write() as tx:
-                update_operation(tx.session, operation_id, {"status": "running", "phase": "verifying"})
-            with runtime.database.read() as session:
-                operation = get_operation(session, operation_id)
-                if operation is None or operation.kind != "export" or operation.caller_scope != caller_scope:
+            with runtime.database.open_write_transaction() as tx:
+                update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "verifying"})
+            with runtime.database.open_read_session() as session:
+                operation = get_media_operation(session, operation_id)
+                if (
+                    operation is None
+                    or operation.media_operation_kind != "export"
+                    or operation.media_operation_caller_scope != caller_scope
+                ):
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 items = [_operation_item_snapshot(item) for item in _all_items(runtime, session, operation_id)]
-                receipt = dict(operation.receipt or {})
+                receipt = dict(operation.media_operation_receipt or {})
                 asset_name = receipt.get("output_name")
                 target_asset_id = operation.target_asset_id
-                expected_count = operation.total
+                expected_count = operation.total_item_count
                 with runtime._plans_lock:
                     target = runtime._export_jobs.get(operation_id)
             if target is None or target.caller_scope != caller_scope:
@@ -193,21 +197,23 @@ def _run_export_verification(
                 "verified_bytes": verified_bytes,
                 "output_name": asset_name,
             }
-            with runtime.database.write() as tx:
-                current = get_operation(tx.session, operation_id)
-                if current is None or current.status != "running" or current.phase != "verifying":
+            with runtime.database.open_write_transaction() as tx:
+                current = get_media_operation(tx.database_write_session, operation_id)
+                if current is None or current.media_operation_status != "running" or current.media_operation_phase != "verifying":
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_verification_state_changed"})
                 for item in items:
                     item_result = {**(item.result or {}), "verified_after_restart": True}
-                    update_operation_item(tx.session, operation_id, item.item_index, {"stage": "committed", "result": item_result})
-                update_operation(
-                    tx.session,
+                    update_media_operation_item(
+                        tx.database_write_session, operation_id, item.item_index, {"stage": "committed", "result": item_result}
+                    )
+                update_media_operation(
+                    tx.database_write_session,
                     operation_id,
                     {
                         "status": "completed",
                         "phase": "finished",
                         "processed": len(items),
-                        "receipt": {**(current.receipt or {}), **result},
+                        "receipt": {**(current.media_operation_receipt or {}), **result},
                         "cleanup_pending": False,
                         "error": None,
                     },

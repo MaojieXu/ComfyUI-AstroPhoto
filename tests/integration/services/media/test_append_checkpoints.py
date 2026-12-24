@@ -7,7 +7,7 @@ from tests.support.media import create_asset_file
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models.media_operations import AssetOperationItem
+from astrophoto.database.models.media_operations import MediaOperationItemRecord
 from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput
 from astrophoto.services.media.imports import append
 from astrophoto.services.media.imports.commit import commit
@@ -19,10 +19,10 @@ from astrophoto.storage.media import publication, reading
 
 
 @pytest.fixture
-def queued_append(make_media, database, tmp_path, fits_probe, request):
+def queued_append(make_media, isolated_transaction_manager, tmp_path, fits_probe, request):
     count, batch_size = getattr(request, "param", (5, 2))
     service, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=batch_size))
-    asset_id, _, version = create_asset_file(database, service.files, media_type="sequence")
+    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files, media_type="sequence")
     sources = [tmp_path / f"extra{i}.fit" for i in range(count)]
     for source in sources:
         source.write_bytes(b"FITS-CONTENT")
@@ -40,10 +40,12 @@ def queued_append(make_media, database, tmp_path, fits_probe, request):
 
 
 @pytest.mark.parametrize(("queued_append", "count", "batches"), [((5, 2), 5, 3), ((64, 64), 64, 1)], indirect=["queued_append"])
-def test_append_writes_three_checkpoints_per_batch_and_registers_once(queued_append, database, count, batches):
+def test_append_writes_three_checkpoints_per_batch_and_registers_once(queued_append, isolated_transaction_manager, count, batches):
     service, job, op, asset_id, version = queued_append
     with (
-        patch.object(database, "write", wraps=database.write) as writes,
+        patch.object(
+            isolated_transaction_manager, "open_write_transaction", wraps=isolated_transaction_manager.open_write_transaction
+        ) as writes,
         patch.object(reading, "list_asset_entries", wraps=reading.list_asset_entries) as scans,
     ):
         job(OperationControl(Event(), Event()))
@@ -57,7 +59,7 @@ def test_append_writes_three_checkpoints_per_batch_and_registers_once(queued_app
 
 def test_registration_failure_after_flush_rolls_back_all_batches(queued_append):
     service, job, op, asset_id, version = queued_append
-    with patch.object(append, "append_sources", side_effect=ValueError("registration failed")) as register:
+    with patch.object(append, "append_asset_sources", side_effect=ValueError("registration failed")) as register:
         job(OperationControl(Event(), Event()))
     register.assert_called_once()
     assert import_receipt(service, op).status == "failed"
@@ -68,7 +70,7 @@ def test_registration_failure_after_flush_rolls_back_all_batches(queued_append):
 
 
 @pytest.mark.parametrize("failure", ["ordinary", "interruption", "replacement"])
-def test_failure_after_rename_before_publication_checkpoint(queued_append, database, failure):
+def test_failure_after_rename_before_publication_checkpoint(queued_append, isolated_transaction_manager, failure):
     service, job, op, asset_id, version = queued_append
     directory = service.files.asset_directory("sequence", "Source")
     publish = publication.publish
@@ -85,11 +87,14 @@ def test_failure_after_rename_before_publication_checkpoint(queued_append, datab
         job(OperationControl(Event(), Event()))
     expected = {"source.fit"}
     if failure != "ordinary":
-        with database.read() as session:
-            item = session.get(AssetOperationItem, (op, 2))
-            assert item.stage == "staged"
-            assert item.result["relative_key"] == service.files.asset_relative_key("sequence", "Source", "extra2.fit")
-            assert item.result["fingerprint"] == reading.inspect(service.files, item.result["relative_key"]).as_json()
+        with isolated_transaction_manager.open_read_session() as session:
+            item = session.get(MediaOperationItemRecord, (op, 2))
+            assert item.media_operation_item_stage == "staged"
+            assert item.operation_item_receipt["relative_key"] == service.files.asset_relative_key("sequence", "Source", "extra2.fit")
+            assert (
+                item.operation_item_receipt["fingerprint"]
+                == reading.inspect(service.files, item.operation_item_receipt["relative_key"]).as_json()
+            )
         if failure == "replacement":
             replacement = directory / "extra0.fit"
             replacement.write_bytes(b"replacement")

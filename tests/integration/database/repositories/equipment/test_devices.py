@@ -1,12 +1,18 @@
+"""Exercise device profile filters, batch lookups, and rename behavior."""
+
 import pytest
 
-from astrophoto.database.models import Equipment
-from astrophoto.database.repositories.equipment.devices import get_devices_by_ids, list_devices
+from astrophoto.database.models import EquipmentProfileRecord
+from astrophoto.database.repositories.equipment.devices import (
+    get_devices_by_ids,
+    get_devices_by_name_keys,
+    list_device_profile_page,
+)
 from astrophoto.domain.equipment import name_key
 
 
 @pytest.mark.parametrize(
-    ("kind", "names"),
+    ("equipment_type_value", "expected_device_names"),
     [
         ("camera", ["Main"]),
         ("primary_optics", ["镜筒"]),
@@ -15,38 +21,80 @@ from astrophoto.domain.equipment import name_key
         ("other", ["Focus"]),
     ],
 )
-def test_active_type_filter(database, catalog, kind, names):
-    with database.read() as session:
-        page = list_devices(session, equipment_type=kind)
-        assert [device.name for device in page.items] == names
-        assert page.total == len(names)
+def test_active_type_filter(
+    isolated_transaction_manager,
+    equipment_catalog_records,
+    equipment_type_value,
+    expected_device_names,
+):
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        device_profile_page = list_device_profile_page(database_read_session, device_equipment_type=equipment_type_value)
+        assert [
+            device_profile_record.equipment_profile_name for device_profile_record in device_profile_page.page_item_records
+        ] == expected_device_names
+        assert device_profile_page.matched_record_count == len(expected_device_names)
 
 
-def test_same_model_has_independent_ids_and_status(database, catalog):
-    with database.read() as session:
-        result = list_devices(session, keyword="asi2600", equipment_type="camera", status=None)
-        assert [device.id for device in result.items] == [catalog["Backup"], catalog["Main"]]
-        inactive = list_devices(session, equipment_type="camera", status="inactive")
-        assert [device.name for device in inactive.items] == ["Backup"]
+def test_same_model_has_independent_ids_and_status(isolated_transaction_manager, equipment_catalog_records):
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        matching_device_page = list_device_profile_page(
+            database_read_session,
+            search_keyword_text="asi2600",
+            device_equipment_type="camera",
+            profile_status_filter=None,
+        )
+        assert [device_profile_record.equipment_profile_id for device_profile_record in matching_device_page.page_item_records] == [
+            equipment_catalog_records["Backup"],
+            equipment_catalog_records["Main"],
+        ]
+        inactive_device_page = list_device_profile_page(
+            database_read_session,
+            device_equipment_type="camera",
+            profile_status_filter="inactive",
+        )
+        assert [device_profile_record.equipment_profile_name for device_profile_record in inactive_device_page.page_item_records] == [
+            "Backup"
+        ]
 
 
-def test_batch_lookup_preserves_inactive_and_missing_distinction(database, catalog, observe_reads):
-    with database.read() as session:
-        statements = observe_reads(session)
-        assert get_devices_by_ids(session, []) == {}
-        assert not statements
-        ids = [catalog[name] for name in ("Main", "Backup", "A", "B")]
-        devices = get_devices_by_ids(session, [*ids, 99999])
-        assert set(devices) == set(ids)
-        assert devices[catalog["Backup"]].status == "inactive"
-        assert len(statements) == 1
+def test_batch_lookup_preserves_inactive_and_missing_distinction(
+    isolated_transaction_manager,
+    equipment_catalog_records,
+    business_read_observations,
+):
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        observed_statement_list = business_read_observations(database_read_session)
+        assert get_devices_by_ids(database_read_session, []) == {}
+        assert get_devices_by_name_keys(database_read_session, []) == {}
+        assert not observed_statement_list
+        selected_equipment_ids = [equipment_catalog_records[selected_device_name] for selected_device_name in ("Main", "Backup", "A", "B")]
+        resolved_device_records = get_devices_by_ids(database_read_session, [*selected_equipment_ids, 99999])
+        assert set(resolved_device_records) == set(selected_equipment_ids)
+        assert resolved_device_records[equipment_catalog_records["Backup"]].equipment_profile_status == "inactive"
+        assert len(observed_statement_list) == 1
+        resolved_name_records = get_devices_by_name_keys(
+            database_read_session,
+            [name_key("Main"), name_key("Backup"), name_key("Missing device")],
+        )
+        assert set(resolved_name_records) == {
+            name_key("Main"),
+            name_key("Backup"),
+        }
+        assert resolved_name_records[name_key("Backup")].equipment_profile_status == "inactive"
+        assert len(observed_statement_list) == 2
 
 
-def test_rename_uses_current_display_key(database, catalog):
-    with database.write() as tx:
-        item = tx.session.get(Equipment, catalog["Main"])
-        item.name = "Straße  Main"
-        item.name_key = name_key(item.name)
-    with database.read() as session:
-        assert list_devices(session, keyword="  STRASSE  main ").items[0].id == catalog["Main"]
-        assert list_devices(session, keyword="strasse main").total == 0
+def test_rename_uses_current_display_key(isolated_transaction_manager, equipment_catalog_records):
+    with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+        updated_device_record = database_write_transaction.database_write_session.get(
+            EquipmentProfileRecord, equipment_catalog_records["Main"]
+        )
+        updated_device_record.equipment_profile_name = "Straße  Main"
+        updated_device_record.equipment_name_key = name_key(updated_device_record.equipment_profile_name)
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        renamed_device_page = list_device_profile_page(database_read_session, search_keyword_text="  STRASSE  main ")
+        assert renamed_device_page.page_item_records[0].equipment_profile_id == equipment_catalog_records["Main"]
+        empty_device_page = list_device_profile_page(database_read_session, search_keyword_text="strasse main")
+        assert empty_device_page.matched_record_count == 0
+        assert empty_device_page.page_item_records == []
+        assert empty_device_page.next_page_cursor is None

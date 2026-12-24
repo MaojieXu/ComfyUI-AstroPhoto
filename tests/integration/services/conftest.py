@@ -19,8 +19,10 @@ def asset_files(tmp_path):
 
 
 @pytest.fixture
-def asset_service(database, asset_files):
-    return AssetService(database, AssetTokens("asset-service-test", database.instance_id), asset_files)
+def asset_service(isolated_transaction_manager, asset_files):
+    return AssetService(
+        isolated_transaction_manager, AssetTokens("asset-service-test", isolated_transaction_manager.library_instance_id), asset_files
+    )
 
 
 class InlineRunner:
@@ -31,7 +33,7 @@ class InlineRunner:
 
     @contextmanager
     def acquire_storage(self):
-        yield StorageBinding(self.database.instance_id, object())
+        yield StorageBinding(self.database.library_instance_id, object())
 
     def submit(self, operation_id, work):
         self.jobs[operation_id] = work
@@ -41,12 +43,12 @@ class InlineRunner:
 
 
 @pytest.fixture
-def make_media(database, asset_service, asset_files):
+def make_media(isolated_transaction_manager, asset_service, asset_files):
     def create(settings=None):
         settings = settings or RuntimeMediaSettings()
-        runner = InlineRunner(database, settings)
+        runner = InlineRunner(isolated_transaction_manager, settings)
         service = MediaRuntime(
-            database=database,
+            database=isolated_transaction_manager,
             assets=asset_service,
             files=asset_files,
             runner=runner,

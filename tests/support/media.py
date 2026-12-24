@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from astrophoto.database.models.assets import Asset, ManagedFile
+from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.domain.equipment import name_key
 from astrophoto.schemas.media import MediaImportInput, UploadSource, UploadSourceItem
 from astrophoto.services.media.imports.uploads import begin_upload, finish_upload
@@ -19,44 +19,46 @@ def create_asset_file(database, files, *, media_type="image", name="Source", fil
     directory = media_directories.create_asset_directory(files, media_type, name)
     (directory / filename).write_bytes(b"FITS-CONTENT")
     identity = media_reading.inspect(files, files.asset_relative_key(media_type, name, filename))
-    with database.write() as tx:
-        asset = Asset(
-            media_type=media_type,
-            origin="imported",
-            name=name,
-            name_key=name_key(name),
-            role="capture",
-            frame_type="light",
-            is_calibrated=False,
-            target="M31",
-            exposure_s=300.0,
+    with database.open_write_transaction() as tx:
+        asset = MediaAssetRecord(
+            asset_media_type=media_type,
+            media_asset_origin="imported",
+            media_asset_name=name,
+            asset_name_key=name_key(name),
+            media_asset_role="capture",
+            asset_frame_type="light",
+            is_asset_calibrated=False,
+            media_asset_target="M31",
+            asset_exposure_seconds=300.0,
         )
-        tx.session.add(asset)
-        tx.session.flush()
-        tx.session.add(
-            ManagedFile(
-                asset_id=asset.id,
-                position=0,
-                original_filename=filename,
-                stored_filename=filename,
+        tx.database_write_session.add(asset)
+        tx.database_write_session.flush()
+        tx.database_write_session.add(
+            ManagedFileRecord(
+                media_asset_id=asset.media_asset_id,
+                managed_file_position=0,
+                managed_file_original_filename=filename,
+                managed_file_stored_filename=filename,
                 stored_name_key=filename.casefold(),
-                file_format="fits",
-                size_bytes=identity.size_bytes,
-                width=2,
-                height=2,
-                channels=1,
-                pixel_representation="mono",
-                bit_depth=16,
-                sample_type="int16",
-                registered_fingerprint=identity.as_json(),
-                media_properties={"hdu_count": 1},
-                conversion={"source_format": "fits", "conversion_method": "copy"},
+                managed_file_format="fits",
+                managed_file_size_bytes=identity.size_bytes,
+                image_width_pixels=2,
+                image_height_pixels=2,
+                image_channel_count=1,
+                managed_file_pixel_representation="mono",
+                managed_file_bit_depth=16,
+                managed_file_sample_type="int16",
+                managed_file_registered_fingerprint=identity.as_json(),
+                managed_file_media_properties={"hdu_count": 1},
+                managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
             )
         )
-        tx.session.flush()
-        asset_id = asset.id
-        file_id = tx.session.scalar(select(ManagedFile.id).where(ManagedFile.asset_id == asset.id))
-        version = asset.row_version
+        tx.database_write_session.flush()
+        asset_id = asset.media_asset_id
+        file_id = tx.database_write_session.scalar(
+            select(ManagedFileRecord.managed_file_id).where(ManagedFileRecord.media_asset_id == asset.media_asset_id)
+        )
+        version = asset.asset_row_version
     return asset_id, file_id, version
 
 
@@ -67,29 +69,33 @@ def create_two_frame_sequence(database, service):
     second_path = directory / "second.fit"
     second_path.write_bytes(b"SECOND-FRAME")
     identity = media_reading.inspect(service.files, service.files.asset_relative_key("sequence", "Source", second_path.name))
-    with database.write() as tx:
-        tx.session.add(
-            ManagedFile(
-                asset_id=asset_id,
-                position=1,
-                original_filename=second_path.name,
-                stored_filename=second_path.name,
+    with database.open_write_transaction() as tx:
+        tx.database_write_session.add(
+            ManagedFileRecord(
+                media_asset_id=asset_id,
+                managed_file_position=1,
+                managed_file_original_filename=second_path.name,
+                managed_file_stored_filename=second_path.name,
                 stored_name_key=second_path.name.casefold(),
-                file_format="fits",
-                size_bytes=identity.size_bytes,
-                width=2,
-                height=2,
-                channels=1,
-                pixel_representation="mono",
-                bit_depth=16,
-                sample_type="int16",
-                registered_fingerprint=identity.as_json(),
-                media_properties={"hdu_count": 1},
-                conversion={"source_format": "fits", "conversion_method": "copy"},
+                managed_file_format="fits",
+                managed_file_size_bytes=identity.size_bytes,
+                image_width_pixels=2,
+                image_height_pixels=2,
+                image_channel_count=1,
+                managed_file_pixel_representation="mono",
+                managed_file_bit_depth=16,
+                managed_file_sample_type="int16",
+                managed_file_registered_fingerprint=identity.as_json(),
+                managed_file_media_properties={"hdu_count": 1},
+                managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
             )
         )
-        tx.session.flush()
-        second_file_id = tx.session.scalar(select(ManagedFile.id).where(ManagedFile.asset_id == asset_id, ManagedFile.position == 1))
+        tx.database_write_session.flush()
+        second_file_id = tx.database_write_session.scalar(
+            select(ManagedFileRecord.managed_file_id).where(
+                ManagedFileRecord.media_asset_id == asset_id, ManagedFileRecord.managed_file_position == 1
+            )
+        )
     return asset_id, first_file_id, second_file_id, version, second_path
 
 

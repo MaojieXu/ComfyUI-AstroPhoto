@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.models.media_operations import AssetOperation, AssetOperationItem
+from ....database.models.media_operations import MediaOperationItemRecord, MediaOperationRecord
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import UploadReceipt, UploadSource
 from ....storage.media import uploads as media_uploads
@@ -54,11 +54,16 @@ def _protected_uploads(runtime: MediaRuntime) -> set[str]:
         for entry in plan.entries
         if entry.upload_id
     }
-    with runtime.database.read() as session:
+    with runtime.database.open_read_session() as session:
         rows = session.execute(
-            select(AssetOperationItem.intent, AssetOperationItem.error, AssetOperation.status, AssetOperation.error)
-            .join(AssetOperation, AssetOperation.id == AssetOperationItem.operation_id)
-            .where(AssetOperation.kind == "import", AssetOperation.status != "completed")
+            select(
+                MediaOperationItemRecord.media_operation_item_intent,
+                MediaOperationItemRecord.media_operation_item_error,
+                MediaOperationRecord.media_operation_status,
+                MediaOperationRecord.media_operation_error,
+            )
+            .join(MediaOperationRecord, MediaOperationRecord.media_operation_id == MediaOperationItemRecord.media_operation_id)
+            .where(MediaOperationRecord.media_operation_kind == "import", MediaOperationRecord.media_operation_status != "completed")
         )
         for intent, failure, status, error in rows:
             key = (intent or {}).get("upload_key")

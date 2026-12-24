@@ -10,7 +10,7 @@ from uuid import uuid4
 from .core.concurrency import run_blocking_work
 from .core.config import RuntimeAppSettings
 from .core.logging import RuntimeLogHandler, configure_runtime_logging, write_fallback_message
-from .database.session import ChangeScope, Database
+from .database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
 from .services import Services, build_services
@@ -33,10 +33,10 @@ class Application[T]:
         *,
         trusted_local: bool,
         image_demo: bool = False,
-        services: Callable[[Database, StorageLayout], T] | None = None,
+        services: Callable[[DatabaseTransactionManager, StorageLayout], T] | None = None,
         listener: Listener | None = None,
         environment: Environment | None = None,
-        publish_change: Callable[[str, str, ChangeScope], None] | None = None,
+        publish_change: Callable[[str, str, DatabaseChangeScope], None] | None = None,
     ) -> None:
         """Bind the host services without acquiring storage until startup."""
         self._settings = settings

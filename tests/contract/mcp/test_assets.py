@@ -100,17 +100,30 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
 
 
 def test_search_default_limit_and_sort_across_pages(tmp_path):
-    from astrophoto.database.models.assets import Asset
+    from astrophoto.database.models.assets import MediaAssetRecord
 
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            with app.storage.acquire() as binding, binding.services.media.database.write() as tx:
+            with app.storage.acquire() as binding, binding.services.media.database.open_write_transaction() as tx:
                 for i in range(11):
                     name = f"frame-{i:02}"
-                    tx.session.add(Asset(name=name, name_key=name, media_type="image", role="capture", origin="imported"))
-                tx.session.flush()
-                row = tx.session.query(Asset).filter_by(name="frame-00").one()
-                row.exposure_s, row.gain, row.temperature_c, row.bin = 0.05, 0, -10, 2
+                    tx.database_write_session.add(
+                        MediaAssetRecord(
+                            media_asset_name=name,
+                            asset_name_key=name,
+                            asset_media_type="image",
+                            media_asset_role="capture",
+                            media_asset_origin="imported",
+                        )
+                    )
+                tx.database_write_session.flush()
+                row = tx.database_write_session.query(MediaAssetRecord).filter_by(media_asset_name="frame-00").one()
+                row.asset_exposure_seconds, row.media_asset_gain, row.sensor_temperature_celsius, row.sensor_binning_factor = (
+                    0.05,
+                    0,
+                    -10,
+                    2,
+                )
             filters = {"gain": 0, "temperature_c": -10, "exposure_s": 0.05, "bin": 2}
             for operation in ("asset_search", "asset_statistics"):
                 args = filters if operation == "asset_statistics" else {**filters, "sort": "gain", "view": "summary"}
@@ -133,26 +146,33 @@ def test_search_default_limit_and_sort_across_pages(tmp_path):
 
 
 def test_equipment_names_use_one_read_and_reject_duplicates_before_lookup(tmp_path, monkeypatch):
-    from astrophoto.database.models import Equipment, EquipmentSetup
-    from astrophoto.database.session import Database
+    from astrophoto.database.connection.transactions import DatabaseTransactionManager
+    from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupRecord
     from astrophoto.mcp.operations.media import FlatMediaImportInput
     from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery
 
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            with app.storage.acquire() as binding, binding.services.assets.database.write() as tx:
+            with app.storage.acquire() as binding, binding.services.assets.database.open_write_transaction() as tx:
                 for key, role in (("cam", "camera"), ("scope", "primary_optics"), ("ha", "filter"), ("o3", "filter")):
-                    tx.session.add(Equipment(name=key, name_key=key, equipment_type=role, product_name=key))
-                tx.session.add(EquipmentSetup(name="rig", name_key="rig"))
+                    tx.database_write_session.add(
+                        EquipmentProfileRecord(
+                            equipment_profile_name=key,
+                            equipment_name_key=key,
+                            equipment_profile_equipment_type=role,
+                            equipment_profile_product_name=key,
+                        )
+                    )
+                tx.database_write_session.add(EquipmentSetupRecord(equipment_profile_name="rig", equipment_name_key="rig"))
 
             reads = []
-            read = Database.read
+            read = DatabaseTransactionManager.open_read_session
 
             def counted(database):
                 reads.append(database)
                 return read(database)
 
-            monkeypatch.setattr(Database, "read", counted)
+            monkeypatch.setattr(DatabaseTransactionManager, "open_read_session", counted)
             for name in ("asset_search", "asset_statistics"):
                 await failure(client, "call_tool", {"name": name, "arguments": {"filters": ["Ha", "ha"]}}, "INVALID_REQUEST")
             assert not reads

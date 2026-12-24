@@ -13,7 +13,7 @@ from tests.support.nodes.canvas import bind_canvas, resource_app, write_frame
 from tests.support.nodes.resources import collect_folder, collect_image, extract_files, file_source, folder_source, resource_entries
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.database.models.assets import Asset, ManagedFile
+from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import RetryImportInput
 from astrophoto.services.media.imports.retry import retry_import
 from astrophoto.services.media.receipts import import_receipt
@@ -87,8 +87,8 @@ def _assert_invalid_imports_leave_library_empty(run, first, selection, media):
             catalog = json.dumps({"catalog": {"name": "Invalid", "role": role}})
             with pytest.raises(ValueError, match="Edit import settings"):
                 run(node_id, prompt_id="invalid", source=refs, catalog=catalog)
-    with media.database.read() as db:
-        assert list(db.scalars(select(Asset))) == []
+    with media.database.open_read_session() as db:
+        assert list(db.scalars(select(MediaAssetRecord))) == []
 
 
 def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path):
@@ -154,20 +154,34 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                 for job in (operation, single, default_image, intermediate):
                     outcome = import_receipt(media, job)
                     assert outcome.status == "completed", outcome
-                with media.database.write() as tx:
-                    seq = tx.session.scalar(select(Asset).where(Asset.name == "Sequence"))
-                    assert seq and seq.origin == "workflow" and seq.role == "intermediate"
-                    assert tx.session.scalar(select(Asset.role).where(Asset.name == "Stage")) == "intermediate"
-                    assert tx.session.scalar(select(Asset.role).where(Asset.name == "Result")) == "result"
-                    frames = list(
-                        tx.session.scalars(select(ManagedFile).where(ManagedFile.asset_id == seq.id).order_by(ManagedFile.position))
+                with media.database.open_write_transaction() as tx:
+                    seq = tx.database_write_session.scalar(select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Sequence"))
+                    assert seq and seq.media_asset_origin == "workflow" and seq.media_asset_role == "intermediate"
+                    assert (
+                        tx.database_write_session.scalar(
+                            select(MediaAssetRecord.media_asset_role).where(MediaAssetRecord.media_asset_name == "Stage")
+                        )
+                        == "intermediate"
                     )
-                    assert [frame.original_filename for frame in frames] == ["B.fits", "A.fits"]
-                    frames[0].excluded = True
-                    identity = seq.id
-                    remaining = frames[1].stored_filename
-                    master = tx.session.scalar(select(Asset).where(Asset.name == "Master"))
-                    assert master and master.role == "master" and master.frame_type == "dark"
+                    assert (
+                        tx.database_write_session.scalar(
+                            select(MediaAssetRecord.media_asset_role).where(MediaAssetRecord.media_asset_name == "Result")
+                        )
+                        == "result"
+                    )
+                    frames = list(
+                        tx.database_write_session.scalars(
+                            select(ManagedFileRecord)
+                            .where(ManagedFileRecord.media_asset_id == seq.media_asset_id)
+                            .order_by(ManagedFileRecord.managed_file_position)
+                        )
+                    )
+                    assert [frame.managed_file_original_filename for frame in frames] == ["B.fits", "A.fits"]
+                    frames[0].is_file_excluded = True
+                    identity = seq.media_asset_id
+                    remaining = frames[1].managed_file_stored_filename
+                    master = tx.database_write_session.scalar(select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Master"))
+                    assert master and master.media_asset_role == "master" and master.asset_frame_type == "dark"
                 assert [member.name for member in source_members(media, f"asset:{binding.instance_id}:{identity}", True)] == [remaining]
         finally:
             release.set()

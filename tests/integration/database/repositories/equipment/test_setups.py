@@ -1,13 +1,19 @@
+"""Exercise setup search, member loading, and membership replacement behavior."""
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from astrophoto.database.models import Equipment, EquipmentSetup
-from astrophoto.database.repositories.equipment.setups import list_setups, load_setup_members, replace_setup_members
+from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupRecord
+from astrophoto.database.repositories.equipment.setups import (
+    list_setup_profile_page,
+    load_setup_members,
+    replace_setup_members,
+)
 from astrophoto.domain.equipment import name_key
 
 
 @pytest.mark.parametrize(
-    ("keyword", "names"),
+    ("search_keyword_value", "expected_setup_names"),
     [
         ("zULu", ["Zulu"]),
         ("main", ["Zulu"]),
@@ -18,65 +24,151 @@ from astrophoto.domain.equipment import name_key
         ("private note", []),
     ],
 )
-def test_search_counts_parents_and_includes_inactive_members(database, catalog, keyword, names):
-    with database.read() as session:
-        page = list_setups(session, keyword=keyword)
-        assert page.total == len(names)
-        assert [item.name for item in page.items] == names
+def test_search_counts_parents_and_includes_inactive_members(
+    isolated_transaction_manager,
+    equipment_catalog_records,
+    search_keyword_value,
+    expected_setup_names,
+):
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        setup_profile_page = list_setup_profile_page(database_read_session, search_keyword_text=search_keyword_value)
+        assert setup_profile_page.matched_record_count == len(expected_setup_names)
+        assert [
+            setup_profile_record.equipment_profile_name for setup_profile_record in setup_profile_page.page_item_records
+        ] == expected_setup_names
 
 
-def test_filtered_page_keeps_unmatched_members_in_role_order(database, catalog):
-    with database.read() as session:
-        page = list_setups(session, keyword="ASI2600", direction="asc", limit=1)
-        assert page.total == 2 and page.items[0].name == "Zulu"
-        members = load_setup_members(session, [page.items[0].id])[catalog["Zulu"]]
-        assert [m.name for m in members] == ["Main", "镜筒", "B", "A", "Ha", "SII", "Focus"]
-        assert [m.position for m in members] == [0, 0, 0, 1, 0, 1, 0]
-        assert members[5].status == "inactive"
-        second = list_setups(session, keyword="ASI2600", direction="asc", after=page.next_key, limit=1)
-        assert second.total == 2 and second.items[0].name == "Gamma" and second.next_key is None
-        assert list_setups(session, keyword="Main", status="inactive").items[0].name == "Alpha"
+def test_filtered_page_keeps_unmatched_members_in_role_order(isolated_transaction_manager, equipment_catalog_records):
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        filtered_setup_page = list_setup_profile_page(
+            database_read_session,
+            search_keyword_text="ASI2600",
+            profile_sort_direction="asc",
+            requested_page_item_count=1,
+        )
+        assert filtered_setup_page.matched_record_count == 2
+        first_setup_record = filtered_setup_page.page_item_records[0]
+        assert first_setup_record.equipment_profile_name == "Zulu"
+        setup_member_records = load_setup_members(
+            database_read_session,
+            [first_setup_record.equipment_profile_id],
+        )[equipment_catalog_records["Zulu"]]
+        assert [setup_member_record.member_display_name for setup_member_record in setup_member_records] == [
+            "Main",
+            "镜筒",
+            "B",
+            "A",
+            "Ha",
+            "SII",
+            "Focus",
+        ]
+        assert [setup_member_record.member_position_index for setup_member_record in setup_member_records] == [0, 0, 0, 1, 0, 1, 0]
+        assert setup_member_records[5].member_profile_status == "inactive"
+        second_setup_page = list_setup_profile_page(
+            database_read_session,
+            search_keyword_text="ASI2600",
+            profile_sort_direction="asc",
+            after_page_cursor=filtered_setup_page.next_page_cursor,
+            requested_page_item_count=1,
+        )
+        assert second_setup_page.matched_record_count == 2
+        assert second_setup_page.page_item_records[0].equipment_profile_name == "Gamma"
+        assert second_setup_page.next_page_cursor is None
+        inactive_setup_page = list_setup_profile_page(
+            database_read_session,
+            search_keyword_text="Main",
+            profile_status_filter="inactive",
+        )
+        assert inactive_setup_page.page_item_records[0].equipment_profile_name == "Alpha"
 
 
-def test_member_rename_updates_search_and_projection(database, catalog):
-    with database.write() as tx:
-        camera = tx.session.get(Equipment, catalog["Main"])
-        camera.name = "New camera"
-        camera.name_key = name_key(camera.name)
-    with database.read() as session:
-        assert list_setups(session, keyword="Main", status=None).total == 0
-        assert list_setups(session, keyword="new camera", status=None).total == 2
-        assert load_setup_members(session, [catalog["Zulu"]])[catalog["Zulu"]][0].name == "New camera"
+def test_member_rename_updates_search_and_projection(isolated_transaction_manager, equipment_catalog_records):
+    with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+        camera_profile_record = database_write_transaction.database_write_session.get(
+            EquipmentProfileRecord, equipment_catalog_records["Main"]
+        )
+        camera_profile_record.equipment_profile_name = "New camera"
+        camera_profile_record.equipment_name_key = name_key(camera_profile_record.equipment_profile_name)
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        missing_setup_page = list_setup_profile_page(
+            database_read_session,
+            search_keyword_text="Main",
+            profile_status_filter=None,
+        )
+        assert missing_setup_page.matched_record_count == 0
+        renamed_setup_page = list_setup_profile_page(
+            database_read_session,
+            search_keyword_text="new camera",
+            profile_status_filter=None,
+        )
+        assert renamed_setup_page.matched_record_count == 2
+        renamed_setup_members = load_setup_members(database_read_session, [equipment_catalog_records["Zulu"]])[
+            equipment_catalog_records["Zulu"]
+        ]
+        assert renamed_setup_members[0].member_display_name == "New camera"
 
 
-def test_replace_only_requested_roles_and_clear_an_empty_role(database, catalog):
-    group = catalog["Zulu"]
-    with database.write() as tx:
-        replace_setup_members(tx.session, group, {"optical_accessory": [catalog["A"], catalog["B"]], "filter": []})
-        replace_setup_members(tx.session, group, {})
-        current = load_setup_members(tx.session, [group])[group]
-        assert [m.name for m in current] == ["Main", "镜筒", "A", "B", "Focus"]
-        assert [m.position for m in current[2:4]] == [0, 1]
-    with database.read() as session:
-        assert load_setup_members(session, [group])[group] == current
-        assert list_setups(session, keyword="Retired").total == 0
-        assert session.get(Equipment, catalog["SII"]) is not None
+def test_replace_only_requested_roles_and_clear_an_empty_role(isolated_transaction_manager, equipment_catalog_records):
+    target_setup_id = equipment_catalog_records["Zulu"]
+    with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+        replace_setup_members(
+            database_write_transaction.database_write_session,
+            target_setup_id,
+            {
+                "optical_accessory": [
+                    equipment_catalog_records["A"],
+                    equipment_catalog_records["B"],
+                ],
+                "filter": [],
+            },
+        )
+        replace_setup_members(database_write_transaction.database_write_session, target_setup_id, {})
+        current_setup_members = load_setup_members(database_write_transaction.database_write_session, [target_setup_id])[target_setup_id]
+        assert [setup_member_record.member_display_name for setup_member_record in current_setup_members] == [
+            "Main",
+            "镜筒",
+            "A",
+            "B",
+            "Focus",
+        ]
+        assert [setup_member_record.member_position_index for setup_member_record in current_setup_members[2:4]] == [0, 1]
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        assert load_setup_members(database_read_session, [target_setup_id])[target_setup_id] == current_setup_members
+        retired_setup_page = list_setup_profile_page(database_read_session, search_keyword_text="Retired")
+        assert retired_setup_page.matched_record_count == 0
+        assert database_read_session.get(EquipmentProfileRecord, equipment_catalog_records["SII"]) is not None
 
 
-def test_failed_insert_restores_all_replaced_roles_and_parent(database, catalog):
-    group = catalog["Zulu"]
-    with database.read() as session:
-        before = load_setup_members(session, [group])
-    with pytest.raises(IntegrityError), database.write() as tx:
-        tx.session.get(EquipmentSetup, group).row_version += 1
-        replace_setup_members(tx.session, group, {"filter": [catalog["Ha"]], "optical_accessory": [catalog["A"], catalog["A"]]})
-    with database.read() as session:
-        assert load_setup_members(session, [group]) == before
-        assert session.get(EquipmentSetup, group).row_version == 1
+def test_failed_insert_restores_all_replaced_roles_and_parent(isolated_transaction_manager, equipment_catalog_records):
+    target_setup_id = equipment_catalog_records["Zulu"]
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        original_setup_members = load_setup_members(database_read_session, [target_setup_id])
+    with (
+        pytest.raises(IntegrityError),
+        isolated_transaction_manager.open_write_transaction() as database_write_transaction,
+    ):
+        database_write_transaction.database_write_session.get(
+            EquipmentSetupRecord,
+            target_setup_id,
+        ).profile_row_version += 1
+        replace_setup_members(
+            database_write_transaction.database_write_session,
+            target_setup_id,
+            {
+                "filter": [equipment_catalog_records["Ha"]],
+                "optical_accessory": [
+                    equipment_catalog_records["A"],
+                    equipment_catalog_records["A"],
+                ],
+            },
+        )
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        assert load_setup_members(database_read_session, [target_setup_id]) == original_setup_members
+        assert database_read_session.get(EquipmentSetupRecord, target_setup_id).profile_row_version == 1
 
 
-def test_empty_page_needs_no_member_query(database, observe_reads):
-    with database.read() as session:
-        statements = observe_reads(session)
-        assert load_setup_members(session, []) == {}
-        assert not statements
+def test_empty_page_needs_no_member_query(isolated_transaction_manager, business_read_observations):
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        observed_statement_list = business_read_observations(database_read_session)
+        assert load_setup_members(database_read_session, []) == {}
+        assert not observed_statement_list

@@ -11,9 +11,9 @@ from tests.support.media import create_asset_file
 from astrophoto.api.registry import build_routes
 from astrophoto.core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS
 from astrophoto.core.errors.catalog import ApplicationErrorCode
-from astrophoto.database.models import Asset
-from astrophoto.database.postgres.cluster import Cluster
-from astrophoto.database.postgres.credentials import CredentialStore
+from astrophoto.database.models import MediaAssetRecord
+from astrophoto.database.postgres.cluster import PostgresServerController
+from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.storage.library.layout import StorageLayout
 from astrophoto.storage.library.postgres import validate_postgres
 
@@ -29,16 +29,18 @@ async def library(root):
 def _legacy_database(root):
     """Connect as administrator without validating a deliberately invalid schema."""
     layout = StorageLayout(root.resolve())
-    store = CredentialStore()
+    store = PostgresCredentialStore()
     identity = validate_postgres(layout)
-    credentials = store.load(identity, layout.postgres)
-    cluster = Cluster(layout.postgres, layout.postgres_logs, RUNTIME_DEFAULT_POSTGRES_SETTINGS)
-    cluster.start()
+    credentials = store.load_postgres_credentials(identity, layout.postgres)
+    cluster = PostgresServerController(layout.postgres, layout.postgres_logs, RUNTIME_DEFAULT_POSTGRES_SETTINGS)
+    cluster.start_postgres_server()
     try:
-        with cluster.connect(credentials.admin, admin=True, database="astrophoto") as db:
+        with cluster.connect_postgres_database(
+            credentials.database_administrator_password, is_administrator_login=True, target_database_name="astrophoto"
+        ) as db:
             yield db
     finally:
-        cluster.stop()
+        cluster.stop_postgres_server()
 
 
 def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path):
@@ -61,11 +63,11 @@ def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path
                 media = binding.services.media
                 for index, (frame, role) in enumerate(frames):
                     key, _, _ = create_asset_file(media.database, media.files, name=f"Frame {index}")
-                    with media.database.write() as tx:
-                        row = tx.session.get(Asset, key)
-                        row.frame_type, row.role = frame, role
+                    with media.database.open_write_transaction() as tx:
+                        row = tx.database_write_session.get(MediaAssetRecord, key)
+                        row.asset_frame_type, row.media_asset_role = frame, role
                         if index < len(frames) - 1:
-                            row.camera_id = camera["id"]
+                            row.media_asset_camera_id = camera["id"]
             filters = {"camera_id": camera["id"], "frame_type": "dark,flat,bias,dark_flat", "role": "master,capture"}
             stats = await send("GET", "/assets/statistics", params={**filters, "group_by": "frame_type_role"})
             assert {(g["frame_type"], g["role"]): g["asset_count"] for g in stats["groups"]} == {
@@ -109,7 +111,7 @@ def test_library_rejects_legacy_project_tables_without_modifying_asset_reference
             db.execute("CREATE TABLE project_folders (id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id))")
             db.execute(
                 "CREATE TABLE project_assets (folder_id INTEGER REFERENCES project_folders(id), "
-                "asset_id INTEGER REFERENCES assets(id) ON DELETE CASCADE)"
+                "asset_id INTEGER REFERENCES assets(media_asset_id) ON DELETE CASCADE)"
             )
             db.execute("INSERT INTO projects (id) VALUES (1)")
             db.execute("INSERT INTO project_folders (id, project_id) VALUES (1, 1)")
@@ -117,7 +119,7 @@ def test_library_rejects_legacy_project_tables_without_modifying_asset_reference
         async with application(tmp_path) as app:
             assert app.storage.snapshot() == ("unavailable", None, ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH.value)
         with _legacy_database(tmp_path) as db:
-            assert db.execute("SELECT id FROM assets WHERE id = %s", (asset_id,)).fetchone() == (asset_id,)
+            assert db.execute("SELECT media_asset_id FROM assets WHERE media_asset_id = %s", (asset_id,)).fetchone() == (asset_id,)
             assert db.execute("SELECT asset_id FROM project_assets").fetchone() == (asset_id,)
 
     asyncio.run(exercise())

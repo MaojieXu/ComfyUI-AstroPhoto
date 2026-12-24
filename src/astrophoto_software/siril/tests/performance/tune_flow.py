@@ -9,7 +9,7 @@ from astropy.io import fits
 from import_flow import here, launch, root, workspace
 from perf_tree import cli, read, save
 from PIL import Image
-from tests.support.postgres import connection as inspect_library
+from tests.support.postgres import open_postgres_connection as inspect_library
 
 name = "siril-rgb-tune"
 objectives = {"latency"}
@@ -80,7 +80,7 @@ def recover(folder, expanded):
     data = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
     with inspect_library(data) as db:
         count = db.execute("select count(*) from assets").fetchone()[0]
-        status = db.execute("select status from asset_operations where kind='import'").fetchall()
+        status = db.execute("select media_operation_status from asset_operations where media_operation_kind='import'").fetchall()
 
     (matrix,) = data.rglob("*.npy")
     raw = np.load(matrix, mmap_mode="r")

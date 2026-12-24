@@ -7,7 +7,7 @@ from astropy.io import fits
 from sqlalchemy import select
 from tests.support.media import create_asset_file, create_two_frame_sequence, mark_unconfirmed
 
-from astrophoto.database.models.assets import Asset, ManagedFile
+from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.assets import DeleteInput
 from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput, RepairInput
 from astrophoto.services.media.deletion import delete, deletion_impact
@@ -26,9 +26,9 @@ from astrophoto.storage.media import staging as media_staging
 
 
 @pytest.mark.parametrize(("unconfirmed", "conflict"), [(False, False), (True, False), (True, True)])
-def test_startup_recovery_restores_an_uncommitted_asset_delete_stage(make_media, database, unconfirmed, conflict):
+def test_startup_recovery_restores_an_uncommitted_asset_delete_stage(make_media, isolated_transaction_manager, unconfirmed, conflict):
     service, _runner = make_media()
-    asset_id, _file_id, version = create_asset_file(database, service.files)
+    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     impact = deletion_impact(service, asset_id)
     request = DeleteInput(
         expected_version=version,
@@ -67,9 +67,9 @@ def test_startup_recovery_restores_an_uncommitted_asset_delete_stage(make_media,
 
 
 @pytest.mark.parametrize("conflict", [False, True])
-def test_startup_recovery_restores_unconfirmed_frame_delete_without_cleanup_flag(make_media, database, conflict):
+def test_startup_recovery_restores_unconfirmed_frame_delete_without_cleanup_flag(make_media, isolated_transaction_manager, conflict):
     service, _runner = make_media()
-    asset_id, file_id, _, version, second_path = create_two_frame_sequence(database, service)
+    asset_id, file_id, _, version, second_path = create_two_frame_sequence(isolated_transaction_manager, service)
     impact = frame_deletion_impact(service, asset_id, file_id)
     request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="interrupted-frame-delete")
     accepted = delete_frame(service, asset_id, file_id, request)
@@ -99,14 +99,14 @@ def test_startup_recovery_restores_unconfirmed_frame_delete_without_cleanup_flag
     assert not media_deletions.staged_file_exists(service.files, stage_key)
     assert second_path.read_bytes() == b"SECOND-FRAME"
     assert frame_deletion_impact(service, asset_id, file_id).allowed
-    with database.read() as session:
-        assert session.get(Asset, asset_id).row_version == version
-        assert session.get(ManagedFile, file_id).position == 0
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.get(MediaAssetRecord, asset_id).asset_row_version == version
+        assert session.get(ManagedFileRecord, file_id).managed_file_position == 0
 
 
-def test_startup_recovery_finishes_asset_delete_cleanup_after_database_commit(make_media, database, monkeypatch):
+def test_startup_recovery_finishes_asset_delete_cleanup_after_database_commit(make_media, isolated_transaction_manager, monkeypatch):
     service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(database, service.files)
+    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     impact = deletion_impact(service, asset_id)
     request = DeleteInput(
         expected_version=version,
@@ -137,9 +137,11 @@ def test_startup_recovery_finishes_asset_delete_cleanup_after_database_commit(ma
 
 
 @pytest.mark.parametrize("unconfirmed", [False, True])
-def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(make_media, database, tmp_path, unconfirmed):
+def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(
+    make_media, isolated_transaction_manager, tmp_path, unconfirmed
+):
     service, runner = make_media()
-    asset_id, file_id, version = create_asset_file(database, service.files)
+    asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
     target = service.files.asset_directory("image", "Source") / "source.fit"
     target.unlink()
     backup = tmp_path / "repair-restart.fit"
@@ -160,21 +162,21 @@ def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(m
 
     recover_startup(service)
 
-    with database.read() as session:
-        asset = session.get(Asset, asset_id)
-        media_file = session.get(ManagedFile, file_id)
-        row_version = asset.row_version
-        registered_fingerprint = dict(media_file.registered_fingerprint)
+    with isolated_transaction_manager.open_read_session() as session:
+        asset = session.get(MediaAssetRecord, asset_id)
+        media_file = session.get(ManagedFileRecord, file_id)
+        row_version = asset.asset_row_version
+        registered_fingerprint = dict(media_file.managed_file_registered_fingerprint)
     assert row_version == version + 1
     assert registered_fingerprint == published.as_json()
     assert np.array_equal(fits.getdata(target), pixels)
     assert operation_detail(service, accepted.operation_id).status == "completed"
 
 
-def test_startup_recovery_removes_an_uncommitted_published_sequence_append(make_media, database, tmp_path, fits_probe):
+def test_startup_recovery_removes_an_uncommitted_published_sequence_append(make_media, isolated_transaction_manager, tmp_path, fits_probe):
     service, runner = make_media()
     asset_id, _file_id, version = create_asset_file(
-        database,
+        isolated_transaction_manager,
         service.files,
         media_type="sequence",
         name="Ha",
@@ -225,16 +227,18 @@ def test_startup_recovery_removes_an_uncommitted_published_sequence_append(make_
 
     entries = dict(media_reading.list_asset_entries(service.files, "sequence", "Ha"))
     assert set(entries) == {"Light_1.fit"}
-    with database.read() as session:
-        rows = list(session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset_id)))
-        asset = session.get(Asset, asset_id)
-        row_version = asset.row_version
+    with isolated_transaction_manager.open_read_session() as session:
+        rows = list(session.scalars(select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == asset_id)))
+        asset = session.get(MediaAssetRecord, asset_id)
+        row_version = asset.asset_row_version
     assert len(rows) == 1
     assert row_version == version
     assert operation_detail(service, accepted.operation_id).status == "blocked"
 
 
-def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(make_media, database, tmp_path, fits_probe):
+def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
+    make_media, isolated_transaction_manager, tmp_path, fits_probe
+):
     service, runner = make_media()
     first = tmp_path / "001.fit"
     second = tmp_path / "002.fit"
@@ -320,8 +324,8 @@ def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
     assert media_reading.inspect_asset_entries(service.files, "sequence", "Recovered") is None, operation_detail(
         service, accepted.operation_id
     ).error
-    with database.read() as session:
-        assert session.scalar(select(Asset.id).where(Asset.name == "Recovered")) is None
+    with isolated_transaction_manager.open_read_session() as session:
+        assert session.scalar(select(MediaAssetRecord.media_asset_id).where(MediaAssetRecord.media_asset_name == "Recovered")) is None
     assert operation_detail(service, accepted.operation_id).status == "blocked"
 
 
@@ -342,9 +346,9 @@ def test_recovery_keeps_a_replacement_without_historical_identity(make_media, tm
     assert operation_detail(runtime, op).cleanup_pending
 
 
-def test_post_move_mismatch_requires_reconciliation(make_media, database, tmp_path, monkeypatch):
+def test_post_move_mismatch_requires_reconciliation(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
     runtime, runner = make_media()
-    asset_id, file_id, _, version, _ = create_two_frame_sequence(database, runtime)
+    asset_id, file_id, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, runtime)
     impact = frame_deletion_impact(runtime, asset_id, file_id)
     accepted = delete_frame(
         runtime, asset_id, file_id, DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="move-race")

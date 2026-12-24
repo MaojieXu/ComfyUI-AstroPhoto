@@ -9,7 +9,7 @@ from itertools import chain
 
 from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
-from ....database.repositories.assets import get_operation, update_operation, update_operation_item
+from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import AcceptedOperation, RetryImportInput
 from ....storage.media.reading import source_fingerprint
@@ -58,26 +58,29 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
             separators=(",", ":"),
         ).encode("utf-8")
     ).hexdigest()
-    with runtime.database.read() as session:
-        operation = get_operation(session, operation_id)
-        if operation is None or operation.kind != "import" or operation.caller_scope != caller_scope:
+    with runtime.database.open_read_session() as session:
+        operation = get_media_operation(session, operation_id)
+        if operation is None or operation.media_operation_kind != "import" or operation.media_operation_caller_scope != caller_scope:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        original_preview = operation.preview_id
-        previous = (operation.retry_receipts or {}).get(data.idempotency_key)
+        original_preview = operation.media_operation_preview_id
+        previous = (operation.media_operation_retry_receipts or {}).get(data.idempotency_key)
         if previous:
             if previous.get("digest") != retry_digest:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            if not _queue_blocked(operation) or (operation.receipt or {}).get("pending_retry") != data.idempotency_key:
-                return AcceptedOperation(operation_id=operation.id, kind="import", status=operation.status)
-        if ((operation.receipt or {}).get("request_metadata") or {}).get("project_target") is not None:
+            if not _queue_blocked(operation) or (operation.media_operation_receipt or {}).get("pending_retry") != data.idempotency_key:
+                return AcceptedOperation(operation_id=operation.media_operation_id, kind="import", status=operation.media_operation_status)
+        if ((operation.media_operation_receipt or {}).get("request_metadata") or {}).get("project_target") is not None:
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "project_target_retired"})
         if not _can_retry_import(operation):
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
         by_unit = _import_units(session, operation_id, data.unit_indices)
         if not set(data.unit_indices).issubset(_retryable_units(operation, by_unit)):
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
-        retry_rows = {unit: [(item.item_index, dict(item.intent or {})) for item in by_unit[unit]] for unit in data.unit_indices}
-        original_equipment_basis = (operation.receipt or {}).get("equipment_basis")
+        retry_rows = {
+            unit: [(item.operation_item_index, dict(item.media_operation_item_intent or {})) for item in by_unit[unit]]
+            for unit in data.unit_indices
+        }
+        original_equipment_basis = (operation.media_operation_receipt or {}).get("equipment_basis")
 
     if data.preview_id and len(data.unit_indices) != 1:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_unit_count_mismatch"})
@@ -143,28 +146,28 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
     retry_plan = replace(base_plan, entries=retry_entries, consumed_operation_id=operation_id)
     stage_keys = _image_stage_keys(runtime, operation_id, retry_plan)
     retry_entries_by_index = {entry.item_index: entry for entry in retry_entries}
-    with runtime.database.write() as tx:
-        operation = get_operation(tx.session, operation_id)
-        if operation is None or operation.caller_scope != caller_scope or operation.kind != "import":
+    with runtime.database.open_write_transaction() as tx:
+        operation = get_media_operation(tx.database_write_session, operation_id)
+        if operation is None or operation.media_operation_caller_scope != caller_scope or operation.media_operation_kind != "import":
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        receipts = dict(operation.retry_receipts or {})
+        receipts = dict(operation.media_operation_retry_receipts or {})
         previous = receipts.get(data.idempotency_key)
         if previous is not None:
             if previous.get("digest") != retry_digest:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
-            if not _queue_blocked(operation) or (operation.receipt or {}).get("pending_retry") != data.idempotency_key:
-                return AcceptedOperation(operation_id=operation.id, kind="import", status=operation.status)
-        elif operation.status in ("queued", "running"):
+            if not _queue_blocked(operation) or (operation.media_operation_receipt or {}).get("pending_retry") != data.idempotency_key:
+                return AcceptedOperation(operation_id=operation.media_operation_id, kind="import", status=operation.media_operation_status)
+        elif operation.media_operation_status in ("queued", "running"):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "operation_retry_in_progress"})
         elif not _can_retry_import(operation):
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "operation_not_retryable"})
-        if operation.cleanup_pending:
+        if operation.is_cleanup_pending:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-        selected = _import_units(tx.session, operation_id, data.unit_indices)
+        selected = _import_units(tx.database_write_session, operation_id, data.unit_indices)
         if not set(data.unit_indices).issubset(_retryable_units(operation, selected)):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         for item in chain.from_iterable(selected.values()):
-            entry = retry_entries_by_index[item.item_index]
+            entry = retry_entries_by_index[item.operation_item_index]
             intent = {
                 **({"asset_stage_key": stage_keys[entry.unit_index]} if stage_keys else {}),
                 "source_index": entry.source_index,
@@ -179,10 +182,10 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
                 "equipment_basis": original_equipment_basis,
             }
             intent["upload_key"] = f"runtime/staging/uploads/{entry.upload_id}.upload" if entry.upload_id else None
-            update_operation_item(
-                tx.session,
+            update_media_operation_item(
+                tx.database_write_session,
                 operation_id,
-                item.item_index,
+                item.operation_item_index,
                 {
                     "stage": "queued",
                     "error": None,
@@ -196,8 +199,8 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
             "preview_id": data.preview_id,
             "status": "queued",
         }
-        update_operation(
-            tx.session,
+        update_media_operation(
+            tx.database_write_session,
             operation_id,
             {
                 "status": "queued",
@@ -205,7 +208,7 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
                 "cancel_requested": False,
                 "error": None,
                 "retry_receipts": receipts,
-                "receipt": {**(operation.receipt or {}), "pending_retry": data.idempotency_key},
+                "receipt": {**(operation.media_operation_receipt or {}), "pending_retry": data.idempotency_key},
             },
         )
     if data.preview_id is not None:
@@ -213,11 +216,11 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
     try:
         runtime.runner.submit(operation_id, lambda control: _run_import(runtime, operation_id, retry_plan, control, stage_keys))
     except (OperationQueueFull, OperationRunnerStopped, ValueError):
-        with runtime.database.write() as tx:
-            operation = get_operation(tx.session, operation_id)
+        with runtime.database.open_write_transaction() as tx:
+            operation = get_media_operation(tx.database_write_session, operation_id)
             if operation is not None:
-                update_operation(
-                    tx.session,
+                update_media_operation(
+                    tx.database_write_session,
                     operation_id,
                     {
                         "status": "blocked",

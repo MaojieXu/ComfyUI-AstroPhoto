@@ -10,8 +10,8 @@ from time import perf_counter
 from unittest.mock import patch
 
 from astrophoto.core.filesystem.paths import resolve_checked_path
-from astrophoto.database import session as transactions
-from astrophoto.database.session import Database
+from astrophoto.database.connection import transactions
+from astrophoto.database.connection.transactions import DatabaseTransactionManager
 from astrophoto.services.assets import AssetService
 from astrophoto.services.media import decoding
 from astrophoto.services.media.decoding import fits as image_io
@@ -72,11 +72,15 @@ class Profile:
     def active(self):
         with ExitStack() as stack:
             stack.enter_context(patch.object(decoding, "convert_to_fits", self.wrap(decoding.convert_to_fits, "convert_to_fits")))
-            for key in ("write", "read"):
-                stack.enter_context(patch.object(Database, key, self.db(getattr(Database, key), "db_" + key)))
+            for key, transaction_metric_name in (("open_write_transaction", "db_write"), ("open_read_session", "db_read")):
+                stack.enter_context(
+                    patch.object(
+                        DatabaseTransactionManager, key, self.db(getattr(DatabaseTransactionManager, key), transaction_metric_name)
+                    )
+                )
             for obj, key in [
-                (transactions, "verify_identity"),
-                (transactions, "_commit"),
+                (transactions, "verify_database_identity"),
+                (transactions, "_commit_write_transaction"),
                 (image_io, "read_pixels"),
                 (preflight, "_resolve_sources"),
                 (generated, "_set_item"),
@@ -91,7 +95,15 @@ class Profile:
                 (staging, "write_image_payload"),
             ]:
                 fn = getattr(obj, key)
-                stack.enter_context(patch.object(obj, key, self.wrap(fn, key)))
+                stack.enter_context(
+                    patch.object(
+                        obj,
+                        key,
+                        self.wrap(
+                            fn, {"verify_database_identity": "verify_identity", "_commit_write_transaction": "_commit"}.get(key, key)
+                        ),
+                    )
+                )
             for fn in (identity.file_identity, identity.regular_file, identity.directory_identity, resolve_checked_path):
                 wrapped = self.wrap(fn, fn.__name__)
                 for module in list(sys.modules.values()):

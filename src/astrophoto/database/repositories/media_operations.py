@@ -1,0 +1,426 @@
+"""Session-scoped persistence for media operations and their work units."""
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import Session
+
+from ...domain.operations import (
+    MediaOperationKind,
+    OperationCallerScope,
+    OperationPhase,
+    OperationStatus,
+)
+from ..models.media_operations import MediaOperationItemRecord, MediaOperationRecord
+from .pagination import RepositoryPageResult
+
+type MediaOperationViewKind = Literal["active", "attention", "all"]
+
+_ACTIVE_OPERATION_STATUSES = ("queued", "running")
+_ATTENTION_OPERATION_STATUSES = (
+    "paused",
+    "blocked",
+    "failed",
+    "partial",
+    "unconfirmed",
+)
+_OPERATION_FIELD_COLUMNS = {
+    "status": "media_operation_status",
+    "phase": "media_operation_phase",
+    "cancel_requested": "is_cancellation_requested",
+    "cleanup_pending": "is_cleanup_pending",
+    "preview_id": "media_operation_preview_id",
+    "target_asset_id": "target_asset_id",
+    "total": "total_item_count",
+    "processed": "processed_item_count",
+    "retry_receipts": "media_operation_retry_receipts",
+    "receipt": "media_operation_receipt",
+    "error": "media_operation_error",
+}
+_OPERATION_ITEM_FIELD_COLUMNS = {
+    "unit_index": "operation_unit_index",
+    "asset_id": "media_asset_id",
+    "file_id": "managed_file_id",
+    "stage": "media_operation_item_stage",
+    "intent": "media_operation_item_intent",
+    "result": "operation_item_receipt",
+    "error": "media_operation_item_error",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class MediaOperationInput:
+    """Describe one media operation to create in a caller-owned transaction."""
+
+    media_operation_kind: MediaOperationKind
+    media_operation_caller_scope: OperationCallerScope
+    media_operation_idempotency_key: str
+    media_operation_request_digest: str
+    media_operation_status: OperationStatus = "queued"
+    media_operation_phase: OperationPhase = "queued"
+    is_cancel_requested: bool = False
+    is_cleanup_pending: bool = False
+    preview_resource_id: str | None = None
+    target_asset_id: int | None = None
+    total_item_count: int | None = None
+    processed_item_count: int = 0
+    retry_receipt_records: dict[str, object] | None = None
+    media_operation_receipt: dict[str, object] | None = None
+    media_operation_error: dict[str, object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MediaOperationItemInput:
+    """Describe one media-operation work item to create."""
+
+    operation_item_index: int
+    operation_unit_index: int
+    operation_stage_name: str
+    asset_record_id: int | None = None
+    file_record_id: int | None = None
+    operation_intent_record: dict[str, object] | None = None
+    operation_result_record: dict[str, object] | None = None
+    operation_error_record: dict[str, object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MediaOperationPage(RepositoryPageResult[MediaOperationRecord, tuple[str, int]]):
+    """Combine one filtered operation page with the current active count."""
+
+    active_operation_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class MediaOperationItemPage:
+    """Hold one ordered work-item page and its continuation cursor."""
+
+    page_item_records: list[MediaOperationItemRecord]
+    next_page_cursor: int | None
+
+
+def create_media_operation(
+    database_write_session: Session,
+    operation_input_record: MediaOperationInput,
+    operation_item_inputs: Sequence[MediaOperationItemInput] = (),
+) -> MediaOperationRecord:
+    """Insert an operation and its initial items in the caller's write transaction.
+
+    Args:
+        database_write_session: Caller-owned write session.
+        operation_input_record: Media operation fields to persist.
+        operation_item_inputs: Initial ordered work-item inputs.
+
+    Returns:
+        Newly inserted media operation record.
+    """
+    created_operation_record = MediaOperationRecord(
+        media_operation_kind=operation_input_record.media_operation_kind,
+        media_operation_caller_scope=operation_input_record.media_operation_caller_scope,
+        media_operation_idempotency_key=operation_input_record.media_operation_idempotency_key,
+        media_operation_request_digest=operation_input_record.media_operation_request_digest,
+        media_operation_status=operation_input_record.media_operation_status,
+        media_operation_phase=operation_input_record.media_operation_phase,
+        is_cancellation_requested=operation_input_record.is_cancel_requested,
+        is_cleanup_pending=operation_input_record.is_cleanup_pending,
+        media_operation_preview_id=operation_input_record.preview_resource_id,
+        target_asset_id=operation_input_record.target_asset_id,
+        total_item_count=operation_input_record.total_item_count,
+        processed_item_count=operation_input_record.processed_item_count,
+        media_operation_retry_receipts=(
+            operation_input_record.retry_receipt_records if operation_input_record.retry_receipt_records is not None else {}
+        ),
+        media_operation_receipt=operation_input_record.media_operation_receipt,
+        media_operation_error=operation_input_record.media_operation_error,
+    )
+    database_write_session.add(created_operation_record)
+    database_write_session.flush()
+    add_operation_items(
+        database_write_session,
+        created_operation_record.media_operation_id,
+        operation_item_inputs,
+    )
+    return created_operation_record
+
+
+def add_operation_items(
+    database_write_session: Session,
+    media_operation_id: int,
+    operation_item_inputs: Sequence[MediaOperationItemInput],
+) -> None:
+    """Add ordered work items to an existing operation.
+
+    Args:
+        database_write_session: Caller-owned write session.
+        media_operation_id: Parent media operation identifier.
+        operation_item_inputs: Ordered work-item inputs to insert.
+    """
+    if not operation_item_inputs:
+        return
+    database_write_session.add_all(
+        MediaOperationItemRecord(
+            media_operation_id=media_operation_id,
+            operation_item_index=operation_item_input.operation_item_index,
+            operation_unit_index=operation_item_input.operation_unit_index,
+            media_asset_id=operation_item_input.asset_record_id,
+            managed_file_id=operation_item_input.file_record_id,
+            media_operation_item_stage=operation_item_input.operation_stage_name,
+            media_operation_item_intent=operation_item_input.operation_intent_record,
+            operation_item_receipt=operation_item_input.operation_result_record,
+            media_operation_item_error=operation_item_input.operation_error_record,
+        )
+        for operation_item_input in operation_item_inputs
+    )
+    database_write_session.flush()
+
+
+def get_media_operation(
+    database_read_session: Session,
+    media_operation_id: int,
+) -> MediaOperationRecord | None:
+    """Return one media operation by its positive identifier."""
+    return database_read_session.get(MediaOperationRecord, media_operation_id)
+
+
+def find_media_operation(
+    database_read_session: Session,
+    media_operation_kind: MediaOperationKind,
+    operation_caller_scope: OperationCallerScope,
+    operation_idempotency_key: str,
+) -> MediaOperationRecord | None:
+    """Find one media operation by its scoped idempotency identity.
+
+    Args:
+        database_read_session: Caller-owned database session.
+        media_operation_kind: Media operation kind.
+        operation_caller_scope: Calling scope that owns the request.
+        operation_idempotency_key: Caller-supplied idempotency key.
+
+    Returns:
+        Matching media operation record when present.
+    """
+    operation_lookup_statement = select(MediaOperationRecord).where(
+        MediaOperationRecord.media_operation_kind == media_operation_kind,
+        MediaOperationRecord.media_operation_caller_scope == operation_caller_scope,
+        MediaOperationRecord.media_operation_idempotency_key == operation_idempotency_key,
+    )
+    return database_read_session.scalar(operation_lookup_statement)
+
+
+def find_media_operation_by_preview(
+    database_read_session: Session,
+    operation_caller_scope: OperationCallerScope,
+    preview_resource_id: str,
+) -> MediaOperationRecord | None:
+    """Find one media operation by its scoped preview identity.
+
+    Args:
+        database_read_session: Caller-owned database session.
+        operation_caller_scope: Calling scope that owns the preview.
+        preview_resource_id: Preview identifier returned during planning.
+
+    Returns:
+        Matching media operation record when present.
+    """
+    operation_lookup_statement = select(MediaOperationRecord).where(
+        MediaOperationRecord.media_operation_caller_scope == operation_caller_scope,
+        MediaOperationRecord.media_operation_preview_id == preview_resource_id,
+    )
+    return database_read_session.scalar(operation_lookup_statement)
+
+
+def list_media_operations(
+    database_read_session: Session,
+    *,
+    media_operation_kind: MediaOperationKind | None = None,
+    operation_view_kind: MediaOperationViewKind = "all",
+    after_operation_cursor: tuple[str, int] | None = None,
+    maximum_item_count: int = 50,
+) -> MediaOperationPage:
+    """List filtered media operations with total and active counts.
+
+    Args:
+        database_read_session: Caller-owned database session.
+        media_operation_kind: Optional media operation kind filter.
+        operation_view_kind: Active, attention or all operation view.
+        after_operation_cursor: Exclusive created-time and identifier cursor.
+        maximum_item_count: Maximum operations returned in one page.
+
+    Returns:
+        One operation page with full filtered and active counts.
+    """
+    operation_filter_predicates = []
+    if media_operation_kind is not None:
+        operation_filter_predicates.append(MediaOperationRecord.media_operation_kind == media_operation_kind)
+    if operation_view_kind == "active":
+        operation_filter_predicates.append(MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES))
+    elif operation_view_kind == "attention":
+        operation_filter_predicates.append(
+            or_(
+                MediaOperationRecord.media_operation_status.in_(_ATTENTION_OPERATION_STATUSES),
+                MediaOperationRecord.is_cleanup_pending.is_(True),
+            )
+        )
+    elif operation_view_kind != "all":
+        raise ValueError("Invalid operation view")
+
+    matched_operation_count = (
+        database_read_session.scalar(select(func.count()).select_from(MediaOperationRecord).where(*operation_filter_predicates)) or 0
+    )
+    if operation_view_kind == "active":
+        active_operation_count = matched_operation_count
+    else:
+        active_filter_predicates = [MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES)]
+        if media_operation_kind is not None:
+            active_filter_predicates.append(MediaOperationRecord.media_operation_kind == media_operation_kind)
+        active_operation_count = (
+            database_read_session.scalar(select(func.count()).select_from(MediaOperationRecord).where(*active_filter_predicates)) or 0
+        )
+
+    operation_page_statement = select(MediaOperationRecord).where(*operation_filter_predicates)
+    if after_operation_cursor is not None:
+        after_created_at, after_operation_id = after_operation_cursor
+        operation_page_statement = operation_page_statement.where(
+            or_(
+                MediaOperationRecord.created_at_utc < after_created_at,
+                and_(
+                    MediaOperationRecord.created_at_utc == after_created_at,
+                    MediaOperationRecord.media_operation_id < after_operation_id,
+                ),
+            )
+        )
+    page_operation_records = list(
+        database_read_session.scalars(
+            operation_page_statement.order_by(
+                MediaOperationRecord.created_at_utc.desc(),
+                MediaOperationRecord.media_operation_id.desc(),
+            ).limit(maximum_item_count + 1)
+        )
+    )
+    next_page_cursor = None
+    if len(page_operation_records) > maximum_item_count:
+        page_operation_records.pop()
+        last_operation_record = page_operation_records[-1]
+        next_page_cursor = (
+            last_operation_record.created_at_utc,
+            last_operation_record.media_operation_id,
+        )
+    return MediaOperationPage(
+        page_item_records=page_operation_records,
+        matched_record_count=matched_operation_count,
+        next_page_cursor=next_page_cursor,
+        active_operation_count=active_operation_count,
+    )
+
+
+def list_media_operation_items(
+    database_read_session: Session,
+    media_operation_id: int,
+    *,
+    after_operation_item_index: int | None = None,
+    selected_unit_indices: Collection[int] | None = None,
+    maximum_item_count: int = 100,
+) -> MediaOperationItemPage:
+    """List one operation's work items in item-index order.
+
+    Args:
+        database_read_session: Caller-owned database session.
+        media_operation_id: Parent media operation identifier.
+        after_operation_item_index: Exclusive item-index cursor.
+        selected_unit_indices: Optional work-unit indices to include.
+        maximum_item_count: Maximum work items returned in one page.
+
+    Returns:
+        One ordered work-item page and its continuation cursor.
+    """
+    item_page_statement = select(MediaOperationItemRecord).where(MediaOperationItemRecord.media_operation_id == media_operation_id)
+    if selected_unit_indices is not None:
+        if not selected_unit_indices:
+            return MediaOperationItemPage(
+                page_item_records=[],
+                next_page_cursor=None,
+            )
+        item_page_statement = item_page_statement.where(MediaOperationItemRecord.operation_unit_index.in_(selected_unit_indices))
+    if after_operation_item_index is not None:
+        item_page_statement = item_page_statement.where(MediaOperationItemRecord.operation_item_index > after_operation_item_index)
+    page_item_records = list(
+        database_read_session.scalars(
+            item_page_statement.order_by(MediaOperationItemRecord.operation_item_index).limit(maximum_item_count + 1)
+        )
+    )
+    next_page_cursor = None
+    if len(page_item_records) > maximum_item_count:
+        page_item_records.pop()
+        next_page_cursor = page_item_records[-1].operation_item_index
+    return MediaOperationItemPage(
+        page_item_records=page_item_records,
+        next_page_cursor=next_page_cursor,
+    )
+
+
+def update_media_operation(
+    database_write_session: Session,
+    media_operation_id: int,
+    operation_field_changes: Mapping[str, object],
+) -> MediaOperationRecord | None:
+    """Apply writable field changes to one media operation.
+
+    Args:
+        database_write_session: Caller-owned write session.
+        media_operation_id: Media operation identifier.
+        operation_field_changes: Writable business field names and new values.
+
+    Returns:
+        Updated operation record, or None when no record exists.
+    """
+    updated_operation_record = database_write_session.get(MediaOperationRecord, media_operation_id)
+    if updated_operation_record is None:
+        return None
+    unsupported_field_names = operation_field_changes.keys() - _OPERATION_FIELD_COLUMNS.keys()
+    if unsupported_field_names:
+        raise ValueError(f"Unsupported operation fields: {sorted(unsupported_field_names)}")
+    for changed_field_name, changed_field_value in operation_field_changes.items():
+        setattr(
+            updated_operation_record,
+            _OPERATION_FIELD_COLUMNS[changed_field_name],
+            changed_field_value,
+        )
+    return updated_operation_record
+
+
+def update_media_operation_item(
+    database_write_session: Session,
+    media_operation_id: int,
+    operation_item_index: int,
+    operation_item_changes: Mapping[str, object],
+) -> MediaOperationItemRecord | None:
+    """Apply writable field changes to one media-operation work item.
+
+    Args:
+        database_write_session: Caller-owned write session.
+        media_operation_id: Parent media operation identifier.
+        operation_item_index: Operation-local item index.
+        operation_item_changes: Writable business field names and new values.
+
+    Returns:
+        Updated work-item record, or None when no record exists.
+    """
+    updated_item_record = database_write_session.get(MediaOperationItemRecord, (media_operation_id, operation_item_index))
+    if updated_item_record is None:
+        return None
+    unsupported_field_names = operation_item_changes.keys() - _OPERATION_ITEM_FIELD_COLUMNS.keys()
+    if unsupported_field_names:
+        raise ValueError(f"Unsupported operation item fields: {sorted(unsupported_field_names)}")
+    for changed_field_name, changed_field_value in operation_item_changes.items():
+        if changed_field_name == "intent" and isinstance(changed_field_value, Mapping) and operation_item_changes.get("stage") != "queued":
+            changed_field_value = {
+                **(updated_item_record.media_operation_item_intent or {}),
+                **changed_field_value,
+            }
+        setattr(
+            updated_item_record,
+            _OPERATION_ITEM_FIELD_COLUMNS[changed_field_name],
+            changed_field_value,
+        )
+    return updated_item_record

@@ -120,6 +120,8 @@ def test_capture_fields_distinguish_missing_from_explicit_clear_and_zero():
         ("offset", float("nan")),
         ("iso", True),
         ("bin", 0),
+        ("bin", 1.5),
+        ("bin", True),
         ("f_number", -1.0),
         ("target", "  "),
     ],

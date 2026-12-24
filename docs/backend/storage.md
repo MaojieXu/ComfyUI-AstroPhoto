@@ -18,7 +18,7 @@
 1. [StorageRuntime.open](../../src/astrophoto/storage/library/runtime.py) 核对 Windows 本地卷、完整路径、父目录与锁文件。仅检查盘符无法排除网络映射盘。受管根约束不能直接套用到素材输入路径。
 2. 非阻塞取得同级 FileLock。跨线程释放使用同一锁对象。只有真实获取结果能说明占用，不能凭文件存在判断。占用或路径不合格时不在目标根内创建日志。
 3. [PostgresRuntime](../../src/astrophoto/storage/library/postgres.py) 仅初始化不存在、为空或只含普通 `system.toml`、`preferences.toml` 的根。持锁创建根，在同卷的同级目录 `.ap-init-<UUID>` 建库，停机后写入身份文件。复核目标根后，一次无覆盖重命名发布整个 `database/`，两份 TOML 原地保留。
-4. 读取身份并用只读引擎执行[完整校验](database.md#建库和打开)。错库或损坏时不发布服务。确认后建立 Database，装配服务并发布绑定。同库重启保留 instance_id，应用 runtime_id 更新。
+4. 读取身份并用只读引擎执行[完整校验](database.md#建库和打开)。错库或损坏时不发布服务。确认后建立 DatabaseTransactionManager，装配服务并发布绑定。同库重启保留 instance_id，应用 runtime_id 更新。
 
 ## 初始化中断
 

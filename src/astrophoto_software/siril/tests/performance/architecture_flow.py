@@ -9,7 +9,7 @@ import numpy as np
 import psutil
 from astropy.io import fits
 from perf_resources import Sampler, intervals
-from tests.support.postgres import connection as inspect_library
+from tests.support.postgres import open_postgres_connection as inspect_library
 from tune_flow import contract, launch, preflight, read, root, save, shape, source, workspace
 
 base = root / ".artifact/performance/rgb-arch"
@@ -126,7 +126,7 @@ def report(key):
     data = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
     with inspect_library(data) as db:
         if db.execute("select count(*) from assets").fetchone() != (1,) or db.execute(
-            "select status from asset_operations where kind='import'"
+            "select media_operation_status from asset_operations where media_operation_kind='import'"
         ).fetchall() != [("completed",)]:
             raise ValueError("Invalid isolated library")
 
