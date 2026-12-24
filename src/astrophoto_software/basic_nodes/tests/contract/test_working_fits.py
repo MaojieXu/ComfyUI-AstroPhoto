@@ -6,8 +6,8 @@ from astropy.io import fits
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.nodes import NodeContext, register
-from astrophoto.services.nodes.execution import execute_node
-from astrophoto.services.nodes.results import NodeResults, SourceFile
+from astrophoto.services.nodes.execution import run_node_operation
+from astrophoto.services.nodes.results import AuthorizedSourceFile, NodeResultStore
 from astrophoto.storage.media.reading import read_source_fingerprint
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
@@ -78,12 +78,14 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(tmp_path, mon
     path = tmp_path / "source.fits"
     fits.writeto(path, pixels, fits.Header({"ROWORDER": "TOP-DOWN"}))
     identity = read_source_fingerprint(path)
-    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
+    results = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     for node, kind in (("1", "source"), ("2", entry.node.node_id), ("3", entry.node.node_id)):
         root = tmp_path / node
         root.mkdir()
-        results.attach(1, node, root, kind)
-    _, refs = results.publish_references(1, "1", "output", {"image": SourceFile(path, identity)}, {}, node_type="source")
+        results.attach_node_cache(1, node, root, kind)
+    _, refs = results.publish_node_references(
+        1, "1", "output", {"image": AuthorizedSourceFile(path, identity)}, {}, registered_node_type="source"
+    )
     seen = []
     load = BasicNodesEnvironment.load
 
@@ -94,8 +96,8 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(tmp_path, mon
     monkeypatch.setattr(BasicNodesEnvironment, "load", record)
     expected = gaussian_denoise.process(pixels, 2.0)
     for node, trial in (("2", True), ("2", False), ("3", True)):
-        output = execute_node(entry, results, 1, node, {"image": refs[0], "sigma": 2.0}, trial)
-        with results.acquire(output.refs[0], formal=not trial) as file:
+        output = run_node_operation(entry, results, 1, node, {"image": refs[0], "sigma": 2.0}, trial)
+        with results.acquire_result_path(output.execution_result_references[0], is_formal_lease=not trial) as file:
             data, header = fits.getdata(file, header=True)
             assert header["BITPIX"] == -32 and header["ROWORDER"] == "TOP-DOWN"
             np.testing.assert_array_equal(data, expected)

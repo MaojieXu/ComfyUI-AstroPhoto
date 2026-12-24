@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-STATIC_FORMATS = frozenset({"jpeg", "png", "tiff", "bmp", "webp"})
-RAW_EXTENSIONS = {
+STATIC_RASTER_FORMATS = frozenset({"jpeg", "png", "tiff", "bmp", "webp"})
+CAMERA_RAW_EXTENSIONS = {
     ".3fr",
     ".ari",
     ".arw",
@@ -47,44 +47,59 @@ RAW_EXTENSIONS = {
     ".srw",
     ".x3f",
 }
-_HEIF_EXTENSIONS = {".heic", ".heif"}
-RAW_FORMATS = {suffix[1:] for suffix in RAW_EXTENSIONS}
-HEIF_FORMATS = {"heif", "heic", "avif"}
+_HEIF_FILE_EXTENSIONS = {".heic", ".heif"}
+CAMERA_RAW_FORMATS = {media_filename_suffix[1:] for media_filename_suffix in CAMERA_RAW_EXTENSIONS}
+HEIF_MEDIA_FORMATS = {"heif", "heic", "avif"}
 
 
-def sniff_format(header: bytes, extension: str) -> str:
-    if header.startswith(b"SIMPLE  "):
+def detect_media_format(file_header_bytes: bytes, media_filename_suffix: str) -> str:
+    """Detect a media format from file bytes before consulting the extension.
+
+    Args:
+        file_header_bytes: Initial bytes read from the candidate file.
+        media_filename_suffix: Lowercase filename suffix including the dot.
+    """
+    if file_header_bytes.startswith(b"SIMPLE  "):
         return "fits"
-    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+    if file_header_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"
-    if header.startswith(b"\xff\xd8\xff"):
+    if file_header_bytes.startswith(b"\xff\xd8\xff"):
         return "jpeg"
-    if header.startswith(b"BM"):
+    if file_header_bytes.startswith(b"BM"):
         return "bmp"
-    if header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+    if file_header_bytes[:4] == b"RIFF" and file_header_bytes[8:12] == b"WEBP":
         return "webp"
-    if header.startswith(b"LUCAM-RECORDER"):
+    if file_header_bytes.startswith(b"LUCAM-RECORDER"):
         return "ser"
-    if header[:4] == b"RIFF" and header[8:12] == b"AVI ":
+    if file_header_bytes[:4] == b"RIFF" and file_header_bytes[8:12] == b"AVI ":
         return "avi"
-    if extension in RAW_EXTENSIONS:
-        return extension[1:]
-    if header[:4] in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+"):
+    if media_filename_suffix in CAMERA_RAW_EXTENSIONS:
+        return media_filename_suffix[1:]
+    if file_header_bytes[:4] in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+"):
         return "tiff"
-    if header[4:8] == b"ftyp":
-        brand = header[8:12].decode("ascii", errors="ignore").strip().lower()
-        if brand in {"heic", "heix", "hevc", "hevx", "mif1", "msf1"}:
+    if file_header_bytes[4:8] == b"ftyp":
+        media_brand_name = file_header_bytes[8:12].decode("ascii", errors="ignore").strip().lower()
+        if media_brand_name in {"heic", "heix", "hevc", "hevx", "mif1", "msf1"}:
             return "heif"
-        if brand in {"avif", "avis"}:
+        if media_brand_name in {"avif", "avis"}:
             return "avif"
-        return "mov" if brand == "qt" else "mp4"
-    if extension in _HEIF_EXTENSIONS:
-        return extension[1:]
+        return "mov" if media_brand_name == "qt" else "mp4"
+    if media_filename_suffix in _HEIF_FILE_EXTENSIONS:
+        return media_filename_suffix[1:]
     return "unknown"
 
 
-def extension_warnings(path: Path, source_format: str) -> tuple[str, ...]:
-    expected = {
+def collect_extension_warnings(
+    media_file_path: Path,
+    source_file_format: str,
+) -> tuple[str, ...]:
+    """Return a warning when a known content format conflicts with its suffix.
+
+    Args:
+        media_file_path: File whose suffix provides the caller-visible hint.
+        source_file_format: Content-detected source format.
+    """
+    expected_file_extensions = {
         "fits": {".fit", ".fits", ".fts"},
         "bmp": {".bmp"},
         "webp": {".webp"},
@@ -95,5 +110,7 @@ def extension_warnings(path: Path, source_format: str) -> tuple[str, ...]:
         "avi": {".avi"},
         "mp4": {".mp4"},
         "mov": {".mov"},
-    }.get(source_format, set())
-    return () if not expected or path.suffix.lower() in expected else ("extension_content_mismatch",)
+    }.get(source_file_format, set())
+    if not expected_file_extensions or media_file_path.suffix.lower() in expected_file_extensions:
+        return ()
+    return ("extension_content_mismatch",)

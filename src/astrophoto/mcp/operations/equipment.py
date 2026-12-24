@@ -8,7 +8,7 @@ from ...schemas.common import InputModel, OutputModel
 from ...schemas.equipment import EquipmentCreate, EquipmentDetail, EquipmentListInput, EquipmentPage
 from ...schemas.equipment_common import DeletedResource, DeletionImpact, UsagePage
 from ...schemas.equipment_setup import SetupCreateSelection, SetupDetail, SetupListInput, SetupPage
-from ...services import Services
+from ...services import LibraryServiceRegistry
 from ..discovery import Operation
 from .equipment_inputs import (
     DeleteArguments,
@@ -27,7 +27,7 @@ DESCRIPTION = "Manage physical equipment and named imaging setups."
 
 
 def operations(
-    app: "Application[Services]",
+    app: "Application[LibraryServiceRegistry]",
     *,
     visible: Callable[[], bool] = lambda: True,
     can_read: Callable[[], bool] = lambda: True,
@@ -38,7 +38,7 @@ def operations(
         description: str,
         parameters: type[T],
         output: type[OutputModel],
-        action: Callable[[Services, T], OutputModel | CommittedWriteReceipt],
+        action: Callable[[LibraryServiceRegistry, T], OutputModel | CommittedWriteReceipt],
         *,
         read_only: bool,
     ) -> Operation[T]:
@@ -65,7 +65,7 @@ def operations(
             "Use q for device name or product, or exact_name for a full device name. Use status=all to include inactive devices.",
             EquipmentListInput,
             EquipmentPage,
-            lambda services, data: services.equipment.list(data),
+            lambda services, data: services.equipment_device_service.list_equipment_profiles(data),
             read_only=True,
         ),
         op(
@@ -73,7 +73,7 @@ def operations(
             "Use either id or name (exact). Read the device including current row_version and capture history.",
             ReadTarget,
             EquipmentDetail,
-            lambda services, data: services.equipment.get(data.target),
+            lambda services, data: services.equipment_device_service.get_equipment_profile(data.target),
             read_only=True,
         ),
         op(
@@ -81,7 +81,7 @@ def operations(
             "Create a physical device. Only cameras accept specifications. Same model devices need distinct names.",
             EquipmentCreate,
             EquipmentDetail,
-            lambda services, data: services.equipment.create(data),
+            lambda services, data: services.equipment_device_service.create_equipment_profile(data),
             read_only=False,
         ),
         op(
@@ -89,7 +89,7 @@ def operations(
             "Patch by integer id and expected_version. name renames the device. Changing type requires no references or history. Leaving camera clears CFA.",
             EquipmentUpdateArguments,
             EquipmentDetail,
-            lambda services, data: services.equipment.update(data.id, data),
+            lambda services, data: services.equipment_device_service.update_equipment_profile(data.id, data),
             read_only=False,
         ),
         op(
@@ -97,7 +97,7 @@ def operations(
             "Use either id or name (exact). List referencing setups (including inactive ones) and assets. Use relation=equipment_setup for setups only. Pass next_cursor as after.",
             EquipmentUsageArguments,
             UsagePage,
-            lambda services, data: services.equipment.usage(data.target, data),
+            lambda services, data: services.equipment_device_service.list_equipment_usage(data.target, data),
             read_only=True,
         ),
         op(
@@ -105,7 +105,7 @@ def operations(
             "Use either id or name (exact). Check device deletion blockers. Present the scope to the user before using any confirmation.",
             ReadTarget,
             DeletionImpact,
-            lambda services, data: services.equipment.deletion_impact(data.target),
+            lambda services, data: services.equipment_device_service.read_equipment_deletion_impact(data.target),
             read_only=True,
         ),
         op(
@@ -113,7 +113,7 @@ def operations(
             "Delete the device only after explicit confirmation of the previewed scope. References block deletion.",
             DeleteArguments,
             DeletedResource,
-            lambda services, data: services.equipment.delete(data.id, data),
+            lambda services, data: services.equipment_device_service.delete_equipment_profile(data.id, data),
             read_only=False,
         ),
         op(
@@ -121,7 +121,7 @@ def operations(
             "Use q for setup or member name or product, or exact_name for a full setup name only. Keep filters when paging.",
             SetupListInput,
             SetupPage,
-            lambda services, data: services.equipment_setups.list(data),
+            lambda services, data: services.equipment_setup_service.list_setup_profiles(data),
             read_only=True,
         ),
         op(
@@ -129,7 +129,7 @@ def operations(
             "Use either id or name (exact). Read the setup including current row_version and capture history.",
             ReadTarget,
             SetupDetail,
-            lambda services, data: services.equipment_setups.get(data.target),
+            lambda services, data: services.equipment_setup_service.get_setup_profile(data.target),
             read_only=True,
         ),
         op(
@@ -138,7 +138,7 @@ def operations(
             "never both. No model matching. Order optical accessories from optics to camera.",
             SetupCreateSelection,
             SetupDetail,
-            lambda services, data: services.equipment_setups.create(data),
+            lambda services, data: services.equipment_setup_service.create_setup_profile(data),
             read_only=False,
         ),
         op(
@@ -147,7 +147,7 @@ def operations(
             "Replace supplied lists in full. Use null to clear primary optics. Save used optical changes as a new setup.",
             SetupUpdateArguments,
             SetupDetail,
-            lambda services, data: services.equipment_setups.update(data.id, data),
+            lambda services, data: services.equipment_setup_service.update_setup_profile(data.id, data),
             read_only=False,
         ),
         op(
@@ -155,7 +155,7 @@ def operations(
             "Use either id or name (exact). List referencing assets. Omit relation. Pass next_cursor as after for the next page.",
             SetupUsageArguments,
             UsagePage,
-            lambda services, data: services.equipment_setups.usage(data.target, data),
+            lambda services, data: services.equipment_setup_service.list_setup_usage_assets(data.target, data),
             read_only=True,
         ),
         op(
@@ -163,7 +163,7 @@ def operations(
             "Use either id or name (exact). Check setup deletion blockers. Present the scope to the user before using any confirmation.",
             ReadTarget,
             DeletionImpact,
-            lambda services, data: services.equipment_setups.deletion_impact(data.target),
+            lambda services, data: services.equipment_setup_service.read_setup_deletion_impact(data.target),
             read_only=True,
         ),
         op(
@@ -171,7 +171,7 @@ def operations(
             "Delete the setup only after explicit confirmation of the previewed scope. Member devices are preserved.",
             DeleteArguments,
             DeletedResource,
-            lambda services, data: services.equipment_setups.delete(data.id, data),
+            lambda services, data: services.equipment_setup_service.delete_setup_profile(data.id, data),
             read_only=False,
         ),
     ]

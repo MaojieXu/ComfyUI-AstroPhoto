@@ -13,20 +13,27 @@ from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.mcp.discovery import ImageReply
 from astrophoto.mcp.entrypoints import Entry
 from astrophoto.schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview
-from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
-from astrophoto.services.nodes.preview.frames import open_image
-from astrophoto.services.nodes.preview.observation import Frame, _observe, observe
-from astrophoto.services.nodes.results import NodeResult, ResultInfo
+from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
+from astrophoto.services.nodes.preview.frames import open_fits_image
+from astrophoto.services.nodes.preview.observation import ObservedPreviewFrameRecord, _render_observed_preview, render_published_preview
+from astrophoto.services.nodes.results import PublishedNodeReference, PublishedResultMetadata
 
 
 def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
-    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
-    cache.start(frozenset({"Test"}))
+    cache = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
+    cache.start_canvas_cache(frozenset({"Test"}))
     try:
-        canvas = cache.sync(CanvasSnapshot(canvas="Preview", nodes=[CacheNode(name="Test", id="1", type="Test")])).canvas_id
-        with cache.results.begin(canvas, "1", "preview", (), 0, node_type="Test") as run:
-            fits.writeto(run.work.allocate_output_file_path("image", "frame.fits"), np.array([[0, 1], [1, 1 / 65535]], dtype=np.float32))
-        png, panels = observe(cache.results, [run.ref("image")], FullPreview(canvas_id=canvas, node_id=1, stretch="none"))
+        canvas = cache.sync_canvas_cache(
+            CanvasCacheSnapshotRecord(canvas="Preview", nodes=[CanvasCacheNodeRecord(name="Test", id="1", type="Test")])
+        ).scope_canvas_identifier
+        with cache.node_result_store.begin_result_stage(canvas, "1", "preview", (), 0, registered_node_type="Test") as run:
+            fits.writeto(
+                run.staged_result_store.allocate_output_file_path("image", "frame.fits"),
+                np.array([[0, 1], [1, 1 / 65535]], dtype=np.float32),
+            )
+        png, panels = render_published_preview(
+            cache.node_result_store, [run.create_node_reference("image")], FullPreview(canvas_id=canvas, node_id=1, stretch="none")
+        )
         entry = Entry(
             name="call_tool",
             parameters={},
@@ -34,14 +41,14 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
             invoke=lambda _: ImageReply(png, {"generation": panels[0].generation}),
         )
         reply = asyncio.run(entry.run({}))
-        assert reply.structured_content == {"generation": run.ref("image").generation}
+        assert reply.structured_content == {"generation": run.create_node_reference("image").result_publication_generation}
         image = reply.content[0]
         assert image.type == "image" and image.mime_type == "image/png"
         with Image.open(BytesIO(b64decode(image.data))) as decoded:
             assert decoded.format == "PNG" and png[24] == 16
             np.testing.assert_array_equal(np.asarray(decoded), [[65535, 1], [0, 65535]])
     finally:
-        cache.close()
+        cache.close_canvas_cache()
 
 
 def test_preview_panel_geometry_and_pixels(tmp_path):
@@ -51,16 +58,21 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
     fits.writeto(paths[1], source[::-1])
     with ExitStack() as stack:
         frames = [
-            Frame(
-                NodeResult(1, str(index), 1, "result"), "preview", ResultInfo(original_size=(8, 8)), stack.enter_context(open_image(path))
+            ObservedPreviewFrameRecord(
+                PublishedNodeReference(1, str(index), 1, "result"),
+                "preview",
+                PublishedResultMetadata(original_pixel_dimensions=(8, 8)),
+                stack.enter_context(open_fits_image(path)),
             )
             for index, path in enumerate(paths, 1)
         ]
-        image, panels = _observe(frames[:1], CropPreview(canvas_id=1, node_id=1, center=[0, 0], size=[4, 4], stretch="none"))
+        image, panels = _render_observed_preview(
+            frames[:1], CropPreview(canvas_id=1, node_id=1, center=[0, 0], size=[4, 4], stretch="none")
+        )
         assert panels[0].region == (0, 0, 4, 4)
         np.testing.assert_array_equal(np.asarray(image), np.rint(source[:4, :4].astype(np.float64) * 65535).astype(np.uint16))
         for scale in ("native", "matched"):
-            image, panels = _observe(
+            image, panels = _render_observed_preview(
                 frames,
                 ComparePreview(
                     canvas_id=1,
@@ -73,7 +85,7 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
             )
             assert image.shape[1::-1] == (8, 4)
             assert [panel.panel for panel in panels] == ["before", "after"]
-        image, panels = _observe(frames[:1], InspectPreview(canvas_id=1, node_id=1, tile_size=2, layout="grid_3x3"))
+        image, panels = _render_observed_preview(frames[:1], InspectPreview(canvas_id=1, node_id=1, tile_size=2, layout="grid_3x3"))
         assert image.shape[1::-1] == (6, 6)
         assert panels[-1].region == (6, 6, 2, 2)
 
@@ -92,10 +104,15 @@ def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch):
     fits.writeto(paths[1], (pixels / 65535).astype(np.float32))
     with ExitStack() as stack:
         frames = [
-            Frame(NodeResult(1, str(i), 1, "result"), "preview", ResultInfo(display_range=bounds), stack.enter_context(open_image(path)))
+            ObservedPreviewFrameRecord(
+                PublishedNodeReference(1, str(i), 1, "result"),
+                "preview",
+                PublishedResultMetadata(display_value_bounds=bounds),
+                stack.enter_context(open_fits_image(path)),
+            )
             for i, (path, bounds) in enumerate(zip(paths, ((0, 65535), (0, 1)), strict=True), 1)
         ]
-        image, _ = _observe(
+        image, _ = _render_observed_preview(
             frames,
             ComparePreview(
                 canvas_id=1,
@@ -116,9 +133,11 @@ def test_matched_crop_returns_actual_pixels_and_public_sequence_port(tmp_path, o
     pixels = np.arange(64, dtype=np.float32).reshape(8, 8) / 64
     path = tmp_path / "frame.fits"
     fits.writeto(path, pixels[::-1])
-    with open_image(path) as hdu:
-        frame = Frame(NodeResult(1, "1", 5, "result.2"), "preview", ResultInfo(original_size=(8, 8)), hdu)
-        img, panels = _observe(
+    with open_fits_image(path) as hdu:
+        frame = ObservedPreviewFrameRecord(
+            PublishedNodeReference(1, "1", 5, "result.2"), "preview", PublishedResultMetadata(original_pixel_dimensions=(8, 8)), hdu
+        )
+        img, panels = _render_observed_preview(
             [frame],
             CropPreview(
                 canvas_id=1,
@@ -137,9 +156,9 @@ def test_matched_crop_returns_actual_pixels_and_public_sequence_port(tmp_path, o
 
 @pytest.mark.parametrize("rgb", [False, True])
 def test_observation_png16_retains_panel_samples_and_placement(tmp_path, rgb):
-    from astrophoto.services.nodes.results import NodeResults
+    from astrophoto.services.nodes.results import NodeResultStore
 
-    cache = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
+    cache = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     pixels = np.arange(36, dtype=np.uint16).reshape(6, 6) + 12345
     if rgb:
         pixels = np.stack([pixels, pixels + 5000, pixels + 10000], axis=-1)
@@ -147,12 +166,14 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, rgb):
     for index, (width, placement) in enumerate(((6, None), (6, None), (6, (1, 0, 6, 6)), (5, None)), 1):
         root = tmp_path / str(index)
         root.mkdir()
-        cache.attach(1, str(index), root, "Test")
-        with cache.begin(1, str(index), "preview", (), 0, node_type="Test") as run:
+        cache.attach_node_cache(1, str(index), root, "Test")
+        with cache.begin_result_stage(1, str(index), "preview", (), 0, registered_node_type="Test") as run:
             values = pixels[::-1, :width].astype(np.float32) / 65535
-            fits.writeto(run.work.allocate_output_file_path("image", "image.fits"), np.moveaxis(values, -1, 0) if rgb else values)
-            run.metadata["image"] = ResultInfo((width, 6), placement=placement)
-        refs.append(run.ref("image"))
+            fits.writeto(
+                run.staged_result_store.allocate_output_file_path("image", "image.fits"), np.moveaxis(values, -1, 0) if rgb else values
+            )
+            run.result_metadata_by_port["image"] = PublishedResultMetadata((width, 6), output_placement_rect=placement)
+        refs.append(run.create_node_reference("image"))
 
     options = dict(canvas_id=1, node_id=1, stretch="none")
     compare = ComparePreview(canvas_id=1, before={"node_id": 1}, after={"node_id": 2}, stretch="none", scale="matched")
@@ -161,7 +182,7 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, rgb):
         (InspectPreview(**options, layout="grid_3x3", tile_size=2), refs[:1]),
         (compare, refs[:2]),
     ]:
-        png, panels = observe(cache, targets, request)
+        png, panels = render_published_preview(cache, targets, request)
         decoded = imagecodecs.png_decode(png)
         assert decoded.dtype == np.uint16 and png[24] == 16
         for panel in panels:
@@ -172,7 +193,7 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, rgb):
             np.testing.assert_array_equal(decoded[top : top + h, left : left + w], pixels[y : y + h, x : x + w])
     for other in refs[2:]:
         with pytest.raises(ValueError, match="PREVIEW_GEOMETRY_MISMATCH"):
-            observe(cache, [refs[0], other], compare)
-    _, small = observe(cache, refs[:1], FullPreview(**options, max_edge=3))
+            render_published_preview(cache, [refs[0], other], compare)
+    _, small = render_published_preview(cache, refs[:1], FullPreview(**options, max_edge=3))
     assert small[0].image_size == (3, 3) and small[0].source_size == (6, 6)
-    assert small[0].generation == refs[0].generation
+    assert small[0].generation == refs[0].result_publication_generation

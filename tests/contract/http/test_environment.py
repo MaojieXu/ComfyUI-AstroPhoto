@@ -10,7 +10,7 @@ from tests.support.media import create_asset_file
 from astrophoto.api.registry import build_routes
 from astrophoto.app import Application
 from astrophoto.database.models import ManagedFileRecord
-from astrophoto.services.environment.service import Environment
+from astrophoto.services.environment.service import EnvironmentSettingsService
 from astrophoto.storage.media.reading import read_managed_file_identity
 
 PATH = "/settings/environment"
@@ -64,8 +64,8 @@ async def _environment_http(tmp_path, monkeypatch):
     """Start an isolated HTTP client for environment settings."""
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", "9001")
-    env = Environment(8188)
-    app = Application(env.manager.get_runtime_settings(), trusted_local=True, environment=env)
+    env = EnvironmentSettingsService(8188)
+    app = Application(env.runtime_settings_manager.get_runtime_settings(), trusted_local=True, environment=env)
     await app.start()
     try:
         async with client_for(*build_routes(app), runtime=app.runtime) as http:
@@ -85,8 +85,11 @@ def test_environment_http_exposes_diagnostics_and_persists_preferences(tmp_path,
             assert status["preview"]["node_auto_preview"] is True
             assert "preview_compute_factor" not in status["preview"]
             assert result["defaults"]["conversion_workers"] == 4
-            assert env.manager.preference_document_path.name == "preferences.toml" and env.manager.preference_document_path.is_file()
-            system = env.manager.preference_document_path.with_name("system.toml")
+            assert (
+                env.runtime_settings_manager.preference_document_path.name == "preferences.toml"
+                and env.runtime_settings_manager.preference_document_path.is_file()
+            )
+            system = env.runtime_settings_manager.preference_document_path.with_name("system.toml")
             original = system.read_bytes()
             await request(
                 http,
@@ -96,7 +99,7 @@ def test_environment_http_exposes_diagnostics_and_persists_preferences(tmp_path,
                 422,
                 json={"expected_revision": 0, "changes": {"pool_size": 42}},
             )
-            assert system.read_bytes() == original and env.snapshot().revision == 0
+            assert system.read_bytes() == original and env.build_environment_snapshot().revision == 0
             await request(http, {**headers, RUNTIME: "stale"}, "GET", PATH, 409)
             await request(http, {**headers, "X-AstroPhoto-Agent": "1"}, "GET", PATH, 403)
             payload = {
@@ -142,7 +145,7 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
         async with _environment_http(tmp_path, monkeypatch) as (_env, app, http, headers):
             with app.storage.acquire_library_service_binding() as binding:
                 service = binding.active_library_services
-                db, files = service.media.database, service.media.files
+                db, files = service.library_media_runtime.database_transaction_manager, service.library_media_runtime.managed_media_paths
                 aid, fid, version = create_asset_file(db, files)
                 file = files.resolve_asset_directory("image", "Source") / "source.fit"
                 fits.writeto(file, np.arange(1024**2, dtype=np.int32).reshape(1024, 1024), overwrite=True)
@@ -154,8 +157,8 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
 
                 async def size():
                     """Read the active preview size after changing settings."""
-                    frame = await service.preview.preview(aid, version)
-                    return frame.width, frame.height
+                    frame = await service.asset_preview_service.load_asset_preview(aid, version)
+                    return frame.image_width_pixels, frame.image_height_pixels
 
                 assert await size() == (512, 512)
                 payload = {
@@ -168,7 +171,7 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
                     },
                 }
                 saved = await request(http, headers, "PATCH", PATH, json=payload)
-                assert saved["revision"] == 1 and service.media.settings.conversion_workers == 2
+                assert saved["revision"] == 1 and service.library_media_runtime.media_runtime_settings.conversion_workers == 2
                 assert await size() == (256, 256)
                 assert (await request(http, headers, "GET", PATH))["storage"]["registered"] == file.stat().st_size
                 status = await request(http, LOCAL, "GET", "/status")

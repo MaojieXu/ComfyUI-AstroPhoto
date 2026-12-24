@@ -25,8 +25,8 @@ from astrophoto.nodes import (
     Text,
     register,
 )
-from astrophoto.services.nodes.execution import Publication, execute_node
-from astrophoto.services.nodes.results import NodeResult, NodeResults
+from astrophoto.services.nodes.execution import PublishedNodeExecutionResult, run_node_operation
+from astrophoto.services.nodes.results import NodeResultStore, PublishedNodeReference
 
 LABEL = Text("Image", "图像")
 REFERENCE_LABEL = Text("Reference", "参考图")
@@ -59,7 +59,7 @@ class OptionalFixture:
     source: Registration
     single: Registration
     batch: Registration
-    results: NodeResults
+    results: NodeResultStore
     seen: list[dict[str, object]]
 
 
@@ -111,22 +111,22 @@ def _fixture(tmp_path: Path) -> OptionalFixture:
     source_entry = entries[source.node_id]
     single_entry = entries[target.node_id]
     batch_entry = entries[target.node_id + "Batch"]
-    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
+    results = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     for node_id, entry in (("1", source_entry), ("2", single_entry), ("3", batch_entry)):
         path = tmp_path / node_id
         path.mkdir()
-        results.attach(1, node_id, path, entry.node.node_id)
+        results.attach_node_cache(1, node_id, path, entry.node.node_id)
     return OptionalFixture(source_entry, single_entry, batch_entry, results, seen)
 
 
-def _single_ref(publication: Publication) -> NodeResult:
-    value = publication.output(RESULT)
-    assert isinstance(value, NodeResult)
+def _single_ref(publication: PublishedNodeExecutionResult) -> PublishedNodeReference:
+    value = publication.resolve_output_port(RESULT)
+    assert isinstance(value, PublishedNodeReference)
     return value
 
 
-def _read_output(results: NodeResults, ref: NodeResult, *, formal: bool) -> tuple[Pixels, fits.Header]:
-    with results.acquire(ref, formal=formal) as path:
+def _read_output(results: NodeResultStore, ref: PublishedNodeReference, *, formal: bool) -> tuple[Pixels, fits.Header]:
+    with results.acquire_result_path(ref, is_formal_lease=formal) as path:
         return _read(path)
 
 
@@ -198,12 +198,12 @@ def test_host_schema_marks_optional_image_port(monkeypatch: pytest.MonkeyPatch) 
 
 def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_path: Path) -> None:
     fixture = _fixture(tmp_path)
-    generated = execute_node(fixture.source, fixture.results, 1, "1", {}, False)
-    base = generated.output(SOURCE_IMAGE)
-    reference = generated.output(SOURCE_REFERENCE)
-    assert isinstance(base, NodeResult) and isinstance(reference, NodeResult)
+    generated = run_node_operation(fixture.source, fixture.results, 1, "1", {}, False)
+    base = generated.resolve_output_port(SOURCE_IMAGE)
+    reference = generated.resolve_output_port(SOURCE_REFERENCE)
+    assert isinstance(base, PublishedNodeReference) and isinstance(reference, PublishedNodeReference)
 
-    absent = execute_node(fixture.single, fixture.results, 1, "2", {"image": base}, False)
+    absent = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base}, False)
     assert fixture.seen[-1]["reference"] is None
     assert fixture.seen[-1]["gain"] is None
     assert fixture.seen[-1]["reference_size"] is None
@@ -212,10 +212,10 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
         _read_output(fixture.results, _single_ref(absent), formal=True)[0],
         np.full((6, 8), 2.0, dtype=np.float32),
     )
-    cached_absent = execute_node(fixture.single, fixture.results, 1, "2", {"image": base, "reference": None, "gain": None}, False)
+    cached_absent = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "reference": None, "gain": None}, False)
     assert cached_absent == absent
 
-    connected = execute_node(fixture.single, fixture.results, 1, "2", {"image": base, "reference": reference}, False)
+    connected = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "reference": reference}, False)
     assert connected != absent
     assert fixture.seen[-1]["reference"] is not None
     assert fixture.seen[-1]["gain"] is None
@@ -225,9 +225,9 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
         _read_output(fixture.results, _single_ref(connected), formal=True)[0],
         np.full((6, 8), 7.0, dtype=np.float32),
     )
-    assert execute_node(fixture.single, fixture.results, 1, "2", {"image": base, "reference": reference}, False) == connected
+    assert run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "reference": reference}, False) == connected
 
-    gain_only = execute_node(fixture.single, fixture.results, 1, "2", {"image": base, "gain": reference}, False)
+    gain_only = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "gain": reference}, False)
     assert gain_only != connected
     assert fixture.seen[-1]["reference"] is None
     assert fixture.seen[-1]["gain"] is not None
@@ -237,7 +237,7 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
         np.full((6, 8), 10.0, dtype=np.float32),
     )
 
-    disconnected = execute_node(fixture.single, fixture.results, 1, "2", {"image": base}, False)
+    disconnected = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base}, False)
     assert disconnected != connected and disconnected != gain_only
     assert fixture.seen[-1]["reference"] is None
     assert fixture.seen[-1]["gain"] is None
@@ -250,14 +250,14 @@ def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_pa
 
 def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) -> None:
     fixture = _fixture(tmp_path)
-    generated = execute_node(fixture.source, fixture.results, 1, "1", {}, False)
-    frames = generated.output(SOURCE_FRAMES)
-    reference = generated.output(SOURCE_REFERENCE)
+    generated = run_node_operation(fixture.source, fixture.results, 1, "1", {}, False)
+    frames = generated.resolve_output_port(SOURCE_FRAMES)
+    reference = generated.resolve_output_port(SOURCE_REFERENCE)
     assert isinstance(frames, tuple) and len(frames) == 2
-    assert isinstance(reference, NodeResult)
+    assert isinstance(reference, PublishedNodeReference)
 
     fixture.seen.clear()
-    trial_absent = execute_node(
+    trial_absent = run_node_operation(
         fixture.batch,
         fixture.results,
         1,
@@ -265,16 +265,16 @@ def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) ->
         {"image": frames, "astrophoto_frame": 1},
         True,
     )
-    assert trial_absent.kind == "preview"
-    assert tuple(ref.port for ref in trial_absent.refs) == ("result.1",)
+    assert trial_absent.result_publication_kind == "preview"
+    assert tuple(ref.output_port_identifier for ref in trial_absent.execution_result_references) == ("result.1",)
     assert fixture.seen[-1]["reference"] is None
-    pixels, _ = _read_output(fixture.results, trial_absent.refs[0], formal=False)
+    pixels, _ = _read_output(fixture.results, trial_absent.execution_result_references[0], formal=False)
     assert pixels.shape == (6, 8)
     np.testing.assert_array_equal(pixels, np.full((6, 8), 10.0, dtype=np.float32))
-    assert fixture.results.info(trial_absent.refs[0]).frame_count == 2
+    assert fixture.results.read_result_metadata(trial_absent.execution_result_references[0]).member_frame_count == 2
 
     fixture.seen.clear()
-    trial_reference = execute_node(
+    trial_reference = run_node_operation(
         fixture.batch,
         fixture.results,
         1,
@@ -285,39 +285,39 @@ def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) ->
     assert trial_reference != trial_absent
     assert fixture.seen[-1]["reference"] is not None
     assert fixture.seen[-1]["reference_size"] == (8, 6)
-    pixels, _ = _read_output(fixture.results, trial_reference.refs[0], formal=False)
+    pixels, _ = _read_output(fixture.results, trial_reference.execution_result_references[0], formal=False)
     assert pixels.shape == (6, 8)
     np.testing.assert_array_equal(pixels, np.full((6, 8), 15.0, dtype=np.float32))
 
     fixture.seen.clear()
-    trial_all = execute_node(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, True)
-    assert tuple(ref.port for ref in trial_all.refs) == ("result.0", "result.1")
+    trial_all = run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, True)
+    assert tuple(ref.output_port_identifier for ref in trial_all.execution_result_references) == ("result.0", "result.1")
     assert len(fixture.seen) == 2
     assert fixture.seen[0]["reference"] is not None
     assert fixture.seen[0]["reference"] == fixture.seen[1]["reference"]
     assert fixture.seen[0]["image"] != fixture.seen[1]["image"]
-    for ref, expected in zip(trial_all.refs, (6.0, 15.0), strict=True):
+    for ref, expected in zip(trial_all.execution_result_references, (6.0, 15.0), strict=True):
         pixels, _ = _read_output(fixture.results, ref, formal=False)
         assert pixels.shape == (6, 8)
         np.testing.assert_array_equal(pixels, np.full((6, 8), expected, dtype=np.float32))
 
     fixture.seen.clear()
-    formal = execute_node(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, False)
-    assert tuple(ref.port for ref in formal.refs) == ("result.0", "result.1")
+    formal = run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, False)
+    assert tuple(ref.output_port_identifier for ref in formal.execution_result_references) == ("result.0", "result.1")
     assert len(fixture.seen) == 2
     assert fixture.seen[0]["reference"] == fixture.seen[1]["reference"]
     assert fixture.seen[0]["reference_size"] == (8, 6)
-    for ref, expected in zip(formal.refs, (6.0, 15.0), strict=True):
+    for ref, expected in zip(formal.execution_result_references, (6.0, 15.0), strict=True):
         pixels, _ = _read_output(fixture.results, ref, formal=True)
         assert pixels.shape == (6, 8)
         np.testing.assert_array_equal(pixels, np.full((6, 8), expected, dtype=np.float32))
-    assert execute_node(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, False) == formal
+    assert run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, False) == formal
 
     fixture.seen.clear()
-    disconnected = execute_node(fixture.batch, fixture.results, 1, "3", {"image": frames}, False)
+    disconnected = run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames}, False)
     assert disconnected != formal
     assert len(fixture.seen) == 2
     assert fixture.seen[0]["reference"] is None and fixture.seen[1]["reference"] is None
-    for ref, expected in zip(disconnected.refs, (1.0, 10.0), strict=True):
+    for ref, expected in zip(disconnected.execution_result_references, (1.0, 10.0), strict=True):
         pixels, _ = _read_output(fixture.results, ref, formal=True)
         np.testing.assert_array_equal(pixels, np.full((6, 8), expected, dtype=np.float32))

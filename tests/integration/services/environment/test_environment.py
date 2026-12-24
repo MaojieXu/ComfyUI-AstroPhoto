@@ -20,139 +20,190 @@ from astrophoto.mcp.lifecycle import Listener
 from astrophoto.schemas.environment import EnvironmentPatch
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RetryImportInput
 from astrophoto.services.environment import diagnostics
-from astrophoto.services.environment.service import Environment
+from astrophoto.services.environment.service import EnvironmentSettingsService
 from astrophoto.services.media import decoding
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.imports.retry import retry_import
-from astrophoto.services.media.receipts import import_receipt
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview
+from astrophoto.services.media.imports.retry import retry_import_operation
+from astrophoto.services.media.receipts import read_import_receipt
+from astrophoto.services.media.runner import MediaOperationControlState
 from astrophoto.storage.media import publication
 
 pytestmark = pytest.mark.usefixtures("isolated_settings_home")
 
 
 def test_node_preview_keeps_explicit_opt_out_until_reset(tmp_path):
-    env = Environment(8188, tmp_path / ".astrophoto")
-    assert env.manager.get_runtime_settings().data_home == tmp_path / ".astrophoto"
-    env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
-    env = Environment(8188, tmp_path / ".astrophoto")
-    assert env.snapshot().effective.node_auto_preview is True
-    env.save(EnvironmentPatch(expected_revision=1, changes={"node_auto_preview": False}))
-    env.save(EnvironmentPatch(expected_revision=2, changes={"max_edge": 2048}))
-    env = Environment(8188, tmp_path / ".astrophoto")
-    assert env.snapshot().effective.node_auto_preview is False
-    assert env.snapshot().sources["node_auto_preview"] == "user"
-    env.save(EnvironmentPatch(expected_revision=3, changes={"node_auto_preview": None}))
-    restored = Environment(8188, tmp_path / ".astrophoto").snapshot()
-    assert restored.effective.node_auto_preview is True
-    assert restored.sources["node_auto_preview"] == "default"
+    environment_settings_service = EnvironmentSettingsService(8188, tmp_path / ".astrophoto")
+    assert environment_settings_service.runtime_settings_manager.get_runtime_settings().data_home == tmp_path / ".astrophoto"
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
+    environment_settings_service = EnvironmentSettingsService(8188, tmp_path / ".astrophoto")
+    assert environment_settings_service.build_environment_snapshot().effective.node_auto_preview is True
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=1, changes={"node_auto_preview": False}))
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=2, changes={"max_edge": 2048}))
+    environment_settings_service = EnvironmentSettingsService(8188, tmp_path / ".astrophoto")
+    assert environment_settings_service.build_environment_snapshot().effective.node_auto_preview is False
+    assert environment_settings_service.build_environment_snapshot().sources["node_auto_preview"] == "user"
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=3, changes={"node_auto_preview": None}))
+    restored_preference_state = EnvironmentSettingsService(8188, tmp_path / ".astrophoto").build_environment_snapshot()
+    assert restored_preference_state.effective.node_auto_preview is True
+    assert restored_preference_state.sources["node_auto_preview"] == "default"
 
 
 def test_environment_restart_and_restore(tmp_path):
-    other = tmp_path / "other"
+    alternate_library_root = tmp_path / "other"
 
-    async def run():
+    async def run_environment_scenario():
         """Switch libraries twice while retaining the original settings root."""
-        ids = []
-        for i in range(3):
-            env = Environment(8188)
-            assert env.manager.startup_preference_values.mcp_port == [8765, 9000, 8765][i]
-            assert env.manager.get_runtime_settings().data_home == [tmp_path / ".astrophoto", other, tmp_path / ".astrophoto"][i]
-            app = Application(env.manager.get_runtime_settings(), trusted_local=True, environment=env)
-            await app.start()
+        observed_library_ids = []
+        for startup_attempt_index in range(3):
+            environment_settings_service = EnvironmentSettingsService(8188)
+            assert (
+                environment_settings_service.runtime_settings_manager.startup_preference_values.mcp_port
+                == [8765, 9000, 8765][startup_attempt_index]
+            )
+            assert (
+                environment_settings_service.runtime_settings_manager.get_runtime_settings().data_home
+                == [tmp_path / ".astrophoto", alternate_library_root, tmp_path / ".astrophoto"][startup_attempt_index]
+            )
+            configured_host_application = Application(
+                environment_settings_service.runtime_settings_manager.get_runtime_settings(),
+                trusted_local=True,
+                environment=environment_settings_service,
+            )
+            await configured_host_application.start()
             try:
-                assert app.storage.library_lifecycle_status == "ready"
-                ids.append(app.storage.library_instance_identifier)
-                if i < 2:
-                    values = {"data_home": str(other), "mcp_port": 9000} if not i else {"data_home": None, "mcp_port": None}
-                    result = env.save(EnvironmentPatch(expected_revision=i, changes=values))
-                    assert set(result.restart_required) == set(values)
-                    assert result.effective.data_home == str(app.settings.data_home)
-                    if not i:
-                        assert not other.exists()
+                assert configured_host_application.storage.library_lifecycle_status == "ready"
+                observed_library_ids.append(configured_host_application.storage.library_instance_identifier)
+                if startup_attempt_index < 2:
+                    replacement_field_values = (
+                        {"data_home": str(alternate_library_root), "mcp_port": 9000}
+                        if not startup_attempt_index
+                        else {"data_home": None, "mcp_port": None}
+                    )
+                    environment_save_result = environment_settings_service.save_environment_preferences(
+                        EnvironmentPatch(expected_revision=startup_attempt_index, changes=replacement_field_values)
+                    )
+                    assert set(environment_save_result.restart_required) == set(replacement_field_values)
+                    assert environment_save_result.effective.data_home == str(configured_host_application.settings.data_home)
+                    if not startup_attempt_index:
+                        assert not alternate_library_root.exists()
             finally:
-                await app.close()
-        assert ids[0] == ids[2] != ids[1]
+                await configured_host_application.close()
+        assert observed_library_ids[0] == observed_library_ids[2] != observed_library_ids[1]
 
-    asyncio.run(run())
+    asyncio.run(run_environment_scenario())
 
 
 def test_environment_busy_library_can_be_replaced(tmp_path):
-    root = tmp_path / "busy"
-    env = Environment(8188)
-    env.save(EnvironmentPatch(expected_revision=0, changes={"data_home": str(root), "conversion_workers": 2}))
+    settings_home_root = tmp_path / "busy"
+    environment_settings_service = EnvironmentSettingsService(8188)
+    environment_settings_service.save_environment_preferences(
+        EnvironmentPatch(expected_revision=0, changes={"data_home": str(settings_home_root), "conversion_workers": 2})
+    )
 
-    async def run():
+    async def run_environment_scenario():
         """Reset a busy library selection without opening the database."""
-        active = Environment(8188)
-        app = Application(active.manager.get_runtime_settings(), trusted_local=True, environment=active)
-        await app.start()
+        active_environment_service = EnvironmentSettingsService(8188)
+        configured_host_application = Application(
+            active_environment_service.runtime_settings_manager.get_runtime_settings(),
+            trusted_local=True,
+            environment=active_environment_service,
+        )
+        await configured_host_application.start()
         try:
-            assert app.storage.library_lifecycle_status == "unavailable"
-            assert not active.details(None).storage["can_open"]
-            active.save(EnvironmentPatch(expected_revision=1, changes={"data_home": None}))
+            assert configured_host_application.storage.library_lifecycle_status == "unavailable"
+            assert not active_environment_service.read_environment_details(None).storage["can_open"]
+            active_environment_service.save_environment_preferences(EnvironmentPatch(expected_revision=1, changes={"data_home": None}))
         finally:
-            await app.close()
+            await configured_host_application.close()
 
-    with FileLock(str(root) + ".lock"):
-        asyncio.run(run())
-    assert Environment(8188).manager.get_runtime_settings().data_home == tmp_path / ".astrophoto"
+    with FileLock(str(settings_home_root) + ".lock"):
+        asyncio.run(run_environment_scenario())
+    assert EnvironmentSettingsService(8188).runtime_settings_manager.get_runtime_settings().data_home == tmp_path / ".astrophoto"
 
 
 def test_media_budget_uses_saved_limits_without_persisting_process_overrides(tmp_path, monkeypatch):
-    root = tmp_path / "library"
-    root.mkdir()
-    (root / "system.toml").write_text("[media]\nmax_workers = 2\nconversion_buffer_factor = 3\n", encoding="utf8")
-    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(root))
+    settings_home_root = tmp_path / "library"
+    settings_home_root.mkdir()
+    (settings_home_root / "system.toml").write_text("[media]\nmax_workers = 2\nconversion_buffer_factor = 3\n", encoding="utf8")
+    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(settings_home_root))
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", "9123")
-    env = Environment(8188)
-    env.manager.ensure_runtime_document_files()
-    memory = 4 * 1024**3
-    changes = {"conversion_workers": 6, "conversion_memory_bytes": memory, "max_decoded_bytes": 1024**3}
+    environment_settings_service = EnvironmentSettingsService(8188)
+    environment_settings_service.runtime_settings_manager.ensure_runtime_document_files()
+    conversion_memory_bytes = 4 * 1024**3
+    preference_field_changes = {"conversion_workers": 6, "conversion_memory_bytes": conversion_memory_bytes, "max_decoded_bytes": 1024**3}
 
-    result = env.save(EnvironmentPatch(expected_revision=0, changes=changes))
-
-    assert env.snapshot() == result
-    assert result.revision == 1 and result.restart_required == []
-    assert result.effective.mcp_port == 9123 and env.manager.current_saved_environment.saved_preference_values.mcp_port == 8765
-    assert result.effective.conversion_workers == 6 and env.manager.startup_preference_values.conversion_workers == 4
-    assert dict(env.manager.external_process_overrides) == {"data_home": str(root), "mcp_port": 9123}
-    assert result.sources["mcp_port"] == result.sources["data_home"] == "external"
-    assert all(result.sources[key] == "user" for key in changes)
-    assert result.pixel_limit == env.manager.get_runtime_settings().effective_media_settings.import_pixel_budget_bytes == memory // 2 // 3
-    document = tomllib.loads(env.manager.preference_document_path.read_text(encoding="utf8"))
-    assert document["revision"] == 1 and document["mcp"]["port"] == 8765
-    assert document["application"]["data_home"] == str(root) and document["media"] == changes
-    restored = Environment(8188)
-    assert (
-        restored.manager.startup_preference_values.mcp_port == 9123 and restored.manager.startup_preference_values.conversion_workers == 6
+    environment_save_result = environment_settings_service.save_environment_preferences(
+        EnvironmentPatch(expected_revision=0, changes=preference_field_changes)
     )
-    assert restored.snapshot().pixel_limit == result.pixel_limit
+
+    assert environment_settings_service.build_environment_snapshot() == environment_save_result
+    assert environment_save_result.revision == 1 and environment_save_result.restart_required == []
+    assert (
+        environment_save_result.effective.mcp_port == 9123
+        and environment_settings_service.runtime_settings_manager.current_saved_environment.saved_preference_values.mcp_port == 8765
+    )
+    assert (
+        environment_save_result.effective.conversion_workers == 6
+        and environment_settings_service.runtime_settings_manager.startup_preference_values.conversion_workers == 4
+    )
+    assert dict(environment_settings_service.runtime_settings_manager.external_process_overrides) == {
+        "data_home": str(settings_home_root),
+        "mcp_port": 9123,
+    }
+    assert environment_save_result.sources["mcp_port"] == environment_save_result.sources["data_home"] == "external"
+    assert all(environment_save_result.sources[preference_field_name] == "user" for preference_field_name in preference_field_changes)
+    assert (
+        environment_save_result.pixel_limit
+        == environment_settings_service.runtime_settings_manager.get_runtime_settings().effective_media_settings.import_pixel_budget_bytes
+        == conversion_memory_bytes // 2 // 3
+    )
+    saved_preference_document = tomllib.loads(
+        environment_settings_service.runtime_settings_manager.preference_document_path.read_text(encoding="utf8")
+    )
+    assert saved_preference_document["revision"] == 1 and saved_preference_document["mcp"]["port"] == 8765
+    assert (
+        saved_preference_document["application"]["data_home"] == str(settings_home_root)
+        and saved_preference_document["media"] == preference_field_changes
+    )
+    restored_preference_state = EnvironmentSettingsService(8188)
+    assert (
+        restored_preference_state.runtime_settings_manager.startup_preference_values.mcp_port == 9123
+        and restored_preference_state.runtime_settings_manager.startup_preference_values.conversion_workers == 6
+    )
+    assert restored_preference_state.build_environment_snapshot().pixel_limit == environment_save_result.pixel_limit
 
 
 def test_environment_reserved_and_busy_port(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "data"))
 
-    async def run(port):
-        """Check port conflicts and deferred reset in one listener lifetime."""
-        env = Environment(8188)
-        env.save(EnvironmentPatch(expected_revision=0, changes={"mcp_port": port}))
-        restored = Environment(8188)
-        listener = Listener(trusted_local=True, port=restored.manager.startup_preference_values.mcp_port)
-        try:
-            await listener.retry()
-            assert listener.summary().reason_code == "port_in_use"
-            restored.save(EnvironmentPatch(expected_revision=1, changes={"mcp_port": None}))
-            assert restored.snapshot().effective.mcp_port == port
-        finally:
-            await listener.close()
+    async def run_environment_scenario(occupied_listener_port):
+        """Check port conflicts and deferred reset in one listener lifetime.
 
-    with socket.socket() as busy:
-        busy.bind(("127.0.0.1", 0))
-        busy.listen()
-        asyncio.run(run(busy.getsockname()[1]))
-    assert Environment(8188).manager.startup_preference_values.mcp_port == 8765
+        Args:
+            occupied_listener_port: Port held by the test socket.
+        """
+        environment_settings_service = EnvironmentSettingsService(8188)
+        environment_settings_service.save_environment_preferences(
+            EnvironmentPatch(expected_revision=0, changes={"mcp_port": occupied_listener_port})
+        )
+        restored_preference_state = EnvironmentSettingsService(8188)
+        local_mcp_listener = Listener(
+            trusted_local=True, port=restored_preference_state.runtime_settings_manager.startup_preference_values.mcp_port
+        )
+        try:
+            await local_mcp_listener.retry()
+            assert local_mcp_listener.summary().reason_code == "port_in_use"
+            restored_preference_state.save_environment_preferences(EnvironmentPatch(expected_revision=1, changes={"mcp_port": None}))
+            assert restored_preference_state.build_environment_snapshot().effective.mcp_port == occupied_listener_port
+        finally:
+            await local_mcp_listener.close()
+
+    with socket.socket() as occupied_port_socket:
+        occupied_port_socket.bind(("127.0.0.1", 0))
+        occupied_port_socket.listen()
+        asyncio.run(run_environment_scenario(occupied_port_socket.getsockname()[1]))
+    assert EnvironmentSettingsService(8188).runtime_settings_manager.startup_preference_values.mcp_port == 8765
 
 
 def test_environment_details_reports_disk_capacity_and_database_transaction(tmp_path, monkeypatch):
@@ -160,56 +211,64 @@ def test_environment_details_reports_disk_capacity_and_database_transaction(tmp_
     monkeypatch.setattr(
         diagnostics.shutil,
         "disk_usage",
-        lambda path: SimpleNamespace(total=4096, free=1024),
+        lambda preference_file_path: SimpleNamespace(total=4096, free=1024),
     )
-    env = Environment(8188)
-    app = Application(env.manager.get_runtime_settings(), trusted_local=True, environment=env)
+    environment_settings_service = EnvironmentSettingsService(8188)
+    configured_host_application = Application(
+        environment_settings_service.runtime_settings_manager.get_runtime_settings(),
+        trusted_local=True,
+        environment=environment_settings_service,
+    )
 
-    async def run():
+    async def run_environment_scenario():
         """Read the environment at the service boundary and capture transaction access."""
-        await app.start()
+        await configured_host_application.start()
         try:
-            with app.storage.acquire_library_service_binding() as binding:
-                details = env.details(binding.active_library_services.media)
+            with configured_host_application.storage.acquire_library_service_binding() as active_library_binding:
+                environment_details_result = environment_settings_service.read_environment_details(
+                    active_library_binding.active_library_services.library_media_runtime
+                )
         finally:
-            await app.close()
-        return details
+            await configured_host_application.close()
+        return environment_details_result
 
-    details = asyncio.run(run())
+    environment_details_result = asyncio.run(run_environment_scenario())
 
-    assert details.storage["total"] == 4096
-    assert details.storage["free"] == 1024
-    assert details.storage["registered"] == 0
-    assert details.diagnostics.postgres_connected is True
-    assert details.diagnostics.database_bytes > 0
+    assert environment_details_result.storage["total"] == 4096
+    assert environment_details_result.storage["free"] == 1024
+    assert environment_details_result.storage["registered"] == 0
+    assert environment_details_result.diagnostics.postgres_connected is True
+    assert environment_details_result.diagnostics.database_bytes > 0
 
 
-@pytest.mark.parametrize("case", ["existing", "nested", "parent", "relative"])
-def test_invalid_root_preserves_existing_directories(tmp_path, case):
-    env = Environment(8188)
-    before = env.manager.current_saved_environment
-    other = tmp_path / "unrelated"
-    other.mkdir()
-    doc = other / "source.txt"
-    doc.write_bytes(b"keep")
-    values = {
-        "existing": str(other),
-        "nested": str(env.manager.get_runtime_settings().data_home / "nested"),
-        "parent": str(env.manager.preference_document_path.parent.parent),
+@pytest.mark.parametrize("invalid_location_case", ["existing", "nested", "parent", "relative"])
+def test_invalid_root_preserves_existing_directories(tmp_path, invalid_location_case):
+    environment_settings_service = EnvironmentSettingsService(8188)
+    previous_preference_file = environment_settings_service.runtime_settings_manager.current_saved_environment
+    alternate_library_root = tmp_path / "unrelated"
+    alternate_library_root.mkdir()
+    protected_file_path = alternate_library_root / "source.txt"
+    protected_file_path.write_bytes(b"keep")
+    replacement_field_values = {
+        "existing": str(alternate_library_root),
+        "nested": str(environment_settings_service.runtime_settings_manager.get_runtime_settings().data_home / "nested"),
+        "parent": str(environment_settings_service.runtime_settings_manager.preference_document_path.parent.parent),
         "relative": "relative",
     }
 
-    with pytest.raises(AstroPhotoError) as caught:
-        env.save(EnvironmentPatch(expected_revision=0, changes={"data_home": values[case]}))
+    with pytest.raises(AstroPhotoError) as preference_update_error:
+        environment_settings_service.save_environment_preferences(
+            EnvironmentPatch(expected_revision=0, changes={"data_home": replacement_field_values[invalid_location_case]})
+        )
 
-    assert caught.value.code is ApplicationErrorCode.INVALID_REQUEST
-    assert env.manager.current_saved_environment == before
-    assert doc.read_bytes() == b"keep"
-    assert not env.manager.preference_document_path.exists()
+    assert preference_update_error.value.code is ApplicationErrorCode.INVALID_REQUEST
+    assert environment_settings_service.runtime_settings_manager.current_saved_environment == previous_preference_file
+    assert protected_file_path.read_bytes() == b"keep"
+    assert not environment_settings_service.runtime_settings_manager.preference_document_path.exists()
 
 
 @pytest.mark.parametrize(
-    "changes",
+    "preference_field_changes",
     [
         pytest.param({"unknown": None}, id="unknown-field"),
         pytest.param({"data_home": None}, id="external-library"),
@@ -220,186 +279,205 @@ def test_invalid_root_preserves_existing_directories(tmp_path, case):
         pytest.param({"conversion_workers": True}, id="bool-as-worker-count"),
     ],
 )
-def test_invalid_environment_change_preserves_initial_state(tmp_path, monkeypatch, changes):
+def test_invalid_environment_change_preserves_initial_state(tmp_path, monkeypatch, preference_field_changes):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
-    env = Environment(8188)
-    before = env.manager.current_saved_environment
+    environment_settings_service = EnvironmentSettingsService(8188)
+    previous_preference_file = environment_settings_service.runtime_settings_manager.current_saved_environment
 
-    with pytest.raises(AstroPhotoError) as caught:
-        env.save(EnvironmentPatch(expected_revision=0, changes=changes))
+    with pytest.raises(AstroPhotoError) as preference_update_error:
+        environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes=preference_field_changes))
 
-    assert caught.value.code is ApplicationErrorCode.INVALID_REQUEST
-    assert caught.value.details is None
-    assert env.manager.current_saved_environment == before
-    assert not env.manager.preference_document_path.exists()
+    assert preference_update_error.value.code is ApplicationErrorCode.INVALID_REQUEST
+    assert preference_update_error.value.details is None
+    assert environment_settings_service.runtime_settings_manager.current_saved_environment == previous_preference_file
+    assert not environment_settings_service.runtime_settings_manager.preference_document_path.exists()
 
 
 def test_failed_environment_write_preserves_snapshot_and_allows_retry(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
-    env = Environment(8188)
-    before = env.manager.current_saved_environment
+    environment_settings_service = EnvironmentSettingsService(8188)
+    previous_preference_file = environment_settings_service.runtime_settings_manager.current_saved_environment
 
     with patch("astrophoto.core.filesystem.operations.write_atomic_bytes", side_effect=OSError):
-        with pytest.raises(StartupConfigurationError) as caught:
-            env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 256}))
+        with pytest.raises(StartupConfigurationError) as preference_update_error:
+            environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes={"max_edge": 256}))
 
-    assert caught.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
-    assert caught.value.diagnostic.stage == "environment"
-    assert caught.value.diagnostic.reason_code == "write_failed"
-    assert env.manager.current_saved_environment == before
-    assert not env.manager.preference_document_path.exists()
+    assert preference_update_error.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
+    assert preference_update_error.value.diagnostic.stage == "environment"
+    assert preference_update_error.value.diagnostic.reason_code == "write_failed"
+    assert environment_settings_service.runtime_settings_manager.current_saved_environment == previous_preference_file
+    assert not environment_settings_service.runtime_settings_manager.preference_document_path.exists()
 
-    saved = env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 256}))
+    committed_preference_state = environment_settings_service.save_environment_preferences(
+        EnvironmentPatch(expected_revision=0, changes={"max_edge": 256})
+    )
 
-    assert saved.revision == 1
-    assert saved.values.max_edge == 256
-    assert Environment(8188).snapshot().values.max_edge == 256
+    assert committed_preference_state.revision == 1
+    assert committed_preference_state.values.max_edge == 256
+    assert EnvironmentSettingsService(8188).build_environment_snapshot().values.max_edge == 256
 
 
 def test_corrupt_preferences_fail_startup_without_rewrite(tmp_path, monkeypatch):
-    root = tmp_path / "library"
-    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(root))
-    root.mkdir()
-    path = root / "preferences.toml"
-    path.write_bytes(b"broken")
+    settings_home_root = tmp_path / "library"
+    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(settings_home_root))
+    settings_home_root.mkdir()
+    preference_file_path = settings_home_root / "preferences.toml"
+    preference_file_path.write_bytes(b"broken")
 
-    with pytest.raises(StartupConfigurationError) as caught:
-        Environment(8188)
+    with pytest.raises(StartupConfigurationError) as preference_update_error:
+        EnvironmentSettingsService(8188)
 
-    assert caught.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
-    assert caught.value.diagnostic.reason_code == "invalid_preferences"
-    assert path.read_bytes() == b"broken"
+    assert preference_update_error.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
+    assert preference_update_error.value.diagnostic.reason_code == "invalid_preferences"
+    assert preference_file_path.read_bytes() == b"broken"
 
 
 def test_software_path_revisions_record_only_changes(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
-    env = Environment(8188)
-    env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
-    env.manager.set_software_enabled_state("sdk", False, True, 1)
+    environment_settings_service = EnvironmentSettingsService(8188)
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
+    environment_settings_service.runtime_settings_manager.set_software_enabled_state("sdk", False, True, 1)
 
-    first = env.manager.set_software_executable_path("first", "/opt/first", 2)
-    siril = env.manager.set_software_executable_path("siril", "/opt/siril", 3)
+    first_software_preferences = environment_settings_service.runtime_settings_manager.set_software_executable_path(
+        "first", "/opt/first", 2
+    )
+    siril_software_preferences = environment_settings_service.runtime_settings_manager.set_software_executable_path(
+        "siril", "/opt/siril", 3
+    )
 
-    assert (first.revision, first.saved_preference_values.max_edge, first.software["sdk"].enabled) == (
+    assert (
+        first_software_preferences.revision,
+        first_software_preferences.saved_preference_values.max_edge,
+        first_software_preferences.software["sdk"].enabled,
+    ) == (
         3,
         1024,
         False,
     )
-    assert first.software["first"].path == "/opt/first"
-    assert "siril" not in first.software
-    assert siril.revision == 4
-    assert siril.software["first"].path == "/opt/first"
-    assert siril.software["siril"].path == "/opt/siril"
-    with pytest.raises(AstroPhotoError) as caught:
-        env.manager.set_software_executable_path("siril", "/opt/stale", 3)
-    assert caught.value.code is ApplicationErrorCode.REVISION_CONFLICT
-    assert env.manager.current_saved_environment == siril
-    assert env.manager.set_software_executable_path("siril", "/opt/siril", 4).revision == 4
-    assert env.manager.set_software_executable_path("missing", None, 4).revision == 4
+    assert first_software_preferences.software["first"].path == "/opt/first"
+    assert "siril" not in first_software_preferences.software
+    assert siril_software_preferences.revision == 4
+    assert siril_software_preferences.software["first"].path == "/opt/first"
+    assert siril_software_preferences.software["siril"].path == "/opt/siril"
+    with pytest.raises(AstroPhotoError) as preference_update_error:
+        environment_settings_service.runtime_settings_manager.set_software_executable_path("siril", "/opt/stale", 3)
+    assert preference_update_error.value.code is ApplicationErrorCode.REVISION_CONFLICT
+    assert environment_settings_service.runtime_settings_manager.current_saved_environment == siril_software_preferences
+    assert environment_settings_service.runtime_settings_manager.set_software_executable_path("siril", "/opt/siril", 4).revision == 4
+    assert environment_settings_service.runtime_settings_manager.set_software_executable_path("missing", None, 4).revision == 4
 
 
 def test_unrelated_environment_change_preserves_software_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
-    env = Environment(8188)
-    env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
-    env.manager.set_software_enabled_state("sdk", False, True, 1)
-    env.manager.set_software_executable_path("first", "/opt/first", 2)
-    env.manager.set_software_executable_path("siril", "/opt/siril", 3)
+    environment_settings_service = EnvironmentSettingsService(8188)
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
+    environment_settings_service.runtime_settings_manager.set_software_enabled_state("sdk", False, True, 1)
+    environment_settings_service.runtime_settings_manager.set_software_executable_path("first", "/opt/first", 2)
+    environment_settings_service.runtime_settings_manager.set_software_executable_path("siril", "/opt/siril", 3)
 
-    saved = env.save(EnvironmentPatch(expected_revision=4, changes={"hover_enabled": False}))
-    restored = Environment(8188).manager.current_saved_environment
+    committed_preference_state = environment_settings_service.save_environment_preferences(
+        EnvironmentPatch(expected_revision=4, changes={"hover_enabled": False})
+    )
+    restored_preference_state = EnvironmentSettingsService(8188).runtime_settings_manager.current_saved_environment
 
-    assert saved.revision == 5
-    assert restored.revision == 5
-    assert restored.saved_preference_values.max_edge == 1024
-    assert restored.saved_preference_values.hover_enabled is False
-    assert restored.software["sdk"].enabled is False
-    assert restored.software["first"].path == "/opt/first"
-    assert restored.software["siril"].path == "/opt/siril"
+    assert committed_preference_state.revision == 5
+    assert restored_preference_state.revision == 5
+    assert restored_preference_state.saved_preference_values.max_edge == 1024
+    assert restored_preference_state.saved_preference_values.hover_enabled is False
+    assert restored_preference_state.software["sdk"].enabled is False
+    assert restored_preference_state.software["first"].path == "/opt/first"
+    assert restored_preference_state.software["siril"].path == "/opt/siril"
 
 
 def test_clearing_software_path_preserves_other_values(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
-    env = Environment(8188)
-    env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
-    env.manager.set_software_enabled_state("sdk", False, True, 1)
-    env.manager.set_software_executable_path("first", "/opt/first", 2)
-    env.manager.set_software_executable_path("siril", "/opt/siril", 3)
-    before = env.manager.current_saved_environment
+    environment_settings_service = EnvironmentSettingsService(8188)
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
+    environment_settings_service.runtime_settings_manager.set_software_enabled_state("sdk", False, True, 1)
+    environment_settings_service.runtime_settings_manager.set_software_executable_path("first", "/opt/first", 2)
+    environment_settings_service.runtime_settings_manager.set_software_executable_path("siril", "/opt/siril", 3)
+    previous_preference_file = environment_settings_service.runtime_settings_manager.current_saved_environment
 
-    saved = env.manager.set_software_executable_path("first", None, 4)
+    committed_preference_state = environment_settings_service.runtime_settings_manager.set_software_executable_path("first", None, 4)
 
-    assert saved.revision == 5
-    assert saved.saved_preference_values == before.saved_preference_values
-    assert saved.software["sdk"] == before.software["sdk"]
-    assert saved.software["first"].path == ""
-    assert saved.software["siril"].path == "/opt/siril"
-    assert Environment(8188).manager.current_saved_environment == saved
+    assert committed_preference_state.revision == 5
+    assert committed_preference_state.saved_preference_values == previous_preference_file.saved_preference_values
+    assert committed_preference_state.software["sdk"] == previous_preference_file.software["sdk"]
+    assert committed_preference_state.software["first"].path == ""
+    assert committed_preference_state.software["siril"].path == "/opt/siril"
+    assert EnvironmentSettingsService(8188).runtime_settings_manager.current_saved_environment == committed_preference_state
 
 
 def test_failed_software_path_write_preserves_saved_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
-    env = Environment(8188)
-    env.save(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
-    saved = env.manager.set_software_executable_path("siril", "/opt/siril", 1)
+    environment_settings_service = EnvironmentSettingsService(8188)
+    environment_settings_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes={"max_edge": 1024}))
+    committed_preference_state = environment_settings_service.runtime_settings_manager.set_software_executable_path(
+        "siril", "/opt/siril", 1
+    )
 
     with patch("astrophoto.core.filesystem.operations.write_atomic_bytes", side_effect=OSError):
-        with pytest.raises(StartupConfigurationError) as caught:
-            env.manager.set_software_executable_path("other", "/opt/other", 2)
+        with pytest.raises(StartupConfigurationError) as preference_update_error:
+            environment_settings_service.runtime_settings_manager.set_software_executable_path("other", "/opt/other", 2)
 
-    assert caught.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
-    assert env.manager.current_saved_environment == saved
-    assert Environment(8188).manager.current_saved_environment == saved
+    assert preference_update_error.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
+    assert environment_settings_service.runtime_settings_manager.current_saved_environment == committed_preference_state
+    assert EnvironmentSettingsService(8188).runtime_settings_manager.current_saved_environment == committed_preference_state
 
 
-@pytest.mark.parametrize("action", ["copy", "to_fits"])
-def test_queued_conversion_keeps_original_limits(make_media, tmp_path, action):
-    media, runner = make_media()
-    file = tmp_path / "test.fit"
-    header = fits.Header({"OBJECT": "M42"}) if action == "to_fits" else None
-    fits.writeto(file, np.ones((64, 64), dtype=np.int16), header=header)
-    data = MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(file)]))
-    old = preview(media, data)
-    plan = preview(media, data)
-    assert plan.items[0].action == action
-    accepted = commit(media, plan.preview_id, "env-test")
-    previous = media.settings
-    media.settings = previous.model_copy(update={"max_decoded_bytes": 256 * 1024**2})
-    assert commit(media, plan.preview_id, "env-test").operation_id == accepted.operation_id
+@pytest.mark.parametrize("planned_import_action", ["copy", "to_fits"])
+def test_queued_conversion_keeps_original_limits(media_runtime_factory, tmp_path, planned_import_action):
+    library_media_runtime, media_operation_runner = media_runtime_factory()
+    source_file_path = tmp_path / "test.fit"
+    source_fits_header = fits.Header({"OBJECT": "M42"}) if planned_import_action == "to_fits" else None
+    fits.writeto(source_file_path, np.ones((64, 64), dtype=np.int16), header=source_fits_header)
+    media_import_request = MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)]))
+    stale_import_preview = build_import_preview(library_media_runtime, media_import_request)
+    current_import_preview = build_import_preview(library_media_runtime, media_import_request)
+    assert current_import_preview.items[0].action == planned_import_action
+    accepted_import_receipt = commit_import_plan(library_media_runtime, current_import_preview.preview_id, "env-test")
+    original_media_settings = library_media_runtime.media_runtime_settings
+    library_media_runtime.media_runtime_settings = original_media_settings.model_copy(update={"max_decoded_bytes": 256 * 1024**2})
+    assert (
+        commit_import_plan(library_media_runtime, current_import_preview.preview_id, "env-test").operation_id
+        == accepted_import_receipt.operation_id
+    )
     with pytest.raises(AstroPhotoError, match="REVISION_CONFLICT"):
-        commit(media, old.preview_id, "env-test-stale")
-    with patch.object(decoding, "convert_to_fits", wraps=decoding.convert_to_fits) as convert:
-        runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-        if action == "copy":
-            convert.assert_not_called()
+        commit_import_plan(library_media_runtime, stale_import_preview.preview_id, "env-test-stale")
+    with patch.object(decoding, "convert_to_fits", wraps=decoding.convert_to_fits) as conversion_call_spy:
+        media_operation_runner.media_jobs_by_id[accepted_import_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+        if planned_import_action == "copy":
+            conversion_call_spy.assert_not_called()
         else:
-            assert convert.call_args.kwargs["max_decoded_bytes"] == previous.max_decoded_bytes
-    assert import_receipt(media, accepted.operation_id).status == "completed"
+            assert conversion_call_spy.call_args.kwargs["max_decoded_bytes"] == original_media_settings.max_decoded_bytes
+    assert read_import_receipt(library_media_runtime, accepted_import_receipt.operation_id).status == "completed"
 
 
-def test_clean_fits_retry_rechecks_settings(make_media, tmp_path):
-    media, runner = make_media()
-    file = tmp_path / "clean.fit"
-    fits.writeto(file, np.ones((64, 64), dtype=np.int16))
-    data = MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(file)]))
-    plan = preview(media, data)
-    assert plan.items[0].action == "copy"
-    op = commit(media, plan.preview_id, "failed-copy").operation_id
+def test_clean_fits_retry_rechecks_settings(media_runtime_factory, tmp_path):
+    library_media_runtime, media_operation_runner = media_runtime_factory()
+    source_file_path = tmp_path / "clean.fit"
+    fits.writeto(source_file_path, np.ones((64, 64), dtype=np.int16))
+    media_import_request = MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)]))
+    current_import_preview = build_import_preview(library_media_runtime, media_import_request)
+    assert current_import_preview.items[0].action == "copy"
+    failed_operation_id = commit_import_plan(library_media_runtime, current_import_preview.preview_id, "failed-copy").operation_id
     with patch.object(publication, "publish_asset_stage", side_effect=OSError("publication failed")):
-        runner.jobs[op](OperationControl(Event(), Event()))
-    media.settings = media.settings.model_copy(update={"max_decoded_bytes": 256 * 1024**2})
-    retry = RetryImportInput(unit_indices=[0], idempotency_key="retry")
-    with pytest.raises(AstroPhotoError, match="REVISION_CONFLICT") as error:
-        retry_import(media, op, retry, caller_scope="workbench")
-    assert error.value.details == {"reason": "import_settings_changed"}
+        media_operation_runner.media_jobs_by_id[failed_operation_id](MediaOperationControlState(Event(), Event()))
+    library_media_runtime.media_runtime_settings = library_media_runtime.media_runtime_settings.model_copy(
+        update={"max_decoded_bytes": 256 * 1024**2}
+    )
+    retry_import_request = RetryImportInput(unit_indices=[0], idempotency_key="retry")
+    with pytest.raises(AstroPhotoError, match="REVISION_CONFLICT") as import_retry_error:
+        retry_import_operation(library_media_runtime, failed_operation_id, retry_import_request, operation_caller_scope="workbench")
+    assert import_retry_error.value.details == {"reason": "import_settings_changed"}
 
 
-@pytest.mark.parametrize("field", ["preview_compute_factor", "unknown"])
-def test_preference_tables_reject_unknown_fields(tmp_path, field):
+@pytest.mark.parametrize("invalid_field_name", ["preview_compute_factor", "unknown"])
+def test_preference_tables_reject_unknown_fields(tmp_path, invalid_field_name):
     """Reject obsolete and misspelled fields without rewriting user input."""
-    path = tmp_path / "preferences.toml"
-    content = f"[preview]\n{field} = 1\n"
-    path.write_text(content, encoding="utf8")
+    preference_file_path = tmp_path / "preferences.toml"
+    invalid_preference_text = f"[preview]\n{invalid_field_name} = 1\n"
+    preference_file_path.write_text(invalid_preference_text, encoding="utf8")
     with pytest.raises(StartupConfigurationError):
         load_runtime_settings(tmp_path)
-    assert path.read_text(encoding="utf8") == content
+    assert preference_file_path.read_text(encoding="utf8") == invalid_preference_text

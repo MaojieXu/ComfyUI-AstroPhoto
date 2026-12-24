@@ -19,7 +19,7 @@ from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.logging import get_module_logger
 from astrophoto.database.models.identity import LibraryIdentityRecord
-from astrophoto.services.environment.service import _check_home
+from astrophoto.services.environment.service import validate_library_replacement_root
 from astrophoto.storage.library import postgres
 from astrophoto.storage.library.layout import LibraryStorageLayout
 
@@ -45,10 +45,10 @@ def test_home_selection_ignores_write_predictions(tmp_path, monkeypatch):
         return False
 
     monkeypatch.setattr(os, "access", is_access_probe_available)
-    _check_home(tmp_path / "current", target_home_path)
+    validate_library_replacement_root(tmp_path / "current", target_home_path)
     assert not target_home_path.exists()
     target_home_path.mkdir()
-    _check_home(tmp_path / "current", target_home_path)
+    validate_library_replacement_root(tmp_path / "current", target_home_path)
     assert not list(target_home_path.iterdir())
 
 

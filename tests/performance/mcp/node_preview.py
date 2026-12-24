@@ -10,9 +10,9 @@ from astropy.io import fits
 from PIL import Image
 
 from astrophoto.schemas.node_preview import CropPreview, FullPreview, InspectPreview
-from astrophoto.services.nodes.preview.frames import open_image
-from astrophoto.services.nodes.preview.observation import Frame, _observe, encode_png
-from astrophoto.services.nodes.results import NodeResult, ResultInfo
+from astrophoto.services.nodes.preview.frames import open_fits_image
+from astrophoto.services.nodes.preview.observation import ObservedPreviewFrameRecord, _render_observed_preview, encode_preview_png
+from astrophoto.services.nodes.results import PublishedNodeReference, PublishedResultMetadata
 
 
 def run(tmp_path: Path) -> None:
@@ -20,8 +20,8 @@ def run(tmp_path: Path) -> None:
     size = (6652, 5008)
     data = np.broadcast_to(np.linspace(0, 1, size[0], dtype=np.float32), size[::-1])
     fits.writeto(path, data)
-    with open_image(path) as hdu:
-        frame = Frame(NodeResult(1, "1", 1, "result"), "preview", ResultInfo(), hdu)
+    with open_fits_image(path) as hdu:
+        frame = ObservedPreviewFrameRecord(PublishedNodeReference(1, "1", 1, "result"), "preview", PublishedResultMetadata(), hdu)
         for request in (
             FullPreview(canvas_id=1, node_id=1),
             CropPreview(canvas_id=1, node_id=1),
@@ -31,9 +31,9 @@ def run(tmp_path: Path) -> None:
             encode_ms = []
             for _ in range(3):
                 start = perf_counter()
-                image, _ = _observe([frame], request)
+                image, _ = _render_observed_preview([frame], request)
                 rendered = perf_counter()
-                output = BytesIO(encode_png(image))
+                output = BytesIO(encode_preview_png(image))
                 render_ms.append((rendered - start) * 1000)
                 encode_ms.append((perf_counter() - rendered) * 1000)
             byte_count = output.getbuffer().nbytes

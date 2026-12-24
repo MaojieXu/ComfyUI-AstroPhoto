@@ -17,183 +17,367 @@ from ...database.repositories.equipment.devices import get_devices_by_ids, get_d
 from ...domain.equipment import name_key
 from ...schemas.assets import AssetPatch, EquipmentBasis, EquipmentDeviceVersion
 from ...schemas.media import MediaImportInput
-from ..equipment.rules import calculate_availability, current_members
+from ..equipment.rules import calculate_setup_availability, group_current_members
 
 
 def resolve_equipment_names(
-    database: DatabaseTransactionManager,
+    database_transaction_manager: DatabaseTransactionManager,
     *,
-    camera: str | MISSING,
-    primary_optics: str | None | MISSING,
-    equipment_setup: str | MISSING,
-    filters: str | list[str] | MISSING,
+    camera_profile_name: str | MISSING,
+    primary_optics_name: str | None | MISSING,
+    equipment_setup_name: str | MISSING,
+    filter_profile_names: str | list[str] | MISSING,
 ) -> dict[str, int | list[int]]:
-    roles = {}
-    if camera is not MISSING:
-        roles["camera"] = [name_key(camera)]
-    if primary_optics is not MISSING and primary_optics is not None:
-        roles["primary_optics"] = [name_key(primary_optics)]
-    if filters is not MISSING:
-        roles["filter"] = [name_key(filters)] if isinstance(filters, str) else [name_key(item) for item in filters]
-    if not roles and equipment_setup is MISSING:
+    """Resolve normalized equipment names into identifiers for MCP filters.
+
+    Args:
+        database_transaction_manager: Transaction manager for the name lookup.
+        camera_profile_name: Optional normalized camera profile name.
+        primary_optics_name: Optional normalized optics profile name or ``None``.
+        equipment_setup_name: Optional normalized equipment setup name.
+        filter_profile_names: Optional filter name or list of names.
+
+    Returns:
+        Mapping of Public filter fields to resolved equipment identifiers.
+
+    Raises:
+        AstroPhotoError: If a name is absent or names the wrong equipment role.
+    """
+    requested_name_keys_by_role: dict[str, list[str]] = {}
+    if camera_profile_name is not MISSING:
+        requested_name_keys_by_role["camera"] = [name_key(camera_profile_name)]
+    if primary_optics_name is not MISSING and primary_optics_name is not None:
+        requested_name_keys_by_role["primary_optics"] = [name_key(primary_optics_name)]
+    if filter_profile_names is not MISSING:
+        requested_name_keys_by_role["filter"] = (
+            [name_key(filter_profile_names)]
+            if isinstance(filter_profile_names, str)
+            else [name_key(requested_filter_name) for requested_filter_name in filter_profile_names]
+        )
+    if not requested_name_keys_by_role and equipment_setup_name is MISSING:
         return {}
 
-    result: dict[str, int | list[int]] = {}
-    with database.open_read_session() as session:
-        devices = get_devices_by_name_keys(session, {key for keys in roles.values() for key in keys})
-        for role, keys in roles.items():
-            ids = []
-            for key in keys:
-                device = devices.get(key)
-                if device is None or device.equipment_profile_equipment_type != role:
+    resolved_identifiers_by_role: dict[str, int | list[int]] = {}
+    with database_transaction_manager.open_read_session() as database_read_session:
+        matched_device_profiles = get_devices_by_name_keys(
+            database_read_session,
+            {
+                normalized_name_key
+                for equipment_role_name_keys in requested_name_keys_by_role.values()
+                for normalized_name_key in equipment_role_name_keys
+            },
+        )
+        for equipment_role_name, equipment_role_name_keys in requested_name_keys_by_role.items():
+            matched_equipment_identifiers: list[int] = []
+            for normalized_name_key in equipment_role_name_keys:
+                matched_device_profile = matched_device_profiles.get(normalized_name_key)
+                if matched_device_profile is None or matched_device_profile.equipment_profile_equipment_type != equipment_role_name:
                     raise AstroPhotoError(
                         ApplicationErrorCode.INVALID_REQUEST, details={"reason": "equipment_name_not_found", "candidates": []}
                     )
-                ids.append(device.equipment_profile_id)
-            result[role + "_id"] = ids if role == "filter" and isinstance(filters, list) else ids[0]
-        if equipment_setup is not MISSING:
-            setup_id = session.scalar(
+                matched_equipment_identifiers.append(matched_device_profile.equipment_profile_id)
+            resolved_identifiers_by_role[equipment_role_name + "_id"] = (
+                matched_equipment_identifiers
+                if equipment_role_name == "filter" and isinstance(filter_profile_names, list)
+                else matched_equipment_identifiers[0]
+            )
+        if equipment_setup_name is not MISSING:
+            equipment_setup_identifier = database_read_session.scalar(
                 select(EquipmentSetupRecord.equipment_profile_id).where(
-                    EquipmentSetupRecord.equipment_name_key == name_key(equipment_setup)
+                    EquipmentSetupRecord.equipment_name_key == name_key(equipment_setup_name)
                 )
             )
-            if setup_id is None:
+            if equipment_setup_identifier is None:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "setup_name_not_found", "candidates": []})
-            result["equipment_setup_id"] = setup_id
-    return result
+            resolved_identifiers_by_role["equipment_setup_id"] = equipment_setup_identifier
+    return resolved_identifiers_by_role
 
 
 @dataclass(frozen=True, slots=True)
-class _Selection:
-    setup: EquipmentSetupRecord | None
-    camera_id: int | None
-    primary_optics_id: int | None
-    filter_id: int | None
-    positions: dict[int, int]
-    devices: dict[int, EquipmentProfileRecord]
-    warnings: tuple[str, ...]
+class _EquipmentSelectionResult:
+    """Resolved equipment identifiers, snapshot members, versions, and warnings."""
+
+    equipment_setup_record: EquipmentSetupRecord | None
+    camera_equipment_identifier: int | None
+    primary_optics_identifier: int | None
+    filter_equipment_identifier: int | None
+    member_positions_by_identifier: dict[int, int]
+    device_profiles_by_identifier: dict[int, EquipmentProfileRecord]
+    equipment_availability_warnings: tuple[str, ...]
 
 
-def _resolve(
-    session: Session,
-    data: MediaImportInput | AssetPatch,
-    asset: MediaAssetRecord | None = None,
-    basis: EquipmentBasis | None = None,
-) -> _Selection:
-    def selected(value: int | None | MISSING, previous: int | None) -> int | None:
-        return previous if value is MISSING else value
+def _resolve_equipment_selection(
+    database_read_session: Session,
+    pending_asset_input: MediaImportInput | AssetPatch,
+    managed_asset_record: MediaAssetRecord | None = None,
+    expected_equipment_basis: EquipmentBasis | None = None,
+) -> _EquipmentSelectionResult:
+    """Resolve associated equipment and validate roles, versions, and availability.
 
-    setup_id = selected(data.equipment_setup_id, asset.equipment_setup_id if asset else None)
-    filter_id = selected(data.filter_id, asset.media_asset_filter_id if asset else None)
-    setup = None
-    members = []
-    if setup_id is not None:
-        loaded = load_equipment_basis(session, setup_id)
-        setup = loaded.equipment_setup_record
-        if setup is None:
+    Args:
+        database_read_session: Transaction session holding current equipment facts.
+        pending_asset_input: Import request or asset patch carrying selected associations.
+        managed_asset_record: Existing asset whose omitted fields remain unchanged.
+        expected_equipment_basis: Optional client-observed setup and device versions.
+
+    Returns:
+        Selected equipment identities, snapshot positions, profiles, and availability warnings.
+
+    Raises:
+        AstroPhotoError: If selected equipment conflicts with roles, membership, status, or versions.
+    """
+
+    def resolve_selected_value(pending_field_value: int | None | MISSING, previous_field_value: int | None) -> int | None:
+        """Return the requested field value or preserve the existing association.
+
+        Args:
+            pending_field_value: Value supplied by the current import or patch.
+            previous_field_value: Stored association retained when the field is omitted.
+
+        Returns:
+            Effective equipment identifier or ``None`` for an explicit detach.
+        """
+        return previous_field_value if pending_field_value is MISSING else pending_field_value
+
+    equipment_setup_identifier = resolve_selected_value(
+        pending_asset_input.equipment_setup_id,
+        managed_asset_record.equipment_setup_id if managed_asset_record else None,
+    )
+    filter_equipment_identifier = resolve_selected_value(
+        pending_asset_input.filter_id,
+        managed_asset_record.media_asset_filter_id if managed_asset_record else None,
+    )
+    matched_equipment_setup_record = None
+    selected_setup_members = []
+    if equipment_setup_identifier is not None:
+        loaded_equipment_basis = load_equipment_basis(database_read_session, equipment_setup_identifier)
+        matched_equipment_setup_record = loaded_equipment_basis.equipment_setup_record
+        if matched_equipment_setup_record is None:
             raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
-        if basis is not None and setup.profile_row_version != basis.setup_version:
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-        members = [
-            row
-            for row in loaded.equipment_setup_members_by_id[setup_id]
-            if row.member_equipment_role != "filter" or row.member_equipment_id == filter_id
-        ]
-        roles = current_members(members)
-        if not roles["camera"] or any(row.member_equipment_role != row.member_equipment_type for row in members):
-            raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
-        camera_id = roles["camera"][0]
-        primary_optics_id = roles["primary_optics"][0] if roles["primary_optics"] else None
         if (
-            (data.camera_id is not MISSING and data.camera_id != camera_id)
-            or (data.primary_optics_id is not MISSING and data.primary_optics_id != primary_optics_id)
-            or (filter_id is not None and filter_id not in roles["filter"])
+            expected_equipment_basis is not None
+            and matched_equipment_setup_record.profile_row_version != expected_equipment_basis.setup_version
+        ):
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+        selected_setup_members = [
+            setup_member_record
+            for setup_member_record in loaded_equipment_basis.equipment_setup_members_by_id[equipment_setup_identifier]
+            if setup_member_record.member_equipment_role != "filter"
+            or setup_member_record.member_equipment_id == filter_equipment_identifier
+        ]
+        current_member_roles = group_current_members(selected_setup_members)
+        if not current_member_roles["camera"] or any(
+            setup_member_record.member_equipment_role != setup_member_record.member_equipment_type
+            for setup_member_record in selected_setup_members
         ):
             raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
-        positions = {row.member_equipment_id: row.member_position_index for row in members}
+        camera_equipment_identifier = current_member_roles["camera"][0]
+        primary_optics_identifier = current_member_roles["primary_optics"][0] if current_member_roles["primary_optics"] else None
+        if (
+            (pending_asset_input.camera_id is not MISSING and pending_asset_input.camera_id != camera_equipment_identifier)
+            or (pending_asset_input.primary_optics_id is not MISSING and pending_asset_input.primary_optics_id != primary_optics_identifier)
+            or (filter_equipment_identifier is not None and filter_equipment_identifier not in current_member_roles["filter"])
+        ):
+            raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
+        member_positions_by_identifier = {
+            setup_member_record.member_equipment_id: setup_member_record.member_position_index
+            for setup_member_record in selected_setup_members
+        }
     else:
-        camera_id = selected(data.camera_id, asset.media_asset_camera_id if asset else None)
-        primary_optics_id = selected(data.primary_optics_id, asset.primary_optics_id if asset else None)
-        ids = [key for key in (camera_id, primary_optics_id, filter_id) if key is not None]
-        positions = {key: position for position, key in enumerate(ids)}
+        camera_equipment_identifier = resolve_selected_value(
+            pending_asset_input.camera_id,
+            managed_asset_record.media_asset_camera_id if managed_asset_record else None,
+        )
+        primary_optics_identifier = resolve_selected_value(
+            pending_asset_input.primary_optics_id,
+            managed_asset_record.primary_optics_id if managed_asset_record else None,
+        )
+        requested_equipment_identifiers = [
+            selected_equipment_identifier
+            for selected_equipment_identifier in (
+                camera_equipment_identifier,
+                primary_optics_identifier,
+                filter_equipment_identifier,
+            )
+            if selected_equipment_identifier is not None
+        ]
+        member_positions_by_identifier = {
+            selected_equipment_identifier: resolved_member_position
+            for resolved_member_position, selected_equipment_identifier in enumerate(requested_equipment_identifiers)
+        }
 
-    devices = get_devices_by_ids(session, positions.keys())
-    if basis is not None:
-        expected = {item.id: item.row_version for item in basis.devices}
-        if any(key not in devices or expected.get(key) != devices[key].profile_row_version for key in positions):
+    matched_device_profiles_by_identifier = get_devices_by_ids(database_read_session, member_positions_by_identifier.keys())
+    if expected_equipment_basis is not None:
+        expected_device_versions_by_identifier = {
+            expected_device_version.id: expected_device_version.row_version for expected_device_version in expected_equipment_basis.devices
+        }
+        if any(
+            selected_equipment_identifier not in matched_device_profiles_by_identifier
+            or expected_device_versions_by_identifier.get(selected_equipment_identifier)
+            != matched_device_profiles_by_identifier[selected_equipment_identifier].profile_row_version
+            for selected_equipment_identifier in member_positions_by_identifier
+        ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
 
-    warnings: tuple[str, ...] = ()
-    if setup is not None:
-        availability = calculate_availability(setup.equipment_profile_status, members)
+    equipment_availability_warnings: tuple[str, ...] = ()
+    if matched_equipment_setup_record is not None:
+        calculated_equipment_availability = calculate_setup_availability(
+            matched_equipment_setup_record.equipment_profile_status, selected_setup_members
+        )
         # Only the selected filter is still in members, so its inactivity blocks this particular capture.
-        if not data.historical and (not availability.available or any(item.code == "filter_inactive" for item in availability.warnings)):
+        if not pending_asset_input.historical and (
+            not calculated_equipment_availability.available
+            or any(
+                conditional_availability_warning.code == "filter_inactive"
+                for conditional_availability_warning in calculated_equipment_availability.warnings
+            )
+        ):
             raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
-        warnings = tuple(item.code for item in availability.warnings if item.code == "other_inactive")
+        equipment_availability_warnings = tuple(
+            conditional_availability_warning.code
+            for conditional_availability_warning in calculated_equipment_availability.warnings
+            if conditional_availability_warning.code == "other_inactive"
+        )
     else:
-        for key, role in ((camera_id, "camera"), (primary_optics_id, "primary_optics"), (filter_id, "filter")):
-            if key is None:
+        for candidate_equipment_identifier, expected_equipment_role in (
+            (camera_equipment_identifier, "camera"),
+            (primary_optics_identifier, "primary_optics"),
+            (filter_equipment_identifier, "filter"),
+        ):
+            if candidate_equipment_identifier is None:
                 continue
-            device = devices.get(key)
+            matched_device_profile = matched_device_profiles_by_identifier.get(candidate_equipment_identifier)
             if (
-                device is None
-                or device.equipment_profile_equipment_type != role
-                or (not data.historical and device.equipment_profile_status != "active")
+                matched_device_profile is None
+                or matched_device_profile.equipment_profile_equipment_type != expected_equipment_role
+                or (not pending_asset_input.historical and matched_device_profile.equipment_profile_status != "active")
             ):
                 raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
-    return _Selection(setup, camera_id, primary_optics_id, filter_id, positions, devices, warnings)
+    return _EquipmentSelectionResult(
+        matched_equipment_setup_record,
+        camera_equipment_identifier,
+        primary_optics_identifier,
+        filter_equipment_identifier,
+        member_positions_by_identifier,
+        matched_device_profiles_by_identifier,
+        equipment_availability_warnings,
+    )
 
 
-def capture_equipment_basis(database: DatabaseTransactionManager, data: MediaImportInput, warnings: list[str]) -> EquipmentBasis | None:
-    if all(key is MISSING or key is None for key in (data.equipment_setup_id, data.camera_id, data.primary_optics_id, data.filter_id)):
+def capture_equipment_basis(
+    database_transaction_manager: DatabaseTransactionManager,
+    import_request_input: MediaImportInput,
+    equipment_availability_warnings: list[str],
+) -> EquipmentBasis | None:
+    """Capture observed setup and device versions for later write validation.
+
+    Args:
+        database_transaction_manager: Transaction manager for the current equipment lookup.
+        import_request_input: Import request whose selected equipment is inspected.
+        equipment_availability_warnings: Mutable warning list extended with nonblocking availability codes.
+
+    Returns:
+        Observed setup and device versions, or ``None`` when associations are omitted or cleared.
+    """
+    if all(
+        association_field_value is MISSING or association_field_value is None
+        for association_field_value in (
+            import_request_input.equipment_setup_id,
+            import_request_input.camera_id,
+            import_request_input.primary_optics_id,
+            import_request_input.filter_id,
+        )
+    ):
         return None
-    with database.open_read_session() as session:
-        selection = _resolve(session, data)
-        warnings.extend(selection.warnings)
-        devices = [
-            EquipmentDeviceVersion(id=key, row_version=selection.devices[key].profile_row_version) for key in sorted(selection.positions)
+    with database_transaction_manager.open_read_session() as database_read_session:
+        resolved_equipment_selection = _resolve_equipment_selection(database_read_session, import_request_input)
+        equipment_availability_warnings.extend(resolved_equipment_selection.equipment_availability_warnings)
+        selected_device_versions = [
+            EquipmentDeviceVersion(
+                id=selected_equipment_identifier,
+                row_version=resolved_equipment_selection.device_profiles_by_identifier[selected_equipment_identifier].profile_row_version,
+            )
+            for selected_equipment_identifier in sorted(resolved_equipment_selection.member_positions_by_identifier)
         ]
-        if selection.setup is None:
-            return EquipmentBasis(devices=devices)
-        return EquipmentBasis(setup_version=selection.setup.profile_row_version, devices=devices)
+        if resolved_equipment_selection.equipment_setup_record is None:
+            return EquipmentBasis(devices=selected_device_versions)
+        return EquipmentBasis(
+            setup_version=resolved_equipment_selection.equipment_setup_record.profile_row_version,
+            devices=selected_device_versions,
+        )
 
 
-def apply_equipment_change(session: Session, asset: MediaAssetRecord, data: AssetPatch) -> None:
-    selection = _resolve(session, data, asset, data.equipment_basis)
-    setup = selection.setup
-    current = (asset.media_asset_camera_id, asset.primary_optics_id, asset.media_asset_filter_id, asset.equipment_setup_id)
-    target = (selection.camera_id, selection.primary_optics_id, selection.filter_id, setup.equipment_profile_id if setup else None)
-    if current == target:
+def apply_equipment_change(
+    database_write_session: Session,
+    managed_asset_record: MediaAssetRecord,
+    asset_patch_data: AssetPatch,
+) -> None:
+    """Apply validated equipment associations and preserve historical snapshots.
+
+    Args:
+        database_write_session: Caller-owned write session updating the asset.
+        managed_asset_record: Persistent asset whose associations and snapshot change.
+        asset_patch_data: Validated patch containing requested association changes.
+    """
+    resolved_equipment_selection = _resolve_equipment_selection(
+        database_write_session,
+        asset_patch_data,
+        managed_asset_record,
+        asset_patch_data.equipment_basis,
+    )
+    equipment_setup_record = resolved_equipment_selection.equipment_setup_record
+    current_equipment_tuple = (
+        managed_asset_record.media_asset_camera_id,
+        managed_asset_record.primary_optics_id,
+        managed_asset_record.media_asset_filter_id,
+        managed_asset_record.equipment_setup_id,
+    )
+    target_equipment_tuple = (
+        resolved_equipment_selection.camera_equipment_identifier,
+        resolved_equipment_selection.primary_optics_identifier,
+        resolved_equipment_selection.filter_equipment_identifier,
+        equipment_setup_record.equipment_profile_id if equipment_setup_record else None,
+    )
+    if current_equipment_tuple == target_equipment_tuple:
         return
-    asset.media_asset_camera_id, asset.primary_optics_id, asset.media_asset_filter_id, asset.equipment_setup_id = target
-    if not selection.positions:
-        asset.media_asset_equipment_snapshot = None
+    (
+        managed_asset_record.media_asset_camera_id,
+        managed_asset_record.primary_optics_id,
+        managed_asset_record.media_asset_filter_id,
+        managed_asset_record.equipment_setup_id,
+    ) = target_equipment_tuple
+    if not resolved_equipment_selection.member_positions_by_identifier:
+        managed_asset_record.media_asset_equipment_snapshot = None
         return
 
-    now = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    members = []
-    for key, position in selection.positions.items():
-        item = selection.devices[key]
-        member = {
-            "id": item.equipment_profile_id,
-            "equipment_type": item.equipment_profile_equipment_type,
-            "name": item.equipment_profile_name,
-            "product_name": item.equipment_profile_product_name,
-            "position": position,
-            "row_version": item.profile_row_version,
+    recorded_timestamp_utc = datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    snapshot_member_records = []
+    for selected_equipment_identifier, resolved_member_position in resolved_equipment_selection.member_positions_by_identifier.items():
+        matched_device_profile = resolved_equipment_selection.device_profiles_by_identifier[selected_equipment_identifier]
+        snapshot_member_record = {
+            "id": matched_device_profile.equipment_profile_id,
+            "equipment_type": matched_device_profile.equipment_profile_equipment_type,
+            "name": matched_device_profile.equipment_profile_name,
+            "product_name": matched_device_profile.equipment_profile_product_name,
+            "position": resolved_member_position,
+            "row_version": matched_device_profile.profile_row_version,
         }
-        if pattern := item.equipment_profile_specifications.get("cfa_pattern"):
-            member["cfa_pattern"] = pattern
-        members.append(member)
-        if item.first_used_at_utc is None:
-            item.first_used_at_utc = now
-    asset.media_asset_equipment_snapshot = {
+        if cfa_pattern_value := matched_device_profile.equipment_profile_specifications.get("cfa_pattern"):
+            snapshot_member_record["cfa_pattern"] = cfa_pattern_value
+        snapshot_member_records.append(snapshot_member_record)
+        if matched_device_profile.first_used_at_utc is None:
+            matched_device_profile.first_used_at_utc = recorded_timestamp_utc
+    managed_asset_record.media_asset_equipment_snapshot = {
         "setup": (
-            {"id": setup.equipment_profile_id, "name": setup.equipment_profile_name, "row_version": setup.profile_row_version}
-            if setup
+            {
+                "id": equipment_setup_record.equipment_profile_id,
+                "name": equipment_setup_record.equipment_profile_name,
+                "row_version": equipment_setup_record.profile_row_version,
+            }
+            if equipment_setup_record
             else None
         ),
-        "members": members,
+        "members": snapshot_member_records,
     }
-    if setup is not None and setup.first_used_at_utc is None:
-        setup.first_used_at_utc = now
+    if equipment_setup_record is not None and equipment_setup_record.first_used_at_utc is None:
+        equipment_setup_record.first_used_at_utc = recorded_timestamp_utc

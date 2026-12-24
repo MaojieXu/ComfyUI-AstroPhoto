@@ -34,18 +34,27 @@ class _Software:
         self.items: dict[str, bool] = {}
         self.install_calls = []
 
-    def install(self, bundles, entries):
-        """Capture the catalog installed by the host."""
-        self.install_calls.append((bundles, entries))
-        self.items.update({bundle.id: True for bundle in bundles})
+    def register_software_bundles(self, installed_software_bundles, registered_node_entries):
+        """Capture the catalog installed by the host.
 
-    def enabled(self, bundle):
-        """Apply fixture readiness to external software and local preferences to other bundles."""
-        if bundle.external is not None:
-            return bundle.id in self.ready
-        if bundle.id in self.disabled:
+        Args:
+            installed_software_bundles: Software bundles exposed to the host.
+            registered_node_entries: Node registrations produced from those bundles.
+        """
+        self.install_calls.append((installed_software_bundles, registered_node_entries))
+        self.items.update({software_feature_bundle.id: True for software_feature_bundle in installed_software_bundles})
+
+    def is_software_enabled(self, software_feature_bundle):
+        """Apply fixture readiness to external software and local preferences to other bundles.
+
+        Args:
+            software_feature_bundle: Software bundle whose enabled state is requested.
+        """
+        if software_feature_bundle.external is not None:
+            return software_feature_bundle.id in self.ready
+        if software_feature_bundle.id in self.disabled:
             return False
-        return bundle.enabled_by_default
+        return software_feature_bundle.enabled_by_default
 
 
 def _external(node_id):

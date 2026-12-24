@@ -10,9 +10,9 @@ from comfy_api.latest import io
 
 from ...app import Application
 from ...nodes import Input, Parameter, Registration
-from ...services import Services
-from ...services.nodes.execution import execute_node
-from ...services.nodes.resources import execute_resources
+from ...services import LibraryServiceRegistry
+from ...services.nodes.execution import run_node_operation
+from ...services.nodes.resources import run_resource_operation
 from .views import receipt, view_schema
 
 
@@ -56,12 +56,15 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
 
     # ComfyUI skips native widget checks for every argument accepted by **kwargs.
     def validate_software(cls: type[io.ComfyNode], astrophoto_canvas_id: int = 0) -> bool | str:
-        return app.software.enabled(entry.bundle) or f"Software disabled or unavailable: {entry.bundle.id}. Check Settings > Software."
+        return (
+            app.software.is_software_enabled(entry.bundle)
+            or f"Software disabled or unavailable: {entry.bundle.id}. Check Settings > Software."
+        )
 
     class DeclaredNode(io.ComfyNode):
         @classmethod
         def define_schema(cls) -> io.Schema:
-            components = {**layout, "managedSoftware": entry.bundle.id in app.software.items}
+            components = {**layout, "managedSoftware": entry.bundle.id in app.software.software_items_by_id}
             inputs = [io.Image.Input(p.id, display_name=p.label.en) if native else _input(p, resource) for p in entry.inputs]
             inputs.extend(_widget(p, spec["kind"]) for p, spec in zip(definition.parameters, layout["controls"], strict=True))
             inputs.extend(
@@ -113,31 +116,34 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                 from .image import source_signature
 
                 with app.storage.acquire_library_service_binding() as binding:
-                    params += source_signature(cast(Services, binding.active_library_services).media, kwargs["source"])
+                    params += source_signature(
+                        cast(LibraryServiceRegistry, binding.active_library_services).library_media_runtime,
+                        kwargs["source"],
+                    )
             if entry.bundle.external:
-                params += (app.software.program(entry.bundle),)
+                params += (app.software.get_software_program(entry.bundle),)
             if kwargs.get("astrophoto_readonly"):
                 params += ("readonly",)
             if kwargs.get("astrophoto_preview") and entry.batch:
                 params += (kwargs.get("astrophoto_frame", -1),)
-            return app.node_cache.results.fingerprint(
+            return app.node_cache.node_result_store.calculate_input_fingerprint(
                 kwargs["astrophoto_canvas_id"],
                 cls.hidden.unique_id.replace(":", "."),
                 "preview" if kwargs.get("astrophoto_preview") else "output",
                 params,
-                node_type=definition.node_id,
+                registered_node_type=definition.node_id,
             )
 
         @classmethod
         def execute(cls, **kwargs: Any) -> io.NodeOutput:
             from comfy.model_management import throw_exception_if_processing_interrupted
 
-            if not app.software.enabled(entry.bundle):
+            if not app.software.is_software_enabled(entry.bundle):
                 raise RuntimeError(f"Software disabled or unavailable: {entry.bundle.id}. Check Settings > Software.")
             with app.storage.acquire_library_service_binding() as binding:
-                services = cast(Services, binding.active_library_services)
-                media = services.media
-                results = services.cache.results
+                services = cast(LibraryServiceRegistry, binding.active_library_services)
+                media = services.library_media_runtime
+                results = services.canvas_result_cache.node_result_store
                 canvas, node = kwargs["astrophoto_canvas_id"], cls.hidden.unique_id.replace(":", ".")
                 trial = kwargs.get("astrophoto_preview", False)
                 if native:
@@ -151,7 +157,7 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
 
                     if not app.runtime.trusted_local:
                         raise RuntimeError("Resource nodes require the local workbench")
-                    result = execute_resources(
+                    result = run_resource_operation(
                         entry,
                         results,
                         media,
@@ -165,7 +171,7 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                     if isinstance(result, int):
                         return io.NodeOutput(ui={"astrophoto_import_task": [{"id": result, "canvas_id": canvas, "node_id": node}]})
                 else:
-                    result = execute_node(
+                    result = run_node_operation(
                         entry,
                         results,
                         canvas,
@@ -174,11 +180,11 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
                         trial,
                         throw_exception_if_processing_interrupted,
                         media,
-                        readonly=bool(trial and kwargs.get("astrophoto_readonly")),
-                        program=app.software.program(entry.bundle) if entry.bundle.external else None,
+                        is_readonly_execution=bool(trial and kwargs.get("astrophoto_readonly")),
+                        configured_external_program=app.software.get_software_program(entry.bundle) if entry.bundle.external else None,
                     )
                 data = receipt(entry, results, result, kwargs)
-            return io.NodeOutput(*(result.output(port) for port in ports), ui={"astrophoto_result": [data]})
+            return io.NodeOutput(*(result.resolve_output_port(port) for port in ports), ui={"astrophoto_result": [data]})
 
     DeclaredNode.__name__ = definition.node_id
     return DeclaredNode

@@ -26,139 +26,224 @@ from ...database.repositories.media_operations import (
 from ...domain.operations import OperationCallerScope
 from ...schemas.assets import DeleteInput, FrameDeleteReceipt, FrameDeletionImpact
 from ...storage.media import MediaFileIdentity, StagedFileDeletionRecord
-from ...storage.media import deletions as media_deletions
-from .manifest import _asset_deletion_scope, _asset_deletion_state
+from ...storage.media import deletions as media_deletion_storage
+from .manifest import _AssetDeletionState, _AssetFileState, _build_asset_deletion_scope, _read_asset_deletion_state
 from .operations import (
+    _compute_request_digest,
     _finish_management_operation,
+    _is_queue_unavailable,
     _mark_cleanup_pending,
-    _queue_blocked,
-    _queue_management_blocked,
-    _request_digest,
-    _update_item,
-    _update_state,
+    _mark_management_operation_blocked,
+    _update_operation_item,
+    _update_operation_state,
 )
-from .runner import OperationControl, OperationQueueFull, OperationRunnerStopped
-from .runtime import MediaRuntime
+from .runner import MediaOperationControlState, MediaQueueFullError, MediaRunnerStoppedError
+from .runtime import MediaLibraryService
 
 
-def frame_deletion_impact(
-    runtime: MediaRuntime, asset_id: int, file_id: int, *, caller_scope: OperationCallerScope = "workbench"
+def _build_frame_deletion_confirmation_scope(
+    operation_caller_scope: OperationCallerScope,
+    asset_deletion_state: _AssetDeletionState,
+    managed_file_id: int,
+    operation_target_value: _AssetFileState,
+    is_frame_missing: bool,
+) -> tuple[object, ...]:
+    """Build the exact frame facts bound to a deletion confirmation token.
+
+    Args:
+        operation_caller_scope: Caller scope authorized to delete the frame.
+        asset_deletion_state: Current asset manifest and reference snapshot.
+        managed_file_id: Frame targeted by the deletion.
+        operation_target_value: File state for the targeted frame.
+        is_frame_missing: Whether the targeted frame is already absent.
+
+    Returns:
+        Stable tuple included in the signed confirmation.
+    """
+    return (
+        operation_caller_scope,
+        *_build_asset_deletion_scope(asset_deletion_state),
+        managed_file_id,
+        operation_target_value.media_file_identity.encode_file_identity() if operation_target_value.media_file_identity else None,
+        is_frame_missing,
+    )
+
+
+def read_frame_deletion_impact(
+    media_runtime_service: MediaLibraryService,
+    media_asset_id: int,
+    managed_file_id: int,
+    *,
+    operation_caller_scope: OperationCallerScope = "workbench",
 ) -> FrameDeletionImpact:
-    with runtime.database.open_read_session() as session:
-        asset = get_asset_record(session, asset_id)
-        if asset is None:
+    """Preview frame deletion blockers and issue confirmation for the current snapshot.
+
+    Args:
+        media_runtime_service: Runtime owning the managed media database and storage.
+        media_asset_id: Sequence asset containing the frame.
+        managed_file_id: Frame whose deletion facts are evaluated.
+        operation_caller_scope: Caller scope bound to the confirmation.
+
+    Returns:
+        Frame deletion impact, blockers, and confirmation token.
+
+    Raises:
+        AstroPhotoError: If the asset or frame is missing or the asset is not a sequence.
+    """
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+        media_asset_record = get_asset_record(database_access_session, media_asset_id)
+        if media_asset_record is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if asset.asset_media_type != "sequence":
+        if media_asset_record.asset_media_type != "sequence":
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_required"})
-        state = _asset_deletion_state(runtime, session, asset)
-        target = next((item for item in state.files if item.file_id == file_id), None)
-        if target is None:
-            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-    missing = file_id in state.missing_file_ids
-    requires_asset_delete = state.file_count <= 1
-    allowed = not state.blockers and not requires_asset_delete
-    confirmation = (
-        runtime.assets.tokens.confirmation(
-            "asset_frame_delete",
+        asset_deletion_state = _read_asset_deletion_state(media_runtime_service, database_access_session, media_asset_record)
+        operation_target_value = next(
             (
-                caller_scope,
-                *_asset_deletion_scope(state),
-                file_id,
-                target.expected.encode_file_identity() if target.expected else None,
-                missing,
+                asset_file_state
+                for asset_file_state in asset_deletion_state.asset_file_states
+                if asset_file_state.managed_file_id == managed_file_id
+            ),
+            None,
+        )
+        if operation_target_value is None:
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+    is_frame_missing = managed_file_id in asset_deletion_state.missing_file_ids
+    should_require_asset_delete = asset_deletion_state.asset_file_count <= 1
+    is_deletion_allowed = not asset_deletion_state.asset_manifest_blockers and not should_require_asset_delete
+    operation_confirmation_token = (
+        media_runtime_service.asset_record_service.asset_token_manager.create_confirmation_token(
+            "asset_frame_delete",
+            _build_frame_deletion_confirmation_scope(
+                operation_caller_scope, asset_deletion_state, managed_file_id, operation_target_value, is_frame_missing
             ),
         )
-        if allowed
+        if is_deletion_allowed
         else MISSING
     )
     return FrameDeletionImpact(
-        asset_id=state.asset_id,
-        file_id=file_id,
-        row_version=state.row_version,
-        remaining_count=max(0, state.file_count - 1),
-        requires_asset_delete=requires_asset_delete,
-        missing=missing,
-        allowed=allowed,
-        blockers=list(state.blockers),
-        confirmation=confirmation,
+        asset_id=asset_deletion_state.media_asset_id,
+        file_id=managed_file_id,
+        row_version=asset_deletion_state.asset_row_version,
+        remaining_count=max(0, asset_deletion_state.asset_file_count - 1),
+        requires_asset_delete=should_require_asset_delete,
+        missing=is_frame_missing,
+        allowed=is_deletion_allowed,
+        blockers=list(asset_deletion_state.asset_manifest_blockers),
+        confirmation=operation_confirmation_token,
     )
 
 
-def delete_frame(
-    runtime: MediaRuntime,
-    asset_id: int,
-    file_id: int,
-    data: DeleteInput,
+def delete_managed_frame(
+    media_runtime_service: MediaLibraryService,
+    media_asset_id: int,
+    managed_file_id: int,
+    operation_request_payload: DeleteInput,
     *,
-    caller_scope: OperationCallerScope = "workbench",
+    operation_caller_scope: OperationCallerScope = "workbench",
 ) -> FrameDeleteReceipt:
-    digest = _request_digest(
+    """Queue or replay one confirmed deletion of a sequence frame.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database, runner, and storage.
+        media_asset_id: Sequence asset containing the frame.
+        managed_file_id: Frame to remove after rechecking the confirmed snapshot.
+        operation_request_payload: Expected version, confirmation, and idempotency key.
+        operation_caller_scope: Caller scope bound to the operation and confirmation.
+
+    Returns:
+        Accepted or replayed frame deletion receipt.
+
+    Raises:
+        AstroPhotoError: If the snapshot, confirmation, or last-frame requirement fails.
+    """
+    operation_request_digest = _compute_request_digest(
         {
-            "asset_id": asset_id,
-            "file_id": file_id,
-            "expected_version": data.expected_version,
-            "confirmation": hashlib.sha256(data.confirmation.encode("utf-8")).hexdigest(),
+            "asset_id": media_asset_id,
+            "file_id": managed_file_id,
+            "expected_version": operation_request_payload.expected_version,
+            "confirmation": hashlib.sha256(operation_request_payload.confirmation.encode("utf-8")).hexdigest(),
         }
     )
-    with runtime.database.open_read_session() as session:
-        existing = find_media_operation(session, "delete_frame", caller_scope, data.idempotency_key)
-        if existing is not None:
-            if existing.media_operation_request_digest != digest:
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+        existing_operation_record = find_media_operation(
+            database_access_session, "delete_frame", operation_caller_scope, operation_request_payload.idempotency_key
+        )
+        if existing_operation_record is not None:
+            if existing_operation_record.media_operation_request_digest != operation_request_digest:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
-            if not _queue_blocked(existing):
-                return _frame_delete_receipt(existing)
+            if not _is_queue_unavailable(existing_operation_record):
+                return _build_frame_delete_receipt(existing_operation_record)
 
-    should_schedule = False
-    with runtime.database.open_write_transaction() as tx:
-        existing = find_media_operation(tx.database_write_session, "delete_frame", caller_scope, data.idempotency_key)
-        if existing is not None:
-            if existing.media_operation_request_digest != digest:
+    should_schedule_operation = False
+    with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
+        existing_operation_record = find_media_operation(
+            database_write_transaction.database_write_session,
+            "delete_frame",
+            operation_caller_scope,
+            operation_request_payload.idempotency_key,
+        )
+        if existing_operation_record is not None:
+            if existing_operation_record.media_operation_request_digest != operation_request_digest:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
-            operation_id = existing.media_operation_id
-            if _queue_blocked(existing):
-                update_media_operation(tx.database_write_session, operation_id, {"status": "queued", "phase": "queued", "error": None})
-                should_schedule = True
+            media_operation_id = existing_operation_record.media_operation_id
+            if _is_queue_unavailable(existing_operation_record):
+                update_media_operation(
+                    database_write_transaction.database_write_session,
+                    media_operation_id,
+                    {"status": "queued", "phase": "queued", "error": None},
+                )
+                should_schedule_operation = True
         else:
-            asset = get_asset_record(tx.database_write_session, asset_id)
-            if asset is None or asset.asset_media_type != "sequence":
+            media_asset_record = get_asset_record(database_write_transaction.database_write_session, media_asset_id)
+            if media_asset_record is None or media_asset_record.asset_media_type != "sequence":
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            if asset.asset_row_version != data.expected_version:
+            if media_asset_record.asset_row_version != operation_request_payload.expected_version:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-            state = _asset_deletion_state(runtime, tx.database_write_session, asset)
-            target = next((item for item in state.files if item.file_id == file_id), None)
-            if target is None:
+            asset_deletion_state = _read_asset_deletion_state(
+                media_runtime_service, database_write_transaction.database_write_session, media_asset_record
+            )
+            operation_target_value = next(
+                (
+                    asset_file_state
+                    for asset_file_state in asset_deletion_state.asset_file_states
+                    if asset_file_state.managed_file_id == managed_file_id
+                ),
+                None,
+            )
+            if operation_target_value is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            if len(state.files) <= 1:
+            if len(asset_deletion_state.asset_file_states) <= 1:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "last_frame_requires_asset_delete"})
-            if state.blockers:
+            if asset_deletion_state.asset_manifest_blockers:
                 raise AstroPhotoError(
                     ApplicationErrorCode.REVISION_CONFLICT,
-                    details={"reason": "frame_delete_blocked", "blockers": list(state.blockers)},
+                    details={"reason": "frame_delete_blocked", "blockers": list(asset_deletion_state.asset_manifest_blockers)},
                 )
-            missing = file_id in state.missing_file_ids
-            confirmation_scope = (
-                caller_scope,
-                *_asset_deletion_scope(state),
-                file_id,
-                target.expected.encode_file_identity() if target.expected else None,
-                missing,
+            is_frame_missing = managed_file_id in asset_deletion_state.missing_file_ids
+            frame_deletion_confirmation_scope = _build_frame_deletion_confirmation_scope(
+                operation_caller_scope, asset_deletion_state, managed_file_id, operation_target_value, is_frame_missing
             )
-            runtime.assets.tokens.verify_confirmation("asset_frame_delete", confirmation_scope, data.confirmation)
-            operation = create_media_operation(
-                tx.database_write_session,
+            media_runtime_service.asset_record_service.asset_token_manager.verify_confirmation_token(
+                "asset_frame_delete", frame_deletion_confirmation_scope, operation_request_payload.confirmation
+            )
+            media_operation_record = create_media_operation(
+                database_write_transaction.database_write_session,
                 MediaOperationInput(
                     media_operation_kind="delete_frame",
-                    media_operation_caller_scope=caller_scope,
-                    media_operation_idempotency_key=data.idempotency_key,
-                    media_operation_request_digest=digest,
-                    target_asset_id=asset_id,
+                    media_operation_caller_scope=operation_caller_scope,
+                    media_operation_idempotency_key=operation_request_payload.idempotency_key,
+                    media_operation_request_digest=operation_request_digest,
+                    target_asset_id=media_asset_id,
                     total_item_count=1,
                     media_operation_receipt={
-                        "asset_id": asset_id,
-                        "file_id": file_id,
-                        "row_version": state.row_version,
-                        "file_count": state.file_count,
-                        "excluded_count": sum(1 for item in state.files if item.excluded),
+                        "asset_id": media_asset_id,
+                        "file_id": managed_file_id,
+                        "row_version": asset_deletion_state.asset_row_version,
+                        "file_count": asset_deletion_state.asset_file_count,
+                        "excluded_count": sum(
+                            1 for asset_file_state in asset_deletion_state.asset_file_states if asset_file_state.is_managed_file_excluded
+                        ),
+                        "confirmed_scope": _compute_request_digest({"scope": frame_deletion_confirmation_scope}),
                         "cleanup_pending": False,
                         "deleted": False,
                     },
@@ -167,254 +252,368 @@ def delete_frame(
                     MediaOperationItemInput(
                         operation_item_index=0,
                         operation_unit_index=0,
-                        asset_record_id=asset_id,
-                        file_record_id=file_id,
-                        operation_stage_name="missing" if missing else "queued",
+                        asset_record_id=media_asset_id,
+                        file_record_id=managed_file_id,
+                        operation_stage_name="missing" if is_frame_missing else "queued",
                         operation_intent_record={
-                            "asset_name": state.name,
-                            "media_type": state.media_type,
-                            "relative_key": runtime.files.build_asset_relative_key(state.media_type, state.name, target.stored_filename),
-                            "stored_filename": target.stored_filename,
-                            "file_identity": target.expected.encode_file_identity() if target.expected else None,
-                            "missing": missing,
-                            "position": target.position,
-                            "excluded": target.excluded,
-                            "expected_version": state.row_version,
+                            "asset_name": asset_deletion_state.media_asset_name,
+                            "media_type": asset_deletion_state.asset_media_type,
+                            "relative_key": media_runtime_service.managed_media_paths.build_asset_relative_key(
+                                asset_deletion_state.asset_media_type,
+                                asset_deletion_state.media_asset_name,
+                                operation_target_value.managed_stored_filename,
+                            ),
+                            "stored_filename": operation_target_value.managed_stored_filename,
+                            "file_identity": operation_target_value.media_file_identity.encode_file_identity()
+                            if operation_target_value.media_file_identity
+                            else None,
+                            "missing": is_frame_missing,
+                            "position": operation_target_value.managed_file_position,
+                            "excluded": operation_target_value.is_managed_file_excluded,
+                            "expected_version": asset_deletion_state.asset_row_version,
                         },
                     )
                 ],
             )
-            operation_id = operation.media_operation_id
-            tx.write_receipt_reference = {"operation_id": operation_id, "resource_id": asset_id, "file_id": file_id}
-            should_schedule = True
-    if should_schedule:
+            media_operation_id = media_operation_record.media_operation_id
+            database_write_transaction.write_receipt_reference = {
+                "operation_id": media_operation_id,
+                "resource_id": media_asset_id,
+                "file_id": managed_file_id,
+            }
+            should_schedule_operation = True
+    if should_schedule_operation:
         try:
-            runtime.runner.submit(
-                operation_id,
-                lambda control: _run_frame_delete(runtime, operation_id, asset_id, file_id, data.expected_version, caller_scope, control),
+            media_runtime_service.media_operation_runner.submit_media_operation(
+                media_operation_id,
+                lambda operation_control_handle: _run_frame_delete(
+                    media_runtime_service,
+                    media_operation_id,
+                    media_asset_id,
+                    managed_file_id,
+                    operation_request_payload.expected_version,
+                    operation_caller_scope,
+                    operation_control_handle,
+                ),
             )
-        except (OperationQueueFull, OperationRunnerStopped):
-            _queue_management_blocked(runtime, operation_id, "operation_queue_unavailable")
-    with runtime.database.open_read_session() as session:
-        operation = get_media_operation(session, operation_id)
-        if operation is None:
+        except (MediaQueueFullError, MediaRunnerStoppedError):
+            _mark_management_operation_blocked(media_runtime_service, media_operation_id, "operation_queue_unavailable")
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+        media_operation_record = get_media_operation(database_access_session, media_operation_id)
+        if media_operation_record is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        return _frame_delete_receipt(operation)
+        return _build_frame_delete_receipt(media_operation_record)
 
 
-def _frame_delete_receipt(operation: MediaOperationRecord) -> FrameDeleteReceipt:
-    result = operation.media_operation_receipt or {}
-    released = result.get("released_bytes")
+def _build_frame_delete_receipt(media_operation_record: MediaOperationRecord) -> FrameDeleteReceipt:
+    """Project a frame deletion receipt from persisted operation progress.
+
+    Args:
+        media_operation_record: Operation whose receipt and cleanup state are projected.
+
+    Returns:
+        Public frame deletion receipt with missing release counts represented as unset.
+    """
+    operation_result_payload = media_operation_record.media_operation_receipt or {}
+    released_byte_count = operation_result_payload.get("released_bytes")
     return FrameDeleteReceipt(
-        operation_id=operation.media_operation_id,
-        asset_id=int(result.get("asset_id", operation.target_asset_id or 0)),
-        file_id=int(result.get("file_id", 0)),
-        row_version=int(result.get("row_version", 1)),
-        file_count=int(result.get("file_count", 0)),
-        excluded_count=int(result.get("excluded_count", 0)),
-        cleanup_pending=operation.is_cleanup_pending or bool(result.get("cleanup_pending", False)),
-        released_bytes=int(released) if isinstance(released, int) and not isinstance(released, bool) else MISSING,
+        operation_id=media_operation_record.media_operation_id,
+        asset_id=int(operation_result_payload.get("asset_id", media_operation_record.target_asset_id or 0)),
+        file_id=int(operation_result_payload.get("file_id", 0)),
+        row_version=int(operation_result_payload.get("row_version", 1)),
+        file_count=int(operation_result_payload.get("file_count", 0)),
+        excluded_count=int(operation_result_payload.get("excluded_count", 0)),
+        cleanup_pending=media_operation_record.is_cleanup_pending or bool(operation_result_payload.get("cleanup_pending", False)),
+        released_bytes=int(released_byte_count)
+        if isinstance(released_byte_count, int) and not isinstance(released_byte_count, bool)
+        else MISSING,
     )
 
 
 def _run_frame_delete(
-    runtime: MediaRuntime,
-    operation_id: int,
-    asset_id: int,
-    file_id: int,
-    expected_version: int,
-    caller_scope: OperationCallerScope,
-    _control: OperationControl,
+    media_runtime_service: MediaLibraryService,
+    media_operation_id: int,
+    media_asset_id: int,
+    managed_file_id: int,
+    expected_asset_version: int,
+    operation_caller_scope: OperationCallerScope,
+    _media_operation_control: MediaOperationControlState,
 ) -> None:
-    staged: StagedFileDeletionRecord | None = None
-    stage_key: str | None = None
-    expected_identity: MediaFileIdentity | None = None
-    relative_key: str | None = None
-    originally_missing = False
+    """Stage, commit, and clean up a confirmed sequence frame deletion.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database, runner, and storage.
+        media_operation_id: Durable operation executing this frame deletion.
+        media_asset_id: Sequence asset targeted by the operation.
+        managed_file_id: Frame targeted by the operation.
+        expected_asset_version: Version bound to the accepted confirmation.
+        operation_caller_scope: Caller scope that owns the operation.
+        _media_operation_control: Cancellation and shutdown signals for the worker.
+
+    Raises:
+        AstroPhotoError: When the confirmed frame scope or storage state changed.
+    """
+    staged_media_record: StagedFileDeletionRecord | None = None
+    operation_stage_key: str | None = None
+    expected_file_identity: MediaFileIdentity | None = None
+    storage_relative_key: str | None = None
+    is_frame_originally_missing = False
     originally_missing_ids: tuple[int, ...] = ()
-    database_committed = False
+    is_database_transaction_committed = False
     try:
-        with runtime.runner.acquire_storage() as binding:
-            if binding.library_instance_identifier != runtime.database.library_instance_id:
+        with media_runtime_service.media_operation_runner.acquire_library_binding() as storage_service_binding:
+            if (
+                storage_service_binding.library_instance_identifier
+                != media_runtime_service.database_transaction_manager.library_instance_id
+            ):
                 raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
-            with runtime.database.open_read_session() as session:
-                operation = get_media_operation(session, operation_id)
-                asset = get_asset_record(session, asset_id)
-                if operation is None or operation.media_operation_caller_scope != caller_scope or asset is None:
+            with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+                media_operation_record = get_media_operation(database_access_session, media_operation_id)
+                media_asset_record = get_asset_record(database_access_session, media_asset_id)
+                if (
+                    media_operation_record is None
+                    or media_operation_record.media_operation_caller_scope != operation_caller_scope
+                    or media_asset_record is None
+                ):
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                if asset.asset_media_type != "sequence" or asset.asset_row_version != expected_version:
+                confirmed_scope_digest = (media_operation_record.media_operation_receipt or {}).get("confirmed_scope")
+                if media_asset_record.asset_media_type != "sequence" or media_asset_record.asset_row_version != expected_asset_version:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-                state = _asset_deletion_state(runtime, session, asset, exclude_operation_id=operation_id)
-                target = next((item for item in state.files if item.file_id == file_id), None)
-                if target is None:
-                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                if len(state.files) <= 1 or state.blockers:
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_delete_snapshot_changed"})
-                originally_missing = file_id in state.missing_file_ids
-                expected_identity = target.expected
-                relative_key = runtime.files.build_asset_relative_key(
-                    asset.asset_media_type, asset.media_asset_name, target.stored_filename
+                asset_deletion_state = _read_asset_deletion_state(
+                    media_runtime_service, database_access_session, media_asset_record, exclude_operation_id=media_operation_id
                 )
-                item_page = list_media_operation_items(session, operation_id, maximum_item_count=2)
-                operation_item = item_page.page_item_records[0] if item_page.page_item_records else None
-                if operation_item is None:
+                operation_target_value = next(
+                    (
+                        asset_file_state
+                        for asset_file_state in asset_deletion_state.asset_file_states
+                        if asset_file_state.managed_file_id == managed_file_id
+                    ),
+                    None,
+                )
+                if operation_target_value is None:
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                if bool((operation_item.media_operation_item_intent or {}).get("missing")) != originally_missing:
+                if len(asset_deletion_state.asset_file_states) <= 1 or asset_deletion_state.asset_manifest_blockers:
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_delete_snapshot_changed"})
+                is_frame_originally_missing = managed_file_id in asset_deletion_state.missing_file_ids
+                current_confirmation_scope = _build_frame_deletion_confirmation_scope(
+                    operation_caller_scope, asset_deletion_state, managed_file_id, operation_target_value, is_frame_originally_missing
+                )
+                if confirmed_scope_digest != _compute_request_digest({"scope": current_confirmation_scope}):
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_delete_plan_changed"})
+                expected_file_identity = operation_target_value.media_file_identity
+                storage_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
+                    media_asset_record.asset_media_type, media_asset_record.media_asset_name, operation_target_value.managed_stored_filename
+                )
+                operation_item_page = list_media_operation_items(database_access_session, media_operation_id, maximum_item_count=2)
+                media_operation_item = operation_item_page.page_item_records[0] if operation_item_page.page_item_records else None
+                if media_operation_item is None:
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+                if bool((media_operation_item.media_operation_item_intent or {}).get("missing")) != is_frame_originally_missing:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_presence_changed"})
-                originally_missing_ids = state.missing_file_ids
-                stage_key = (
-                    str(operation_item.media_operation_item_intent["stage_key"])
-                    if operation_item.media_operation_item_intent and operation_item.media_operation_item_intent.get("stage_key")
+                originally_missing_ids = asset_deletion_state.missing_file_ids
+                operation_stage_key = (
+                    str(media_operation_item.media_operation_item_intent["stage_key"])
+                    if media_operation_item.media_operation_item_intent
+                    and media_operation_item.media_operation_item_intent.get("stage_key")
                     else None
                 )
-            if not originally_missing:
-                if expected_identity is None or relative_key is None:
+            if not is_frame_originally_missing:
+                if expected_file_identity is None or storage_relative_key is None:
                     raise AstroPhotoError(
                         ApplicationErrorCode.INVALID_REQUEST,
                         details={"reason": "registered_file_identity_invalid"},
                     )
-                stage_key = stage_key or runtime.files.allocate_operation_stage_key(operation_id, 0)
-                _update_item(runtime, operation_id, 0, stage="staging", intent={"stage_key": stage_key})
+                operation_stage_key = operation_stage_key or media_runtime_service.managed_media_paths.allocate_operation_stage_key(
+                    media_operation_id, 0
+                )
+                _update_operation_item(
+                    media_runtime_service,
+                    media_operation_id,
+                    0,
+                    operation_item_stage="staging",
+                    operation_item_intent={"stage_key": operation_stage_key},
+                )
                 try:
-                    staged = media_deletions.stage_file_deletion(
-                        runtime.files, relative_key, operation_id, expected_identity, requested_stage_key=stage_key
+                    staged_media_record = media_deletion_storage.stage_file_deletion(
+                        media_runtime_service.managed_media_paths,
+                        storage_relative_key,
+                        media_operation_id,
+                        expected_file_identity,
+                        requested_stage_key=operation_stage_key,
                     )
                 except Exception:
                     try:
-                        moved = media_deletions.has_staged_file(runtime.files, stage_key)
+                        is_staged_file_moved = media_deletion_storage.has_staged_file(
+                            media_runtime_service.managed_media_paths, operation_stage_key
+                        )
                     except (ValueError, OSError, AstroPhotoError):
-                        moved = True
-                    if moved:
-                        _mark_cleanup_pending(runtime, operation_id)
+                        is_staged_file_moved = True
+                    if is_staged_file_moved:
+                        _mark_cleanup_pending(media_runtime_service, media_operation_id)
                     raise
-                _update_item(runtime, operation_id, 0, stage="staged")
-            with runtime.database.open_write_transaction() as tx:
-                operation = get_media_operation(tx.database_write_session, operation_id)
-                asset = get_asset_record(tx.database_write_session, asset_id)
-                row = get_asset_file(tx.database_write_session, asset_id, file_id)
-                if operation is None or asset is None or row is None or asset.asset_row_version != expected_version:
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-                if asset.asset_media_type != "sequence" or row.managed_file_registered_fingerprint != (
-                    expected_identity.encode_file_identity() if expected_identity else row.managed_file_registered_fingerprint
+                _update_operation_item(media_runtime_service, media_operation_id, 0, operation_item_stage="staged")
+            with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
+                media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
+                media_asset_record = get_asset_record(database_write_transaction.database_write_session, media_asset_id)
+                managed_file_record = get_asset_file(database_write_transaction.database_write_session, media_asset_id, managed_file_id)
+                if (
+                    media_operation_record is None
+                    or media_asset_record is None
+                    or managed_file_record is None
+                    or media_asset_record.asset_row_version != expected_asset_version
                 ):
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-                current_state = _asset_deletion_state(runtime, tx.database_write_session, asset, exclude_operation_id=operation_id)
-                expected_missing_after = set(originally_missing_ids)
-                if not originally_missing:
-                    expected_missing_after.add(file_id)
+                if media_asset_record.asset_media_type != "sequence" or managed_file_record.managed_file_registered_fingerprint != (
+                    expected_file_identity.encode_file_identity()
+                    if expected_file_identity
+                    else managed_file_record.managed_file_registered_fingerprint
+                ):
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+                current_deletion_state = _read_asset_deletion_state(
+                    media_runtime_service,
+                    database_write_transaction.database_write_session,
+                    media_asset_record,
+                    exclude_operation_id=media_operation_id,
+                )
+                expected_missing_file_ids = set(originally_missing_ids)
+                if not is_frame_originally_missing:
+                    expected_missing_file_ids.add(managed_file_id)
                 if (
-                    current_state.blockers
-                    or set(current_state.missing_file_ids) != expected_missing_after
-                    or current_state.file_count != len(state.files)
+                    current_deletion_state.asset_file_states != asset_deletion_state.asset_file_states
+                    or current_deletion_state.affected_result_ids != asset_deletion_state.affected_result_ids
+                    or current_deletion_state.referenced_result_records != asset_deletion_state.referenced_result_records
+                ):
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_delete_plan_changed"})
+                if (
+                    current_deletion_state.asset_manifest_blockers
+                    or set(current_deletion_state.missing_file_ids) != expected_missing_file_ids
+                    or current_deletion_state.asset_file_count != len(asset_deletion_state.asset_file_states)
                 ):
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_directory_changed"})
-                mark_source_deleted(tx.database_write_session, asset_id, file_id)
-                tx.database_write_session.delete(row)
-                tx.database_write_session.flush()
+                mark_source_deleted(database_write_transaction.database_write_session, media_asset_id, managed_file_id)
+                database_write_transaction.database_write_session.delete(managed_file_record)
+                database_write_transaction.database_write_session.flush()
 
-                asset.asset_row_version += 1
-                file_count = (
-                    tx.database_write_session.scalar(
-                        select(func.count()).select_from(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == asset_id)
-                    )
-                    or 0
-                )
-                excluded_count = (
-                    tx.database_write_session.scalar(
-                        select(func.count())
-                        .select_from(ManagedFileRecord)
-                        .where(ManagedFileRecord.media_asset_id == asset_id, ManagedFileRecord.is_file_excluded.is_(True))
-                    )
-                    or 0
-                )
-                operation = get_media_operation(tx.database_write_session, operation_id)
-                if operation is None:
+                media_asset_record.asset_row_version += 1
+                asset_file_count, excluded_file_count = database_write_transaction.database_write_session.execute(
+                    select(
+                        func.count(ManagedFileRecord.managed_file_id),
+                        func.count(ManagedFileRecord.managed_file_id).filter(ManagedFileRecord.is_file_excluded.is_(True)),
+                    ).where(ManagedFileRecord.media_asset_id == media_asset_id)
+                ).one()
+                asset_file_count = int(asset_file_count or 0)
+                excluded_file_count = int(excluded_file_count or 0)
+                media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
+                if media_operation_record is None:
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                receipt = {
-                    "asset_id": asset_id,
-                    "file_id": file_id,
-                    "row_version": asset.asset_row_version,
-                    "file_count": file_count,
-                    "excluded_count": excluded_count,
+                operation_receipt_record = {
+                    "asset_id": media_asset_id,
+                    "file_id": managed_file_id,
+                    "row_version": media_asset_record.asset_row_version,
+                    "file_count": asset_file_count,
+                    "excluded_count": excluded_file_count,
                     "cleanup_pending": False,
                     "deleted": True,
                     "released_bytes": 0,
                 }
                 update_media_operation_item(
-                    tx.database_write_session,
-                    operation_id,
+                    database_write_transaction.database_write_session,
+                    media_operation_id,
                     0,
-                    {"stage": "committed", "result": receipt},
+                    {"stage": "committed", "result": operation_receipt_record},
                 )
                 update_media_operation(
-                    tx.database_write_session,
-                    operation_id,
-                    {"status": "running", "phase": "cleaning", "processed": 1, "receipt": receipt},
+                    database_write_transaction.database_write_session,
+                    media_operation_id,
+                    {"status": "running", "phase": "cleaning", "processed": 1, "receipt": operation_receipt_record},
                 )
-                tx.write_receipt_reference = {"operation_id": operation_id, "resource_id": asset_id, "file_id": file_id}
-                tx.register_change_scope(DatabaseChangeScope.LIBRARY)
-            database_committed = True
-            released_bytes = 0
-            cleanup_pending = False
-            if staged is not None:
+                database_write_transaction.write_receipt_reference = {
+                    "operation_id": media_operation_id,
+                    "resource_id": media_asset_id,
+                    "file_id": managed_file_id,
+                }
+                database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY)
+            is_database_transaction_committed = True
+            released_byte_count = 0
+            has_pending_cleanup = False
+            if staged_media_record is not None:
                 try:
-                    released_bytes = media_deletions.remove_staged_file(
-                        runtime.files, staged.deletion_stage_key, staged.original_relative_key, staged.expected_file_identity
+                    released_byte_count = media_deletion_storage.remove_staged_file(
+                        media_runtime_service.managed_media_paths,
+                        staged_media_record.deletion_stage_key,
+                        staged_media_record.original_relative_key,
+                        staged_media_record.expected_file_identity,
                     )
                 except Exception:
-                    cleanup_pending = True
+                    has_pending_cleanup = True
             _finish_management_operation(
-                runtime,
-                operation_id,
-                status="completed",
-                result={**receipt, "cleanup_pending": cleanup_pending, "released_bytes": released_bytes},
-                cleanup_pending=cleanup_pending,
+                media_runtime_service,
+                media_operation_id,
+                media_operation_status="completed",
+                operation_result_payload={
+                    **operation_receipt_record,
+                    "cleanup_pending": has_pending_cleanup,
+                    "released_bytes": released_byte_count,
+                },
+                is_cleanup_pending=has_pending_cleanup,
             )
-    except AstroPhotoError as exc:
-        if staged is not None and not database_committed and exc.code != ApplicationErrorCode.WRITE_UNCONFIRMED:
+    except AstroPhotoError as caught_operation_failure:
+        if (
+            staged_media_record is not None
+            and not is_database_transaction_committed
+            and caught_operation_failure.code != ApplicationErrorCode.WRITE_UNCONFIRMED
+        ):
             try:
-                media_deletions.restore_staged_file(
-                    runtime.files, staged.deletion_stage_key, staged.original_relative_key, staged.expected_file_identity
+                media_deletion_storage.restore_staged_file(
+                    media_runtime_service.managed_media_paths,
+                    staged_media_record.deletion_stage_key,
+                    staged_media_record.original_relative_key,
+                    staged_media_record.expected_file_identity,
                 )
             except Exception:
-                _mark_cleanup_pending(runtime, operation_id)
-        if exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
-            _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
-        elif database_committed:
-            _mark_cleanup_pending(runtime, operation_id)
+                _mark_cleanup_pending(media_runtime_service, media_operation_id)
+        if caught_operation_failure.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+            _update_operation_state(
+                media_runtime_service, media_operation_id, media_operation_status="unconfirmed", media_operation_phase="committing"
+            )
+        elif is_database_transaction_committed:
+            _mark_cleanup_pending(media_runtime_service, media_operation_id)
         else:
             _finish_management_operation(
-                runtime,
-                operation_id,
-                status="failed",
-                result=None,
-                error={
-                    "code": exc.code.value,
+                media_runtime_service,
+                media_operation_id,
+                media_operation_status="failed",
+                operation_result_payload=None,
+                operation_error_payload={
+                    "code": caught_operation_failure.code.value,
                     "stage": "delete_frame",
-                    "reason_code": str((exc.details or {}).get("reason", "delete_frame_failed")),
+                    "reason_code": str((caught_operation_failure.details or {}).get("reason", "delete_frame_failed")),
                     "request_id": None,
                 },
             )
-    except Exception as exc:
-        if staged is not None and not database_committed:
+    except Exception as caught_operation_failure:
+        if staged_media_record is not None and not is_database_transaction_committed:
             try:
-                media_deletions.restore_staged_file(
-                    runtime.files, staged.deletion_stage_key, staged.original_relative_key, staged.expected_file_identity
+                media_deletion_storage.restore_staged_file(
+                    media_runtime_service.managed_media_paths,
+                    staged_media_record.deletion_stage_key,
+                    staged_media_record.original_relative_key,
+                    staged_media_record.expected_file_identity,
                 )
             except Exception:
-                _mark_cleanup_pending(runtime, operation_id)
-        if database_committed:
-            _mark_cleanup_pending(runtime, operation_id)
+                _mark_cleanup_pending(media_runtime_service, media_operation_id)
+        if is_database_transaction_committed:
+            _mark_cleanup_pending(media_runtime_service, media_operation_id)
         else:
             _finish_management_operation(
-                runtime,
-                operation_id,
-                status="failed",
-                result=None,
-                error={
+                media_runtime_service,
+                media_operation_id,
+                media_operation_status="failed",
+                operation_result_payload=None,
+                operation_error_payload={
                     "code": "delete_frame_failed",
                     "stage": "delete_frame",
-                    "reason_code": type(exc).__name__,
+                    "reason_code": type(caught_operation_failure).__name__,
                     "request_id": None,
                 },
             )

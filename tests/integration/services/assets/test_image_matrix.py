@@ -1,106 +1,161 @@
+"""Verify native matrix storage limits and precision-preserving FITS reads."""
+
 from io import BytesIO
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from astropy.io import fits
 
 from astrophoto.core.config.preferences import RuntimePreviewSettings
-from astrophoto.services.media.decoding.matrix import load_matrix, matrix_probe, write_matrix
-from astrophoto.services.media.decoding.probing import probe
+from astrophoto.services.media.decoding.matrix import load_image_matrix, plan_matrix_import, write_image_matrix
+from astrophoto.services.media.decoding.probing import probe_media_input
 from astrophoto.services.media.preview import render_matrix_preview
 from astrophoto.storage.media.staging import _StageBudgetWriter
 
 
 def test_matrix_budget_and_short_write(tmp_path):
-    path = tmp_path / "source.fit"
-    fits.writeto(path, np.arange(48, dtype=np.float32).reshape(6, 8))
-    plan = matrix_probe(probe(path, "image"), single=True)
+    source_file_path = tmp_path / "source.fit"
+    fits.writeto(source_file_path, np.arange(48, dtype=np.float32).reshape(6, 8))
+    matrix_import_plan = plan_matrix_import(probe_media_input(source_file_path, "image"), is_single_image=True)
     with pytest.raises(ValueError, match="byte budget"):
-        write_matrix(path, plan, _StageBudgetWriter(BytesIO(), plan.estimated_output_bytes - 1))
+        write_image_matrix(
+            source_file_path,
+            matrix_import_plan,
+            _StageBudgetWriter(BytesIO(), matrix_import_plan.estimated_output_bytes - 1),
+        )
 
-    class ShortWriter(BytesIO):
-        def write(self, value):
-            if isinstance(value, memoryview):
-                assert value.format == "B" and value.nbytes == 192
-                return super().write(value[:-1])
-            return super().write(value)
+    output_buffer_stream = BytesIO()
 
+    def write_short_chunk(output_chunk_payload):
+        """Write all but the final byte of a matrix payload chunk.
+
+        Args:
+            output_chunk_payload: Header bytes or matrix memoryview to store.
+
+        Returns:
+            Number of bytes accepted by the output buffer.
+        """
+        if isinstance(output_chunk_payload, memoryview):
+            assert output_chunk_payload.format == "B" and output_chunk_payload.nbytes == 192
+            return output_buffer_stream.write(output_chunk_payload[:-1])
+        return output_buffer_stream.write(output_chunk_payload)
+
+    short_write_stream = SimpleNamespace(write=write_short_chunk)
     with pytest.raises(OSError, match="Incomplete matrix write"):
-        write_matrix(path, plan, ShortWriter())
+        write_image_matrix(source_file_path, matrix_import_plan, short_write_stream)
 
 
-def test_private_primary_swaps_once_without_a_second_image(tmp_path, monkeypatch):
-    from astrophoto.services.media.decoding import fits as decoder
+def test_private_primary_conversion_swaps_once_without_extra_image(tmp_path, monkeypatch):
+    from astrophoto.services.media.decoding import fits as fits_pixel_decoder
 
-    data = np.array([[-1.5, 2.5, np.nan], [-np.inf, np.inf, -0.0]], dtype=np.float32)
-    path = tmp_path / "primary.fit"
-    fits.writeto(path, data)
-    convert = decoder._native_pixels
-    shared = []
+    source_pixel_data = np.array([[-1.5, 2.5, np.nan], [-np.inf, np.inf, -0.0]], dtype=np.float32)
+    source_file_path = tmp_path / "primary.fit"
+    fits.writeto(source_file_path, source_pixel_data)
+    native_pixel_converter = fits_pixel_decoder._build_native_pixels
+    shared_memory_flags = []
 
-    def observe(pixels, **options):
-        raw = convert(pixels, **options)
-        shared.append(np.shares_memory(pixels, raw))
-        return raw
+    def record_native_conversion(source_pixel_array, **conversion_keyword_options):
+        """Record whether native conversion shares the caller's array storage.
 
-    monkeypatch.setattr(decoder, "_native_pixels", observe)
-    buf = BytesIO()
-    write_matrix(path, matrix_probe(probe(path, "image"), single=True), buf)
-    buf.seek(0)
-    stored = load_matrix(buf)[0, :, :, 0]
-    np.testing.assert_array_equal(stored.view(np.uint32), data.view(np.uint32))
-    np.testing.assert_array_equal(fits.getdata(path), data)
-    assert shared == [True]
+        Args:
+            source_pixel_array: Pixel array passed to the native converter.
+            conversion_keyword_options: Format options forwarded to the converter.
+
+        Returns:
+            Converted native pixel array.
+        """
+        converted_pixel_array = native_pixel_converter(source_pixel_array, **conversion_keyword_options)
+        shared_memory_flags.append(np.shares_memory(source_pixel_array, converted_pixel_array))
+        return converted_pixel_array
+
+    monkeypatch.setattr(fits_pixel_decoder, "_build_native_pixels", record_native_conversion)
+    output_buffer_stream = BytesIO()
+    write_image_matrix(
+        source_file_path,
+        plan_matrix_import(probe_media_input(source_file_path, "image"), is_single_image=True),
+        output_buffer_stream,
+    )
+    output_buffer_stream.seek(0)
+    stored_pixel_matrix = load_image_matrix(output_buffer_stream)[0, :, :, 0]
+    np.testing.assert_array_equal(stored_pixel_matrix.view(np.uint32), source_pixel_data.view(np.uint32))
+    np.testing.assert_array_equal(fits.getdata(source_file_path), source_pixel_data)
+    assert shared_memory_flags == [True]
 
 
-@pytest.mark.parametrize("case", ["view", "readonly", "other"])
-def test_native_conversion_leaves_borrowed_storage_untouched(case):
-    from astrophoto.services.media.decoding.fits import _native_pixels
+@pytest.mark.parametrize("conversion_case_name", ["view", "readonly", "other"])
+def test_native_conversion_leaves_borrowed_storage_untouched(conversion_case_name):
+    from astrophoto.services.media.decoding.fits import _build_native_pixels
 
-    owner = np.array([1, 256, -300], dtype=np.dtype("int16").newbyteorder("S"))
-    if case == "readonly":
-        owner.flags.writeable = False
-    result = _native_pixels(owner[1:] if case == "view" else owner, private_fits=case != "other")
-    assert result.dtype.isnative
-    np.testing.assert_array_equal(result, [256, -300] if case == "view" else [1, 256, -300])
-    np.testing.assert_array_equal(owner, [1, 256, -300])
+    owned_pixel_array = np.array([1, 256, -300], dtype=np.dtype("int16").newbyteorder("S"))
+    if conversion_case_name == "readonly":
+        owned_pixel_array.flags.writeable = False
+    converted_pixel_result = _build_native_pixels(
+        owned_pixel_array[1:] if conversion_case_name == "view" else owned_pixel_array,
+        is_private_fits_array=conversion_case_name != "other",
+    )
+    assert converted_pixel_result.dtype.isnative
+    np.testing.assert_array_equal(
+        converted_pixel_result,
+        [256, -300] if conversion_case_name == "view" else [1, 256, -300],
+    )
+    np.testing.assert_array_equal(owned_pixel_array, [1, 256, -300])
 
 
-@pytest.mark.parametrize("shape,dtype", [((6, 8), "uint16"), ((3, 6, 8), "float32"), ((1, 6, 8), "int16")])
-def test_matrix_preserves_primary(tmp_path, shape, dtype):
-    path = tmp_path / "primary.fit"
-    data = np.arange(np.prod(shape)).reshape(shape).astype(dtype)
-    data[..., -1, -1] = 65535 if dtype == "uint16" else -1
-    fits.HDUList([fits.PrimaryHDU(data), fits.ImageHDU(np.ones((2, 2), np.uint8))]).writeto(path)
-    plan = matrix_probe(probe(path, "image"), single=True)
-    assert plan.action == "to_npy"
-    buf = BytesIO()
-    facts = write_matrix(path, plan, buf)
-    assert facts.size_bytes == buf.tell()
-    expected = BytesIO()
-    np.save(expected, np.ascontiguousarray(data.reshape(-1, 6, 8).transpose(1, 2, 0)[None]), allow_pickle=False)
-    assert buf.getvalue() == expected.getvalue()
-    buf.seek(0)
-    stored = load_matrix(buf)
-    assert stored.dtype == dtype
-    np.testing.assert_array_equal(stored[0].transpose(2, 0, 1), data.reshape(-1, 6, 8))
-    buf.seek(0)
-    frame = render_matrix_preview(buf, RuntimePreviewSettings())
-    assert (frame.width, frame.height) == (8, 6)
+@pytest.mark.parametrize(
+    "primary_matrix_shape,sample_dtype_name",
+    [((6, 8), "uint16"), ((3, 6, 8), "float32"), ((1, 6, 8), "int16")],
+)
+def test_matrix_preserves_primary(tmp_path, primary_matrix_shape, sample_dtype_name):
+    """Preserve primary matrix samples, shape, and dtype through npy round trips."""
+    source_file_path = tmp_path / "primary.fit"
+    source_pixel_data = np.arange(np.prod(primary_matrix_shape)).reshape(primary_matrix_shape).astype(sample_dtype_name)
+    source_pixel_data[..., -1, -1] = 65535 if sample_dtype_name == "uint16" else -1
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(source_pixel_data),
+            fits.ImageHDU(np.ones((2, 2), np.uint8)),
+        ]
+    ).writeto(source_file_path)
+    matrix_import_plan = plan_matrix_import(probe_media_input(source_file_path, "image"), is_single_image=True)
+    assert matrix_import_plan.import_media_action == "to_npy"
+    output_buffer_stream = BytesIO()
+    written_matrix_facts = write_image_matrix(source_file_path, matrix_import_plan, output_buffer_stream)
+    assert written_matrix_facts.media_file_size_bytes == output_buffer_stream.tell()
+    expected_buffer_stream = BytesIO()
+    np.save(
+        expected_buffer_stream,
+        np.ascontiguousarray(source_pixel_data.reshape(-1, 6, 8).transpose(1, 2, 0)[None]),
+        allow_pickle=False,
+    )
+    assert output_buffer_stream.getvalue() == expected_buffer_stream.getvalue()
+    output_buffer_stream.seek(0)
+    stored_pixel_matrix = load_image_matrix(output_buffer_stream)
+    assert stored_pixel_matrix.dtype == sample_dtype_name
+    np.testing.assert_array_equal(
+        stored_pixel_matrix[0].transpose(2, 0, 1),
+        source_pixel_data.reshape(-1, 6, 8),
+    )
+    output_buffer_stream.seek(0)
+    rendered_preview_frame = render_matrix_preview(output_buffer_stream, RuntimePreviewSettings())
+    assert (rendered_preview_frame.image_width_pixels, rendered_preview_frame.image_height_pixels) == (8, 6)
 
 
 def test_scaled_fits_requires_explicit_conversion_policy(tmp_path):
-    path = tmp_path / "scaled.fit"
-    hdu = fits.PrimaryHDU(np.ones((8, 8), dtype=np.int16))
-    hdu.header["BSCALE"] = 0.125
-    hdu.writeto(path)
-    assert matrix_probe(probe(path, "image"), single=True).action == "blocked"
+    source_file_path = tmp_path / "scaled.fit"
+    scaled_primary_hdu = fits.PrimaryHDU(np.ones((8, 8), dtype=np.int16))
+    scaled_primary_hdu.header["BSCALE"] = 0.125
+    scaled_primary_hdu.writeto(source_file_path)
+    assert plan_matrix_import(probe_media_input(source_file_path, "image"), is_single_image=True).import_media_action == "blocked"
 
 
 def test_no_copy_or_truncation(tmp_path):
-    for count in (1, 2, 4):
-        path = tmp_path / f"{count}.fit"
-        fits.writeto(path, np.zeros((count, 5, 8), np.float32))
-        source = probe(path, "image")
-        assert matrix_probe(source, single=True).action == ("to_npy" if count == 1 else "blocked")
-        assert matrix_probe(source, single=False).action == "blocked"
+    """Require explicit matrix conversion decisions for ambiguous frame stacks."""
+    for registered_frame_count in (1, 2, 4):
+        source_file_path = tmp_path / f"{registered_frame_count}.fit"
+        fits.writeto(source_file_path, np.zeros((registered_frame_count, 5, 8), np.float32))
+        source_probe_result = probe_media_input(source_file_path, "image")
+        assert plan_matrix_import(source_probe_result, is_single_image=True).import_media_action == (
+            "to_npy" if registered_frame_count == 1 else "blocked"
+        )
+        assert plan_matrix_import(source_probe_result, is_single_image=False).import_media_action == "blocked"

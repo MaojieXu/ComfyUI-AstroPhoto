@@ -19,7 +19,7 @@ from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.assets.preview import AssetPreviewService
-from astrophoto.services.media.pixels import PixelFrame
+from astrophoto.services.media.pixels import PixelFrameBuffer
 
 
 def _scope(trial):
@@ -49,14 +49,14 @@ def _prepared_assets(root: Path, sources: list[Path]):
     assets = []
     with media.database.open_read_session() as session:
         for created in receipt.created:
-            detail = media.runtime.assets.get(created.asset_id)
+            detail = media.runtime.asset_record_service.read_asset_detail(created.asset_id)
             file_id = session.scalar(
                 select(ManagedFileRecord.managed_file_id)
                 .where(ManagedFileRecord.media_asset_id == detail.id)
                 .order_by(ManagedFileRecord.managed_file_position)
                 .limit(1)
             )
-            relative = media.runtime.files.build_asset_relative_key(
+            relative = media.runtime.managed_media_paths.build_asset_relative_key(
                 "image",
                 detail.name,
                 session.scalar(
@@ -71,7 +71,7 @@ def _prepared_assets(root: Path, sources: list[Path]):
                     "asset_id": detail.id,
                     "version": detail.row_version,
                     "file_id": int(file_id),
-                    "path": media.runtime.files.resolve_managed_file_path(relative),
+                    "path": media.runtime.managed_media_paths.resolve_managed_file_path(relative),
                 }
             )
     return media, assets
@@ -97,7 +97,7 @@ def run(context: ScenarioContext) -> None:
                     media, assets = _prepared_assets(root, sources)
                     bridge = AsyncBridge()
                     try:
-                        service = AssetPreviewService(media.database, media.runtime.files, RuntimePreviewSettings())
+                        service = AssetPreviewService(media.database, media.runtime.managed_media_paths, RuntimePreviewSettings())
                         trial = context.trial(
                             label,
                             index,
@@ -108,39 +108,39 @@ def run(context: ScenarioContext) -> None:
                         phases: dict[str, int | float] = {}
                         if label == "preview-hit":
                             bridge.run(
-                                service.preview(
+                                service.load_asset_preview(
                                     assets[0]["asset_id"],
                                     assets[0]["version"],
                                     assets[0]["file_id"],
                                 )
                             )
                         if label == "preview-miss":
-                            service = AssetPreviewService(media.database, media.runtime.files, RuntimePreviewSettings())
+                            service = AssetPreviewService(media.database, media.runtime.managed_media_paths, RuntimePreviewSettings())
 
                         def record_cache(*, phases=phases, service=service) -> None:
                             """Record cache observations for the selected preview case."""
-                            phases["cache_items"] = len(service._cache)
-                            phases["cache_bytes"] = service._size
+                            phases["cache_items"] = len(service._frame_cache_by_identity)
+                            phases["cache_bytes"] = service._cached_payload_byte_count
 
                         def operation(*, assets=assets, bridge=bridge, label=label, phases=phases, service=service, trial=trial):
                             """Run the node preview operation with the current case's inputs."""
                             with _scope(trial):
                                 if label in {"preview-miss", "preview-hit"}:
                                     output = bridge.run(
-                                        service.preview(
+                                        service.load_asset_preview(
                                             assets[0]["asset_id"],
                                             assets[0]["version"],
                                             assets[0]["file_id"],
                                         )
                                     )
-                                    phases["returned_bytes"] = len(output.data)
+                                    phases["returned_bytes"] = len(output.packed_pixel_bytes)
                                     record_cache()
                                     return output
                                 if label == "preview-rapid-switch":
                                     order = [0, 1, 2, 0, 1, 2][: max(6, count)]
                                     outputs = [
                                         bridge.run(
-                                            service.preview(
+                                            service.load_asset_preview(
                                                 assets[position % len(assets)]["asset_id"],
                                                 assets[position % len(assets)]["version"],
                                                 assets[position % len(assets)]["file_id"],
@@ -148,7 +148,7 @@ def run(context: ScenarioContext) -> None:
                                         )
                                         for position in order
                                     ]
-                                    phases["returned_bytes"] = sum(len(item.data) for item in outputs)
+                                    phases["returned_bytes"] = sum(len(item.packed_pixel_bytes) for item in outputs)
                                     record_cache()
                                     return outputs
                                 if label == "preview-cancelled":
@@ -156,11 +156,11 @@ def run(context: ScenarioContext) -> None:
                                     async def cancelled_preview(*, assets=assets, service=service):
                                         """Exercise cancellation within the active preview request."""
                                         try:
-                                            await service.preview(
+                                            await service.load_asset_preview(
                                                 assets[0]["asset_id"],
                                                 assets[0]["version"],
                                                 assets[0]["file_id"],
-                                                connected=lambda: False,
+                                                is_request_connected=lambda: False,
                                             )
                                         except asyncio.CancelledError:
                                             return "cancelled"
@@ -174,7 +174,7 @@ def run(context: ScenarioContext) -> None:
                                     """Run the preview request under concurrent load."""
                                     return await asyncio.gather(
                                         *(
-                                            service.preview(
+                                            service.load_asset_preview(
                                                 assets[0]["asset_id"],
                                                 assets[0]["version"],
                                                 assets[0]["file_id"],
@@ -184,20 +184,23 @@ def run(context: ScenarioContext) -> None:
                                     )
 
                                 outputs = bridge.run(concurrent())
-                                phases["returned_bytes"] = sum(len(item.data) for item in outputs)
+                                phases["returned_bytes"] = sum(len(item.packed_pixel_bytes) for item in outputs)
                                 record_cache()
                                 return outputs
 
                         def validate(outputs, *, assets=assets, label=label, service=service) -> None:
                             """Check the expected node preview outcome for this iteration."""
                             if isinstance(outputs, str):
-                                assert outputs == "cancelled" and not service._cache
+                                assert outputs == "cancelled" and not service._frame_cache_by_identity
                             else:
-                                frames = [outputs] if isinstance(outputs, PixelFrame) else outputs
-                                assert frames and all(len(f.data) == f.width * f.height * f.channels > 0 for f in frames)
+                                frames = [outputs] if isinstance(outputs, PixelFrameBuffer) else outputs
+                                assert frames and all(
+                                    len(f.packed_pixel_bytes) == f.image_width_pixels * f.image_height_pixels * f.image_channel_count > 0
+                                    for f in frames
+                                )
                                 if label == "preview-concurrent-wait":
                                     assert all(output == outputs[0] for output in outputs)
-                            assert service._size <= service.settings.preview_cache_capacity_bytes
+                            assert service._cached_payload_byte_count <= service.preview_runtime_settings.preview_cache_capacity_bytes
                             if assets:
                                 path = assets[0]["path"]
                                 moved = path.with_suffix(".probe")

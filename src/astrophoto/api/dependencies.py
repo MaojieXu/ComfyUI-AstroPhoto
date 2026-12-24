@@ -8,7 +8,7 @@ from enum import StrEnum
 from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 from ..runtime import Runtime
-from ..services import Services
+from ..services import LibraryServiceRegistry
 from ..storage.library.runtime import LibraryServiceBinding
 from .middleware.security import Caller
 
@@ -26,9 +26,9 @@ class RequestContext:
     storage: LibraryServiceBinding[object] | None
 
 
-def require_services(context: RequestContext) -> Services:
+def require_services(context: RequestContext) -> LibraryServiceRegistry:
     binding = context.storage
-    if binding is None or not isinstance(binding.active_library_services, Services):
+    if binding is None or not isinstance(binding.active_library_services, LibraryServiceRegistry):
         raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
     return binding.active_library_services
 

@@ -33,18 +33,18 @@ from astrophoto.schemas.media import (
     MediaImportInput,
     RetryImportInput,
 )
-from astrophoto.services.assets import AssetService, AssetTokens
-from astrophoto.services.media import MediaRuntime
-from astrophoto.services.media.deletion import delete, deletion_impact
-from astrophoto.services.media.exports.export import export_asset, export_destination
+from astrophoto.services.assets import AssetLibraryService, AssetTokenManager
+from astrophoto.services.media import MediaLibraryService
+from astrophoto.services.media.deletion import delete_managed_asset, read_asset_deletion_impact
+from astrophoto.services.media.exports.export import create_export_destination, schedule_asset_export
 from astrophoto.services.media.imports import publish as import_publish_module
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.imports.retry import retry_import
-from astrophoto.services.media.operations import cancel
-from astrophoto.services.media.receipts import export_receipt, import_receipt, operation_detail
-from astrophoto.services.media.recovery.startup import recover_startup
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview
+from astrophoto.services.media.imports.retry import retry_import_operation
+from astrophoto.services.media.operations import cancel_media_operation
+from astrophoto.services.media.receipts import read_export_receipt, read_import_receipt, read_operation_detail
+from astrophoto.services.media.recovery.startup import recover_startup_operations
+from astrophoto.services.media.runner import MediaOperationControlState
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.media import ManagedMediaPaths, publication
 
@@ -99,7 +99,7 @@ def _poll_receipt(runtime, operation_id: int, limit: int, profiler, phases: dict
     scope = profiler.span("workflow.queue_wait", category="wait") if profiler is not None else nullcontext()
     with scope:
         while True:
-            receipt = import_receipt(runtime, operation_id, limit=limit)
+            receipt = read_import_receipt(runtime, operation_id, maximum_item_count=limit)
             polls += 1
             if receipt.status not in ("queued", "running"):
                 break
@@ -134,7 +134,7 @@ def _run_formal(
     app = bridge.run(manager.__aenter__())
     try:
         with app.storage.acquire_library_service_binding() as binding:
-            media = binding.active_library_services.media
+            media = binding.active_library_services.library_media_runtime
             trial = context.trial(
                 label,
                 trial_index,
@@ -151,17 +151,19 @@ def _run_formal(
             def operation():
                 with _scope(trial):
                     started = time.perf_counter()
-                    plan = preview(media, request)
+                    plan = build_import_preview(media, request)
                     preview_end = time.perf_counter()
                     phases["preview_ms"] = (preview_end - started) * 1000
                     assert plan.allowed, plan.blockers
-                    accepted = commit(media, plan.preview_id, f"formal-{label}-{trial_index}")
+                    accepted = commit_import_plan(media, plan.preview_id, f"formal-{label}-{trial_index}")
                     submit_end = time.perf_counter()
                     phases["submit_ms"] = (submit_end - preview_end) * 1000
                     cancelled = None
                     if cancel_after_submit:
                         cancel_started = time.perf_counter()
-                        cancelled = cancel(media, accepted.operation_id, caller_scope="workbench", kind="import")
+                        cancelled = cancel_media_operation(
+                            media, accepted.operation_id, operation_caller_scope="workbench", media_operation_kind="import"
+                        )
                         phases["cancel_response_ms"] = (time.perf_counter() - cancel_started) * 1000
                         phases["cancel_requested"] = int(cancelled.cancel_requested)
                     receipt = _poll_receipt(media, accepted.operation_id, len(paths) + 1, trial.profiler, phases)
@@ -179,7 +181,7 @@ def _run_formal(
                 else:
                     assert receipt.status == "completed" and receipt.failed_count == 0
                     assert receipt.created_count == 1 and receipt.created[0].file_count == len(paths)
-                product_count = len(list(media.files.library_storage_root.rglob("*.fits")))
+                product_count = len(list(media.managed_media_paths.library_storage_root.rglob("*.fits")))
                 if receipt.status == "completed":
                     assert product_count == len(paths)
                 else:
@@ -264,7 +266,7 @@ def _run_inline_variant(
                     f"append-setup-{trial_index}",
                 )
                 asset_id = initial_receipt.created[0].asset_id
-                version = media.runtime.assets.get(asset_id).row_version
+                version = media.runtime.asset_record_service.read_asset_detail(asset_id).row_version
                 append_paths = paths[initial_count:]
                 request = MediaImportInput(
                     media_type="sequence",
@@ -287,7 +289,7 @@ def _run_inline_variant(
                     assert receipt.status == "completed"
                     assert receipt.added_count == len(append_paths)
                     assert receipt.file_count == len(paths)
-                    assert media.runtime.assets.get(asset_id).file_count == len(paths)
+                    assert media.runtime.asset_record_service.read_asset_detail(asset_id).file_count == len(paths)
                     _assert_products(media, count=len(paths), width=width, height=height, pixels=expected)
 
                 trial.measure(operation, validate=validate, check="append preserves all frames", metrics=phases)
@@ -305,7 +307,7 @@ def _run_inline_variant(
                 source_items = [
                     {
                         "asset_id": item.asset_id,
-                        "expected_version": media.runtime.assets.get(item.asset_id).row_version,
+                        "expected_version": media.runtime.asset_record_service.read_asset_detail(item.asset_id).row_version,
                     }
                     for item in source_receipt.created
                 ]
@@ -346,7 +348,7 @@ def _run_inline_variant(
                 source_items = [
                     {
                         "asset_id": item.asset_id,
-                        "expected_version": media.runtime.assets.get(item.asset_id).row_version,
+                        "expected_version": media.runtime.asset_record_service.read_asset_detail(item.asset_id).row_version,
                     }
                     for item in source_receipt.created
                 ]
@@ -355,9 +357,9 @@ def _run_inline_variant(
                     source=LibraryImagesSource(kind="images", items=source_items),
                     name=f"Rollback {trial_index}",
                 )
-                plan = preview(media.runtime, request)
+                plan = build_import_preview(media.runtime, request)
                 assert plan.allowed, plan.blockers
-                accepted = commit(media.runtime, plan.preview_id, f"rollback-{trial_index}")
+                accepted = commit_import_plan(media.runtime, plan.preview_id, f"rollback-{trial_index}")
 
                 def fail_registration(session, result_id, inputs):
                     real_append_sources(session, result_id, inputs)
@@ -366,15 +368,15 @@ def _run_inline_variant(
                 def operation():
                     with _scope(trial):
                         with patch.object(import_publish_module, "append_asset_sources", fail_registration):
-                            media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-                        receipt = import_receipt(media.runtime, accepted.operation_id, limit=copy_count + 1)
+                            media.runner.jobs[accepted.operation_id](MediaOperationControlState(Event(), Event()))
+                        receipt = read_import_receipt(media.runtime, accepted.operation_id, maximum_item_count=copy_count + 1)
                         return receipt
 
                 def validate(receipt) -> None:
                     assert receipt.status == "failed", receipt
                     assert receipt.created_count == 0 and receipt.failed_count == 1
                     assert len(list(media.storage_root.rglob("*.fits"))) == copy_count
-                    assert media.runtime.assets.list(AssetQuery(limit=50)).total == copy_count
+                    assert media.runtime.asset_record_service.list_asset_summaries(AssetQuery(limit=50)).total == copy_count
 
                 trial.measure(
                     operation,
@@ -387,30 +389,30 @@ def _run_inline_variant(
                     media_type="sequence",
                     source=HostPathsSource(kind="host_paths", paths=[str(path) for path in paths]),
                 )
-                plan = preview(media.runtime, request)
+                plan = build_import_preview(media.runtime, request)
                 assert plan.allowed, plan.blockers
                 submit_calls = [0]
-                original_submit = media.runner.submit
+                original_submit = media.runner.submit_media_operation
 
                 def counted_submit(*args, **kwargs):
                     submit_calls[0] += 1
                     return original_submit(*args, **kwargs)
 
-                media.runner.submit = counted_submit
+                media.runner.submit_media_operation = counted_submit
 
                 def operation():
                     with _scope(trial):
                         started = time.perf_counter()
-                        first = commit(media.runtime, plan.preview_id, "resend-key")
+                        first = commit_import_plan(media.runtime, plan.preview_id, "resend-key")
                         first_end = time.perf_counter()
-                        second = commit(media.runtime, plan.preview_id, "resend-key")
+                        second = commit_import_plan(media.runtime, plan.preview_id, "resend-key")
                         second_end = time.perf_counter()
                         phases["first_commit_ms"] = (first_end - started) * 1000
                         phases["duplicate_commit_ms"] = (second_end - first_end) * 1000
                         assert first.operation_id == second.operation_id
                         assert submit_calls[0] == 1
-                        media.runner.jobs[first.operation_id](OperationControl(Event(), Event()))
-                        receipt = import_receipt(media.runtime, first.operation_id, limit=len(paths) + 1)
+                        media.runner.jobs[first.operation_id](MediaOperationControlState(Event(), Event()))
+                        receipt = read_import_receipt(media.runtime, first.operation_id, maximum_item_count=len(paths) + 1)
                         return receipt
 
                 def validate(receipt) -> None:
@@ -431,17 +433,17 @@ def _run_inline_variant(
                 def operation():
                     with _scope(trial):
                         started = time.perf_counter()
-                        plan = preview(media.runtime, request)
+                        plan = build_import_preview(media.runtime, request)
                         assert plan.allowed, plan.blockers
-                        accepted = commit(media.runtime, plan.preview_id, "partial-key")
+                        accepted = commit_import_plan(media.runtime, plan.preview_id, "partial-key")
                         original_paths[1].write_bytes(original_bytes[1][:-2048])
-                        media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-                        partial = import_receipt(media.runtime, accepted.operation_id, limit=repair_count + 1)
+                        media.runner.jobs[accepted.operation_id](MediaOperationControlState(Event(), Event()))
+                        partial = read_import_receipt(media.runtime, accepted.operation_id, maximum_item_count=repair_count + 1)
                         assert partial.status == "partial" and partial.failed_count == 1, partial
                         assert partial.retryable_units == [1]
                         original_created = {item.asset_id for item in partial.created}
                         original_paths[1].write_bytes(original_bytes[1])
-                        retry_plan = preview(
+                        retry_plan = build_import_preview(
                             media.runtime,
                             MediaImportInput(
                                 media_type="image",
@@ -450,7 +452,7 @@ def _run_inline_variant(
                             ),
                         )
                         assert retry_plan.allowed, retry_plan.blockers
-                        retried = retry_import(
+                        retried = retry_import_operation(
                             media.runtime,
                             accepted.operation_id,
                             RetryImportInput(
@@ -458,10 +460,10 @@ def _run_inline_variant(
                                 idempotency_key="retry-key",
                                 preview_id=retry_plan.preview_id,
                             ),
-                            caller_scope="workbench",
+                            operation_caller_scope="workbench",
                         )
-                        media.runner.jobs[retried.operation_id](OperationControl(Event(), Event()))
-                        final = import_receipt(media.runtime, accepted.operation_id, limit=repair_count + 1)
+                        media.runner.jobs[retried.operation_id](MediaOperationControlState(Event(), Event()))
+                        final = read_import_receipt(media.runtime, accepted.operation_id, maximum_item_count=repair_count + 1)
                         phases["retry_total_ms"] = (time.perf_counter() - started) * 1000
                         return partial, final, original_created
 
@@ -493,15 +495,15 @@ def _run_inline_variant(
                             trial.profiler.attach_engine(reopened._database_read_engine)
                             trial.profiler.attach_engine(reopened._database_write_engine)
                         files = ManagedMediaPaths(LibraryStorageLayout(media.storage_root))
-                        runtime = MediaRuntime(
-                            database=reopened,
-                            assets=AssetService(reopened, AssetTokens("bench", "bench"), files),
-                            files=files,
-                            runner=InlineRunner(reopened, RuntimeMediaSettings()),
-                            settings=RuntimeMediaSettings(),
-                            runtime_id="bench",
+                        runtime = MediaLibraryService(
+                            database_transaction_manager=reopened,
+                            asset_record_service=AssetLibraryService(reopened, AssetTokenManager("bench", "bench"), files),
+                            managed_media_paths=files,
+                            media_operation_runner=InlineRunner(reopened, RuntimeMediaSettings()),
+                            media_runtime_settings=RuntimeMediaSettings(),
+                            application_runtime_id="bench",
                         )
-                        return import_receipt(runtime, operation_id, limit=len(paths) + 1)
+                        return read_import_receipt(runtime, operation_id, maximum_item_count=len(paths) + 1)
 
                 def validate(reopened_receipt) -> None:
                     assert reopened_receipt.status == "completed"
@@ -531,15 +533,15 @@ def _run_inline_variant(
                     f"recovery-setup-{trial_index}",
                 )
                 asset_id = initial_receipt.created[0].asset_id
-                version = media.runtime.assets.get(asset_id).row_version
+                version = media.runtime.asset_record_service.read_asset_detail(asset_id).row_version
                 append_request = MediaImportInput(
                     media_type="sequence",
                     source=HostPathsSource(kind="host_paths", paths=[str(extra_path)]),
                     append_to=AppendTarget(asset_id=asset_id, expected_version=version),
                 )
-                plan = preview(media.runtime, append_request)
+                plan = build_import_preview(media.runtime, append_request)
                 assert plan.allowed, plan.blockers
-                accepted = commit(media.runtime, plan.preview_id, f"recovery-{trial_index}")
+                accepted = commit_import_plan(media.runtime, plan.preview_id, f"recovery-{trial_index}")
                 original_publish = publication.publish_staged_file
 
                 def interrupted(*args, **kwargs):
@@ -550,28 +552,28 @@ def _run_inline_variant(
                     """Run the measured media operation inside its assigned phase."""
                     with _scope(trial):
                         with patch.object(publication, "publish_staged_file", interrupted):
-                            media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-                        unconfirmed = import_receipt(media.runtime, accepted.operation_id)
+                            media.runner.jobs[accepted.operation_id](MediaOperationControlState(Event(), Event()))
+                        unconfirmed = read_import_receipt(media.runtime, accepted.operation_id)
                         assert unconfirmed.status == "unconfirmed", unconfirmed
                         media.database.close_database_server()
                         reopened = media.database.open_database_cluster()
                         try:
                             files = ManagedMediaPaths(LibraryStorageLayout(media.storage_root))
-                            runtime = MediaRuntime(
-                                database=reopened,
-                                assets=AssetService(reopened, AssetTokens("bench", "bench"), files),
-                                files=files,
-                                runner=InlineRunner(
+                            runtime = MediaLibraryService(
+                                database_transaction_manager=reopened,
+                                asset_record_service=AssetLibraryService(reopened, AssetTokenManager("bench", "bench"), files),
+                                managed_media_paths=files,
+                                media_operation_runner=InlineRunner(
                                     reopened,
                                     RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
                                 ),
-                                settings=RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
-                                runtime_id="bench",
+                                media_runtime_settings=RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
+                                application_runtime_id="bench",
                             )
-                            recover_startup(runtime)
-                            detail = operation_detail(runtime, accepted.operation_id)
+                            recover_startup_operations(runtime)
+                            detail = read_operation_detail(runtime, accepted.operation_id)
                             phases["recovered"] = 1
-                            return detail, runtime.assets.get(asset_id), files
+                            return detail, runtime.asset_record_service.read_asset_detail(asset_id), files
                         finally:
                             reopened.close_database_engines()
 
@@ -598,18 +600,18 @@ def _run_inline_variant(
                     f"export-setup-{trial_index}",
                 )
                 asset_id = imported.created[0].asset_id
-                version = media.runtime.assets.get(asset_id).row_version
+                version = media.runtime.asset_record_service.read_asset_detail(asset_id).row_version
                 export_dir = root / "export-target"
                 export_dir.mkdir()
 
                 def operation():
                     with _scope(trial):
                         started = time.perf_counter()
-                        destination = export_destination(
+                        destination = create_export_destination(
                             media.runtime,
                             ExportDestinationInput(directory=str(export_dir)),
                         )
-                        accepted = export_asset(
+                        accepted = schedule_asset_export(
                             media.runtime,
                             asset_id,
                             ExportInput(
@@ -618,15 +620,15 @@ def _run_inline_variant(
                                 idempotency_key=f"export-{trial_index}",
                             ),
                         )
-                        media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-                        exported = export_receipt(media.runtime, accepted.operation_id)
+                        media.runner.jobs[accepted.operation_id](MediaOperationControlState(Event(), Event()))
+                        exported = read_export_receipt(media.runtime, accepted.operation_id)
                         phases["export_ms"] = (time.perf_counter() - started) * 1000
                         assert exported.status == "completed", exported
                         assert exported.copied_count == min(3, len(paths))
-                        impact = deletion_impact(media.runtime, asset_id)
+                        impact = read_asset_deletion_impact(media.runtime, asset_id)
                         assert impact.allowed, impact
                         cleanup_started = time.perf_counter()
-                        deleted = delete(
+                        deleted = delete_managed_asset(
                             media.runtime,
                             asset_id,
                             DeleteInput(
@@ -635,8 +637,8 @@ def _run_inline_variant(
                                 idempotency_key=f"delete-{trial_index}",
                             ),
                         )
-                        media.runner.jobs[deleted.operation_id](OperationControl(Event(), Event()))
-                        detail = operation_detail(media.runtime, deleted.operation_id)
+                        media.runner.jobs[deleted.operation_id](MediaOperationControlState(Event(), Event()))
+                        detail = read_operation_detail(media.runtime, deleted.operation_id)
                         phases["cleanup_ms"] = (time.perf_counter() - cleanup_started) * 1000
                         phases["exported_files"] = len(list(export_dir.rglob("*.fits")))
                         return detail, exported

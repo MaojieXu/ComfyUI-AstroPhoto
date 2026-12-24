@@ -15,9 +15,9 @@ from tests.performance.support.scenario import Scenario, ScenarioContext
 from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.assets import AssetPatch
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RepairInput
-from astrophoto.services.media.receipts import operation_detail
-from astrophoto.services.media.repair import repair_file
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.media.receipts import read_operation_detail
+from astrophoto.services.media.repair import restore_managed_media_file
+from astrophoto.services.media.runner import MediaOperationControlState
 
 
 def _scope(trial):
@@ -35,7 +35,7 @@ def _import_one(root: Path, source: Path, media: IsolatedMedia, key: str) -> tup
     )
     _plan, receipt, _operation_id = import_inline(media, request, key)
     assert receipt.status == "completed" and receipt.created_count == 1
-    asset = media.runtime.assets.get(receipt.created[0].asset_id)
+    asset = media.runtime.asset_record_service.read_asset_detail(receipt.created[0].asset_id)
     with media.database.open_read_session() as session:
         file = session.query(ManagedFileRecord).filter(ManagedFileRecord.media_asset_id == asset.id).one()
         return asset.id, asset.row_version, file.managed_file_id, file.managed_file_stored_filename
@@ -72,13 +72,15 @@ def run(context: ScenarioContext) -> None:
                     phases: dict[str, int | float] = {}
                     if label == "asset-rename":
                         new_name = f"Renamed {index} {source.stem}"
-                        old_directory = media.runtime.files.resolve_asset_directory("image", media.runtime.assets.get(asset_id).name)
-                        new_directory = media.runtime.files.resolve_asset_directory("image", new_name)
+                        old_directory = media.runtime.managed_media_paths.resolve_asset_directory(
+                            "image", media.runtime.asset_record_service.read_asset_detail(asset_id).name
+                        )
+                        new_directory = media.runtime.managed_media_paths.resolve_asset_directory("image", new_name)
 
                         def operation(*, asset_id=asset_id, media=media, new_name=new_name, trial=trial, version=version):
                             """Run the media repair operation with the current case's inputs."""
                             with _scope(trial):
-                                return media.runtime.assets.update(
+                                return media.runtime.asset_record_service.update_asset_details(
                                     asset_id,
                                     AssetPatch(expected_version=version, name=new_name),
                                 ).confirmed_write_result
@@ -108,10 +110,10 @@ def run(context: ScenarioContext) -> None:
                             metrics=phases,
                         )
                     else:
-                        managed_path = media.runtime.files.resolve_managed_file_path(
-                            media.runtime.files.build_asset_relative_key(
+                        managed_path = media.runtime.managed_media_paths.resolve_managed_file_path(
+                            media.runtime.managed_media_paths.build_asset_relative_key(
                                 "image",
-                                media.runtime.assets.get(asset_id).name,
+                                media.runtime.asset_record_service.read_asset_detail(asset_id).name,
                                 stored_filename,
                             )
                         )
@@ -131,7 +133,7 @@ def run(context: ScenarioContext) -> None:
                         ):
                             """Run the media repair operation with the current case's inputs."""
                             with _scope(trial):
-                                preview_result = repair_file(
+                                preview_result = restore_managed_media_file(
                                     media.runtime,
                                     asset_id,
                                     file_id,
@@ -140,10 +142,10 @@ def run(context: ScenarioContext) -> None:
                                         source=HostPathsSource(kind="host_paths", paths=[str(replacement)]),
                                         idempotency_key=f"repair-{index}",
                                     ),
-                                    caller_scope="workbench",
+                                    operation_caller_scope="workbench",
                                 )
                                 assert preview_result.confirmation
-                                accepted = repair_file(
+                                accepted = restore_managed_media_file(
                                     media.runtime,
                                     asset_id,
                                     file_id,
@@ -153,10 +155,10 @@ def run(context: ScenarioContext) -> None:
                                         idempotency_key=f"repair-{index}",
                                         confirmation=preview_result.confirmation,
                                     ),
-                                    caller_scope="workbench",
+                                    operation_caller_scope="workbench",
                                 )
-                                media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-                                return operation_detail(media.runtime, accepted.operation_id)
+                                media.runner.jobs[accepted.operation_id](MediaOperationControlState(Event(), Event()))
+                                return read_operation_detail(media.runtime, accepted.operation_id)
 
                         def validate(
                             detail, *, asset_id=asset_id, index=index, managed_path=managed_path, media=media, version=version
@@ -164,7 +166,7 @@ def run(context: ScenarioContext) -> None:
                             """Check the expected media repair outcome for this iteration."""
                             assert detail.status == "completed" and not detail.cleanup_pending, detail
                             assert detail.result and detail.result.get("repaired") is True, detail
-                            assert media.runtime.assets.get(asset_id).row_version == version + 1
+                            assert media.runtime.asset_record_service.read_asset_detail(asset_id).row_version == version + 1
                             with fits.open(managed_path, memmap=False) as hdus:
                                 assert np.all(hdus[0].data == 9000 + index)
 

@@ -6,18 +6,18 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ...schemas import workflow as w
 from ...schemas.common import InputModel
-from ...services.nodes.resources import asset_node_source
+from ...services.nodes.resources import resolve_asset_node_source
 from ..discovery import Operation
 
 if TYPE_CHECKING:
     from ...app import Application
-    from ...services import Services
+    from ...services import LibraryServiceRegistry
 
 CATEGORY = "workflow"
 DESCRIPTION = "Inspect and edit live ComfyUI tabs. Start with list_canvas. No save or execution."
 
 
-def operations(app: "Application[Services]") -> list[Operation[Any]]:
+def operations(app: "Application[LibraryServiceRegistry]") -> list[Operation[Any]]:
     bridge = app.workflow
     if bridge is None:
         return []
@@ -27,16 +27,20 @@ def operations(app: "Application[Services]") -> list[Operation[Any]]:
 
     def add_asset_node(data: w.AddAsset) -> w.Result:
         with app.storage.acquire_library_service_binding() as binding:
-            source = asset_node_source(cast("Services", binding.active_library_services).media, data.asset_id, data.file_id)
-            added = bridge.call(
+            source = resolve_asset_node_source(
+                cast("LibraryServiceRegistry", binding.active_library_services).library_media_runtime,
+                data.asset_id,
+                data.file_id,
+            )
+            added = bridge.dispatch_workflow_request(
                 "add_node",
                 w.Add(
                     canvas_id=data.canvas_id,
                     client_id=data.client_id,
-                    type=source.node_type,
-                    title=source.title,
+                    type=source.registered_node_type,
+                    title=source.source_display_title,
                     position=data.position,
-                    parameters={"source": source.source},
+                    parameters={"source": source.source_input_locator},
                 ),
             )
         if not added.ok:
@@ -46,7 +50,12 @@ def operations(app: "Application[Services]") -> list[Operation[Any]]:
             return w.Result(ok=False, error="RESULT_UNCONFIRMED")
         result = w.Result(
             ok=True,
-            data={"node_id": node_id, "node_type": source.node_type, "title": source.title, "asset_id": data.asset_id},
+            data={
+                "node_id": node_id,
+                "node_type": source.registered_node_type,
+                "title": source.source_display_title,
+                "asset_id": data.asset_id,
+            },
         )
         if data.file_id is not None:
             result.data["file_id"] = data.file_id
@@ -61,7 +70,7 @@ def operations(app: "Application[Services]") -> list[Operation[Any]]:
             parameters=model,
             description=description,
             output=w.Result,
-            execute=execute or partial(bridge.call, name),
+            execute=execute or partial(bridge.dispatch_workflow_request, name),
             read_only=read,
             visible=available,
             allowed=available,

@@ -26,7 +26,7 @@
 
 ## 节点会话缓存
 
-[画布目录](../api/README.md#画布缓存目录)跟随打开的工作流。计算时用 `NodeResults.begin` 预留估算字节，工作文件留在本次临时目录，端口文件由 `run.work.allocate_output_file_path()` 分配。退出成功时按实际端口文件大小复核容量并整体发布。失败只清理本次工作文件。替换、删除和改名尊重 `acquire` 的读取期限。删除时通过 `run.cancelled` 通知计算方，禁止迟到发布。
+[画布目录](../api/README.md#画布缓存目录)跟随打开的工作流。计算时用 `NodeResultStore.begin_result_stage` 预留估算字节，工作文件留在本次临时目录，端口文件由 `run.staged_result_store.allocate_output_file_path()` 分配。退出成功时按实际端口文件大小复核容量并整体发布。失败只清理本次工作文件。替换、删除和改名尊重 `acquire_result_path` 的读取期限。删除时通过 `run.node_cancellation_event` 通知计算方，禁止迟到发布。
 
 [RuntimeCacheSettings](../../src/astrophoto/core/config/system.py) 默认按剩余磁盘空间控制，保留 512 MiB，可设置结果字节上限。容量不足时先回收未使用的预览，仍不足则报错，不自动清除当前正式结果。临时工作空间由调用方预估，不是操作系统磁盘配额。试算和正式结果分别管理，查看器的显示尺寸独立于工作文件。
 

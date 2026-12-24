@@ -42,7 +42,7 @@ def statistics_routes() -> list[JsonRoute]:
             body_limit=0,
             query_model=StatisticsQuery,
             response_model=AssetStatistics,
-            action=lambda ctx, data: require_services(ctx).assets.statistics(data.query),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.report_asset_statistics(data.query),
         )
     ]
 
@@ -57,7 +57,7 @@ def query_routes() -> list[JsonRoute]:
             body_limit=0,
             query_model=AssetListQuery,
             response_model=AssetPage,
-            action=lambda ctx, data: require_services(ctx).assets.list(data.query),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.list_asset_summaries(data.query),
         ),
         assets_route(
             method="GET",
@@ -65,7 +65,7 @@ def query_routes() -> list[JsonRoute]:
             body_limit=0,
             path_model=IdPath,
             response_model=AssetDetail,
-            action=lambda ctx, data: require_services(ctx).assets.get(data.path.id),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_detail(data.path.id),
         ),
         assets_route(
             method="GET",
@@ -74,7 +74,7 @@ def query_routes() -> list[JsonRoute]:
             path_model=IdPath,
             query_model=AssetFilesQuery,
             response_model=FilePage,
-            action=lambda ctx, data: require_services(ctx).assets.files(data.path.id, data.query),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_file_page(data.path.id, data.query),
         ),
     ]
 
@@ -88,7 +88,9 @@ def frame_exclusion_routes() -> list[JsonRoute]:
             body_model=FramePatch,
             body_required=True,
             response_model=FrameChange,
-            action=lambda ctx, data: require_services(ctx).assets.set_frame_excluded(data.path.id, data.path.file_id, data.body),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.set_frame_excluded(
+                data.path.id, data.path.file_id, data.body
+            ),
         )
     ]
 
@@ -102,7 +104,7 @@ def edit_routes() -> list[JsonRoute]:
             body_model=AssetPatch,
             body_required=True,
             response_model=AssetDetail,
-            action=lambda ctx, data: require_services(ctx).assets.update(data.path.id, data.body),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.update_asset_details(data.path.id, data.body),
         )
     ]
 
@@ -117,7 +119,7 @@ def relation_routes() -> list[JsonRoute]:
             path_model=IdPath,
             query_model=AssetRelationQuery,
             response_model=ReferencePage,
-            action=lambda ctx, data: require_services(ctx).assets.references(data.path.id, data.query),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_reference_page(data.path.id, data.query),
         ),
         assets_route(
             method="GET",
@@ -126,7 +128,7 @@ def relation_routes() -> list[JsonRoute]:
             path_model=IdPath,
             query_model=AssetSourceQuery,
             response_model=SourcePage,
-            action=lambda ctx, data: require_services(ctx).assets.provenance(data.path.id, data.query),
+            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_provenance(data.path.id, data.query),
         ),
     ]
 

@@ -19,7 +19,7 @@ from astrophoto.app import Application
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp.lifecycle import Listener
 from astrophoto.mcp.registry import build_catalog
-from astrophoto.services.workflow import WorkflowBridge
+from astrophoto.services.workflow import WorkflowClientRouterService
 from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
@@ -49,7 +49,7 @@ def _listener_with_port(port: int, holder: dict[str, Application[Any]]) -> Liste
 
 @asynccontextmanager
 async def application(
-    root: Path, *, listener: bool = False, settings: RuntimeAppSettings | None = None, workflow: WorkflowBridge | None = None
+    root: Path, *, listener: bool = False, settings: RuntimeAppSettings | None = None, workflow: WorkflowClientRouterService | None = None
 ):
     root = root.expanduser().resolve()
     settings = settings or RuntimeAppSettings(data_home=root)
@@ -95,16 +95,28 @@ class InlineRunner:
     """Synchronous operation trigger used by isolated service benchmarks."""
 
     def __init__(self, database, settings) -> None:
-        self.settings = settings
+        self.media_runtime_settings = settings
         self.database = database
         self.jobs = {}
 
     @contextmanager
-    def acquire_storage(self):
+    def acquire_library_binding(self):
+        """Borrow the benchmark library for this synchronous job."""
         yield LibraryServiceBinding(self.database.library_instance_id, object())
 
-    def submit(self, operation_id, work) -> None:
-        self.jobs[operation_id] = work
+    def submit_media_operation(self, media_operation_id, media_work_callback) -> None:
+        """Defer one accepted job until the benchmark starts its measured step.
 
-    def request_cancel(self, _operation_id) -> bool:
+        Args:
+            media_operation_id: Key used to start the accepted job.
+            media_work_callback: Production worker that receives operation control.
+        """
+        self.jobs[media_operation_id] = media_work_callback
+
+    def request_operation_cancel(self, _media_operation_id) -> bool:
+        """Acknowledge the cancellation without starting an actual thread.
+
+        Args:
+            _media_operation_id: Accepted job addressed by the caller.
+        """
         return True

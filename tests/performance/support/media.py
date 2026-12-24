@@ -13,12 +13,12 @@ from tests.performance.support.postgres import BenchmarkDatabaseManager
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database import DatabaseChangeScope
 from astrophoto.schemas.media import MediaImportInput
-from astrophoto.services.assets import AssetService, AssetTokens
-from astrophoto.services.media import MediaRuntime
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.receipts import import_receipt
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.assets import AssetLibraryService, AssetTokenManager
+from astrophoto.services.media import MediaLibraryService
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview
+from astrophoto.services.media.receipts import read_import_receipt
+from astrophoto.services.media.runner import MediaOperationControlState
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.media import ManagedMediaPaths
 
@@ -28,7 +28,7 @@ from .runtime import InlineRunner
 @dataclass(slots=True)
 class IsolatedMedia:
     database: BenchmarkDatabaseManager
-    runtime: MediaRuntime
+    runtime: MediaLibraryService
     runner: InlineRunner
     storage_root: Path
 
@@ -52,13 +52,13 @@ def create_media(
     files = ManagedMediaPaths(LibraryStorageLayout(storage_root))
     settings = RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint)
     runner = InlineRunner(database, settings)
-    runtime = MediaRuntime(
-        database=database,
-        assets=AssetService(database, AssetTokens("bench", instance_id), files),
-        files=files,
-        runner=runner,
-        settings=settings,
-        runtime_id="bench",
+    runtime = MediaLibraryService(
+        database_transaction_manager=database,
+        asset_record_service=AssetLibraryService(database, AssetTokenManager("bench", instance_id), files),
+        managed_media_paths=files,
+        media_operation_runner=runner,
+        media_runtime_settings=settings,
+        application_runtime_id="bench",
     )
     return IsolatedMedia(database, runtime, runner, storage_root)
 
@@ -74,20 +74,22 @@ def import_inline(
     """Run the real preview, commit, inline worker and receipt path with phase timings."""
     phases = phases if phases is not None else {}
     started = time.perf_counter()
-    plan = preview(media.runtime, request)
+    plan = build_import_preview(media.runtime, request)
     preview_end = time.perf_counter()
     phases["preview_ms"] = round((preview_end - started) * 1000, 6)
     validate_plan(plan)
-    accepted = commit(media.runtime, plan.preview_id, idempotency_key)
+    accepted = commit_import_plan(media.runtime, plan.preview_id, idempotency_key)
     submitted_end = time.perf_counter()
     phases["submit_ms"] = round((submitted_end - preview_end) * 1000, 6)
     job = media.runner.jobs[accepted.operation_id]
     execute_start = time.perf_counter()
     phases["runner_handoff_ms"] = round((execute_start - submitted_end) * 1000, 6)
-    job(OperationControl(Event(), Event()))
+    job(MediaOperationControlState(Event(), Event()))
     execute_end = time.perf_counter()
     phases["execute_ms"] = round((execute_end - execute_start) * 1000, 6)
-    receipt = import_receipt(media.runtime, accepted.operation_id, limit=media.runtime.settings.max_plan_items)
+    receipt = read_import_receipt(
+        media.runtime, accepted.operation_id, maximum_item_count=media.runtime.media_runtime_settings.max_plan_items
+    )
     receipt_end = time.perf_counter()
     phases["receipt_ms"] = round((receipt_end - execute_end) * 1000, 6)
     phases["total_ms"] = round((receipt_end - started) * 1000, 6)

@@ -17,21 +17,21 @@ from ...schemas.node_preview import (
     RefreshPreview,
 )
 from ...schemas.workflow import Result
-from ...services.nodes.preview.observation import observe
-from ...services.nodes.preview.trials import InvalidVariant, compare_parameters
-from ...services.nodes.results import NodeResult
+from ...services.nodes.preview.observation import render_published_preview
+from ...services.nodes.preview.trials import InvalidVariantParameterError, compare_node_parameters
+from ...services.nodes.results import PublishedNodeReference
 from ..discovery import ImageReply, Operation
 
 if TYPE_CHECKING:
     from ...app import Application
-    from ...services import Services
+    from ...services import LibraryServiceRegistry
 
 CATEGORY = "node_preview"
 DESCRIPTION = "View cached node images or explicitly request a ComfyUI preview. Find node IDs in workflow."
 _SOURCES = TypeAdapter(list[NodeResultReference])
 
 
-def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
+def operations(app: "Application[LibraryServiceRegistry]") -> list[Operation[InputModel]]:
     bridge = app.workflow
     if bridge is None:
         return []
@@ -48,7 +48,7 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
         if isinstance(request, CompareParameters):
             lookup = FullPreview(**request.model_dump(exclude={"variants", "search"}))
             name = "get_preview"
-        resolved = bridge.call(name, lookup)
+        resolved = bridge.dispatch_workflow_request(name, lookup)
         if not resolved.ok or name == "refresh_preview":
             return PreviewResult(ok=resolved.ok, data=resolved.data, error=resolved.error)
         sources = _SOURCES.validate_python(resolved.data.get("sources"))
@@ -62,18 +62,25 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
             for source, target in zip(sources, expected, strict=True)
         ):
             return PreviewResult(ok=False, error="PREVIEW_STALE")
-        refs = [NodeResult(source.canvas_id, source.node_id, source.generation, source.port) for source in sources]
+        refs = [PublishedNodeReference(source.canvas_id, source.node_id, source.generation, source.port) for source in sources]
         display = cast(FullPreview | ComparePreview, request)
         try:
             if isinstance(request, CompareParameters):
-                png, data = compare_parameters(app.node_cache.results, app.software, refs[0], request, lambda: app.stopping)
-                latest = bridge.call(name, lookup)
+                png, data = compare_node_parameters(app.node_cache.node_result_store, app.software, refs[0], request, lambda: app.stopping)
+                latest = bridge.dispatch_workflow_request(name, lookup)
                 if not latest.ok or latest.data.get("sources") != resolved.data.get("sources"):
                     return PreviewResult(ok=False, error="PREVIEW_STALE")
                 return ImageReply(png, PreviewResult(ok=True, data=data, stretch=request.stretch, stretch_scope=request.stretch_scope))
-            png, images = observe(app.node_cache.results, refs, display)
-        except InvalidVariant as exc:
-            return PreviewResult(ok=False, error="INVALID_PARAMETER", data={"variant": exc.index, "field": exc.field})
+            png, images = render_published_preview(app.node_cache.node_result_store, refs, display)
+        except InvalidVariantParameterError as exc:
+            return PreviewResult(
+                ok=False,
+                error="INVALID_PARAMETER",
+                data={
+                    "variant": exc.variant_ordinal_index,
+                    "field": exc.invalid_parameter_identifier,
+                },
+            )
         except (KeyError, OSError, RuntimeError):
             return PreviewResult(ok=False, error="PREVIEW_UNAVAILABLE")
         except ValueError as exc:

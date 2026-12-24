@@ -24,7 +24,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 | --- | --- | --- |
 | 新增 HTTP 功能 | [api/registry.py](../../src/astrophoto/api/registry.py) | 领域路由显式组合，router 负责批次预检，Host 负责安装 |
 | 定义业务数据 | [Schema](schemas.md) · [ORM 注册](database.md#建库和打开) | 区分公开字段和持久化约束。不能靠调用方偶然导入模型 |
-| 装配设备、组合、素材与媒体服务 | [build_services](../../src/astrophoto/services/__init__.py) · [事务编排](services.md) | 同一绑定共享 DatabaseTransactionManager，各领域绑定签名上下文，每次操作独立取得 Session |
+| 装配设备、组合、素材与媒体服务 | [build_library_services](../../src/astrophoto/services/__init__.py) · [事务编排](services.md) | 同一绑定共享 DatabaseTransactionManager，各领域绑定签名上下文，每次操作独立取得 Session |
 | 将能力接入原宿主 | [host/extension.py](../../src/astrophoto/host/extension.py) | 取得 PromptServer，装配应用、路由和 MCP 目录。不要让业务代码读取宿主单例 |
 | 启动和关闭 | [app.py](../../src/astrophoto/app.py) | Application 管理准入、排空、日志、存储和可选 Listener。运行身份与数据库身份有不同生命周期 |
 | 取得运行上下文 | [runtime.py](../../src/astrophoto/runtime.py) | Runtime 是冻结的依赖视图，提供运行身份、部署可信性、操作和存储作用域入口及日志策略，不负责开库或关闭 |

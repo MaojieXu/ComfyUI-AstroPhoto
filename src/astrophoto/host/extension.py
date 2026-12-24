@@ -16,8 +16,8 @@ from ..core.constants import DEFAULT_MCP_HOST
 from ..database.connection.transactions import DatabaseTransactionManager
 from ..mcp.discovery import Catalog
 from ..mcp.lifecycle import Listener
-from ..services.environment.service import Environment
-from ..services.workflow import WorkflowBridge
+from ..services.environment.service import EnvironmentSettingsService
+from ..services.workflow import WorkflowClientRouterService
 from ..storage.library.layout import LibraryStorageLayout
 from .events import publish_activity, publish_change, publish_software
 
@@ -54,9 +54,9 @@ def install(host: web.Application, table: web.RouteTableDef, application: Applic
 def _production_catalog(app: Application[object]) -> Catalog:
     """Defer catalog imports to isolate listener failures from HTTP startup."""
     from ..mcp.registry import build_catalog
-    from ..services import Services
+    from ..services import LibraryServiceRegistry
 
-    return build_catalog(cast(Application[Services], app))
+    return build_catalog(cast(Application[LibraryServiceRegistry], app))
 
 
 def _is_image_demo(home: Path) -> bool:
@@ -86,8 +86,8 @@ def load_extension(
     if existing is not None:
         return cast(Application[object], existing)
     trusted = trusted_deployment(args.listen, multi_user=args.multi_user, enable_cors_header=args.enable_cors_header)
-    environment = Environment(args.port) if services is None else None
-    settings = environment.manager.get_runtime_settings() if environment else load_runtime_settings()
+    environment = EnvironmentSettingsService(args.port) if services is None else None
+    settings = environment.runtime_settings_manager.get_runtime_settings() if environment else load_runtime_settings()
     application = Application(
         settings,
         image_demo=_is_image_demo(settings.data_home),
@@ -97,10 +97,10 @@ def load_extension(
         publish_change=partial(publish_change, server.send_sync),
     )
 
-    application.software.notify = partial(publish_software, server.send_sync, application.runtime.runtime_id)
+    application.software.software_change_listener = partial(publish_software, server.send_sync, application.runtime.runtime_id)
     if listener_factory:
         if trusted and services is None:
-            application.workflow = WorkflowBridge(server.send_sync, lambda sid: sid in server.sockets)
+            application.workflow = WorkflowClientRouterService(server.send_sync, lambda sid: sid in server.sockets)
         # aiohttp runs startup callbacks before TCPSite binds the host socket.
         addresses = {address.strip().lower() for address in args.listen.split(",")}
         reserved_port = args.port if addresses.intersection({DEFAULT_MCP_HOST, "localhost"}) else None
@@ -109,8 +109,8 @@ def load_extension(
             catalog_factory=partial(catalog, application),
             reserved_port=reserved_port,
             **(
-                {"port": environment.manager.startup_preference_values.mcp_port}
-                if environment and "mcp_port" not in environment.manager.external_process_overrides
+                {"port": environment.runtime_settings_manager.startup_preference_values.mcp_port}
+                if environment and "mcp_port" not in environment.runtime_settings_manager.external_process_overrides
                 else {}
             ),
         )

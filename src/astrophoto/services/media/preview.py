@@ -6,76 +6,187 @@ import numpy as np
 from astropy.io import fits
 
 from ...core.config.preferences import RuntimePreviewSettings
-from .pixels import PixelFrame
+from .pixels import PixelFrameBuffer
 
 
-def _indices(length: int, target: int) -> np.ndarray:
-    return ((np.arange(target) + 0.5) * (length / target)).astype(np.intp)
+def _collect_pixel_indices(source_length_pixels: int, target_length_pixels: int) -> np.ndarray:
+    """Return centered source indices for one preview sampling axis."""
+    return ((np.arange(target_length_pixels) + 0.5) * (source_length_pixels / target_length_pixels)).astype(np.intp)
 
 
-def _sample(pixels: np.ndarray, edge: int) -> np.ndarray:
-    if pixels.ndim == 3:
-        pixels = pixels[:3] if pixels.shape[0] >= 3 else pixels[0]
-    if pixels.ndim not in (2, 3) or not pixels.size:
+def _collect_preview_pixels(
+    source_pixel_array: np.ndarray,
+    preview_edge_limit_pixels: int,
+) -> np.ndarray:
+    """Downsample one image with bounded finite-pixel area averaging.
+
+    Args:
+        source_pixel_array: Channel-first image samples to preview.
+        preview_edge_limit_pixels: Maximum sampled edge length in pixels.
+
+    Returns:
+        A float64 preview array with channels in the final axis.
+    """
+    if source_pixel_array.ndim == 3:
+        source_pixel_array = source_pixel_array[:3] if source_pixel_array.shape[0] >= 3 else source_pixel_array[0]
+    if source_pixel_array.ndim not in (2, 3) or not source_pixel_array.size:
         raise ValueError("Unsupported primary image")
-    height, width = pixels.shape[-2:]
-    if edge == 0 or edge >= max(height, width):
-        full = pixels.astype(np.float64)
-        return np.moveaxis(full, 0, -1) if full.ndim == 3 else full
-    factor = min(1.0, edge / max(height, width))
-    h, w = max(1, round(height * factor)), max(1, round(width * factor))
+    image_height_pixels, image_width_pixels = source_pixel_array.shape[-2:]
+    if preview_edge_limit_pixels == 0 or preview_edge_limit_pixels >= max(image_height_pixels, image_width_pixels):
+        full_preview_pixels = source_pixel_array.astype(np.float64)
+        return np.moveaxis(full_preview_pixels, 0, -1) if full_preview_pixels.ndim == 3 else full_preview_pixels
+    preview_scale_factor = min(
+        1.0,
+        preview_edge_limit_pixels / max(image_height_pixels, image_width_pixels),
+    )
+    output_height_pixels = max(1, round(image_height_pixels * preview_scale_factor))
+    output_width_pixels = max(1, round(image_width_pixels * preview_scale_factor))
     # Sample up to four locations per output pixel; never cast the entire sensor buffer.
-    sy, sx = min(2, height // h), min(2, width // w)
-    rows = _indices(height, h * sy)
-    cols = _indices(width, w * sx)
-    block = pixels[..., rows[:, None], cols].astype(np.float64)
-    if sy * sx > 1:
-        blocks = block.reshape(*block.shape[:-2], h, sy, w, sx)
-        valid = np.isfinite(blocks)
-        counts = valid.sum(axis=(-1, -3))
-        summed = blocks.sum(axis=(-1, -3), where=valid)
-        block = np.divide(summed, counts, out=np.full_like(summed, np.nan), where=counts > 0)
-    return np.moveaxis(block, 0, -1) if block.ndim == 3 else block
+    sample_vertical_count = min(2, image_height_pixels // output_height_pixels)
+    sample_horizontal_count = min(2, image_width_pixels // output_width_pixels)
+    row_sample_indices = _collect_pixel_indices(
+        image_height_pixels,
+        output_height_pixels * sample_vertical_count,
+    )
+    column_sample_indices = _collect_pixel_indices(
+        image_width_pixels,
+        output_width_pixels * sample_horizontal_count,
+    )
+    sampled_pixel_blocks = source_pixel_array[
+        ...,
+        row_sample_indices[:, None],
+        column_sample_indices,
+    ].astype(np.float64)
+    if sample_vertical_count * sample_horizontal_count > 1:
+        sampled_pixel_blocks = sampled_pixel_blocks.reshape(
+            *sampled_pixel_blocks.shape[:-2],
+            output_height_pixels,
+            sample_vertical_count,
+            output_width_pixels,
+            sample_horizontal_count,
+        )
+        valid_pixel_mask = np.isfinite(sampled_pixel_blocks)
+        valid_pixel_counts = valid_pixel_mask.sum(axis=(-1, -3))
+        finite_value_sum = sampled_pixel_blocks.sum(
+            axis=(-1, -3),
+            where=valid_pixel_mask,
+        )
+        sampled_pixel_blocks = np.divide(
+            finite_value_sum,
+            valid_pixel_counts,
+            out=np.full_like(finite_value_sum, np.nan),
+            where=valid_pixel_counts > 0,
+        )
+    if sampled_pixel_blocks.ndim == 3:
+        return np.moveaxis(sampled_pixel_blocks, 0, -1)
+    return sampled_pixel_blocks
 
 
-def _stretch(image: np.ndarray, settings: RuntimePreviewSettings) -> np.ndarray:
-    finite = np.isfinite(image)
-    values = image[finite]
-    if not values.size:
+def _stretch_preview_pixels(
+    image_pixel_array: np.ndarray,
+    runtime_preview_settings: RuntimePreviewSettings,
+) -> np.ndarray:
+    """Apply a lossy display-only percentile and inverse-hyperbolic stretch.
+
+    Args:
+        image_pixel_array: Float preview image to stretch in place.
+        runtime_preview_settings: Current percentile and stretch preferences.
+
+    Returns:
+        Unsigned eight-bit display pixels.
+    """
+    finite_pixel_mask = np.isfinite(image_pixel_array)
+    finite_pixel_values = image_pixel_array[finite_pixel_mask]
+    if not finite_pixel_values.size:
         raise ValueError("No finite pixels")
-    low, high = np.percentile(values, settings.preview_intensity_percentiles)
-    if high <= low:
-        low, high = values.min(), values.max()
-    if high <= low:
-        return np.zeros(image.shape, dtype=np.uint8)
-    image[~finite] = low
-    image -= low
-    image /= high - low
-    np.clip(image, 0, 1, out=image)
-    image *= settings.preview_asinh_stretch_factor
-    np.arcsinh(image, out=image)
-    image *= 255 / np.arcsinh(settings.preview_asinh_stretch_factor)
-    return np.rint(image).astype(np.uint8)
+    lower_percentile_value, upper_percentile_value = np.percentile(
+        finite_pixel_values,
+        runtime_preview_settings.preview_intensity_percentiles,
+    )
+    if upper_percentile_value <= lower_percentile_value:
+        lower_percentile_value = finite_pixel_values.min()
+        upper_percentile_value = finite_pixel_values.max()
+    if upper_percentile_value <= lower_percentile_value:
+        return np.zeros(image_pixel_array.shape, dtype=np.uint8)
+    image_pixel_array[~finite_pixel_mask] = lower_percentile_value
+    image_pixel_array -= lower_percentile_value
+    image_pixel_array /= upper_percentile_value - lower_percentile_value
+    np.clip(image_pixel_array, 0, 1, out=image_pixel_array)
+    image_pixel_array *= runtime_preview_settings.preview_asinh_stretch_factor
+    np.arcsinh(image_pixel_array, out=image_pixel_array)
+    image_pixel_array *= 255 / np.arcsinh(runtime_preview_settings.preview_asinh_stretch_factor)
+    return np.rint(image_pixel_array).astype(np.uint8)
 
 
-def render_matrix_preview(stream: BinaryIO, settings: RuntimePreviewSettings) -> PixelFrame:
-    from .decoding.matrix import load_matrix
+def render_matrix_preview(
+    source_stream_handle: BinaryIO,
+    runtime_preview_settings: RuntimePreviewSettings,
+) -> PixelFrameBuffer:
+    """Render one stored native matrix into a compact display frame.
 
-    image = _sample(load_matrix(stream)[0].transpose(2, 0, 1), settings.preview_edge_limit_pixels)
-    stretched = _stretch(image, settings)
-    height, width = stretched.shape[:2]
-    return PixelFrame(width, height, 3 if stretched.ndim == 3 else 1, stretched.tobytes())
+    Args:
+        source_stream_handle: Binary stream containing one validated matrix.
+        runtime_preview_settings: Current preview size and stretch settings.
+
+    Returns:
+        Packed eight-bit display pixels.
+    """
+    from .decoding.matrix import load_image_matrix
+
+    image_pixel_array = _collect_preview_pixels(
+        load_image_matrix(source_stream_handle)[0].transpose(2, 0, 1),
+        runtime_preview_settings.preview_edge_limit_pixels,
+    )
+    stretched_preview_pixels = _stretch_preview_pixels(
+        image_pixel_array,
+        runtime_preview_settings,
+    )
+    image_height_pixels, image_width_pixels = stretched_preview_pixels.shape[:2]
+    image_channel_count = 3 if stretched_preview_pixels.ndim == 3 else 1
+    return PixelFrameBuffer(
+        image_width_pixels,
+        image_height_pixels,
+        image_channel_count,
+        stretched_preview_pixels.tobytes(),
+    )
 
 
-def render_preview(stream: BinaryIO, settings: RuntimePreviewSettings) -> PixelFrame:
+def render_asset_preview(
+    source_stream_handle: BinaryIO,
+    runtime_preview_settings: RuntimePreviewSettings,
+) -> PixelFrameBuffer:
+    """Render one managed FITS stream into a packed display frame.
+
+    Args:
+        source_stream_handle: Caller-owned FITS stream positioned at the primary HDU.
+        runtime_preview_settings: Current preview size and stretch settings.
+
+    Returns:
+        Packed eight-bit display pixels without modifying the caller's stream.
+    """
     # A common positive linear scale and offset cancel in percentile normalization.
     # Read raw values to avoid materializing unsigned or scaled FITS arrays.
-    with fits.open(stream, memmap=True, do_not_scale_image_data=True) as hdus:
-        primary = hdus[0]
-        image = _sample(primary.data, settings.preview_edge_limit_pixels)
-        if primary.header.get("BSCALE", 1) < 0:
-            image *= -1
-        del primary.data
-    stretched = _stretch(image, settings)
-    height, width = stretched.shape[:2]
-    return PixelFrame(width, height, 3 if stretched.ndim == 3 else 1, stretched.tobytes())
+    fits_hdu_list = fits.open(source_stream_handle, memmap=True, do_not_scale_image_data=True)
+    try:
+        primary_fits_hdu = fits_hdu_list[0]
+        image_pixel_array = _collect_preview_pixels(
+            primary_fits_hdu.data,
+            runtime_preview_settings.preview_edge_limit_pixels,
+        )
+        if primary_fits_hdu.header.get("BSCALE", 1) < 0:
+            image_pixel_array *= -1
+        del primary_fits_hdu.data
+    finally:
+        fits_hdu_list.close(closed=False)
+    stretched_preview_pixels = _stretch_preview_pixels(
+        image_pixel_array,
+        runtime_preview_settings,
+    )
+    image_height_pixels, image_width_pixels = stretched_preview_pixels.shape[:2]
+    image_channel_count = 3 if stretched_preview_pixels.ndim == 3 else 1
+    return PixelFrameBuffer(
+        image_width_pixels,
+        image_height_pixels,
+        image_channel_count,
+        stretched_preview_pixels.tobytes(),
+    )

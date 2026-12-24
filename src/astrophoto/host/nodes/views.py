@@ -4,8 +4,8 @@ from typing import Any
 
 from ...nodes import Input, NumberField, Output, PointsSelector, Preview, RectSelector, RegionsSelector, Registration, Slider
 from ...nodes.declarations.components import Control, Select
-from ...services.nodes.execution import Publication
-from ...services.nodes.results import NodeResult, NodeResults
+from ...services.nodes.execution import PublishedNodeExecutionResult
+from ...services.nodes.results import NodeResultStore, PublishedNodeReference
 
 
 def view_schema(entry: Registration) -> dict[str, Any]:
@@ -88,20 +88,22 @@ def view_schema(entry: Registration) -> dict[str, Any]:
     return layout
 
 
-def receipt(entry: Registration, results: NodeResults, publication: Publication, supplied: dict[str, Any]) -> dict[str, Any]:
+def receipt(
+    entry: Registration, results: NodeResultStore, publication: PublishedNodeExecutionResult, supplied: dict[str, Any]
+) -> dict[str, Any]:
     """One small record per port, even for a long sequence."""
-    ref = publication.refs[0]
-    first_info = results.info(ref)
+    ref = publication.execution_result_references[0]
+    first_info = results.read_result_metadata(ref)
     ports = []
     for port in entry.outputs:
-        value = publication.output(port)
+        value = publication.resolve_output_port(port)
         item = value[0] if isinstance(value, tuple) else value
-        count = results.info(item).frame_count if isinstance(value, tuple) else 1
+        count = results.read_result_metadata(item).member_frame_count if isinstance(value, tuple) else 1
         slot: dict[str, Any] = {"id": port.id, "count": count, "sequence": isinstance(value, tuple)}
-        if not isinstance(value, tuple) and (results.info(item).name or "").lower().endswith(".ser"):
+        if not isinstance(value, tuple) and (results.read_result_metadata(item).display_file_name or "").lower().endswith(".ser"):
             slot["previewable"] = False
         if isinstance(value, tuple) and len(value) < count:
-            slot["frame"] = int(item.port.rsplit(".", 1)[1])
+            slot["frame"] = int(item.output_port_identifier.rsplit(".", 1)[1])
         ports.append(slot)
     parents = {}
     slots = {}
@@ -113,21 +115,25 @@ def receipt(entry: Registration, results: NodeResults, publication: Publication,
             slots[field.id] = raw
     for field_id, raw in slots.items():
         first = raw[0] if isinstance(raw, tuple) else raw
-        if isinstance(first, NodeResult):
-            parents[field_id] = [first.node_id, first.generation, first.port.split(".")[0]]
+        if isinstance(first, PublishedNodeReference):
+            parents[field_id] = [
+                first.canvas_node_identifier,
+                first.result_publication_generation,
+                first.output_port_identifier.split(".")[0],
+            ]
     data: dict[str, Any] = {
-        "canvas_id": ref.canvas_id,
-        "node_id": ref.node_id,
-        "generation": ref.generation,
-        "kind": publication.kind,
+        "canvas_id": ref.target_canvas_identifier,
+        "node_id": ref.canvas_node_identifier,
+        "generation": ref.result_publication_generation,
+        "kind": publication.result_publication_kind,
         "trial": supplied.get("astrophoto_preview", False),
         "type": entry.node.node_id,
         "ports": ports,
         "parents": parents,
         "parameters": {p.id: supplied.get(p.id, p.default) for p in entry.node.parameters},
     }
-    if first_info.region_report:
-        data["region_report"] = list(first_info.region_report)
-    if first_info.sampling_size is not None:
-        data["sampling_size"] = first_info.sampling_size
+    if first_info.measured_region_reports:
+        data["region_report"] = list(first_info.measured_region_reports)
+    if first_info.sampling_pixel_dimensions is not None:
+        data["sampling_size"] = first_info.sampling_pixel_dimensions
     return data

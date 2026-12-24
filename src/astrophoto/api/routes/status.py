@@ -37,7 +37,7 @@ def snapshot[T](app: Application[T], mcp: McpStatus, groups: tuple[str, ...] = (
         capabilities["canvas_cache"] = Capability(available=False, reason_code="cache_unavailable")
     preview = None
     if app.environment:
-        current = app.environment.manager.current_saved_environment
+        current = app.environment.runtime_settings_manager.current_saved_environment
         preview = PreviewPreferences(
             revision=current.revision,
             hover_enabled=current.preview.hover_enabled,

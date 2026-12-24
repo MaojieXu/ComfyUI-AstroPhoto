@@ -1,3 +1,5 @@
+"""Verify SER round trips, timestamps and video track conversion."""
+
 import io
 import struct
 
@@ -5,77 +7,101 @@ import av
 import numpy as np
 import pytest
 
-from astrophoto.services.media.decoding import probe
+from astrophoto.services.media.decoding import probe_media_input
 from astrophoto.services.media.decoding.models import MediaDecodeError
-from astrophoto.services.media.decoding.ser import Layout, write_ser
+from astrophoto.services.media.decoding.ser import SerFrameLayout, write_ser_stream
 from astrophoto.services.media.decoding.video import convert_to_ser
 
-HEADER = struct.Struct("<14s7I120sQQ")
+SER_HEADER_STRUCTURE = struct.Struct("<14s7I120sQQ")
 
 
-def convert(path):
-    plan = probe(path, "video")
-    assert plan.supported, plan.blockers
-    out = io.BytesIO()
-    with path.open("rb") as stream:
-        result = convert_to_ser(stream, out, size=path.stat().st_size, probe=plan, check=lambda: None)
-    assert result.facts.size_bytes == len(out.getvalue())
-    return out.getvalue()
+def convert_test_video(media_file_path):
+    """Convert one test video or SER path and return its standardized bytes.
+
+    Args:
+        media_file_path: Test video or SER file to convert into memory.
+    """
+    import_preview_plan = probe_media_input(media_file_path, "video")
+    assert import_preview_plan.is_media_supported, import_preview_plan.probe_blocker_codes
+    output_stream_handle = io.BytesIO()
+    with media_file_path.open("rb") as source_stream_handle:
+        ser_output_bytes = convert_to_ser(
+            source_stream_handle,
+            output_stream_handle,
+            file_size_bytes=media_file_path.stat().st_size,
+            media_probe_result=import_preview_plan,
+            operation_control_callback=lambda: None,
+        )
+    assert ser_output_bytes.media_probe_facts.media_file_size_bytes == len(output_stream_handle.getvalue())
+    return output_stream_handle.getvalue()
 
 
 @pytest.mark.parametrize(
-    "bits,color,endian", [(8, 0, 0), (10, 8, 0), (12, 0, 1), (14, 11, 1), (16, 0, 0), (8, 100, 0), (16, 100, 0), (16, 101, 1)]
+    "sample_bit_depth,color_model_identifier,byte_endian_mode",
+    [(8, 0, 0), (10, 8, 0), (12, 0, 1), (14, 11, 1), (16, 0, 0), (8, 100, 0), (16, 100, 0), (16, 101, 1)],
 )
-def test_ser_roundtrip(tmp_path, bits, color, endian):
-    path = tmp_path / "input.ser"
-    channels = 3 if color >= 100 else 1
-    a = np.arange(3 * 4 * 6 * channels, dtype="u1" if bits == 8 else "<u2").reshape(3, 4, 6, channels)
-    a[0, 0, 0, 0] = (1 << bits) - 1
-    data = a.byteswap() if endian else a
-    if color == 101:
-        data = data[..., ::-1]
-    ticks = struct.pack("<3Q", 638500000000000000, 638500000000345678, 638500000001234567)
-    path.write_bytes(HEADER.pack(b"LUCAM-RECORDER", 0, color, endian, 6, 4, bits, 3, b"camera", 0, 0) + data.tobytes() + ticks)
-    result = convert(path)
-    h = HEADER.unpack(result[:178])
-    assert h[2:8] == (100 if channels == 3 else 0, 0, 6, 4, bits, 3)
-    assert result[178:] == a.tobytes() + ticks
-    assert h[8] == bytes(120)
+def test_ser_roundtrip_preserves_layout_and_timestamps(tmp_path, sample_bit_depth, color_model_identifier, byte_endian_mode):
+    media_file_path = tmp_path / "input.ser"
+    image_channel_count = 3 if color_model_identifier >= 100 else 1
+    sample_pixel_array = np.arange(3 * 4 * 6 * image_channel_count, dtype="u1" if sample_bit_depth == 8 else "<u2").reshape(
+        3, 4, 6, image_channel_count
+    )
+    sample_pixel_array[0, 0, 0, 0] = (1 << sample_bit_depth) - 1
+    source_ser_pixel_array = sample_pixel_array.byteswap() if byte_endian_mode else sample_pixel_array
+    if color_model_identifier == 101:
+        source_ser_pixel_array = source_ser_pixel_array[..., ::-1]
+    timestamp_tick_values = struct.pack("<3Q", 638500000000000000, 638500000000345678, 638500000001234567)
+    media_file_path.write_bytes(
+        SER_HEADER_STRUCTURE.pack(
+            b"LUCAM-RECORDER", 0, color_model_identifier, byte_endian_mode, 6, 4, sample_bit_depth, 3, b"camera", 0, 0
+        )
+        + source_ser_pixel_array.tobytes()
+        + timestamp_tick_values
+    )
+    ser_output_bytes = convert_test_video(media_file_path)
+    ser_header_values = SER_HEADER_STRUCTURE.unpack(ser_output_bytes[:178])
+    assert ser_header_values[2:8] == (100 if image_channel_count == 3 else 0, 0, 6, 4, sample_bit_depth, 3)
+    assert ser_output_bytes[178:] == sample_pixel_array.tobytes() + timestamp_tick_values
+    assert ser_header_values[8] == bytes(120)
 
 
 def test_missing_invalid_timestamps_and_unknown_length(tmp_path):
-    src = tmp_path / "mono.ser"
-    src.write_bytes(HEADER.pack(b"LUCAM-RECORDER", 0, 0, 0, 2, 1, 8, 2, b"", 0, 0) + bytes(4) + struct.pack("<QQ", 200, 100))
-    assert len(convert(src)) == 182
-    out = io.BytesIO()
-    write_ser(out, Layout(2, 1, 1, 8, 0), iter([memoryview(b"12"), memoryview(b"34")]), lambda: None)
-    assert HEADER.unpack(out.getvalue()[:178])[7] == 2
+    ser_source_path = tmp_path / "mono.ser"
+    ser_source_path.write_bytes(
+        SER_HEADER_STRUCTURE.pack(b"LUCAM-RECORDER", 0, 0, 0, 2, 1, 8, 2, b"", 0, 0) + bytes(4) + struct.pack("<QQ", 200, 100)
+    )
+    assert len(convert_test_video(ser_source_path)) == 182
+    output_stream_handle = io.BytesIO()
+    write_ser_stream(output_stream_handle, SerFrameLayout(2, 1, 1, 8, 0), iter([memoryview(b"12"), memoryview(b"34")]), lambda: None)
+    assert SER_HEADER_STRUCTURE.unpack(output_stream_handle.getvalue()[:178])[7] == 2
     with pytest.raises(MediaDecodeError):
-        write_ser(io.BytesIO(), Layout(2, 1, 1, 8, 1), [], lambda: None)
+        write_ser_stream(io.BytesIO(), SerFrameLayout(2, 1, 1, 8, 1), [], lambda: None)
 
 
 @pytest.mark.parametrize(
-    "suffix,codec,pix_fmt",
+    "media_filename_suffix,video_codec_name,video_pixel_format",
     [("avi", "ffv1", "gray16le"), ("mov", "png", "rgb24"), ("mp4", "libx264", "yuv420p"), ("avi", "ffv1", "yuv420p10le")],
 )
-def test_video_tracks(tmp_path, suffix, codec, pix_fmt):
-    p = tmp_path / ("test." + suffix)
-    with av.open(str(p), "w") as container:
-        stream = container.add_stream(codec, rate=10)
-        stream.width, stream.height, stream.pix_fmt = 48, 32, pix_fmt
+def test_video_tracks_convert_to_standard_ser(tmp_path, media_filename_suffix, video_codec_name, video_pixel_format):
+    media_file_path = tmp_path / ("test." + media_filename_suffix)
+    with av.open(str(media_file_path), "w") as media_container_reader:
+        source_stream_handle = media_container_reader.add_stream(video_codec_name, rate=10)
+        source_stream_handle.width, source_stream_handle.height, source_stream_handle.pix_fmt = 48, 32, video_pixel_format
         for i in range(4):
-            a = np.arange(32 * 48, dtype=np.uint16).reshape(32, 48) * 31 + i
-            for pkt in stream.encode(av.VideoFrame.from_ndarray(a, format="gray16le")):
-                container.mux(pkt)
-        for pkt in stream.encode():
-            container.mux(pkt)
-    data = convert(p)
-    mono = pix_fmt == "gray16le"
-    bits = 16 if mono or "10" in pix_fmt else 8
-    assert HEADER.unpack(data[:178])[2:8] == (0 if mono else 100, 0, 48, 32, bits, 4)
-    with av.open(str(p)) as container:
-        expected = b"".join(
-            frame.to_ndarray(format="gray16le" if mono else "rgb48le" if bits == 16 else "rgb24").tobytes()
-            for frame in container.decode(video=0)
+            sample_pixel_array = np.arange(32 * 48, dtype=np.uint16).reshape(32, 48) * 31 + i
+            for encoded_video_packet in source_stream_handle.encode(av.VideoFrame.from_ndarray(sample_pixel_array, format="gray16le")):
+                media_container_reader.mux(encoded_video_packet)
+        for encoded_video_packet in source_stream_handle.encode():
+            media_container_reader.mux(encoded_video_packet)
+    converted_ser_bytes = convert_test_video(media_file_path)
+    is_mono_video = video_pixel_format == "gray16le"
+    sample_bit_depth = 16 if is_mono_video or "10" in video_pixel_format else 8
+    assert SER_HEADER_STRUCTURE.unpack(converted_ser_bytes[:178])[2:8] == (0 if is_mono_video else 100, 0, 48, 32, sample_bit_depth, 4)
+    with av.open(str(media_file_path)) as media_container_reader:
+        expected_pixel_array = b"".join(
+            decoded_video_frame.to_ndarray(
+                format="gray16le" if is_mono_video else "rgb48le" if sample_bit_depth == 16 else "rgb24"
+            ).tobytes()
+            for decoded_video_frame in media_container_reader.decode(video=0)
         )
-    assert data[178:] == expected
+    assert converted_ser_bytes[178:] == expected_pixel_array

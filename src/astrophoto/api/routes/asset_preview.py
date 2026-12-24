@@ -28,11 +28,11 @@ async def preview(request: web.Request, ctx: RequestContext, response: NativeRes
     data = RequestData(dict(request.match_info), tuple(request.query.items()), b"").parse(
         path_model=IdPath, query_model=PreviewQuery, body_model=None, required=False, agent=ctx.caller.agent
     )
-    frame = await require_services(ctx).preview.preview(
+    frame = await require_services(ctx).asset_preview_service.load_asset_preview(
         data.path.id,
         data.query.expected_version,
         data.query.file_id,
-        connected=lambda: request.transport is not None and not request.transport.is_closing(),
+        is_request_connected=lambda: request.transport is not None and not request.transport.is_closing(),
     )
     return pixel_response(frame)
 

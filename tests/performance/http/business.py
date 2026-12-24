@@ -21,7 +21,7 @@ from tests.performance.support.scenario import Scenario, ScenarioContext
 from astrophoto.api.router import BASE
 from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery
 from astrophoto.schemas.equipment import EquipmentListInput
-from astrophoto.services.assets import AssetService
+from astrophoto.services.assets import AssetLibraryService
 
 
 def _scope(trial):
@@ -100,10 +100,10 @@ def run_equipment(context: ScenarioContext) -> None:
         manager, app, client_manager, client, headers = _open_http(root, bridge, ("equipment",))
         try:
             with app.storage.acquire_library_service_binding() as binding:
-                service = binding.active_library_services.equipment
-                seed_equipment(service.database, rows)
+                service = binding.active_library_services.equipment_device_service
+                seed_equipment(service.database_transaction_manager, rows)
                 scenarios = build_scenarios(service, 50)
-                database = service.database
+                database = service.database_transaction_manager
             for scenario in scenarios:
                 params = scenario.params
                 query = EquipmentListInput.model_validate(params)
@@ -145,7 +145,7 @@ def run_equipment(context: ScenarioContext) -> None:
 
                             def operation(trial=trial, query=query):
                                 with _scope(trial):
-                                    return service.list(query)
+                                    return service.list_equipment_profiles(query)
 
                             trial.measure(
                                 operation,
@@ -201,42 +201,42 @@ def run_library(context: ScenarioContext) -> None:
         try:
             with app.storage.acquire_library_service_binding() as binding:
                 state = create_asset_library_fixture(
-                    binding.active_library_services.media.database,
-                    binding.active_library_services.media.files.library_storage_root,
+                    binding.active_library_services.library_media_runtime.database_transaction_manager,
+                    binding.active_library_services.library_media_runtime.managed_media_paths.library_storage_root,
                     rows,
                 )
-                database = binding.active_library_services.media.database
-            assets: AssetService = state["assets"]
+                database = binding.active_library_services.library_media_runtime.database_transaction_manager
+            assets: AssetLibraryService = state["assets"]
             first = state["first_asset"]
             sequence = state["first_sequence"]
             cases = [
                 (
                     "assets-unicode",
-                    lambda: assets.list(AssetQuery(limit=50, q="北京")),
+                    lambda: assets.list_asset_summaries(AssetQuery(limit=50, q="北京")),
                     BASE + "/assets?limit=50&q=%E5%8C%97%E4%BA%AC",
                     "page",
                 ),
                 (
                     "assets-media-type",
-                    lambda: assets.list(AssetQuery(limit=50, media_type=["image"])),
+                    lambda: assets.list_asset_summaries(AssetQuery(limit=50, media_type=["image"])),
                     BASE + "/assets?limit=50&media_type=image",
                     "page",
                 ),
                 (
                     "assets-detail",
-                    lambda: assets.get(first.id),
+                    lambda: assets.read_asset_detail(first.id),
                     BASE + f"/assets/{first.id}",
                     "detail",
                 ),
                 (
                     "assets-statistics",
-                    lambda: assets.statistics(AssetStatisticsQuery(group_by="filter")),
+                    lambda: assets.report_asset_statistics(AssetStatisticsQuery(group_by="filter")),
                     BASE + "/assets/statistics?group_by=filter",
                     "stats",
                 ),
                 (
                     "assets-files",
-                    lambda: assets.files(sequence.id, FileQuery(expected_version=sequence.row_version, limit=50)),
+                    lambda: assets.read_asset_file_page(sequence.id, FileQuery(expected_version=sequence.row_version, limit=50)),
                     BASE + f"/assets/{sequence.id}/files?expected_version={sequence.row_version}&limit=50",
                     "page",
                 ),
@@ -350,8 +350,8 @@ def run_media_import(context: ScenarioContext) -> None:
                     headers = {**headers, "Sec-Fetch-Site": "same-origin"}
                     try:
                         with app.storage.acquire_library_service_binding() as binding:
-                            database = binding.active_library_services.media.database
-                            storage_root = binding.active_library_services.media.files.library_storage_root
+                            database = binding.active_library_services.library_media_runtime.database_transaction_manager
+                            storage_root = binding.active_library_services.library_media_runtime.managed_media_paths.library_storage_root
                         trial = context.trial(
                             label,
                             index,

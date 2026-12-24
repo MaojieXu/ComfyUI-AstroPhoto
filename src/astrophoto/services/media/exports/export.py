@@ -26,438 +26,620 @@ from ....database.repositories.media_operations import (
 from ....domain.operations import OperationCallerScope, OperationStatus
 from ....schemas.media import AcceptedOperation, ExportDestination, ExportDestinationInput, ExportInput
 from ....storage.media import MediaFileIdentity
-from ....storage.media import identity as media_identity
-from ....storage.media import reading as media_reading
-from ...assets.occupancy import asset_has_active_operations
-from ..manifest import _asset_deletion_state
+from ....storage.media import identity as media_file_identity_codec
+from ....storage.media import reading as media_file_reading
+from ...assets.occupancy import is_asset_operation_active
+from ..manifest import _read_asset_manifest_state
 from ..operations import (
-    _all_items,
+    _compute_request_digest,
     _finish_management_operation,
+    _format_utc_timestamp,
+    _is_queue_unavailable,
+    _list_all_operation_items,
     _mark_cleanup_pending,
-    _OperationCancelled,
-    _queue_blocked,
-    _queue_management_blocked,
-    _request_digest,
-    _set_item,
-    _update_item,
-    _update_state,
-    _utc,
+    _mark_management_operation_blocked,
+    _OperationCancelledError,
+    _set_operation_item,
+    _update_operation_item,
+    _update_operation_state,
 )
-from ..runner import OperationControl, OperationQueueFull, OperationRunnerStopped
-from ..runtime import MediaRuntime, _ExportTarget
+from ..runner import MediaOperationControlState, MediaQueueFullError, MediaRunnerStoppedError
+from ..runtime import MediaLibraryService, _ExportDirectoryToken
 
 
-def export_destination(
-    runtime: MediaRuntime,
-    data: ExportDestinationInput,
+def create_export_destination(
+    media_runtime_service: MediaLibraryService,
+    operation_request_payload: ExportDestinationInput,
     *,
-    caller_scope: OperationCallerScope = "workbench",
+    operation_caller_scope: OperationCallerScope = "workbench",
 ) -> ExportDestination:
-    directory = resolve_checked_path(Path(data.directory))
-    if not directory.is_dir():
+    """Authorize one writable export directory outside managed storage.
+
+    Args:
+        media_runtime_service: Runtime owning export destination authorization state.
+        operation_request_payload: Requested host directory for the export.
+        operation_caller_scope: Caller scope bound to the issued destination token.
+
+    Returns:
+        Temporary destination token and display metadata.
+
+    Raises:
+        AstroPhotoError: If the directory is unavailable, unwritable, or inside managed storage.
+    """
+    asset_directory_path = resolve_checked_path(Path(operation_request_payload.directory))
+    if not asset_directory_path.is_dir():
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_directory_unavailable"})
-    root = resolve_checked_path(runtime.files.library_storage_root)
+    managed_storage_root = resolve_checked_path(media_runtime_service.managed_media_paths.library_storage_root)
     try:
-        directory.relative_to(root)
+        asset_directory_path.relative_to(managed_storage_root)
     except ValueError:
         pass
     else:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_into_managed_storage"})
-    if not os.access(directory, os.W_OK):
+    if not os.access(asset_directory_path, os.W_OK):
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_directory_not_writable"})
-    info = directory.lstat()
-    token = uuid.uuid4().hex
-    expires = datetime.now(UTC) + timedelta(seconds=runtime.settings.export_destination_ttl_seconds)
-    with runtime._plans_lock:
-        for key, target in list(runtime._export_targets.items()):
-            if target.expires_at <= datetime.now(UTC):
-                del runtime._export_targets[key]
-        runtime._export_targets[token] = _ExportTarget(caller_scope, directory, info.st_dev, info.st_ino, expires)
-    return ExportDestination(destination=token, display_name=directory.name, expires_at_utc=_utc(expires))
+    directory_stat_record = asset_directory_path.lstat()
+    export_authorization_token = uuid.uuid4().hex
+    destination_expiration_time = datetime.now(UTC) + timedelta(
+        seconds=media_runtime_service.media_runtime_settings.export_destination_ttl_seconds
+    )
+    with media_runtime_service._media_state_lock:
+        for operation_storage_key, operation_target_value in list(media_runtime_service._export_targets_by_token.items()):
+            if operation_target_value.expires_at_utc <= datetime.now(UTC):
+                del media_runtime_service._export_targets_by_token[operation_storage_key]
+        media_runtime_service._export_targets_by_token[export_authorization_token] = _ExportDirectoryToken(
+            operation_caller_scope,
+            asset_directory_path,
+            directory_stat_record.st_dev,
+            directory_stat_record.st_ino,
+            destination_expiration_time,
+        )
+    return ExportDestination(
+        destination=export_authorization_token,
+        display_name=asset_directory_path.name,
+        expires_at_utc=_format_utc_timestamp(destination_expiration_time),
+    )
 
 
-def export_asset(
-    runtime: MediaRuntime,
-    asset_id: int,
-    data: ExportInput,
+def schedule_asset_export(
+    media_runtime_service: MediaLibraryService,
+    media_asset_id: int,
+    operation_request_payload: ExportInput,
     *,
-    caller_scope: OperationCallerScope = "workbench",
+    operation_caller_scope: OperationCallerScope = "workbench",
 ) -> AcceptedOperation:
-    """Export a registered asset while preserving destination ownership and operation receipts."""
-    digest = _request_digest(
+    """Export a registered asset while preserving destination ownership and operation receipts.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database, runner, and storage.
+        media_asset_id: Asset whose managed files are exported.
+        operation_request_payload: Expected version, destination token, and idempotency key.
+        operation_caller_scope: Caller scope authorized for the destination and operation.
+
+    Returns:
+        Accepted or replayed export operation.
+
+    Raises:
+        AstroPhotoError: If the asset is stale, blocked, missing files, or references cannot be confirmed.
+    """
+    operation_request_digest = _compute_request_digest(
         {
-            "asset_id": asset_id,
-            "expected_version": data.expected_version,
-            "destination": data.destination,
+            "asset_id": media_asset_id,
+            "expected_version": operation_request_payload.expected_version,
+            "destination": operation_request_payload.destination,
         }
     )
-    with runtime.database.open_read_session() as session:
-        existing = find_media_operation(session, "export", caller_scope, data.idempotency_key)
-        if existing is not None:
-            if existing.media_operation_request_digest != digest:
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+        existing_operation_record = find_media_operation(
+            database_access_session, "export", operation_caller_scope, operation_request_payload.idempotency_key
+        )
+        if existing_operation_record is not None:
+            if existing_operation_record.media_operation_request_digest != operation_request_digest:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
-            if not _queue_blocked(existing):
-                return AcceptedOperation(operation_id=existing.media_operation_id, kind="export", status=existing.media_operation_status)
-        asset = get_asset_record(session, asset_id)
-        if asset is None:
+            if not _is_queue_unavailable(existing_operation_record):
+                return AcceptedOperation(
+                    operation_id=existing_operation_record.media_operation_id,
+                    kind="export",
+                    status=existing_operation_record.media_operation_status,
+                )
+        media_asset_record = get_asset_record(database_access_session, media_asset_id)
+        if media_asset_record is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if asset.asset_row_version != data.expected_version:
+        if media_asset_record.asset_row_version != operation_request_payload.expected_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-        state = _asset_deletion_state(runtime, session, asset)
-        if state.blockers or state.missing_file_ids or len(state.actual_entries) != state.file_count:
+        asset_manifest_state = _read_asset_manifest_state(media_runtime_service, database_access_session, media_asset_record)
+        if (
+            asset_manifest_state.asset_manifest_blockers
+            or asset_manifest_state.missing_file_ids
+            or is_asset_operation_active(database_access_session, media_asset_id)
+        ):
             raise AstroPhotoError(
                 ApplicationErrorCode.REVISION_CONFLICT,
                 details={
                     "reason": "asset_files_not_exportable",
-                    "blockers": list(state.blockers),
-                    "missing_file_ids": list(state.missing_file_ids),
+                    "blockers": list(asset_manifest_state.asset_manifest_blockers),
+                    "missing_file_ids": list(asset_manifest_state.missing_file_ids),
                 },
             )
-        asset_name = asset.media_asset_name
-        media_type = asset.asset_media_type
-        asset_version = asset.asset_row_version
-        expected_rows = []
-        for row in state.files:
-            assert row.expected is not None  # Invalid registered identities are manifest blockers.
-            expected_rows.append((row.file_id, row.position, row.stored_filename, row.expected))
-    target = _get_export_target(runtime, data.destination, caller_scope)
+        media_asset_name = media_asset_record.media_asset_name
+        asset_media_type = media_asset_record.asset_media_type
+        expected_asset_version = media_asset_record.asset_row_version
+        expected_file_rows = []
+        for asset_file_state in asset_manifest_state.asset_file_states:
+            assert asset_file_state.media_file_identity is not None  # Invalid registered identities are manifest blockers.
+            expected_file_rows.append(
+                (
+                    asset_file_state.managed_file_id,
+                    asset_file_state.managed_file_position,
+                    asset_file_state.managed_stored_filename,
+                    asset_file_state.media_file_identity,
+                )
+            )
+    operation_target_value = _get_export_target(media_runtime_service, operation_request_payload.destination, operation_caller_scope)
 
-    should_schedule = False
-    with runtime.database.open_write_transaction() as tx:
-        existing = find_media_operation(tx.database_write_session, "export", caller_scope, data.idempotency_key)
-        if existing is not None:
-            if existing.media_operation_request_digest != digest:
+    should_schedule_operation = False
+    with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
+        existing_operation_record = find_media_operation(
+            database_write_transaction.database_write_session, "export", operation_caller_scope, operation_request_payload.idempotency_key
+        )
+        if existing_operation_record is not None:
+            if existing_operation_record.media_operation_request_digest != operation_request_digest:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
-            if not _queue_blocked(existing):
-                return AcceptedOperation(operation_id=existing.media_operation_id, kind="export", status=existing.media_operation_status)
-        asset = get_asset_record(tx.database_write_session, asset_id)
-        if asset is None or asset.asset_row_version != data.expected_version:
+            if not _is_queue_unavailable(existing_operation_record):
+                return AcceptedOperation(
+                    operation_id=existing_operation_record.media_operation_id,
+                    kind="export",
+                    status=existing_operation_record.media_operation_status,
+                )
+        media_asset_record = get_asset_record(database_write_transaction.database_write_session, media_asset_id)
+        if media_asset_record is None or media_asset_record.asset_row_version != operation_request_payload.expected_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         # The worker verifies each original identity again before copying. Keep filesystem checks outside the write transaction.
-        current_rows = tx.database_write_session.execute(
+        current_file_rows = database_write_transaction.database_write_session.execute(
             select(
                 ManagedFileRecord.managed_file_id,
                 ManagedFileRecord.managed_file_position,
                 ManagedFileRecord.managed_file_stored_filename,
                 ManagedFileRecord.managed_file_registered_fingerprint,
             )
-            .where(ManagedFileRecord.media_asset_id == asset_id)
+            .where(ManagedFileRecord.media_asset_id == media_asset_id)
             .order_by(ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
         )
         if (
-            asset_has_active_operations(tx.database_write_session, asset_id)
+            is_asset_operation_active(database_write_transaction.database_write_session, media_asset_id)
             or [
-                (fid, position, name, MediaFileIdentity.decode_file_identity(fingerprint))
-                for fid, position, name, fingerprint in current_rows
+                (
+                    managed_file_id,
+                    managed_file_position,
+                    managed_stored_filename,
+                    MediaFileIdentity.decode_file_identity(registered_file_fingerprint),
+                )
+                for managed_file_id, managed_file_position, managed_stored_filename, registered_file_fingerprint in current_file_rows
             ]
-            != expected_rows
+            != expected_file_rows
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_files_changed"})
-        if existing is not None:
-            operation_id = existing.media_operation_id
-            update_media_operation(tx.database_write_session, operation_id, {"status": "queued", "phase": "queued", "error": None})
-            should_schedule = True
+        if existing_operation_record is not None:
+            media_operation_id = existing_operation_record.media_operation_id
+            update_media_operation(
+                database_write_transaction.database_write_session,
+                media_operation_id,
+                {"status": "queued", "phase": "queued", "error": None},
+            )
+            should_schedule_operation = True
         else:
-            operation = create_media_operation(
-                tx.database_write_session,
+            media_operation_record = create_media_operation(
+                database_write_transaction.database_write_session,
                 MediaOperationInput(
                     media_operation_kind="export",
-                    media_operation_caller_scope=caller_scope,
-                    media_operation_idempotency_key=data.idempotency_key,
-                    media_operation_request_digest=digest,
-                    target_asset_id=asset_id,
-                    total_item_count=len(expected_rows),
+                    media_operation_caller_scope=operation_caller_scope,
+                    media_operation_idempotency_key=operation_request_payload.idempotency_key,
+                    media_operation_request_digest=operation_request_digest,
+                    target_asset_id=media_asset_id,
+                    total_item_count=len(expected_file_rows),
                     media_operation_receipt={
-                        "asset_id": asset_id,
-                        "file_count": len(expected_rows),
+                        "asset_id": media_asset_id,
+                        "file_count": len(expected_file_rows),
                         "copied_count": 0,
                         "verified_bytes": 0,
-                        "output_name": asset_name,
+                        "output_name": media_asset_name,
                     },
                 ),
                 [
                     MediaOperationItemInput(
-                        operation_item_index=index,
+                        operation_item_index=operation_item_index,
                         operation_unit_index=0,
-                        file_record_id=file_id,
+                        file_record_id=managed_file_id,
                         operation_stage_name="queued",
                         operation_intent_record={
-                            "asset_name": asset_name,
-                            "media_type": media_type,
-                            "expected_version": asset_version,
-                            "stored_filename": stored_filename,
-                            "relative_key": runtime.files.build_asset_relative_key(media_type, asset_name, stored_filename),
-                            "file_identity": identity.encode_file_identity(),
+                            "asset_name": media_asset_name,
+                            "media_type": asset_media_type,
+                            "expected_version": expected_asset_version,
+                            "stored_filename": managed_stored_filename,
+                            "relative_key": media_runtime_service.managed_media_paths.build_asset_relative_key(
+                                asset_media_type, media_asset_name, managed_stored_filename
+                            ),
+                            "file_identity": media_file_identity.encode_file_identity(),
                         },
                     )
-                    for index, (file_id, _position, stored_filename, identity) in enumerate(expected_rows)
+                    for operation_item_index, (
+                        managed_file_id,
+                        _managed_file_position,
+                        managed_stored_filename,
+                        media_file_identity,
+                    ) in enumerate(expected_file_rows)
                 ],
             )
-            operation_id = operation.media_operation_id
-            operation_receipt = dict(operation.media_operation_receipt or {})
-            operation_receipt["output_name"] = _export_directory_name(asset_name, operation_id)
-            update_media_operation(tx.database_write_session, operation_id, {"receipt": operation_receipt})
-            tx.write_receipt_reference = {"operation_id": operation_id, "resource_id": asset_id}
-            should_schedule = True
-    if should_schedule:
-        with runtime._plans_lock:
-            runtime._export_jobs[operation_id] = target
-        try:
-            runtime.runner.submit(
-                operation_id,
-                lambda control: _run_export(runtime, operation_id, asset_id, asset_name, caller_scope, control),
+            media_operation_id = media_operation_record.media_operation_id
+            media_operation_receipt = dict(media_operation_record.media_operation_receipt or {})
+            media_operation_receipt["output_name"] = _export_directory_name(media_asset_name, media_operation_id)
+            update_media_operation(
+                database_write_transaction.database_write_session, media_operation_id, {"receipt": media_operation_receipt}
             )
-        except (OperationQueueFull, OperationRunnerStopped):
-            with runtime._plans_lock:
-                runtime._export_jobs.pop(operation_id, None)
-            _queue_management_blocked(runtime, operation_id, "operation_queue_unavailable")
-            return AcceptedOperation(operation_id=operation_id, kind="export", status="blocked")
+            database_write_transaction.write_receipt_reference = {"operation_id": media_operation_id, "resource_id": media_asset_id}
+            should_schedule_operation = True
+    if should_schedule_operation:
+        with media_runtime_service._media_state_lock:
+            media_runtime_service._export_targets_by_operation[media_operation_id] = operation_target_value
+        try:
+            media_runtime_service.media_operation_runner.submit_media_operation(
+                media_operation_id,
+                lambda operation_control_handle: _run_export_operation(
+                    media_runtime_service,
+                    media_operation_id,
+                    media_asset_id,
+                    media_asset_name,
+                    operation_caller_scope,
+                    operation_control_handle,
+                ),
+            )
+        except (MediaQueueFullError, MediaRunnerStoppedError):
+            _mark_management_operation_blocked(media_runtime_service, media_operation_id, "operation_queue_unavailable")
+            return AcceptedOperation(operation_id=media_operation_id, kind="export", status="blocked")
         else:
-            with runtime._plans_lock:
-                runtime._export_targets.pop(data.destination, None)
-    return AcceptedOperation(operation_id=operation_id, kind="export", status="queued")
+            with media_runtime_service._media_state_lock:
+                media_runtime_service._export_targets_by_token.pop(operation_request_payload.destination, None)
+    return AcceptedOperation(operation_id=media_operation_id, kind="export", status="queued")
 
 
-def _get_export_target(runtime: MediaRuntime, token: str, caller_scope: OperationCallerScope) -> _ExportTarget:
-    with runtime._plans_lock:
-        target = runtime._export_targets.get(token)
-        if target and target.expires_at <= datetime.now(UTC):
-            runtime._export_targets.pop(token, None)
-            target = None
-    if target is None or target.caller_scope != caller_scope:
+def _get_export_target(
+    media_runtime_service: MediaLibraryService, export_authorization_token: str, operation_caller_scope: OperationCallerScope
+) -> _ExportDirectoryToken:
+    """Validate and return an export target bound to its caller scope.
+
+    Args:
+        media_runtime_service: Runtime owning destination authorization state.
+        export_authorization_token: Token issued by the destination preview.
+        operation_caller_scope: Caller scope required by the token.
+
+    Returns:
+        Live destination target whose identity still matches.
+
+    Raises:
+        AstroPhotoError: If the token expired, belongs elsewhere, or the directory changed.
+    """
+    with media_runtime_service._media_state_lock:
+        operation_target_value = media_runtime_service._export_targets_by_token.get(export_authorization_token)
+        if operation_target_value and operation_target_value.expires_at_utc <= datetime.now(UTC):
+            media_runtime_service._export_targets_by_token.pop(export_authorization_token, None)
+            operation_target_value = None
+    if operation_target_value is None or operation_target_value.operation_caller_scope != operation_caller_scope:
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "export_destination_expired"})
     try:
-        directory = resolve_checked_path(target.directory)
-        info = directory.lstat()
-    except OSError as exc:
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_directory_unavailable"}) from exc
-    if (info.st_dev, info.st_ino) != (target.device, target.inode) or not directory.is_dir() or not os.access(directory, os.W_OK):
+        asset_directory_path = resolve_checked_path(operation_target_value.export_target_dir)
+        directory_stat_record = asset_directory_path.lstat()
+    except OSError as caught_operation_failure:
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_directory_unavailable"}
+        ) from caught_operation_failure
+    if (
+        (directory_stat_record.st_dev, directory_stat_record.st_ino)
+        != (operation_target_value.directory_device_id, operation_target_value.directory_inode_number)
+        or not asset_directory_path.is_dir()
+        or not os.access(asset_directory_path, os.W_OK)
+    ):
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_destination_changed"})
-    root = resolve_checked_path(runtime.files.library_storage_root)
+    managed_storage_root = resolve_checked_path(media_runtime_service.managed_media_paths.library_storage_root)
     try:
-        directory.relative_to(root)
+        asset_directory_path.relative_to(managed_storage_root)
     except ValueError:
-        return target
+        return operation_target_value
     raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_into_managed_storage"})
 
 
-def _run_export(
-    runtime: MediaRuntime,
-    operation_id: int,
-    asset_id: int,
-    asset_name: str,
-    caller_scope: OperationCallerScope,
-    control: OperationControl,
+def _run_export_operation(
+    media_runtime_service: MediaLibraryService,
+    media_operation_id: int,
+    media_asset_id: int,
+    media_asset_name: str,
+    operation_caller_scope: OperationCallerScope,
+    operation_control_handle: MediaOperationControlState,
 ) -> None:
-    copied = 0
-    verified_bytes = 0
-    published = False
-    export_directory: Path | None = None
-    staged_files: dict[str, MediaFileIdentity] = {}
-    stage_identity = None
-    output_name = asset_name
+    """Copy, verify, and publish every managed file recorded by an export operation.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database, runner, and storage.
+        media_operation_id: Durable export operation executing this attempt.
+        media_asset_id: Source asset being exported.
+        media_asset_name: Source asset name bound by the accepted request.
+        operation_caller_scope: Caller scope that owns the operation and destination.
+        operation_control_handle: Cancellation and shutdown signals for the worker.
+    """
+    copied_file_count = 0
+    verified_byte_count = 0
+    is_export_published = False
+    temporary_export_directory: Path | None = None
+    staged_files_by_name: dict[str, MediaFileIdentity] = {}
+    export_directory_identity = None
+    export_output_name = media_asset_name
     try:
-        with runtime.runner.acquire_storage() as binding:
-            if binding.library_instance_identifier != runtime.database.library_instance_id:
+        with media_runtime_service.media_operation_runner.acquire_library_binding() as storage_service_binding:
+            if (
+                storage_service_binding.library_instance_identifier
+                != media_runtime_service.database_transaction_manager.library_instance_id
+            ):
                 raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
-            with runtime._plans_lock:
-                target = runtime._export_jobs.get(operation_id)
-            if target is None or target.caller_scope != caller_scope:
+            with media_runtime_service._media_state_lock:
+                operation_target_value = media_runtime_service._export_targets_by_operation.get(media_operation_id)
+            if operation_target_value is None or operation_target_value.operation_caller_scope != operation_caller_scope:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            _assert_export_target(runtime, target)
-            with runtime.database.open_read_session() as session:
-                operation = get_media_operation(session, operation_id)
-                asset = get_asset_record(session, asset_id)
+            _assert_export_target(media_runtime_service, operation_target_value)
+            with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+                media_operation_record = get_media_operation(database_access_session, media_operation_id)
+                media_asset_record = get_asset_record(database_access_session, media_asset_id)
                 if (
-                    operation is None
-                    or operation.media_operation_kind != "export"
-                    or operation.media_operation_caller_scope != caller_scope
+                    media_operation_record is None
+                    or media_operation_record.media_operation_kind != "export"
+                    or media_operation_record.media_operation_caller_scope != operation_caller_scope
                 ):
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                if asset is None or asset.media_asset_name != asset_name:
+                if media_asset_record is None or media_asset_record.media_asset_name != media_asset_name:
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                output_name = str((operation.media_operation_receipt or {}).get("output_name", asset_name))
-                if operation.is_cancellation_requested:
-                    control.cancel_requested.set()
-                rows = _all_items(runtime, session, operation_id)
-                expected_rows = [
-                    (item.operation_item_index, item.managed_file_id, dict(item.media_operation_item_intent or {})) for item in rows
+                export_output_name = str((media_operation_record.media_operation_receipt or {}).get("output_name", media_asset_name))
+                if media_operation_record.is_cancellation_requested:
+                    operation_control_handle.operation_cancel_event.set()
+                managed_file_rows = _list_all_operation_items(media_runtime_service, database_access_session, media_operation_id)
+                expected_file_rows = [
+                    (
+                        operation_item_record.operation_item_index,
+                        operation_item_record.managed_file_id,
+                        dict(operation_item_record.media_operation_item_intent or {}),
+                    )
+                    for operation_item_record in managed_file_rows
                 ]
-                if not expected_rows or any(
-                    item_id is None or not intent.get("relative_key") or not intent.get("file_identity")
-                    for _index, item_id, intent in expected_rows
+                if not expected_file_rows or any(
+                    operation_item_file_id is None
+                    or not operation_item_intent.get("relative_key")
+                    or not operation_item_intent.get("stored_filename")
+                    or not operation_item_intent.get("file_identity")
+                    for _operation_item_index, operation_item_file_id, operation_item_intent in expected_file_rows
                 ):
                     raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                expected_version = int(expected_rows[0][2].get("expected_version", 0))
-                if asset.asset_row_version != expected_version:
+                expected_asset_version = int(expected_file_rows[0][2].get("expected_version", 0))
+                if media_asset_record.asset_row_version != expected_asset_version:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-                current_files = list(
-                    session.scalars(
+                current_file_records = list(
+                    database_access_session.scalars(
                         select(ManagedFileRecord)
-                        .where(ManagedFileRecord.media_asset_id == asset_id)
+                        .where(ManagedFileRecord.media_asset_id == media_asset_id)
                         .order_by(ManagedFileRecord.managed_file_position, ManagedFileRecord.managed_file_id)
                     )
                 )
-                expected_ids = [int(file_id) for _index, file_id, _intent in expected_rows]
-                if [row.managed_file_id for row in current_files] != expected_ids:
+                current_export_entries = [
+                    (
+                        managed_file_record.managed_file_id,
+                        managed_file_record.managed_file_stored_filename,
+                        managed_file_record.managed_file_registered_fingerprint,
+                    )
+                    for managed_file_record in current_file_records
+                ]
+                expected_export_file_rows = [
+                    (
+                        int(managed_file_id),
+                        str(operation_item_intent["stored_filename"]),
+                        operation_item_intent["file_identity"],
+                    )
+                    for _operation_item_index, managed_file_id, operation_item_intent in expected_file_rows
+                ]
+                if current_export_entries != expected_export_file_rows:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
 
-            final_directory = resolve_checked_path(target.directory / validate_storage_filename(output_name))
-            if final_directory.exists():
+            published_export_directory = resolve_checked_path(
+                operation_target_value.export_target_dir / validate_storage_filename(export_output_name)
+            )
+            if published_export_directory.exists():
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_name_conflict"})
-            export_directory = resolve_checked_path(target.directory / (".astrophoto-export-" + uuid.uuid4().hex))
+            temporary_export_directory = resolve_checked_path(
+                operation_target_value.export_target_dir / (".astrophoto-export-" + uuid.uuid4().hex)
+            )
             try:
-                export_directory.mkdir()
+                temporary_export_directory.mkdir()
             except FileExistsError:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_name_conflict"}) from None
-            stage_identity = media_identity.read_media_directory_identity(export_directory)
-            for item_index, _file_id, intent in expected_rows:
-                if control.stopping:
-                    raise _OperationCancelled
-                _assert_export_target(runtime, target)
-                if int(intent.get("expected_version", -1)) != expected_version:
+            export_directory_identity = media_file_identity_codec.read_media_directory_identity(temporary_export_directory)
+            for operation_item_index, _managed_file_id, operation_item_intent in expected_file_rows:
+                if operation_control_handle.is_stop_requested:
+                    raise _OperationCancelledError
+                _assert_export_target(media_runtime_service, operation_target_value)
+                if int(operation_item_intent.get("expected_version", -1)) != expected_asset_version:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-                _update_item(runtime, operation_id, item_index, stage="copying")
-                identity = MediaFileIdentity.decode_file_identity(intent["file_identity"])
-                copied_file = media_reading.copy_managed_file(
-                    runtime.files,
-                    str(intent["relative_key"]),
-                    export_directory,
-                    str(intent["stored_filename"]),
-                    identity,
+                _update_operation_item(media_runtime_service, media_operation_id, operation_item_index, operation_item_stage="copying")
+                media_file_identity = MediaFileIdentity.decode_file_identity(operation_item_intent["file_identity"])
+                exported_media_file = media_file_reading.copy_managed_file(
+                    media_runtime_service.managed_media_paths,
+                    str(operation_item_intent["relative_key"]),
+                    temporary_export_directory,
+                    str(operation_item_intent["stored_filename"]),
+                    media_file_identity,
                 )
-                staged_files[copied_file.export_file_name] = copied_file.exported_file_identity
-                with runtime.database.open_write_transaction() as tx:
-                    operation = get_media_operation(tx.database_write_session, operation_id)
-                    if operation is None:
+                staged_files_by_name[exported_media_file.export_file_name] = exported_media_file.exported_file_identity
+                with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
+                    media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
+                    if media_operation_record is None:
                         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-                    _set_item(
-                        tx.database_write_session,
-                        operation_id,
-                        item_index,
-                        stage="committed",
-                        result={
-                            "output_name": copied_file.export_file_name,
-                            "size_bytes": copied_file.media_size_bytes,
-                            "output_identity": copied_file.exported_file_identity.encode_file_identity(),
+                    _set_operation_item(
+                        database_write_transaction.database_write_session,
+                        media_operation_id,
+                        operation_item_index,
+                        operation_item_stage="committed",
+                        operation_result_payload={
+                            "output_name": exported_media_file.export_file_name,
+                            "size_bytes": exported_media_file.media_size_bytes,
+                            "output_identity": exported_media_file.exported_file_identity.encode_file_identity(),
                         },
                     )
-                    receipt = {
-                        **(operation.media_operation_receipt or {}),
-                        "copied_count": copied + 1,
-                        "verified_bytes": verified_bytes + copied_file.media_size_bytes,
+                    operation_receipt_record = {
+                        **(media_operation_record.media_operation_receipt or {}),
+                        "copied_count": copied_file_count + 1,
+                        "verified_bytes": verified_byte_count + exported_media_file.media_size_bytes,
                     }
-                    update_media_operation(tx.database_write_session, operation_id, {"processed": copied + 1, "receipt": receipt})
-                copied += 1
-                verified_bytes += copied_file.media_size_bytes
-            _assert_export_target(runtime, target)
-            media_identity.assert_directory_identity(export_directory, stage_identity)
-            media_identity.verify_directory_manifest(export_directory, staged_files)
-            if control.stopping:
-                raise _OperationCancelled
-            rename_without_replacement(export_directory, final_directory)
-            published = True
-            export_directory = None
+                    update_media_operation(
+                        database_write_transaction.database_write_session,
+                        media_operation_id,
+                        {"processed": copied_file_count + 1, "receipt": operation_receipt_record},
+                    )
+                copied_file_count += 1
+                verified_byte_count += exported_media_file.media_size_bytes
+            _assert_export_target(media_runtime_service, operation_target_value)
+            media_file_identity_codec.assert_directory_identity(temporary_export_directory, export_directory_identity)
+            media_file_identity_codec.verify_directory_manifest(temporary_export_directory, staged_files_by_name)
+            if operation_control_handle.is_stop_requested:
+                raise _OperationCancelledError
+            rename_without_replacement(temporary_export_directory, published_export_directory)
+            is_export_published = True
+            temporary_export_directory = None
             _finish_management_operation(
-                runtime,
-                operation_id,
-                status="completed",
-                result={
-                    "asset_id": asset_id,
-                    "file_count": len(expected_rows),
-                    "copied_count": copied,
-                    "verified_bytes": verified_bytes,
-                    "output_name": output_name,
+                media_runtime_service,
+                media_operation_id,
+                media_operation_status="completed",
+                operation_result_payload={
+                    "asset_id": media_asset_id,
+                    "file_count": len(expected_file_rows),
+                    "copied_count": copied_file_count,
+                    "verified_bytes": verified_byte_count,
+                    "output_name": export_output_name,
                 },
             )
-    except _OperationCancelled:
+    except _OperationCancelledError:
         _finish_management_operation(
-            runtime,
-            operation_id,
-            status="cancelled",
-            result={
-                "asset_id": asset_id,
-                "file_count": len(expected_rows) if "expected_rows" in locals() else 0,
-                "copied_count": copied,
-                "verified_bytes": verified_bytes,
-                "output_name": output_name,
+            media_runtime_service,
+            media_operation_id,
+            media_operation_status="cancelled",
+            operation_result_payload={
+                "asset_id": media_asset_id,
+                "file_count": len(expected_file_rows) if "expected_file_rows" in locals() else 0,
+                "copied_count": copied_file_count,
+                "verified_bytes": verified_byte_count,
+                "output_name": export_output_name,
             },
         )
-    except AstroPhotoError as exc:
-        if published or exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
-            _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
+    except AstroPhotoError as caught_operation_failure:
+        if is_export_published or caught_operation_failure.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+            _update_operation_state(
+                media_runtime_service, media_operation_id, media_operation_status="unconfirmed", media_operation_phase="committing"
+            )
             return
-        status: OperationStatus = "partial" if copied else "failed"
+        operation_status_value: OperationStatus = "partial" if copied_file_count else "failed"
         _finish_management_operation(
-            runtime,
-            operation_id,
-            status=status,
-            result={
-                "asset_id": asset_id,
-                "file_count": len(expected_rows) if "expected_rows" in locals() else 0,
-                "copied_count": copied,
-                "verified_bytes": verified_bytes,
-                "output_name": output_name,
+            media_runtime_service,
+            media_operation_id,
+            media_operation_status=operation_status_value,
+            operation_result_payload={
+                "asset_id": media_asset_id,
+                "file_count": len(expected_file_rows) if "expected_file_rows" in locals() else 0,
+                "copied_count": copied_file_count,
+                "verified_bytes": verified_byte_count,
+                "output_name": export_output_name,
             },
-            error={
-                "code": exc.code.value,
+            operation_error_payload={
+                "code": caught_operation_failure.code.value,
                 "stage": "export",
-                "reason_code": str((exc.details or {}).get("reason", "export_failed")),
+                "reason_code": str((caught_operation_failure.details or {}).get("reason", "export_failed")),
                 "request_id": None,
             },
         )
-    except Exception as exc:
-        if published:
+    except Exception as caught_operation_failure:
+        if is_export_published:
             # The destination already exists. Only verification may resolve this receipt.
-            _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
+            _update_operation_state(
+                media_runtime_service, media_operation_id, media_operation_status="unconfirmed", media_operation_phase="committing"
+            )
             return
-        status = "partial" if copied else "failed"
+        operation_status_value = "partial" if copied_file_count else "failed"
         _finish_management_operation(
-            runtime,
-            operation_id,
-            status=status,
-            result={
-                "asset_id": asset_id,
-                "file_count": len(expected_rows) if "expected_rows" in locals() else 0,
-                "copied_count": copied,
-                "verified_bytes": verified_bytes,
-                "output_name": output_name,
+            media_runtime_service,
+            media_operation_id,
+            media_operation_status=operation_status_value,
+            operation_result_payload={
+                "asset_id": media_asset_id,
+                "file_count": len(expected_file_rows) if "expected_file_rows" in locals() else 0,
+                "copied_count": copied_file_count,
+                "verified_bytes": verified_byte_count,
+                "output_name": export_output_name,
             },
-            error={"code": "export_failed", "stage": "export", "reason_code": type(exc).__name__, "request_id": None},
+            operation_error_payload={
+                "code": "export_failed",
+                "stage": "export",
+                "reason_code": type(caught_operation_failure).__name__,
+                "request_id": None,
+            },
         )
     finally:
-        with runtime._plans_lock:
-            runtime._export_jobs.pop(operation_id, None)
-        if export_directory is not None and stage_identity is not None:
+        with media_runtime_service._media_state_lock:
+            media_runtime_service._export_targets_by_operation.pop(media_operation_id, None)
+        if temporary_export_directory is not None and export_directory_identity is not None:
             try:
-                media_identity.assert_directory_identity(export_directory, stage_identity)
-                media_identity.verify_directory_manifest(export_directory, staged_files)
-                for name, identity in staged_files.items():
-                    path = export_directory / name
-                    media_identity.assert_file_identity(path, identity)
-                    path.unlink()
-                export_directory.rmdir()
+                media_file_identity_codec.assert_directory_identity(temporary_export_directory, export_directory_identity)
+                media_file_identity_codec.verify_directory_manifest(temporary_export_directory, staged_files_by_name)
+                for media_asset_name, media_file_identity in staged_files_by_name.items():
+                    managed_file_path = temporary_export_directory / media_asset_name
+                    media_file_identity_codec.assert_file_identity(managed_file_path, media_file_identity)
+                    managed_file_path.unlink()
+                temporary_export_directory.rmdir()
             except (OSError, ValueError):
-                _mark_cleanup_pending(runtime, operation_id)
+                _mark_cleanup_pending(media_runtime_service, media_operation_id)
 
 
-def _assert_export_target(runtime: MediaRuntime, target: _ExportTarget) -> None:
-    directory = resolve_checked_path(target.directory)
-    info = directory.lstat()
-    if (info.st_dev, info.st_ino) != (target.device, target.inode) or not directory.is_dir() or not os.access(directory, os.W_OK):
+def _assert_export_target(media_runtime_service: MediaLibraryService, operation_target_value: _ExportDirectoryToken) -> None:
+    """Reject a destination when its directory identity or writability changed.
+
+    Args:
+        media_runtime_service: Runtime owning managed storage boundaries.
+        operation_target_value: Authorized destination whose live state is checked.
+
+    Raises:
+        AstroPhotoError: If the destination no longer matches the authorized identity.
+    """
+    asset_directory_path = resolve_checked_path(operation_target_value.export_target_dir)
+    directory_stat_record = asset_directory_path.lstat()
+    if (
+        (directory_stat_record.st_dev, directory_stat_record.st_ino)
+        != (operation_target_value.directory_device_id, operation_target_value.directory_inode_number)
+        or not asset_directory_path.is_dir()
+        or not os.access(asset_directory_path, os.W_OK)
+    ):
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_destination_changed"})
 
 
-def _export_directory_name(asset_name: str, operation_id: int) -> str:
-    suffix = f" ({operation_id})"
-    budget = 240 - len(suffix.encode("utf-16-le")) // 2
-    prefix: list[str] = []
-    used = 0
-    for character in asset_name:
-        units = len(character.encode("utf-16-le")) // 2
-        if used + units > budget:
+def _export_directory_name(media_asset_name: str, media_operation_id: int) -> str:
+    """Build a safe unique export directory name within the UTF-16 name limit.
+
+    Args:
+        media_asset_name: Asset name used as the directory prefix.
+        media_operation_id: Operation identifier appended for uniqueness.
+
+    Returns:
+        Validated export directory name with the operation suffix.
+    """
+    export_name_suffix = f" ({media_operation_id})"
+    available_name_unit_count = 240 - len(export_name_suffix.encode("utf-16-le")) // 2
+    exported_name_characters: list[str] = []
+    used_name_unit_count = 0
+    for asset_name_character in media_asset_name:
+        operation_unit_indices = len(asset_name_character.encode("utf-16-le")) // 2
+        if used_name_unit_count + operation_unit_indices > available_name_unit_count:
             break
-        prefix.append(character)
-        used += units
-    safe_prefix = "".join(prefix).rstrip(" .") or "Asset"
-    return validate_storage_filename(safe_prefix + suffix)
+        exported_name_characters.append(asset_name_character)
+        used_name_unit_count += operation_unit_indices
+    safe_export_name_prefix = "".join(exported_name_characters).rstrip(" .") or "Asset"
+    return validate_storage_filename(safe_export_name_prefix + export_name_suffix)

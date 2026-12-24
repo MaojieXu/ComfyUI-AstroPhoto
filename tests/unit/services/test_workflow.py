@@ -4,66 +4,99 @@ from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
 
 from astrophoto.schemas.workflow import Close, Page, Reply
-from astrophoto.services.workflow import WorkflowBridge
+from astrophoto.services.workflow import WorkflowClientRouterService
 
 
 def test_route_only_to_one_online_page_and_match_reply():
-    sent = Queue()
-    online = {"a", "b"}
-    bridge = WorkflowBridge(lambda event, msg, sid: sent.put((msg, sid)), online.__contains__)
-    for sid in sorted(online):
-        bridge.register(sid)
-    selection = bridge.call("list_canvas", Page())
-    assert selection.error == "SELECT_CLIENT"
-    first, second = selection.data["clients"]
-    assert 0 < first < second
-    assert sent.empty()
-    with ThreadPoolExecutor() as worker:
-        pending = worker.submit(bridge.call, "list_canvas", Page(client_id=first))
-        msg, sid = sent.get(timeout=2)
-        assert sid == "a" and msg["arguments"] == {}
-        bridge.reply(Reply.model_validate({"client_id": "b", "request_id": msg["request_id"], "result": {"ok": True}}))
-        assert not pending.done()
-        bridge.close()
-        assert pending.result(timeout=1).error == "RESULT_UNCONFIRMED"
+    sent_message_queue = Queue()
+    connected_client_ids = {"a", "b"}
+    workflow_client_bridge = WorkflowClientRouterService(
+        lambda workflow_event_name, workflow_request_payload, workflow_client_id: sent_message_queue.put(
+            (workflow_request_payload, workflow_client_id)
+        ),
+        connected_client_ids.__contains__,
+    )
+    for workflow_client_id in sorted(connected_client_ids):
+        workflow_client_bridge.register_workflow_client(workflow_client_id)
+    page_selection_result = workflow_client_bridge.dispatch_workflow_request("list_canvas", Page())
+    assert page_selection_result.error == "SELECT_CLIENT"
+    first_page_id, second_page_id = page_selection_result.data["clients"]
+    assert 0 < first_page_id < second_page_id
+    assert sent_message_queue.empty()
+    with ThreadPoolExecutor() as workflow_call_executor:
+        pending_workflow_future = workflow_call_executor.submit(
+            workflow_client_bridge.dispatch_workflow_request, "list_canvas", Page(client_id=first_page_id)
+        )
+        workflow_request_payload, workflow_client_id = sent_message_queue.get(timeout=2)
+        assert workflow_client_id == "a" and workflow_request_payload["arguments"] == {}
+        workflow_client_bridge.receive_workflow_reply(
+            Reply.model_validate({"client_id": "b", "request_id": workflow_request_payload["request_id"], "result": {"ok": True}})
+        )
+        assert not pending_workflow_future.done()
+        workflow_client_bridge.close_workflow_bridge()
+        assert pending_workflow_future.result(timeout=1).error == "RESULT_UNCONFIRMED"
 
 
 def test_restart_rejects_old_page_and_canvas_before_dispatch(monkeypatch):
-    starts = iter((100, 200))
-    monkeypatch.setattr("astrophoto.services.workflow.randbits", lambda bits: next(starts))
-    sent = []
+    host_identity_seeds = iter((100, 200))
+    monkeypatch.setattr("astrophoto.services.workflow.randbits", lambda random_bit_count: next(host_identity_seeds))
+    sent_workflow_messages = []
 
-    def start(native):
-        """Start a fresh workflow binding for the simulated page."""
+    def start_workflow_bridge(native_canvas_id):
+        """Simulate a fresh page registration after a host restart.
 
-        def send(event, message, sid):
-            """Record dispatches to the simulated page."""
-            sent.append(message["operation"])
-            result = {"ok": True, "data": {"workflows": [{"canvas_id": native}]}}
-            bridge.reply(Reply.model_validate({"client_id": sid, "request_id": message["request_id"], "result": result}))
+        Args:
+            native_canvas_id: Canvas identifier used internally by the client.
+        """
 
-        bridge = WorkflowBridge(send, lambda sid: True)
-        bridge.register("page")
-        canvas = bridge.call("list_canvas", Page()).data["workflows"][0]["canvas_id"]
-        return bridge, canvas
+        def send_workflow_message(workflow_event_name, workflow_request_payload, workflow_client_id):
+            """Record one dispatch and return its canvas identifier.
 
-    old, old_canvas = start(7)
-    old.register("second")
-    old_page = old.call("list_canvas", Page()).data["clients"][0]
-    old.close()
+            Args:
+                workflow_event_name: Transport event name.
+                workflow_request_payload: Command and request identifier.
+                workflow_client_id: Client chosen by the bridge.
+            """
+            sent_workflow_messages.append(workflow_request_payload["operation"])
+            workflow_reply_payload = {"ok": True, "data": {"workflows": [{"canvas_id": native_canvas_id}]}}
+            workflow_client_bridge.receive_workflow_reply(
+                Reply.model_validate(
+                    {
+                        "client_id": workflow_client_id,
+                        "request_id": workflow_request_payload["request_id"],
+                        "result": workflow_reply_payload,
+                    }
+                )
+            )
 
-    current, canvas = start(8)
-    sent.clear()
-    assert current.call("list_canvas", Page(client_id=old_page)).error == "SELECT_CLIENT"
-    assert current.call("close_workflow", Close(canvas_id=old_canvas, discard_changes=True)).error == "CANVAS_NOT_FOUND"
-    assert not sent
-    assert current.call("list_canvas", Page()).data["workflows"] == [{"canvas_id": canvas}]
+        workflow_client_bridge = WorkflowClientRouterService(send_workflow_message, lambda workflow_client_id: True)
+        workflow_client_bridge.register_workflow_client("page")
+        assigned_canvas_id = workflow_client_bridge.dispatch_workflow_request("list_canvas", Page()).data["workflows"][0]["canvas_id"]
+        return workflow_client_bridge, assigned_canvas_id
+
+    previous_workflow_bridge, previous_canvas_id = start_workflow_bridge(7)
+    previous_workflow_bridge.register_workflow_client("second")
+    previous_page_id = previous_workflow_bridge.dispatch_workflow_request("list_canvas", Page()).data["clients"][0]
+    previous_workflow_bridge.close_workflow_bridge()
+
+    current_workflow_bridge, assigned_canvas_id = start_workflow_bridge(8)
+    sent_workflow_messages.clear()
+    assert current_workflow_bridge.dispatch_workflow_request("list_canvas", Page(client_id=previous_page_id)).error == "SELECT_CLIENT"
+    assert (
+        current_workflow_bridge.dispatch_workflow_request("close_workflow", Close(canvas_id=previous_canvas_id, discard_changes=True)).error
+        == "CANVAS_NOT_FOUND"
+    )
+    assert not sent_workflow_messages
+    assert current_workflow_bridge.dispatch_workflow_request("list_canvas", Page()).data["workflows"] == [{"canvas_id": assigned_canvas_id}]
 
 
 def test_timeout_never_replays(monkeypatch):
     monkeypatch.setattr("astrophoto.services.workflow.WORKFLOW_TIMEOUT_SECONDS", 0)
-    sent = []
-    bridge = WorkflowBridge(lambda event, msg, sid: sent.append(msg), lambda sid: True)
-    bridge.register("a")
-    assert bridge.call("create_workflow", Page()).error == "RESULT_UNCONFIRMED"
-    assert len(sent) == 1
+    sent_workflow_messages = []
+    workflow_client_bridge = WorkflowClientRouterService(
+        lambda workflow_event_name, workflow_request_payload, workflow_client_id: sent_workflow_messages.append(workflow_request_payload),
+        lambda workflow_client_id: True,
+    )
+    workflow_client_bridge.register_workflow_client("a")
+    assert workflow_client_bridge.dispatch_workflow_request("create_workflow", Page()).error == "RESULT_UNCONFIRMED"
+    assert len(sent_workflow_messages) == 1

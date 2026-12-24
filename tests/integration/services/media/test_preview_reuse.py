@@ -1,3 +1,5 @@
+"""Verify import preview selection reuses plans and rejects stale sources."""
+
 import pytest
 from PIL import Image
 from tests.support.media import create_asset_file, uploaded
@@ -5,72 +7,135 @@ from tests.support.media import create_asset_file, uploaded
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.media import MediaImportInput
 from astrophoto.services.media import decoding
-from astrophoto.services.media.imports.preview import preview, revoke_plan
-from astrophoto.services.media.imports.uploads import release_uploads
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview, cancel_import_plan
+from astrophoto.services.media.imports.uploads import release_unclaimed_uploads
 from astrophoto.storage.media.uploads import resolve_upload_path
 
 
-def test_selection_reuses_original_indices_and_requires_confirmation_after_reprobe(make_media, tmp_path, monkeypatch):
-    runtime, _ = make_media()
-    directory = tmp_path / "inputs"
-    directory.mkdir()
-    paths = [directory / name for name in ("a.txt", "b.png", "c.png")]
-    for path in paths:
-        Image.new("L", (2, 2)).save(path, format="PNG")
-    (directory / "d.txt").write_text("ignore me")
-    calls = []
-    probe = decoding.probe
+def test_selection_reuses_original_indices_and_requires_confirmation_after_reprobe(media_runtime_factory, tmp_path, monkeypatch):
+    media_runtime_service, _ = media_runtime_factory()
+    test_directory_path = tmp_path / "inputs"
+    test_directory_path.mkdir()
+    source_file_paths = [test_directory_path / preview_name_value for preview_name_value in ("a.txt", "b.png", "c.png")]
+    for media_file_path in source_file_paths:
+        Image.new("L", (2, 2)).save(media_file_path, format="PNG")
+    (test_directory_path / "d.txt").write_text("ignore me")
+    probe_call_paths = []
+    probe_media_input = decoding.probe_media_input
 
-    def observe(path, *args, **kwargs):
-        calls.append(path.name)
-        return probe(path, *args, **kwargs)
+    def record_media_probe(media_file_path, *operation_call_arguments, **probe_keyword_options):
+        """Record one probe call and delegate to the real media probe.
 
-    monkeypatch.setattr(decoding, "probe", observe)
-    first = preview(runtime, MediaImportInput(media_type="image", source={"kind": "host_directory", "directory": str(directory)}))
-    assert first.allowed and first.ignored_count == 1
-    assert first.items[0].name == "a.txt" and first.items[0].source_format == "png"
-    calls.clear()
+        Args:
+            media_file_path: Candidate media path being probed.
+            operation_call_arguments: Positional arguments forwarded to the probe.
+            probe_keyword_options: Keyword options forwarded to the probe.
+        """
+        probe_call_paths.append(media_file_path.name)
+        return probe_media_input(media_file_path, *operation_call_arguments, **probe_keyword_options)
 
-    def revise(plan, indices, **options):
-        selection = {"kind": "plan", "preview_id": plan.preview_id, "indices": indices}
-        return preview(runtime, MediaImportInput(media_type="image", source=selection, **options))
+    monkeypatch.setattr(decoding, "probe_media_input", record_media_probe)
+    first_preview_frame = build_import_preview(
+        media_runtime_service,
+        MediaImportInput(media_type="image", source={"kind": "host_directory", "directory": str(test_directory_path)}),
+    )
+    assert first_preview_frame.allowed and first_preview_frame.ignored_count == 1
+    assert first_preview_frame.items[0].name == "a.txt" and first_preview_frame.items[0].source_format == "png"
+    probe_call_paths.clear()
 
-    second = revise(first, [2, 0], notes="updated")
-    assert [item.source_index for item in second.items] == [2, 0]
-    assert not calls
-    Image.new("RGB", (8, 8)).save(paths[2])
-    changed = revise(second, [2, 0])
-    assert not changed.allowed and changed.items[0].blockers == ["source_changed"]
-    assert changed.items[0].pixel_representation == "rgb"
-    confirmed = revise(changed, [2], name="renamed")
-    assert confirmed.allowed and confirmed.items[0].asset_name == "renamed"
-    assert calls == ["c.png"]
+    def update_preview_plan(import_preview_plan, pixel_index_grid, **preview_request_options):
+        """Select plan indices with caller-supplied preview edits.
+
+        Args:
+            import_preview_plan: Existing preview plan whose indices are selected.
+            pixel_index_grid: Selected preview item indices.
+            preview_request_options: Additional preview request fields.
+        """
+        preview_selection_request = {"kind": "plan", "preview_id": import_preview_plan.preview_id, "indices": pixel_index_grid}
+        return build_import_preview(
+            media_runtime_service, MediaImportInput(media_type="image", source=preview_selection_request, **preview_request_options)
+        )
+
+    second_preview_frame = update_preview_plan(first_preview_frame, [2, 0], notes="updated")
+    assert [media_item_record.source_index for media_item_record in second_preview_frame.items] == [2, 0]
+    assert not probe_call_paths
+    Image.new("RGB", (8, 8)).save(source_file_paths[2])
+    revised_preview_plan = update_preview_plan(second_preview_frame, [2, 0])
+    assert not revised_preview_plan.allowed and revised_preview_plan.items[0].blockers == ["source_changed"]
+    assert revised_preview_plan.items[0].pixel_representation == "rgb"
+    confirmed_preview_plan = update_preview_plan(revised_preview_plan, [2], name="renamed")
+    assert confirmed_preview_plan.allowed and confirmed_preview_plan.items[0].asset_name == "renamed"
+    assert probe_call_paths == ["c.png"]
 
 
-def test_library_reuses_registered_fields_but_checks_physical_identity(make_media, isolated_transaction_manager, monkeypatch):
-    runtime, _ = make_media()
-    aid, _, version = create_asset_file(isolated_transaction_manager, runtime.files)
-    monkeypatch.setattr(decoding, "probe", lambda *args, **kwargs: pytest.fail("Library copy must use registered fields"))
-    source = {"kind": "images", "items": [{"asset_id": aid, "expected_version": version}]}
-    plan = preview(runtime, MediaImportInput(media_type="sequence", source=source))
-    assert plan.allowed and plan.items[0].action == "copy" and plan.items[0].source_bit_depth == 16
-    (runtime.files.resolve_asset_directory("image", "Source") / "source.fit").write_bytes(b"replaced")
-    with pytest.raises(AstroPhotoError) as exc:
-        preview(runtime, MediaImportInput(media_type="sequence", source={"kind": "plan", "preview_id": plan.preview_id, "indices": [0]}))
-    assert exc.value.details["reason"] == "managed_file_changed"
+def test_library_reuses_registered_fields_but_checks_physical_identity(media_runtime_factory, isolated_transaction_manager, monkeypatch):
+    media_runtime_service, _ = media_runtime_factory()
+    media_asset_identifier, _, asset_row_version = create_asset_file(
+        isolated_transaction_manager, media_runtime_service.managed_media_paths
+    )
+    monkeypatch.setattr(
+        decoding,
+        "probe_media_input",
+        lambda *operation_call_arguments, **probe_keyword_options: pytest.fail("Library copy must use registered fields"),
+    )
+    import_preview_plan = build_import_preview(
+        media_runtime_service,
+        MediaImportInput(
+            media_type="sequence",
+            source={"kind": "images", "items": [{"asset_id": media_asset_identifier, "expected_version": asset_row_version}]},
+        ),
+    )
+    assert (
+        import_preview_plan.allowed
+        and import_preview_plan.items[0].action == "copy"
+        and import_preview_plan.items[0].source_bit_depth == 16
+    )
+    (media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit").write_bytes(b"replaced")
+    with pytest.raises(AstroPhotoError) as captured_exception_error:
+        build_import_preview(
+            media_runtime_service,
+            MediaImportInput(media_type="sequence", source={"kind": "plan", "preview_id": import_preview_plan.preview_id, "indices": [0]}),
+        )
+    assert captured_exception_error.value.details["reason"] == "managed_file_changed"
 
 
-def test_replaced_upload_is_neither_admitted_nor_removed(make_media, fits_probe):
-    runtime, _ = make_media()
-    data = uploaded(runtime, 1)
-    plan = preview(runtime, data)
-    uid = data.source.items[0].upload_id
-    path = resolve_upload_path(runtime.files, uid)
-    path.write_bytes(b"changed")
+def test_replaced_upload_is_neither_admitted_nor_removed(media_runtime_factory, fixture_fits_probe):
+    media_runtime_service, _ = media_runtime_factory()
+    media_import_input = uploaded(media_runtime_service, 1)
+    import_preview_plan = build_import_preview(media_runtime_service, media_import_input)
+    uploaded_file_identifier = media_import_input.source.items[0].upload_id
+    media_file_path = resolve_upload_path(media_runtime_service.managed_media_paths, uploaded_file_identifier)
+    media_file_path.write_bytes(b"changed")
     with pytest.raises(AstroPhotoError):
-        preview(runtime, data)
+        build_import_preview(media_runtime_service, media_import_input)
     with pytest.raises(AstroPhotoError):
-        preview(runtime, MediaImportInput(media_type="image", source={"kind": "plan", "preview_id": plan.preview_id, "indices": [0]}))
-    revoke_plan(runtime, plan.preview_id, caller_scope="workbench")
-    release_uploads(runtime, {uid})
-    assert path.read_bytes() == b"changed"
+        build_import_preview(
+            media_runtime_service,
+            MediaImportInput(media_type="image", source={"kind": "plan", "preview_id": import_preview_plan.preview_id, "indices": [0]}),
+        )
+    cancel_import_plan(media_runtime_service, import_preview_plan.preview_id, operation_caller_scope="workbench")
+    release_unclaimed_uploads(media_runtime_service, {uploaded_file_identifier})
+    assert media_file_path.read_bytes() == b"changed"
+
+
+def test_preview_settings_change_invalidates_conversion_plan(media_runtime_factory, tmp_path):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    source_file_path = tmp_path / "settings.png"
+    Image.new("L", (4, 4)).save(source_file_path)
+    import_preview_plan = build_import_preview(
+        media_runtime_service,
+        MediaImportInput(media_type="image", source={"kind": "host_paths", "paths": [str(source_file_path)]}),
+    )
+    assert import_preview_plan.allowed and import_preview_plan.items[0].action == "to_fits"
+
+    media_runtime_service.apply_media_settings(
+        media_runtime_service.media_runtime_settings.model_copy(
+            update={"max_decoded_bytes": media_runtime_service.media_runtime_settings.max_decoded_bytes + 1}
+        )
+    )
+
+    with pytest.raises(AstroPhotoError) as invalidated_preview_error:
+        commit_import_plan(media_runtime_service, import_preview_plan.preview_id, "settings-changed")
+    assert invalidated_preview_error.value.details == {"reason": "import_settings_changed"}
+    assert not media_operation_runner.media_jobs_by_id

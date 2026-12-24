@@ -21,7 +21,7 @@ from tests.performance.support.scenario import Scenario, ScenarioContext
 
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto.services.media.decoding.ser import HEADER as SER_FILE_HEADER
+from astrophoto.services.media.decoding.ser import SER_HEADER_FORMAT as SER_FILE_HEADER
 
 from .import_profile import assert_import_plan_total
 
@@ -370,14 +370,14 @@ def _read_published_product_file(isolated_benchmark_media: IsolatedMedia) -> tup
                 ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id,
             )
         ).one()
-        managed_relative_key = isolated_benchmark_media.runtime.files.build_asset_relative_key(
+        managed_relative_key = isolated_benchmark_media.runtime.managed_media_paths.build_asset_relative_key(
             import_media_type,
             media_asset_name,
             managed_file_stored_name,
         )
         return (
             media_asset_name,
-            isolated_benchmark_media.runtime.files.resolve_managed_file_path(managed_relative_key),
+            isolated_benchmark_media.runtime.managed_media_paths.resolve_managed_file_path(managed_relative_key),
             int(managed_file_size_bytes),
         )
 
@@ -640,10 +640,10 @@ def _run_rejected_format_import(
                     Returns:
                         The blocked preview plan produced by the import preview service.
                     """
-                    from astrophoto.services.media.imports.preview import preview
+                    from astrophoto.services.media.imports.preview import build_import_preview
 
                     preview_start_seconds = time.perf_counter()
-                    import_preview_plan = preview(
+                    import_preview_plan = build_import_preview(
                         isolated_benchmark_media.runtime,
                         import_media_request,
                     )

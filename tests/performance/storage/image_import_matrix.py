@@ -305,12 +305,12 @@ def _verify_fits_import_products(
         assert managed_file_bit_depth == 16
         assert managed_file_sample_type == "uint16"
         assert managed_file_size_bytes == expected_fits_file_bytes
-        managed_relative_key = isolated_benchmark_media.runtime.files.build_asset_relative_key(
+        managed_relative_key = isolated_benchmark_media.runtime.managed_media_paths.build_asset_relative_key(
             media_asset_type,
             media_asset_name,
             managed_file_stored_name,
         )
-        managed_file_path = isolated_benchmark_media.runtime.files.resolve_managed_file_path(managed_relative_key)
+        managed_file_path = isolated_benchmark_media.runtime.managed_media_paths.resolve_managed_file_path(managed_relative_key)
         assert managed_file_path.stat().st_size == expected_fits_file_bytes
         if not is_full_pixel_check:
             continue

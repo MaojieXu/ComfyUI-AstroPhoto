@@ -1,3 +1,5 @@
+"""Integration coverage for append checkpoints, rollback, and startup recovery."""
+
 from threading import Event
 from unittest.mock import patch
 
@@ -10,117 +12,170 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.media_operations import MediaOperationItemRecord
 from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput
 from astrophoto.services.media.imports import append
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.receipts import import_receipt, operation_detail
-from astrophoto.services.media.recovery.startup import recover_startup
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview
+from astrophoto.services.media.receipts import read_import_receipt, read_operation_detail
+from astrophoto.services.media.recovery.startup import recover_startup_operations
+from astrophoto.services.media.runner import MediaOperationControlState
 from astrophoto.storage.media import publication, reading
 
 
 @pytest.fixture
-def queued_append(make_media, isolated_transaction_manager, tmp_path, fits_probe, request):
-    count, batch_size = getattr(request, "param", (5, 2))
-    service, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=batch_size))
-    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files, media_type="sequence")
-    sources = [tmp_path / f"extra{i}.fit" for i in range(count)]
-    for source in sources:
-        source.write_bytes(b"FITS-CONTENT")
-    plan = preview(
-        service,
+def queued_append_scenario(media_runtime_factory, isolated_transaction_manager, tmp_path, fixture_fits_probe, request):
+    """Prepare an append operation with parameterized item count and checkpoint size.
+
+    Args:
+        media_runtime_factory: Factory creating an isolated runtime and inline operation runner.
+        isolated_transaction_manager: Isolated database manager shared by the test runtime.
+        tmp_path: Pytest temporary filesystem directory.
+        fixture_fits_probe: Fixture replacing FITS probing with deterministic metadata.
+        request: Pytest request exposing the active indirect parameter.
+    """
+    item_record_count, checkpoint_batch_count = getattr(request, "param", (5, 2))
+    library_media_runtime, media_operation_runner = media_runtime_factory(
+        RuntimeMediaSettings(import_checkpoint_files=checkpoint_batch_count)
+    )
+    media_asset_id, _, asset_row_version = create_asset_file(
+        isolated_transaction_manager, library_media_runtime.managed_media_paths, media_type="sequence"
+    )
+    source_file_paths = [tmp_path / f"extra{i}.fit" for i in range(item_record_count)]
+    for source_file_path in source_file_paths:
+        source_file_path.write_bytes(b"FITS-CONTENT")
+    import_plan_snapshot = build_import_preview(
+        library_media_runtime,
         MediaImportInput(
             media_type="sequence",
-            source=HostPathsSource(kind="host_paths", paths=[str(path) for path in sources]),
-            append_to=AppendTarget(asset_id=asset_id, expected_version=version),
+            source=HostPathsSource(kind="host_paths", paths=[str(source_file_path) for source_file_path in source_file_paths]),
+            append_to=AppendTarget(asset_id=media_asset_id, expected_version=asset_row_version),
             order="explicit",
         ),
     )
-    op = commit(service, plan.preview_id, "checkpoint-append").operation_id
-    return service, runner.jobs[op], op, asset_id, version
+    media_operation_id = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "checkpoint-append").operation_id
+    return (
+        library_media_runtime,
+        media_operation_runner.media_jobs_by_id[media_operation_id],
+        media_operation_id,
+        media_asset_id,
+        asset_row_version,
+    )
 
 
-@pytest.mark.parametrize(("queued_append", "count", "batches"), [((5, 2), 5, 3), ((64, 64), 64, 1)], indirect=["queued_append"])
-def test_append_writes_three_checkpoints_per_batch_and_registers_once(queued_append, isolated_transaction_manager, count, batches):
-    service, job, op, asset_id, version = queued_append
+@pytest.mark.parametrize(
+    ("queued_append_scenario", "item_record_count", "checkpoint_batch_count"),
+    [((5, 2), 5, 3), ((64, 64), 64, 1)],
+    indirect=["queued_append_scenario"],
+)
+def test_append_writes_three_checkpoints_per_batch_and_registers_once(
+    queued_append_scenario, isolated_transaction_manager, item_record_count, checkpoint_batch_count
+):
+    """Verify that append writes three checkpoints per batch and registers once."""
+    library_media_runtime, media_operation_job, media_operation_id, media_asset_id, asset_row_version = queued_append_scenario
     with (
         patch.object(
             isolated_transaction_manager, "open_write_transaction", wraps=isolated_transaction_manager.open_write_transaction
-        ) as writes,
-        patch.object(reading, "list_asset_entries", wraps=reading.list_asset_entries) as scans,
+        ) as recorded_write_transactions,
+        patch.object(reading, "list_asset_entries", wraps=reading.list_asset_entries) as recorded_manifest_scans,
     ):
-        job(OperationControl(Event(), Event()))
-    receipt = import_receipt(service, op)
-    assert receipt.added_count == count
-    assert receipt.file_count == count + 1
-    assert service.assets.get(asset_id).row_version == version + 1
-    assert writes.call_count == 3 * batches + 2  # Atomic registration and task completion.
-    assert scans.call_count == 2
+        media_operation_job(MediaOperationControlState(Event(), Event()))
+    media_operation_receipt = read_import_receipt(library_media_runtime, media_operation_id)
+    assert media_operation_receipt.added_count == item_record_count
+    assert media_operation_receipt.file_count == item_record_count + 1
+    assert library_media_runtime.asset_record_service.read_asset_detail(media_asset_id).row_version == asset_row_version + 1
+    assert recorded_write_transactions.call_count == 3 * checkpoint_batch_count + 2  # Atomic registration and task completion.
+    assert recorded_manifest_scans.call_count == 2
 
 
-def test_registration_failure_after_flush_rolls_back_all_batches(queued_append):
-    service, job, op, asset_id, version = queued_append
-    with patch.object(append, "append_asset_sources", side_effect=ValueError("registration failed")) as register:
-        job(OperationControl(Event(), Event()))
-    register.assert_called_once()
-    assert import_receipt(service, op).status == "failed"
-    assert not operation_detail(service, op).cleanup_pending
-    detail = service.assets.get(asset_id)
-    assert detail.file_count == 1 and detail.row_version == version
-    assert {path.name for path in service.files.resolve_asset_directory("sequence", "Source").iterdir()} == {"source.fit"}
+def test_registration_failure_after_flush_rolls_back_all_batches(queued_append_scenario):
+    """Verify that registration failure after flush rolls back all batches."""
+    library_media_runtime, media_operation_job, media_operation_id, media_asset_id, asset_row_version = queued_append_scenario
+    with patch.object(append, "append_asset_sources", side_effect=ValueError("registration failed")) as register_published_images:
+        media_operation_job(MediaOperationControlState(Event(), Event()))
+    register_published_images.assert_called_once()
+    assert read_import_receipt(library_media_runtime, media_operation_id).status == "failed"
+    assert not read_operation_detail(library_media_runtime, media_operation_id).cleanup_pending
+    asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(media_asset_id)
+    assert asset_detail_snapshot.file_count == 1 and asset_detail_snapshot.row_version == asset_row_version
+    assert {
+        stored_file_path.name
+        for stored_file_path in library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Source").iterdir()
+    } == {"source.fit"}
 
 
-@pytest.mark.parametrize("failure", ["ordinary", "interruption", "replacement"])
-def test_failure_after_rename_before_publication_checkpoint(queued_append, isolated_transaction_manager, failure):
-    service, job, op, asset_id, version = queued_append
-    directory = service.files.resolve_asset_directory("sequence", "Source")
-    publish = publication.publish_staged_file
+@pytest.mark.parametrize("failure_scenario_kind", ["ordinary", "interruption", "replacement"])
+def test_failure_after_rename_before_publication_checkpoint(queued_append_scenario, isolated_transaction_manager, failure_scenario_kind):
+    """Verify that failure after rename before publication checkpoint."""
+    library_media_runtime, media_operation_job, media_operation_id, media_asset_id, asset_row_version = queued_append_scenario
+    asset_storage_directory = library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Source")
+    publication_stage_function = publication.publish_staged_file
 
-    def interrupt(*args, **kwargs):
-        published = publish(*args, **kwargs)
-        if published.stored_media_filename == "extra2.fit":
-            if failure == "ordinary":
+    def emit_publication_interrupt(*publication_positional_arguments, **publication_keyword_arguments):
+        """Delegate publication and then raise the interruption selected by the test.
+
+        Args:
+            *publication_positional_arguments: Positional arguments forwarded to the wrapped publication.
+            **publication_keyword_arguments: Keyword arguments forwarded to the wrapped publication.
+        """
+        published_media_file = publication_stage_function(*publication_positional_arguments, **publication_keyword_arguments)
+        if published_media_file.stored_media_filename == "extra2.fit":
+            if failure_scenario_kind == "ordinary":
                 raise OSError("lost publication return")
             raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
-        return published
+        return published_media_file
 
-    with patch.object(publication, "publish_staged_file", interrupt):
-        job(OperationControl(Event(), Event()))
-    expected = {"source.fit"}
-    if failure != "ordinary":
-        with isolated_transaction_manager.open_read_session() as session:
-            item = session.get(MediaOperationItemRecord, (op, 2))
-            assert item.media_operation_item_stage == "staged"
-            assert item.operation_item_receipt["relative_key"] == service.files.build_asset_relative_key("sequence", "Source", "extra2.fit")
+    with patch.object(publication, "publish_staged_file", emit_publication_interrupt):
+        media_operation_job(MediaOperationControlState(Event(), Event()))
+    expected_directory_names = {"source.fit"}
+    if failure_scenario_kind != "ordinary":
+        with isolated_transaction_manager.open_read_session() as database_read_session:
+            operation_work_item = database_read_session.get(MediaOperationItemRecord, (media_operation_id, 2))
+            assert operation_work_item.media_operation_item_stage == "staged"
+            assert operation_work_item.operation_item_receipt[
+                "relative_key"
+            ] == library_media_runtime.managed_media_paths.build_asset_relative_key("sequence", "Source", "extra2.fit")
             assert (
-                item.operation_item_receipt["fingerprint"]
-                == reading.read_managed_file_identity(service.files, item.operation_item_receipt["relative_key"]).encode_file_identity()
+                operation_work_item.operation_item_receipt["fingerprint"]
+                == reading.read_managed_file_identity(
+                    library_media_runtime.managed_media_paths, operation_work_item.operation_item_receipt["relative_key"]
+                ).encode_file_identity()
             )
-        if failure == "replacement":
-            replacement = directory / "extra0.fit"
-            replacement.write_bytes(b"replacement")
-            expected.add(replacement.name)
-        recover_startup(service)
-        assert operation_detail(service, op).cleanup_pending == (failure == "replacement")
-        if failure == "replacement":
-            assert replacement.read_bytes() == b"replacement"
+        if failure_scenario_kind == "replacement":
+            replacement_file_path = asset_storage_directory / "extra0.fit"
+            replacement_file_path.write_bytes(b"replacement")
+            expected_directory_names.add(replacement_file_path.name)
+        recover_startup_operations(library_media_runtime)
+        assert read_operation_detail(library_media_runtime, media_operation_id).cleanup_pending == (failure_scenario_kind == "replacement")
+        if failure_scenario_kind == "replacement":
+            assert replacement_file_path.read_bytes() == b"replacement"
     else:
-        assert import_receipt(service, op).status == "failed"
-    assert {path.name for path in directory.iterdir()} == expected
-    detail = service.assets.get(asset_id)
-    assert detail.file_count == 1 and detail.row_version == version
+        assert read_import_receipt(library_media_runtime, media_operation_id).status == "failed"
+    assert {directory_entry_path.name for directory_entry_path in asset_storage_directory.iterdir()} == expected_directory_names
+    asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(media_asset_id)
+    assert asset_detail_snapshot.file_count == 1 and asset_detail_snapshot.row_version == asset_row_version
 
 
-def test_recovery_preserves_stage_without_checkpointed_identity(queued_append):
-    service, job, op, _, _ = queued_append
-    prepare = append.prepare_file
-    staged = []
+def test_recovery_preserves_stage_without_checkpointed_identity(queued_append_scenario):
+    """Verify that recovery preserves stage without checkpointed identity."""
+    library_media_runtime, media_operation_job, media_operation_id, _, _ = queued_append_scenario
+    import_file_preparation_callable = append.prepare_import_file
+    staged_media_file_records = []
 
-    def interrupt(*args, **kwargs):
-        staged.append(prepare(*args, **kwargs)[0])
+    def emit_interrupt_after_prepare(*prepare_positional_arguments, **prepare_keyword_arguments):
+        """Record a staged file and raise an unconfirmed error before publication.
+
+        Args:
+            *prepare_positional_arguments: Positional arguments forwarded to the wrapped file preparer.
+            **prepare_keyword_arguments: Keyword arguments forwarded to the wrapped file preparer.
+        """
+        staged_media_file_records.append(import_file_preparation_callable(*prepare_positional_arguments, **prepare_keyword_arguments)[0])
         raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
 
-    with patch.object(append, "prepare_file", interrupt):
-        job(OperationControl(Event(), Event()))
-    recover_startup(service)
-    assert operation_detail(service, op).cleanup_pending
-    assert service.files.resolve_operation_stage_path(staged[0].storage_relative_key).read_bytes() == b"FITS-CONTENT"
+    with patch.object(append, "prepare_import_file", emit_interrupt_after_prepare):
+        media_operation_job(MediaOperationControlState(Event(), Event()))
+    recover_startup_operations(library_media_runtime)
+    assert read_operation_detail(library_media_runtime, media_operation_id).cleanup_pending
+    assert (
+        library_media_runtime.managed_media_paths.resolve_operation_stage_path(
+            staged_media_file_records[0].storage_relative_key
+        ).read_bytes()
+        == b"FITS-CONTENT"
+    )

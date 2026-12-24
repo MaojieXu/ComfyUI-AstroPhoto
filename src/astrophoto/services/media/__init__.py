@@ -1,5 +1,5 @@
 """Media operations for one verified library."""
 
-from .runtime import MediaRuntime
+from .runtime import MediaLibraryService
 
-__all__ = ["MediaRuntime"]
+__all__ = ["MediaLibraryService"]

@@ -22,9 +22,9 @@ from astrophoto.schemas.assets import AssetPatch, FramePatch
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto.schemas.equipment_common import DeleteInput
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
-from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
-from astrophoto.services.equipment.tokens import EquipmentTokens
+from astrophoto.services.equipment.tokens import EquipmentTokenCodec
 
 
 def _scope(trial):
@@ -124,8 +124,8 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             load={"operation": label},
             database=media.database,
         )
-        tokens = EquipmentTokens("bench", "bench")
-        equipment = EquipmentService(media.database, tokens)
+        tokens = EquipmentTokenCodec("bench", "bench")
+        equipment = EquipmentProfileService(media.database, tokens)
         setups = EquipmentSetupService(media.database, tokens)
         phases: dict[str, int | float] = {}
 
@@ -134,19 +134,19 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             def operation():
                 with _scope(trial):
                     started = time.perf_counter()
-                    created = equipment.create(
+                    created = equipment.create_equipment_profile(
                         EquipmentCreate(name="Bench Camera", product_name="ASI", equipment_type="camera")
                     ).confirmed_write_result
                     phases["create_ms"] = (time.perf_counter() - started) * 1000
                     updated_at = time.perf_counter()
-                    updated = equipment.update(
+                    updated = equipment.update_equipment_profile(
                         created.id, EquipmentPatch(expected_version=created.row_version, notes="Bench")
                     ).confirmed_write_result
                     phases["update_ms"] = (time.perf_counter() - updated_at) * 1000
-                    impact = equipment.deletion_impact(created.id)
+                    impact = equipment.read_equipment_deletion_impact(created.id)
                     assert impact.allowed and impact.confirmation
                     deleted_at = time.perf_counter()
-                    equipment.delete(
+                    equipment.delete_equipment_profile(
                         created.id,
                         DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation),
                     )
@@ -166,30 +166,30 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
 
             def operation():
                 with _scope(trial):
-                    camera = equipment.create(
+                    camera = equipment.create_equipment_profile(
                         EquipmentCreate(name="Setup Camera", product_name="ASI", equipment_type="camera")
                     ).confirmed_write_result
-                    filter_device = equipment.create(
+                    filter_device = equipment.create_equipment_profile(
                         EquipmentCreate(name="Setup Filter", product_name="7nm", equipment_type="filter")
                     ).confirmed_write_result
                     started = time.perf_counter()
-                    created = setups.create(
+                    created = setups.create_setup_profile(
                         SetupCreate(name="Bench Setup", camera_id=camera.id, filter_ids=[filter_device.id])
                     ).confirmed_write_result
                     phases["create_ms"] = (time.perf_counter() - started) * 1000
-                    changed = setups.update(
+                    changed = setups.update_setup_profile(
                         created.id, SetupPatch(expected_version=created.row_version, notes="Bench")
                     ).confirmed_write_result
-                    impact = setups.deletion_impact(created.id)
+                    impact = setups.read_setup_deletion_impact(created.id)
                     assert impact.allowed
-                    setups.delete(
+                    setups.delete_setup_profile(
                         created.id,
                         DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation),
                     )
                     # The devices are no longer referenced by the deleted setup.
                     for device in (filter_device, camera):
-                        current = equipment.deletion_impact(device.id)
-                        equipment.delete(
+                        current = equipment.read_equipment_deletion_impact(device.id)
+                        equipment.delete_equipment_profile(
                             device.id,
                             DeleteInput(expected_version=current.row_version, confirmation=current.confirmation),
                         )
@@ -205,17 +205,17 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
 
         if label == "asset-edit":
             asset_id, _first, _second = _seed_asset(media, notifications)
-            service = media.runtime.assets
+            service = media.runtime.asset_record_service
 
             def operation():
                 with _scope(trial):
                     started = time.perf_counter()
-                    first = service.update(
+                    first = service.update_asset_details(
                         asset_id, AssetPatch(expected_version=1, notes="Edited", frame_type="flat")
                     ).confirmed_write_result
                     phases["first_update_ms"] = (time.perf_counter() - started) * 1000
                     second_started = time.perf_counter()
-                    second = service.update(
+                    second = service.update_asset_details(
                         asset_id,
                         AssetPatch(expected_version=first.row_version, is_calibrated=True, role="intermediate"),
                     ).confirmed_write_result
@@ -233,7 +233,7 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
 
         if label == "asset-frame-exclusion":
             asset_id, first, second = _seed_asset(media, notifications)
-            service = media.runtime.assets
+            service = media.runtime.asset_record_service
 
             def operation():
                 with _scope(trial):

@@ -3,95 +3,134 @@
 from __future__ import annotations
 
 from ....database.repositories.assets import get_asset_file, get_asset_record
-from ....database.repositories.media_operations import get_media_operation, list_media_operation_items
+from ....database.repositories.media_operations import get_media_operation
 from ....domain.operations import MediaOperationKind
 from ....storage.media import MediaFileIdentity, StagedMediaFile
-from ....storage.media import deletions as media_deletions
-from ....storage.media import reading as media_reading
-from ....storage.media import staging as media_staging
-from ..operations import _finish_management_operation
-from ..recovery.snapshots import _AssetSnapshot, _operation_item_snapshot, _OperationItemSnapshot
-from ..repair import _commit_repair
-from ..runtime import MediaRuntime
+from ....storage.media import deletions as media_deletion_storage
+from ....storage.media import reading as media_file_reading
+from ....storage.media import staging as media_file_staging
+from ..operations import _finish_management_operation, _list_all_operation_items
+from ..recovery.snapshots import _OperationItemSnapshot, _read_operation_item_snapshot, _RecoveryAssetSnapshot
+from ..repair import _commit_repair_record
+from ..runtime import MediaLibraryService
 
 
-def _recover_management_operation(runtime: MediaRuntime, operation_id: int, kind: MediaOperationKind) -> None:
-    with runtime.database.open_read_session() as session:
-        operation = get_media_operation(session, operation_id)
-        if operation is None or operation.media_operation_kind != kind:
+def _recover_management_operation(
+    media_runtime_service: MediaLibraryService, media_operation_id: int, media_operation_kind: MediaOperationKind
+) -> None:
+    """Load one interrupted management operation and dispatch its recovery.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database and recovery storage.
+        media_operation_id: Interrupted delete, frame delete, or repair operation.
+        media_operation_kind: Persisted management operation kind.
+    """
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+        media_operation_record = get_media_operation(database_access_session, media_operation_id)
+        if media_operation_record is None or media_operation_record.media_operation_kind != media_operation_kind:
             return
-        asset_row = get_asset_record(session, operation.target_asset_id) if operation.target_asset_id else None
-        asset = (
-            _AssetSnapshot(asset_row.media_asset_id, asset_row.media_asset_name, asset_row.asset_media_type, asset_row.asset_row_version)
-            if asset_row is not None
+        media_asset_record = (
+            get_asset_record(database_access_session, media_operation_record.target_asset_id)
+            if media_operation_record.target_asset_id
             else None
         )
-        items: list[_OperationItemSnapshot] = []
-        cursor = None
-        while True:
-            page = list_media_operation_items(
-                session,
-                operation_id,
-                after_operation_item_index=cursor,
-                maximum_item_count=max(100, runtime.settings.max_plan_items),
+        media_asset_record = (
+            _RecoveryAssetSnapshot(
+                media_asset_record.media_asset_id,
+                media_asset_record.media_asset_name,
+                media_asset_record.asset_media_type,
+                media_asset_record.asset_row_version,
             )
-            items.extend(_operation_item_snapshot(item) for item in page.page_item_records)
-            cursor = page.next_page_cursor
-            if cursor is None:
-                break
-        receipt = dict(operation.media_operation_receipt or {})
+            if media_asset_record is not None
+            else None
+        )
+        operation_item_records = [
+            _read_operation_item_snapshot(operation_item_record)
+            for operation_item_record in _list_all_operation_items(media_runtime_service, database_access_session, media_operation_id)
+        ]
+        operation_receipt_record = dict(media_operation_record.media_operation_receipt or {})
 
-    if kind == "delete":
-        _recover_asset_delete(runtime, operation_id, asset, items, receipt)
-    elif kind == "delete_frame":
-        _recover_frame_delete(runtime, operation_id, asset, items, receipt)
-    elif kind == "repair":
-        _recover_file_repair(runtime, operation_id, asset, items, receipt)
+    if media_operation_kind == "delete":
+        _recover_asset_delete(
+            media_runtime_service, media_operation_id, media_asset_record, operation_item_records, operation_receipt_record
+        )
+    elif media_operation_kind == "delete_frame":
+        _recover_frame_delete(
+            media_runtime_service, media_operation_id, media_asset_record, operation_item_records, operation_receipt_record
+        )
+    elif media_operation_kind == "repair":
+        _recover_file_repair(
+            media_runtime_service, media_operation_id, media_asset_record, operation_item_records, operation_receipt_record
+        )
 
 
 def _recover_asset_delete(
-    runtime: MediaRuntime, operation_id: int, asset: _AssetSnapshot | None, items: list[_OperationItemSnapshot], receipt: dict[str, object]
+    media_runtime_service: MediaLibraryService,
+    media_operation_id: int,
+    media_asset_record: _RecoveryAssetSnapshot | None,
+    operation_item_records: list[_OperationItemSnapshot],
+    operation_receipt_record: dict[str, object],
 ) -> None:
-    if asset is None and receipt.get("deleted") is not True:
+    """Restore or finish cleanup for an interrupted asset deletion.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database and storage.
+        media_operation_id: Interrupted asset deletion operation.
+        media_asset_record: Current asset snapshot, or absent after a committed row delete.
+        operation_item_records: Persisted snapshots of the deletion items.
+        operation_receipt_record: Persisted operation receipt payload.
+    """
+    if media_asset_record is None and operation_receipt_record.get("deleted") is not True:
         raise ValueError("Asset row disappeared without a committed delete receipt")
-    if asset is not None and receipt.get("deleted") is True:
+    if media_asset_record is not None and operation_receipt_record.get("deleted") is True:
         raise ValueError("Asset row remains after a committed delete receipt")
-    intent = next((item.intent or {} for item in items), {})
-    asset_name = asset.name if asset is not None else intent.get("asset_name")
-    media_type = asset.media_type if asset is not None else intent.get("media_type")
-    stage_key = next(
-        (str(item.intent["stage_key"]) for item in items if item.intent and item.intent.get("stage_key")),
+    operation_item_intent = next(
+        (operation_item_record.operation_item_intent or {} for operation_item_record in operation_item_records),
+        {},
+    )
+    media_asset_name = media_asset_record.media_asset_name if media_asset_record is not None else operation_item_intent.get("asset_name")
+    asset_media_type = media_asset_record.asset_media_type if media_asset_record is not None else operation_item_intent.get("media_type")
+    operation_stage_key = next(
+        (
+            str(operation_item_record.operation_item_intent["stage_key"])
+            for operation_item_record in operation_item_records
+            if operation_item_record.operation_item_intent and operation_item_record.operation_item_intent.get("stage_key")
+        ),
         None,
     )
-    released_bytes = 0
-    if stage_key is not None and media_deletions.has_asset_directory_stage(runtime.files, stage_key):
-        if not isinstance(asset_name, str) or media_type not in ("image", "sequence", "video"):
+    released_byte_count = 0
+    if operation_stage_key is not None and media_deletion_storage.has_asset_directory_stage(
+        media_runtime_service.managed_media_paths, operation_stage_key
+    ):
+        if not isinstance(media_asset_name, str) or asset_media_type not in ("image", "sequence", "video"):
             raise ValueError("Persisted asset removal has no safe target")
-        expected_entries = {
-            str(item.intent["stored_filename"]): MediaFileIdentity.decode_file_identity(item.intent["file_identity"])
-            for item in items
-            if item.file_id is not None
-            and item.intent
-            and not bool(item.intent.get("missing"))
-            and isinstance(item.intent.get("stored_filename"), str)
-            and isinstance(item.intent.get("file_identity"), dict)
+        expected_file_identity_mapping = {
+            str(operation_item_record.operation_item_intent["stored_filename"]): MediaFileIdentity.decode_file_identity(
+                operation_item_record.operation_item_intent["file_identity"]
+            )
+            for operation_item_record in operation_item_records
+            if operation_item_record.managed_file_id is not None
+            and operation_item_record.operation_item_intent
+            and not bool(operation_item_record.operation_item_intent.get("missing"))
+            and isinstance(operation_item_record.operation_item_intent.get("stored_filename"), str)
+            and isinstance(operation_item_record.operation_item_intent.get("file_identity"), dict)
         }
-        released_bytes = media_deletions.recover_asset_removal(
-            runtime.files,
-            stage_key,
-            media_type,
-            asset_name,
-            expected_entries,
-            should_restore_directory=asset is not None,
+        released_byte_count = media_deletion_storage.recover_asset_removal(
+            media_runtime_service.managed_media_paths,
+            operation_stage_key,
+            asset_media_type,
+            media_asset_name,
+            expected_file_identity_mapping,
+            should_restore_directory=media_asset_record is not None,
         )
-    if asset is not None:
+    if media_asset_record is not None:
         _finish_management_operation(
-            runtime,
-            operation_id,
-            status="blocked",
-            cleanup_pending=False,
-            result=None,
-            error={
+            media_runtime_service,
+            media_operation_id,
+            media_operation_status="blocked",
+            is_cleanup_pending=False,
+            operation_result_payload=None,
+            operation_error_payload={
                 "code": "asset_delete_interrupted",
                 "stage": "startup_recovery",
                 "reason_code": "deletion_not_committed_confirm_again",
@@ -100,60 +139,87 @@ def _recover_asset_delete(
         )
         return
     _finish_management_operation(
-        runtime,
-        operation_id,
-        status="completed",
-        result={
-            "id": int(receipt.get("id", 0)),
+        media_runtime_service,
+        media_operation_id,
+        media_operation_status="completed",
+        operation_result_payload={
+            "id": int(operation_receipt_record.get("id", 0)),
             "deleted": True,
-            "managed_file_count": int(receipt.get("managed_file_count", 0)),
+            "managed_file_count": int(operation_receipt_record.get("managed_file_count", 0)),
             "cleanup_pending": False,
-            "released_bytes": released_bytes,
+            "released_bytes": released_byte_count,
         },
     )
 
 
 def _recover_frame_delete(
-    runtime: MediaRuntime, operation_id: int, asset: _AssetSnapshot | None, items: list[_OperationItemSnapshot], receipt: dict[str, object]
+    media_runtime_service: MediaLibraryService,
+    media_operation_id: int,
+    media_asset_record: _RecoveryAssetSnapshot | None,
+    operation_item_records: list[_OperationItemSnapshot],
+    operation_receipt_record: dict[str, object],
 ) -> None:
-    item = items[0] if items else None
-    if item is None or not item.intent:
+    """Restore or finish cleanup for an interrupted sequence-frame deletion.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database and storage.
+        media_operation_id: Interrupted frame deletion operation.
+        media_asset_record: Current sequence snapshot, if the asset row remains.
+        operation_item_records: Persisted snapshots of the frame deletion item.
+        operation_receipt_record: Persisted operation receipt payload.
+
+    Raises:
+        ValueError: If the persisted file row and deletion receipt cannot be reconciled.
+    """
+    operation_item_record = operation_item_records[0] if operation_item_records else None
+    if operation_item_record is None or not operation_item_record.operation_item_intent:
         raise ValueError("Persisted frame deletion has no item intent")
-    intent = item.intent
-    stage_key = intent.get("stage_key")
-    relative_key = intent.get("relative_key")
-    identity_data = intent.get("file_identity")
-    released_bytes = 0
-    staged = isinstance(stage_key, str) and media_deletions.has_staged_file(runtime.files, stage_key)
-    row_exists = False
-    if asset is not None and item.file_id is not None:
-        with runtime.database.open_read_session() as session:
-            row_exists = get_asset_file(session, asset.id, item.file_id) is not None
-    if row_exists and receipt.get("deleted") is True:
+    operation_item_intent = operation_item_record.operation_item_intent
+    operation_stage_key = operation_item_intent.get("stage_key")
+    storage_relative_key = operation_item_intent.get("relative_key")
+    persisted_identity_mapping = operation_item_intent.get("file_identity")
+    released_byte_count = 0
+    has_staged_file = isinstance(operation_stage_key, str) and media_deletion_storage.has_staged_file(
+        media_runtime_service.managed_media_paths, operation_stage_key
+    )
+    is_file_record_present = False
+    if media_asset_record is not None and operation_item_record.managed_file_id is not None:
+        with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+            is_file_record_present = (
+                get_asset_file(
+                    database_access_session,
+                    media_asset_record.asset_record_identifier,
+                    operation_item_record.managed_file_id,
+                )
+                is not None
+            )
+    if is_file_record_present and operation_receipt_record.get("deleted") is True:
         raise ValueError("Frame row remains after a committed delete receipt")
-    if not row_exists and receipt.get("deleted") is not True:
+    if not is_file_record_present and operation_receipt_record.get("deleted") is not True:
         raise ValueError("Sequence frame disappeared without a committed delete receipt")
-    if staged:
-        if not isinstance(relative_key, str) or not isinstance(identity_data, dict):
+    if has_staged_file:
+        if not isinstance(storage_relative_key, str) or not isinstance(persisted_identity_mapping, dict):
             raise ValueError("Persisted frame deletion has no safe file identity")
-        deleted_file_identity = MediaFileIdentity.decode_file_identity(identity_data)
-        if row_exists:
-            media_deletions.restore_staged_file(runtime.files, str(stage_key), relative_key, deleted_file_identity)
+        deleted_file_identity = MediaFileIdentity.decode_file_identity(persisted_identity_mapping)
+        if is_file_record_present:
+            media_deletion_storage.restore_staged_file(
+                media_runtime_service.managed_media_paths, str(operation_stage_key), storage_relative_key, deleted_file_identity
+            )
         else:
-            released_bytes = media_deletions.remove_staged_file(
-                runtime.files,
-                str(stage_key),
-                relative_key,
+            released_byte_count = media_deletion_storage.remove_staged_file(
+                media_runtime_service.managed_media_paths,
+                str(operation_stage_key),
+                storage_relative_key,
                 deleted_file_identity,
             )
-    if row_exists:
+    if is_file_record_present:
         _finish_management_operation(
-            runtime,
-            operation_id,
-            status="blocked",
-            cleanup_pending=False,
-            result=None,
-            error={
+            media_runtime_service,
+            media_operation_id,
+            media_operation_status="blocked",
+            is_cleanup_pending=False,
+            operation_result_payload=None,
+            operation_error_payload={
                 "code": "frame_delete_interrupted",
                 "stage": "startup_recovery",
                 "reason_code": "deletion_not_committed_confirm_again",
@@ -161,77 +227,128 @@ def _recover_frame_delete(
             },
         )
         return
-    receipt.update({"deleted": True, "cleanup_pending": False, "released_bytes": released_bytes})
-    _finish_management_operation(runtime, operation_id, status="completed", result=receipt)
+    operation_receipt_record.update({"deleted": True, "cleanup_pending": False, "released_bytes": released_byte_count})
+    _finish_management_operation(
+        media_runtime_service, media_operation_id, media_operation_status="completed", operation_result_payload=operation_receipt_record
+    )
 
 
 def _recover_file_repair(
-    runtime: MediaRuntime, operation_id: int, asset: _AssetSnapshot | None, items: list[_OperationItemSnapshot], receipt: dict[str, object]
+    media_runtime_service: MediaLibraryService,
+    media_operation_id: int,
+    media_asset_record: _RecoveryAssetSnapshot | None,
+    operation_item_records: list[_OperationItemSnapshot],
+    operation_receipt_record: dict[str, object],
 ) -> None:
-    item = items[0] if items else None
-    if asset is None or item is None or not item.intent or item.file_id is None:
+    """Reconcile staged, published, or committed state for an interrupted repair.
+
+    Args:
+        media_runtime_service: Runtime owning the operation database and storage.
+        media_operation_id: Interrupted repair operation.
+        media_asset_record: Current asset snapshot required for commit or conflict checks.
+        operation_item_records: Persisted snapshots of the repair item.
+        operation_receipt_record: Persisted operation receipt payload.
+
+    Raises:
+        ValueError: If persisted repair intent and physical or registered state disagree.
+    """
+    operation_item_record = operation_item_records[0] if operation_item_records else None
+    if (
+        media_asset_record is None
+        or operation_item_record is None
+        or not operation_item_record.operation_item_intent
+        or operation_item_record.managed_file_id is None
+    ):
         raise ValueError("Persisted repair has no current target")
-    intent = item.intent
-    relative_key = intent.get("relative_key")
-    if not isinstance(relative_key, str):
+    operation_item_intent = operation_item_record.operation_item_intent
+    storage_relative_key = operation_item_intent.get("relative_key")
+    if not isinstance(storage_relative_key, str):
         raise ValueError("Persisted repair has no relative target")
-    staged = intent.get("staged_fingerprint")
-    candidate = MediaFileIdentity.decode_file_identity(staged) if isinstance(staged, dict) else None
-    if intent.get("published_fingerprint", staged) != staged:
+    persisted_staged_fingerprint = operation_item_intent.get("staged_fingerprint")
+    candidate_file_identity = (
+        MediaFileIdentity.decode_file_identity(persisted_staged_fingerprint) if isinstance(persisted_staged_fingerprint, dict) else None
+    )
+    if operation_item_intent.get("published_fingerprint", persisted_staged_fingerprint) != persisted_staged_fingerprint:
         raise ValueError("Repair publication differs from staged identity")
     try:
-        identity = media_reading.read_managed_file_identity(runtime.files, relative_key)
+        media_file_identity = media_file_reading.read_managed_file_identity(media_runtime_service.managed_media_paths, storage_relative_key)
     except FileNotFoundError:
-        identity = None
+        media_file_identity = None
 
-    if receipt.get("repaired") is True:
-        with runtime.database.open_read_session() as session:
-            row = get_asset_file(session, asset.id, item.file_id)
+    if operation_receipt_record.get("repaired") is True:
+        with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
+            managed_file_record = get_asset_file(
+                database_access_session,
+                media_asset_record.asset_record_identifier,
+                operation_item_record.managed_file_id,
+            )
             if (
-                item.stage != "committed"
-                or candidate is None
-                or identity != candidate
-                or row is None
-                or row.managed_file_registered_fingerprint != staged
-                or row.managed_file_size_bytes != candidate.media_size_bytes
-                or asset.row_version != receipt.get("row_version")
+                operation_item_record.operation_item_stage != "committed"
+                or candidate_file_identity is None
+                or media_file_identity != candidate_file_identity
+                or managed_file_record is None
+                or managed_file_record.managed_file_registered_fingerprint != persisted_staged_fingerprint
+                or managed_file_record.managed_file_size_bytes != candidate_file_identity.media_size_bytes
+                or media_asset_record.asset_row_version != operation_receipt_record.get("row_version")
             ):
                 raise ValueError("Repair row and operation receipt disagree")
-        _finish_management_operation(runtime, operation_id, status="completed", result=receipt)
+        _finish_management_operation(
+            media_runtime_service, media_operation_id, media_operation_status="completed", operation_result_payload=operation_receipt_record
+        )
         return
 
-    cleanup_key = intent.get("cleanup_stage_key")
-    if isinstance(cleanup_key, str):
-        if candidate is None:
+    cleanup_stage_key = operation_item_intent.get("cleanup_stage_key")
+    if isinstance(cleanup_stage_key, str):
+        if candidate_file_identity is None:
             raise ValueError("Repair rollback has no persisted identity")
-        if media_deletions.has_staged_file(runtime.files, cleanup_key):
-            media_deletions.remove_staged_file(runtime.files, cleanup_key, relative_key, candidate)
-        elif identity == candidate:
-            deletion = media_deletions.stage_file_deletion(
-                runtime.files, relative_key, operation_id, candidate, requested_stage_key=cleanup_key
+        if media_deletion_storage.has_staged_file(media_runtime_service.managed_media_paths, cleanup_stage_key):
+            media_deletion_storage.remove_staged_file(
+                media_runtime_service.managed_media_paths, cleanup_stage_key, storage_relative_key, candidate_file_identity
             )
-            media_deletions.remove_staged_file(
-                runtime.files, deletion.deletion_stage_key, deletion.original_relative_key, deletion.expected_file_identity
+        elif media_file_identity == candidate_file_identity:
+            accepted_deletion_operation = media_deletion_storage.stage_file_deletion(
+                media_runtime_service.managed_media_paths,
+                storage_relative_key,
+                media_operation_id,
+                candidate_file_identity,
+                requested_stage_key=cleanup_stage_key,
             )
-    elif identity is not None and identity == candidate:
-        result = _commit_repair(runtime, operation_id, asset.id, item.file_id, identity)
-        _finish_management_operation(runtime, operation_id, status="completed", result=result)
+            media_deletion_storage.remove_staged_file(
+                media_runtime_service.managed_media_paths,
+                accepted_deletion_operation.deletion_stage_key,
+                accepted_deletion_operation.original_relative_key,
+                accepted_deletion_operation.expected_file_identity,
+            )
+    elif media_file_identity is not None and media_file_identity == candidate_file_identity:
+        operation_result_payload = _commit_repair_record(
+            media_runtime_service,
+            media_operation_id,
+            media_asset_record.asset_record_identifier,
+            operation_item_record.managed_file_id,
+            media_file_identity,
+        )
+        _finish_management_operation(
+            media_runtime_service, media_operation_id, media_operation_status="completed", operation_result_payload=operation_result_payload
+        )
         return
 
-    stage_key = intent.get("stage_key")
-    if isinstance(stage_key, str) and media_deletions.has_staged_file(runtime.files, stage_key):
-        if candidate is None:
+    operation_stage_key = operation_item_intent.get("stage_key")
+    if isinstance(operation_stage_key, str) and media_deletion_storage.has_staged_file(
+        media_runtime_service.managed_media_paths, operation_stage_key
+    ):
+        if candidate_file_identity is None:
             raise ValueError("Repair stage identity was not persisted")
-        media_staging.remove_staged_file(
-            runtime.files, StagedMediaFile(stage_key, candidate.media_size_bytes, candidate.encode_file_identity())
+        media_file_staging.remove_staged_file(
+            media_runtime_service.managed_media_paths,
+            StagedMediaFile(operation_stage_key, candidate_file_identity.media_size_bytes, candidate_file_identity.encode_file_identity()),
         )
     _finish_management_operation(
-        runtime,
-        operation_id,
-        status="blocked",
-        cleanup_pending=False,
-        result=None,
-        error={
+        media_runtime_service,
+        media_operation_id,
+        media_operation_status="blocked",
+        is_cleanup_pending=False,
+        operation_result_payload=None,
+        operation_error_payload={
             "code": "repair_source_reselection_required",
             "stage": "startup_recovery",
             "reason_code": "external_source_not_resumed",

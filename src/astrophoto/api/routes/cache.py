@@ -2,7 +2,7 @@
 
 from typing import cast
 
-from ...services.nodes.cache import CacheInventory, CanvasName, CanvasScope, CanvasSnapshot
+from ...services.nodes.cache import CanvasCacheSnapshotRecord, CanvasDisplayNameRecord, CanvasResultCacheInventoryRecord, CanvasResultScope
 from ..dependencies import require_services
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..router import JsonRoute
@@ -16,17 +16,19 @@ def routes() -> list[JsonRoute]:
             policy=AccessPolicy.DIRECT,
             target=BrowserTarget.STORAGE,
             body_limit=0,
-            action=lambda ctx, data: require_services(ctx).cache.read(),
-            response_model=CacheInventory,
+            action=lambda ctx, data: require_services(ctx).canvas_result_cache.read_cache_inventory(),
+            response_model=CanvasResultCacheInventoryRecord,
         ),
         JsonRoute(
             method="POST",
             path="/cache/close",
             policy=AccessPolicy.DIRECT,
             target=BrowserTarget.STORAGE,
-            body_model=CanvasName,
+            body_model=CanvasDisplayNameRecord,
             body_required=True,
-            action=lambda ctx, data: require_services(ctx).cache.discard(cast(CanvasName, data.body).canvas),
+            action=lambda ctx, data: require_services(ctx).canvas_result_cache.remove_canvas_cache(
+                cast(CanvasDisplayNameRecord, data.body).canvas_display_name
+            ),
             status=204,
             response_model=None,
         ),
@@ -35,9 +37,11 @@ def routes() -> list[JsonRoute]:
             path="/cache/sync",
             policy=AccessPolicy.DIRECT,
             target=BrowserTarget.STORAGE,
-            body_model=CanvasSnapshot,
+            body_model=CanvasCacheSnapshotRecord,
             body_required=True,
-            action=lambda ctx, data: require_services(ctx).cache.sync(cast(CanvasSnapshot, data.body)),
-            response_model=CanvasScope,
+            action=lambda ctx, data: require_services(ctx).canvas_result_cache.sync_canvas_cache(
+                cast(CanvasCacheSnapshotRecord, data.body)
+            ),
+            response_model=CanvasResultScope,
         ),
     ]

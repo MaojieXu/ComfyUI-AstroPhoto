@@ -12,128 +12,276 @@ from astrophoto.schemas.assets import AssetPatch
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview as preview_import
-from astrophoto.services.media.receipts import import_receipt
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview as import_preview_operation
+from astrophoto.services.media.receipts import read_import_receipt
+from astrophoto.services.media.runner import MediaOperationControlState
 
 
 @pytest.fixture
-def kit(services):
-    def create(name, role):
-        return services.equipment.create(EquipmentCreate(name=name, product_name="Model", equipment_type=role)).confirmed_write_result.id
+def equipment_test_kit(asset_test_services):
+    """Create representative equipment profiles and one complete capture setup.
 
-    camera = create("Camera", "camera")
-    scope = create("Scope", "primary_optics")
-    reducer = create("Reducer", "optical_accessory")
-    ha = create("Ha", "filter")
-    red = create("Red", "filter")
-    mount = create("Mount", "other")
-    setup = services.equipment_setups.create(
+    Args:
+        asset_test_services: Isolated services sharing the test library.
+    """
+
+    def create_equipment_profile(profile_display_name, equipment_role_name):
+        """Create one equipment profile and return its persistent identifier.
+
+        Args:
+            profile_display_name: User-visible profile name.
+            equipment_role_name: Equipment type assigned to the profile.
+
+        Returns:
+            Persistent equipment profile identifier.
+        """
+        return asset_test_services.equipment.create_equipment_profile(
+            EquipmentCreate(
+                name=profile_display_name,
+                product_name="Model",
+                equipment_type=equipment_role_name,
+            )
+        ).confirmed_write_result.id
+
+    camera_profile_identifier = create_equipment_profile("Camera", "camera")
+    primary_optics_identifier = create_equipment_profile("Scope", "primary_optics")
+    reducer_profile_identifier = create_equipment_profile("Reducer", "optical_accessory")
+    ha_filter_identifier = create_equipment_profile("Ha", "filter")
+    red_filter_identifier = create_equipment_profile("Red", "filter")
+    mount_profile_identifier = create_equipment_profile("Mount", "other")
+    equipment_setup_record = asset_test_services.equipment_setups.create_setup_profile(
         SetupCreate(
             name="Night",
-            camera_id=camera,
-            primary_optics_id=scope,
-            optical_accessory_ids=[reducer],
-            filter_ids=[ha, red],
-            other_ids=[mount],
+            camera_id=camera_profile_identifier,
+            primary_optics_id=primary_optics_identifier,
+            optical_accessory_ids=[reducer_profile_identifier],
+            filter_ids=[ha_filter_identifier, red_filter_identifier],
+            other_ids=[mount_profile_identifier],
         )
     ).confirmed_write_result
-    return SimpleNamespace(setup=setup.id, camera=camera, scope=scope, reducer=reducer, ha=ha, red=red, mount=mount)
+    return SimpleNamespace(
+        setup=equipment_setup_record.id,
+        camera=camera_profile_identifier,
+        scope=primary_optics_identifier,
+        reducer=reducer_profile_identifier,
+        ha=ha_filter_identifier,
+        red=red_filter_identifier,
+        mount=mount_profile_identifier,
+    )
 
 
 @pytest.fixture
-def preview(tmp_path, make_media, fits_probe):
-    source = tmp_path / "Night.fit"
-    source.write_bytes(b"FITS-CONTENT")
-    media, runner = make_media()
+def import_preview_factory(tmp_path, media_runtime_factory, fixture_fits_probe):
+    """Construct import preview and publication helpers over one runtime.
 
-    def plan(**fields):
-        return preview_import(
-            media, MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source)]), **fields)
+    Args:
+        tmp_path: Per-test directory holding the source frame.
+        media_runtime_factory: Factory for the isolated media runtime and runner.
+        fixture_fits_probe: Fixture replacing real FITS probing for this test.
+    """
+    source_file_path = tmp_path / "Night.fit"
+    source_file_path.write_bytes(b"FITS-CONTENT")
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+
+    def build_import_plan(**requested_equipment_fields):
+        """Build an import preview with selected equipment association fields.
+
+        Args:
+            requested_equipment_fields: Equipment identifiers forwarded to the preview.
+
+        Returns:
+            Import preview plan for the synthetic source frame.
+        """
+        return import_preview_operation(
+            media_runtime_service,
+            MediaImportInput(
+                media_type="image",
+                source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)]),
+                **requested_equipment_fields,
+            ),
         )
 
-    def publish(plan):
-        job = commit(media, plan.preview_id, "equipment-test")
-        runner.jobs[job.operation_id](OperationControl(Event(), Event()))
-        return import_receipt(media, job.operation_id)
+    def publish_import_plan(import_plan_record):
+        """Commit and execute one import plan, then return its final receipt.
 
-    return SimpleNamespace(plan=plan, publish=publish)
+        Args:
+            import_plan_record: Preview plan accepted by the media service.
+
+        Returns:
+            Import receipt after the inline runner completes queued work.
+        """
+        queued_operation_job = commit_import_plan(media_runtime_service, import_plan_record.preview_id, "equipment-test")
+        media_operation_runner.media_jobs_by_id[queued_operation_job.operation_id](MediaOperationControlState(Event(), Event()))
+        return read_import_receipt(media_runtime_service, queued_operation_job.operation_id)
+
+    return SimpleNamespace(
+        plan=build_import_plan,
+        publish=publish_import_plan,
+    )
 
 
-def disable(services, key):
-    services.equipment.update(key, EquipmentPatch(expected_version=1, status="inactive"))
+def mark_equipment_profile_inactive(asset_test_services, equipment_profile_identifier):
+    """Mark one equipment profile inactive for availability checks.
+
+    Args:
+        asset_test_services: Isolated services owning the equipment profile.
+        equipment_profile_identifier: Profile identifier to deactivate.
+    """
+    asset_test_services.equipment.update_equipment_profile(
+        equipment_profile_identifier,
+        EquipmentPatch(expected_version=1, status="inactive"),
+    )
 
 
-@pytest.mark.parametrize("select_red", [False, True])
-def test_optional_members_in_import_and_edit(kit, services, preview, asset_factory, isolated_transaction_manager, select_red):
-    disable(services, kit.ha)
-    disable(services, kit.mount)
-    fields = {"equipment_setup_id": kit.setup}
-    if select_red:
-        fields["filter_id"] = kit.red
-    plan = preview.plan(**fields)
-    assert plan.allowed and plan.warnings == ["other_inactive"]
-    expected = [kit.camera, kit.scope, kit.reducer, *([kit.red] if select_red else []), kit.mount]
-    assert [row["id"] for row in plan.equipment_basis["devices"]] == expected
-    assert plan.equipment_basis["devices"][-1]["row_version"] == 2
-    receipt = preview.publish(plan)
-    assert receipt.created_count == 1
-    imported = services.assets.get(receipt.created[0].asset_id)
-    edited = services.assets.update(
-        asset_factory(), AssetPatch(expected_version=1, equipment_basis=plan.equipment_basis, **fields)
+@pytest.mark.parametrize("include_red_filter", [False, True])
+def test_optional_members_in_import_and_edit(
+    equipment_test_kit,
+    asset_test_services,
+    import_preview_factory,
+    asset_record_factory,
+    isolated_transaction_manager,
+    include_red_filter,
+):
+    mark_equipment_profile_inactive(asset_test_services, equipment_test_kit.ha)
+    mark_equipment_profile_inactive(asset_test_services, equipment_test_kit.mount)
+    requested_equipment_fields = {"equipment_setup_id": equipment_test_kit.setup}
+    if include_red_filter:
+        requested_equipment_fields["filter_id"] = equipment_test_kit.red
+    import_plan_record = import_preview_factory.plan(**requested_equipment_fields)
+    assert import_plan_record.allowed and import_plan_record.warnings == ["other_inactive"]
+    expected_member_identifiers = [
+        equipment_test_kit.camera,
+        equipment_test_kit.scope,
+        equipment_test_kit.reducer,
+        *([equipment_test_kit.red] if include_red_filter else []),
+        equipment_test_kit.mount,
+    ]
+    assert [
+        selected_device_version["id"] for selected_device_version in import_plan_record.equipment_basis["devices"]
+    ] == expected_member_identifiers
+    assert import_plan_record.equipment_basis["devices"][-1]["row_version"] == 2
+    import_receipt_record = import_preview_factory.publish(import_plan_record)
+    assert import_receipt_record.created_count == 1
+    imported_asset_detail = asset_test_services.assets.read_asset_detail(import_receipt_record.created[0].asset_id)
+    edited_asset_detail = asset_test_services.assets.update_asset_details(
+        asset_record_factory(),
+        AssetPatch(
+            expected_version=1,
+            equipment_basis=import_plan_record.equipment_basis,
+            **requested_equipment_fields,
+        ),
     ).confirmed_write_result
-    for detail in (imported, edited):
-        assert detail.filter_id == (kit.red if select_red else None)
-        assert [row.id for row in detail.equipment_snapshot.members] == expected
-        if select_red:
-            assert detail.equipment_snapshot.members[3].position == 1
-    with isolated_transaction_manager.open_read_session() as session:
-        assert session.get(EquipmentProfileRecord, kit.ha).first_used_at_utc is None
-        assert session.get(EquipmentProfileRecord, kit.mount).first_used_at_utc is not None
+    for asset_detail_result in (imported_asset_detail, edited_asset_detail):
+        assert asset_detail_result.filter_id == (equipment_test_kit.red if include_red_filter else None)
+        assert [
+            snapshot_member_record.id for snapshot_member_record in asset_detail_result.equipment_snapshot.members
+        ] == expected_member_identifiers
+        if include_red_filter:
+            assert asset_detail_result.equipment_snapshot.members[3].position == 1
+    with isolated_transaction_manager.open_read_session() as database_read_session:
+        assert database_read_session.get(EquipmentProfileRecord, equipment_test_kit.ha).first_used_at_utc is None
+        assert database_read_session.get(EquipmentProfileRecord, equipment_test_kit.mount).first_used_at_utc is not None
 
 
-@pytest.mark.parametrize("inactive", ["setup", "camera", "scope", "reducer", "ha"])
-def test_required_or_selected_inactive_member_requires_historical(kit, services, preview, asset_factory, inactive):
-    if inactive == "setup":
-        services.equipment_setups.update(kit.setup, SetupPatch(expected_version=1, status="inactive"))
+@pytest.mark.parametrize("inactive_profile_name", ["setup", "camera", "scope", "reducer", "ha"])
+def test_required_or_selected_inactive_member_requires_historical(
+    equipment_test_kit,
+    asset_test_services,
+    import_preview_factory,
+    asset_record_factory,
+    inactive_profile_name,
+):
+    if inactive_profile_name == "setup":
+        asset_test_services.equipment_setups.update_setup_profile(
+            equipment_test_kit.setup,
+            SetupPatch(expected_version=1, status="inactive"),
+        )
     else:
-        disable(services, getattr(kit, inactive))
-    fields = {"equipment_setup_id": kit.setup, "filter_id": kit.ha}
-    blocked = preview.plan(**fields)
-    assert not blocked.allowed and "equipment_conflict" in blocked.blockers
-    historical = preview.plan(**fields, historical=True)
-    assert historical.allowed
-    patch = AssetPatch(expected_version=1, equipment_basis=historical.equipment_basis, **fields)
-    asset_id = asset_factory()
-    with pytest.raises(AstroPhotoError) as failure:
-        services.assets.update(asset_id, patch)
-    assert failure.value.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
-    saved = services.assets.update(asset_id, patch.model_copy(update={"historical": True})).confirmed_write_result
-    assert saved.filter_id == kit.ha
+        mark_equipment_profile_inactive(
+            asset_test_services,
+            getattr(equipment_test_kit, inactive_profile_name),
+        )
+    requested_equipment_fields = {
+        "equipment_setup_id": equipment_test_kit.setup,
+        "filter_id": equipment_test_kit.ha,
+    }
+    blocked_import_plan = import_preview_factory.plan(**requested_equipment_fields)
+    assert not blocked_import_plan.allowed and "equipment_conflict" in blocked_import_plan.blockers
+    historical_import_plan = import_preview_factory.plan(**requested_equipment_fields, historical=True)
+    assert historical_import_plan.allowed
+    asset_patch_payload = AssetPatch(
+        expected_version=1,
+        equipment_basis=historical_import_plan.equipment_basis,
+        **requested_equipment_fields,
+    )
+    created_asset_identifier = asset_record_factory()
+    with pytest.raises(AstroPhotoError) as equipment_conflict_error:
+        asset_test_services.assets.update_asset_details(created_asset_identifier, asset_patch_payload)
+    assert equipment_conflict_error.value.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
+    saved_asset_detail = asset_test_services.assets.update_asset_details(
+        created_asset_identifier,
+        asset_patch_payload.model_copy(update={"historical": True}),
+    ).confirmed_write_result
+    assert saved_asset_detail.filter_id == equipment_test_kit.ha
 
 
-def test_history_does_not_allow_a_foreign_filter_or_wrong_role(kit, services, preview, asset_factory):
-    foreign = services.equipment.create(EquipmentCreate(name="Blue", product_name="Model", equipment_type="filter")).confirmed_write_result
-    fields = {"equipment_setup_id": kit.setup, "historical": True}
-    basis = preview.plan(**fields).equipment_basis
-    asset_id = asset_factory()
-    for invalid in ({"filter_id": foreign.id}, {"camera_id": kit.scope}, {"primary_optics_id": None}):
-        assert "equipment_conflict" in preview.plan(**fields, **invalid).blockers
-        with pytest.raises(AstroPhotoError) as failure:
-            services.assets.update(asset_id, AssetPatch(expected_version=1, equipment_basis=basis, **fields, **invalid))
-        assert failure.value.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
-    assert services.assets.get(asset_id).equipment_snapshot is None
+def test_history_keeps_filter_membership_and_role_validation(
+    equipment_test_kit,
+    asset_test_services,
+    import_preview_factory,
+    asset_record_factory,
+):
+    foreign_filter_profile = asset_test_services.equipment.create_equipment_profile(
+        EquipmentCreate(name="Blue", product_name="Model", equipment_type="filter")
+    ).confirmed_write_result
+    requested_equipment_fields = {
+        "equipment_setup_id": equipment_test_kit.setup,
+        "historical": True,
+    }
+    equipment_basis_payload = import_preview_factory.plan(**requested_equipment_fields).equipment_basis
+    created_asset_identifier = asset_record_factory()
+    invalid_association_fields = (
+        {"filter_id": foreign_filter_profile.id},
+        {"camera_id": equipment_test_kit.scope},
+        {"primary_optics_id": None},
+    )
+    for invalid_association_field in invalid_association_fields:
+        assert "equipment_conflict" in import_preview_factory.plan(**requested_equipment_fields, **invalid_association_field).blockers
+        with pytest.raises(AstroPhotoError) as equipment_conflict_error:
+            asset_test_services.assets.update_asset_details(
+                created_asset_identifier,
+                AssetPatch(
+                    expected_version=1,
+                    equipment_basis=equipment_basis_payload,
+                    **requested_equipment_fields,
+                    **invalid_association_field,
+                ),
+            )
+        assert equipment_conflict_error.value.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
+    assert asset_test_services.assets.read_asset_detail(created_asset_identifier).equipment_snapshot is None
 
 
-def test_auxiliary_versions_remain_protected_but_unselected_filters_do_not(kit, services, preview, asset_factory):
-    fields = {"equipment_setup_id": kit.setup}
-    basis = preview.plan(**fields).equipment_basis
-    patch = AssetPatch(expected_version=1, equipment_basis=basis, **fields)
-    disable(services, kit.ha)
-    saved = services.assets.update(asset_factory(), patch).confirmed_write_result
-    assert saved.filter_id is None
-    disable(services, kit.mount)
-    with pytest.raises(AstroPhotoError) as failure:
-        services.assets.update(asset_factory(name="Later"), patch)
-    assert failure.value.code == ApplicationErrorCode.REVISION_CONFLICT
+def test_auxiliary_versions_remain_protected_but_unselected_filters_do_not(
+    equipment_test_kit,
+    asset_test_services,
+    import_preview_factory,
+    asset_record_factory,
+):
+    requested_equipment_fields = {"equipment_setup_id": equipment_test_kit.setup}
+    equipment_basis_payload = import_preview_factory.plan(**requested_equipment_fields).equipment_basis
+    asset_patch_payload = AssetPatch(
+        expected_version=1,
+        equipment_basis=equipment_basis_payload,
+        **requested_equipment_fields,
+    )
+    mark_equipment_profile_inactive(asset_test_services, equipment_test_kit.ha)
+    saved_asset_detail = asset_test_services.assets.update_asset_details(asset_record_factory(), asset_patch_payload).confirmed_write_result
+    assert saved_asset_detail.filter_id is None
+    mark_equipment_profile_inactive(asset_test_services, equipment_test_kit.mount)
+    with pytest.raises(AstroPhotoError) as version_conflict_error:
+        asset_test_services.assets.update_asset_details(
+            asset_record_factory(requested_asset_name="Later"),
+            asset_patch_payload,
+        )
+    assert version_conflict_error.value.code == ApplicationErrorCode.REVISION_CONFLICT

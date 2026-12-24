@@ -7,9 +7,9 @@ from sqlalchemy import select
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.domain.equipment import name_key
 from astrophoto.schemas.media import MediaImportInput, UploadSource, UploadSourceItem
-from astrophoto.services.media.imports.uploads import begin_upload, finish_upload
-from astrophoto.services.media.operations import _update_state
-from astrophoto.services.media.receipts import operation_detail
+from astrophoto.services.media.imports.uploads import begin_media_upload, finish_media_upload
+from astrophoto.services.media.operations import _update_operation_state
+from astrophoto.services.media.receipts import read_operation_detail
 from astrophoto.storage.media import ManagedMediaPaths
 from astrophoto.storage.media import reading as media_reading
 
@@ -78,12 +78,12 @@ def create_asset_file(database, files, *, media_type="image", name="Source", fil
 
 def create_two_frame_sequence(database, service):
     """Seed an ordered pair of frames for sequence operations."""
-    asset_id, first_file_id, version = create_asset_file(database, service.files, media_type="sequence")
-    directory = service.files.resolve_asset_directory("sequence", "Source")
+    asset_id, first_file_id, version = create_asset_file(database, service.managed_media_paths, media_type="sequence")
+    directory = service.managed_media_paths.resolve_asset_directory("sequence", "Source")
     second_path = directory / "second.fit"
     second_path.write_bytes(b"SECOND-FRAME")
     identity = media_reading.read_managed_file_identity(
-        service.files, service.files.build_asset_relative_key("sequence", "Source", second_path.name)
+        service.managed_media_paths, service.managed_media_paths.build_asset_relative_key("sequence", "Source", second_path.name)
     )
     with database.open_write_transaction() as tx:
         tx.database_write_session.add(
@@ -117,8 +117,8 @@ def create_two_frame_sequence(database, service):
 
 def mark_unconfirmed(service, operation_id):
     """Simulate an operation whose final outcome needs reconciliation."""
-    _update_state(service, operation_id, status="unconfirmed", phase="committing")
-    detail = operation_detail(service, operation_id)
+    _update_operation_state(service, operation_id, media_operation_status="unconfirmed", media_operation_phase="committing")
+    detail = read_operation_detail(service, operation_id)
     assert detail.status == "unconfirmed"
     assert not detail.cleanup_pending
 
@@ -128,8 +128,8 @@ def uploaded(service, count):
     items = []
     for index in range(count):
         uid = str(uuid4())
-        writer = begin_upload(service, uid)
+        writer = begin_media_upload(service, uid)
         writer.write_upload_chunk(b"FITS-CONTENT")
-        finish_upload(service, writer)
+        finish_media_upload(service, writer)
         items.append(UploadSourceItem(upload_id=uid, name=f"Light_{index}.fit"))
     return MediaImportInput(media_type="image", source=UploadSource(kind="uploads", items=items))

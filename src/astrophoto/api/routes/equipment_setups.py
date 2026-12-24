@@ -19,7 +19,7 @@ def routes() -> list[JsonRoute]:
             body_limit=0,
             query_model=SetupListQuery,
             response_model=SetupPage,
-            action=lambda ctx, data: require_services(ctx).equipment_setups.list(data.query),
+            action=lambda ctx, data: require_services(ctx).equipment_setup_service.list_setup_profiles(data.query),
         ),
         equipment_route(
             method="POST",
@@ -28,7 +28,7 @@ def routes() -> list[JsonRoute]:
             body_required=True,
             response_model=SetupDetail,
             status=201,
-            action=lambda ctx, data: require_services(ctx).equipment_setups.create(data.body),
+            action=lambda ctx, data: require_services(ctx).equipment_setup_service.create_setup_profile(data.body),
         ),
         equipment_route(
             method="GET",
@@ -36,7 +36,7 @@ def routes() -> list[JsonRoute]:
             body_limit=0,
             path_model=IdPath,
             response_model=SetupDetail,
-            action=lambda ctx, data: require_services(ctx).equipment_setups.get(data.path.id),
+            action=lambda ctx, data: require_services(ctx).equipment_setup_service.get_setup_profile(data.path.id),
         ),
         equipment_route(
             method="PATCH",
@@ -45,7 +45,7 @@ def routes() -> list[JsonRoute]:
             body_model=SetupPatch,
             body_required=True,
             response_model=SetupDetail,
-            action=lambda ctx, data: require_services(ctx).equipment_setups.update(data.path.id, data.body),
+            action=lambda ctx, data: require_services(ctx).equipment_setup_service.update_setup_profile(data.path.id, data.body),
         ),
         equipment_route(
             method="GET",
@@ -54,7 +54,7 @@ def routes() -> list[JsonRoute]:
             path_model=IdPath,
             query_model=SetupUsageQuery,
             response_model=UsagePage,
-            action=lambda ctx, data: require_services(ctx).equipment_setups.usage(data.path.id, data.query),
+            action=lambda ctx, data: require_services(ctx).equipment_setup_service.list_setup_usage_assets(data.path.id, data.query),
         ),
         equipment_route(
             method="GET",
@@ -62,7 +62,7 @@ def routes() -> list[JsonRoute]:
             body_limit=0,
             path_model=IdPath,
             response_model=DeletionImpact,
-            action=lambda ctx, data: require_services(ctx).equipment_setups.deletion_impact(data.path.id),
+            action=lambda ctx, data: require_services(ctx).equipment_setup_service.read_setup_deletion_impact(data.path.id),
         ),
         equipment_route(
             method="DELETE",
@@ -72,6 +72,6 @@ def routes() -> list[JsonRoute]:
             body_required=True,
             response_model=None,
             status=204,
-            action=lambda ctx, data: require_services(ctx).equipment_setups.delete(data.path.id, data.body),
+            action=lambda ctx, data: require_services(ctx).equipment_setup_service.delete_setup_profile(data.path.id, data.body),
         ),
     ]

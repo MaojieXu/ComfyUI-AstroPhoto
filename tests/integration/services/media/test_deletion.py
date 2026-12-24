@@ -1,3 +1,5 @@
+"""Integration coverage for managed asset and sequence-frame deletion."""
+
 from shutil import copy2
 from threading import Event
 
@@ -7,136 +9,164 @@ from tests.support.media import create_asset_file, create_two_frame_sequence
 
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.assets import DeleteInput
-from astrophoto.services.media.deletion import delete, deletion_impact
-from astrophoto.services.media.frame_deletion import delete_frame, frame_deletion_impact
-from astrophoto.services.media.receipts import operation_detail
-from astrophoto.services.media.runner import OperationControl, OperationQueueFull
-from astrophoto.storage.media import reading as media_reading
+from astrophoto.services.media.deletion import delete_managed_asset, read_asset_deletion_impact
+from astrophoto.services.media.frame_deletion import delete_managed_frame, read_frame_deletion_impact
+from astrophoto.services.media.receipts import read_operation_detail
+from astrophoto.services.media.runner import MediaOperationControlState, MediaQueueFullError
+from astrophoto.storage.media import reading as media_file_reading
 
 
-def test_asset_delete_stages_managed_files_then_removes_database_asset(make_media, isolated_transaction_manager):
-    service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    impact = deletion_impact(service, asset_id)
-    request = DeleteInput(
-        expected_version=version,
-        confirmation=impact.confirmation,
+def test_asset_delete_stages_managed_files_then_removes_database_asset(media_runtime_factory, isolated_transaction_manager):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _managed_file_id, expected_asset_version = create_asset_file(
+        isolated_transaction_manager, media_runtime_service.managed_media_paths
+    )
+    deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
+    delete_request_data = DeleteInput(
+        expected_version=expected_asset_version,
+        confirmation=deletion_impact_plan.confirmation,
         idempotency_key="delete-asset",
     )
-    accepted = delete(
-        service,
-        asset_id,
-        request,
+    accepted_media_operation = delete_managed_asset(
+        media_runtime_service,
+        media_asset_id,
+        delete_request_data,
     )
 
-    assert not accepted.deleted
-    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
+    assert not accepted_media_operation.deleted
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
 
-    receipt = delete(service, asset_id, request)
-    assert receipt.deleted, operation_detail(service, accepted.operation_id).error
-    assert receipt.managed_file_count == 1
-    with isolated_transaction_manager.open_read_session() as session:
-        assert session.get(MediaAssetRecord, asset_id) is None
-    assert media_reading.inspect_asset_entries(service.files, "image", "Source") is None
-
-
-def test_asset_delete_preserves_original_file_returned_after_acceptance(make_media, isolated_transaction_manager, tmp_path):
-    service, runner = make_media()
-    asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    target = service.files.resolve_asset_directory("image", "Source") / "source.fit"
-    original = target.rename(tmp_path / "moved.fit")
-    impact = deletion_impact(service, asset_id)
-    assert impact.allowed and impact.missing_file_ids == [file_id]
-    request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="delete-missing")
-    accepted = delete(service, asset_id, request)
-
-    original.rename(target)
-    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-
-    detail = operation_detail(service, accepted.operation_id)
-    assert detail.status == "failed"
-    assert detail.error.reason_code == "delete_plan_changed"
-    assert not delete(service, asset_id, request).deleted
-    assert target.read_bytes() == b"FITS-CONTENT"
-    with isolated_transaction_manager.open_read_session() as session:
-        assert session.get(MediaAssetRecord, asset_id).asset_row_version == version
-        assert session.get(ManagedFileRecord, file_id).media_asset_id == asset_id
+    operation_receipt_record = delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
+    assert operation_receipt_record.deleted, read_operation_detail(media_runtime_service, accepted_media_operation.operation_id).error
+    assert operation_receipt_record.managed_file_count == 1
+    with isolated_transaction_manager.open_read_session() as database_access_session:
+        assert database_access_session.get(MediaAssetRecord, media_asset_id) is None
+    assert media_file_reading.inspect_asset_entries(media_runtime_service.managed_media_paths, "image", "Source") is None
 
 
-@pytest.mark.parametrize("frame", [False, True])
-def test_delete_preserves_identical_replacement_after_acceptance(make_media, isolated_transaction_manager, tmp_path, frame):
-    service, runner = make_media()
-    asset_id, file_id, _, version, second_path = create_two_frame_sequence(isolated_transaction_manager, service)
-    impact = frame_deletion_impact(service, asset_id, file_id) if frame else deletion_impact(service, asset_id)
-    request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="delete-replaced")
-    accepted = delete_frame(service, asset_id, file_id, request) if frame else delete(service, asset_id, request)
-    target = second_path.with_name("source.fit")
-    original = target.rename(tmp_path / "original.fit")
-    copy2(original, target)
-    replacement = media_reading.read_source_fingerprint(target)
-    assert replacement.storage_file_number != original.stat().st_ino
-    assert replacement.media_modified_ns == original.stat().st_mtime_ns
+def test_asset_delete_preserves_original_file_returned_after_acceptance(media_runtime_factory, isolated_transaction_manager, tmp_path):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, managed_file_id, expected_asset_version = create_asset_file(
+        isolated_transaction_manager, media_runtime_service.managed_media_paths
+    )
+    operation_target_value = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
+    original_media_source = operation_target_value.rename(tmp_path / "moved.fit")
+    deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
+    assert deletion_impact_plan.allowed and deletion_impact_plan.missing_file_ids == [managed_file_id]
+    delete_request_data = DeleteInput(
+        expected_version=expected_asset_version, confirmation=deletion_impact_plan.confirmation, idempotency_key="delete-missing"
+    )
+    accepted_media_operation = delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
 
-    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
+    original_media_source.rename(operation_target_value)
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
 
-    detail = operation_detail(service, accepted.operation_id)
-    assert detail.status == "failed"
-    assert detail.error.reason_code == ("frame_delete_snapshot_changed" if frame else "asset_delete_blocked")
-    assert media_reading.read_source_fingerprint(target) == replacement
-    with isolated_transaction_manager.open_read_session() as session:
-        assert session.get(ManagedFileRecord, file_id).media_asset_id == asset_id
+    media_operation_detail = read_operation_detail(media_runtime_service, accepted_media_operation.operation_id)
+    assert media_operation_detail.status == "failed"
+    assert media_operation_detail.error.reason_code == "delete_plan_changed"
+    assert not delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data).deleted
+    assert operation_target_value.read_bytes() == b"FITS-CONTENT"
+    with isolated_transaction_manager.open_read_session() as database_access_session:
+        assert database_access_session.get(MediaAssetRecord, media_asset_id).asset_row_version == expected_asset_version
+        assert database_access_session.get(ManagedFileRecord, managed_file_id).media_asset_id == media_asset_id
 
 
-def test_sequence_frame_delete_preserves_survivor_position(make_media, isolated_transaction_manager):
-    service, runner = make_media()
-    asset_id, first_file_id, second_file_id, version, second_path = create_two_frame_sequence(isolated_transaction_manager, service)
-    impact = frame_deletion_impact(service, asset_id, first_file_id)
-    request = DeleteInput(
-        expected_version=impact.row_version,
-        confirmation=impact.confirmation,
+@pytest.mark.parametrize("is_frame_delete", [False, True])
+def test_delete_preserves_identical_replacement_after_acceptance(
+    media_runtime_factory, isolated_transaction_manager, tmp_path, is_frame_delete
+):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, managed_file_id, _, expected_asset_version, second_frame_path = create_two_frame_sequence(
+        isolated_transaction_manager, media_runtime_service
+    )
+    deletion_impact_plan = (
+        read_frame_deletion_impact(media_runtime_service, media_asset_id, managed_file_id)
+        if is_frame_delete
+        else read_asset_deletion_impact(media_runtime_service, media_asset_id)
+    )
+    delete_request_data = DeleteInput(
+        expected_version=expected_asset_version, confirmation=deletion_impact_plan.confirmation, idempotency_key="delete-replaced"
+    )
+    accepted_media_operation = (
+        delete_managed_frame(media_runtime_service, media_asset_id, managed_file_id, delete_request_data)
+        if is_frame_delete
+        else delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
+    )
+    operation_target_value = second_frame_path.with_name("source.fit")
+    original_media_source = operation_target_value.rename(tmp_path / "original.fit")
+    copy2(original_media_source, operation_target_value)
+    replacement_file_path = media_file_reading.read_source_fingerprint(operation_target_value)
+    assert replacement_file_path.storage_file_number != original_media_source.stat().st_ino
+    assert replacement_file_path.media_modified_ns == original_media_source.stat().st_mtime_ns
+
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
+
+    media_operation_detail = read_operation_detail(media_runtime_service, accepted_media_operation.operation_id)
+    assert media_operation_detail.status == "failed"
+    assert media_operation_detail.error.reason_code == ("frame_delete_snapshot_changed" if is_frame_delete else "asset_delete_blocked")
+    assert media_file_reading.read_source_fingerprint(operation_target_value) == replacement_file_path
+    with isolated_transaction_manager.open_read_session() as database_access_session:
+        assert database_access_session.get(ManagedFileRecord, managed_file_id).media_asset_id == media_asset_id
+
+
+def test_sequence_frame_delete_preserves_survivor_position(media_runtime_factory, isolated_transaction_manager):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, first_file_id, second_file_id, expected_asset_version, second_frame_path = create_two_frame_sequence(
+        isolated_transaction_manager, media_runtime_service
+    )
+    deletion_impact_plan = read_frame_deletion_impact(media_runtime_service, media_asset_id, first_file_id)
+    delete_request_data = DeleteInput(
+        expected_version=deletion_impact_plan.row_version,
+        confirmation=deletion_impact_plan.confirmation,
         idempotency_key="delete-frame",
     )
-    accepted = delete_frame(service, asset_id, first_file_id, request)
-    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
+    accepted_media_operation = delete_managed_frame(media_runtime_service, media_asset_id, first_file_id, delete_request_data)
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
 
-    with isolated_transaction_manager.open_read_session() as session:
-        remaining = list(
-            session.scalars(
+    with isolated_transaction_manager.open_read_session() as database_access_session:
+        remaining_operation_items = list(
+            database_access_session.scalars(
                 select(ManagedFileRecord)
-                .where(ManagedFileRecord.media_asset_id == asset_id)
+                .where(ManagedFileRecord.media_asset_id == media_asset_id)
                 .order_by(ManagedFileRecord.managed_file_position)
             )
         )
-        remaining_data = [(row.managed_file_id, row.managed_file_position) for row in remaining]
-        asset = session.get(MediaAssetRecord, asset_id)
-        row_version = asset.asset_row_version
-    assert remaining_data == [(second_file_id, 1)]
-    assert row_version == version + 1
-    assert second_path.is_file()
-    detail = operation_detail(service, accepted.operation_id)
-    assert detail.status == "completed" and not detail.cleanup_pending
-    receipt = delete_frame(service, asset_id, first_file_id, request)
-    assert receipt.operation_id == accepted.operation_id and not receipt.cleanup_pending
-    assert receipt.file_count == 1 and receipt.row_version == row_version
-    impact = deletion_impact(service, asset_id)
-    assert impact.allowed and impact.managed_file_count == 1
+        remaining_position_rows = [
+            (managed_file_record.managed_file_id, managed_file_record.managed_file_position)
+            for managed_file_record in remaining_operation_items
+        ]
+        media_asset_record = database_access_session.get(MediaAssetRecord, media_asset_id)
+        asset_row_version = media_asset_record.asset_row_version
+    assert remaining_position_rows == [(second_file_id, 1)]
+    assert asset_row_version == expected_asset_version + 1
+    assert second_frame_path.is_file()
+    media_operation_detail = read_operation_detail(media_runtime_service, accepted_media_operation.operation_id)
+    assert media_operation_detail.status == "completed" and not media_operation_detail.cleanup_pending
+    operation_receipt_record = delete_managed_frame(media_runtime_service, media_asset_id, first_file_id, delete_request_data)
+    assert operation_receipt_record.operation_id == accepted_media_operation.operation_id and not operation_receipt_record.cleanup_pending
+    assert operation_receipt_record.file_count == 1 and operation_receipt_record.row_version == asset_row_version
+    deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
+    assert deletion_impact_plan.allowed and deletion_impact_plan.managed_file_count == 1
 
 
-def test_queue_full_keeps_delete_receipt_replayable(make_media, isolated_transaction_manager, monkeypatch):
-    service, runner = make_media()
-    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files)
-    impact = deletion_impact(service, asset_id)
-    request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="queue-full")
-    submit = runner.submit
+def test_queue_full_keeps_delete_receipt_replayable(media_runtime_factory, isolated_transaction_manager, monkeypatch):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
+    deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
+    delete_request_data = DeleteInput(
+        expected_version=expected_asset_version, confirmation=deletion_impact_plan.confirmation, idempotency_key="queue-full"
+    )
+    submit_operation_job = media_operation_runner.submit_media_operation
 
-    def full(*args):
-        raise OperationQueueFull()
+    def stop_operation_submission(*operation_call_arguments):
+        """Simulate a full operation queue after the deletion is committed to storage."""
+        raise MediaQueueFullError()
 
-    monkeypatch.setattr(runner, "submit", full)
-    original = delete(service, asset_id, request)
-    assert operation_detail(service, original.operation_id).status == "blocked"
-    monkeypatch.setattr(runner, "submit", submit)
-    replay = delete(service, asset_id, request)
-    assert replay.operation_id == original.operation_id
-    runner.jobs[replay.operation_id](OperationControl(Event(), Event()))
-    assert delete(service, asset_id, request).deleted
+    monkeypatch.setattr(media_operation_runner, "submit_media_operation", stop_operation_submission)
+    original_media_source = delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
+    assert read_operation_detail(media_runtime_service, original_media_source.operation_id).status == "blocked"
+    monkeypatch.setattr(media_operation_runner, "submit_media_operation", submit_operation_job)
+    replayed_delete_receipt = delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
+    assert replayed_delete_receipt.operation_id == original_media_source.operation_id
+    media_operation_runner.media_jobs_by_id[replayed_delete_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    assert delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data).deleted

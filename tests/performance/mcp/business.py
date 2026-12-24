@@ -84,11 +84,11 @@ def run_equipment(context: ScenarioContext) -> None:
         manager, app, url, client_manager, client = _open_mcp(root, bridge)
         try:
             with app.storage.acquire_library_service_binding() as binding:
-                service = binding.active_library_services.equipment
-                seed_equipment(service.database, rows)
+                service = binding.active_library_services.equipment_device_service
+                seed_equipment(service.database_transaction_manager, rows)
                 scenarios = build_scenarios(service, 50)
-                database = service.database
-                first = service.list(EquipmentListInput(limit=1)).items[0]
+                database = service.database_transaction_manager
+                first = service.list_equipment_profiles(EquipmentListInput(limit=1)).items[0]
             discovery = (
                 ("categories", "list_tool_categories", {}, False),
                 ("category-tools-equipment", "list_category_tools", {"category": "equipment"}, False),
@@ -176,7 +176,7 @@ def run_equipment(context: ScenarioContext) -> None:
 
                             def operation(trial=trial, query=query):
                                 with _scope(trial):
-                                    return service.list(query)
+                                    return service.list_equipment_profiles(query)
 
                             trial.measure(
                                 operation,
@@ -242,60 +242,60 @@ def run_library(context: ScenarioContext) -> None:
         try:
             with app.storage.acquire_library_service_binding() as binding:
                 state = create_asset_library_fixture(
-                    binding.active_library_services.media.database,
-                    binding.active_library_services.media.files.library_storage_root,
+                    binding.active_library_services.library_media_runtime.database_transaction_manager,
+                    binding.active_library_services.library_media_runtime.managed_media_paths.library_storage_root,
                     rows,
                 )
-                database = binding.active_library_services.media.database
+                database = binding.active_library_services.library_media_runtime.database_transaction_manager
             assets = state["assets"]
             first = state["first_asset"]
             sequence = state["first_sequence"]
             cases = [
                 (
                     "asset-search-unicode",
-                    lambda: assets.list(AssetQuery(limit=10, q="北京")),
+                    lambda: assets.list_asset_summaries(AssetQuery(limit=10, q="北京")),
                     "asset_search",
                     {"q": "北京", "limit": 10},
                     "page",
                 ),
                 (
                     "asset-search-summary",
-                    lambda: assets.list(AssetQuery(limit=50, media_type=["sequence"])),
+                    lambda: assets.list_asset_summaries(AssetQuery(limit=50, media_type=["sequence"])),
                     "asset_search",
                     {"view": "summary", "limit": 50, "media_type": ["sequence"]},
                     "page",
                 ),
                 (
                     "asset-get",
-                    lambda: assets.get(first.id),
+                    lambda: assets.read_asset_detail(first.id),
                     "asset_get",
                     {"asset_id": first.id},
                     "detail",
                 ),
                 (
                     "asset-files",
-                    lambda: assets.files(sequence.id, FileQuery(expected_version=sequence.row_version, limit=50)),
+                    lambda: assets.read_asset_file_page(sequence.id, FileQuery(expected_version=sequence.row_version, limit=50)),
                     "asset_files",
                     {"asset_id": sequence.id, "expected_version": sequence.row_version, "limit": 50},
                     "files",
                 ),
                 (
                     "asset-statistics",
-                    lambda: assets.statistics(AssetStatisticsQuery(group_by="filter")),
+                    lambda: assets.report_asset_statistics(AssetStatisticsQuery(group_by="filter")),
                     "asset_statistics",
                     {"group_by": "filter"},
                     "stats",
                 ),
                 (
                     "asset-provenance",
-                    lambda: assets.provenance(state["result_id"], SourceQuery(limit=50)),
+                    lambda: assets.read_asset_provenance(state["result_id"], SourceQuery(limit=50)),
                     "asset_provenance",
                     {"asset_id": state["result_id"], "limit": 50},
                     "page",
                 ),
                 (
                     "asset-references",
-                    lambda: assets.references(first.id, RelationQuery(relation="derived_result", limit=50)),
+                    lambda: assets.read_asset_reference_page(first.id, RelationQuery(relation="derived_result", limit=50)),
                     "asset_references",
                     {"asset_id": first.id, "relation": "derived_result", "limit": 50},
                     "page",

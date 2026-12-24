@@ -1,485 +1,983 @@
-"""Real temporary files and the same cache lifecycle as host nodes."""
+"""Exercise real temporary files and cache lifecycle semantics used by host nodes."""
 
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from astrophoto.core.config.system import RuntimeCacheSettings
-from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
-from astrophoto.services.nodes.preview.frames import WorkingFrame
-from astrophoto.services.nodes.results import ResultInfo, SourceFile
+from astrophoto.services.nodes.cache import (
+    CanvasCacheNodeRecord,
+    CanvasCacheSnapshotRecord,
+    CanvasResultCache,
+)
+from astrophoto.services.nodes.preview.frames import PreparedWorkingImageRecord
+from astrophoto.services.nodes.results import (
+    AuthorizedSourceFile,
+    PublishedResultMetadata,
+)
 from astrophoto.storage.media.reading import read_source_fingerprint
 
 
-def snapshot(canvas="M31", title="Stretch", previous=None, node_type="Test"):
-    return CanvasSnapshot(canvas=canvas, previous=previous, nodes=[CacheNode(name=title, id="1", type=node_type)])
+def build_cache_snapshot(
+    target_canvas_name="M31",
+    node_display_title="Stretch",
+    previous_canvas_name=None,
+    registered_node_type="Test",
+):
+    """Build one cache snapshot for a canvas and its single node."""
+    return CanvasCacheSnapshotRecord(
+        canvas=target_canvas_name,
+        previous=previous_canvas_name,
+        nodes=[
+            CanvasCacheNodeRecord(
+                name=node_display_title,
+                id="1",
+                type=registered_node_type,
+            )
+        ],
+    )
 
 
 @pytest.fixture
-def cache(tmp_path, monkeypatch):
+def canvas_result_cache(tmp_path, monkeypatch):
+    """Provide an initialized cache with synthetic FITS inspection bytes.
+
+    Args:
+        tmp_path: Temporary library root owning cache directories.
+        monkeypatch: Pytest fixture used to install FITS inspection stubs.
+    """
     # These lifecycle tests publish byte strings instead of FITS images.
-    monkeypatch.setattr("astrophoto.services.nodes.results.inspect_input", lambda path: (WorkingFrame(path, (1, 1), None), 5))
-    service = CanvasCache(tmp_path, RuntimeCacheSettings(cache_limit_bytes=12, minimum_free_bytes=0))
-    service.start(frozenset({"Test", "New"}))
-    assert service.sync(snapshot()).canvas_id == 1
-    yield service
-    service.close()
-    assert not service.root.exists()
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.inspect_preview_input",
+        lambda input_filesystem_path: (
+            PreparedWorkingImageRecord(input_filesystem_path, (1, 1), None),
+            5,
+        ),
+    )
+    initialized_result_cache = CanvasResultCache(
+        tmp_path,
+        RuntimeCacheSettings(cache_limit_bytes=12, minimum_free_bytes=0),
+    )
+    initialized_result_cache.start_canvas_cache(frozenset({"Test", "New"}))
+    assert initialized_result_cache.sync_canvas_cache(build_cache_snapshot()).scope_canvas_identifier == 1
+    yield initialized_result_cache
+    initialized_result_cache.close_canvas_cache()
+    assert not initialized_result_cache.cache_storage_root.exists()
 
 
-def publish(cache, value=b"one", kind="output", canvas=1):
-    with cache.results.begin(canvas, "1", kind, value, len(value), node_type="Test") as run:
-        run.work.allocate_output_file_path("image", "images/file.fits").write_bytes(value)
-        (run.work.stage_directory_path / "scratch").touch()
-    return run.ref("image")
+def publish_cached_output(
+    canvas_result_cache,
+    published_output_bytes=b"one",
+    result_publication_kind="output",
+    target_canvas_identifier=1,
+):
+    """Publish one staged byte-string result through the public cache lifecycle.
+
+    Args:
+        canvas_result_cache: Cache service owning the result store.
+        published_output_bytes: Byte payload to stage and publish.
+        result_publication_kind: Output or preview publication kind.
+        target_canvas_identifier: Canvas identifier receiving the result.
+
+    Returns:
+        Reference to the newly published output port.
+    """
+    result_node_store = canvas_result_cache.node_result_store
+    with result_node_store.begin_result_stage(
+        target_canvas_identifier,
+        "1",
+        result_publication_kind,
+        published_output_bytes,
+        len(published_output_bytes),
+        registered_node_type="Test",
+    ) as result_execution_session:
+        staged_result_store = result_execution_session.staged_result_store
+        staged_result_store.allocate_output_file_path("image", "images/file.fits").write_bytes(published_output_bytes)
+        (staged_result_store.stage_directory_path / "scratch").touch()
+    return result_execution_session.create_node_reference("image")
 
 
-def test_native_display_sample_bounds_and_lease(cache):
+def test_native_display_sample_bounds_and_lease(canvas_result_cache):
+    """Expose sample bounds for native tiles and reject stale or invalid views."""
     from types import SimpleNamespace
 
     import numpy as np
 
-    from astrophoto.api.routes.node_preview import AstroPhotoError, NodeRenderRequest, _render
+    from astrophoto.api.routes.node_preview import (
+        AstroPhotoError,
+        NodeRenderRequest,
+        _render,
+    )
 
-    data = np.zeros((1, 3, 5, 3), np.float32)
-    data[0, -1, -1] = [-0.2, 0.5, 1.3]
-    data.flags.writeable = False
-    tensor = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: data))
-    with cache.results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
-        first = publish_image("image", tensor, ResultInfo(), None)
-    source = dict(canvas_id=1, node_id="1", generation=first.generation, port="image")
+    native_pixel_values = np.zeros((1, 3, 5, 3), np.float32)
+    native_pixel_values[0, -1, -1] = [-0.2, 0.5, 1.3]
+    native_pixel_values.flags.writeable = False
+    native_tensor_proxy = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: native_pixel_values))
+    result_node_store = canvas_result_cache.node_result_store
+    with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
+        first_published_reference = publish_native_image(
+            "image",
+            native_tensor_proxy,
+            PublishedResultMetadata(),
+            None,
+        )
+    render_source_identity = dict(
+        canvas_id=1,
+        node_id="1",
+        generation=first_published_reference.result_publication_generation,
+        port="image",
+    )
 
-    def read(level, viewport):
-        request = NodeRenderRequest.model_validate(dict(source=source, mode="none", linked=True, level=level, viewport=viewport))
-        return _render(cache, request)
+    def render_preview_request(pyramid_level_index, requested_viewport_values):
+        """Validate and render one native preview request.
 
-    frame, headers = read(0, [4, 2, 1, 1])
-    assert bytes(frame.data) == bytes([0, 128, 255])
-    np.testing.assert_array_equal(np.array(headers["X-AstroPhoto-Sample"].split(","), np.float32), data[0, -1, -1])
-    reduced, headers = read(1, [2, 1, 1, 1])
-    assert "X-AstroPhoto-Sample" not in headers
-    assert reduced.width == reduced.height == 1
+        Args:
+            pyramid_level_index: Pyramid level requested by the host.
+            requested_viewport_values: Viewport coordinates or dimensions.
+        """
+        preview_render_request = NodeRenderRequest.model_validate(
+            dict(
+                source=render_source_identity,
+                mode="none",
+                linked=True,
+                level=pyramid_level_index,
+                viewport=requested_viewport_values,
+            )
+        )
+        return _render(canvas_result_cache, preview_render_request)
+
+    display_pixel_frame, preview_response_headers = render_preview_request(0, [4, 2, 1, 1])
+    assert bytes(display_pixel_frame.packed_pixel_bytes) == bytes([0, 128, 255])
+    np.testing.assert_array_equal(
+        np.array(
+            preview_response_headers["X-AstroPhoto-Sample"].split(","),
+            np.float32,
+        ),
+        native_pixel_values[0, -1, -1],
+    )
+    reduced_pixel_frame, reduced_response_headers = render_preview_request(1, [2, 1, 1, 1])
+    assert "X-AstroPhoto-Sample" not in reduced_response_headers
+    assert reduced_pixel_frame.image_width_pixels == reduced_pixel_frame.image_height_pixels == 1
     with pytest.raises(AstroPhotoError):
-        read(1, [3, 1, 1, 1])
-    for level, viewport in [(7, [0, 0, 1, 1]), (1, [2, 2])]:
+        render_preview_request(1, [3, 1, 1, 1])
+    for (
+        pyramid_level_index,
+        requested_viewport_values,
+    ) in [(7, [0, 0, 1, 1]), (1, [2, 2])]:
         with pytest.raises(ValueError):
-            read(level, viewport)
-    with cache.results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
-        publish_image("image", tensor, ResultInfo(), None)
+            render_preview_request(pyramid_level_index, requested_viewport_values)
+    with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
+        publish_native_image(
+            "image",
+            native_tensor_proxy,
+            PublishedResultMetadata(),
+            None,
+        )
     with pytest.raises(AstroPhotoError):
-        read(1, [2, 1, 1, 1])
+        render_preview_request(1, [2, 1, 1, 1])
 
 
-def test_native_image_has_no_path_and_pins_a_single_generation(cache):
+def test_native_image_pins_generation_and_rejects_file_paths(
+    canvas_result_cache,
+):
+    """Reject filesystem leases and stale observations for native tensors."""
+    from types import SimpleNamespace
+
     import numpy as np
 
-    class Tensor:
-        def detach(self):
-            return self
-
-        def numpy(self):
-            return np.ones((1, 2, 3, 1), dtype=np.float32)
-
-    results = cache.results
-    tensor = Tensor()
-    with results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
-        first = publish_image("image", tensor, ResultInfo(), None)
-    assert results.image_ref(1, "1", 0, tensor, formal=False) == first
+    result_node_store = canvas_result_cache.node_result_store
+    native_tensor_stub = SimpleNamespace()
+    native_tensor_stub.detach = lambda: native_tensor_stub
+    native_tensor_stub.numpy = lambda: np.ones((1, 2, 3, 1), dtype=np.float32)
+    with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
+        first_published_reference = publish_native_image(
+            "image",
+            native_tensor_stub,
+            PublishedResultMetadata(),
+            None,
+        )
+    assert (
+        result_node_store.create_native_image_reference(
+            1,
+            "1",
+            0,
+            native_tensor_stub,
+            is_formal_publication=False,
+        )
+        == first_published_reference
+    )
     with pytest.raises(RuntimeError, match="Stale"):
-        results.image_ref(1, "1", 0, tensor, formal=True)
-    with pytest.raises(ValueError, match="no file path"), results.acquire(first, formal=False):
+        result_node_store.create_native_image_reference(
+            1,
+            "1",
+            0,
+            native_tensor_stub,
+            is_formal_publication=True,
+        )
+    with (
+        pytest.raises(ValueError, match="no file path"),
+        result_node_store.acquire_result_path(first_published_reference, is_formal_lease=False),
+    ):
         pytest.fail()
-    with results.observe_image(first) as (frame, kind, _):
-        results.display_cache.put((first.generation,), np.zeros(10, dtype=np.uint8))
-        with results.image_writer(1, "1", "preview", "Test") as (_, publish_image):
-            second = publish_image("image", Tensor(), ResultInfo(), None)
-        assert results.display_cache.used == 0
-        assert frame.data.shape == (2, 3) and kind == "preview"
-        assert second.generation > first.generation
-        with pytest.raises(RuntimeError, match="Stale"), results.observe_image(first):
+    with result_node_store.acquire_published_image(first_published_reference) as (published_matrix_frame, observed_publication_kind, _):
+        result_node_store.preview_display_cache.store_cached_pixels(
+            (first_published_reference.result_publication_generation,),
+            np.zeros(10, dtype=np.uint8),
+        )
+        with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
+            second_published_reference = publish_native_image(
+                "image",
+                SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: np.ones((1, 2, 3, 1), dtype=np.float32))),
+                PublishedResultMetadata(),
+                None,
+            )
+        assert result_node_store.preview_display_cache.used_display_bytes == 0
+        assert published_matrix_frame.published_matrix_pixels.shape == (2, 3) and observed_publication_kind == "preview"
+        assert second_published_reference.result_publication_generation > first_published_reference.result_publication_generation
+        with pytest.raises(RuntimeError, match="Stale"), result_node_store.acquire_published_image(first_published_reference):
             pytest.fail()
-    assert results.used == 0
+    assert result_node_store.used_cache_bytes == 0
 
 
-def test_private_run_and_multifile_failure(cache):
-    path = cache.root / "M31" / "Stretch #1"
-    assert not list(path.iterdir())
-    first = publish(cache)
+def test_private_run_and_multifile_failure(canvas_result_cache):
+    """Clean staging failures and expire replaced leases after last reader."""
+    result_node_store = canvas_result_cache.node_result_store
+    node_cache_directory = canvas_result_cache.cache_storage_root / "M31" / "Stretch #1"
+    assert not list(node_cache_directory.iterdir())
+    first_published_reference = publish_cached_output(canvas_result_cache)
     with pytest.raises(ValueError, match="Missing"):
-        with cache.results.begin(1, "1", "output", b"bad", 5, node_type="Test") as run:
-            run.work.allocate_output_file_path("image", "image.fits").write_bytes(b"bad")
-            run.work.allocate_output_file_path("table", "stars.csv")
-    assert not (path / "temp").exists()
-    assert not list(path.rglob("scratch"))
-    with cache.results.acquire(first) as old:
-        assert old.read_bytes() == b"one"
-        with cache.results.begin(1, "1", "output", b"two", 6, node_type="Test") as run:
-            run.work.allocate_output_file_path("image", "image.fits").write_bytes(b"two")
-            run.work.allocate_output_file_path("table", "stars.csv").write_bytes(b"csv")
-        assert old.exists()
-        with cache.results.acquire(run.ref("table")) as table:
-            assert table.read_bytes() == b"csv"
-    assert not old.exists()
-    assert cache.results.used == 6
+        with result_node_store.begin_result_stage(
+            1,
+            "1",
+            "output",
+            b"bad",
+            5,
+            registered_node_type="Test",
+        ) as result_execution_session:
+            staged_result_store = result_execution_session.staged_result_store
+            staged_result_store.allocate_output_file_path("image", "image.fits").write_bytes(b"bad")
+            staged_result_store.allocate_output_file_path("table", "stars.csv")
+    assert not (node_cache_directory / "temp").exists()
+    assert not list(node_cache_directory.rglob("scratch"))
+    with result_node_store.acquire_result_path(first_published_reference) as leased_original_path:
+        assert leased_original_path.read_bytes() == b"one"
+        with result_node_store.begin_result_stage(
+            1,
+            "1",
+            "output",
+            b"two",
+            6,
+            registered_node_type="Test",
+        ) as result_execution_session:
+            staged_result_store = result_execution_session.staged_result_store
+            staged_result_store.allocate_output_file_path("image", "image.fits").write_bytes(b"two")
+            staged_result_store.allocate_output_file_path("table", "stars.csv").write_bytes(b"csv")
+        assert leased_original_path.exists()
+        with result_node_store.acquire_result_path(result_execution_session.create_node_reference("table")) as leased_table_path:
+            assert leased_table_path.read_bytes() == b"csv"
+    assert not leased_original_path.exists()
+    assert result_node_store.used_cache_bytes == 6
     with pytest.raises(RuntimeError, match="Stale"):
-        with cache.results.acquire(first):
+        with result_node_store.acquire_result_path(first_published_reference):
             pytest.fail()
 
 
-def test_rename_reopen_and_replace(cache):
-    ref = publish(cache)
-    assert cache.sync(snapshot("M42", "Crop", "M31")).canvas_id == 1
-    with cache.results.acquire(ref) as path:
-        assert path.is_relative_to(cache.root / "M42" / "Crop #1")
-    cache.sync(snapshot("M42", "Crop", node_type="New"))
-    assert not path.exists()
-    assert cache.results.used == 0
-    cache.discard("M42")
-    assert cache.sync(snapshot("M42")).canvas_id != 1
+def test_rename_reopen_and_replace(canvas_result_cache):
+    """Reopen renamed canvas directories and discard obsolete cache entries."""
+    result_node_store = canvas_result_cache.node_result_store
+    published_output_reference = publish_cached_output(canvas_result_cache)
+    assert canvas_result_cache.sync_canvas_cache(build_cache_snapshot("M42", "Crop", "M31")).scope_canvas_identifier == 1
+    with result_node_store.acquire_result_path(published_output_reference) as leased_node_path:
+        assert leased_node_path.is_relative_to(canvas_result_cache.cache_storage_root / "M42" / "Crop #1")
+    canvas_result_cache.sync_canvas_cache(build_cache_snapshot("M42", "Crop", registered_node_type="New"))
+    assert not leased_node_path.exists()
+    assert result_node_store.used_cache_bytes == 0
+    canvas_result_cache.remove_canvas_cache("M42")
+    assert canvas_result_cache.sync_canvas_cache(build_cache_snapshot("M42")).scope_canvas_identifier != 1
     with pytest.raises(RuntimeError, match="unavailable"):
-        cache.results.view(1, "1", b"one", "image", node_type="Test")
+        result_node_store.lookup_published_results(
+            1,
+            "1",
+            b"one",
+            registered_node_type="Test",
+            is_formal_only_lookup=False,
+        )
 
 
-def test_scopes_fingerprints_and_lost_output(cache):
-    results = cache.results
-    assert cache.sync(snapshot("M42")).canvas_id == 2
-    stamp = results.fingerprint(1, "1", "output", "A", node_type="Test")
-    ref = publish(cache)
-    assert results.fingerprint(1, "1", "output", "A", node_type="Test") == stamp
-    assert results.fingerprint(2, "1", "output", "A", node_type="Test") != stamp
-    with results.acquire(ref) as path:
-        path.unlink()
-    assert results.fingerprint(1, "1", "output", "A", node_type="Test") != stamp
-    assert results.view(1, "1", b"one", "image", node_type="Test") is None
-    publish(cache)
-    results.fingerprint(1, "1", "output", "B", node_type="Test")
-    assert results.fingerprint(1, "1", "output", "A", node_type="Test") != stamp
+def test_scopes_fingerprints_and_lost_output(canvas_result_cache):
+    """Invalidate cached fingerprints across scopes and missing files."""
+    result_node_store = canvas_result_cache.node_result_store
+    assert canvas_result_cache.sync_canvas_cache(build_cache_snapshot("M42")).scope_canvas_identifier == 2
+    cached_fingerprint_value = result_node_store.calculate_input_fingerprint(
+        1,
+        "1",
+        "output",
+        "A",
+        registered_node_type="Test",
+    )
+    published_output_reference = publish_cached_output(canvas_result_cache)
+    assert (
+        result_node_store.calculate_input_fingerprint(
+            1,
+            "1",
+            "output",
+            "A",
+            registered_node_type="Test",
+        )
+        == cached_fingerprint_value
+    )
+    assert (
+        result_node_store.calculate_input_fingerprint(
+            2,
+            "1",
+            "output",
+            "A",
+            registered_node_type="Test",
+        )
+        != cached_fingerprint_value
+    )
+    with result_node_store.acquire_result_path(published_output_reference) as leased_result_path:
+        leased_result_path.unlink()
+    assert (
+        result_node_store.calculate_input_fingerprint(
+            1,
+            "1",
+            "output",
+            "A",
+            registered_node_type="Test",
+        )
+        != cached_fingerprint_value
+    )
+    assert (
+        result_node_store.lookup_published_results(
+            1,
+            "1",
+            b"one",
+            registered_node_type="Test",
+            is_formal_only_lookup=False,
+        )
+        is None
+    )
+    publish_cached_output(canvas_result_cache)
+    result_node_store.calculate_input_fingerprint(
+        1,
+        "1",
+        "output",
+        "B",
+        registered_node_type="Test",
+    )
+    assert (
+        result_node_store.calculate_input_fingerprint(
+            1,
+            "1",
+            "output",
+            "A",
+            registered_node_type="Test",
+        )
+        != cached_fingerprint_value
+    )
 
 
-def test_preview_isolation_and_budget(cache):
-    preview = publish(cache, kind="preview")
-    stamp = cache.results.fingerprint(1, "1", "preview", "preview inputs", node_type="Test")
-    assert cache.results.view(1, "1", b"one", "image", node_type="Test") == preview
+def test_preview_isolation_and_budget(canvas_result_cache):
+    """Keep previews isolated from outputs and enforce cache byte budgets."""
+    result_node_store = canvas_result_cache.node_result_store
+    preview_published_reference = publish_cached_output(canvas_result_cache, result_publication_kind="preview")
+    preview_fingerprint_value = result_node_store.calculate_input_fingerprint(
+        1,
+        "1",
+        "preview",
+        "preview inputs",
+        registered_node_type="Test",
+    )
+    assert result_node_store.lookup_published_results(
+        1,
+        "1",
+        b"one",
+        registered_node_type="Test",
+        is_formal_only_lookup=False,
+    ) == ("preview", (preview_published_reference,))
     with pytest.raises(RuntimeError, match="incompatible"):
-        with cache.results.acquire(preview):
+        with result_node_store.acquire_result_path(preview_published_reference):
             pytest.fail()
-    formal = publish(cache)
-    assert cache.results.view(1, "1", b"one", "image", node_type="Test") == formal
-    with cache.results.acquire(preview, formal=False):
+    formal_published_reference = publish_cached_output(canvas_result_cache)
+    assert result_node_store.lookup_published_results(
+        1,
+        "1",
+        b"one",
+        registered_node_type="Test",
+        is_formal_only_lookup=False,
+    ) == ("output", (formal_published_reference,))
+    with result_node_store.acquire_result_path(preview_published_reference, is_formal_lease=False):
         with pytest.raises(OSError, match="Insufficient"):
-            publish(cache, b"1234567")
+            publish_cached_output(canvas_result_cache, b"1234567")
     with pytest.raises(OSError, match="Insufficient"):
-        publish(cache, b"1234567890")
-    assert not list(cache.root.rglob("preview/*"))
-    assert cache.results.fingerprint(1, "1", "preview", "preview inputs", node_type="Test") != stamp
+        publish_cached_output(canvas_result_cache, b"1234567890")
+    assert not list(canvas_result_cache.cache_storage_root.rglob("preview/*"))
+    assert (
+        result_node_store.calculate_input_fingerprint(
+            1,
+            "1",
+            "preview",
+            "preview inputs",
+            registered_node_type="Test",
+        )
+        != preview_fingerprint_value
+    )
     with pytest.raises(RuntimeError, match="Stale"):
-        cache.results.describe(preview.canvas_id, preview.node_id, preview.generation, preview.port)
-    assert cache.results.view(1, "1", b"one", "image", node_type="Test") == formal
-    assert cache.results.used == 3
+        with result_node_store.acquire_published_image(preview_published_reference):
+            pytest.fail("Replaced preview was observed")
+    assert result_node_store.lookup_published_results(
+        1,
+        "1",
+        b"one",
+        registered_node_type="Test",
+        is_formal_only_lookup=False,
+    ) == ("output", (formal_published_reference,))
+    assert result_node_store.used_cache_bytes == 3
     with pytest.raises(OSError, match="Insufficient"):
-        with cache.results.begin(1, "1", "output", "big", 1, node_type="Test") as run:
-            run.work.allocate_output_file_path("image", "data").write_bytes(b"1234567890")
-    assert cache.results.used == 3
+        with result_node_store.begin_result_stage(
+            1,
+            "1",
+            "output",
+            "big",
+            1,
+            registered_node_type="Test",
+        ) as result_execution_session:
+            result_execution_session.staged_result_store.allocate_output_file_path("image", "data").write_bytes(b"1234567890")
+    assert result_node_store.used_cache_bytes == 3
 
 
-def test_delete_while_writing(cache):
-    results = cache.results
-    with ThreadPoolExecutor(max_workers=1) as worker:
+def test_delete_while_writing(canvas_result_cache):
+    """Wait for an active writer and cancel it when its canvas is removed."""
+    result_node_store = canvas_result_cache.node_result_store
+    with ThreadPoolExecutor(max_workers=1) as worker_thread_executor:
         with pytest.raises(RuntimeError, match="removed"):
-            with results.begin(1, "1", "output", None, 1, node_type="Test") as run:
-                run.work.allocate_output_file_path("image", "file").touch()
-                closed = worker.submit(cache.discard, "M31")
-                assert run.cancelled.wait(timeout=2)
-                assert not closed.done()
-        closed.result(timeout=2)
-    assert not (cache.root / "M31").exists()
+            with result_node_store.begin_result_stage(
+                1,
+                "1",
+                "output",
+                None,
+                1,
+                registered_node_type="Test",
+            ) as result_execution_session:
+                result_execution_session.staged_result_store.allocate_output_file_path("image", "file").touch()
+                cache_deletion_future = worker_thread_executor.submit(canvas_result_cache.remove_canvas_cache, "M31")
+                assert result_execution_session.node_cancellation_event.wait(timeout=2)
+                assert not cache_deletion_future.done()
+        cache_deletion_future.result(timeout=2)
+    assert not (canvas_result_cache.cache_storage_root / "M31").exists()
 
 
-def test_free_space_and_path_boundary(cache, monkeypatch):
-    monkeypatch.setattr("astrophoto.services.nodes.results.disk_usage", lambda path: type("Usage", (), {"free": 1}))
+def test_free_space_and_path_boundary(canvas_result_cache, monkeypatch):
+    """Reject insufficient free space and staging paths outside the cache."""
+    result_node_store = canvas_result_cache.node_result_store
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.disk_usage",
+        lambda filesystem_usage_path: type("Usage", (), {"free": 1})(),
+    )
     with pytest.raises(OSError, match="Insufficient"):
-        publish(cache)
+        publish_cached_output(canvas_result_cache)
     with pytest.raises(ValueError):
-        with cache.results.begin(1, "1", "output", None, 1, node_type="Test") as run:
-            run.work.allocate_output_file_path("image", "../outside")
-    assert not list(cache.root.rglob("temp"))
+        with result_node_store.begin_result_stage(
+            1,
+            "1",
+            "output",
+            None,
+            1,
+            registered_node_type="Test",
+        ) as result_execution_session:
+            result_execution_session.staged_result_store.allocate_output_file_path("image", "../outside")
+    assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
 
 
-def test_working_cache_reuses_by_source_version_and_port(cache, monkeypatch):
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    calls = []
+def test_working_cache_reuses_by_source_version_and_port(canvas_result_cache, monkeypatch):
+    """Reuse converted working files by source version and output port."""
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    conversion_call_records = []
 
-    def convert(source, destination):
-        calls.append((source, destination))
-        destination.write_bytes(b"working")
+    def convert_working_file(source_filesystem_path, destination_filesystem_path):
+        """Record one conversion and write a synthetic working payload.
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
-    with cache.results.begin(1, "1", "output", "multi", 11, node_type="Test") as run:
-        run.work.allocate_output_file_path("image", "image.fits").write_bytes(b"source")
-        run.work.allocate_output_file_path("table", "table.fits").write_bytes(b"table")
-    image, table = run.ref("image"), run.ref("table")
-    used = cache.results.used
-    with cache.results.acquire_working(image, formal=False) as (path, _, _):
-        assert path.read_bytes() == b"working"
-        assert path.is_relative_to(cache.root / "M31" / "Stretch #1" / "working" / str(image.generation))
-    assert cache.results.used == used + len(b"working")
-    with cache.results.acquire_working(table, formal=False) as (path, _, _):
-        assert path.read_bytes() == b"working"
-    assert cache.results.used == used + 2 * len(b"working")
-    assert len(calls) == 2
-    with cache.results.acquire_working(image, formal=False) as (path, _, _):
-        assert path.read_bytes() == b"working"
-    assert len(calls) == 2
-    replacement = publish(cache, b"next")
-    assert not list(cache.root.rglob("working"))
-    assert cache.results.used == len(b"next")
-    with cache.results.acquire_working(replacement, formal=False) as (path, _, _):
-        assert path.read_bytes() == b"working"
-    assert len(calls) == 3
+        Args:
+            source_filesystem_path: Published source file being converted.
+            destination_filesystem_path: Temporary working file destination.
+        """
+        conversion_call_records.append((source_filesystem_path, destination_filesystem_path))
+        destination_filesystem_path.write_bytes(b"working")
+
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        convert_working_file,
+    )
+    with result_node_store.begin_result_stage(
+        1,
+        "1",
+        "output",
+        "multi",
+        11,
+        registered_node_type="Test",
+    ) as result_execution_session:
+        staged_result_store = result_execution_session.staged_result_store
+        staged_result_store.allocate_output_file_path("image", "image.fits").write_bytes(b"source")
+        staged_result_store.allocate_output_file_path("table", "table.fits").write_bytes(b"table")
+    image_output_reference = result_execution_session.create_node_reference("image")
+    table_output_reference = result_execution_session.create_node_reference("table")
+    initial_used_cache_bytes = result_node_store.used_cache_bytes
+    with result_node_store.acquire_working_frame(image_output_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"working"
+        assert working_filesystem_path.is_relative_to(
+            canvas_result_cache.cache_storage_root
+            / "M31"
+            / "Stretch #1"
+            / "working"
+            / str(image_output_reference.result_publication_generation)
+        )
+    assert result_node_store.used_cache_bytes == (initial_used_cache_bytes + len(b"working"))
+    with result_node_store.acquire_working_frame(table_output_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"working"
+    assert result_node_store.used_cache_bytes == (initial_used_cache_bytes + 2 * len(b"working"))
+    assert len(conversion_call_records) == 2
+    with result_node_store.acquire_working_frame(image_output_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"working"
+    assert len(conversion_call_records) == 2
+    replacement_output_reference = publish_cached_output(canvas_result_cache, b"next")
+    assert not list(canvas_result_cache.cache_storage_root.rglob("working"))
+    assert result_node_store.used_cache_bytes == len(b"next")
+    with result_node_store.acquire_working_frame(replacement_output_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"working"
+    assert len(conversion_call_records) == 3
 
 
-def test_working_cache_checks_source_identity_and_reference_chain(cache, monkeypatch):
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    calls = 0
+def test_working_cache_checks_source_identity_and_reference_chain(canvas_result_cache, monkeypatch):
+    """Verify authorized source identity across an upstream reference chain."""
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    conversion_call_count = 0
 
-    def convert(source, destination):
-        nonlocal calls
-        calls += 1
-        destination.write_bytes(source.read_bytes())
+    def copy_verified_source(source_filesystem_path, destination_filesystem_path):
+        """Copy source bytes while counting working conversions.
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
+        Args:
+            source_filesystem_path: Authorized source file to copy.
+            destination_filesystem_path: Temporary conversion destination.
+        """
+        nonlocal conversion_call_count
+        conversion_call_count += 1
+        destination_filesystem_path.write_bytes(source_filesystem_path.read_bytes())
+
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        copy_verified_source,
+    )
     assert (
-        cache.sync(
-            CanvasSnapshot(
+        canvas_result_cache.sync_canvas_cache(
+            CanvasCacheSnapshotRecord(
                 canvas="M31",
                 previous=None,
                 nodes=[
-                    CacheNode(name="Stretch", id="1", type="Test"),
-                    CacheNode(name="Wrapper", id="2", type="Test"),
+                    CanvasCacheNodeRecord(name="Stretch", id="1", type="Test"),
+                    CanvasCacheNodeRecord(name="Wrapper", id="2", type="Test"),
                 ],
             )
-        ).canvas_id
+        ).scope_canvas_identifier
         == 1
     )
-    source_path = cache.root.parent / "source.fits"
-    source_path.write_bytes(b"original")
-    source_file = SourceFile(source_path, read_source_fingerprint(source_path))
-    kind, refs = cache.results.publish_references(1, "1", "output", {"image": source_file}, {"image": ResultInfo()}, node_type="Test")
-    assert kind == "output"
-    wrapper_kind, wrapper_refs = cache.results.publish_references(
-        1, "2", "output", {"image": refs[0]}, {"image": ResultInfo()}, node_type="Test"
+    source_fits_path = canvas_result_cache.cache_storage_root.parent / "source.fits"
+    source_fits_path.write_bytes(b"original")
+    authorized_source_file = AuthorizedSourceFile(source_fits_path, read_source_fingerprint(source_fits_path))
+    (
+        source_publication_kind,
+        source_result_references,
+    ) = result_node_store.publish_node_references(
+        1,
+        "1",
+        "output",
+        {"image": authorized_source_file},
+        {"image": PublishedResultMetadata()},
+        registered_node_type="Test",
     )
-    assert wrapper_kind == "output"
-    with cache.results.acquire_working(refs[0], formal=False) as (path, _, _):
-        assert path.read_bytes() == b"original"
-    with cache.results.acquire_working(wrapper_refs[0], formal=False) as (path, _, _):
-        assert path.read_bytes() == b"original"
-    assert calls == 1
-    source_path.write_bytes(b"changed")
+    assert source_publication_kind == "output"
+    (
+        wrapper_publication_kind,
+        wrapper_result_references,
+    ) = result_node_store.publish_node_references(
+        1,
+        "2",
+        "output",
+        {"image": source_result_references[0]},
+        {"image": PublishedResultMetadata()},
+        registered_node_type="Test",
+    )
+    assert wrapper_publication_kind == "output"
+    with result_node_store.acquire_working_frame(source_result_references[0], is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"original"
+    with result_node_store.acquire_working_frame(wrapper_result_references[0], is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"original"
+    assert conversion_call_count == 1
+    source_fits_path.write_bytes(b"changed")
     with pytest.raises(ValueError, match="changed"):
-        with cache.results.acquire_working(wrapper_refs[0], formal=False):
+        with result_node_store.acquire_working_frame(wrapper_result_references[0], is_formal_lease=False):
             pytest.fail()
-    assert not list(cache.root.rglob("working"))
-    assert cache.results.used == 0
+    assert not list(canvas_result_cache.cache_storage_root.rglob("working"))
+    assert result_node_store.used_cache_bytes == 0
 
 
-def test_working_cache_uses_leaf_kind_for_preview_reference(cache, monkeypatch):
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    calls = []
+def test_working_cache_uses_leaf_kind_for_preview_reference(canvas_result_cache, monkeypatch):
+    """Use the leaf publication kind when keying preview working files."""
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    conversion_source_paths = []
 
-    def convert(source, destination):
-        calls.append(source)
-        destination.write_bytes(b"working")
+    def convert_preview_working_file(source_filesystem_path, destination_filesystem_path):
+        """Record conversion source paths and write a working payload.
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
+        Args:
+            source_filesystem_path: Source path requested for display conversion.
+            destination_filesystem_path: Temporary conversion destination.
+        """
+        conversion_source_paths.append(source_filesystem_path)
+        destination_filesystem_path.write_bytes(b"working")
+
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        convert_preview_working_file,
+    )
     assert (
-        cache.sync(
-            CanvasSnapshot(
+        canvas_result_cache.sync_canvas_cache(
+            CanvasCacheSnapshotRecord(
                 canvas="M31",
                 previous=None,
                 nodes=[
-                    CacheNode(name="Stretch", id="1", type="Test"),
-                    CacheNode(name="Preview", id="2", type="Test"),
+                    CanvasCacheNodeRecord(name="Stretch", id="1", type="Test"),
+                    CanvasCacheNodeRecord(name="Preview", id="2", type="Test"),
                 ],
             )
-        ).canvas_id
+        ).scope_canvas_identifier
         == 1
     )
-    output = publish(cache)
-    kind, refs = cache.results.publish_references(1, "2", "preview", {"image": output}, {"image": ResultInfo()}, node_type="Test")
-    assert kind == "preview"
-    preview = refs[0]
-    with cache.results.acquire_with_info(preview, formal=False) as (_, outer_kind, _):
-        assert outer_kind == "preview"
-    with cache.results.acquire_working(preview, formal=False) as (first, _, _):
-        assert first.read_bytes() == b"working"
-    expected = cache.root / "M31" / "Stretch #1" / "working" / str(output.generation) / "image.fits"
-    assert expected.is_file()
-    with cache.results.acquire_working(preview, formal=False) as (second, _, _):
-        assert second == expected
-    assert len(calls) == 1
+    output_result_reference = publish_cached_output(canvas_result_cache)
+    (
+        preview_publication_kind,
+        preview_result_references,
+    ) = result_node_store.publish_node_references(
+        1,
+        "2",
+        "preview",
+        {"image": output_result_reference},
+        {"image": PublishedResultMetadata()},
+        registered_node_type="Test",
+    )
+    assert preview_publication_kind == "preview"
+    preview_result_reference = preview_result_references[0]
+    with result_node_store.acquire_result_with_metadata(preview_result_reference, is_formal_lease=False) as (_, outer_publication_kind, _):
+        assert outer_publication_kind == "preview"
+    with result_node_store.acquire_working_frame(preview_result_reference, is_formal_lease=False) as (first_working_path, _, _):
+        assert first_working_path.read_bytes() == b"working"
+    expected_working_path = (
+        canvas_result_cache.cache_storage_root
+        / "M31"
+        / "Stretch #1"
+        / "working"
+        / str(output_result_reference.result_publication_generation)
+        / "image.fits"
+    )
+    assert expected_working_path.is_file()
+    with result_node_store.acquire_working_frame(preview_result_reference, is_formal_lease=False) as (second_working_path, _, _):
+        assert second_working_path == expected_working_path
+    assert len(conversion_source_paths) == 1
 
 
-def test_working_lease_survives_replacement_and_migration_cleans(cache, monkeypatch):
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda source, destination: destination.write_bytes(b"working"))
-    ref = publish(cache, b"first")
-    with cache.results.acquire_working(ref, formal=False) as (working, _, _):
-        replacement = publish(cache, b"second")
-        assert working.read_bytes() == b"working"
-        assert cache.results.used == len(b"first") + len(b"second") + len(b"working")
-    assert not working.exists()
-    assert cache.results.used == len(b"second")
-    with cache.results.acquire_working(replacement, formal=False):
+def test_working_lease_survives_replacement_and_migration_cleans(canvas_result_cache, monkeypatch):
+    """Retain an active working lease across replacement and canvas migration."""
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        lambda source_filesystem_path, destination_filesystem_path: destination_filesystem_path.write_bytes(b"working"),
+    )
+    initial_published_reference = publish_cached_output(canvas_result_cache, b"first")
+    with result_node_store.acquire_working_frame(initial_published_reference, is_formal_lease=False) as (leased_working_path, _, _):
+        replacement_published_reference = publish_cached_output(canvas_result_cache, b"second")
+        assert leased_working_path.read_bytes() == b"working"
+        assert result_node_store.used_cache_bytes == (len(b"first") + len(b"second") + len(b"working"))
+    assert not leased_working_path.exists()
+    assert result_node_store.used_cache_bytes == len(b"second")
+    with result_node_store.acquire_working_frame(replacement_published_reference, is_formal_lease=False):
         pass
-    assert cache.sync(snapshot("M42", "Moved", "M31")).canvas_id == 1
-    moved = cache.root / "M42" / "Moved #1" / "working" / str(replacement.generation) / "image.fits"
-    assert moved.is_file()
-    assert cache.results.used == len(b"second") + len(b"working")
-    with ThreadPoolExecutor(max_workers=1) as worker:
-        with cache.results.acquire_working(replacement, formal=False):
-            closed = worker.submit(cache.discard, "M42")
-            with cache.results.lock:
-                assert cache.results.lock.wait_for(lambda: (1, "1") not in cache.results.nodes, timeout=2)
-            assert not closed.done()
-        closed.result(timeout=2)
-    assert cache.results.used == 0
-    assert not (cache.root / "M42").exists()
+    assert canvas_result_cache.sync_canvas_cache(build_cache_snapshot("M42", "Moved", "M31")).scope_canvas_identifier == 1
+    moved_working_path = (
+        canvas_result_cache.cache_storage_root
+        / "M42"
+        / "Moved #1"
+        / "working"
+        / str(replacement_published_reference.result_publication_generation)
+        / "image.fits"
+    )
+    assert moved_working_path.is_file()
+    assert result_node_store.used_cache_bytes == (len(b"second") + len(b"working"))
+    with ThreadPoolExecutor(max_workers=1) as worker_thread_executor:
+        with result_node_store.acquire_working_frame(replacement_published_reference, is_formal_lease=False):
+            canvas_deletion_future = worker_thread_executor.submit(canvas_result_cache.remove_canvas_cache, "M42")
+            with result_node_store.state_condition_lock:
+                assert result_node_store.state_condition_lock.wait_for(
+                    lambda: (1, "1") not in result_node_store.node_states_by_identifier,
+                    timeout=2,
+                )
+            assert not canvas_deletion_future.done()
+        canvas_deletion_future.result(timeout=2)
+    assert result_node_store.used_cache_bytes == 0
+    assert not (canvas_result_cache.cache_storage_root / "M42").exists()
 
 
-def test_working_budget_evicts_idle_entries_and_rejects_overflow(cache, monkeypatch):
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=11, minimum_free_bytes=0)
-    with cache.results.begin(1, "1", "output", "multi", 6, node_type="Test") as run:
-        for port in ("a", "b"):
-            run.work.allocate_output_file_path(port, port + ".fits").write_bytes(b"one")
-    ref = run.ref("a")
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda source, destination: destination.write_bytes(b"12345"))
-    with cache.results.acquire_working(ref, formal=False) as (path, _, _):
-        assert path.read_bytes() == b"12345"
-    assert not list(cache.root.rglob("temp"))
-    assert cache.results.used == 11
-    with cache.results.acquire_working(run.ref("b")) as (path, _, _):
-        assert path.read_bytes() == b"12345"
-    assert cache.results.used == 11
-    assert len(list((cache.root / "M31" / "Stretch #1" / "working").rglob("*.fits"))) == 1
-    monkeypatch.setattr("astrophoto.services.nodes.results.inspect_input", lambda path: (WorkingFrame(path, (1, 1), None), 6))
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda *args: pytest.fail("Over-budget conversion started"))
+def test_working_budget_evicts_idle_entries_and_rejects_overflow(canvas_result_cache, monkeypatch):
+    """Evict idle working files first and reject conversions above the budget."""
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=11, minimum_free_bytes=0)
+    with result_node_store.begin_result_stage(
+        1,
+        "1",
+        "output",
+        "multi",
+        6,
+        registered_node_type="Test",
+    ) as result_execution_session:
+        staged_result_store = result_execution_session.staged_result_store
+        for output_port_name in ("a", "b"):
+            staged_result_store.allocate_output_file_path(output_port_name, output_port_name + ".fits").write_bytes(b"one")
+    source_output_reference = result_execution_session.create_node_reference("a")
+
+    def convert_budgeted_file(source_filesystem_path, destination_filesystem_path):
+        """Write a five-byte working payload for cache budget checks.
+
+        Args:
+            source_filesystem_path: Published source file being converted.
+            destination_filesystem_path: Temporary conversion destination.
+        """
+        destination_filesystem_path.write_bytes(b"12345")
+
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        convert_budgeted_file,
+    )
+    with result_node_store.acquire_working_frame(source_output_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"12345"
+    assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
+    assert result_node_store.used_cache_bytes == 11
+    second_output_reference = result_execution_session.create_node_reference("b")
+    with result_node_store.acquire_working_frame(second_output_reference) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"12345"
+    assert result_node_store.used_cache_bytes == 11
+    working_file_paths = list((canvas_result_cache.cache_storage_root / "M31" / "Stretch #1" / "working").rglob("*.fits"))
+    assert len(working_file_paths) == 1
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.inspect_preview_input",
+        lambda input_filesystem_path: (
+            PreparedWorkingImageRecord(input_filesystem_path, (1, 1), None),
+            6,
+        ),
+    )
+
+    def write_over_budget_file(*unused_conversion_arguments):
+        """Fail if an over-budget conversion is attempted.
+
+        Args:
+            unused_conversion_arguments: Unused source and destination arguments.
+        """
+        raise AssertionError("Over-budget conversion started")
+
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        write_over_budget_file,
+    )
     with pytest.raises(OSError, match="Insufficient"):
-        with cache.results.acquire_working(ref, formal=False):
+        with result_node_store.acquire_working_frame(source_output_reference, is_formal_lease=False):
             pytest.fail()
-    assert cache.results.used == 6
-    assert not list(cache.root.rglob("working"))
-    assert not list(cache.root.rglob("temp"))
+    assert result_node_store.used_cache_bytes == 6
+    assert not list(canvas_result_cache.cache_storage_root.rglob("working"))
+    assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
 
 
-def test_working_computation_does_not_hold_cache_lock(cache, monkeypatch):
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    ref = publish(cache, b"source")
+def test_working_computation_does_not_hold_cache_lock(canvas_result_cache, monkeypatch):
+    """Release the cache condition while conversion computation is running."""
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    source_published_reference = publish_cached_output(canvas_result_cache, b"source")
 
-    def convert(source, destination):
-        def probe_lock():
-            acquired = cache.results.lock.acquire(timeout=1)
-            if acquired:
-                cache.results.lock.release()
-            return acquired
+    def convert_with_lock_probe(source_filesystem_path, destination_filesystem_path):
+        """Probe the cache lock from another thread during conversion.
 
-        with ThreadPoolExecutor(max_workers=1) as probe:
-            acquired = probe.submit(probe_lock).result(timeout=2)
-        assert acquired
-        destination.write_bytes(b"working")
+        Args:
+            source_filesystem_path: Published source file being converted.
+            destination_filesystem_path: Temporary conversion destination.
+        """
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
-    with cache.results.acquire_working(ref, formal=False) as (path, _, _):
-        assert path.read_bytes() == b"working"
+        def probe_cache_lock():
+            """Return whether the cache condition can be acquired immediately."""
+            is_lock_acquired = result_node_store.state_condition_lock.acquire(timeout=1)
+            if is_lock_acquired:
+                result_node_store.state_condition_lock.release()
+            return is_lock_acquired
+
+        with ThreadPoolExecutor(max_workers=1) as lock_probe_executor:
+            is_lock_available = lock_probe_executor.submit(probe_cache_lock).result(timeout=2)
+        assert is_lock_available
+        destination_filesystem_path.write_bytes(b"working")
+
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        convert_with_lock_probe,
+    )
+    with result_node_store.acquire_working_frame(source_published_reference, is_formal_lease=False) as (working_filesystem_path, _, _):
+        assert working_filesystem_path.read_bytes() == b"working"
 
 
-def test_concurrent_conversion_publishes_one_file(cache, monkeypatch):
+def test_concurrent_conversion_publishes_one_file(canvas_result_cache, monkeypatch):
+    """Publish a single shared conversion when two readers race."""
     from threading import Barrier
     from types import SimpleNamespace
 
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    ref = publish(cache, b"source")
-    barrier = Barrier(2)
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    source_published_reference = publish_cached_output(canvas_result_cache, b"source")
+    conversion_test_barrier = Barrier(2)
+    disk_usage_report = SimpleNamespace(free=10)
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.disk_usage",
+        lambda filesystem_usage_path: disk_usage_report,
+    )
 
-    disk = SimpleNamespace(free=10)
-    monkeypatch.setattr("astrophoto.services.nodes.results.disk_usage", lambda path: disk)
+    def convert_concurrent_file(source_filesystem_path, destination_filesystem_path):
+        """Synchronize two conversions before publishing their staged bytes.
 
-    def convert(source, destination):
-        barrier.wait(timeout=5)
-        destination.write_bytes(b"ready")
-        disk.free = 0
-        barrier.wait(timeout=5)
+        Args:
+            source_filesystem_path: Published source file being converted.
+            destination_filesystem_path: Temporary conversion destination.
+        """
+        conversion_test_barrier.wait(timeout=5)
+        destination_filesystem_path.write_bytes(b"ready")
+        disk_usage_report.free = 0
+        conversion_test_barrier.wait(timeout=5)
 
-    def acquire():
-        with cache.results.acquire_working(ref) as frame:
-            return frame.path
+    def acquire_converted_working_path():
+        """Lease one converted working file and return its filesystem path."""
+        with result_node_store.acquire_working_frame(source_published_reference) as acquired_working_frame:
+            return acquired_working_frame.working_filesystem_path
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(acquire) for _ in range(2)]
-        first, second = (future.result(timeout=10) for future in futures)
-    assert first == second and first.read_bytes() == b"ready"
-    assert cache.results.used == 11 and cache.results._reserved == 0
-    assert not list(cache.root.rglob("temp"))
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        convert_concurrent_file,
+    )
+    with ThreadPoolExecutor(max_workers=2) as conversion_thread_executor:
+        conversion_future_records = [conversion_thread_executor.submit(acquire_converted_working_path) for _ in range(2)]
+        first_working_path, second_working_path = (
+            scheduled_conversion_future.result(timeout=10) for scheduled_conversion_future in conversion_future_records
+        )
+    assert first_working_path == second_working_path and first_working_path.read_bytes() == b"ready"
+    assert result_node_store.used_cache_bytes == 11 and result_node_store._reserved_cache_bytes == 0
+    assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
 
 
-def test_cancel_conversion_releases_space_and_staging(cache, monkeypatch):
-    ref = publish(cache)
+def test_cancel_conversion_releases_space_and_staging(canvas_result_cache, monkeypatch):
+    """Release reservations and staging after conversion cancellation."""
+    result_node_store = canvas_result_cache.node_result_store
+    source_published_reference = publish_cached_output(canvas_result_cache)
 
-    def cancel():
+    def check_conversion_cancellation():
+        """Raise the cancellation signal used by the conversion callback."""
         raise InterruptedError("cancelled")
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda src, dest: dest.write_bytes(b"part"))
-    with pytest.raises(InterruptedError, match="cancelled"), cache.results.acquire_working(ref, interrupt=cancel):
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        lambda source_filesystem_path, destination_filesystem_path: destination_filesystem_path.write_bytes(b"part"),
+    )
+    with (
+        pytest.raises(InterruptedError, match="cancelled"),
+        result_node_store.acquire_working_frame(
+            source_published_reference,
+            execution_interrupt_callback=check_conversion_cancellation,
+        ),
+    ):
         pytest.fail()
-    assert cache.results.used == 3 and cache.results._reserved == 0
-    assert not list(cache.root.rglob("working"))
-    assert not list(cache.root.rglob("temp"))
+    assert result_node_store.used_cache_bytes == 3 and result_node_store._reserved_cache_bytes == 0
+    assert not list(canvas_result_cache.cache_storage_root.rglob("working"))
+    assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
 
 
-def test_concurrent_staging_survives_early_cleanup(cache, monkeypatch):
+def test_concurrent_staging_survives_early_cleanup(canvas_result_cache, monkeypatch):
+    """Keep a shared staged conversion alive until all readers finish."""
     from threading import Event
 
-    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
-    ref = publish(cache, b"source")
-    paused, resume = Event(), Event()
+    result_node_store = canvas_result_cache.node_result_store
+    result_node_store.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    source_published_reference = publish_cached_output(canvas_result_cache, b"source")
+    conversion_paused_event = Event()
+    conversion_resume_event = Event()
 
-    def convert(source, destination):
-        if not paused.is_set():
-            paused.set()
-            assert resume.wait(timeout=5)
-        destination.write_bytes(b"ready")
+    def convert_paused_file(source_filesystem_path, destination_filesystem_path):
+        """Pause the first conversion until another reader joins it.
 
-    def read():
-        with cache.results.acquire_working(ref) as frame:
-            return frame.path.read_bytes()
+        Args:
+            source_filesystem_path: Published source file being converted.
+            destination_filesystem_path: Temporary conversion destination.
+        """
+        if not conversion_paused_event.is_set():
+            conversion_paused_event.set()
+            assert conversion_resume_event.wait(timeout=5)
+        destination_filesystem_path.write_bytes(b"ready")
 
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        first = pool.submit(read)
-        assert paused.wait(timeout=5)
+    def read_converted_working_bytes():
+        """Lease the converted working file and return its bytes."""
+        with result_node_store.acquire_working_frame(source_published_reference) as acquired_working_frame:
+            return acquired_working_frame.working_filesystem_path.read_bytes()
+
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        convert_paused_file,
+    )
+    with ThreadPoolExecutor(max_workers=1) as staging_thread_executor:
+        first_reader_future = staging_thread_executor.submit(read_converted_working_bytes)
+        assert conversion_paused_event.wait(timeout=5)
         try:
-            assert read() == b"ready"
+            assert read_converted_working_bytes() == b"ready"
         finally:
-            resume.set()
-        assert first.result(timeout=5) == b"ready"
-    assert not list(cache.root.rglob("temp"))
+            conversion_resume_event.set()
+        assert first_reader_future.result(timeout=5) == b"ready"
+    assert not list(canvas_result_cache.cache_storage_root.rglob("temp"))
 
 
-def test_stage_cleanup_failure_releases_reader(cache, monkeypatch):
+def test_stage_cleanup_failure_releases_reader(canvas_result_cache, monkeypatch):
+    """Release the reader and reservation even when stage cleanup raises."""
     from astrophoto.storage.nodes.results import NodeWorkingFileStore
 
-    ref = publish(cache)
-    clean = NodeWorkingFileStore.remove_working_stage
+    result_node_store = canvas_result_cache.node_result_store
+    source_published_reference = publish_cached_output(canvas_result_cache)
+    normal_cleanup_callback = NodeWorkingFileStore.remove_working_stage
 
-    def fail(node_working_store, path):
-        clean(node_working_store, path)
+    def remove_failing_working_stage(node_working_store, stage_filesystem_path):
+        """Run cleanup and then raise a permission error for rollback testing.
+
+        Args:
+            node_working_store: Working file store whose stage is removed.
+            stage_filesystem_path: Staged file path to clean up.
+        """
+        normal_cleanup_callback(node_working_store, stage_filesystem_path)
         raise PermissionError("busy stage")
 
-    monkeypatch.setattr(NodeWorkingFileStore, "remove_working_stage", fail)
-    monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda src, dest: dest.write_bytes(b"ready"))
-    with pytest.raises(PermissionError, match="busy stage"), cache.results.acquire_working(ref):
+    monkeypatch.setattr(
+        NodeWorkingFileStore,
+        "remove_working_stage",
+        remove_failing_working_stage,
+    )
+    monkeypatch.setattr(
+        "astrophoto.services.nodes.results.convert_fits_working_file",
+        lambda source_filesystem_path, destination_filesystem_path: destination_filesystem_path.write_bytes(b"ready"),
+    )
+    with (
+        pytest.raises(PermissionError, match="busy stage"),
+        result_node_store.acquire_working_frame(source_published_reference, is_formal_lease=False),
+    ):
         pytest.fail()
-    publish(cache, b"next")
-    assert cache.results.used == 4 and cache.results._reserved == 0
-    assert not list(cache.root.rglob("working"))
+    publish_cached_output(canvas_result_cache, b"next")
+    assert result_node_store.used_cache_bytes == 4 and result_node_store._reserved_cache_bytes == 0
+    assert not list(canvas_result_cache.cache_storage_root.rglob("working"))

@@ -13,7 +13,7 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
 
 
 def write_png16(path: Path, color_type: int, pixels: np.ndarray, trns: bytes | None = None) -> None:
-    height, width, _channels = pixels.shape
+    height, width = pixels.shape[:2]
     payload = struct.pack(">IIBBBBB", width, height, 16, color_type, 0, 0, 0)
     scanlines = b"".join(b"\0" + row.astype(">u2").tobytes() for row in pixels)
     body = _chunk(b"IHDR", payload)

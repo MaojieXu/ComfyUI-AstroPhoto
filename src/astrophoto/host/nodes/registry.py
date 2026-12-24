@@ -20,8 +20,8 @@ def load_nodes(
 
         source, siril = image_bundles()
         entries = register(source, siril)
-        app.software.install((siril,), entries)
-        if not app.software.enabled(siril):
+        app.software.register_software_bundles((siril,), entries)
+        if not app.software.is_software_enabled(siril):
             app.node_types = frozenset()
             return ()
         app.node_types = frozenset(entry.node.node_id for entry in entries)
@@ -43,7 +43,7 @@ def load_nodes(
     nodes = [build_node(app, entry) for entry in core]
     if core:
         nodes.append(preview_target())
-    app.software.install(installed_bundles, entries)
+    app.software.register_software_bundles(installed_bundles, entries)
     nodes.extend(build_node(app, entry) for entry in entries)
     app.node_types = frozenset(entry.node.node_id for entry in catalog)
     return tuple(nodes)

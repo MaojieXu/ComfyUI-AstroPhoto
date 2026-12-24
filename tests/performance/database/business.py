@@ -38,10 +38,10 @@ from astrophoto.schemas.assets import (
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto.schemas.equipment_common import EquipmentUsageInput, PageInput
 from astrophoto.schemas.equipment_setup import SetupListInput, SetupUsageInput
-from astrophoto.services.assets import AssetService, AssetTokens
-from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.assets import AssetLibraryService, AssetTokenManager
+from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
-from astrophoto.services.equipment.tokens import EquipmentTokens
+from astrophoto.services.equipment.tokens import EquipmentTokenCodec
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.media import ManagedMediaPaths
 
@@ -284,11 +284,11 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                         with benchmark_database_manager.open_write_transaction() as database_write_transaction:
                             database_write_transaction.database_write_session.add(_build_equipment_record(0))
                     elif transaction_case_label == "version-conflict":
-                        equipment_device_service = EquipmentService(
+                        equipment_device_service = EquipmentProfileService(
                             benchmark_database_manager,
-                            EquipmentTokens("bench", "bench"),
+                            EquipmentTokenCodec("bench", "bench"),
                         )
-                        existing_equipment_profile = equipment_device_service.create(
+                        existing_equipment_profile = equipment_device_service.create_equipment_profile(
                             EquipmentCreate(
                                 name="Versioned",
                                 product_name="ASI 2600",
@@ -365,7 +365,7 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                                 return batch_record_count
                             if transaction_case_label == "version-conflict":
                                 try:
-                                    equipment_device_service.update(
+                                    equipment_device_service.update_equipment_profile(
                                         existing_equipment_profile.id,
                                         EquipmentPatch(
                                             expected_version=existing_equipment_profile.row_version + 10,
@@ -569,8 +569,8 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
         benchmark_database_manager, _ = _create_benchmark_database()
         try:
             seed_equipment(benchmark_database_manager, row_seed_count)
-            equipment_access_tokens = EquipmentTokens("bench", "bench")
-            equipment_device_service = EquipmentService(
+            equipment_access_tokens = EquipmentTokenCodec("bench", "bench")
+            equipment_device_service = EquipmentProfileService(
                 benchmark_database_manager,
                 equipment_access_tokens,
             )
@@ -634,7 +634,9 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                 equipment_query_cases.append(
                     (
                         f"device-{equipment_scenario_definition.name}",
-                        lambda equipment_query_input=equipment_query_input: equipment_device_service.list(equipment_query_input),
+                        lambda equipment_query_input=equipment_query_input: equipment_device_service.list_equipment_profiles(
+                            equipment_query_input
+                        ),
                         lambda equipment_page_result, equipment_scenario_definition=equipment_scenario_definition: validate_page(
                             equipment_page_result,
                             equipment_scenario_definition,
@@ -652,7 +654,7 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                 ),
             ]
             last_page_cursor = _find_last_page_cursor(
-                lambda setup_query_input: equipment_setup_service.list(SetupListInput(**setup_query_input.model_dump()))
+                lambda setup_query_input: equipment_setup_service.list_setup_profiles(SetupListInput(**setup_query_input.model_dump()))
             )
             if last_page_cursor is not None:
                 setup_query_cases.append(("setup-last-page", SetupListInput(limit=50, after=last_page_cursor)))
@@ -660,28 +662,29 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                 equipment_query_cases.append(
                     (
                         setup_query_label,
-                        lambda setup_query_input=setup_query_input: equipment_setup_service.list(setup_query_input),
+                        lambda setup_query_input=setup_query_input: equipment_setup_service.list_setup_profiles(setup_query_input),
                         lambda setup_page_result: _calculate_setup_fingerprint(setup_page_result),
                     )
                 )
             first_setup_record = next(
-                equipment_setup_summary for equipment_setup_summary in equipment_setup_service.list(SetupListInput(limit=1)).items
+                equipment_setup_summary
+                for equipment_setup_summary in equipment_setup_service.list_setup_profiles(SetupListInput(limit=1)).items
             )
             equipment_query_cases.extend(
                 [
                     (
                         "device-get-id",
-                        lambda: equipment_device_service.get(first_device_identifier),
+                        lambda: equipment_device_service.get_equipment_profile(first_device_identifier),
                         lambda equipment_detail_result: equipment_detail_result.id,
                     ),
                     (
                         "device-get-name",
-                        lambda: equipment_device_service.get(first_device_name),
+                        lambda: equipment_device_service.get_equipment_profile(first_device_name),
                         lambda equipment_detail_result: equipment_detail_result.id,
                     ),
                     (
                         "device-usage",
-                        lambda: equipment_device_service.usage(
+                        lambda: equipment_device_service.list_equipment_usage(
                             first_device_identifier,
                             EquipmentUsageInput(limit=50),
                         ),
@@ -692,7 +695,7 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                     ),
                     (
                         "setup-get-id",
-                        lambda: equipment_setup_service.get(first_setup_record.id),
+                        lambda: equipment_setup_service.get_setup_profile(first_setup_record.id),
                         lambda setup_detail_result: (
                             setup_detail_result.id,
                             setup_detail_result.row_version,
@@ -700,12 +703,12 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                     ),
                     (
                         "setup-get-name",
-                        lambda: equipment_setup_service.get(first_setup_record.name),
+                        lambda: equipment_setup_service.get_setup_profile(first_setup_record.name),
                         lambda setup_detail_result: setup_detail_result.id,
                     ),
                     (
                         "setup-usage",
-                        lambda: equipment_setup_service.usage(
+                        lambda: equipment_setup_service.list_setup_usage_assets(
                             first_setup_record.id,
                             SetupUsageInput(limit=50),
                         ),
@@ -827,8 +830,8 @@ def create_asset_library_fixture(
     """
     storage_library_root.mkdir(parents=True, exist_ok=True)
     managed_media_files = ManagedMediaPaths(LibraryStorageLayout(storage_library_root))
-    asset_access_tokens = AssetTokens("bench", "bench")
-    asset_library_service = AssetService(
+    asset_access_tokens = AssetTokenManager("bench", "bench")
+    asset_library_service = AssetLibraryService(
         database_transaction_manager,
         asset_access_tokens,
         managed_media_files,
@@ -1020,7 +1023,7 @@ def create_asset_library_fixture(
             )
         )
         source_file_id = first_sequence_file_records[0].managed_file_id
-    first_sequence_record = asset_library_service.get(first_sequence_asset_id)
+    first_sequence_record = asset_library_service.read_asset_detail(first_sequence_asset_id)
     first_sequence_directory_path = managed_media_files.resolve_asset_directory(
         "sequence",
         first_sequence_record.name,
@@ -1051,8 +1054,8 @@ def create_asset_library_fixture(
         managed_file_path = first_sequence_directory_path / managed_file_stored_filename
         managed_file_path.write_bytes(b"x" * min(managed_file_size_bytes, 1024))
 
-    first_asset_record = asset_library_service.get(stored_asset_ids[0])
-    combo_asset_record = asset_library_service.get(stored_asset_ids[min(5, asset_record_count - 1)])
+    first_asset_record = asset_library_service.read_asset_detail(stored_asset_ids[0])
+    combo_asset_record = asset_library_service.read_asset_detail(stored_asset_ids[min(5, asset_record_count - 1)])
     return {
         "assets": asset_library_service,
         "first_asset": first_asset_record,
@@ -1112,7 +1115,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
             last_page_cursor = None
             cursor_asset_query = initial_asset_query
             while True:
-                asset_page_result = asset_library_service.list(cursor_asset_query)
+                asset_page_result = asset_library_service.list_asset_summaries(cursor_asset_query)
                 if asset_page_result.next_cursor is None:
                     last_page_cursor = cursor_asset_query.after if cursor_asset_query.after is not None else None
                     break
@@ -1160,7 +1163,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                 library_query_cases.append(
                     (
                         query_case_label,
-                        lambda selected_asset_query=selected_asset_query: asset_library_service.list(selected_asset_query),
+                        lambda selected_asset_query=selected_asset_query: asset_library_service.list_asset_summaries(selected_asset_query),
                         lambda asset_page_result: (
                             asset_page_result.total,
                             tuple(asset_summary_entry.id for asset_summary_entry in asset_page_result.items),
@@ -1171,7 +1174,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                 [
                     (
                         "get-detail",
-                        lambda: asset_library_service.get(first_asset_record.id),
+                        lambda: asset_library_service.read_asset_detail(first_asset_record.id),
                         lambda asset_detail_result: (
                             asset_detail_result.id,
                             asset_detail_result.file_count,
@@ -1180,12 +1183,12 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                     ),
                     (
                         "get-by-name",
-                        lambda: asset_library_service.get(first_asset_record.name),
+                        lambda: asset_library_service.read_asset_detail(first_asset_record.name),
                         lambda asset_detail_result: asset_detail_result.id,
                     ),
                     (
                         "files-first-page",
-                        lambda: asset_library_service.files(
+                        lambda: asset_library_service.read_asset_file_page(
                             first_sequence_record.id,
                             FileQuery(
                                 expected_version=first_sequence_record.row_version,
@@ -1200,7 +1203,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                     ),
                     (
                         "files-sparse-position",
-                        lambda: asset_library_service.files(
+                        lambda: asset_library_service.read_asset_file_page(
                             first_sequence_record.id,
                             FileQuery(
                                 expected_version=first_sequence_record.row_version,
@@ -1214,7 +1217,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                     ),
                     (
                         "provenance",
-                        lambda: asset_library_service.provenance(
+                        lambda: asset_library_service.read_asset_provenance(
                             seeded_library_state["result_id"],
                             SourceQuery(limit=50),
                         ),
@@ -1225,7 +1228,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                     ),
                     (
                         "statistics-total",
-                        lambda: asset_library_service.statistics(AssetStatisticsQuery()),
+                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQuery()),
                         lambda asset_statistics_result: (
                             asset_statistics_result.totals.asset_count,
                             asset_statistics_result.totals.file_count,
@@ -1234,7 +1237,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                     ),
                     (
                         "statistics-filter",
-                        lambda: asset_library_service.statistics(AssetStatisticsQuery(group_by="filter")),
+                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQuery(group_by="filter")),
                         lambda filter_statistics_result: tuple(
                             (
                                 statistics_group_entry.filter_id,
@@ -1245,7 +1248,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                     ),
                     (
                         "statistics-frame-role",
-                        lambda: asset_library_service.statistics(AssetStatisticsQuery(group_by="frame_type_role")),
+                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQuery(group_by="frame_type_role")),
                         lambda frame_role_statistics_result: tuple(
                             (
                                 statistics_group_entry.frame_type,
@@ -1261,7 +1264,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
             def read_ambiguous_asset_name():
                 """Return the conflict code raised for an ambiguous asset name."""
                 try:
-                    asset_library_service.get("Duplicate Name")
+                    asset_library_service.read_asset_detail("Duplicate Name")
                 except AstroPhotoError as asset_lookup_failure:
                     return asset_lookup_failure.code
                 raise AssertionError("Duplicate name was not rejected")

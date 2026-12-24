@@ -4,13 +4,13 @@
 
 ## 1. 当前能力
 
-[单件设备](../../src/astrophoto/services/equipment/devices.py)与[设备组合](../../src/astrophoto/services/equipment/setups.py)分别提供 list、get、create、update、usage、deletion_impact 和 delete。通过[工作台 HTTP](http.md#设备与组合)和[内置 MCP](mcp.md#设备操作)调用同一绑定。 [素材服务](../../src/astrophoto/services/assets/service.py)负责资料、文件页、来源与统计，[媒体服务](../../src/astrophoto/services/media/)编排预检、受理、发布和恢复。
+[单件设备](../../src/astrophoto/services/equipment/devices.py)与[设备组合](../../src/astrophoto/services/equipment/setups.py)分别提供列表、详情、创建、更新、使用情况、删除影响和删除操作。通过[工作台 HTTP](http.md#设备与组合)和[内置 MCP](mcp.md#设备操作)调用同一绑定。[素材服务](../../src/astrophoto/services/assets/service.py)负责资料、文件页、来源与统计，[媒体服务](../../src/astrophoto/services/media/)编排预检、受理、发布和恢复。
 
 以设备退役为例，更新单件状态后，组合仍然保留原设备 ID。再次读取组合时按当前成员状态计算阻止与警告。组合自身的启停意图、版本和成员关系保持原值。
 
 ## 2. 装配与生命周期
 
-[Application](../../src/astrophoto/app.py) 将运行身份绑定到 [build_services](../../src/astrophoto/services/__init__.py)。存储验证根和库身份后，构造本次绑定使用的 DatabaseTransactionManager 和服务集合。各服务共享当前库，设备与素材各自绑定签名上下文。测试显式传入的工厂替换默认工厂。
+[Application](../../src/astrophoto/app.py) 将运行身份绑定到 [build_library_services](../../src/astrophoto/services/__init__.py)。存储验证根和库身份后，构造本次绑定使用的 DatabaseTransactionManager 和`LibraryServiceRegistry`。各服务共享当前库，设备与素材各自绑定签名上下文。测试显式传入的工厂替换默认工厂。
 
 - HTTP 在请求绑定内使用 `ctx.storage.active_library_services`。MCP 在实际执行时通过 `app.storage.acquire_library_service_binding()` 借用一次服务。构造目录时不借库。
 - 每次操作独立打开 Session。服务不保存请求、会话或上一次操作的 ORM 对象。将阻塞调用交给已有工作线程，持有租约直到实际工作结束。关闭顺序见[应用与宿主](runtime.md#取消与关闭)。
@@ -58,7 +58,7 @@
 ## 5. 创建与差量更新
 
 1. 创建时写入领域名称键，flush 后取得 PostgreSQL 分配的整数 ID。仅把对应名称唯一约束冲突映射为 name_taken。数据库其他错误沿原路径传播。
-2. 修改在写事务内用 [require_profile](../../src/astrophoto/services/equipment/persistence.py) 取得当前记录，先核对 expected_version，再根据最新引用及历史做判断。即使输入与当前值相同，过期版本仍然冲突。
+2. 修改在写事务内用 [load_required_profile](../../src/astrophoto/services/equipment/persistence.py) 取得当前记录，先核对 expected_version，再根据最新引用及历史做判断。即使输入与当前值相同，过期版本仍然冲突。
 3. 确定目标后登记 `tx.write_receipt_reference = {"resource_id": item.id}`。无变化分支也会经过事务退出时的提交步骤，需要保留同一个回读 ID。
 4. 合并明确字段。相机规格整体赋值，原位改动 JSON 字典可能不会被 ORM 识别。普通字段用 Session.is_modified 判断净变化。无变化返回详情，不增加版本、不登记通知。
 
@@ -89,6 +89,10 @@
 [Q78](../modules/equipment.md) 删除资格按当前实际依赖裁决。首次使用历史单独存在时仍保护类型和组合核心编辑。单件 usage 默认先列组合再列素材，组合 usage 按关联素材分页。用关系类型与 ID 区分同号项。使用位置不替代删除事务中的依赖复核。
 
 ## 9. 回执与故障
+
+- [软件注册服务](../../src/astrophoto/services/software.py)以偏好文件的提交为准。程序变更后退出状态锁，再通知宿主并释放旧会话。任一回调失败都独立记录，不能要求用户重复提交。可通过软件列表回读修订号。
+- [运行器](../../src/astrophoto/services/media/runner.py)先取得名额，再登记操作。执行器拒收时归还名额，已受理的任务保留阻塞回执。工作线程只执行与本次登记匹配的回调，迟到的旧回调不能借同号重试执行。
+- [环境服务](../../src/astrophoto/services/environment/service.py)在保存前检查替换目录与当前库的关系。存储层仍在实际打开时复核路径和身份。数据库版本与占用由 [Repository](../../src/astrophoto/database/repositories/diagnostics.py) 在当前读会话中取得。
 
 区分业务拒绝、提交结果未知、已提交但通知或回读失败。结果在会话关闭前投影；已提交操作只恢复通知或读取，禁止换键再写。重试可能沿用任务号，必须核对当前阶段和可重试单元。使用位置与删除影响分别回读，不能用历史使用标志推算当前引用。
 

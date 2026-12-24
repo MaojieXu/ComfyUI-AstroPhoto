@@ -98,9 +98,9 @@ def install(plugin, work):
         location = f"src/astrophoto/{path}:{node.lineno}"
         header = f"with _perf_span({key!r},{kind!r},{status!r},{location!r}{metrics}):"
         extra = {
-            "pixels": "_metrics['io_bytes']=pixels.nbytes",
-            "native": "_metrics['copy_bytes']=0 if np.shares_memory(pixels,raw) else raw.nbytes",
-            "bhwc": "_metrics['copy_bytes']=0 if np.shares_memory(hwc,matrix) else matrix.nbytes",
+            "pixels": "_metrics['io_bytes']=source_pixel_array.nbytes",
+            "native": "_metrics['copy_bytes']=0 if np.shares_memory(native_pixel_array, source_pixel_array) else source_pixel_array.nbytes",
+            "bhwc": "_metrics['copy_bytes']=0 if np.shares_memory(image_pixel_matrix, channel_last_pixels) else channel_last_pixels.nbytes",
         }.get(key.split(".")[-1])
         if extra:
             header = header[:-1] + " as _metrics:"
@@ -113,8 +113,14 @@ def install(plugin, work):
         wrap(route, "async for chunk", "upload.stream", "ASYNC_WAIT")
         wrap(route, "receipt = await", "upload.finish", "ASYNC_WAIT")
     if "background" in expanded:
-        wrap(commit, "created_count += _publish_image_batch", "background.batch", "FILE_MANAGEMENT")
-        wrap(commit, '_finish_operation(runtime, operation_id, status=status, phase="finished")', "background.complete", "DB_TRANSACTION")
+        wrap(commit, "created_asset_count += _publish_image_batch", "background.batch", "FILE_MANAGEMENT")
+        wrap(
+            commit,
+            "_finish_import_operation(",
+            "background.complete",
+            "DB_TRANSACTION",
+            index=-1,
+        )
     if "upload.stream" in expanded:
         wrap(
             route,
@@ -129,26 +135,26 @@ def install(plugin, work):
         def batch(prefix, key, kind="FILE_MANAGEMENT", index=None):
             wrap(publish, prefix, "background.batch." + key, kind, index=index)
 
-        batch("staging_parent =", "root")
-        batch("runtime.files.ensure_media_directory(staging_parent)", "mkdir")
-        batch("stage = media_publication.create_asset_stage", "create")
-        batch("with runtime.database.open_write_transaction()", "preparing", "DB_TRANSACTION", 2)
-        batch("stage_members(", "stage", "FILE_WRITE", 1)
-        batch("with runtime.database.open_write_transaction()", "publishing", "DB_TRANSACTION", 3)
-        batch("runtime.files.ensure_media_directory(publish_parent)", "directory")
-        batch("unit.published = media_publication.publish_asset_stage", "publish")
-        batch("register(isolate=False)", "register", "DB_TRANSACTION")
+        batch("staging_parent_directory =", "root")
+        batch("media_runtime_service.managed_media_paths.ensure_media_directory(staging_parent_directory)", "mkdir")
+        batch("staged_asset_directory = media_publication_service.create_asset_stage", "create", index=1)
+        batch("with media_runtime_service.database_transaction_manager.open_write_transaction()", "preparing", "DB_TRANSACTION", 2)
+        batch("stage_import_members(", "stage", "FILE_WRITE", 1)
+        batch("with media_runtime_service.database_transaction_manager.open_write_transaction()", "publishing", "DB_TRANSACTION", 3)
+        batch("media_runtime_service.managed_media_paths.ensure_media_directory(asset_publication_parent)", "directory")
+        batch("import_unit_entries.published_asset_directory = media_publication_service.publish_asset_stage", "publish")
+        batch("register_published_images(is_savepoint_isolated=False)", "register", "DB_TRANSACTION")
         if "background.batch.preparing" in expanded:
             batch(
-                'update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "preparing"',
+                "update_media_operation(",
                 "preparing.state",
                 "DB_WRITE",
-                1,
+                2,
             )
-            batch("_set_item(", "preparing.item", "DB_WRITE", 1)
+            batch("_set_operation_item(", "preparing.item", "DB_WRITE", 1)
         if "background.batch.register" in expanded:
-            batch("operation = get_media_operation(", "register.read", "DB_READ", -1)
-            batch("created_result = _register_asset(", "register.asset", "DB_WRITE", -1)
+            batch("media_operation_record = get_media_operation(", "register.read", "DB_READ", -1)
+            batch("created_asset_result = _register_imported_asset(", "register.asset", "DB_WRITE", -1)
             batch("update_media_operation(", "register.progress", "DB_WRITE", -1)
         if "background.batch.mkdir" in expanded:
             for prefix, key, kind in [
@@ -184,28 +190,40 @@ def install(plugin, work):
         matrix = "services/media/decoding/matrix.py"
         fits = "services/media/decoding/fits.py"
         wrap(staging, "assert_directory_identity(stage_file_path.parent", stage + "identity", "FILE_METADATA", index=0)
-        wrap(fits, "pixels = hdus[0].data", stage + "pixels", "FILE_READ", "external")
-        wrap(fits, "raw = _native_pixels(", stage + "native", "DATA_CONVERT")
-        wrap(fits, "return pixels.byteswap(", stage + "native.swap", "DATA_CONVERT", "external")
-        wrap(matrix, "hwc = raw", stage + "layout", "DATA_LAYOUT", "atomic")
-        wrap(matrix, "matrix = np.ascontiguousarray", stage + "bhwc", "DATA_LAYOUT", "external")
-        wrap(matrix, "_write_npy(output", stage + "save", "SERIALIZATION", "expanded")
+        wrap(fits, "source_pixel_array = fits_hdu_list[0].data", stage + "pixels", "FILE_READ", "external")
+        wrap(fits, "native_pixel_array = _build_native_pixels(", stage + "native", "DATA_CONVERT")
+        wrap(fits, "return source_pixel_array.byteswap(", stage + "native.swap", "DATA_CONVERT", "external")
+        wrap(matrix, "channel_last_pixels =", stage + "layout", "DATA_LAYOUT", "atomic")
+        wrap(matrix, "image_pixel_matrix = np.ascontiguousarray(", stage + "bhwc", "DATA_LAYOUT", "external")
+        wrap(matrix, "_write_npy_matrix(output_stream_handle", stage + "save", "SERIALIZATION", "expanded")
         wrap(staging, "written_chunk_bytes = super().write", stage + "save.write", "FILE_WRITE", "external", ", io_bytes=chunk_size_bytes")
         wrap(staging, "os.fsync(bounded_stage_stream", stage + "sync", "FILE_SYNC", "external")
     if "background.complete" in expanded:
-        wrap(commit, "with runtime.database.open_write_transaction()", "background.complete.transaction", "DB_TRANSACTION", index=-1)
-        wrap(commit, "_release_operation_uploads(runtime", "background.complete.release", "FILE_MANAGEMENT", index=-1)
+        wrap(
+            commit,
+            "with media_runtime_service.database_transaction_manager.open_write_transaction()",
+            "background.complete.transaction",
+            "DB_TRANSACTION",
+            index=-1,
+        )
+        wrap(commit, "_release_completed_uploads(media_runtime_service", "background.complete.release", "FILE_MANAGEMENT", index=-1)
     if "submit" in expanded:
-        wrap(commit, "with runtime.database.open_read_session()", "submit.read", "DB_READ", index=0)
-        wrap(commit, "with runtime.database.open_write_transaction()", "submit.write", "DB_TRANSACTION", index=0)
+        wrap(commit, "with media_runtime_service.database_transaction_manager.open_read_session()", "submit.read", "DB_READ", index=0)
+        wrap(
+            commit,
+            "with media_runtime_service.database_transaction_manager.open_write_transaction()",
+            "submit.write",
+            "DB_TRANSACTION",
+            index=0,
+        )
     if "preview" in expanded:
         preview = "services/media/imports/preview.py"
         for key, prefix, kind in [
-            ("source", "sources = _upload_sources", "FILE_METADATA"),
-            ("local", "sources = _resolve_sources", "FILE_METADATA"),
-            ("names", "occupied_names = _occupied_names", "DB_READ"),
-            ("inspect", "fingerprint, probe = _inspect_source", "VALIDATION"),
-            ("matrix", "probe = matrix_probe", "VALIDATION"),
+            ("source", "import_source_snapshots = _build_upload_sources", "FILE_METADATA"),
+            ("local", "import_source_snapshots = _resolve_import_sources", "FILE_METADATA"),
+            ("names", "occupied_asset_names = _load_occupied_asset_names", "DB_READ"),
+            ("inspect", "source_file_fingerprint, media_probe_result = _inspect_import_source", "VALIDATION"),
+            ("matrix", "media_probe_result = plan_matrix_import", "VALIDATION"),
         ]:
             wrap(preview, prefix, "preview." + key, kind)
     for file, blocks in changes.items():

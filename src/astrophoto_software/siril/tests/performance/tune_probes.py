@@ -49,29 +49,38 @@ def inject(file, needle, replacement):
 def install(plugin: Path, work):
     """Install timing hooks for the tuning workflow."""
     plan = json.loads(Path(os.environ["ASTROPHOTO_TUNE_PLAN"]).read_text())["expanded"]
+    display = plugin / "src/astrophoto/services/nodes/preview/display.py"
     if "render" in plan:
-        display = plugin / "src/astrophoto/services/nodes/preview/display.py"
         inject(
             display,
-            "            if isinstance(hdu, MatrixFrame):",
-            "            import time, tune_probes\n            _start = time.time_ns()\n            if isinstance(hdu, MatrixFrame):",
+            "        is_matrix_frame = isinstance(opened_fits_hdu, PublishedMatrixFrameRecord)",
+            "        import time, tune_probes\n"
+            "        _start = time.time_ns()\n"
+            "        is_matrix_frame = isinstance(opened_fits_hdu, PublishedMatrixFrameRecord)",
         )
         inject(
             display,
-            "        finally:\n            del planes, hdu.data\n    if matrix and viewport",
-            "            _stop = time.time_ns()\n        finally:\n            del planes, hdu.data\n    if matrix and viewport",
+            "        finally:\n"
+            "            del source_pixel_planes\n"
+            "            if not is_matrix_frame:\n"
+            "                del opened_fits_hdu.data",
+            "            _stop = time.time_ns()\n"
+            "        finally:\n"
+            "            del source_pixel_planes\n"
+            "            if not is_matrix_frame:\n"
+            "                del opened_fits_hdu.data",
         )
         inject(
             display,
-            "    return frame, independent",
-            "    tune_probes.panels.append([_start,_stop,time.time_ns()])\n    return frame, independent",
+            "    return rendered_display_frame, is_baseline_independent",
+            "    tune_probes.panels.append([_start, _stop, time.time_ns()])\n    return rendered_display_frame, is_baseline_independent",
         )
     bridge = plugin / "src/astrophoto_software/siril/adapter/image_bridge.py"
     if "compute.after" in plan:
         image = plugin / "src/astrophoto/host/nodes/image.py"
         for statement in (
             "output = torch.from_numpy(pixels)",
-            "checkpoint()\n        info = ResultInfo(",
+            "checkpoint()\n        info = PublishedResultMetadata(",
             "ref = publish(",
             "data = receipt(",
             "return io.NodeOutput(",
@@ -80,32 +89,114 @@ def install(plugin: Path, work):
             setup = "        import tune_probes\n" if statement.startswith("output") else ""
             inject(image, anchor, setup + "        tune_probes.publication.append(tune_probes.time.perf_counter_ns())\n" + anchor)
     if "render.server" in plan:
-        inject(display, "    frame = PixelFrame(", "    tune_probes.packing.append(time.time_ns())\n    frame = PixelFrame(")
+        inject(
+            display,
+            "    rendered_display_frame = PixelFrameBuffer(",
+            "    import time, tune_probes\n    tune_probes.packing.append(time.time_ns())\n    rendered_display_frame = PixelFrameBuffer(",
+        )
     if "render.server.panel" in plan:
         stretch = display.with_name("stretch.py")
         if "compute.after" in plan:
-            for anchor in ("            with ThreadPoolExecutor(max_workers=4) as pool:", "                list(pool.map(_linear_bytes,"):
-                indent = anchor[: len(anchor) - len(anchor.lstrip())]
-                inject(stretch, anchor, indent + "tune_probes.parallel.append(time.time_ns())\n" + anchor)
-            anchor = "                list(pool.map(_linear_bytes, np.array_split(packed, 4), np.array_split(output, 4)))"
+            linear_parallel_block = """        if packed_channel_pixels.size >= 8_000_000:
+            # Disjoint row views share only the read-only input.
+            with ThreadPoolExecutor(max_workers=4) as panel_render_executor:
+                list(
+                    panel_render_executor.map(
+                        _encode_linear_pixel_bytes,
+                        np.array_split(packed_channel_pixels, 4),
+                        np.array_split(rendered_pixel_values, 4),
+                    )
+                )
+        else:"""
+            linear_parallel_probe = """        if packed_channel_pixels.size >= 8_000_000:
+            # Disjoint row views share only the read-only input.
+            tune_probes.parallel.append(time.time_ns())
+            with ThreadPoolExecutor(max_workers=4) as panel_render_executor:
+                tune_probes.parallel.append(time.time_ns())
+                list(
+                    panel_render_executor.map(
+                        _encode_linear_pixel_bytes,
+                        np.array_split(packed_channel_pixels, 4),
+                        np.array_split(rendered_pixel_values, 4),
+                    )
+                )
+                tune_probes.parallel.append(time.time_ns())
+            tune_probes.parallel.append(time.time_ns())
+        else:"""
+            inject(stretch, linear_parallel_block, linear_parallel_probe)
+            stretched_parallel_block = """        with ThreadPoolExecutor(4) as panel_render_executor:
+            if len(display_channel_stretches) == 1:
+                list(
+                    panel_render_executor.map(
+                        _encode_stretched_pixel_rows,
+                        np.array_split(packed_channel_pixels, 4),
+                        np.array_split(rendered_pixel_values, 4),
+                        display_channel_stretches * 4,
+                    )
+                )
+            else:
+                list(
+                    panel_render_executor.map(
+                        _encode_stretched_pixel_rows,
+                        source_pixel_planes,
+                        rendered_pixel_values.transpose(2, 0, 1),
+                        display_channel_stretches,
+                    )
+                )"""
+            stretched_parallel_probe = """        tune_probes.parallel.append(time.time_ns())
+        with ThreadPoolExecutor(4) as panel_render_executor:
+            if len(display_channel_stretches) == 1:
+                tune_probes.parallel.append(time.time_ns())
+                list(
+                    panel_render_executor.map(
+                        _encode_stretched_pixel_rows,
+                        np.array_split(packed_channel_pixels, 4),
+                        np.array_split(rendered_pixel_values, 4),
+                        display_channel_stretches * 4,
+                    )
+                )
+                tune_probes.parallel.append(time.time_ns())
+            else:
+                tune_probes.parallel.append(time.time_ns())
+                list(
+                    panel_render_executor.map(
+                        _encode_stretched_pixel_rows,
+                        source_pixel_planes,
+                        rendered_pixel_values.transpose(2, 0, 1),
+                        display_channel_stretches,
+                    )
+                )
+                tune_probes.parallel.append(time.time_ns())
+        tune_probes.parallel.append(time.time_ns())"""
             inject(
                 stretch,
-                anchor,
-                anchor
-                + "\n                tune_probes.parallel.append(time.time_ns())\n            tune_probes.parallel.append(time.time_ns())",
+                stretched_parallel_block,
+                stretched_parallel_probe,
             )
-        inject(stretch, "    output = np.empty", "    import time, tune_probes\n    output = np.empty")
-        allocation = "    output = np.empty((size[1], size[0], channels), dtype=np.uint8 if byte_pixels else np.uint16)"
+        inject(
+            stretch,
+            "    rendered_pixel_values = np.empty(",
+            "    import time, tune_probes\n    rendered_pixel_values = np.empty(",
+        )
+        allocation = """    rendered_pixel_values = np.empty(
+        (target_pixel_dimensions[1], target_pixel_dimensions[0], image_channel_count),
+        dtype=np.uint8 if is_byte_output else np.uint16,
+    )"""
         inject(
             stretch,
             allocation,
-            allocation + "\n    tune_probes.layout.append([time.time_ns(), curves == (LINEAR,), samples.scale, samples.zero])",
+            allocation
+            + "\n    tune_probes.layout.append([time.time_ns(), "
+            + "display_channel_stretches == (LINEAR_CHANNEL_STRETCH,), "
+            + "sample_scale_value.scale, sample_scale_value.zero])",
         )
     if "render" in plan:
         inject(
             display,
-            "    return frame, independent",
-            "    if len(tune_probes.panels)==2:\n        tune_probes.frames.append(frame.data)\n    return frame, independent",
+            "    return rendered_display_frame, is_baseline_independent",
+            "    if len(tune_probes.panels) == 2:\n"
+            "        tune_probes.frames.append(rendered_display_frame.packed_pixel_bytes)\n"
+            "    return rendered_display_frame, is_baseline_independent",
         )
     inject(
         bridge,

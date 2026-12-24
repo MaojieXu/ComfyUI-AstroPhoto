@@ -1,6 +1,9 @@
+"""Verify decoding capabilities, precision, bounds and stream inputs."""
+
 import mmap
 import struct
 import warnings
+from io import BytesIO
 
 import imagecodecs
 import numpy as np
@@ -13,338 +16,485 @@ from tests.support.image_samples import write_palette_alpha_tiff, write_partial_
 
 from astrophoto.services.media.decoding import (
     MediaDecodeError,
-    capabilities,
     convert_to_fits,
-    probe,
+    list_decoder_capabilities,
+    probe_media_input,
 )
-from astrophoto.services.media.decoding.formats import RAW_EXTENSIONS
+from astrophoto.services.media.decoding.formats import CAMERA_RAW_EXTENSIONS
 
 
-def convert(source, destination, *, max_decoded_bytes):
-    facts = probe(source, "image").facts
-    result, payload = convert_to_fits(source, facts=facts, max_decoded_bytes=max_decoded_bytes)
-    destination.write_bytes(payload)
-    return result
+def convert_test_media(source_file_path, destination_file_path, *, max_decoded_bytes):
+    """Probe and convert one media input into an in-memory FITS payload.
+
+    Args:
+        source_file_path: Candidate media file to probe and convert.
+        destination_file_path: Output FITS path written for test inspection.
+        max_decoded_bytes: Maximum decoded pixel bytes allowed for conversion.
+    """
+    media_probe_result = probe_media_input(source_file_path, "image")
+    media_conversion_result, converted_payload_bytes = convert_to_fits(
+        source_file_path,
+        media_probe_facts=media_probe_result.media_probe_facts,
+        max_decoded_bytes=max_decoded_bytes,
+    )
+    destination_file_path.write_bytes(converted_payload_bytes)
+    return media_conversion_result
 
 
-def make_ser(path, *, width=2, height=2, frames=1, bit_depth=8, color_id=0, payload=None):
-    header = bytearray(178)
-    header[:14] = b"LUCAM-RECORDER"
-    struct.pack_into("<6I", header, 18, color_id, 1, width, height, bit_depth, frames)
-    plane_count = 3 if color_id in (100, 101) else 1
-    bytes_per_sample = 1 if bit_depth <= 8 else 2
-    frame_size = width * height * plane_count * bytes_per_sample
-    path.write_bytes(bytes(header) + (payload if payload is not None else bytes(frame_size * frames)))
+def create_test_ser_file(
+    media_file_path,
+    *,
+    image_width_pixels=2,
+    image_height_pixels=2,
+    video_frame_arrays=1,
+    sample_bit_depth=8,
+    color_model_identifier=0,
+    converted_payload_bytes=None,
+):
+    """Write one synthetic SER file with optional custom payload bytes.
+
+    Args:
+        media_file_path: Destination path for the synthetic SER file.
+        image_width_pixels: Frame width in pixels.
+        image_height_pixels: Frame height in pixels.
+        video_frame_arrays: Frame count stored in the header and payload.
+        sample_bit_depth: Stored bit depth per sample.
+        color_model_identifier: SER color model code.
+        converted_payload_bytes: Optional payload replacing zero-filled frames.
+    """
+    ser_header_bytes = bytearray(178)
+    ser_header_bytes[:14] = b"LUCAM-RECORDER"
+    struct.pack_into(
+        "<6I",
+        ser_header_bytes,
+        18,
+        color_model_identifier,
+        1,
+        image_width_pixels,
+        image_height_pixels,
+        sample_bit_depth,
+        video_frame_arrays,
+    )
+    image_plane_count = 3 if color_model_identifier in (100, 101) else 1
+    bytes_per_sample = 1 if sample_bit_depth <= 8 else 2
+    frame_size_bytes = image_width_pixels * image_height_pixels * image_plane_count * bytes_per_sample
+    media_file_path.write_bytes(
+        bytes(ser_header_bytes)
+        + (converted_payload_bytes if converted_payload_bytes is not None else bytes(frame_size_bytes * video_frame_arrays))
+    )
 
 
-def make_avi(path):
-    lists = b"LIST" + struct.pack("<I", 4) + b"hdrl" + b"LIST" + struct.pack("<I", 4) + b"movi"
-    path.write_bytes(b"RIFF" + struct.pack("<I", len(lists) + 4) + b"AVI " + lists)
+def create_test_avi_file(media_file_path):
+    """Write a minimal AVI RIFF container for format-probe tests.
+
+    Args:
+        media_file_path: Destination path for the synthetic AVI file.
+    """
+    avi_list_chunks = b"LIST" + struct.pack("<I", 4) + b"hdrl" + b"LIST" + struct.pack("<I", 4) + b"movi"
+    media_file_path.write_bytes(b"RIFF" + struct.pack("<I", len(avi_list_chunks) + 4) + b"AVI " + avi_list_chunks)
 
 
-def bmff_box(kind: bytes, payload: bytes = b""):
-    return struct.pack(">I", len(payload) + 8) + kind + payload
+def build_bmff_box(media_format_kind, converted_payload_bytes=b""):
+    """Wrap one ISO BMFF box around optional payload bytes.
+
+    Args:
+        media_format_kind: Four-byte box type such as ftyp or moov.
+        converted_payload_bytes: Optional payload bytes inside the box.
+    """
+    return struct.pack(">I", len(converted_payload_bytes) + 8) + media_format_kind + converted_payload_bytes
 
 
 def test_capabilities_match_decoder_support_boundaries():
-    items = {(item.source_format, item.media_type): item for item in capabilities()}
+    decoder_capability_lookup = {
+        (
+            decoder_capability_record.source_file_format,
+            decoder_capability_record.asset_media_type,
+        ): decoder_capability_record
+        for decoder_capability_record in list_decoder_capabilities()
+    }
 
-    assert items[("fits", "image")].import_status == "supported"
-    assert items[("jpeg", "image")].import_status == "conditional"
-    assert items[("nef", "image")].import_status == "conditional"
-    assert items[("heic", "image")].import_status == "unsupported"
-    assert items[("ser", "video")].import_status == "conditional"
-    for fmt in ("avi", "mp4", "mov"):
-        assert items[(fmt, "video")].import_status == "conditional"
-        assert items[(fmt, "video")].internal_format == "ser"
+    assert decoder_capability_lookup[("fits", "image")].import_support_status == "supported"
+    assert decoder_capability_lookup[("jpeg", "image")].import_support_status == "conditional"
+    assert decoder_capability_lookup[("nef", "image")].import_support_status == "conditional"
+    assert decoder_capability_lookup[("heic", "image")].import_support_status == "unsupported"
+    assert decoder_capability_lookup[("ser", "video")].import_support_status == "conditional"
+    for media_format_name in ("avi", "mp4", "mov"):
+        assert decoder_capability_lookup[(media_format_name, "video")].import_support_status == "conditional"
+        assert decoder_capability_lookup[(media_format_name, "video")].internal_file_format == "ser"
 
 
 def test_fits_probe_reads_primary_structure_without_changing_source(tmp_path):
-    source = tmp_path / "frame.fit"
-    pixels = np.arange(20, dtype=np.uint16).reshape(4, 5)
-    header = fits.Header({"BAYERPAT": "RGGB", "BZERO": 32768, "BSCALE": 1})
-    fits.PrimaryHDU(pixels, header=header).writeto(source)
-    original = source.read_bytes()
+    source_file_path = tmp_path / "frame.fit"
+    source_pixel_array = np.arange(20, dtype=np.uint16).reshape(4, 5)
+    fits_header_mapping = fits.Header({"BAYERPAT": "RGGB", "BZERO": 32768, "BSCALE": 1})
+    fits.PrimaryHDU(source_pixel_array, header=fits_header_mapping).writeto(source_file_path)
+    original_file_bytes = source_file_path.read_bytes()
 
-    result = probe(source, "image")
+    media_probe_result = probe_media_input(source_file_path, "image")
 
-    assert result.action == "to_fits"
-    assert result.source_format == result.internal_format == "fits"
-    assert result.facts is not None
-    assert (result.facts.width, result.facts.height, result.facts.channels) == (5, 4, 1)
-    assert result.facts.pixel_representation == "mono"
-    assert result.facts.sample_type == "uint16" and result.facts.bit_depth == 16
-    assert source.read_bytes() == original
+    assert media_probe_result.import_media_action == "to_fits"
+    assert media_probe_result.source_file_format == media_probe_result.internal_file_format == "fits"
+    assert media_probe_result.media_probe_facts is not None
+    assert (
+        media_probe_result.media_probe_facts.image_width_pixels,
+        media_probe_result.media_probe_facts.image_height_pixels,
+        media_probe_result.media_probe_facts.image_channel_count,
+    ) == (5, 4, 1)
+    assert media_probe_result.media_probe_facts.pixel_value_representation == "mono"
+    assert media_probe_result.media_probe_facts.sample_data_type == "uint16" and media_probe_result.media_probe_facts.sample_bit_depth == 16
+    assert source_file_path.read_bytes() == original_file_bytes
 
 
 @pytest.mark.parametrize(
-    "dtype,bscale,bzero,blank",
+    "sample_dtype_name,scaling_bscale_value,scaling_bzero_value,include_blank_card",
     [("int16", 0.5, 100.0, True), ("float32", 2.0, -10.0, False)],
 )
-def test_fits_nonstandard_scaling_and_blank_preserve_raw_samples(tmp_path, dtype, bscale, bzero, blank):
-    source = tmp_path / "scaled.fit"
-    destination = tmp_path / "scaled.fits"
-    pixels = np.array([-32768, -2, 0, 1, 42, 32767], dtype=dtype).reshape(2, 3)
-    hdu = fits.PrimaryHDU(pixels)
-    hdu.header["BSCALE"] = bscale
-    hdu.header["BZERO"] = bzero
-    if blank:
-        hdu.header["BLANK"] = 0
-    hdu.writeto(source)
+def test_fits_nonstandard_scaling_and_blank_preserve_raw_samples(
+    tmp_path, sample_dtype_name, scaling_bscale_value, scaling_bzero_value, include_blank_card
+):
+    source_file_path = tmp_path / "scaled.fit"
+    destination_file_path = tmp_path / "scaled.fits"
+    source_pixel_array = np.array([-32768, -2, 0, 1, 42, 32767], dtype=sample_dtype_name).reshape(2, 3)
+    fits_hdu_record = fits.PrimaryHDU(source_pixel_array)
+    fits_hdu_record.header["BSCALE"] = scaling_bscale_value
+    fits_hdu_record.header["BZERO"] = scaling_bzero_value
+    if include_blank_card:
+        fits_hdu_record.header["BLANK"] = 0
+    fits_hdu_record.writeto(source_file_path)
 
-    checked = probe(source, "image")
-    converted = convert(source, destination, max_decoded_bytes=4096)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.source_bit_depth == pixels.dtype.itemsize * 8
-    assert checked.facts is not None and checked.facts.sample_type == dtype
-    assert converted.facts.bit_depth == pixels.dtype.itemsize * 8
-    assert converted.facts.sample_type == dtype
-    with fits.open(destination) as hdus:
-        assert np.array_equal(hdus[0].data, pixels)
-        assert not {"BSCALE", "BZERO", "BLANK"} & set(hdus[0].header)
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.source_sample_bit_depth == source_pixel_array.dtype.itemsize * 8
+    assert media_probe_result.media_probe_facts is not None and media_probe_result.media_probe_facts.sample_data_type == sample_dtype_name
+    assert media_conversion_result.media_probe_facts.sample_bit_depth == source_pixel_array.dtype.itemsize * 8
+    assert media_conversion_result.media_probe_facts.sample_data_type == sample_dtype_name
+    with fits.open(destination_file_path) as fits_hdu_list:
+        assert np.array_equal(fits_hdu_list[0].data, source_pixel_array)
+        assert not {"BSCALE", "BZERO", "BLANK"} & set(fits_hdu_list[0].header)
 
 
 def test_fits_standard_unsigned_with_blank_preserves_unsigned_samples(tmp_path):
-    source = tmp_path / "unsigned.fit"
-    destination = tmp_path / "unsigned.fits"
-    pixels = np.array([[0, 1, 32768, 65535]], dtype=np.uint16)
-    hdu = fits.PrimaryHDU(pixels)
-    hdu.header["BLANK"] = 0
-    hdu.writeto(source)
+    source_file_path = tmp_path / "unsigned.fit"
+    destination_file_path = tmp_path / "unsigned.fits"
+    source_pixel_array = np.array([[0, 1, 32768, 65535]], dtype=np.uint16)
+    fits_hdu_record = fits.PrimaryHDU(source_pixel_array)
+    fits_hdu_record.header["BLANK"] = 0
+    fits_hdu_record.writeto(source_file_path)
 
-    checked = probe(source, "image")
-    convert(source, destination, max_decoded_bytes=4096)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.facts is not None and checked.facts.sample_type == "uint16"
-    with fits.open(destination) as hdus:
-        assert np.array_equal(hdus[0].data, pixels)
-        assert "BLANK" not in hdus[0].header
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.media_probe_facts is not None and media_probe_result.media_probe_facts.sample_data_type == "uint16"
+    with fits.open(destination_file_path) as fits_hdu_list:
+        assert np.array_equal(fits_hdu_list[0].data, source_pixel_array)
+        assert "BLANK" not in fits_hdu_list[0].header
 
 
 def test_truncated_fits_payload_is_blocked(tmp_path):
-    source = tmp_path / "truncated.fit"
-    fits.PrimaryHDU(np.ones((8, 8), dtype=np.uint16)).writeto(source)
-    source.write_bytes(source.read_bytes()[:-1])
+    source_file_path = tmp_path / "truncated.fit"
+    fits.PrimaryHDU(np.ones((8, 8), dtype=np.uint16)).writeto(source_file_path)
+    source_file_path.write_bytes(source_file_path.read_bytes()[:-1])
 
     with pytest.warns(AstropyUserWarning, match="truncated"):
-        result = probe(source, "image")
+        media_probe_result = probe_media_input(source_file_path, "image")
 
-    assert result.action == "blocked"
-    assert result.blockers == ("invalid_fits_payload",)
+    assert media_probe_result.import_media_action == "blocked"
+    assert media_probe_result.probe_blocker_codes == ("invalid_fits_payload",)
 
 
 def test_unmarked_fits_cube_is_not_assumed_to_be_rgb(tmp_path):
-    source = tmp_path / "cube.fit"
-    fits.PrimaryHDU(np.ones((3, 4, 5), dtype=np.uint16)).writeto(source)
+    source_file_path = tmp_path / "cube.fit"
+    fits.PrimaryHDU(np.ones((3, 4, 5), dtype=np.uint16)).writeto(source_file_path)
 
-    facts = probe(source, "image").facts
+    media_probe_facts = probe_media_input(source_file_path, "image").media_probe_facts
 
-    assert (facts.width, facts.height) == (5, 4)
-    assert facts.channels == 3
-    assert facts.pixel_representation == "unknown"
+    assert (media_probe_facts.image_width_pixels, media_probe_facts.image_height_pixels) == (5, 4)
+    assert media_probe_facts.image_channel_count == 3
+    assert media_probe_facts.pixel_value_representation == "unknown"
 
 
-@pytest.mark.parametrize("mode", ["L", "RGB", "RGBA"])
-def test_png_conversion_preserves_decoded_array_and_alpha(tmp_path, mode):
-    source = tmp_path / "sample.png"
-    destination = tmp_path / "sample.fits"
-    if mode == "L":
-        pixels = np.arange(12, dtype=np.uint8).reshape(3, 4)
+@pytest.mark.parametrize("pillow_image_mode", ["L", "RGB", "RGBA"])
+def test_png_conversion_preserves_decoded_array_and_alpha(tmp_path, pillow_image_mode):
+    source_file_path = tmp_path / "sample.png"
+    destination_file_path = tmp_path / "sample.fits"
+    if pillow_image_mode == "L":
+        source_pixel_array = np.arange(12, dtype=np.uint8).reshape(3, 4)
     else:
-        channels = 3 if mode == "RGB" else 4
-        pixels = np.arange(3 * 4 * channels, dtype=np.uint8).reshape(3, 4, channels)
-    Image.fromarray(pixels, mode=mode).save(source)
+        image_channel_count = 3 if pillow_image_mode == "RGB" else 4
+        source_pixel_array = np.arange(3 * 4 * image_channel_count, dtype=np.uint8).reshape(3, 4, image_channel_count)
+    Image.fromarray(source_pixel_array, mode=pillow_image_mode).save(source_file_path)
 
-    checked = probe(source, "image")
-    converted = convert(source, destination, max_decoded_bytes=4096)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.estimated_decoded_bytes == pixels.nbytes
-    assert checked.estimated_output_bytes == 5760
-    assert converted.facts.file_format == "fits"
-    assert converted.facts.pixel_representation == ("mono" if mode == "L" else "unknown")
-    assert converted.facts.channels == (4 if mode == "RGBA" else 1 if mode == "L" else 3)
-    with fits.open(destination) as hdus:
-        actual = hdus[0].data
-        if mode in {"RGB", "RGBA"}:
-            actual = np.moveaxis(actual, 0, -1)
-        assert np.array_equal(actual, pixels)
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.estimated_decoded_bytes == source_pixel_array.nbytes
+    assert media_probe_result.estimated_output_bytes == 5760
+    assert media_conversion_result.media_probe_facts.media_file_format == "fits"
+    assert media_conversion_result.media_probe_facts.pixel_value_representation == ("mono" if pillow_image_mode == "L" else "unknown")
+    assert media_conversion_result.media_probe_facts.image_channel_count == (
+        4 if pillow_image_mode == "RGBA" else 1 if pillow_image_mode == "L" else 3
+    )
+    with fits.open(destination_file_path) as fits_hdu_list:
+        actual_pixel_array = fits_hdu_list[0].data
+        if pillow_image_mode in {"RGB", "RGBA"}:
+            actual_pixel_array = np.moveaxis(actual_pixel_array, 0, -1)
+        assert np.array_equal(actual_pixel_array, source_pixel_array)
 
 
-def test_16_bit_png_is_not_reduced_to_8_bit(tmp_path):
-    source = tmp_path / "sixteen.png"
-    destination = tmp_path / "sixteen.fits"
-    pixels = np.arange(12, dtype=np.uint16).reshape(3, 4) * 3000
-    Image.fromarray(pixels).save(source)
+def test_png_sixteen_bit_preserves_low_bits(tmp_path):
+    source_file_path = tmp_path / "sixteen.png"
+    destination_file_path = tmp_path / "sixteen.fits"
+    source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4) * 3000
+    Image.fromarray(source_pixel_array).save(source_file_path)
 
-    result = convert(source, destination, max_decoded_bytes=4096)
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert result.facts.bit_depth == 16
-    with fits.open(destination) as hdus:
-        assert np.array_equal(hdus[0].data, pixels)
+    assert media_conversion_result.media_probe_facts.sample_bit_depth == 16
+    with fits.open(destination_file_path) as fits_hdu_list:
+        assert np.array_equal(fits_hdu_list[0].data, source_pixel_array)
+
+
+def test_write_matrix_accepts_binary_stream_without_closing_caller_handle(tmp_path):
+    from astrophoto.services.media.decoding.matrix import plan_matrix_import, write_image_matrix
+
+    source_file_path = tmp_path / "streamed.fit"
+    source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4)
+    fits.writeto(source_file_path, source_pixel_array)
+    import_preview_plan = plan_matrix_import(
+        probe_media_input(source_file_path, "image"),
+        is_single_image=True,
+    )
+
+    with source_file_path.open("rb") as source_stream_handle:
+        media_probe_facts = write_image_matrix(
+            source_stream_handle,
+            import_preview_plan,
+            BytesIO(),
+        )
+        assert not source_stream_handle.closed
+        source_stream_handle.seek(0)
+        assert source_stream_handle.read() == source_file_path.read_bytes()
+
+    assert media_probe_facts.sample_bit_depth == 16 and media_probe_facts.sample_data_type == "uint16"
+
+
+@pytest.mark.parametrize("raster_format_name", ["png16", "tiff", "pillow"])
+def test_raster_conversion_from_binary_stream_leaves_caller_handle_open(tmp_path, raster_format_name):
+    source_file_path = tmp_path / f"stream.{'png' if raster_format_name == 'pillow' else raster_format_name}"
+    if raster_format_name == "png16":
+        source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4) * 1000
+        write_png16(source_file_path, 0, source_pixel_array)
+    elif raster_format_name == "tiff":
+        source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4) * 1000
+        tifffile.imwrite(source_file_path, source_pixel_array, photometric="minisblack")
+    else:
+        source_pixel_array = np.arange(12, dtype=np.uint8).reshape(3, 4)
+        Image.fromarray(source_pixel_array, mode="L").save(source_file_path)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    assert media_probe_result.media_probe_facts is not None
+
+    with source_file_path.open("rb") as source_stream_handle:
+        media_conversion_result, converted_payload_bytes = convert_to_fits(
+            source_stream_handle,
+            media_probe_facts=media_probe_result.media_probe_facts,
+            max_decoded_bytes=4096,
+        )
+        assert not source_stream_handle.closed
+        source_stream_handle.seek(0)
+        assert source_stream_handle.read() == source_file_path.read_bytes()
+
+    assert media_conversion_result.media_probe_facts.media_file_size_bytes == len(converted_payload_bytes)
+    with fits.open(BytesIO(converted_payload_bytes)) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, source_pixel_array)
 
 
 def test_icc_profile_is_not_copied(tmp_path):
-    source = tmp_path / "profiled.png"
-    destination = tmp_path / "profiled.fits"
-    image = Image.fromarray(np.arange(12, dtype=np.uint8).reshape(2, 2, 3), mode="RGB")
-    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-    image.save(source, icc_profile=profile)
+    source_file_path = tmp_path / "profiled.png"
+    destination_file_path = tmp_path / "profiled.fits"
+    pil_image_object = Image.fromarray(np.arange(12, dtype=np.uint8).reshape(2, 2, 3), mode="RGB")
+    embedded_color_profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    pil_image_object.save(source_file_path, icc_profile=embedded_color_profile)
 
-    result = convert(source, destination, max_decoded_bytes=4096)
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert "icc_profile" not in str(result)
-    with fits.open(destination) as hdus:
-        assert len(hdus) == 1 and "APPIX" not in hdus[0].header
+    assert "icc_profile" not in str(media_conversion_result)
+    with fits.open(destination_file_path) as fits_hdu_list:
+        assert len(fits_hdu_list) == 1 and "APPIX" not in fits_hdu_list[0].header
 
 
 def test_tiff_multipage_imports_first_page_only(tmp_path):
-    source = tmp_path / "stack.tif"
-    tifffile.imwrite(source, np.ones((3, 4), dtype=np.uint16), append=True)
-    tifffile.imwrite(source, np.full((3, 4), 2, dtype=np.uint16), append=True)
+    source_file_path = tmp_path / "stack.tif"
+    tifffile.imwrite(source_file_path, np.ones((3, 4), dtype=np.uint16), append=True)
+    tifffile.imwrite(source_file_path, np.full((3, 4), 2, dtype=np.uint16), append=True)
 
-    result = probe(source, "image")
+    media_probe_result = probe_media_input(source_file_path, "image")
 
-    assert result.warnings == ("first_page_only",)
-    destination = tmp_path / "stack.fits"
-    convert(source, destination, max_decoded_bytes=24)
-    np.testing.assert_array_equal(fits.getdata(destination), np.ones((3, 4), dtype=np.uint16))
+    assert media_probe_result.probe_warning_codes == ("first_page_only",)
+    destination_file_path = tmp_path / "stack.fits"
+    convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=24)
+    np.testing.assert_array_equal(fits.getdata(destination_file_path), np.ones((3, 4), dtype=np.uint16))
 
 
-@pytest.mark.parametrize("suffix", ["png", "webp"])
-def test_animation_imports_first_frame_and_warns(tmp_path, suffix):
-    source = tmp_path / f"animation.{suffix}"
-    first = Image.new("RGB", (5, 4), (30, 80, 120))
-    first.save(source, save_all=True, append_images=[Image.new("RGB", first.size)], lossless=True, duration=100)
-    result = probe(source, "image")
-    assert result.warnings == ("first_frame_only",)
-    destination = tmp_path / "frame.fits"
-    convert(source, destination, max_decoded_bytes=60)
-    np.testing.assert_array_equal(fits.getdata(destination), np.moveaxis(np.asarray(first), -1, 0))
+@pytest.mark.parametrize("media_filename_suffix", ["png", "webp"])
+def test_animation_imports_first_frame_and_warns(tmp_path, media_filename_suffix):
+    source_file_path = tmp_path / f"animation.{media_filename_suffix}"
+    first_preview_frame = Image.new("RGB", (5, 4), (30, 80, 120))
+    first_preview_frame.save(
+        source_file_path, save_all=True, append_images=[Image.new("RGB", first_preview_frame.size)], lossless=True, duration=100
+    )
+    media_probe_result = probe_media_input(source_file_path, "image")
+    assert media_probe_result.probe_warning_codes == ("first_frame_only",)
+    destination_file_path = tmp_path / "frame.fits"
+    convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=60)
+    np.testing.assert_array_equal(fits.getdata(destination_file_path), np.moveaxis(np.asarray(first_preview_frame), -1, 0))
 
 
 def test_apng_default_image_is_not_an_animation_frame(tmp_path):
-    source = tmp_path / "poster.png"
-    first = Image.new("RGB", (5, 4), (30, 80, 120))
-    cover = Image.new("RGB", first.size)
-    cover.save(source, save_all=True, default_image=True, append_images=[first, cover], duration=100)
-    destination = tmp_path / "frame.fits"
-    convert(source, destination, max_decoded_bytes=60)
-    np.testing.assert_array_equal(fits.getdata(destination), np.moveaxis(np.asarray(first), -1, 0))
+    source_file_path = tmp_path / "poster.png"
+    first_preview_frame = Image.new("RGB", (5, 4), (30, 80, 120))
+    default_preview_frame = Image.new("RGB", first_preview_frame.size)
+    default_preview_frame.save(
+        source_file_path,
+        save_all=True,
+        default_image=True,
+        append_images=[first_preview_frame, default_preview_frame],
+        duration=100,
+    )
+    destination_file_path = tmp_path / "frame.fits"
+    convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=60)
+    np.testing.assert_array_equal(fits.getdata(destination_file_path), np.moveaxis(np.asarray(first_preview_frame), -1, 0))
 
 
 def test_pillow_warning_is_not_promoted_but_error_blocks(tmp_path, monkeypatch):
-    source = tmp_path / "sample.png"
-    Image.new("L", (4, 4)).save(source)
+    source_file_path = tmp_path / "sample.png"
+    Image.new("L", (4, 4)).save(source_file_path)
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 10)
     with pytest.warns(Image.DecompressionBombWarning):
-        convert(source, tmp_path / "frame.fits", max_decoded_bytes=16)
+        convert_test_media(source_file_path, tmp_path / "frame.fits", max_decoded_bytes=16)
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 5)
-    assert probe(source, "image").blockers == ("unreadable",)
+    assert probe_media_input(source_file_path, "image").probe_blocker_codes == ("unreadable",)
 
 
 def test_original_filename_is_used_for_image_and_video_warnings(tmp_path):
-    source = tmp_path / "upload"
-    Image.new("L", (4, 4)).save(source, format="PNG")
-    assert not probe(source, "image", original_name="image.png").warnings
-    make_ser(source)
-    assert not probe(source, "video", original_name="video.ser").warnings
-    assert probe(source, "video", original_name="video.mp4").warnings == ("extension_content_mismatch",)
+    source_file_path = tmp_path / "upload"
+    Image.new("L", (4, 4)).save(source_file_path, format="PNG")
+    assert not probe_media_input(source_file_path, "image", original_file_name="image.png").probe_warning_codes
+    create_test_ser_file(source_file_path)
+    assert not probe_media_input(source_file_path, "video", original_file_name="video.ser").probe_warning_codes
+    assert probe_media_input(source_file_path, "video", original_file_name="video.mp4").probe_warning_codes == (
+        "extension_content_mismatch",
+    )
 
 
 def test_tiff_conversion_preserves_16_bit_channel_order(tmp_path):
-    source = tmp_path / "rgb16.tif"
-    destination = tmp_path / "rgb16.fits"
-    pixels = np.arange(3 * 4 * 3, dtype=np.uint16).reshape(3, 4, 3) * 100
-    tifffile.imwrite(source, pixels, photometric="rgb")
+    source_file_path = tmp_path / "rgb16.tif"
+    destination_file_path = tmp_path / "rgb16.fits"
+    source_pixel_array = np.arange(3 * 4 * 3, dtype=np.uint16).reshape(3, 4, 3) * 100
+    tifffile.imwrite(source_file_path, source_pixel_array, photometric="rgb")
 
-    result = convert(source, destination, max_decoded_bytes=4096)
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert result.facts.bit_depth == 16
-    assert result.facts.pixel_representation == "unknown"
-    with fits.open(destination) as hdus:
-        actual = np.moveaxis(hdus[0].data, 0, -1)
-        assert np.array_equal(actual, pixels)
+    assert media_conversion_result.media_probe_facts.sample_bit_depth == 16
+    assert media_conversion_result.media_probe_facts.pixel_value_representation == "unknown"
+    with fits.open(destination_file_path) as fits_hdu_list:
+        actual_pixel_array = np.moveaxis(fits_hdu_list[0].data, 0, -1)
+        assert np.array_equal(actual_pixel_array, source_pixel_array)
 
 
 def test_tiff_float16_widens_losslessly_to_float32(tmp_path):
-    source = tmp_path / "float16.tif"
-    destination = tmp_path / "float16.fits"
-    pixels = np.array(
+    source_file_path = tmp_path / "float16.tif"
+    destination_file_path = tmp_path / "float16.fits"
+    source_pixel_array = np.array(
         [0.0, -0.0, np.finfo(np.float16).smallest_subnormal, 1.5, 65504.0, np.inf, -np.inf, np.nan],
         dtype=np.float16,
     ).reshape(2, 4)
-    tifffile.imwrite(source, pixels, photometric="minisblack")
+    tifffile.imwrite(source_file_path, source_pixel_array, photometric="minisblack")
 
-    checked = probe(source, "image")
-    converted = convert(source, destination, max_decoded_bytes=4096)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.source_bit_depth == 16
-    assert checked.facts is not None and checked.facts.sample_type == "float32"
-    assert checked.estimated_decoded_bytes == pixels.astype(np.float32).nbytes
-    assert converted.facts.bit_depth == 32 and converted.facts.sample_type == "float32"
-    with fits.open(destination) as hdus:
-        actual = hdus[0].data
-        assert actual.dtype.name == "float32"
-        np.testing.assert_array_equal(actual, pixels.astype(np.float32))
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.source_sample_bit_depth == 16
+    assert media_probe_result.media_probe_facts is not None and media_probe_result.media_probe_facts.sample_data_type == "float32"
+    assert media_probe_result.estimated_decoded_bytes == source_pixel_array.astype(np.float32).nbytes
+    assert (
+        media_conversion_result.media_probe_facts.sample_bit_depth == 32
+        and media_conversion_result.media_probe_facts.sample_data_type == "float32"
+    )
+    with fits.open(destination_file_path) as fits_hdu_list:
+        actual_pixel_array = fits_hdu_list[0].data
+        assert actual_pixel_array.dtype.name == "float32"
+        np.testing.assert_array_equal(actual_pixel_array, source_pixel_array.astype(np.float32))
 
 
 def test_tiff_palette_expands_to_lossless_uint16_rgb(tmp_path):
-    source = tmp_path / "palette.tif"
-    destination = tmp_path / "palette.fits"
-    indices = np.array([[0, 1], [2, 3]], dtype=np.uint8)
-    colormap = np.zeros((3, 256), dtype=np.uint16)
-    colormap[:, 0] = [0x1234, 0x2345, 0x3456]
-    colormap[:, 1] = [0x1235, 0x2346, 0x3457]
-    colormap[:, 2] = [0x1236, 0x2347, 0x3458]
-    colormap[:, 3] = [0x1237, 0x2348, 0x3459]
-    tifffile.imwrite(source, indices, photometric="palette", colormap=colormap)
+    source_file_path = tmp_path / "palette.tif"
+    destination_file_path = tmp_path / "palette.fits"
+    pixel_index_grid = np.array([[0, 1], [2, 3]], dtype=np.uint8)
+    palette_color_map = np.zeros((3, 256), dtype=np.uint16)
+    palette_color_map[:, 0] = [0x1234, 0x2345, 0x3456]
+    palette_color_map[:, 1] = [0x1235, 0x2346, 0x3457]
+    palette_color_map[:, 2] = [0x1236, 0x2347, 0x3458]
+    palette_color_map[:, 3] = [0x1237, 0x2348, 0x3459]
+    tifffile.imwrite(source_file_path, pixel_index_grid, photometric="palette", colormap=palette_color_map)
 
-    checked = probe(source, "image")
-    converted = convert(source, destination, max_decoded_bytes=4096)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.source_bit_depth == 8
-    assert checked.facts is not None
-    assert (checked.facts.channels, checked.facts.bit_depth, checked.facts.sample_type) == (3, 16, "uint16")
-    assert converted.facts.channels == 3 and converted.facts.bit_depth == 16
-    with fits.open(destination) as hdus:
-        np.testing.assert_array_equal(hdus[0].data, colormap[:, indices])
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.source_sample_bit_depth == 8
+    assert media_probe_result.media_probe_facts is not None
+    assert (
+        media_probe_result.media_probe_facts.image_channel_count,
+        media_probe_result.media_probe_facts.sample_bit_depth,
+        media_probe_result.media_probe_facts.sample_data_type,
+    ) == (3, 16, "uint16")
+    assert (
+        media_conversion_result.media_probe_facts.image_channel_count == 3
+        and media_conversion_result.media_probe_facts.sample_bit_depth == 16
+    )
+    with fits.open(destination_file_path) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, palette_color_map[:, pixel_index_grid])
 
 
-@pytest.mark.parametrize("dtype,entries", [("<u4", 256), ("<u2", 257)])
-def test_palette_rejects_wrong_type_or_size(tmp_path, dtype, entries):
-    source = tmp_path / "invalid.tif"
-    colors = np.zeros((3, entries), dtype=dtype)
-    if colors.itemsize == 4:
-        colors[0, 0] = 65536
-    write_palette_alpha_tiff(source, colors)
-    assert probe(source, "image").blockers == ("pixel_mode_not_supported",)
+@pytest.mark.parametrize("sample_dtype_name,palette_entry_count", [("<u4", 256), ("<u2", 257)])
+def test_palette_rejects_wrong_type_or_size(tmp_path, sample_dtype_name, palette_entry_count):
+    source_file_path = tmp_path / "invalid.tif"
+    palette_color_values = np.zeros((3, palette_entry_count), dtype=sample_dtype_name)
+    if palette_color_values.itemsize == 4:
+        palette_color_values[0, 0] = 65536
+    write_palette_alpha_tiff(source_file_path, palette_color_values)
+    assert probe_media_input(source_file_path, "image").probe_blocker_codes == ("pixel_mode_not_supported",)
 
 
 def test_tiff_palette_with_alpha_expands_to_uint16_rgba(tmp_path):
-    source = tmp_path / "palette-alpha.tif"
-    destination = tmp_path / "palette-alpha.fits"
-    colormap = np.zeros((3, 256), dtype="<u2")
-    colormap[:, 0] = [0x1234, 0x2345, 0x3456]
-    colormap[:, 1] = [0x1235, 0x2346, 0x3457]
-    colormap[:, 2] = [0x1236, 0x2347, 0x3458]
-    colormap[:, 3] = [0x1237, 0x2348, 0x3459]
-    indices, alpha = write_palette_alpha_tiff(source, colormap)
-    checked = probe(source, "image")
-    converted = convert(source, destination, max_decoded_bytes=4096)
+    source_file_path = tmp_path / "palette-alpha.tif"
+    destination_file_path = tmp_path / "palette-alpha.fits"
+    palette_color_map = np.zeros((3, 256), dtype="<u2")
+    palette_color_map[:, 0] = [0x1234, 0x2345, 0x3456]
+    palette_color_map[:, 1] = [0x1235, 0x2346, 0x3457]
+    palette_color_map[:, 2] = [0x1236, 0x2347, 0x3458]
+    palette_color_map[:, 3] = [0x1237, 0x2348, 0x3459]
+    pixel_index_grid, alpha_pixel_array = write_palette_alpha_tiff(source_file_path, palette_color_map)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.source_bit_depth == 8
-    assert checked.facts is not None
-    assert (checked.facts.channels, checked.facts.bit_depth, checked.facts.sample_type) == (4, 16, "uint16")
-    assert converted.facts.channels == 4
-    expected = np.concatenate((colormap[:, indices], alpha.astype(np.uint16)[None, ...]), axis=0)
-    with fits.open(destination) as hdus:
-        np.testing.assert_array_equal(hdus[0].data, expected)
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.source_sample_bit_depth == 8
+    assert media_probe_result.media_probe_facts is not None
+    assert (
+        media_probe_result.media_probe_facts.image_channel_count,
+        media_probe_result.media_probe_facts.sample_bit_depth,
+        media_probe_result.media_probe_facts.sample_data_type,
+    ) == (4, 16, "uint16")
+    assert media_conversion_result.media_probe_facts.image_channel_count == 4
+    expected_pixel_array = np.concatenate((palette_color_map[:, pixel_index_grid], alpha_pixel_array.astype(np.uint16)[None, ...]), axis=0)
+    with fits.open(destination_file_path) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, expected_pixel_array)
 
 
 def test_multichannel_raw_rejected_before_copy(tmp_path, monkeypatch):
@@ -354,220 +504,271 @@ def test_multichannel_raw_rejected_before_copy(tmp_path, monkeypatch):
     import rawpy
     from tests.support.image_samples import write_dng
 
-    source = tmp_path / "multi.dng"
-    write_dng(source)
-    facts = probe(source, "image").facts
-    visible = SimpleNamespace(ndim=3, copy=lambda: pytest.fail("Unexpected multi-channel copy"))
-    monkeypatch.setattr(rawpy, "imread", lambda _: nullcontext(SimpleNamespace(raw_image_visible=visible)))
+    source_file_path = tmp_path / "multi.dng"
+    write_dng(source_file_path)
+    media_probe_facts = probe_media_input(source_file_path, "image").media_probe_facts
+    visible_raw_image = SimpleNamespace(ndim=3, copy=lambda: pytest.fail("Unexpected multi-channel copy"))
+    monkeypatch.setattr(rawpy, "imread", lambda _: nullcontext(SimpleNamespace(raw_image_visible=visible_raw_image)))
     with pytest.raises(MediaDecodeError, match="raw_layout_unsupported"):
-        convert_to_fits(source, facts=facts, max_decoded_bytes=1024**2)
+        convert_to_fits(source_file_path, media_probe_facts=media_probe_facts, max_decoded_bytes=1024**2)
 
 
 def test_expanded_raw_extensions_route_to_libraw(tmp_path):
-    items = {item.source_format for item in capabilities() if item.media_type == "image"}
-    assert {suffix[1:] for suffix in RAW_EXTENSIONS} <= items
-    for suffix in (".3fr", ".ari", ".erf", ".kdc", ".mrw", ".x3f"):
-        source = tmp_path / f"capture{suffix}"
-        source.write_bytes(b"not a decodable raw")
-        result = probe(source, "image")
-        assert result.source_format == suffix[1:]
-        assert result.action == "blocked" and result.blockers == ("raw_not_supported",)
+    image_source_formats = {
+        decoder_capability_record.source_file_format
+        for decoder_capability_record in list_decoder_capabilities()
+        if decoder_capability_record.asset_media_type == "image"
+    }
+    assert {camera_raw_extension[1:] for camera_raw_extension in CAMERA_RAW_EXTENSIONS} <= image_source_formats
+    for camera_raw_extension in (".3fr", ".ari", ".erf", ".kdc", ".mrw", ".x3f"):
+        source_file_path = tmp_path / f"capture{camera_raw_extension}"
+        source_file_path.write_bytes(b"not a decodable raw")
+        media_probe_result = probe_media_input(source_file_path, "image")
+        assert media_probe_result.source_file_format == camera_raw_extension[1:]
+        assert media_probe_result.import_media_action == "blocked" and media_probe_result.probe_blocker_codes == ("raw_not_supported",)
 
 
 def test_probe_does_not_change_process_warning_filters(tmp_path):
-    source = tmp_path / "small.png"
-    Image.fromarray(np.zeros((2, 2), dtype=np.uint8), mode="L").save(source)
-    before = tuple(warnings.filters)
+    source_file_path = tmp_path / "small.png"
+    Image.fromarray(np.zeros((2, 2), dtype=np.uint8), mode="L").save(source_file_path)
+    original_warning_filters = tuple(warnings.filters)
 
-    result = probe(source, "image")
+    media_probe_result = probe_media_input(source_file_path, "image")
 
-    assert result.action == "to_fits"
-    assert tuple(warnings.filters) == before
+    assert media_probe_result.import_media_action == "to_fits"
+    assert tuple(warnings.filters) == original_warning_filters
 
 
 def test_ser_is_planned_for_standardization(tmp_path):
-    ser = tmp_path / "capture.ser"
-    make_ser(ser)
+    ser_file_path = tmp_path / "capture.ser"
+    create_test_ser_file(ser_file_path)
 
-    result = probe(ser, "video")
-    assert result.action == "to_ser" and result.source_format == "ser"
-    assert result.estimated_output_bytes == ser.stat().st_size
+    media_probe_result = probe_media_input(ser_file_path, "video")
+    assert media_probe_result.import_media_action == "to_ser" and media_probe_result.source_file_format == "ser"
+    assert media_probe_result.estimated_output_bytes == ser_file_path.stat().st_size
 
 
 def test_ser_header_probe_does_not_scan_every_frame(tmp_path):
-    broken_ser = tmp_path / "broken.ser"
-    make_ser(broken_ser, payload=b"\x00")
-    result = probe(broken_ser, "video")
-    assert result.action == "blocked" and result.blockers == ("invalid_ser_payload_size",)
+    broken_ser_path = tmp_path / "broken.ser"
+    create_test_ser_file(broken_ser_path, converted_payload_bytes=b"\x00")
+    media_probe_result = probe_media_input(broken_ser_path, "video")
+    assert media_probe_result.import_media_action == "blocked" and media_probe_result.probe_blocker_codes == ("invalid_ser_payload_size",)
 
-    multi_frame_ser = tmp_path / "two-frames.ser"
-    make_ser(multi_frame_ser, frames=10001)
-    limited = probe(multi_frame_ser, "video")
-    assert limited.action == "to_ser"
+    multi_frame_ser_path = tmp_path / "two-frames.ser"
+    create_test_ser_file(multi_frame_ser_path, video_frame_arrays=10001)
+    limited_probe_result = probe_media_input(multi_frame_ser_path, "video")
+    assert limited_probe_result.import_media_action == "to_ser"
 
 
 def test_ser_twelve_bit_samples_use_two_byte_storage(tmp_path):
-    source = tmp_path / "twelve-bit.ser"
-    make_ser(source, bit_depth=12)
+    source_file_path = tmp_path / "twelve-bit.ser"
+    create_test_ser_file(source_file_path, sample_bit_depth=12)
 
-    result = probe(source, "video")
+    media_probe_result = probe_media_input(source_file_path, "video")
 
-    assert result.action == "to_ser"
-    assert result.facts is not None
-    assert result.facts.bit_depth == 12
-    assert result.facts.media_properties["frame_count"] == 1
+    assert media_probe_result.import_media_action == "to_ser"
+    assert media_probe_result.media_probe_facts is not None
+    assert media_probe_result.media_probe_facts.sample_bit_depth == 12
+    assert media_probe_result.media_probe_facts.media_format_properties["frame_count"] == 1
 
 
 def test_avi_mp4_and_mov_are_not_accepted_from_container_signature_alone(tmp_path):
-    avi = tmp_path / "capture.avi"
-    mp4 = tmp_path / "capture.mp4"
-    mov = tmp_path / "capture.mov"
-    make_avi(avi)
-    mp4.write_bytes(bmff_box(b"ftyp", b"isom\x00\x00\x00\x00isom") + bmff_box(b"moov"))
-    mov.write_bytes(bmff_box(b"ftyp", b"qt  \x00\x00\x00\x00qt  ") + bmff_box(b"moov"))
+    avi_file_path = tmp_path / "capture.avi"
+    mp4_file_path = tmp_path / "capture.mp4"
+    mov_file_path = tmp_path / "capture.mov"
+    create_test_avi_file(avi_file_path)
+    mp4_file_path.write_bytes(build_bmff_box(b"ftyp", b"isom\x00\x00\x00\x00isom") + build_bmff_box(b"moov"))
+    mov_file_path.write_bytes(build_bmff_box(b"ftyp", b"qt  \x00\x00\x00\x00qt  ") + build_bmff_box(b"moov"))
 
-    for source in (avi, mp4, mov):
-        result = probe(source, "video")
-        assert result.action == "blocked"
-        assert result.blockers == ("video_track_and_codec_not_verified",)
+    for source_file_path in (avi_file_path, mp4_file_path, mov_file_path):
+        media_probe_result = probe_media_input(source_file_path, "video")
+        assert media_probe_result.import_media_action == "blocked"
+        assert media_probe_result.probe_blocker_codes == ("video_track_and_codec_not_verified",)
 
 
 def test_video_signature_does_not_make_it_an_image(tmp_path):
-    source = tmp_path / "capture.ser"
-    make_ser(source)
+    source_file_path = tmp_path / "capture.ser"
+    create_test_ser_file(source_file_path)
 
-    result = probe(source, "image")
+    media_probe_result = probe_media_input(source_file_path, "image")
 
-    assert result.action == "blocked" and result.blockers == ("wrong_media_type",)
+    assert media_probe_result.import_media_action == "blocked" and media_probe_result.probe_blocker_codes == ("wrong_media_type",)
 
 
 def test_invalid_raw_and_unsupported_heif_are_blocked(tmp_path):
-    raw = tmp_path / "capture.nef"
-    heif = tmp_path / "capture.heic"
-    raw.write_bytes(b"not decoded")
-    heif.write_bytes(b"ftypheic not decoded")
+    raw_media_path = tmp_path / "capture.nef"
+    heif_file_path = tmp_path / "capture.heic"
+    raw_media_path.write_bytes(b"not decoded")
+    heif_file_path.write_bytes(b"ftypheic not decoded")
 
-    assert probe(raw, "image").blockers == ("raw_not_supported",)
-    assert probe(heif, "image").blockers == ("heif_decoder_not_installed",)
+    assert probe_media_input(raw_media_path, "image").probe_blocker_codes == ("raw_not_supported",)
+    assert probe_media_input(heif_file_path, "image").probe_blocker_codes == ("heif_decoder_not_installed",)
 
 
 def test_decode_budget_is_checked_before_conversion(tmp_path):
-    source = tmp_path / "sample.png"
-    destination = tmp_path / "sample.fits"
-    Image.fromarray(np.zeros((20, 20), dtype=np.uint8), mode="L").save(source)
+    source_file_path = tmp_path / "sample.png"
+    destination_file_path = tmp_path / "sample.fits"
+    Image.fromarray(np.zeros((20, 20), dtype=np.uint8), mode="L").save(source_file_path)
 
     with pytest.raises(MediaDecodeError, match="decoded_memory_limit"):
-        convert(source, destination, max_decoded_bytes=10)
-    assert not destination.exists()
+        convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=10)
+    assert not destination_file_path.exists()
 
 
-@pytest.mark.parametrize("color,channels", [(2, 3), (4, 2), (6, 4)])
-def test_high_precision_color_png_preserves_channels_and_low_bits(tmp_path, color, channels):
-    path = tmp_path / "precision.png"
-    values = np.array([[0x1234, 0x2345, 0x3456, 0x4567], [0x1235, 0x2346, 0x3457, 0x4568]], dtype=np.uint16)[:, :channels].reshape(
-        1, 2, channels
+def test_decode_budget_boundary_accepts_exact_size_and_rejects_one_byte_short(tmp_path):
+    source_file_path = tmp_path / "boundary.fit"
+    source_pixel_array = np.arange(24, dtype=np.uint16).reshape(4, 6)
+    fits.writeto(source_file_path, source_pixel_array)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    assert media_probe_result.media_probe_facts is not None
+
+    media_conversion_result, converted_payload_bytes = convert_to_fits(
+        source_file_path,
+        media_probe_facts=media_probe_result.media_probe_facts,
+        max_decoded_bytes=media_probe_result.media_probe_facts.estimated_decoded_bytes,
     )
-    write_png16(path, color, values)
+    with fits.open(BytesIO(converted_payload_bytes)) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, source_pixel_array)
 
-    checked = probe(path, "image")
-    destination = tmp_path / "precision.fits"
-    converted = convert(path, destination, max_decoded_bytes=4096)
+    assert media_conversion_result.media_probe_facts.media_file_size_bytes == len(converted_payload_bytes)
+    with pytest.raises(MediaDecodeError, match="decoded_memory_limit"):
+        convert_to_fits(
+            source_file_path,
+            media_probe_facts=media_probe_result.media_probe_facts,
+            max_decoded_bytes=media_probe_result.media_probe_facts.estimated_decoded_bytes - 1,
+        )
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.facts is not None
-    assert (checked.facts.channels, checked.facts.bit_depth, checked.facts.sample_type) == (channels, 16, "uint16")
-    assert converted.facts.channels == channels and converted.facts.bit_depth == 16
-    with fits.open(destination) as hdus:
-        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(values, -1, 0))
+
+@pytest.mark.parametrize(
+    "color_model_identifier,image_channel_count",
+    [(2, 3), (4, 2), (6, 4)],
+)
+def test_high_precision_color_png_preserves_channels_and_low_bits(tmp_path, color_model_identifier, image_channel_count):
+    media_file_path = tmp_path / "precision.png"
+    expected_value_array = np.array([[0x1234, 0x2345, 0x3456, 0x4567], [0x1235, 0x2346, 0x3457, 0x4568]], dtype=np.uint16)[
+        :, :image_channel_count
+    ].reshape(1, 2, image_channel_count)
+    write_png16(media_file_path, color_model_identifier, expected_value_array)
+
+    media_probe_result = probe_media_input(media_file_path, "image")
+    destination_file_path = tmp_path / "precision.fits"
+    media_conversion_result = convert_test_media(media_file_path, destination_file_path, max_decoded_bytes=4096)
+
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.media_probe_facts is not None
+    assert (
+        media_probe_result.media_probe_facts.image_channel_count,
+        media_probe_result.media_probe_facts.sample_bit_depth,
+        media_probe_result.media_probe_facts.sample_data_type,
+    ) == (image_channel_count, 16, "uint16")
+    assert (
+        media_conversion_result.media_probe_facts.image_channel_count == image_channel_count
+        and media_conversion_result.media_probe_facts.sample_bit_depth == 16
+    )
+    with fits.open(destination_file_path) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, np.moveaxis(expected_value_array, -1, 0))
 
 
 def test_16_bit_rgb_png_transparency_expands_to_rgba(tmp_path):
-    source = tmp_path / "transparent.png"
-    destination = tmp_path / "transparent.fits"
-    values = np.array([0x1234, 0x1234, 0x1234, 0x1235, 0x1234, 0x1234], dtype=np.uint16).reshape(1, 2, 3)
-    write_png16(source, 2, values, struct.pack(">HHH", 0x1234, 0x1234, 0x1234))
+    source_file_path = tmp_path / "transparent.png"
+    destination_file_path = tmp_path / "transparent.fits"
+    expected_value_array = np.array([0x1234, 0x1234, 0x1234, 0x1235, 0x1234, 0x1234], dtype=np.uint16).reshape(1, 2, 3)
+    write_png16(source_file_path, 2, expected_value_array, struct.pack(">HHH", 0x1234, 0x1234, 0x1234))
 
-    checked = probe(source, "image")
-    convert(source, destination, max_decoded_bytes=4096)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.facts is not None and checked.facts.channels == 4
-    expected = np.array(
+    assert (
+        media_probe_result.import_media_action == "to_fits"
+        and media_probe_result.media_probe_facts is not None
+        and media_probe_result.media_probe_facts.image_channel_count == 4
+    )
+    expected_pixel_array = np.array(
         [
             [[0x1234, 0x1234, 0x1234, 0], [0x1235, 0x1234, 0x1234, 65535]],
         ],
         dtype=np.uint16,
     )
-    with fits.open(destination) as hdus:
-        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(expected, -1, 0))
+    with fits.open(destination_file_path) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, np.moveaxis(expected_pixel_array, -1, 0))
 
 
 def test_16_bit_partial_apng(tmp_path):
-    source = tmp_path / "partial.png"
-    write_partial_apng(source)
-    destination = tmp_path / "partial.fits"
-    checked = probe(source, "image")
-    assert checked.estimated_decoded_bytes == 16
-    convert(source, destination, max_decoded_bytes=16)
-    expected = np.array([[[0, 0, 0, 0], [1, 257, 65535, 65535]]], dtype=np.uint16)
-    np.testing.assert_array_equal(fits.getdata(destination), np.moveaxis(expected, -1, 0))
+    source_file_path = tmp_path / "partial.png"
+    write_partial_apng(source_file_path)
+    destination_file_path = tmp_path / "partial.fits"
+    media_probe_result = probe_media_input(source_file_path, "image")
+    assert media_probe_result.estimated_decoded_bytes == 16
+    convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=16)
+    expected_pixel_array = np.array([[[0, 0, 0, 0], [1, 257, 65535, 65535]]], dtype=np.uint16)
+    np.testing.assert_array_equal(fits.getdata(destination_file_path), np.moveaxis(expected_pixel_array, -1, 0))
 
 
 def test_multiframe_png_maps_input_and_releases_it(tmp_path, monkeypatch):
-    source = tmp_path / "many.png"
-    frames = np.random.default_rng(17).integers(0, 65536, (32, 16, 16, 3), dtype=np.uint16)
-    source.write_bytes(imagecodecs.apng_encode(frames))
-    assert source.stat().st_size > 10 * frames[0].nbytes
-    decode = imagecodecs.apng_decode
-    buffers = []
+    source_file_path = tmp_path / "many.png"
+    video_frame_arrays = np.random.default_rng(17).integers(0, 65536, (32, 16, 16, 3), dtype=np.uint16)
+    source_file_path.write_bytes(imagecodecs.apng_encode(video_frame_arrays))
+    assert source_file_path.stat().st_size > 10 * video_frame_arrays[0].nbytes
+    decode_animation_frame = imagecodecs.apng_decode
+    mapped_file_buffers = []
 
-    def observe(data, *, index):
-        assert isinstance(data, mmap.mmap) and memoryview(data).readonly
-        buffers.append(data)
-        return decode(data, index=index)
+    def decode_mapped_animation_frame(mapped_apng_bytes, **animation_frame_options):
+        """Assert the decoder receives a read-only mmap and delegate to imagecodecs.
 
-    monkeypatch.setattr(imagecodecs, "apng_decode", observe)
-    destination = tmp_path / "first.fits"
-    convert(source, destination, max_decoded_bytes=frames[0].nbytes)
-    assert buffers[0].closed
-    np.testing.assert_array_equal(fits.getdata(destination), np.moveaxis(frames[0], -1, 0))
+        Args:
+            mapped_apng_bytes: Read-only mmap containing encoded APNG bytes.
+            animation_frame_options: Keyword arguments forwarded to imagecodecs.
+        """
+        assert isinstance(mapped_apng_bytes, mmap.mmap) and memoryview(mapped_apng_bytes).readonly
+        mapped_file_buffers.append(mapped_apng_bytes)
+        return decode_animation_frame(mapped_apng_bytes, **animation_frame_options)
+
+    monkeypatch.setattr(imagecodecs, "apng_decode", decode_mapped_animation_frame)
+    destination_file_path = tmp_path / "first.fits"
+    convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=video_frame_arrays[0].nbytes)
+    assert mapped_file_buffers[0].closed
+    np.testing.assert_array_equal(fits.getdata(destination_file_path), np.moveaxis(video_frame_arrays[0], -1, 0))
 
 
 def test_16_bit_apng_imports_first_frame(tmp_path):
-    source = tmp_path / "animated.png"
-    destination = tmp_path / "animated.fits"
-    frames = np.array(
+    source_file_path = tmp_path / "animated.png"
+    destination_file_path = tmp_path / "animated.fits"
+    video_frame_arrays = np.array(
         [
             [[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]],
             [[[0x1236, 0x2347, 0x3458], [0x1237, 0x2348, 0x3459]]],
         ],
         dtype=np.uint16,
     )
-    source.write_bytes(imagecodecs.apng_encode(frames, delay=100))
+    source_file_path.write_bytes(imagecodecs.apng_encode(video_frame_arrays, delay=100))
 
-    checked = probe(source, "image")
-    converted = convert(source, destination, max_decoded_bytes=4096)
+    media_probe_result = probe_media_input(source_file_path, "image")
+    media_conversion_result = convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)
 
-    assert checked.action == "to_fits" and checked.supported
-    assert checked.warnings == ("first_frame_only",)
-    assert converted.facts.channels == 3 and converted.facts.bit_depth == 16
-    with fits.open(destination) as hdus:
-        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(frames[0], -1, 0))
+    assert media_probe_result.import_media_action == "to_fits" and media_probe_result.is_media_supported
+    assert media_probe_result.probe_warning_codes == ("first_frame_only",)
+    assert (
+        media_conversion_result.media_probe_facts.image_channel_count == 3
+        and media_conversion_result.media_probe_facts.sample_bit_depth == 16
+    )
+    with fits.open(destination_file_path) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, np.moveaxis(video_frame_arrays[0], -1, 0))
 
 
-@pytest.mark.parametrize("mode", ["1", "I;16"])
-def test_special_png_transparency_is_not_silently_removed(tmp_path, mode):
-    path = tmp_path / "transparent.png"
-    Image.new(mode, (2, 2)).save(path, transparency=0)
-    assert "pixel_mode_not_supported" in probe(path, "image").blockers
+@pytest.mark.parametrize("pillow_image_mode", ["1", "I;16"])
+def test_special_png_transparency_is_not_silently_removed(tmp_path, pillow_image_mode):
+    media_file_path = tmp_path / "transparent.png"
+    Image.new(pillow_image_mode, (2, 2)).save(media_file_path, transparency=0)
+    assert "pixel_mode_not_supported" in probe_media_input(media_file_path, "image").probe_blocker_codes
 
 
 def test_grayscale_tiff_with_two_extra_samples_is_not_rgb(tmp_path):
-    path = tmp_path / "extras.tiff"
+    media_file_path = tmp_path / "extras.tiff"
     tifffile.imwrite(
-        path,
+        media_file_path,
         np.zeros((4, 5, 3), dtype=np.uint16),
         photometric="minisblack",
         planarconfig="contig",
         extrasamples=["unspecified", "unspecified"],
     )
-    assert "pixel_mode_not_supported" in probe(path, "image").blockers
+    assert "pixel_mode_not_supported" in probe_media_input(media_file_path, "image").probe_blocker_codes

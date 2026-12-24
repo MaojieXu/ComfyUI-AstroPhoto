@@ -11,7 +11,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.core.config.system import RuntimeCacheSettings
-from astrophoto.services.nodes.results import NodeResults, SourceFile
+from astrophoto.services.nodes.results import AuthorizedSourceFile, NodeResultStore
 from astrophoto.storage.media.reading import read_source_fingerprint
 from astrophoto_software.siril.tests.performance import comparison_hooks, report_latency, trace_host
 
@@ -187,13 +187,13 @@ def _fits_fixture(tmp_path: Path) -> tuple[Path, Path]:
 def test_comparison_leases_full_input_and_records_size(tmp_path, monkeypatch):
     path, work = _fits_fixture(tmp_path)
     monkeypatch.setenv("SIRIL_COMPARISON", str(work))
-    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
-    results.attach(1, "1", work, "source")
-    _, refs = results.publish_references(
-        1, "1", "preview", {"image": SourceFile(path, read_source_fingerprint(path))}, {}, node_type="source"
+    results = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
+    results.attach_node_cache(1, "1", work, "source")
+    _, refs = results.publish_node_references(
+        1, "1", "preview", {"image": AuthorizedSourceFile(path, read_source_fingerprint(path))}, {}, registered_node_type="source"
     )
-    with comparison_hooks.cached_input(results, refs[0], formal=False) as frame:
-        assert frame.path == path and frame.size == (32, 24)
+    with comparison_hooks.cached_input(results, refs[0], is_formal_lease=False) as frame:
+        assert frame.working_filesystem_path == path and frame.working_pixel_dimensions == (32, 24)
     stage = json.loads((work / "stages.jsonl").read_text())
     assert stage["size"] == [32, 24] and stage["prepare_ms"] >= 0
 
@@ -202,11 +202,11 @@ def test_comparison_presenters_keep_full_dimensions(tmp_path: Path, monkeypatch:
     source, work = _fits_fixture(tmp_path)
     monkeypatch.setenv("SIRIL_COMPARISON", str(work))
     kwargs = {
-        "mode": "normal",
-        "linked": True,
-        "baseline": None,
-        "display_range": (0.0, 1.0),
-        "baseline_range": None,
+        "requested_stretch_mode": "normal",
+        "is_channel_linked": True,
+        "baseline_source_path": None,
+        "display_value_bounds": (0.0, 1.0),
+        "baseline_value_bounds": None,
     }
     (work / "case.json").write_text(json.dumps({"route": "png"}), encoding="utf8")
     png_frame, independent_png = comparison_hooks.present(source, **kwargs)
@@ -215,7 +215,7 @@ def test_comparison_presenters_keep_full_dimensions(tmp_path: Path, monkeypatch:
     image = imagecodecs.png_decode(png_frame.data)
     assert image.dtype == np.uint16
     raw, _ = comparison_hooks.render(source, **kwargs)
-    np.testing.assert_array_equal(image, np.frombuffer(raw.data, dtype="<u2").reshape(24, 32))
+    np.testing.assert_array_equal(image, np.frombuffer(raw.packed_pixel_bytes, dtype="<u2").reshape(24, 32))
     assert not independent_png
 
     (work / "case.json").write_text(json.dumps({"route": "matrix"}), encoding="utf8")

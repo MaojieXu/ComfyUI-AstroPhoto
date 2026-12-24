@@ -13,13 +13,13 @@ from .core.logging import RuntimeLogHandler, configure_runtime_logging, write_fa
 from .database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
-from .services import Services, build_services
-from .services.environment.service import Environment
-from .services.media.recovery.startup import recover_startup
+from .services import LibraryServiceRegistry, build_library_services
+from .services.environment.service import EnvironmentSettingsService
+from .services.media.recovery.startup import recover_startup_operations
 from .services.media.runner import AssetOperationRunner
-from .services.nodes.cache import CanvasCache
-from .services.software import Software
-from .services.workflow import WorkflowBridge
+from .services.nodes.cache import CanvasResultCache
+from .services.software import SoftwareRegistryService
+from .services.workflow import WorkflowClientRouterService
 from .storage.library.layout import LibraryStorageLayout
 from .storage.library.runtime import LibraryStorageLifecycleManager
 
@@ -35,7 +35,7 @@ class Application[T]:
         image_demo: bool = False,
         services: Callable[[DatabaseTransactionManager, LibraryStorageLayout], T] | None = None,
         listener: Listener | None = None,
-        environment: Environment | None = None,
+        environment: EnvironmentSettingsService | None = None,
         publish_change: Callable[[str, str, DatabaseChangeScope], None] | None = None,
     ) -> None:
         """Bind the host services without acquiring storage until startup."""
@@ -44,9 +44,9 @@ class Application[T]:
         if self.image_demo and not trusted_local:
             raise ValueError("Image demo requires a trusted local host")
         self.environment = environment
-        self.software = Software(environment)
+        self.software = SoftwareRegistryService(environment)
         self.listener = listener
-        self.workflow: WorkflowBridge | None = None
+        self.workflow: WorkflowClientRouterService | None = None
         self.production_services = services is None
         runtime_id = str(uuid4())
         self.media_operations = AssetOperationRunner(settings.effective_media_settings)
@@ -55,17 +55,17 @@ class Application[T]:
             services
             if services is not None
             else partial(
-                build_services,
-                runtime_id=runtime_id,
-                operation_runner=self.media_operations,
-                environment=environment,
-                cache_settings=settings.runtime_system_settings.cache,
-                image_demo=self.image_demo,
+                build_library_services,
+                application_runtime_id=runtime_id,
+                media_operation_runner=self.media_operations,
+                environment_settings_service=environment,
+                runtime_cache_settings=settings.runtime_system_settings.cache,
+                is_image_demo_enabled=self.image_demo,
             ),
             postgres_runtime_settings=settings.runtime_system_settings.postgres,
             library_change_listener=partial(publish_change, runtime_id) if publish_change else None,
         )
-        self.media_operations.bind_storage(self.storage)
+        self.media_operations.bind_library_storage(self.storage)
         self.runtime = Runtime(
             runtime_id,
             trusted_local,
@@ -74,7 +74,7 @@ class Application[T]:
             logging=settings.runtime_system_settings.logging,
         )
         self._log: RuntimeLogHandler | None = None
-        self._cache: CanvasCache | None = None
+        self._cache: CanvasResultCache | None = None
         self.node_types: frozenset[str] = frozenset()
         self._started = False
         self._lifecycle = asyncio.Lock()
@@ -86,21 +86,21 @@ class Application[T]:
     @property
     def settings(self) -> RuntimeAppSettings:
         """Expose the latest saved preferences without switching active storage."""
-        return self.environment.manager.get_runtime_settings() if self.environment else self._settings
+        return self.environment.runtime_settings_manager.get_runtime_settings() if self.environment else self._settings
 
     @property
     def stopping(self) -> bool:
         return self._stopping
 
     @property
-    def node_cache(self) -> CanvasCache:
-        if self._cache is None or not self._cache.available:
+    def node_cache(self) -> CanvasResultCache:
+        if self._cache is None or not self._cache.is_cache_available:
             raise RuntimeError("Node cache is unavailable")
         return self._cache
 
     @property
     def cache_available(self) -> bool:
-        return self._cache is not None and self._cache.available
+        return self._cache is not None and self._cache.is_cache_available
 
     async def start(self) -> None:
         async with self._lifecycle:
@@ -128,14 +128,14 @@ class Application[T]:
         if self.storage.library_lifecycle_status != "ready":
             return
         if self.environment:
-            self.environment.manager.ensure_runtime_document_files()
+            self.environment.runtime_settings_manager.ensure_runtime_document_files()
         if self.production_services:
             with self.storage.acquire_library_service_binding() as binding:
                 # Only the production branch uses build_services as its factory.
-                services = cast(Services, binding.active_library_services)
-                recover_startup(services.media)
-                services.cache.start(self.node_types)
-                self._cache = services.cache
+                services = cast(LibraryServiceRegistry, binding.active_library_services)
+                recover_startup_operations(services.library_media_runtime)
+                services.canvas_result_cache.start_canvas_cache(self.node_types)
+                self._cache = services.canvas_result_cache
         try:
             session = configure_runtime_logging(self.settings, self.runtime.runtime_id)
         except OSError:
@@ -161,8 +161,8 @@ class Application[T]:
     def stop_accepting(self) -> None:
         self._stopping = True
         if self.workflow:
-            self.workflow.close()
-        self.media_operations.stop_accepting()
+            self.workflow.close_workflow_bridge()
+        self.media_operations.stop_media_admission()
         if self.listener:
             self.listener.stop_accepting()
         if self._started:
@@ -182,7 +182,7 @@ class Application[T]:
                 if self.listener:
                     await self.listener.close()
                 await self._idle.wait()
-                await self.media_operations.drain()
+                await self.media_operations.wait_for_workers()
                 await self.storage.wait_for_active_library_leases()
                 break
             except asyncio.CancelledError:
@@ -200,9 +200,9 @@ class Application[T]:
 
     def _release(self) -> None:
         """Release resources after host activity has drained."""
-        self.software.close()
+        self.software.shutdown_software_programs()
         if self._cache is not None:
-            self._cache.close()
+            self._cache.close_canvas_cache()
             self._cache = None
         stage = "close_database"
         try:

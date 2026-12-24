@@ -104,7 +104,7 @@ def test_project_entry_skips_core_resources_on_untrusted_host(tmp_path, monkeypa
         extension = await entry.comfy_entrypoint()
         await extension.on_load()
         assert app.node_types == {"FixtureSource"}
-        assert set(app.software.items) == {"fixture"}
+        assert set(app.software.software_items_by_id) == {"fixture"}
         assert [node.__name__ for node in await extension.get_node_list()] == ["FixtureSource"]
 
     asyncio.run(exercise())

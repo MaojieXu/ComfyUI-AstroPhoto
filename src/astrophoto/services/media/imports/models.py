@@ -16,62 +16,74 @@ from .. import decoding
 
 
 @dataclass(frozen=True, slots=True)
-class _Source:
-    path: Path
-    name: str
-    upload_id: str | None
+class _ImportSourceSnapshot:
+    """Describe one admitted import source and its verified physical identity."""
+
+    source_file_path: Path
+    source_file_name: str
+    browser_upload_id: str | None
     source_asset_id: int | None = None
     source_file_id: int | None = None
     source_row_version: int | None = None
-    source_summary: dict[str, object] | None = None
-    source_index: int | None = None
-    fingerprint: MediaFileIdentity | None = None
-    probe: decoding.ProbeResult | None = None
-    path_admitted: bool = False
+    library_source_summary: dict[str, object] | None = None
+    input_source_index: int | None = None
+    source_file_fingerprint: MediaFileIdentity | None = None
+    media_probe_result: decoding.MediaProbeResult | None = None
+    is_path_admitted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class _Entry:
-    source_index: int
-    item_index: int
-    unit_index: int
-    path: Path
-    name: str
-    upload_id: str | None
-    fingerprint: MediaFileIdentity | None
-    probe: decoding.ProbeResult
-    asset_name: str | None
-    stored_filename: str | None
+class _ImportEntrySnapshot:
+    """Describe one planned import entry with its fixed unit and item mapping."""
+
+    input_source_index: int
+    plan_item_index: int
+    import_unit_index: int
+    source_file_path: Path
+    source_file_name: str
+    browser_upload_id: str | None
+    source_file_fingerprint: MediaFileIdentity | None
+    media_probe_result: decoding.MediaProbeResult
+    target_asset_name: str | None
+    stored_file_name: str | None
     source_asset_id: int | None = None
     source_file_id: int | None = None
     source_row_version: int | None = None
-    source_summary: dict[str, object] | None = None
+    library_source_summary: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class _Plan:
-    settings: RuntimeMediaSettings
-    preview_id: str
-    caller_scope: OperationCallerScope
-    created_at: datetime
-    request: MediaImportInput
-    entries: tuple[_Entry, ...]
-    ignored_count: int
-    plan_items: tuple[ImportPlanItem, ...]
-    blockers: tuple[str, ...]
-    warnings: tuple[str, ...]
+class _ImportPlanSnapshot:
+    """Capture immutable preview data used for commit, retry, and projection."""
+
+    runtime_media_settings: RuntimeMediaSettings
+    import_preview_id: str
+    operation_caller_scope: OperationCallerScope
+    preview_created_at: datetime
+    media_import_request: MediaImportInput
+    import_entry_snapshots: tuple[_ImportEntrySnapshot, ...]
+    ignored_file_count: int
+    planned_import_items: tuple[ImportPlanItem, ...]
+    import_blocker_codes: tuple[str, ...]
+    import_warning_codes: tuple[str, ...]
     estimated_peak_bytes: int | None
-    available_bytes: int | None
-    origin: AssetOrigin = "imported"
-    equipment_basis: EquipmentBasis | None = None
+    available_storage_bytes: int | None
+    asset_import_origin: AssetOrigin = "imported"
+    equipment_basis_snapshot: EquipmentBasis | None = None
     append_target_id: int | None = None
     append_target_version: int | None = None
     append_before_count: int | None = None
-    append_manifest: tuple[tuple[str, MediaFileIdentity], ...] = ()
-    initial_values: ImportDefaults | None = None
-    prefill_sources: tuple[ImportPrefillSource, ...] = ()
+    target_append_manifest: tuple[tuple[str, MediaFileIdentity], ...] = ()
+    prefilled_import_defaults: ImportDefaults | None = None
+    prefill_asset_sources: tuple[ImportPrefillSource, ...] = ()
     consumed_operation_id: int | None = None
 
 
-def _with_consumed(plan: _Plan, operation_id: int) -> _Plan:
-    return replace(plan, consumed_operation_id=operation_id)
+def _mark_plan_consumed(import_plan_snapshot: _ImportPlanSnapshot, media_operation_id: int) -> _ImportPlanSnapshot:
+    """Bind an import plan snapshot to the operation that consumed it.
+
+    Args:
+        import_plan_snapshot: Immutable import plan snapshot used by the operation.
+        media_operation_id: Identifier of the durable media operation.
+    """
+    return replace(import_plan_snapshot, consumed_operation_id=media_operation_id)

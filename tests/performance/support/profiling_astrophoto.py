@@ -13,7 +13,7 @@ from astrophoto.database.connection import schema as database_catalog_schema
 from astrophoto.database.connection import transactions as database_transaction_module
 from astrophoto.services.assets import preview as asset_preview
 from astrophoto.services.assets import service as asset_service
-from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.media import decoding, receipts
 from astrophoto.services.media import operations as media_operations
@@ -322,7 +322,7 @@ def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
     )
     profiler.patch_callable(
         stack,
-        import_preview.preview,
+        import_preview.build_import_preview,
         "workflow.import.preview",
         category="workflow",
         after=lambda value, span: span.attributes.update(
@@ -333,7 +333,7 @@ def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
             }
         ),
     )
-    profiler.patch_callable(stack, import_commit.commit, "workflow.import.commit", category="workflow")
+    profiler.patch_callable(stack, import_commit.commit_import_plan, "workflow.import.commit", category="workflow")
     profiler.patch_callable(stack, import_commit._run_import, "workflow.import.execute", category="workflow")
     profiler.patch_callable(stack, import_generated.stage_members, "workflow.import.stage_members", category="workflow")
     profiler.patch_callable(stack, import_publish._publish_unit, "workflow.import.publish_unit", category="workflow")
@@ -343,32 +343,32 @@ def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
         "workflow.import.publish_image_batch",
         category="workflow",
     )
-    profiler.patch_callable(stack, import_prepare.prepare_file, "workflow.import.prepare_file", category="workflow")
+    profiler.patch_callable(stack, import_prepare.prepare_import_file, "workflow.import.prepare_file", category="workflow")
     profiler.patch_callable(stack, import_prepare._convert, "media.convert", category="media")
     profiler.patch_callable(
         stack,
-        import_prepare.conversion_window,
+        import_prepare.open_conversion_window,
         "workflow.import.conversion_window",
         category="workflow",
         contextmanager=True,
     )
     profiler.patch_callable(stack, import_append._append_unit, "workflow.import.append_unit", category="workflow")
-    profiler.patch_callable(stack, import_retry.retry_import, "workflow.import.retry", category="workflow")
-    profiler.patch_callable(stack, media_operations.cancel, "workflow.operation.cancel", category="workflow")
-    profiler.patch_callable(stack, media_export.export_asset, "workflow.export", category="workflow")
-    profiler.patch_callable(stack, media_repair.repair_file, "workflow.repair", category="workflow")
-    profiler.patch_callable(stack, media_repair._run_repair, "workflow.repair.execute", category="workflow")
-    profiler.patch_callable(stack, receipts.import_receipt, "workflow.import.receipt", category="workflow")
+    profiler.patch_callable(stack, import_retry.retry_import_operation, "workflow.import.retry", category="workflow")
+    profiler.patch_callable(stack, media_operations.cancel_media_operation, "workflow.operation.cancel", category="workflow")
+    profiler.patch_callable(stack, media_export.schedule_asset_export, "workflow.export", category="workflow")
+    profiler.patch_callable(stack, media_repair.restore_managed_media_file, "workflow.repair", category="workflow")
+    profiler.patch_callable(stack, media_repair._run_repair_operation, "workflow.repair.execute", category="workflow")
+    profiler.patch_callable(stack, receipts.read_import_receipt, "workflow.import.receipt", category="workflow")
     profiler.patch_callable(stack, decoding.convert_to_fits, "media.convert_to_fits", category="media")
-    profiler.patch_callable(stack, fits_codec._native_pixels, "media.native_pixels", category="media")
+    profiler.patch_callable(stack, fits_codec._build_native_pixels, "media.native_pixels", category="media")
     profiler.patch_callable(stack, decoding.fits.read_pixels, "media.read_pixels", category="media")
-    profiler.patch_callable(stack, decoding.probe, "media.probe", category="media")
-    profiler.patch_callable(stack, raster_codec.read_raster, "media.read_raster", category="media")
+    profiler.patch_callable(stack, decoding.probe_media_input, "media.probe", category="media")
+    profiler.patch_callable(stack, raster_codec.read_raster_pixels, "media.read_raster", category="media")
     profiler.patch_callable(stack, video_codec.convert_to_ser, "media.convert_to_ser", category="media")
-    profiler.patch_callable(stack, video_codec._frames, "media.video_frames", category="media")
-    profiler.patch_callable(stack, video_codec.iter_ser_frames, "media.ser_frames", category="media")
-    profiler.patch_callable(stack, video_codec.write_ser, "media.write_ser", category="media")
-    profiler.patch_callable(stack, media_preview.render_preview, "media.render_preview", category="media")
+    profiler.patch_callable(stack, video_codec._decode_video_frames, "media.video_frames", category="media")
+    profiler.patch_callable(stack, video_codec.stream_ser_frame_views, "media.ser_frames", category="media")
+    profiler.patch_callable(stack, video_codec.write_ser_stream, "media.write_ser", category="media")
+    profiler.patch_callable(stack, media_preview.render_asset_preview, "media.render_preview", category="media")
     profiler.patch_attribute(
         stack,
         fits_codec.np,
@@ -418,7 +418,7 @@ def _entrypoints(profiler: Any, stack: ExitStack) -> None:
         )
     profiler.patch_callable(
         stack,
-        recovery_startup.recover_startup,
+        recovery_startup.recover_startup_operations,
         "workflow.recovery.startup",
         category="workflow",
     )
@@ -431,9 +431,9 @@ def instrument_astrophoto(profiler: Any, stack: ExitStack, *, include_services: 
     _entrypoints(profiler, stack)
     if include_services:
         for class_ in (
-            EquipmentService,
+            EquipmentProfileService,
             EquipmentSetupService,
-            asset_service.AssetService,
+            asset_service.AssetLibraryService,
             asset_preview.AssetPreviewService,
         ):
             module_name = class_.__module__.split("astrophoto.")[-1]

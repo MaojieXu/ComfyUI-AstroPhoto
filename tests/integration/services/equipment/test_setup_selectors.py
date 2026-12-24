@@ -1,3 +1,5 @@
+"""Verify name-based setup selectors and revision ordering."""
+
 import pytest
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
@@ -5,29 +7,50 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database import DatabaseChangeScope
 from astrophoto.database.models import EquipmentSetupRecord
 from astrophoto.schemas.equipment import EquipmentPatch
-from astrophoto.schemas.equipment_setup import SetupCreateSelection, SetupPatchSelection
-from astrophoto.services.equipment import setups as module
+from astrophoto.schemas.equipment_setup import (
+    SetupCreateSelection,
+    SetupPatchSelection,
+)
+from astrophoto.services.equipment import setups as setup_service_module
 
 
-def test_one_batch_lookup_under_write_lock_preserves_order_and_exact_ids(setups, kit, committed_change_scopes, monkeypatch):
-    lookups = []
-    lookup = module.get_devices_by_name_keys
+def test_one_batch_lookup_under_write_lock_preserves_order_and_exact_ids(
+    equipment_setup_service,
+    setup_creation_input,
+    committed_change_scopes,
+    monkeypatch,
+):
+    """Resolve all selected names once under the writer lock in input order."""
+    looked_up_name_keys = []
+    lookup_devices_function = setup_service_module.get_devices_by_name_keys
 
-    def inspect(session, keys):
-        """Observe lookup order and the writer lock during member resolution."""
+    def record_lookup_session(database_read_session, requested_name_keys):
+        """Capture name keys while confirming the active writer lock.
+
+        Args:
+            database_read_session: Database session used for the lookup.
+            requested_name_keys: Normalized name keys selected for the setup.
+
+        Returns:
+            Equipment profiles resolved by the original lookup function.
+        """
         assert (
-            session.connection()
+            database_read_session.connection()
             .exec_driver_sql(
                 "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
                 "AND locktype = 'advisory' AND granted AND mode = 'ExclusiveLock')"
             )
             .scalar_one()
         )
-        lookups.append(keys)
-        return lookup(session, keys)
+        looked_up_name_keys.append(requested_name_keys)
+        return lookup_devices_function(database_read_session, requested_name_keys)
 
-    monkeypatch.setattr(module, "get_devices_by_name_keys", inspect)
-    original = setups.create(
+    monkeypatch.setattr(
+        setup_service_module,
+        "get_devices_by_name_keys",
+        record_lookup_session,
+    )
+    created_setup_profile = equipment_setup_service.create_setup_profile(
         SetupCreateSelection(
             name="Night",
             camera="MAIN",
@@ -37,50 +60,108 @@ def test_one_batch_lookup_under_write_lock_preserves_order_and_exact_ids(setups,
             others=["Wheel", "Focus"],
         )
     ).confirmed_write_result
-    assert lookups == [{"main", "fra500", "a", "b", "ha", "sii", "wheel", "focus"}]
-    assert [c.equipment.id for c in original.components] == [
-        kit.camera_id,
-        kit.primary_optics_id,
-        *reversed(kit.optical_accessory_ids),
-        *reversed(kit.filter_ids),
-        *kit.other_ids,
+    assert looked_up_name_keys == [{"main", "fra500", "a", "b", "ha", "sii", "wheel", "focus"}]
+    assert [created_setup_component.equipment.id for created_setup_component in created_setup_profile.components] == [
+        setup_creation_input.camera_id,
+        setup_creation_input.primary_optics_id,
+        *reversed(setup_creation_input.optical_accessory_ids),
+        *reversed(setup_creation_input.filter_ids),
+        *setup_creation_input.other_ids,
     ]
     committed_change_scopes.clear()
-    assert setups.update(original.id, SetupPatchSelection(expected_version=1, filters=["ha", "sii"])) == original
+    assert (
+        equipment_setup_service.update_setup_profile(
+            created_setup_profile.id,
+            SetupPatchSelection(expected_version=1, filters=["ha", "sii"]),
+        )
+        == created_setup_profile
+    )
     assert not committed_change_scopes
-    result = setups.update(
-        original.id, SetupPatchSelection(expected_version=1, optical_accessories=["A", "B"], others=[])
+    reordered_setup_detail = equipment_setup_service.update_setup_profile(
+        created_setup_profile.id,
+        SetupPatchSelection(
+            expected_version=1,
+            optical_accessories=["A", "B"],
+            others=[],
+        ),
     ).confirmed_write_result
-    assert result.summary.accessories == ["A", "B"] and result.summary.others == []
-    assert result.row_version == 2
+    assert reordered_setup_detail.summary.accessories == ["A", "B"]
+    assert reordered_setup_detail.summary.others == []
+    assert reordered_setup_detail.row_version == 2
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
 
-def test_renamed_inactive_and_duplicate_members_do_not_partially_write(devices, setups, kit, committed_change_scopes):
-    group = setups.create(kit).confirmed_write_result
-    devices.update(kit.filter_ids[0], EquipmentPatch(expected_version=1, name="Hydrogen", status="inactive"))
+def test_renamed_inactive_and_duplicate_members_do_not_partially_write(
+    equipment_profile_service,
+    equipment_setup_service,
+    setup_creation_input,
+    committed_change_scopes,
+):
+    """Reject missing, inactive, and duplicate names without partial writes."""
+    created_setup_profile = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
+    equipment_profile_service.update_equipment_profile(
+        setup_creation_input.filter_ids[0],
+        EquipmentPatch(expected_version=1, name="Hydrogen", status="inactive"),
+    )
     committed_change_scopes.clear()
-    kept = setups.update(group.id, SetupPatchSelection(expected_version=1, filters=["Hydrogen", "SII"]))
-    assert kept.row_version == 1
-    for names, reason in [(["Ha"], "missing_equipment"), (["SII", " sii "], "duplicate")]:
-        with pytest.raises(AstroPhotoError) as exc:
-            setups.update(group.id, SetupPatchSelection(expected_version=1, notes="invalid", filters=names))
-        assert exc.value.details == {"fields": {"filters": reason}}
-    with pytest.raises(AstroPhotoError) as exc:
-        setups.create(SetupCreateSelection(name="Copy", camera="Main", filters=["Hydrogen"]))
-    assert exc.value.details == {"reason": "inactive_member"}
-    assert setups.get(group.id) == kept
+    retained_setup_detail = equipment_setup_service.update_setup_profile(
+        created_setup_profile.id,
+        SetupPatchSelection(expected_version=1, filters=["Hydrogen", "SII"]),
+    )
+    assert retained_setup_detail.row_version == 1
+    for requested_member_names, expected_rejection_reason in [
+        (["Ha"], "missing_equipment"),
+        (["SII", " sii "], "duplicate"),
+    ]:
+        with pytest.raises(AstroPhotoError) as raised_equipment_error:
+            equipment_setup_service.update_setup_profile(
+                created_setup_profile.id,
+                SetupPatchSelection(
+                    expected_version=1,
+                    notes="invalid",
+                    filters=requested_member_names,
+                ),
+            )
+        assert raised_equipment_error.value.details == {"fields": {"filters": expected_rejection_reason}}
+    with pytest.raises(AstroPhotoError) as raised_equipment_error:
+        equipment_setup_service.create_setup_profile(
+            SetupCreateSelection(
+                name="Copy",
+                camera="Main",
+                filters=["Hydrogen"],
+            )
+        )
+    assert raised_equipment_error.value.details == {"reason": "inactive_member"}
+    assert equipment_setup_service.get_setup_profile(created_setup_profile.id) == retained_setup_detail
     assert not committed_change_scopes
 
 
-def test_version_precedes_name_resolution_and_history_still_blocks_core_changes(setups, kit, mark_used, committed_change_scopes):
-    group = setups.create(kit).confirmed_write_result
-    mark_used(group.id, model=EquipmentSetupRecord)
+def test_version_precedes_name_resolution_and_history_still_blocks_core_changes(
+    equipment_setup_service,
+    setup_creation_input,
+    mark_profile_used,
+    committed_change_scopes,
+):
+    """Reject stale revisions before name lookup and protect used core changes."""
+    created_setup_profile = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
+    mark_profile_used(
+        created_setup_profile.id,
+        profile_model_type=EquipmentSetupRecord,
+    )
     committed_change_scopes.clear()
-    with pytest.raises(AstroPhotoError) as exc:
-        setups.update(group.id, SetupPatchSelection(expected_version=2, camera="unknown"))
-    assert exc.value.code == ApplicationErrorCode.REVISION_CONFLICT
-    with pytest.raises(AstroPhotoError) as exc:
-        setups.update(group.id, SetupPatchSelection(expected_version=1, optical_accessories=["B", "A"]))
-    assert exc.value.details == {"reason": "save_as_required"}
+    with pytest.raises(AstroPhotoError) as raised_equipment_error:
+        equipment_setup_service.update_setup_profile(
+            created_setup_profile.id,
+            SetupPatchSelection(expected_version=2, camera="unknown"),
+        )
+    assert raised_equipment_error.value.code == ApplicationErrorCode.REVISION_CONFLICT
+    with pytest.raises(AstroPhotoError) as raised_equipment_error:
+        equipment_setup_service.update_setup_profile(
+            created_setup_profile.id,
+            SetupPatchSelection(
+                expected_version=1,
+                optical_accessories=["B", "A"],
+            ),
+        )
+    assert raised_equipment_error.value.details == {"reason": "save_as_required"}
     assert not committed_change_scopes

@@ -1,3 +1,5 @@
+"""Verify detached equipment and setup projections."""
+
 from dataclasses import replace
 
 import pytest
@@ -7,52 +9,94 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupRecord
 from astrophoto.database.repositories.equipment.references import SetupReferenceRecord
 from astrophoto.database.repositories.equipment.setups import EquipmentSetupMemberRecord
-from astrophoto.services.equipment.projections import equipment_detail, setup_detail, setup_summary
-
-C = 1
-S = 2
-STAMP = "2026-12-18T09:00:00.000000Z"
-PROFILE = dict(
-    equipment_profile_status="active", profile_row_version=2, created_at_utc=STAMP, updated_at_utc=STAMP, equipment_profile_notes=None
+from astrophoto.services.equipment.projections import (
+    project_equipment_detail,
+    project_setup_detail,
+    project_setup_summary,
 )
-CAMERA = EquipmentSetupMemberRecord("camera", 0, C, "camera", "Main", "ASI2600", "active", 3)
+
+CAMERA_PROFILE_ID = 1
+SETUP_PROFILE_ID = 2
+PROFILE_RECORD_TIMESTAMP = "2026-12-18T09:00:00.000000Z"
+PROFILE_RECORD_DEFAULTS = dict(
+    equipment_profile_status="active",
+    profile_row_version=2,
+    created_at_utc=PROFILE_RECORD_TIMESTAMP,
+    updated_at_utc=PROFILE_RECORD_TIMESTAMP,
+    equipment_profile_notes=None,
+)
+CAMERA_MEMBER_ROW = EquipmentSetupMemberRecord("camera", 0, CAMERA_PROFILE_ID, "camera", "Main", "ASI2600", "active", 3)
 
 
-@pytest.mark.parametrize(("history", "referenced"), [(False, False), (True, False), (False, True), (True, True)])
-def test_current_locations_are_independent_of_capture_history(history, referenced):
-    camera = EquipmentProfileRecord(
-        **PROFILE,
-        equipment_profile_id=C,
+@pytest.mark.parametrize(
+    ("has_capture_history", "has_setup_reference"),
+    [(False, False), (True, False), (False, True), (True, True)],
+)
+def test_current_locations_are_independent_of_capture_history(has_capture_history, has_setup_reference):
+    """Keep current setup references separate from historical capture state."""
+    camera_profile_record = EquipmentProfileRecord(
+        **PROFILE_RECORD_DEFAULTS,
+        equipment_profile_id=CAMERA_PROFILE_ID,
         equipment_profile_name="Main",
         equipment_name_key="main",
         equipment_profile_equipment_type="camera",
         equipment_profile_product_name="ASI2600",
         equipment_profile_specifications={"cfa_pattern": "Mono"},
-        first_used_at_utc=STAMP if history else None,
+        first_used_at_utc=PROFILE_RECORD_TIMESTAMP if has_capture_history else None,
     )
-    refs = [SetupReferenceRecord(S, "Night")] if referenced else []
-    result = equipment_detail(camera, refs)
-    assert result.type_change_allowed == (not history and not referenced)
-    assert result.has_capture_references == history
-    assert [item.id for item in result.usage_summary] == ([S] if referenced else [])
-    assert result.specifications.cfa_pattern == "Mono"
-    assert not {"name_key", "first_used_at_utc"}.intersection(result.model_dump())
+    setup_reference_records = [SetupReferenceRecord(SETUP_PROFILE_ID, "Night")] if has_setup_reference else []
+    equipment_detail_result = project_equipment_detail(camera_profile_record, setup_reference_records)
+    assert equipment_detail_result.type_change_allowed == (not has_capture_history and not has_setup_reference)
+    assert equipment_detail_result.has_capture_references == has_capture_history
+    assert [usage_summary_item.id for usage_summary_item in equipment_detail_result.usage_summary] == (
+        [SETUP_PROFILE_ID] if has_setup_reference else []
+    )
+    assert equipment_detail_result.specifications.cfa_pattern == "Mono"
+    assert not {"name_key", "first_used_at_utc"}.intersection(equipment_detail_result.model_dump())
 
 
 def test_details_keep_member_identity_and_current_status_without_changing_parent():
-    setup = EquipmentSetupRecord(**PROFILE, equipment_profile_id=S, equipment_profile_name="Night", first_used_at_utc=STAMP)
-    assert setup_summary(setup, [CAMERA]).availability.available
-    result = setup_detail(setup, [replace(CAMERA, member_profile_status="inactive")])
-    assert result.status == "active" and result.row_version == 2
-    assert result.has_capture_references
-    assert result.summary.camera == "Main" and result.summary.primary_optics is None
-    assert result.components[0].equipment.id == C
-    assert result.components[0].equipment.row_version == 3
-    assert result.availability.blockers[0].code == "camera_inactive"
+    """Preserve member identity and current status without mutating parent state."""
+    setup_profile_record = EquipmentSetupRecord(
+        **PROFILE_RECORD_DEFAULTS,
+        equipment_profile_id=SETUP_PROFILE_ID,
+        equipment_profile_name="Night",
+        first_used_at_utc=PROFILE_RECORD_TIMESTAMP,
+    )
+    assert project_setup_summary(setup_profile_record, [CAMERA_MEMBER_ROW]).availability.available
+    setup_detail_result = project_setup_detail(
+        setup_profile_record,
+        [replace(CAMERA_MEMBER_ROW, member_profile_status="inactive")],
+    )
+    assert setup_detail_result.status == "active"
+    assert setup_detail_result.row_version == 2
+    assert setup_detail_result.has_capture_references
+    assert setup_detail_result.summary.camera == "Main"
+    assert setup_detail_result.summary.primary_optics is None
+    assert setup_detail_result.components[0].equipment.id == CAMERA_PROFILE_ID
+    assert setup_detail_result.components[0].equipment.row_version == 3
+    assert setup_detail_result.availability.blockers[0].code == "camera_inactive"
 
 
-@pytest.mark.parametrize("rows", [[], [replace(CAMERA, member_position_index=1)], [replace(CAMERA, member_equipment_type="filter")]])
-def test_invalid_stored_membership_cannot_be_advertised_as_available(rows):
-    with pytest.raises(AstroPhotoError) as caught:
-        setup_summary(EquipmentSetupRecord(**PROFILE, equipment_profile_id=S, equipment_profile_name="Night"), rows)
-    assert caught.value.code is ApplicationErrorCode.DATABASE_INVALID
+@pytest.mark.parametrize(
+    "invalid_member_rows",
+    [
+        [],
+        [replace(CAMERA_MEMBER_ROW, member_position_index=1)],
+        [replace(CAMERA_MEMBER_ROW, member_equipment_type="filter")],
+    ],
+)
+def test_invalid_stored_membership_cannot_be_advertised_as_available(
+    invalid_member_rows,
+):
+    """Reject stored setups whose required member structure is inconsistent."""
+    with pytest.raises(AstroPhotoError) as raised_projection_error:
+        project_setup_summary(
+            EquipmentSetupRecord(
+                **PROFILE_RECORD_DEFAULTS,
+                equipment_profile_id=SETUP_PROFILE_ID,
+                equipment_profile_name="Night",
+            ),
+            invalid_member_rows,
+        )
+    assert raised_projection_error.value.code is ApplicationErrorCode.DATABASE_INVALID

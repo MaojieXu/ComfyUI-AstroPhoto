@@ -12,95 +12,158 @@ from ..schemas.workflow import Reply, Result
 WORKFLOW_TIMEOUT_SECONDS = 15
 
 
-class WorkflowBridge:
-    def __init__(self, send: Callable[[str, dict[str, object], str], None], online: Callable[[str], bool]) -> None:
-        self._send = send
-        self._online = online
-        self._clients: dict[str, int] = {}
+class WorkflowClientRouterService:
+    """Route workflow requests and scope public canvas identifiers to one host lifetime."""
+
+    def __init__(
+        self, workflow_send_callback: Callable[[str, dict[str, object], str], None], client_online_predicate: Callable[[str], bool]
+    ) -> None:
+        """Prepare the client and request registries for one host lifetime.
+
+        Args:
+            workflow_send_callback: Host transport for a single addressed message.
+            client_online_predicate: Predicate for a live frontend connection.
+        """
+        self._workflow_send_callback = workflow_send_callback
+        self._client_online_predicate = client_online_predicate
+        self._page_ids_by_client: dict[str, int] = {}
         # Avoid replaying the same public page and canvas numbers after a host restart.
-        self._public_ids = count(1 + randbits(26))
-        self._canvases: dict[int, tuple[str, int]] = {}
-        self._ids = count(1)
-        self._pending: dict[int, tuple[str, Future[Result]]] = {}
-        self._lock = Lock()
-        self._closed = False
+        self._public_identifier_sequence = count(1 + randbits(26))
+        self._canvas_bindings_by_id: dict[int, tuple[str, int]] = {}
+        self._request_id_sequence = count(1)
+        self._pending_requests_by_id: dict[int, tuple[str, Future[Result]]] = {}
+        self._workflow_state_lock = Lock()
+        self._is_bridge_closed = False
 
-    def register(self, client_id: str) -> None:
-        with self._lock:
-            if not self._closed and self._online(client_id) and client_id not in self._clients:
-                self._clients[client_id] = next(self._public_ids)
+    def register_workflow_client(self, workflow_client_id: str) -> None:
+        """Assign a page identifier to a connected client exactly once.
 
-    def _project(self, client: str, operation: str, result: Result) -> Result:
+        Args:
+            workflow_client_id: Host transport identifier for this page.
+        """
+        with self._workflow_state_lock:
+            if (
+                not self._is_bridge_closed
+                and self._client_online_predicate(workflow_client_id)
+                and workflow_client_id not in self._page_ids_by_client
+            ):
+                self._page_ids_by_client[workflow_client_id] = next(self._public_identifier_sequence)
+
+    def _project_canvas_identifiers(self, target_client_id: str, workflow_operation_name: str, workflow_call_result: Result) -> Result:
         # Keep host graph JSON opaque. Only the tab summaries carry bridge IDs.
-        if not result.ok:
-            return result
-        data = result.data
-        rows = data.get("workflows") if operation == "list_canvas" else [data]
-        if not isinstance(rows, list):
-            return result
-        known = {native: key for key, (sid, native) in self._canvases.items() if sid == client}
-        field = "closed" if operation == "close_workflow" else "canvas_id"
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            native = row.get(field)
-            if type(native) is not int:
-                continue
-            key = known.pop(native, None)
-            if key is None:
-                key = next(self._public_ids)
-                self._canvases[key] = (client, native)
-            row[field] = key
-            if field == "closed":
-                self._canvases.pop(key)
-        if operation == "list_canvas":
-            for stale in known.values():
-                del self._canvases[stale]
-        return result
+        """Translate canvas identifiers while leaving the graph payload opaque.
 
-    def reply(self, reply: Reply) -> None:
-        with self._lock:
-            waiting = self._pending.get(reply.request_id)
-            if waiting and waiting[0] == reply.client_id and not waiting[1].done():
-                waiting[1].set_result(reply.result)
+        Args:
+            target_client_id: Owner of the native identifiers.
+            workflow_operation_name: Operation that determines the response shape.
+            workflow_call_result: Reply received from the selected frontend.
+        """
+        if not workflow_call_result.ok:
+            return workflow_call_result
+        workflow_response_payload = workflow_call_result.data
+        canvas_summary_rows = (
+            workflow_response_payload.get("workflows") if workflow_operation_name == "list_canvas" else [workflow_response_payload]
+        )
+        if not isinstance(canvas_summary_rows, list):
+            return workflow_call_result
+        public_ids_by_canvas = {
+            native_canvas_id: public_canvas_id
+            for public_canvas_id, (registered_client_id, native_canvas_id) in self._canvas_bindings_by_id.items()
+            if registered_client_id == target_client_id
+        }
+        canvas_identifier_field = "closed" if workflow_operation_name == "close_workflow" else "canvas_id"
+        for canvas_summary_record in canvas_summary_rows:
+            if not isinstance(canvas_summary_record, dict):
+                continue
+            native_canvas_id = canvas_summary_record.get(canvas_identifier_field)
+            if type(native_canvas_id) is not int:
+                continue
+            public_canvas_id = public_ids_by_canvas.pop(native_canvas_id, None)
+            if public_canvas_id is None:
+                public_canvas_id = next(self._public_identifier_sequence)
+                self._canvas_bindings_by_id[public_canvas_id] = (target_client_id, native_canvas_id)
+            canvas_summary_record[canvas_identifier_field] = public_canvas_id
+            if canvas_identifier_field == "closed":
+                self._canvas_bindings_by_id.pop(public_canvas_id)
+        if workflow_operation_name == "list_canvas":
+            for stale_canvas_id in public_ids_by_canvas.values():
+                del self._canvas_bindings_by_id[stale_canvas_id]
+        return workflow_call_result
 
-    def call(self, operation: str, params: InputModel) -> Result:
-        args = params.model_dump(mode="json", by_alias=True, exclude_unset=True)
-        page = args.pop("client_id", None)
-        future: Future[Result] = Future()
-        with self._lock:
-            for sid in list(self._clients):
-                if not self._online(sid):
-                    del self._clients[sid]
-                    self._canvases = {k: v for k, v in self._canvases.items() if v[0] != sid}
-            if self._closed or not self._clients:
+    def receive_workflow_reply(self, client_workflow_reply: Reply) -> None:
+        """Accept a reply only from the client that owns the outstanding request.
+
+        Args:
+            client_workflow_reply: Validated reply with request and client identities.
+        """
+        with self._workflow_state_lock:
+            pending_workflow_request = self._pending_requests_by_id.get(client_workflow_reply.request_id)
+            if (
+                pending_workflow_request
+                and pending_workflow_request[0] == client_workflow_reply.client_id
+                and not pending_workflow_request[1].done()
+            ):
+                pending_workflow_request[1].set_result(client_workflow_reply.result)
+
+    def dispatch_workflow_request(self, workflow_operation_name: str, workflow_request_model: InputModel) -> Result:
+        """Dispatch once and report an unknown outcome when the client times out.
+
+        Args:
+            workflow_operation_name: Requested workflow command.
+            workflow_request_model: Validated arguments including optional page selection.
+        """
+        workflow_request_arguments = workflow_request_model.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        selected_page_id = workflow_request_arguments.pop("client_id", None)
+        workflow_reply_future: Future[Result] = Future()
+        with self._workflow_state_lock:
+            for registered_client_id in list(self._page_ids_by_client):
+                if not self._client_online_predicate(registered_client_id):
+                    del self._page_ids_by_client[registered_client_id]
+                    self._canvas_bindings_by_id = {
+                        known_canvas_id: known_canvas_binding
+                        for known_canvas_id, known_canvas_binding in self._canvas_bindings_by_id.items()
+                        if known_canvas_binding[0] != registered_client_id
+                    }
+            if self._is_bridge_closed or not self._page_ids_by_client:
                 return Result(ok=False, error="FRONTEND_OFFLINE")
-            if page is None and len(self._clients) == 1:
-                page = next(iter(self._clients.values()))
-            client = next((sid for sid, number in self._clients.items() if number == page), None)
-            if client is None:
-                return Result(ok=False, error="SELECT_CLIENT", data={"clients": [n for n in self._clients.values()]})
-            if "canvas_id" in args:
-                canvas = self._canvases.get(args["canvas_id"])
-                if canvas is None or canvas[0] != client:
+            if selected_page_id is None and len(self._page_ids_by_client) == 1:
+                selected_page_id = next(iter(self._page_ids_by_client.values()))
+            target_client_id = next(
+                (
+                    registered_client_id
+                    for registered_client_id, known_page_id in self._page_ids_by_client.items()
+                    if known_page_id == selected_page_id
+                ),
+                None,
+            )
+            if target_client_id is None:
+                return Result(ok=False, error="SELECT_CLIENT", data={"clients": list(self._page_ids_by_client.values())})
+            if "canvas_id" in workflow_request_arguments:
+                target_canvas_binding = self._canvas_bindings_by_id.get(workflow_request_arguments["canvas_id"])
+                if target_canvas_binding is None or target_canvas_binding[0] != target_client_id:
                     return Result(ok=False, error="CANVAS_NOT_FOUND")
-                args["canvas_id"] = canvas[1]
-            key = next(self._ids)
-            self._pending[key] = (client, future)
+                workflow_request_arguments["canvas_id"] = target_canvas_binding[1]
+            workflow_request_id = next(self._request_id_sequence)
+            self._pending_requests_by_id[workflow_request_id] = (target_client_id, workflow_reply_future)
         try:
-            self._send("astrophoto.workflow", {"request_id": key, "operation": operation, "arguments": args}, client)
-            result = future.result(timeout=WORKFLOW_TIMEOUT_SECONDS)
-            with self._lock:
-                return self._project(client, operation, result)
+            self._workflow_send_callback(
+                "astrophoto.workflow",
+                {"request_id": workflow_request_id, "operation": workflow_operation_name, "arguments": workflow_request_arguments},
+                target_client_id,
+            )
+            workflow_call_result = workflow_reply_future.result(timeout=WORKFLOW_TIMEOUT_SECONDS)
+            with self._workflow_state_lock:
+                return self._project_canvas_identifiers(target_client_id, workflow_operation_name, workflow_call_result)
         except TimeoutError:
             return Result(ok=False, error="RESULT_UNCONFIRMED")
         finally:
-            with self._lock:
-                del self._pending[key]
+            with self._workflow_state_lock:
+                del self._pending_requests_by_id[workflow_request_id]
 
-    def close(self) -> None:
-        with self._lock:
-            self._closed = True
-            for _, future in self._pending.values():
-                if not future.done():
-                    future.set_result(Result(ok=False, error="RESULT_UNCONFIRMED"))
+    def close_workflow_bridge(self) -> None:
+        """Stop new requests and unblock pending callers without replaying writes."""
+        with self._workflow_state_lock:
+            self._is_bridge_closed = True
+            for _, workflow_reply_future in self._pending_requests_by_id.values():
+                if not workflow_reply_future.done():
+                    workflow_reply_future.set_result(Result(ok=False, error="RESULT_UNCONFIRMED"))

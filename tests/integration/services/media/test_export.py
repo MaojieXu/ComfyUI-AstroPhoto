@@ -1,13 +1,16 @@
+"""Integration coverage for managed asset export and verification."""
+
 from shutil import copy2
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import patch as mocked_operation_patch
 
 from sqlalchemy import select
 from tests.support.media import create_asset_file, create_two_frame_sequence, mark_unconfirmed
 
 from astrophoto.core.config.system import RuntimeMediaSettings
-from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
+from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord, MediaAssetRecord
 from astrophoto.database.models.media_operations import MediaOperationItemRecord
+from astrophoto.domain.equipment import name_key
 from astrophoto.schemas.assets import DeleteInput
 from astrophoto.schemas.media import (
     AppendTarget,
@@ -17,359 +20,555 @@ from astrophoto.schemas.media import (
     HostPathsSource,
     MediaImportInput,
 )
-from astrophoto.services.media import operations
-from astrophoto.services.media.deletion import delete, deletion_impact
+from astrophoto.services.media import operations as media_operation_records
+from astrophoto.services.media.deletion import delete_managed_asset, read_asset_deletion_impact
 from astrophoto.services.media.exports import export
-from astrophoto.services.media.exports.export import export_asset, export_destination
-from astrophoto.services.media.exports.verification import verify_export
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.receipts import export_receipt, import_receipt
-from astrophoto.services.media.recovery.startup import recover_startup
-from astrophoto.services.media.runner import OperationControl
-from astrophoto.storage.media import reading as media_reading
+from astrophoto.services.media.exports.export import create_export_destination, schedule_asset_export
+from astrophoto.services.media.exports.verification import verify_export_operation
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview
+from astrophoto.services.media.receipts import read_export_receipt, read_import_receipt
+from astrophoto.services.media.recovery.startup import recover_startup_operations
+from astrophoto.services.media.runner import MediaOperationControlState
+from astrophoto.storage.media import reading as media_file_reading
 
 
 def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_limit(
-    make_media, isolated_transaction_manager, tmp_path, fits_probe
+    media_runtime_factory, isolated_transaction_manager, tmp_path, fixture_fits_probe
 ):
-    service, runner = make_media(RuntimeMediaSettings(max_plan_items=2))
-    asset_id, _, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, service)
-    third = tmp_path / "third.fit"
-    third.write_bytes(b"THIRD-FRAME!")
-    plan = preview(
-        service,
+    media_runtime_service, media_operation_runner = media_runtime_factory(RuntimeMediaSettings(max_plan_items=2))
+    media_asset_id, _, _, expected_asset_version, _ = create_two_frame_sequence(isolated_transaction_manager, media_runtime_service)
+    third_frame_path = tmp_path / "third.fit"
+    third_frame_path.write_bytes(b"THIRD-FRAME!")
+    import_operation_plan = build_import_preview(
+        media_runtime_service,
         MediaImportInput(
             media_type="sequence",
-            source=HostPathsSource(kind="host_paths", paths=[str(third)]),
-            append_to=AppendTarget(asset_id=asset_id, expected_version=version),
+            source=HostPathsSource(kind="host_paths", paths=[str(third_frame_path)]),
+            append_to=AppendTarget(asset_id=media_asset_id, expected_version=expected_asset_version),
         ),
     )
-    append = commit(service, plan.preview_id, "append-third")
-    runner.jobs[append.operation_id](OperationControl(Event(), Event()))
-    added = import_receipt(service, append.operation_id)
-    assert added.file_count == 3 and added.row_version == version + 1
+    has_append_operation = commit_import_plan(media_runtime_service, import_operation_plan.preview_id, "append-third")
+    media_operation_runner.media_jobs_by_id[has_append_operation.operation_id](MediaOperationControlState(Event(), Event()))
+    added_import_receipt = read_import_receipt(media_runtime_service, has_append_operation.operation_id)
+    assert added_import_receipt.file_count == 3 and added_import_receipt.row_version == expected_asset_version + 1
 
-    destination = tmp_path / "exported"
-    destination.mkdir()
-    directory = ExportDestinationInput(directory=str(destination))
-    target = export_destination(service, directory)
-    exported = export_asset(
-        service,
-        asset_id,
-        ExportInput(expected_version=added.row_version, destination=target.destination, idempotency_key="export-three"),
+    export_destination_path = tmp_path / "exported"
+    export_destination_path.mkdir()
+    asset_directory_path = ExportDestinationInput(directory=str(export_destination_path))
+    operation_target_value = create_export_destination(media_runtime_service, asset_directory_path)
+    accepted_export_operation = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
+        ExportInput(
+            expected_version=added_import_receipt.row_version,
+            destination=operation_target_value.destination,
+            idempotency_key="export-three",
+        ),
     )
-    with patch.object(service.database, "open_write_transaction", wraps=service.database.open_write_transaction) as writes:
-        runner.jobs.pop(exported.operation_id)(OperationControl(Event(), Event()))
-    assert writes.call_count == 3 * 2 + 1  # Copying and progress per file, then completion.
-    receipt = export_receipt(service, exported.operation_id)
-    assert receipt.status == "completed"
-    assert receipt.copied_count == receipt.file_count == receipt.processed == receipt.total == 3
-    assert receipt.output_name == f"Source ({exported.operation_id})"
-    output = destination / receipt.output_name
-    expected = {"source.fit": b"FITS-CONTENT", "second.fit": b"SECOND-FRAME", "third.fit": third.read_bytes()}
-    assert {path.name: path.read_bytes() for path in output.iterdir()} == expected
+    with mocked_operation_patch.object(
+        media_runtime_service.database_transaction_manager,
+        "open_write_transaction",
+        wraps=media_runtime_service.database_transaction_manager.open_write_transaction,
+    ) as write_transaction_calls:
+        media_operation_runner.media_jobs_by_id.pop(accepted_export_operation.operation_id)(MediaOperationControlState(Event(), Event()))
+    assert write_transaction_calls.call_count == 3 * 2 + 1  # Copying and progress per file, then completion.
+    operation_receipt_record = read_export_receipt(media_runtime_service, accepted_export_operation.operation_id)
+    assert operation_receipt_record.status == "completed"
+    assert (
+        operation_receipt_record.copied_count
+        == operation_receipt_record.file_count
+        == operation_receipt_record.processed
+        == operation_receipt_record.total
+        == 3
+    )
+    assert operation_receipt_record.output_name == f"Source ({accepted_export_operation.operation_id})"
+    export_output_directory = export_destination_path / operation_receipt_record.output_name
+    expected_output_bytes_by_name = {
+        "source.fit": b"FITS-CONTENT",
+        "second.fit": b"SECOND-FRAME",
+        "third.fit": third_frame_path.read_bytes(),
+    }
+    assert {
+        managed_file_path.name: managed_file_path.read_bytes() for managed_file_path in export_output_directory.iterdir()
+    } == expected_output_bytes_by_name
 
-    mark_unconfirmed(service, exported.operation_id)
-    renewed = export_destination(service, directory)
-    verification = verify_export(service, exported.operation_id, ExportVerifyInput(destination=renewed.destination))
-    assert verification.status == "queued"
-    runner.jobs[verification.operation_id](OperationControl(Event(), Event()))
-    verified = export_receipt(service, exported.operation_id)
-    assert verified.status == "completed"
-    assert verified.copied_count == verified.file_count == verified.processed == verified.total == 3
-    assert verified.verified_bytes == sum(map(len, expected.values()))
+    mark_unconfirmed(media_runtime_service, accepted_export_operation.operation_id)
+    renewed_export_destination = create_export_destination(media_runtime_service, asset_directory_path)
+    export_verification_operation = verify_export_operation(
+        media_runtime_service, accepted_export_operation.operation_id, ExportVerifyInput(destination=renewed_export_destination.destination)
+    )
+    assert export_verification_operation.status == "queued"
+    media_operation_runner.media_jobs_by_id[export_verification_operation.operation_id](MediaOperationControlState(Event(), Event()))
+    verified_export_receipt = read_export_receipt(media_runtime_service, accepted_export_operation.operation_id)
+    assert verified_export_receipt.status == "completed"
+    assert (
+        verified_export_receipt.copied_count
+        == verified_export_receipt.file_count
+        == verified_export_receipt.processed
+        == verified_export_receipt.total
+        == 3
+    )
+    assert verified_export_receipt.verified_bytes == sum(map(len, expected_output_bytes_by_name.values()))
 
-    impact = deletion_impact(service, asset_id)
-    assert impact.allowed and impact.managed_file_count == 3
-    request = DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation, idempotency_key="delete-three")
-    deletion = delete(service, asset_id, request)
-    runner.jobs[deletion.operation_id](OperationControl(Event(), Event()))
-    deleted = delete(service, asset_id, request)
-    assert deleted.deleted and deleted.managed_file_count == 3 and not deleted.cleanup_pending
-    assert media_reading.inspect_asset_entries(service.files, "sequence", "Source") is None
-    with isolated_transaction_manager.open_read_session() as session:
-        assert session.get(MediaAssetRecord, asset_id) is None
-        assert session.scalar(select(ManagedFileRecord.managed_file_id).where(ManagedFileRecord.media_asset_id == asset_id)) is None
-        stages = session.scalars(
+    deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
+    assert deletion_impact_plan.allowed and deletion_impact_plan.managed_file_count == 3
+    delete_request_data = DeleteInput(
+        expected_version=deletion_impact_plan.row_version, confirmation=deletion_impact_plan.confirmation, idempotency_key="delete-three"
+    )
+    accepted_deletion_operation = delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
+    media_operation_runner.media_jobs_by_id[accepted_deletion_operation.operation_id](MediaOperationControlState(Event(), Event()))
+    is_asset_deleted = delete_managed_asset(media_runtime_service, media_asset_id, delete_request_data)
+    assert is_asset_deleted.deleted and is_asset_deleted.managed_file_count == 3 and not is_asset_deleted.cleanup_pending
+    assert media_file_reading.inspect_asset_entries(media_runtime_service.managed_media_paths, "sequence", "Source") is None
+    with isolated_transaction_manager.open_read_session() as database_access_session:
+        assert database_access_session.get(MediaAssetRecord, media_asset_id) is None
+        assert (
+            database_access_session.scalar(
+                select(ManagedFileRecord.managed_file_id).where(ManagedFileRecord.media_asset_id == media_asset_id)
+            )
+            is None
+        )
+        operation_item_stages = database_access_session.scalars(
             select(MediaOperationItemRecord.media_operation_item_stage).where(
-                MediaOperationItemRecord.media_operation_id == deletion.operation_id
+                MediaOperationItemRecord.media_operation_id == accepted_deletion_operation.operation_id
             )
         )
-        assert list(stages) == ["committed"] * 3
-    assert {path.name: path.read_bytes() for path in output.iterdir()} == expected
+        assert list(operation_item_stages) == ["committed"] * 3
+    assert {
+        managed_file_path.name: managed_file_path.read_bytes() for managed_file_path in export_output_directory.iterdir()
+    } == expected_output_bytes_by_name
 
 
-def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(make_media, isolated_transaction_manager, tmp_path):
-    service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    destination_root = tmp_path / "exported"
-    destination_root.mkdir()
-    destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
-    accepted = export_asset(
-        service,
-        asset_id,
+def test_export_copies_and_verifies_all_managed_files_to_runtime_destination(media_runtime_factory, isolated_transaction_manager, tmp_path):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _managed_file_id, expected_asset_version = create_asset_file(
+        isolated_transaction_manager, media_runtime_service.managed_media_paths
+    )
+    destination_root_directory = tmp_path / "exported"
+    destination_root_directory.mkdir()
+    export_destination_path = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
+    )
+    accepted_media_operation = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
         ExportInput(
-            expected_version=version,
-            destination=destination.destination,
+            expected_version=expected_asset_version,
+            destination=export_destination_path.destination,
             idempotency_key="export-asset",
         ),
     )
 
-    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
-    receipt = export_receipt(service, accepted.operation_id)
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
+    operation_receipt_record = read_export_receipt(media_runtime_service, accepted_media_operation.operation_id)
 
-    assert receipt.status == "completed"
-    assert receipt.copied_count == receipt.file_count == 1
-    assert receipt.verified_bytes == len(b"FITS-CONTENT")
-    assert (destination_root / f"Source ({accepted.operation_id})" / "source.fit").read_bytes() == b"FITS-CONTENT"
+    assert operation_receipt_record.status == "completed"
+    assert operation_receipt_record.copied_count == operation_receipt_record.file_count == 1
+    assert operation_receipt_record.verified_bytes == len(b"FITS-CONTENT")
+    assert (destination_root_directory / f"Source ({accepted_media_operation.operation_id})" / "source.fit").read_bytes() == b"FITS-CONTENT"
 
 
-def test_export_rolls_back_item_and_progress_together(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
-    service, runner = make_media()
-    asset_id, _, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, service)
-    output = tmp_path / "out"
-    output.mkdir()
-    target = export_destination(service, ExportDestinationInput(directory=str(output)))
-    op = export_asset(
-        service, asset_id, ExportInput(expected_version=version, destination=target.destination, idempotency_key="progress")
+def test_export_rolls_back_item_and_progress_together(media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _, _, expected_asset_version, _ = create_two_frame_sequence(isolated_transaction_manager, media_runtime_service)
+    export_output_directory = tmp_path / "out"
+    export_output_directory.mkdir()
+    operation_target_value = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(export_output_directory))
+    )
+    media_operation_handle = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
+        ExportInput(expected_version=expected_asset_version, destination=operation_target_value.destination, idempotency_key="progress"),
     ).operation_id
-    update = export.update_media_operation
+    update_operation_record = export.update_media_operation
 
-    def fail_second_progress(session, operation_id, changes):
-        result = update(session, operation_id, changes)
-        if changes.get("processed") == 2:
-            session.flush()
+    def write_second_progress_failure(database_access_session, media_operation_id, operation_column_changes):
+        """Fail after persisting the second item's progress row.
+
+        Args:
+            database_access_session: Transaction session owned by the worker write.
+            media_operation_id: Export operation being updated.
+            operation_column_changes: Persisted progress and status fields.
+
+        Returns:
+            Result returned by the wrapped update for writes that should succeed.
+        """
+        operation_result_payload = update_operation_record(database_access_session, media_operation_id, operation_column_changes)
+        if operation_column_changes.get("processed") == 2:
+            database_access_session.flush()
             raise OSError("progress write failed")
-        return result
+        return operation_result_payload
 
-    monkeypatch.setattr(export, "update_media_operation", fail_second_progress)
-    runner.jobs[op](OperationControl(Event(), Event()))
-    receipt = export_receipt(service, op)
-    assert receipt.status == "partial"
-    assert receipt.copied_count == receipt.processed == 1
-    assert receipt.verified_bytes == len(b"FITS-CONTENT")
-    with isolated_transaction_manager.open_read_session() as session:
-        assert session.get(MediaOperationItemRecord, (op, 0)).media_operation_item_stage == "committed"
-        second = session.get(MediaOperationItemRecord, (op, 1))
-        assert second.media_operation_item_stage == "copying" and not second.operation_item_receipt
-    assert list(output.iterdir()) == []
+    monkeypatch.setattr(export, "update_media_operation", write_second_progress_failure)
+    media_operation_runner.media_jobs_by_id[media_operation_handle](MediaOperationControlState(Event(), Event()))
+    operation_receipt_record = read_export_receipt(media_runtime_service, media_operation_handle)
+    assert operation_receipt_record.status == "partial"
+    assert operation_receipt_record.copied_count == operation_receipt_record.processed == 1
+    assert operation_receipt_record.verified_bytes == len(b"FITS-CONTENT")
+    with isolated_transaction_manager.open_read_session() as database_access_session:
+        assert database_access_session.get(MediaOperationItemRecord, (media_operation_handle, 0)).media_operation_item_stage == "committed"
+        second_append_item = database_access_session.get(MediaOperationItemRecord, (media_operation_handle, 1))
+        assert second_append_item.media_operation_item_stage == "copying" and not second_append_item.operation_item_receipt
+    assert list(export_output_directory.iterdir()) == []
 
 
 def test_published_export_can_be_verified_after_first_completion_write_fails(
-    make_media, isolated_transaction_manager, tmp_path, monkeypatch
+    media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch
 ):
-    service, runner = make_media()
-    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files)
-    destination = tmp_path / "published"
-    destination.mkdir()
-    directory = ExportDestinationInput(directory=str(destination))
-    target = export_destination(service, directory)
-    accepted = export_asset(
-        service, asset_id, ExportInput(expected_version=version, destination=target.destination, idempotency_key="export-write-failure")
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
+    export_destination_path = tmp_path / "published"
+    export_destination_path.mkdir()
+    asset_directory_path = ExportDestinationInput(directory=str(export_destination_path))
+    operation_target_value = create_export_destination(media_runtime_service, asset_directory_path)
+    accepted_media_operation = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
+        ExportInput(
+            expected_version=expected_asset_version, destination=operation_target_value.destination, idempotency_key="export-write-failure"
+        ),
     )
-    operation_id = accepted.operation_id
-    output = destination / f"Source ({operation_id})"
-    published = output / "source.fit"
-    update = operations.update_media_operation
-    failed = False
+    media_operation_id = accepted_media_operation.operation_id
+    export_output_directory = export_destination_path / f"Source ({media_operation_id})"
+    published_output_file = export_output_directory / "source.fit"
+    update_operation_record = media_operation_records.update_media_operation
+    has_completion_failure = False
 
-    def fail_first_completion(session, current_id, changes):
-        nonlocal failed
-        result = update(session, current_id, changes)
-        if current_id == operation_id and changes.get("status") == "completed" and not failed:
-            assert published.read_bytes() == b"FITS-CONTENT"
-            failed = True
+    def write_first_completion_failure(database_access_session, current_operation_id, operation_column_changes):
+        """Fail after final publication while the completion write is in flight.
+
+        Args:
+            database_access_session: Transaction session owned by the worker write.
+            current_operation_id: Export operation being completed.
+            operation_column_changes: Persisted progress and status fields.
+
+        Returns:
+            Result returned by the wrapped update for writes that should succeed.
+        """
+        nonlocal has_completion_failure
+        operation_result_payload = update_operation_record(database_access_session, current_operation_id, operation_column_changes)
+        if (
+            current_operation_id == media_operation_id
+            and operation_column_changes.get("status") == "completed"
+            and not has_completion_failure
+        ):
+            assert published_output_file.read_bytes() == b"FITS-CONTENT"
+            has_completion_failure = True
             raise OSError("completion write failed after publication")
-        return result
+        return operation_result_payload
 
-    monkeypatch.setattr(operations, "update_media_operation", fail_first_completion)
-    runner.jobs.pop(operation_id)(OperationControl(Event(), Event()))
-    receipt = export_receipt(service, operation_id)
-    assert failed and receipt.operation_id == operation_id
-    assert receipt.status == "unconfirmed" and receipt.can_verify_export
-    assert receipt.output_name == output.name
-    assert published.read_bytes() == b"FITS-CONTENT"
+    monkeypatch.setattr(media_operation_records, "update_media_operation", write_first_completion_failure)
+    media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
+    operation_receipt_record = read_export_receipt(media_runtime_service, media_operation_id)
+    assert has_completion_failure and operation_receipt_record.operation_id == media_operation_id
+    assert operation_receipt_record.status == "unconfirmed" and operation_receipt_record.can_verify_export
+    assert operation_receipt_record.output_name == export_output_directory.name
+    assert published_output_file.read_bytes() == b"FITS-CONTENT"
 
-    recover_startup(service)
-    renewed = export_destination(service, directory)
-    verification = verify_export(service, operation_id, ExportVerifyInput(destination=renewed.destination))
-    assert verification.operation_id == operation_id and verification.status == "queued"
-    runner.jobs.pop(operation_id)(OperationControl(Event(), Event()))
-    verified = export_receipt(service, operation_id)
-    assert verified.status == "completed" and verified.output_name == output.name
-    assert verified.verified_bytes == len(b"FITS-CONTENT")
-    assert list(destination.iterdir()) == [output]
-    assert published.read_bytes() == b"FITS-CONTENT"
+    recover_startup_operations(media_runtime_service)
+    renewed_export_destination = create_export_destination(media_runtime_service, asset_directory_path)
+    export_verification_operation = verify_export_operation(
+        media_runtime_service, media_operation_id, ExportVerifyInput(destination=renewed_export_destination.destination)
+    )
+    assert export_verification_operation.operation_id == media_operation_id and export_verification_operation.status == "queued"
+    media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
+    verified_export_receipt = read_export_receipt(media_runtime_service, media_operation_id)
+    assert verified_export_receipt.status == "completed" and verified_export_receipt.output_name == export_output_directory.name
+    assert verified_export_receipt.verified_bytes == len(b"FITS-CONTENT")
+    assert list(export_destination_path.iterdir()) == [export_output_directory]
+    assert published_output_file.read_bytes() == b"FITS-CONTENT"
 
 
 def test_export_verification_after_restart_requires_recorded_copy_even_for_identical_content(
-    make_media, isolated_transaction_manager, tmp_path
+    media_runtime_factory, isolated_transaction_manager, tmp_path
 ):
-    service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    destination_root = tmp_path / "original-export"
-    destination_root.mkdir()
-    initial_destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
-    accepted = export_asset(
-        service,
-        asset_id,
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _managed_file_id, expected_asset_version = create_asset_file(
+        isolated_transaction_manager, media_runtime_service.managed_media_paths
+    )
+    destination_root_directory = tmp_path / "original-export"
+    destination_root_directory.mkdir()
+    initial_export_destination = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
+    )
+    accepted_media_operation = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
         ExportInput(
-            expected_version=version,
-            destination=initial_destination.destination,
+            expected_version=expected_asset_version,
+            destination=initial_export_destination.destination,
             idempotency_key="export-reconcile",
         ),
     )
-    output = destination_root / f"Source ({accepted.operation_id})"
-    output.mkdir()
-    (output / "source.fit").write_bytes(b"FITS-CONTENT")
-    runner.jobs.pop(accepted.operation_id)
-    recover_startup(service)
-    new_destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
-
-    verification = verify_export(
-        service,
-        accepted.operation_id,
-        ExportVerifyInput(destination=new_destination.destination),
+    export_output_directory = destination_root_directory / f"Source ({accepted_media_operation.operation_id})"
+    export_output_directory.mkdir()
+    (export_output_directory / "source.fit").write_bytes(b"FITS-CONTENT")
+    media_operation_runner.media_jobs_by_id.pop(accepted_media_operation.operation_id)
+    recover_startup_operations(media_runtime_service)
+    renewed_export_destination = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
     )
-    assert verification.status == "queued"
-    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
 
-    receipt = export_receipt(service, accepted.operation_id)
-    assert receipt.status == "unconfirmed"
-    assert receipt.error.reason_code == "operation_manifest_incomplete"
-    assert receipt.copied_count == receipt.verified_bytes == receipt.processed == 0
-    assert (output / "source.fit").read_bytes() == b"FITS-CONTENT"
+    export_verification_operation = verify_export_operation(
+        media_runtime_service,
+        accepted_media_operation.operation_id,
+        ExportVerifyInput(destination=renewed_export_destination.destination),
+    )
+    assert export_verification_operation.status == "queued"
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
+
+    operation_receipt_record = read_export_receipt(media_runtime_service, accepted_media_operation.operation_id)
+    assert operation_receipt_record.status == "unconfirmed"
+    assert operation_receipt_record.error.reason_code == "operation_manifest_incomplete"
+    assert operation_receipt_record.copied_count == operation_receipt_record.verified_bytes == operation_receipt_record.processed == 0
+    assert (export_output_directory / "source.fit").read_bytes() == b"FITS-CONTENT"
 
 
-def test_export_verification_rejects_identical_replacement_and_never_reexports(make_media, isolated_transaction_manager, tmp_path):
-    service, runner = make_media()
-    asset_id, _file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    destination_root = tmp_path / "unknown-export"
-    destination_root.mkdir()
-    initial_destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
-    accepted = export_asset(
-        service,
-        asset_id,
+def test_export_verification_rejects_identical_replacement_and_never_reexports(
+    media_runtime_factory, isolated_transaction_manager, tmp_path
+):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _managed_file_id, expected_asset_version = create_asset_file(
+        isolated_transaction_manager, media_runtime_service.managed_media_paths
+    )
+    destination_root_directory = tmp_path / "unknown-export"
+    destination_root_directory.mkdir()
+    initial_export_destination = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
+    )
+    accepted_media_operation = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
         ExportInput(
-            expected_version=version,
-            destination=initial_destination.destination,
+            expected_version=expected_asset_version,
+            destination=initial_export_destination.destination,
             idempotency_key="export-unknown",
         ),
     )
-    output = destination_root / f"Source ({accepted.operation_id})"
-    runner.jobs.pop(accepted.operation_id)(OperationControl(Event(), Event()))
-    published = output / "source.fit"
-    original = published.rename(tmp_path / "original.fit")
-    copy2(original, published)
-    replacement = media_reading.read_source_fingerprint(published)
-    assert replacement.storage_file_number != original.stat().st_ino
-    assert replacement.media_modified_ns == original.stat().st_mtime_ns
-    mark_unconfirmed(service, accepted.operation_id)
-    recover_startup(service)
-    new_destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
-
-    verification = verify_export(
-        service,
-        accepted.operation_id,
-        ExportVerifyInput(destination=new_destination.destination),
+    export_output_directory = destination_root_directory / f"Source ({accepted_media_operation.operation_id})"
+    media_operation_runner.media_jobs_by_id.pop(accepted_media_operation.operation_id)(MediaOperationControlState(Event(), Event()))
+    published_output_file = export_output_directory / "source.fit"
+    original_media_source = published_output_file.rename(tmp_path / "original.fit")
+    copy2(original_media_source, published_output_file)
+    replacement_file_path = media_file_reading.read_source_fingerprint(published_output_file)
+    assert replacement_file_path.storage_file_number != original_media_source.stat().st_ino
+    assert replacement_file_path.media_modified_ns == original_media_source.stat().st_mtime_ns
+    mark_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
+    recover_startup_operations(media_runtime_service)
+    renewed_export_destination = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
     )
-    runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
 
-    receipt = export_receipt(service, accepted.operation_id)
-    assert verification.kind == receipt.kind == "export"
-    assert receipt.status == "unconfirmed"
-    assert receipt.error.reason_code == "export_manifest_mismatch"
-    assert media_reading.read_source_fingerprint(published) == replacement
-
-
-def test_cancelled_export_never_publishes_final_directory(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
-    service, runner = make_media()
-    asset_id, _, version = create_asset_file(isolated_transaction_manager, service.files)
-    destination = tmp_path / "out"
-    destination.mkdir()
-    target = export_destination(service, ExportDestinationInput(directory=str(destination)))
-    accepted = export_asset(
-        service, asset_id, ExportInput(expected_version=version, destination=target.destination, idempotency_key="cancel-export")
+    export_verification_operation = verify_export_operation(
+        media_runtime_service,
+        accepted_media_operation.operation_id,
+        ExportVerifyInput(destination=renewed_export_destination.destination),
     )
-    event = Event()
-    original = media_reading.copy_managed_file
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
 
-    def copy_and_cancel(*args):
-        copied = original(*args)
-        assert not (destination / f"Source ({accepted.operation_id})").exists()
-        event.set()
-        return copied
-
-    monkeypatch.setattr(media_reading, "copy_managed_file", copy_and_cancel)
-    runner.jobs[accepted.operation_id](OperationControl(event, Event()))
-    assert export_receipt(service, accepted.operation_id).status == "cancelled"
-    assert list(destination.iterdir()) == []
+    operation_receipt_record = read_export_receipt(media_runtime_service, accepted_media_operation.operation_id)
+    assert export_verification_operation.kind == operation_receipt_record.kind == "export"
+    assert operation_receipt_record.status == "unconfirmed"
+    assert operation_receipt_record.error.reason_code == "export_manifest_mismatch"
+    assert media_file_reading.read_source_fingerprint(published_output_file) == replacement_file_path
 
 
-def test_external_cleanup_pending_does_not_own_source(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
+def test_cancelled_export_never_publishes_final_directory(media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
+    export_destination_path = tmp_path / "out"
+    export_destination_path.mkdir()
+    operation_target_value = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(export_destination_path))
+    )
+    accepted_media_operation = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
+        ExportInput(
+            expected_version=expected_asset_version, destination=operation_target_value.destination, idempotency_key="cancel-export"
+        ),
+    )
+    operation_cancel_event = Event()
+    original_media_source = media_file_reading.copy_managed_file
+
+    def copy_and_cancel(*operation_call_arguments):
+        """Cancel the worker immediately after its first file copy succeeds.
+
+        Args:
+            operation_call_arguments: Positional arguments forwarded to the file copy.
+
+        Returns:
+            Copy result returned by the wrapped implementation.
+        """
+        copied_file_count = original_media_source(*operation_call_arguments)
+        assert not (export_destination_path / f"Source ({accepted_media_operation.operation_id})").exists()
+        operation_cancel_event.set()
+        return copied_file_count
+
+    monkeypatch.setattr(media_file_reading, "copy_managed_file", copy_and_cancel)
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](
+        MediaOperationControlState(operation_cancel_event, Event())
+    )
+    assert read_export_receipt(media_runtime_service, accepted_media_operation.operation_id).status == "cancelled"
+    assert list(export_destination_path.iterdir()) == []
+
+
+def test_external_cleanup_pending_does_not_own_source(media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch):
     from pathlib import Path
 
-    runtime, runner = make_media()
-    asset_id, _, version = create_asset_file(isolated_transaction_manager, runtime.files)
-    output = tmp_path / "out"
-    output.mkdir()
-    token = export_destination(runtime, ExportDestinationInput(directory=str(output)))
-    op = export_asset(
-        runtime, asset_id, ExportInput(expected_version=version, destination=token.destination, idempotency_key="cancel")
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_asset_id, _, expected_asset_version = create_asset_file(isolated_transaction_manager, media_runtime_service.managed_media_paths)
+    export_output_directory = tmp_path / "out"
+    export_output_directory.mkdir()
+    export_authorization_token = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(export_output_directory))
+    )
+    media_operation_handle = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
+        ExportInput(expected_version=expected_asset_version, destination=export_authorization_token.destination, idempotency_key="cancel"),
     ).operation_id
-    event = Event()
-    copy = media_reading.copy_managed_file
+    operation_cancel_event = Event()
+    copy_file_operation = media_file_reading.copy_managed_file
 
-    def stop(*args):
-        result = copy(*args)
-        event.set()
-        return result
+    def stop_repair_worker(*operation_call_arguments):
+        """Cancel after copying a staged export file.
 
-    unlink = Path.unlink
+        Args:
+            operation_call_arguments: Positional arguments forwarded to the file copy.
 
-    def busy(path, *args, **kwargs):
-        if path.is_relative_to(output):
+        Returns:
+            Copy result returned by the wrapped implementation.
+        """
+        operation_result_payload = copy_file_operation(*operation_call_arguments)
+        operation_cancel_event.set()
+        return operation_result_payload
+
+    remove_export_file = Path.unlink
+
+    def is_export_path_busy(managed_file_path, *operation_call_arguments, **operation_call_keywords):
+        """Raise for export cleanup paths while allowing other unlinks.
+
+        Args:
+            managed_file_path: File path requested for unlinking.
+            operation_call_arguments: Additional positional unlink arguments.
+            operation_call_keywords: Additional keyword unlink arguments.
+
+        Returns:
+            Result returned by the wrapped unlink for unrelated paths.
+        """
+        if managed_file_path.is_relative_to(export_output_directory):
             raise PermissionError("busy")
-        return unlink(path, *args, **kwargs)
+        return remove_export_file(managed_file_path, *operation_call_arguments, **operation_call_keywords)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(media_reading, "copy_managed_file", stop)
-        patch.setattr(Path, "unlink", busy)
-        runner.jobs[op](OperationControl(event, Event()))
-    assert export_receipt(runtime, op).cleanup_pending
-    assert deletion_impact(runtime, asset_id).allowed
-    recover_startup(runtime)
-    assert deletion_impact(runtime, asset_id).allowed
-    assert list(output.rglob("source.fit"))
+    with monkeypatch.context() as mocked_operation_patch:
+        mocked_operation_patch.setattr(media_file_reading, "copy_managed_file", stop_repair_worker)
+        mocked_operation_patch.setattr(Path, "unlink", is_export_path_busy)
+        media_operation_runner.media_jobs_by_id[media_operation_handle](MediaOperationControlState(operation_cancel_event, Event()))
+    assert read_export_receipt(media_runtime_service, media_operation_handle).cleanup_pending
+    assert read_asset_deletion_impact(media_runtime_service, media_asset_id).allowed
+    recover_startup_operations(media_runtime_service)
+    assert read_asset_deletion_impact(media_runtime_service, media_asset_id).allowed
+    assert list(export_output_directory.rglob("source.fit"))
 
 
 def test_export_admission_checks_identity_outside_write_transaction(
-    make_media, isolated_transaction_manager, application_database_endpoint, tmp_path, monkeypatch
+    media_runtime_factory, isolated_transaction_manager, application_database_endpoint, tmp_path, monkeypatch
 ):
     from astrophoto.database.connection.engine import create_database_engine
-    from astrophoto.storage.media import identity
+    from astrophoto.storage.media import identity as media_file_identity
 
-    runtime, _ = make_media()
-    asset_id, _, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, runtime)
-    destination = export_destination(runtime, ExportDestinationInput(directory=str(tmp_path)))
-    reads = []
-    original = identity.read_media_file_identity
+    media_runtime_service, _ = media_runtime_factory()
+    media_asset_id, _, _, expected_asset_version, _ = create_two_frame_sequence(isolated_transaction_manager, media_runtime_service)
+    export_destination_path = create_export_destination(media_runtime_service, ExportDestinationInput(directory=str(tmp_path)))
+    identity_read_results = []
+    original_media_source = media_file_identity.read_media_file_identity
 
-    def track(path, **kwargs):
-        """Track the transaction state during identity verification."""
-        engine = create_database_engine(application_database_endpoint)
+    def read_tracked_file_identity(managed_file_path, **operation_call_keywords):
+        """Track the transaction state during identity verification.
+
+        Args:
+            managed_file_path: Managed or exported file whose identity is read.
+            operation_call_keywords: Identity codec options forwarded unchanged.
+
+        Returns:
+            File identity returned by the wrapped implementation.
+        """
+        database_test_engine = create_database_engine(application_database_endpoint)
         try:
-            with engine.begin() as other:
-                blocked = not other.exec_driver_sql("SELECT pg_try_advisory_xact_lock(1095980111)").scalar_one()
+            with database_test_engine.begin() as concurrent_database_connection:
+                is_operation_blocked = not concurrent_database_connection.exec_driver_sql(
+                    "SELECT pg_try_advisory_xact_lock(1095980111)"
+                ).scalar_one()
         finally:
-            engine.dispose()
-        result = original(path, **kwargs)
-        reads.append((result.media_size_bytes, blocked))
-        return result
+            database_test_engine.dispose()
+        operation_result_payload = original_media_source(managed_file_path, **operation_call_keywords)
+        identity_read_results.append((operation_result_payload.media_size_bytes, is_operation_blocked))
+        return operation_result_payload
 
-    monkeypatch.setattr(identity, "read_media_file_identity", track)
-    export_asset(
-        runtime, asset_id, ExportInput(expected_version=version, destination=destination.destination, idempotency_key="check-identity")
+    monkeypatch.setattr(media_file_identity, "read_media_file_identity", read_tracked_file_identity)
+    schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
+        ExportInput(
+            expected_version=expected_asset_version, destination=export_destination_path.destination, idempotency_key="check-identity"
+        ),
     )
-    assert len(reads) == 2 and not any(blocked for _, blocked in reads), reads
+    assert len(identity_read_results) == 2 and not any(is_operation_blocked for _, is_operation_blocked in identity_read_results), (
+        identity_read_results
+    )
+
+
+def test_export_ignores_deletion_reference_limit(media_runtime_factory, isolated_transaction_manager, tmp_path):
+    """Allow export when only the deletion preview limits visible derived references."""
+    media_runtime_service, media_operation_runner = media_runtime_factory(RuntimeMediaSettings(max_plan_items=1))
+    media_asset_id, managed_file_id, expected_asset_version = create_asset_file(
+        isolated_transaction_manager, media_runtime_service.managed_media_paths
+    )
+    for media_asset_name in ("First Derived Result", "Second Derived Result"):
+        with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+            derived_result_asset = MediaAssetRecord(
+                asset_media_type="image",
+                media_asset_origin="imported",
+                media_asset_name=media_asset_name,
+                asset_name_key=name_key(media_asset_name),
+                asset_frame_type="light",
+                media_asset_role="capture",
+                is_asset_calibrated=False,
+            )
+            database_write_transaction.database_write_session.add(derived_result_asset)
+            database_write_transaction.database_write_session.flush()
+            database_write_transaction.database_write_session.add(
+                AssetSourceRecord(
+                    result_asset_id=derived_result_asset.media_asset_id,
+                    asset_source_position=0,
+                    source_asset_id=media_asset_id,
+                    asset_source_summary={},
+                    is_source_deleted=False,
+                    source_file_id=managed_file_id,
+                )
+            )
+
+    deletion_impact_plan = read_asset_deletion_impact(media_runtime_service, media_asset_id)
+    assert not deletion_impact_plan.allowed and "reference_limit_exceeded" in deletion_impact_plan.blockers
+    export_destination_path = tmp_path / "reference-export"
+    export_destination_path.mkdir()
+    operation_target_value = create_export_destination(
+        media_runtime_service, ExportDestinationInput(directory=str(export_destination_path))
+    )
+    accepted_media_operation = schedule_asset_export(
+        media_runtime_service,
+        media_asset_id,
+        ExportInput(
+            expected_version=expected_asset_version,
+            destination=operation_target_value.destination,
+            idempotency_key="export-despite-reference-limit",
+        ),
+    )
+
+    media_operation_runner.media_jobs_by_id[accepted_media_operation.operation_id](MediaOperationControlState(Event(), Event()))
+
+    operation_receipt_record = read_export_receipt(media_runtime_service, accepted_media_operation.operation_id)
+    assert operation_receipt_record.status == "completed" and operation_receipt_record.copied_count == 1

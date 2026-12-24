@@ -8,8 +8,8 @@ import numpy as np
 from astropy.io import fits
 from hypothesis import example, given, settings, strategies
 
-from astrophoto.services.media.decoding.matrix import load_matrix, matrix_probe, write_matrix
-from astrophoto.services.media.decoding.probing import probe
+from astrophoto.services.media.decoding.matrix import load_image_matrix, plan_matrix_import, write_image_matrix
+from astrophoto.services.media.decoding.probing import probe_media_input
 
 
 @settings(derandomize=True, max_examples=20, deadline=None)
@@ -52,12 +52,12 @@ def test_matrix_roundtrip_preserves_channels_axes_and_source_precision(
     with TemporaryDirectory() as temporary_storage_directory:
         source_file_path = Path(temporary_storage_directory) / "frame.fits"
         fits.writeto(source_file_path, source_matrix_pixels)
-        matrix_conversion_plan = matrix_probe(probe(source_file_path, "image"), single=True)
+        matrix_conversion_plan = plan_matrix_import(probe_media_input(source_file_path, "image"), is_single_image=True)
 
-        written_media_facts = write_matrix(source_file_path, matrix_conversion_plan, binary_output_stream)
+        written_media_facts = write_image_matrix(source_file_path, matrix_conversion_plan, binary_output_stream)
         binary_output_stream.seek(0)
-        actual_loaded_matrix = load_matrix(binary_output_stream)
+        actual_loaded_matrix = load_image_matrix(binary_output_stream)
 
-    assert written_media_facts.size_bytes == len(binary_output_stream.getbuffer())
+    assert written_media_facts.media_file_size_bytes == len(binary_output_stream.getbuffer())
     assert actual_loaded_matrix.dtype == expected_output_matrix.dtype
     np.testing.assert_array_equal(actual_loaded_matrix, expected_output_matrix)

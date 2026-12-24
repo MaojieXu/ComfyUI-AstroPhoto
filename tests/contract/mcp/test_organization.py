@@ -39,7 +39,7 @@ def test_master_reclassification_moves_groups_without_changing_inventory(tmp_pat
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
             with (
                 app.storage.acquire_library_service_binding() as binding,
-                binding.active_library_services.assets.database.open_write_transaction() as tx,
+                binding.active_library_services.asset_record_service.database_transaction_manager.open_write_transaction() as tx,
             ):
                 master = MediaAssetRecord(
                     media_asset_name="Master",

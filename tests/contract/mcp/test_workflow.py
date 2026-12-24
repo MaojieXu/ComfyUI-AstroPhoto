@@ -10,7 +10,7 @@ from astrophoto.api.registry import build_routes
 from astrophoto.mcp.registry import build_catalog
 from astrophoto.mcp.server import create_server
 from astrophoto.schemas.workflow import Reply
-from astrophoto.services.workflow import WorkflowBridge
+from astrophoto.services.workflow import WorkflowClientRouterService
 
 
 def test_live_contract(tmp_path):
@@ -18,7 +18,7 @@ def test_live_contract(tmp_path):
         async with application(tmp_path) as app:
             loop = asyncio.get_running_loop()
             messages = asyncio.Queue()
-            app.workflow = WorkflowBridge(
+            app.workflow = WorkflowClientRouterService(
                 lambda event, data, sid: loop.call_soon_threadsafe(messages.put_nowait, (event, data, sid)),
                 lambda sid: sid == "page",
             )
@@ -57,21 +57,21 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
         """Check which selection reaches the workflow bridge."""
         async with application(tmp_path) as app:
             with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.media
-                asset_id, first, second, version, _ = create_two_frame_sequence(media.database, media)
-                image_id, image_file, _ = create_asset_file(media.database, media.files, name="Single")
+                media = binding.active_library_services.library_media_runtime
+                asset_id, first, second, version, _ = create_two_frame_sequence(media.database_transaction_manager, media)
+                image_id, image_file, _ = create_asset_file(media.database_transaction_manager, media.managed_media_paths, name="Single")
                 instance_id = binding.library_instance_identifier
             sent = []
 
             def send(_event, msg, sid):
                 sent.append((sid, msg["operation"], msg["arguments"]))
                 data = {"workflows": [{"canvas_id": 7}]} if msg["operation"] == "list_canvas" else {"node_id": 0}
-                bridge.reply(
+                bridge.receive_workflow_reply(
                     Reply.model_validate({"client_id": sid, "request_id": msg["request_id"], "result": {"ok": True, "data": data}})
                 )
 
-            bridge = app.workflow = WorkflowBridge(send, lambda sid: True)
-            bridge.register("page")
+            bridge = app.workflow = WorkflowClientRouterService(send, lambda sid: True)
+            bridge.register_workflow_client("page")
             async with Client(create_server(build_catalog(app))) as client:
 
                 async def call(name, **args):

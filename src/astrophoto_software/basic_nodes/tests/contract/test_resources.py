@@ -12,10 +12,10 @@ from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
 from astrophoto.host.nodes.views import view_schema
 from astrophoto.nodes import register
-from astrophoto.services import Services
-from astrophoto.services.media.receipts import import_receipt
-from astrophoto.services.nodes.cache import CacheNode, CanvasSnapshot
-from astrophoto.services.nodes.resources import asset_node_source, execute_resources, source_members
+from astrophoto.services import LibraryServiceRegistry
+from astrophoto.services.media.receipts import read_import_receipt
+from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord
+from astrophoto.services.nodes.resources import list_source_file_members, resolve_asset_node_source, run_resource_operation
 from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
 from astrophoto_software.registry import installed_bundles
 
@@ -62,7 +62,7 @@ def test_core_resource_registration_contract():
 
 def _app(data_home):
     """Build an isolated application for the real resource declarations."""
-    app = Application[Services](
+    app = Application[LibraryServiceRegistry](
         RuntimeAppSettings(
             data_home=data_home,
             runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0)),
@@ -94,19 +94,22 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
         await app.start()
         try:
             with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.media
+                media = binding.active_library_services.library_media_runtime
                 cache = app.node_cache
                 node_ids = {"AstroPhotoFolderSource": "1", "AstroPhotoCollectFolder": "2"}
-                canvas = cache.sync(
-                    CanvasSnapshot(
+                canvas = cache.sync_canvas_cache(
+                    CanvasCacheSnapshotRecord(
                         canvas="Core Resources",
-                        nodes=[CacheNode(id=node_ids[node_id], name=by_id[node_id].node.title.en, type=node_id) for node_id in node_ids],
+                        nodes=[
+                            CanvasCacheNodeRecord(id=node_ids[node_id], name=by_id[node_id].node.title.en, type=node_id)
+                            for node_id in node_ids
+                        ],
                     )
-                ).canvas_id
+                ).scope_canvas_identifier
                 assert canvas is not None
-                folder = execute_resources(
+                folder = run_resource_operation(
                     by_id["AstroPhotoFolderSource"],
-                    cache.results,
+                    cache.node_result_store,
                     media,
                     canvas,
                     "1",
@@ -115,20 +118,20 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
                     lambda: None,
                     None,
                 )
-                operation = execute_resources(
+                operation = run_resource_operation(
                     by_id["AstroPhotoCollectFolder"],
-                    cache.results,
+                    cache.node_result_store,
                     media,
                     canvas,
                     "2",
-                    {"source": folder.refs, "catalog": '{"catalog":{"name":"Night"}}'},
+                    {"source": folder.execution_result_references, "catalog": '{"catalog":{"name":"Night"}}'},
                     False,
                     lambda: None,
                     "import-folder",
                 )
                 assert isinstance(operation, int)
                 for _ in range(500):
-                    outcome = import_receipt(media, operation)
+                    outcome = read_import_receipt(media, operation)
                     if outcome.status == "completed":
                         break
                     await asyncio.sleep(0.01)
@@ -142,12 +145,12 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
         await reopened.start()
         try:
             with reopened.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.media
-                selected = asset_node_source(media, asset_id, None)
-                assert (selected.node_type, selected.title) == ("AstroPhotoFolderSource", "Night")
-                members = source_members(media, selected.source, True)
-                assert [member.name for member in members] == ["A.fits", "B.fits"]
-                assert [int(fits.getdata(member.ref.read_path())[0, 0]) for member in members] == [11, 29]
+                media = binding.active_library_services.library_media_runtime
+                selected = resolve_asset_node_source(media, asset_id, None)
+                assert (selected.registered_node_type, selected.source_display_title) == ("AstroPhotoFolderSource", "Night")
+                members = list_source_file_members(media, selected.source_input_locator, True)
+                assert [member.member_display_filename for member in members] == ["A.fits", "B.fits"]
+                assert [int(fits.getdata(member.node_result_reference.read_verified_source_path())[0, 0]) for member in members] == [11, 29]
         finally:
             await reopened.close()
 

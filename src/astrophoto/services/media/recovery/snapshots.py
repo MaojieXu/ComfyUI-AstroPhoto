@@ -9,33 +9,45 @@ from ....domain.assets import AssetMediaType
 
 
 @dataclass(frozen=True, slots=True)
-class _AssetSnapshot:
-    id: int
-    name: str
-    media_type: AssetMediaType
-    row_version: int
+class _RecoveryAssetSnapshot:
+    """Persisted asset fields needed to reconcile an interrupted operation."""
+
+    asset_record_identifier: int
+    media_asset_name: str
+    asset_media_type: AssetMediaType
+    asset_row_version: int
 
 
 @dataclass(frozen=True, slots=True)
 class _OperationItemSnapshot:
-    item_index: int
-    unit_index: int
-    asset_id: int | None
-    file_id: int | None
-    stage: str
-    intent: dict[str, object] | None
-    result: dict[str, object] | None
-    error: dict[str, object] | None
+    """Detached operation-item fields needed across recovery read sessions."""
+
+    operation_item_index: int
+    operation_unit_index: int
+    media_asset_id: int | None
+    managed_file_id: int | None
+    operation_item_stage: str
+    operation_item_intent: dict[str, object] | None
+    operation_result_payload: dict[str, object] | None
+    operation_error_payload: dict[str, object] | None
 
 
-def _operation_item_snapshot(item: MediaOperationItemRecord) -> _OperationItemSnapshot:
+def _read_operation_item_snapshot(operation_item_record: MediaOperationItemRecord) -> _OperationItemSnapshot:
+    """Detach one operation item from its expiring read session.
+
+    Args:
+        operation_item_record: ORM item loaded for recovery inspection.
+
+    Returns:
+        Immutable snapshot of stage, intent, receipt, and error facts.
+    """
     return _OperationItemSnapshot(
-        item.operation_item_index,
-        item.operation_unit_index,
-        item.media_asset_id,
-        item.managed_file_id,
-        item.media_operation_item_stage,
-        dict(item.media_operation_item_intent) if item.media_operation_item_intent is not None else None,
-        dict(item.operation_item_receipt) if item.operation_item_receipt is not None else None,
-        dict(item.media_operation_item_error) if item.media_operation_item_error is not None else None,
+        operation_item_record.operation_item_index,
+        operation_item_record.operation_unit_index,
+        operation_item_record.media_asset_id,
+        operation_item_record.managed_file_id,
+        operation_item_record.media_operation_item_stage,
+        dict(operation_item_record.media_operation_item_intent) if operation_item_record.media_operation_item_intent is not None else None,
+        dict(operation_item_record.operation_item_receipt) if operation_item_record.operation_item_receipt is not None else None,
+        dict(operation_item_record.media_operation_item_error) if operation_item_record.media_operation_item_error is not None else None,
     )

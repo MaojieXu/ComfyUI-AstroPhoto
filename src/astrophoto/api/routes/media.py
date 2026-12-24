@@ -30,13 +30,13 @@ from ...schemas.media import (
     RetryImportInput,
     UploadId,
 )
-from ...services.media.access import capabilities
-from ...services.media.imports.commit import commit
-from ...services.media.imports.preview import preview, read_plan, revoke_plan
-from ...services.media.imports.retry import retry_import
-from ...services.media.imports.uploads import begin_upload, finish_upload, release_uploads
-from ...services.media.operations import cancel
-from ...services.media.receipts import import_receipt, lookup_operation, operation_detail, operation_page
+from ...services.media.access import list_media_capabilities
+from ...services.media.imports.commit import commit_import_plan
+from ...services.media.imports.preview import build_import_preview, cancel_import_plan, read_import_plan
+from ...services.media.imports.retry import retry_import_operation
+from ...services.media.imports.uploads import begin_media_upload, finish_media_upload, release_unclaimed_uploads
+from ...services.media.operations import cancel_media_operation
+from ...services.media.receipts import list_operation_receipts, lookup_operation_receipt, read_import_receipt, read_operation_detail
 from ..dependencies import Scope, require_services
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..router import JsonRoute, NativeResponse, NativeRoute
@@ -63,20 +63,24 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
         upload_id = _upload_id.validate_python(request.match_info["id"])
         if request.content_type != "application/octet-stream":
             raise web.HTTPUnsupportedMediaType()
-        if request.content_length is not None and request.content_length > services.media.settings.max_upload_bytes:
+        if (
+            request.content_length is not None
+            and request.content_length > services.library_media_runtime.media_runtime_settings.max_upload_bytes
+        ):
             raise web.HTTPRequestEntityTooLarge(
-                max_size=services.media.settings.max_upload_bytes,
+                max_size=services.library_media_runtime.media_runtime_settings.max_upload_bytes,
                 actual_size=request.content_length,
             )
 
         scope = _scope(context)
-        writer = await run_blocking_work(partial(begin_upload, services.media, upload_id, caller_scope=scope), worker_event_source="http")
+        writer = await run_blocking_work(partial(begin_media_upload, services.library_media_runtime, upload_id), worker_event_source="http")
         try:
             async for chunk in request.content.iter_chunked(1024 * 1024):
                 if chunk:
                     await run_blocking_work(partial(writer.write_upload_chunk, chunk), worker_event_source="http")
             receipt = await run_blocking_work(
-                partial(finish_upload, services.media, writer, caller_scope=scope), worker_event_source="http"
+                partial(finish_media_upload, services.library_media_runtime, writer, operation_caller_scope=scope),
+                worker_event_source="http",
             )
         except BaseException:
             try:
@@ -92,7 +96,7 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             path="/media/capabilities",
             body_limit=0,
             response_model=MediaCapabilities,
-            action=lambda ctx, data: capabilities(require_services(ctx).media),
+            action=lambda ctx, data: list_media_capabilities(),
         ),
         NativeRoute(
             method="PUT",
@@ -110,7 +114,9 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             body_required=True,
             response_model=None,
             status=204,
-            action=lambda ctx, data: release_uploads(require_services(ctx).media, set(data.body.upload_ids), caller_scope=_scope(ctx)),
+            action=lambda ctx, data: release_unclaimed_uploads(
+                require_services(ctx).library_media_runtime, set(data.body.upload_ids), operation_caller_scope=_scope(ctx)
+            ),
         ),
         _route(
             method="POST",
@@ -120,7 +126,9 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             body_required=True,
             response_model=ImportPlan,
             status=200,
-            action=lambda ctx, data: preview(require_services(ctx).media, data.body, caller_scope=_scope(ctx)),
+            action=lambda ctx, data: build_import_preview(
+                require_services(ctx).library_media_runtime, data.body, operation_caller_scope=_scope(ctx)
+            ),
         ),
         _route(
             method="GET",
@@ -129,8 +137,12 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             query_model=MediaPageQuery,
             body_limit=0,
             response_model=ImportPlan,
-            action=lambda ctx, data: read_plan(
-                require_services(ctx).media, data.path.id, after=data.query.after, limit=data.query.limit, caller_scope=_scope(ctx)
+            action=lambda ctx, data: read_import_plan(
+                require_services(ctx).library_media_runtime,
+                data.path.id,
+                operation_page_cursor=data.query.after,
+                maximum_page_import_item_count=data.query.limit,
+                operation_caller_scope=_scope(ctx),
             ),
         ),
         _route(
@@ -140,7 +152,9 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             body_limit=0,
             response_model=None,
             status=204,
-            action=lambda ctx, data: revoke_plan(require_services(ctx).media, data.path.id, caller_scope=_scope(ctx)),
+            action=lambda ctx, data: cancel_import_plan(
+                require_services(ctx).library_media_runtime, data.path.id, operation_caller_scope=_scope(ctx)
+            ),
         ),
         _route(
             method="POST",
@@ -149,8 +163,11 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             body_required=True,
             response_model=AcceptedOperation,
             status=202,
-            action=lambda ctx, data: commit(
-                require_services(ctx).media, data.body.preview_id, data.body.idempotency_key, caller_scope=_scope(ctx)
+            action=lambda ctx, data: commit_import_plan(
+                require_services(ctx).library_media_runtime,
+                data.body.preview_id,
+                data.body.idempotency_key,
+                operation_caller_scope=_scope(ctx),
             ),
         ),
         _route(
@@ -160,8 +177,12 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             query_model=MediaPageQuery,
             body_limit=0,
             response_model=ImportReceipt | AppendReceipt,
-            action=lambda ctx, data: import_receipt(
-                require_services(ctx).media, data.path.id, after=data.query.after, limit=data.query.limit, caller_scope=_scope(ctx)
+            action=lambda ctx, data: read_import_receipt(
+                require_services(ctx).library_media_runtime,
+                data.path.id,
+                after_page_cursor=data.query.after,
+                maximum_item_count=data.query.limit,
+                operation_caller_scope=_scope(ctx),
             ),
         ),
         _route(
@@ -173,7 +194,9 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             body_required=True,
             response_model=AcceptedOperation,
             status=202,
-            action=lambda ctx, data: retry_import(require_services(ctx).media, data.path.id, data.body, caller_scope=_scope(ctx)),
+            action=lambda ctx, data: retry_import_operation(
+                require_services(ctx).library_media_runtime, data.path.id, data.body, operation_caller_scope=_scope(ctx)
+            ),
         ),
         _route(
             method="POST",
@@ -183,7 +206,9 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             body_required=True,
             response_model=CancelReceipt,
             status=202,
-            action=lambda ctx, data: cancel(require_services(ctx).media, data.path.id, caller_scope=_scope(ctx), kind="import"),
+            action=lambda ctx, data: cancel_media_operation(
+                require_services(ctx).library_media_runtime, data.path.id, operation_caller_scope=_scope(ctx), media_operation_kind="import"
+            ),
         ),
     ]
 
@@ -196,7 +221,9 @@ def task_routes() -> list[JsonRoute]:
             query_model=OperationListQuery,
             body_limit=0,
             response_model=OperationPage,
-            action=lambda ctx, data: operation_page(require_services(ctx).media, data.query, caller_scope=_scope(ctx)),
+            action=lambda ctx, data: list_operation_receipts(
+                require_services(ctx).library_media_runtime, data.query, operation_caller_scope=_scope(ctx)
+            ),
         ),
         _route(
             method="GET",
@@ -204,7 +231,9 @@ def task_routes() -> list[JsonRoute]:
             path_model=IdPath,
             body_limit=0,
             response_model=OperationDetail,
-            action=lambda ctx, data: operation_detail(require_services(ctx).media, data.path.id, caller_scope=_scope(ctx)),
+            action=lambda ctx, data: read_operation_detail(
+                require_services(ctx).library_media_runtime, data.path.id, operation_caller_scope=_scope(ctx)
+            ),
         ),
         _route(
             method="POST",
@@ -212,11 +241,11 @@ def task_routes() -> list[JsonRoute]:
             body_model=OperationLookupInput,
             body_required=True,
             response_model=OperationDetail,
-            action=lambda ctx, data: lookup_operation(
-                require_services(ctx).media,
+            action=lambda ctx, data: lookup_operation_receipt(
+                require_services(ctx).library_media_runtime,
                 data.body.kind,
                 data.body.idempotency_key,
-                caller_scope=_scope(ctx),
+                operation_caller_scope=_scope(ctx),
                 original_operation_id=data.body.original_operation_id,
             ),
         ),

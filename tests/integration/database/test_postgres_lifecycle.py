@@ -19,7 +19,7 @@ from astrophoto.database.postgres import cluster as postgres_cluster_module
 from astrophoto.database.postgres.cluster import PostgresServerController
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.database.postgres.platform import resolve_local_app_data_directory
-from astrophoto.services.environment.service import _check_home
+from astrophoto.services.environment.service import validate_library_replacement_root
 from astrophoto.storage.library.postgres import LibraryPostgresManager, LibraryStorageLayout, validate_library_postgres_layout
 
 
@@ -175,7 +175,7 @@ def test_host_lifecycle_and_offline_checks(isolated_home_root):
         assert postgres_server_controller.read_postgres_process_status() is None
 
     asyncio.run(run_application_lifecycle())
-    _check_home(isolated_home_root / "current", postgres_database_runtime.library_storage_layout.library_root_path)
+    validate_library_replacement_root(isolated_home_root / "current", postgres_database_runtime.library_storage_layout.library_root_path)
     assert not (postgres_database_runtime.library_storage_layout.postgres_data_directory / "postmaster.pid").exists()
     postgres_version_path = postgres_database_runtime.library_storage_layout.postgres_data_directory / "PG_VERSION"
     postgres_version_path.write_text("17", encoding="ascii")

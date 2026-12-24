@@ -33,12 +33,14 @@ def test_interpreter_exit_without_aiohttp_cleanup(tmp_path):
 
 
 if __name__ == "__main__":
-    from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
+    from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
 
-    cache = CanvasCache(Path(tempfile.mkdtemp(dir=Path.cwd())))
-    cache.start(frozenset({"Registered"}))
-    cache.sync(CanvasSnapshot(canvas="unsaved", nodes=[CacheNode(name="Input", id="1", type="Registered")]))
-    assert (cache.root / "unsaved").is_dir()
+    cache = CanvasResultCache(Path(tempfile.mkdtemp(dir=Path.cwd())))
+    cache.start_canvas_cache(frozenset({"Registered"}))
+    cache.sync_canvas_cache(
+        CanvasCacheSnapshotRecord(canvas="unsaved", nodes=[CanvasCacheNodeRecord(name="Input", id="1", type="Registered")])
+    )
+    assert (cache.cache_storage_root / "unsaved").is_dir()
 
 
 def test_cache_lifecycle(tmp_path):

@@ -18,418 +18,827 @@ from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput, SequenceFrameSource
 from astrophoto.services.media import decoding
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.receipts import import_receipt
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview
+from astrophoto.services.media.receipts import read_import_receipt
+from astrophoto.services.media.runner import MediaOperationControlState
 
 
-def submit(media, runner, request, *, control=None, key="first"):
-    plan = preview(media, request)
-    assert plan.allowed, plan.blockers
-    op = commit(media, plan.preview_id, key)
-    runner.jobs[op.operation_id](control or OperationControl(Event(), Event()))
-    return import_receipt(media, op.operation_id)
+def submit_import_media(
+    media_runtime_service,
+    media_operation_runner,
+    media_import_request,
+    *,
+    operation_control_state=None,
+    storage_relative_key="first",
+):
+    """Commit, execute and read the import receipt for one request.
+
+    Args:
+        media_runtime_service: Active media service used for planning and commit.
+        media_operation_runner: Runner executing the committed operation.
+        media_import_request: Import request admitted by the preview planner.
+        operation_control_state: Optional cancellation state for the operation.
+        storage_relative_key: Storage-relative key passed to commit.
+    """
+    import_preview_plan = build_import_preview(media_runtime_service, media_import_request)
+    assert import_preview_plan.allowed, import_preview_plan.blockers
+    media_operation_record = commit_import_plan(media_runtime_service, import_preview_plan.preview_id, storage_relative_key)
+    media_operation_runner.media_jobs_by_id[media_operation_record.operation_id](
+        operation_control_state or MediaOperationControlState(Event(), Event())
+    )
+    return read_import_receipt(media_runtime_service, media_operation_record.operation_id)
 
 
-def paths(*files):
-    return HostPathsSource(kind="host_paths", paths=[str(f) for f in files])
+def build_host_paths(*source_file_paths):
+    """Wrap candidate source paths in a host-path import source.
 
-
-@pytest.mark.parametrize("dtype", ["uint8", "int8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"])
-def test_fits_precision_and_metadata(tmp_path, dtype):
-    src = tmp_path / "图像.fit"
-    data = np.arange(15, dtype=dtype).reshape(3, 5)
-    if dtype.startswith("float"):
-        data[0, :4] = [np.nan, np.inf, -np.inf, 0.123456789123]
-    else:
-        data[0, :2] = [np.iinfo(dtype).min, np.iinfo(dtype).max]
-    fits.writeto(src, data, header=fits.Header({"OBJECT": "source", "BAYERPAT": "RGGB", "EXPTIME": 120}))
-    before = src.read_bytes()
-    facts = decoding.probe(src, "image").facts
-    result, raw = decoding.convert_to_fits(src, facts=facts, max_decoded_bytes=4096)
-    with fits.open(BytesIO(raw)) as hdus:
-        assert len(hdus) == 1
-        assert not {"OBJECT", "BAYERPAT", "EXPTIME", "APORIG", "APPIX", "COMMENT"} & set(hdus[0].header)
-        assert hdus[0].data.dtype.name == dtype
-        np.testing.assert_array_equal(hdus[0].data, data)
-    assert src.read_bytes() == before
+    Args:
+        source_file_paths: Candidate source file paths to wrap.
+    """
+    return HostPathsSource(
+        kind="host_paths",
+        paths=[str(source_file_path) for source_file_path in source_file_paths],
+    )
 
 
 @pytest.mark.parametrize(
-    "filename", ["1230.cr2", "4659.cr3", "5227.nef", "1582.arw", "2726.raf", "7317.dng", "1116.x3f", "7795.mrw", "2680.erf"]
+    "sample_dtype_name", ["uint8", "int8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"]
 )
-def test_camera_raw_import(filename, make_media):
-    if not (directory := os.getenv("ASTROPHOTO_RAW_SAMPLES")):
+def test_fits_precision_and_metadata(tmp_path, sample_dtype_name):
+    source_file_path = tmp_path / "图像.fit"
+    source_pixel_array = np.arange(15, dtype=sample_dtype_name).reshape(3, 5)
+    if sample_dtype_name.startswith("float"):
+        source_pixel_array[0, :4] = [np.nan, np.inf, -np.inf, 0.123456789123]
+    else:
+        source_pixel_array[0, :2] = [
+            np.iinfo(sample_dtype_name).min,
+            np.iinfo(sample_dtype_name).max,
+        ]
+    fits.writeto(
+        source_file_path,
+        source_pixel_array,
+        header=fits.Header({"OBJECT": "source", "BAYERPAT": "RGGB", "EXPTIME": 120}),
+    )
+    original_file_bytes = source_file_path.read_bytes()
+    media_probe_facts = decoding.probe_media_input(
+        source_file_path,
+        "image",
+    ).media_probe_facts
+    media_conversion_result, converted_payload_bytes = decoding.convert_to_fits(
+        source_file_path,
+        media_probe_facts=media_probe_facts,
+        max_decoded_bytes=4096,
+    )
+    with fits.open(BytesIO(converted_payload_bytes)) as fits_hdu_list:
+        assert len(fits_hdu_list) == 1
+        assert not {
+            "OBJECT",
+            "BAYERPAT",
+            "EXPTIME",
+            "APORIG",
+            "APPIX",
+            "COMMENT",
+        } & set(fits_hdu_list[0].header)
+        assert fits_hdu_list[0].data.dtype.name == sample_dtype_name
+        np.testing.assert_array_equal(fits_hdu_list[0].data, source_pixel_array)
+    assert source_file_path.read_bytes() == original_file_bytes
+    assert media_conversion_result.media_probe_facts.media_file_size_bytes == len(converted_payload_bytes)
+
+
+@pytest.mark.parametrize(
+    "sample_dtype_name,expected_value_array",
+    [
+        (
+            "uint64",
+            [
+                0,
+                1,
+                1 << 53,
+                (1 << 53) + 1,
+                (1 << 63) - 1,
+                1 << 63,
+                (1 << 63) + 1,
+                (1 << 64) - 1,
+            ],
+        ),
+        (
+            "int64",
+            [
+                -(1 << 63),
+                -(1 << 53) - 1,
+                -(1 << 53),
+                -1,
+                0,
+                (1 << 53),
+                (1 << 53) + 1,
+                (1 << 63) - 1,
+            ],
+        ),
+    ],
+)
+def test_fits_64_bit_samples_preserve_values_beyond_float_exact_range(
+    tmp_path, media_runtime_factory, sample_dtype_name, expected_value_array
+):
+    source_file_path = tmp_path / "wide.fit"
+    source_pixel_array = np.asarray(expected_value_array, dtype=sample_dtype_name).reshape(2, 4)
+    fits.writeto(source_file_path, source_pixel_array)
+    media_probe_facts = decoding.probe_media_input(source_file_path, "image").media_probe_facts
+    media_conversion_result, converted_payload_bytes = decoding.convert_to_fits(
+        source_file_path,
+        media_probe_facts=media_probe_facts,
+        max_decoded_bytes=source_pixel_array.nbytes,
+    )
+    assert media_conversion_result.media_probe_facts.sample_data_type == sample_dtype_name
+    assert media_conversion_result.media_probe_facts.sample_bit_depth == 64
+    with fits.open(BytesIO(converted_payload_bytes)) as fits_hdu_list:
+        assert fits_hdu_list[0].data.dtype.name == sample_dtype_name
+        np.testing.assert_array_equal(fits_hdu_list[0].data, source_pixel_array)
+
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_operation_receipt = submit_import_media(
+        media_runtime_service,
+        media_operation_runner,
+        MediaImportInput(
+            media_type="image",
+            source=build_host_paths(source_file_path),
+        ),
+    )
+    assert media_operation_receipt.status == "completed", media_operation_receipt
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+        managed_file_record = database_read_session.scalars(select(ManagedFileRecord)).one()
+        assert (
+            managed_file_record.managed_file_bit_depth,
+            managed_file_record.managed_file_sample_type,
+        ) == (64, sample_dtype_name)
+        stored_file_name = managed_file_record.managed_file_stored_filename
+    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    stored_product_path = (
+        media_runtime_service.managed_media_paths.resolve_asset_directory(
+            "image",
+            media_asset_record.name,
+        )
+        / stored_file_name
+    )
+    with fits.open(stored_product_path) as fits_hdu_list:
+        assert fits_hdu_list[0].data.dtype.name == sample_dtype_name
+        np.testing.assert_array_equal(fits_hdu_list[0].data, source_pixel_array)
+
+
+@pytest.mark.parametrize(
+    "source_file_name", ["1230.cr2", "4659.cr3", "5227.nef", "1582.arw", "2726.raf", "7317.dng", "1116.x3f", "7795.mrw", "2680.erf"]
+)
+def test_camera_raw_import(source_file_name, media_runtime_factory):
+    if not (test_directory_path := os.getenv("ASTROPHOTO_RAW_SAMPLES")):
         pytest.skip("Camera samples are opt-in")
-    source = Path(directory) / filename
-    if not source.is_file():
+    source_file_path = Path(test_directory_path) / source_file_name
+    if not source_file_path.is_file():
         pytest.skip("Optional CC0 camera sample missing (see docs/testing.md)")
-    with rawpy.imread(str(source)) as camera:
-        expected = camera.raw_image_visible.copy()
-    facts = decoding.probe(source, "image").facts
-    if filename == "1116.x3f":
-        assert expected.ndim == 3
+    with rawpy.imread(str(source_file_path)) as camera_raw_reader:
+        expected_pixel_array = camera_raw_reader.raw_image_visible.copy()
+    media_probe_facts = decoding.probe_media_input(source_file_path, "image").media_probe_facts
+    if source_file_name == "1116.x3f":
+        assert expected_pixel_array.ndim == 3
         with pytest.raises(decoding.MediaDecodeError, match="raw_layout_unsupported"):
-            decoding.convert_to_fits(source, facts=facts, max_decoded_bytes=expected.nbytes)
+            decoding.convert_to_fits(source_file_path, media_probe_facts=media_probe_facts, max_decoded_bytes=expected_pixel_array.nbytes)
         return
-    assert expected.shape == (facts.height, facts.width)
-    media, runner = make_media()
-    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
-    assert receipt.status == "completed", receipt
-    asset = media.assets.get(receipt.created[0].asset_id)
-    output = media.files.resolve_asset_directory("image", asset.name) / source.with_suffix(".fits").name
-    np.testing.assert_array_equal(fits.getdata(output), expected)
+    assert expected_pixel_array.shape == (media_probe_facts.image_height_pixels, media_probe_facts.image_width_pixels)
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_operation_receipt = submit_import_media(
+        media_runtime_service, media_operation_runner, MediaImportInput(media_type="image", source=build_host_paths(source_file_path))
+    )
+    assert media_operation_receipt.status == "completed", media_operation_receipt
+    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    stored_product_path = (
+        media_runtime_service.managed_media_paths.resolve_asset_directory(
+            "image",
+            media_asset_record.name,
+        )
+        / source_file_path.with_suffix(".fits").name
+    )
+    np.testing.assert_array_equal(fits.getdata(stored_product_path), expected_pixel_array)
 
 
-def test_synthetic_dng(tmp_path, make_media):
-    source = tmp_path / "sensor.dng"
-    pixels = write_dng(source)
-    uploaded = tmp_path / "upload"
-    uploaded.write_bytes(source.read_bytes())
-    assert decoding.probe(uploaded, "image", original_name="sensor.dng").source_format == "dng"
-    media, runner = make_media()
-    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
-    assert receipt.status == "completed", receipt
-    result = media.files.resolve_asset_directory("image", media.assets.get(receipt.created[0].asset_id).name) / "sensor.fits"
-    np.testing.assert_array_equal(fits.getdata(result), pixels)
+def test_synthetic_dng_import_preserves_pixels(tmp_path, media_runtime_factory):
+    source_file_path = tmp_path / "sensor.dng"
+    source_pixel_array = write_dng(source_file_path)
+    uploaded_file_path = tmp_path / "upload"
+    uploaded_file_path.write_bytes(source_file_path.read_bytes())
+    assert decoding.probe_media_input(uploaded_file_path, "image", original_file_name="sensor.dng").source_file_format == "dng"
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_operation_receipt = submit_import_media(
+        media_runtime_service, media_operation_runner, MediaImportInput(media_type="image", source=build_host_paths(source_file_path))
+    )
+    assert media_operation_receipt.status == "completed", media_operation_receipt
+    stored_product_path = (
+        media_runtime_service.managed_media_paths.resolve_asset_directory(
+            "image", media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id).name
+        )
+        / "sensor.fits"
+    )
+    np.testing.assert_array_equal(fits.getdata(stored_product_path), source_pixel_array)
 
 
-def test_fits_nonstandard_scaling_and_blank_keep_raw_samples(tmp_path, make_media):
-    source = tmp_path / "scaled.fit"
-    pixels = np.array([-32768, -2, 0, 1, 42, 32767], dtype=np.int16).reshape(2, 3)
-    hdu = fits.PrimaryHDU(pixels)
-    hdu.header["BSCALE"] = 0.5
-    hdu.header["BZERO"] = 100.0
-    hdu.header["BLANK"] = 0
-    hdu.writeto(source)
-    media, runner = make_media()
+def test_fits_and_raw_conversion_from_binary_stream_leaves_caller_handle_open(tmp_path):
+    source_fits_path = tmp_path / "streamed.fit"
+    source_fits_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4)
+    fits.writeto(
+        source_fits_path,
+        source_fits_pixel_array,
+        header=fits.Header({"OBJECT": "remove"}),
+    )
+    fits_media_probe_facts = decoding.probe_media_input(
+        source_fits_path,
+        "image",
+    ).media_probe_facts
+    assert fits_media_probe_facts is not None
+    with source_fits_path.open("rb") as source_stream_handle:
+        media_conversion_result, converted_payload_bytes = decoding.convert_to_fits(
+            source_stream_handle,
+            media_probe_facts=fits_media_probe_facts,
+            max_decoded_bytes=4096,
+        )
+        assert not source_stream_handle.closed
+        source_stream_handle.seek(0)
+        assert source_stream_handle.read() == source_fits_path.read_bytes()
+    assert media_conversion_result.media_probe_facts.media_file_size_bytes == len(converted_payload_bytes)
+    with fits.open(BytesIO(converted_payload_bytes)) as fits_hdu_list:
+        np.testing.assert_array_equal(
+            fits_hdu_list[0].data,
+            source_fits_pixel_array,
+        )
+        assert "OBJECT" not in fits_hdu_list[0].header
 
-    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+    source_raw_path = tmp_path / "streamed.dng"
+    source_raw_pixel_array = write_dng(source_raw_path)
+    raw_media_probe_facts = decoding.probe_media_input(
+        source_raw_path,
+        "image",
+    ).media_probe_facts
+    assert raw_media_probe_facts is not None
+    with source_raw_path.open("rb") as source_stream_handle:
+        _, converted_raw_payload_bytes = decoding.convert_to_fits(
+            source_stream_handle,
+            media_probe_facts=raw_media_probe_facts,
+            max_decoded_bytes=source_raw_pixel_array.nbytes,
+        )
+        assert not source_stream_handle.closed
+        source_stream_handle.seek(0)
+        assert source_stream_handle.read() == source_raw_path.read_bytes()
+    np.testing.assert_array_equal(
+        fits.getdata(BytesIO(converted_raw_payload_bytes)),
+        source_raw_pixel_array,
+    )
 
-    assert receipt.status == "completed", receipt
-    with media.database.open_read_session() as db:
-        stored = db.scalars(select(ManagedFileRecord)).one()
-        assert (stored.managed_file_format, stored.managed_file_bit_depth, stored.managed_file_sample_type) == ("fits", 16, "int16")
-        stored_filename = stored.managed_file_stored_filename
-    asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
-    with fits.open(result) as hdus:
-        assert np.array_equal(hdus[0].data, pixels)
-        assert not {"BSCALE", "BZERO", "BLANK"} & set(hdus[0].header)
+
+def test_fits_nonstandard_scaling_and_blank_keep_raw_samples(tmp_path, media_runtime_factory):
+    source_file_path = tmp_path / "scaled.fit"
+    source_pixel_array = np.array([-32768, -2, 0, 1, 42, 32767], dtype=np.int16).reshape(2, 3)
+    fits_hdu_record = fits.PrimaryHDU(source_pixel_array)
+    fits_hdu_record.header["BSCALE"] = 0.5
+    fits_hdu_record.header["BZERO"] = 100.0
+    fits_hdu_record.header["BLANK"] = 0
+    fits_hdu_record.writeto(source_file_path)
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+
+    media_operation_receipt = submit_import_media(
+        media_runtime_service, media_operation_runner, MediaImportInput(media_type="image", source=build_host_paths(source_file_path))
+    )
+
+    assert media_operation_receipt.status == "completed", media_operation_receipt
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+        managed_file_record = database_read_session.scalars(select(ManagedFileRecord)).one()
+        assert (
+            managed_file_record.managed_file_format,
+            managed_file_record.managed_file_bit_depth,
+            managed_file_record.managed_file_sample_type,
+        ) == ("fits", 16, "int16")
+        stored_file_name = managed_file_record.managed_file_stored_filename
+    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    stored_product_path = (
+        media_runtime_service.managed_media_paths.resolve_asset_directory("image", media_asset_record.name) / stored_file_name
+    )
+    with fits.open(stored_product_path) as fits_hdu_list:
+        assert np.array_equal(fits_hdu_list[0].data, source_pixel_array)
+        assert not {"BSCALE", "BZERO", "BLANK"} & set(fits_hdu_list[0].header)
 
 
-def test_tiff_float16_is_stored_as_float32(tmp_path, make_media):
-    source = tmp_path / "float16.tif"
-    pixels = np.array(
+def test_tiff_float16_is_stored_as_float32(tmp_path, media_runtime_factory):
+    source_file_path = tmp_path / "float16.tif"
+    source_pixel_array = np.array(
         [0.0, np.finfo(np.float16).smallest_subnormal, 1.5, 65504.0, np.inf, -np.inf, np.nan],
         dtype=np.float16,
     ).reshape(1, 7)
-    tifffile.imwrite(source, pixels, photometric="minisblack")
-    media, runner = make_media()
+    tifffile.imwrite(source_file_path, source_pixel_array, photometric="minisblack")
+    media_runtime_service, media_operation_runner = media_runtime_factory()
 
-    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+    media_operation_receipt = submit_import_media(
+        media_runtime_service, media_operation_runner, MediaImportInput(media_type="image", source=build_host_paths(source_file_path))
+    )
 
-    assert receipt.status == "completed", receipt
-    with media.database.open_read_session() as db:
-        stored = db.scalars(select(ManagedFileRecord)).one()
-        assert (stored.managed_file_format, stored.managed_file_bit_depth, stored.managed_file_sample_type) == ("fits", 32, "float32")
-        stored_filename = stored.managed_file_stored_filename
-    asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
-    with fits.open(result) as hdus:
-        actual = hdus[0].data
-        assert actual.dtype.name == "float32"
-        np.testing.assert_array_equal(actual, pixels.astype(np.float32))
-
-
-def test_tiff_palette_is_stored_as_uint16_rgb(tmp_path, make_media):
-    source = tmp_path / "palette.tif"
-    indices = np.array([[0, 1], [2, 3]], dtype=np.uint8)
-    colormap = np.zeros((3, 256), dtype=np.uint16)
-    for index, value in enumerate((0x1234, 0x1235, 0x1236, 0x1237)):
-        colormap[:, index] = [value, value + 0x100, value + 0x200]
-    tifffile.imwrite(source, indices, photometric="palette", colormap=colormap)
-    media, runner = make_media()
-
-    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
-
-    assert receipt.status == "completed", receipt
-    with media.database.open_read_session() as db:
-        stored = db.scalars(select(ManagedFileRecord)).one()
-        assert (stored.image_channel_count, stored.managed_file_bit_depth, stored.managed_file_sample_type) == (3, 16, "uint16")
-        stored_filename = stored.managed_file_stored_filename
-    asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
-    with fits.open(result) as hdus:
-        np.testing.assert_array_equal(hdus[0].data, colormap[:, indices])
+    assert media_operation_receipt.status == "completed", media_operation_receipt
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+        managed_file_record = database_read_session.scalars(select(ManagedFileRecord)).one()
+        assert (
+            managed_file_record.managed_file_format,
+            managed_file_record.managed_file_bit_depth,
+            managed_file_record.managed_file_sample_type,
+        ) == ("fits", 32, "float32")
+        stored_file_name = managed_file_record.managed_file_stored_filename
+    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    stored_product_path = (
+        media_runtime_service.managed_media_paths.resolve_asset_directory("image", media_asset_record.name) / stored_file_name
+    )
+    with fits.open(stored_product_path) as fits_hdu_list:
+        actual_pixel_array = fits_hdu_list[0].data
+        assert actual_pixel_array.dtype.name == "float32"
+        np.testing.assert_array_equal(actual_pixel_array, source_pixel_array.astype(np.float32))
 
 
-def test_16_bit_rgb_png_is_stored_as_uint16(tmp_path, make_media):
-    source = tmp_path / "rgb16.png"
-    pixels = np.array(
+def test_tiff_palette_is_stored_as_uint16_rgb(tmp_path, media_runtime_factory):
+    source_file_path = tmp_path / "palette.tif"
+    pixel_index_grid = np.array([[0, 1], [2, 3]], dtype=np.uint8)
+    palette_color_map = np.zeros((3, 256), dtype=np.uint16)
+    for palette_entry_index, header_card_value in enumerate((0x1234, 0x1235, 0x1236, 0x1237)):
+        palette_color_map[:, palette_entry_index] = [
+            header_card_value,
+            header_card_value + 0x100,
+            header_card_value + 0x200,
+        ]
+    tifffile.imwrite(source_file_path, pixel_index_grid, photometric="palette", colormap=palette_color_map)
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+
+    media_operation_receipt = submit_import_media(
+        media_runtime_service, media_operation_runner, MediaImportInput(media_type="image", source=build_host_paths(source_file_path))
+    )
+
+    assert media_operation_receipt.status == "completed", media_operation_receipt
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+        managed_file_record = database_read_session.scalars(select(ManagedFileRecord)).one()
+        assert (
+            managed_file_record.image_channel_count,
+            managed_file_record.managed_file_bit_depth,
+            managed_file_record.managed_file_sample_type,
+        ) == (3, 16, "uint16")
+        stored_file_name = managed_file_record.managed_file_stored_filename
+    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    stored_product_path = (
+        media_runtime_service.managed_media_paths.resolve_asset_directory("image", media_asset_record.name) / stored_file_name
+    )
+    with fits.open(stored_product_path) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, palette_color_map[:, pixel_index_grid])
+
+
+def test_16_bit_rgb_png_is_stored_as_uint16(tmp_path, media_runtime_factory):
+    source_file_path = tmp_path / "rgb16.png"
+    source_pixel_array = np.array(
         [[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]],
         dtype=np.uint16,
     )
 
-    write_png16(source, 2, pixels)
-    media, runner = make_media()
+    write_png16(source_file_path, 2, source_pixel_array)
+    media_runtime_service, media_operation_runner = media_runtime_factory()
 
-    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
+    media_operation_receipt = submit_import_media(
+        media_runtime_service, media_operation_runner, MediaImportInput(media_type="image", source=build_host_paths(source_file_path))
+    )
 
-    assert receipt.status == "completed", receipt
-    with media.database.open_read_session() as db:
-        stored = db.scalars(select(ManagedFileRecord)).one()
-        assert (stored.image_channel_count, stored.managed_file_bit_depth, stored.managed_file_sample_type) == (3, 16, "uint16")
-        stored_filename = stored.managed_file_stored_filename
-    asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
-    with fits.open(result) as hdus:
-        np.testing.assert_array_equal(hdus[0].data, np.moveaxis(pixels, -1, 0))
-
-
-def inputs(tmp_path):
-    files = []
-    for i in range(4):
-        path = tmp_path / f"{i}.fit"
-        fits.writeto(path, np.full((5, 7), i, dtype="uint16"), header=fits.Header({"OBJECT": "strip"}))
-        files.append(path)
-    return files
-
-
-def test_apng_concurrency_respects_frame_budget(tmp_path, make_media, monkeypatch):
-    frames = np.random.default_rng(42).integers(0, 65536, (16, 8, 8, 3), dtype=np.uint16)
-    files = [tmp_path / f"{i}.png" for i in range(4)]
-    for path in files:
-        path.write_bytes(imagecodecs.apng_encode(frames))
-    settings = RuntimeMediaSettings(conversion_workers=4, conversion_memory_bytes=2 * 4 * frames[0].nbytes)
-    media, runner = make_media(settings)
-    decode = imagecodecs.apng_decode
-    pair = Barrier(2, timeout=5)
-    mappings = []
-
-    def observe(data, *, index):
-        mappings.append(data)
-        pair.wait()
-        assert sum(not mapping.closed for mapping in mappings) <= 2
-        return decode(data, index=index)
-
-    monkeypatch.setattr(imagecodecs, "apng_decode", observe)
-    receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(*files)))
-    assert receipt.created_count == len(files)
-    assert len(mappings) == len(files) and all(mapping.closed for mapping in mappings)
+    assert media_operation_receipt.status == "completed", media_operation_receipt
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+        managed_file_record = database_read_session.scalars(select(ManagedFileRecord)).one()
+        assert (
+            managed_file_record.image_channel_count,
+            managed_file_record.managed_file_bit_depth,
+            managed_file_record.managed_file_sample_type,
+        ) == (3, 16, "uint16")
+        stored_file_name = managed_file_record.managed_file_stored_filename
+    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    stored_product_path = (
+        media_runtime_service.managed_media_paths.resolve_asset_directory("image", media_asset_record.name) / stored_file_name
+    )
+    with fits.open(stored_product_path) as fits_hdu_list:
+        np.testing.assert_array_equal(fits_hdu_list[0].data, np.moveaxis(source_pixel_array, -1, 0))
 
 
-def test_budget_limits_single_and_combined_images(tmp_path, make_media, monkeypatch):
+def create_fits_input_paths(test_directory_path):
+    """Create four small FITS inputs for sequence and budget scenarios.
+
+    Args:
+        test_directory_path: Temporary directory receiving the FITS files.
+    """
+    source_file_paths = []
+    for input_frame_index in range(4):
+        media_file_path = test_directory_path / f"{input_frame_index}.fit"
+        fits.writeto(
+            media_file_path,
+            np.full((5, 7), input_frame_index, dtype="uint16"),
+            header=fits.Header({"OBJECT": "strip"}),
+        )
+        source_file_paths.append(media_file_path)
+    return source_file_paths
+
+
+def test_apng_concurrency_respects_frame_budget(tmp_path, media_runtime_factory, monkeypatch):
+    video_frame_arrays = np.random.default_rng(42).integers(0, 65536, (16, 8, 8, 3), dtype=np.uint16)
+    source_file_paths = [tmp_path / f"{i}.png" for i in range(4)]
+    for media_file_path in source_file_paths:
+        media_file_path.write_bytes(imagecodecs.apng_encode(video_frame_arrays))
+    media_runtime_settings = RuntimeMediaSettings(conversion_workers=4, conversion_memory_bytes=2 * 4 * video_frame_arrays[0].nbytes)
+    media_runtime_service, media_operation_runner = media_runtime_factory(media_runtime_settings)
+    decode_animation_frame = imagecodecs.apng_decode
+    frame_conversion_barrier = Barrier(2, timeout=5)
+    mapped_file_handles = []
+
+    def record_mapped_animation_frame(mapped_apng_bytes, **animation_frame_options):
+        """Record active mmap handles and decode one animation frame.
+
+        Args:
+            mapped_apng_bytes: Read-only mmap containing encoded APNG bytes.
+            animation_frame_options: Keyword arguments forwarded to imagecodecs.
+        """
+        mapped_file_handles.append(mapped_apng_bytes)
+        frame_conversion_barrier.wait()
+        assert sum(not file_mapping_handle.closed for file_mapping_handle in mapped_file_handles) <= 2
+        return decode_animation_frame(
+            mapped_apng_bytes,
+            **animation_frame_options,
+        )
+
+    monkeypatch.setattr(
+        imagecodecs,
+        "apng_decode",
+        record_mapped_animation_frame,
+    )
+    media_operation_receipt = submit_import_media(
+        media_runtime_service, media_operation_runner, MediaImportInput(media_type="image", source=build_host_paths(*source_file_paths))
+    )
+    assert media_operation_receipt.created_count == len(source_file_paths)
+    assert len(mapped_file_handles) == len(source_file_paths) and all(
+        file_mapping_handle.closed for file_mapping_handle in mapped_file_handles
+    )
+
+
+def test_budget_limits_single_and_combined_images(tmp_path, media_runtime_factory, monkeypatch):
     from threading import current_thread
 
-    files = inputs(tmp_path)
-    data = MediaImportInput(media_type="sequence", source=paths(*files))
+    source_file_paths = create_fits_input_paths(tmp_path)
+    media_import_request = MediaImportInput(
+        media_type="sequence",
+        source=build_host_paths(*source_file_paths),
+    )
     # A 5x7 uint16 image is 70 bytes. Four buffers per image permit exactly one slot here.
-    small, _ = make_media(RuntimeMediaSettings(conversion_memory_bytes=279))
-    assert not preview(small, data).allowed
-    media, runner = make_media(RuntimeMediaSettings(conversion_workers=4, conversion_memory_bytes=280))
-    caller = current_thread()
-    original = decoding.convert_to_fits
+    limited_media_runtime, _ = media_runtime_factory(RuntimeMediaSettings(conversion_memory_bytes=279))
+    assert not build_import_preview(limited_media_runtime, media_import_request).allowed
+    media_runtime_service, media_operation_runner = media_runtime_factory(
+        RuntimeMediaSettings(
+            conversion_workers=4,
+            conversion_memory_bytes=280,
+        )
+    )
+    conversion_caller_thread = current_thread()
+    original_convert_to_fits = decoding.convert_to_fits
 
-    def convert(*args, **kwargs):
-        assert current_thread() is caller
-        return original(*args, **kwargs)
+    def convert_on_caller_thread(
+        *operation_call_arguments,
+        **conversion_keyword_options,
+    ):
+        """Assert conversion runs on the caller thread before delegating.
 
-    monkeypatch.setattr(decoding, "convert_to_fits", convert)
-    assert submit(media, runner, data).status == "completed"
+        Args:
+            operation_call_arguments: Positional arguments forwarded to convert_to_fits.
+            conversion_keyword_options: Keyword options forwarded to convert_to_fits.
+        """
+        assert current_thread() is conversion_caller_thread
+        return original_convert_to_fits(
+            *operation_call_arguments,
+            **conversion_keyword_options,
+        )
+
+    monkeypatch.setattr(
+        decoding,
+        "convert_to_fits",
+        convert_on_caller_thread,
+    )
+    assert (
+        submit_import_media(
+            media_runtime_service,
+            media_operation_runner,
+            media_import_request,
+        ).status
+        == "completed"
+    )
 
 
-@pytest.mark.parametrize("extension", ["Thumbnail", "SCI"])
-def test_primary_image_only_with_pixinsight_style_extensions(tmp_path, extension):
-    path = tmp_path / "multiple.fits"
-    pixels = np.arange(24, dtype=np.float32).reshape(4, 6)
-    primary = fits.PrimaryHDU(pixels, header=fits.Header({"CREATOR": "PixInsight"}))
-    thumbnail = fits.ImageHDU(np.zeros((3, 2, 3), np.uint8), name=extension)
-    fits.HDUList([primary, thumbnail, fits.BinTableHDU()]).writeto(path, checksum=True)
-    original = path.read_bytes()
-    plan = decoding.probe(path, "image")
-    assert plan.supported and not plan.warnings
-    _, payload = decoding.convert_to_fits(path, facts=plan.facts, max_decoded_bytes=pixels.nbytes)
-    with fits.open(BytesIO(payload)) as hdus:
-        assert len(hdus) == 1
-        np.testing.assert_array_equal(hdus[0].data, pixels)
-    assert path.read_bytes() == original
+@pytest.mark.parametrize("fits_extension_name", ["Thumbnail", "SCI"])
+def test_primary_image_only_with_pixinsight_style_extensions(tmp_path, fits_extension_name):
+    media_file_path = tmp_path / "multiple.fits"
+    source_pixel_array = np.arange(24, dtype=np.float32).reshape(4, 6)
+    primary_fits_hdu = fits.PrimaryHDU(source_pixel_array, header=fits.Header({"CREATOR": "PixInsight"}))
+    thumbnail_fits_hdu = fits.ImageHDU(np.zeros((3, 2, 3), np.uint8), name=fits_extension_name)
+    fits.HDUList([primary_fits_hdu, thumbnail_fits_hdu, fits.BinTableHDU()]).writeto(media_file_path, checksum=True)
+    original_file_bytes = media_file_path.read_bytes()
+    import_preview_plan = decoding.probe_media_input(media_file_path, "image")
+    assert import_preview_plan.is_media_supported and not import_preview_plan.probe_warning_codes
+    _, converted_payload_bytes = decoding.convert_to_fits(
+        media_file_path, media_probe_facts=import_preview_plan.media_probe_facts, max_decoded_bytes=source_pixel_array.nbytes
+    )
+    with fits.open(BytesIO(converted_payload_bytes)) as fits_hdu_list:
+        assert len(fits_hdu_list) == 1
+        np.testing.assert_array_equal(fits_hdu_list[0].data, source_pixel_array)
+    assert media_file_path.read_bytes() == original_file_bytes
 
 
 @pytest.mark.filterwarnings("error")
 def test_stale_checksum_and_broken_extension_do_not_trigger_verification(tmp_path):
-    path = tmp_path / "stale.fits"
-    pixels = np.arange(15, dtype=np.uint8).reshape(3, 5)
-    fits.writeto(path, pixels, checksum=True)
-    raw = bytearray(path.read_bytes())
-    raw[2880] = pixels[0, 0] = 42
-    path.write_bytes(raw + b"XTENSION" + bytes(2872))
-    plan = decoding.probe(path, "image")
-    assert plan.supported
-    _, payload = decoding.convert_to_fits(path, facts=plan.facts, max_decoded_bytes=pixels.nbytes)
-    np.testing.assert_array_equal(fits.getdata(BytesIO(payload)), pixels)
+    media_file_path = tmp_path / "stale.fits"
+    source_pixel_array = np.arange(15, dtype=np.uint8).reshape(3, 5)
+    fits.writeto(media_file_path, source_pixel_array, checksum=True)
+    raw_media_bytes = bytearray(media_file_path.read_bytes())
+    raw_media_bytes[2880] = source_pixel_array[0, 0] = 42
+    media_file_path.write_bytes(raw_media_bytes + b"XTENSION" + bytes(2872))
+    import_preview_plan = decoding.probe_media_input(media_file_path, "image")
+    assert import_preview_plan.is_media_supported
+    _, converted_payload_bytes = decoding.convert_to_fits(
+        media_file_path, media_probe_facts=import_preview_plan.media_probe_facts, max_decoded_bytes=source_pixel_array.nbytes
+    )
+    np.testing.assert_array_equal(fits.getdata(BytesIO(converted_payload_bytes)), source_pixel_array)
 
 
 def test_empty_primary_is_not_replaced_by_extension(tmp_path):
-    path = tmp_path / "empty.fits"
-    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.ones((4, 6), np.uint8))]).writeto(path)
-    assert decoding.probe(path, "image").blockers == ("fits_primary_image_missing",)
+    media_file_path = tmp_path / "empty.fits"
+    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.ones((4, 6), np.uint8))]).writeto(media_file_path)
+    assert decoding.probe_media_input(media_file_path, "image").probe_blocker_codes == ("fits_primary_image_missing",)
 
 
-@pytest.mark.parametrize("suffix", ["bmp", "webp"])
-def test_lossless_simple_raster(tmp_path, suffix):
+@pytest.mark.parametrize("media_filename_suffix", ["bmp", "webp"])
+def test_lossless_simple_raster(tmp_path, media_filename_suffix):
     from PIL import Image
 
-    source = tmp_path / f"stars.{suffix}"
-    data = np.arange(60, dtype=np.uint8).reshape(4, 5, 3)
-    Image.fromarray(data).save(source, lossless=True)
-    plan = decoding.probe(source, "image")
-    assert plan.supported
-    _, out = decoding.convert_to_fits(source, facts=plan.facts, max_decoded_bytes=1000)
-    np.testing.assert_array_equal(fits.getdata(BytesIO(out)), np.moveaxis(data, -1, 0))
-
-
-def test_out_of_order_append_and_copy(tmp_path, make_media, monkeypatch):
-    media, runner = make_media(RuntimeMediaSettings(conversion_workers=2))
-    sources = inputs(tmp_path)
-    original = decoding.convert_to_fits
-    later = Event()
-
-    def convert(path, **kwargs):
-        if path == sources[0]:
-            assert later.wait(5)
-        result = original(path, **kwargs)
-        if path == sources[1]:
-            later.set()
-        return result
-
-    monkeypatch.setattr(decoding, "convert_to_fits", convert)
-    receipt = submit(media, runner, MediaImportInput(media_type="sequence", source=paths(*sources[:2]), name="Frames"))
-    assert receipt.status == "completed"
-    item = media.assets.get(receipt.created[0].asset_id)
-    appended = submit(
-        media,
-        runner,
-        MediaImportInput(
-            media_type="sequence", source=paths(*sources[2:]), append_to=AppendTarget(asset_id=item.id, expected_version=item.row_version)
-        ),
-        key="more",
+    source_file_path = tmp_path / f"stars.{media_filename_suffix}"
+    source_pixel_array = np.arange(60, dtype=np.uint8).reshape(4, 5, 3)
+    Image.fromarray(source_pixel_array).save(source_file_path, lossless=True)
+    import_preview_plan = decoding.probe_media_input(source_file_path, "image")
+    assert import_preview_plan.is_media_supported
+    _, converted_payload_bytes = decoding.convert_to_fits(
+        source_file_path,
+        media_probe_facts=import_preview_plan.media_probe_facts,
+        max_decoded_bytes=1000,
     )
-    assert appended.status == "completed"
-    with media.database.open_read_session() as db:
-        members = [
-            (f.managed_file_id, f.managed_file_stored_filename)
-            for f in db.scalars(select(ManagedFileRecord).order_by(ManagedFileRecord.managed_file_position))
+    np.testing.assert_array_equal(
+        fits.getdata(BytesIO(converted_payload_bytes)),
+        np.moveaxis(source_pixel_array, -1, 0),
+    )
+
+
+def test_out_of_order_append_and_copy(tmp_path, media_runtime_factory, monkeypatch):
+    media_runtime_service, media_operation_runner = media_runtime_factory(RuntimeMediaSettings(conversion_workers=2))
+    source_file_paths = create_fits_input_paths(tmp_path)
+    original_convert_to_fits = decoding.convert_to_fits
+    second_conversion_event = Event()
+
+    def wait_for_conversion_order(media_input_source, **conversion_keyword_options):
+        """Force the first conversion to wait until the second starts.
+
+        Args:
+            media_input_source: Path or verified stream passed to convert_to_fits.
+            conversion_keyword_options: Keyword options forwarded to convert_to_fits.
+        """
+        media_file_path = media_input_source if isinstance(media_input_source, Path) else Path(media_input_source.name)
+        if media_file_path == source_file_paths[0]:
+            assert second_conversion_event.wait(5)
+        media_conversion_result = original_convert_to_fits(
+            media_input_source,
+            **conversion_keyword_options,
+        )
+        if media_file_path == source_file_paths[1]:
+            second_conversion_event.set()
+        return media_conversion_result
+
+    monkeypatch.setattr(
+        decoding,
+        "convert_to_fits",
+        wait_for_conversion_order,
+    )
+    media_operation_receipt = submit_import_media(
+        media_runtime_service,
+        media_operation_runner,
+        MediaImportInput(
+            media_type="sequence",
+            source=build_host_paths(*source_file_paths[:2]),
+            name="Frames",
+        ),
+    )
+    assert media_operation_receipt.status == "completed"
+    media_item_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    appended_import_receipt = submit_import_media(
+        media_runtime_service,
+        media_operation_runner,
+        MediaImportInput(
+            media_type="sequence",
+            source=build_host_paths(*source_file_paths[2:]),
+            append_to=AppendTarget(
+                asset_id=media_item_record.id,
+                expected_version=media_item_record.row_version,
+            ),
+        ),
+        storage_relative_key="more",
+    )
+    assert appended_import_receipt.status == "completed"
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+        managed_file_members = [
+            (
+                managed_file_record.managed_file_id,
+                managed_file_record.managed_file_stored_filename,
+            )
+            for managed_file_record in database_read_session.scalars(
+                select(ManagedFileRecord).order_by(ManagedFileRecord.managed_file_position)
+            )
         ]
-    assert len(members) == 4
-    directory = media.files.resolve_asset_directory("sequence", item.name)
-    for i, (_, filename) in enumerate(members):
-        assert np.all(fits.getdata(directory / filename) == i)
-    updated = media.assets.get(item.id)
-    monkeypatch.setattr(decoding, "convert_to_fits", lambda *a, **k: pytest.fail("Unexpected conversion"))
-    copy = submit(
-        media,
-        runner,
+    assert len(managed_file_members) == 4
+    test_directory_path = media_runtime_service.managed_media_paths.resolve_asset_directory(
+        "sequence",
+        media_item_record.name,
+    )
+    for stored_frame_index, (_, source_file_name) in enumerate(managed_file_members):
+        assert np.all(fits.getdata(test_directory_path / source_file_name) == stored_frame_index)
+    updated_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_item_record.id)
+    monkeypatch.setattr(
+        decoding,
+        "convert_to_fits",
+        lambda *operation_call_arguments, **conversion_keyword_options: pytest.fail("Unexpected conversion"),
+    )
+    copied_fits_import_receipt = submit_import_media(
+        media_runtime_service,
+        media_operation_runner,
         MediaImportInput(
             media_type="image",
             source=SequenceFrameSource(
-                kind="sequence_frame", asset_id=item.id, expected_version=updated.row_version, file_id=members[0][0]
+                kind="sequence_frame",
+                asset_id=media_item_record.id,
+                expected_version=updated_asset_record.row_version,
+                file_id=managed_file_members[0][0],
             ),
         ),
-        key="copy",
+        storage_relative_key="copy",
     )
-    assert copy.status == "completed"
+    assert copied_fits_import_receipt.status == "completed"
 
 
 @pytest.mark.parametrize(
-    "cancel,kind,expected", [(True, "sequence", "cancelled"), (False, "sequence", "failed"), (False, "image", "partial")]
+    "should_cancel_operation,media_format_kind,expected_import_status",
+    [
+        (True, "sequence", "cancelled"),
+        (False, "sequence", "failed"),
+        (False, "image", "partial"),
+    ],
 )
-def test_interruption(tmp_path, make_media, monkeypatch, cancel, kind, expected):
-    media, runner = make_media()
-    files = inputs(tmp_path)
-    control = OperationControl(Event(), Event())
-    original = decoding.convert_to_fits
+def test_import_interruption_preserves_partial_commits(
+    tmp_path,
+    media_runtime_factory,
+    monkeypatch,
+    should_cancel_operation,
+    media_format_kind,
+    expected_import_status,
+):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    source_file_paths = create_fits_input_paths(tmp_path)
+    operation_control_state = MediaOperationControlState(Event(), Event())
+    original_convert_to_fits = decoding.convert_to_fits
 
-    def fail(path, **kwargs):
-        if path == files[0]:
-            if cancel:
-                control.cancel_requested.set()
+    def wrap_media_conversion(media_input_source, **conversion_keyword_options):
+        """Inject cancellation or failure on the first conversion call.
+
+        Args:
+            media_input_source: Path or verified stream passed to convert_to_fits.
+            conversion_keyword_options: Keyword options forwarded to convert_to_fits.
+        """
+        media_file_path = media_input_source if isinstance(media_input_source, Path) else Path(media_input_source.name)
+        if media_file_path == source_file_paths[0]:
+            if should_cancel_operation:
+                operation_control_state.operation_cancel_event.set()
             else:
                 raise ValueError("Conversion interrupted")
-        return original(path, **kwargs)
+        return original_convert_to_fits(
+            media_input_source,
+            **conversion_keyword_options,
+        )
 
-    monkeypatch.setattr(decoding, "convert_to_fits", fail)
-    receipt = submit(media, runner, MediaImportInput(media_type=kind, source=paths(*files)), control=control)
-    assert receipt.status == expected
-    assert receipt.created_count == (3 if kind == "image" else 0)
-    assert len(list(media.files.library_storage_root.rglob("*.fits"))) == receipt.created_count
-
-
-@pytest.mark.parametrize("dtype", ["uint8", "int8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"])
-def test_clean_fits_copy_preserves_exact_bytes_and_uses_fits_suffix(make_media, tmp_path, monkeypatch, dtype):
-    media, runner = make_media()
-    path = tmp_path / "clean.fit"
-    data = np.arange(15, dtype=dtype).reshape(3, 5)
-    fits.writeto(path, data)
-    assert decoding.probe(path, "image").can_copy_fits
-    monkeypatch.setattr(decoding, "convert_to_fits", lambda *args, **kwargs: pytest.fail("Clean FITS was encoded"))
-    result = submit(media, runner, MediaImportInput(media_type="image", source=paths(path)))
-    assert result.status == "completed"
-    product = media.files.resolve_asset_directory("image", "clean") / "clean.fits"
-    assert product.read_bytes() == path.read_bytes() and not product.samefile(path)
-    with media.database.open_read_session() as session:
-        assert session.scalar(select(ManagedFileRecord)).managed_file_conversion["conversion_method"] == "copy"
-
-
-@pytest.mark.parametrize("field,value", [("OBJECT", "remove"), ("BLANK", 1), ("BSCALE", 2), ("BZERO", 7), ("BAYERPAT", "RGGB")])
-def test_fits_with_nonstructural_cards_or_scaling_requires_conversion(tmp_path, field, value):
-    path = tmp_path / "metadata.fit"
-    hdu = fits.PrimaryHDU(np.ones((3, 7), dtype=np.int16))
-    hdu.header[field] = value
-    hdu.writeto(path)
-    assert not decoding.probe(path, "image").can_copy_fits
+    monkeypatch.setattr(
+        decoding,
+        "convert_to_fits",
+        wrap_media_conversion,
+    )
+    media_operation_receipt = submit_import_media(
+        media_runtime_service,
+        media_operation_runner,
+        MediaImportInput(
+            media_type=media_format_kind,
+            source=build_host_paths(*source_file_paths),
+        ),
+        operation_control_state=operation_control_state,
+    )
+    assert media_operation_receipt.status == expected_import_status
+    assert media_operation_receipt.created_count == (3 if media_format_kind == "image" else 0)
+    assert (
+        len(list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits"))) == media_operation_receipt.created_count
+    )
 
 
-def test_clean_fits_replacement_is_rejected_without_publishing(make_media, tmp_path):
-    media, runner = make_media()
-    path = tmp_path / "clean.fit"
-    fits.writeto(path, np.zeros((3, 7), dtype=np.uint16))
-    plan = preview(media, MediaImportInput(media_type="image", source=paths(path)))
-    assert plan.items[0].action == "copy"
-    op = commit(media, plan.preview_id, "replace-before-copy").operation_id
-    other = tmp_path / "replacement.fit"
-    fits.writeto(other, np.ones((3, 7), dtype=np.uint16))
-    other.replace(path)
-    runner.jobs[op](OperationControl(Event(), Event()))
-    assert import_receipt(media, op).failed_count == 1
-    assert not list(media.files.library_storage_root.rglob("*.fits"))
+@pytest.mark.parametrize(
+    "sample_dtype_name", ["uint8", "int8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"]
+)
+def test_clean_fits_copy_preserves_exact_bytes_and_uses_fits_suffix(media_runtime_factory, tmp_path, monkeypatch, sample_dtype_name):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_file_path = tmp_path / "clean.fit"
+    source_pixel_array = np.arange(15, dtype=sample_dtype_name).reshape(3, 5)
+    fits.writeto(media_file_path, source_pixel_array)
+    assert decoding.probe_media_input(media_file_path, "image").can_copy_fits
+    monkeypatch.setattr(
+        decoding,
+        "convert_to_fits",
+        lambda *operation_call_arguments, **conversion_keyword_options: pytest.fail("Clean FITS was encoded"),
+    )
+    media_operation_receipt = submit_import_media(
+        media_runtime_service,
+        media_operation_runner,
+        MediaImportInput(
+            media_type="image",
+            source=build_host_paths(media_file_path),
+        ),
+    )
+    assert media_operation_receipt.status == "completed"
+    stored_product_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "clean") / "clean.fits"
+    assert stored_product_path.read_bytes() == media_file_path.read_bytes() and not stored_product_path.samefile(media_file_path)
+    with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
+        assert database_read_session.scalar(select(ManagedFileRecord)).managed_file_conversion["conversion_method"] == "copy"
 
 
-def test_reselect_clean_fits_keeps_normalized_filename(make_media, tmp_path):
-    media, _ = make_media()
-    path = tmp_path / "frame.fit"
-    fits.writeto(path, np.ones((3, 7), dtype=np.uint16))
-    first = preview(media, MediaImportInput(media_type="image", source=paths(path)))
-    selection = {"kind": "plan", "preview_id": first.preview_id, "indices": [0]}
-    second = preview(media, MediaImportInput(media_type="image", source=selection))
-    assert first.items[0].stored_filename == second.items[0].stored_filename == "frame.fits"
-    assert second.items[0].action == "copy"
+@pytest.mark.parametrize(
+    "header_card_field,header_card_value", [("OBJECT", "remove"), ("BLANK", 1), ("BSCALE", 2), ("BZERO", 7), ("BAYERPAT", "RGGB")]
+)
+def test_fits_with_nonstructural_cards_or_scaling_requires_conversion(tmp_path, header_card_field, header_card_value):
+    media_file_path = tmp_path / "metadata.fit"
+    fits_hdu_record = fits.PrimaryHDU(np.ones((3, 7), dtype=np.int16))
+    fits_hdu_record.header[header_card_field] = header_card_value
+    fits_hdu_record.writeto(media_file_path)
+    assert not decoding.probe_media_input(media_file_path, "image").can_copy_fits
+
+
+def test_clean_fits_replacement_is_rejected_without_publishing(media_runtime_factory, tmp_path):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    media_file_path = tmp_path / "clean.fit"
+    fits.writeto(media_file_path, np.zeros((3, 7), dtype=np.uint16))
+    import_preview_plan = build_import_preview(
+        media_runtime_service, MediaImportInput(media_type="image", source=build_host_paths(media_file_path))
+    )
+    assert import_preview_plan.items[0].action == "copy"
+    media_operation_record = commit_import_plan(media_runtime_service, import_preview_plan.preview_id, "replace-before-copy").operation_id
+    replacement_file_path = tmp_path / "replacement.fit"
+    fits.writeto(replacement_file_path, np.ones((3, 7), dtype=np.uint16))
+    replacement_file_path.replace(media_file_path)
+    media_operation_runner.media_jobs_by_id[media_operation_record](MediaOperationControlState(Event(), Event()))
+    assert read_import_receipt(media_runtime_service, media_operation_record).failed_count == 1
+    assert not list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits"))
+
+
+def test_reselect_clean_fits_keeps_normalized_filename(media_runtime_factory, tmp_path):
+    media_runtime_service, _ = media_runtime_factory()
+    media_file_path = tmp_path / "frame.fit"
+    fits.writeto(media_file_path, np.ones((3, 7), dtype=np.uint16))
+    first_preview_frame = build_import_preview(
+        media_runtime_service, MediaImportInput(media_type="image", source=build_host_paths(media_file_path))
+    )
+    preview_selection_request = {"kind": "plan", "preview_id": first_preview_frame.preview_id, "indices": [0]}
+    second_preview_frame = build_import_preview(
+        media_runtime_service, MediaImportInput(media_type="image", source=preview_selection_request)
+    )
+    assert first_preview_frame.items[0].stored_filename == second_preview_frame.items[0].stored_filename == "frame.fits"
+    assert second_preview_frame.items[0].action == "copy"
 
 
 def test_extension_hdu_is_not_copied(tmp_path):
-    path = tmp_path / "extra.fits"
-    fits.HDUList([fits.PrimaryHDU(np.zeros((2, 2), dtype=np.uint16)), fits.ImageHDU()]).writeto(path)
-    assert not decoding.probe(path, "image").can_copy_fits
+    media_file_path = tmp_path / "extra.fits"
+    fits.HDUList([fits.PrimaryHDU(np.zeros((2, 2), dtype=np.uint16)), fits.ImageHDU()]).writeto(media_file_path)
+    assert not decoding.probe_media_input(media_file_path, "image").can_copy_fits
 
 
-def test_custom_structural_comment_requires_reencoding(make_media, tmp_path):
-    media, runner = make_media()
-    source = tmp_path / "private.fit"
-    hdu = fits.PrimaryHDU(np.ones((3, 7), dtype=np.int16))
-    hdu.header.comments["SIMPLE"] = "personal metadata"
-    hdu.writeto(source)
-    assert not decoding.probe(source, "image").can_copy_fits
-    result = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
-    assert result.created_count == 1
-    assert b"personal metadata" not in (media.files.resolve_asset_directory("image", "private") / "private.fits").read_bytes()
+def test_custom_structural_comment_requires_reencoding(media_runtime_factory, tmp_path):
+    media_runtime_service, media_operation_runner = media_runtime_factory()
+    source_file_path = tmp_path / "private.fit"
+    fits_hdu_record = fits.PrimaryHDU(np.ones((3, 7), dtype=np.int16))
+    fits_hdu_record.header.comments["SIMPLE"] = "personal metadata"
+    fits_hdu_record.writeto(source_file_path)
+    assert not decoding.probe_media_input(source_file_path, "image").can_copy_fits
+    media_operation_receipt = submit_import_media(
+        media_runtime_service,
+        media_operation_runner,
+        MediaImportInput(
+            media_type="image",
+            source=build_host_paths(source_file_path),
+        ),
+    )
+    assert media_operation_receipt.created_count == 1
+    assert (
+        b"personal metadata"
+        not in (media_runtime_service.managed_media_paths.resolve_asset_directory("image", "private") / "private.fits").read_bytes()
+    )

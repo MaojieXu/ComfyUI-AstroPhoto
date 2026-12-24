@@ -6,7 +6,7 @@ from typing import Any
 
 from comfy_api.latest import io
 
-from ...services.nodes.results import NodeResult
+from ...services.nodes.results import PublishedNodeReference
 
 
 def preview_target(app=None) -> type[io.ComfyNode]:
@@ -27,11 +27,13 @@ def preview_target(app=None) -> type[io.ComfyNode]:
             image = kwargs["image"]
             if app:
                 node, slot = cls.hidden.prompt[cls.hidden.unique_id]["inputs"]["image"]
-                ref = app.node_cache.results.image_ref(kwargs["canvas_id"], str(node), slot, image, formal=False)
-                return io.NodeOutput(ui={"generation": [ref.generation]})
-            ref: NodeResult = image[0] if isinstance(image, tuple) else image
-            if not isinstance(ref, NodeResult) or ref.canvas_id != kwargs["canvas_id"]:
+                ref = app.node_cache.node_result_store.create_native_image_reference(
+                    kwargs["canvas_id"], str(node), slot, image, is_formal_publication=False
+                )
+                return io.NodeOutput(ui={"generation": [ref.result_publication_generation]})
+            ref: PublishedNodeReference = image[0] if isinstance(image, tuple) else image
+            if not isinstance(ref, PublishedNodeReference) or ref.target_canvas_identifier != kwargs["canvas_id"]:
                 raise ValueError("Invalid preview reference")
-            return io.NodeOutput(ui={"generation": [ref.generation]})
+            return io.NodeOutput(ui={"generation": [ref.result_publication_generation]})
 
     return PreviewTarget

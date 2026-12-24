@@ -1,3 +1,5 @@
+"""Integration coverage for upload ownership, expiry, protection, and cleanup."""
+
 from datetime import UTC, datetime, timedelta
 from threading import Event
 
@@ -6,124 +8,178 @@ from sqlalchemy import event
 from tests.support.media import uploaded
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview, revoke_plan
-from astrophoto.services.media.imports.uploads import _cleanup_expired_uploads, release_uploads
-from astrophoto.services.media.receipts import import_receipt, lookup_operation, operation_detail
-from astrophoto.services.media.recovery.startup import recover_startup
-from astrophoto.services.media.runner import OperationControl
-from astrophoto.storage.media import uploads as media_uploads
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview, cancel_import_plan
+from astrophoto.services.media.imports.uploads import _release_expired_media_uploads, release_unclaimed_uploads
+from astrophoto.services.media.receipts import lookup_operation_receipt, read_import_receipt, read_operation_detail
+from astrophoto.services.media.recovery.startup import recover_startup_operations
+from astrophoto.services.media.runner import MediaOperationControlState
+from astrophoto.storage.media import uploads as media_upload_storage
 
 
-def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(make_media, monkeypatch):
-    service, _ = make_media()
-    service.image_demo = True
-    with monkeypatch.context() as patch:
-        syncs = []
-        patch.setattr(media_uploads.os, "fsync", syncs.append)
-        data = uploaded(service, 1)
-        assert not syncs
-        service.image_demo = False
-        uploaded(service, 1)
-        assert len(syncs) == 1
-    restarted, _ = make_media()
-    restarted.image_demo = True
-    assert media_uploads.resolve_upload_path(restarted.files, data.source.items[0].upload_id).exists()
-    with pytest.raises(AstroPhotoError) as error:
-        preview(restarted, data)
-    assert error.value.details["reason"] == "upload_expired_or_unavailable"
+def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(media_runtime_factory, monkeypatch):
+    """Verify that demo upload is session scoped and regular upload stays durable."""
+    library_media_runtime, _ = media_runtime_factory()
+    library_media_runtime.is_image_demo_enabled = True
+    with monkeypatch.context() as test_monkeypatch_scope:
+        recorded_fsync_calls = []
+        test_monkeypatch_scope.setattr(media_upload_storage.os, "fsync", recorded_fsync_calls.append)
+        media_import_request = uploaded(library_media_runtime, 1)
+        assert not recorded_fsync_calls
+        library_media_runtime.is_image_demo_enabled = False
+        uploaded(library_media_runtime, 1)
+        assert len(recorded_fsync_calls) == 1
+    restarted_media_runtime, _ = media_runtime_factory()
+    restarted_media_runtime.is_image_demo_enabled = True
+    assert media_upload_storage.resolve_upload_path(
+        restarted_media_runtime.managed_media_paths, media_import_request.source.items[0].upload_id
+    ).exists()
+    with pytest.raises(AstroPhotoError) as operation_error_payload:
+        build_import_preview(restarted_media_runtime, media_import_request)
+    assert operation_error_payload.value.details["reason"] == "upload_expired_or_unavailable"
 
 
-@pytest.mark.parametrize("count", [1, 8])
-def test_completed_upload_release_queries(make_media, isolated_transaction_manager, monkeypatch, count, fits_probe):
-    service, runner = make_media()
-    data = uploaded(service, count)
-    plan = preview(service, data)
-    accepted = commit(service, plan.preview_id, "upload-series")
-    op = accepted.operation_id
-    assert operation_detail(service, op, caller_scope="workbench").cancellable
-    assert not operation_detail(service, op, caller_scope="agent").cancellable
+@pytest.mark.parametrize("item_record_count", [1, 8])
+def test_completed_upload_release_queries(
+    media_runtime_factory, isolated_transaction_manager, monkeypatch, item_record_count, fixture_fits_probe
+):
+    """Verify that completed upload release queries."""
+    library_media_runtime, media_operation_runner = media_runtime_factory()
+    media_import_request = uploaded(library_media_runtime, item_record_count)
+    import_plan_snapshot = build_import_preview(library_media_runtime, media_import_request)
+    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "upload-series")
+    media_operation_id = accepted_operation_receipt.operation_id
+    assert read_operation_detail(library_media_runtime, media_operation_id, operation_caller_scope="workbench").cancellable
+    assert not read_operation_detail(library_media_runtime, media_operation_id, operation_caller_scope="agent").cancellable
     with pytest.raises(AstroPhotoError):
-        revoke_plan(service, plan.preview_id, caller_scope="workbench")
-    statements = []
+        cancel_import_plan(library_media_runtime, import_plan_snapshot.preview_id, operation_caller_scope="workbench")
+    recorded_sql_statements = []
 
-    def observe(conn, cursor, statement, parameters, context, executemany):
-        if "asset_operation" in statement and statement.startswith("SELECT"):
-            statements.append(statement)
+    def record_database_query(
+        database_sql_connection,
+        observed_database_cursor,
+        executed_sql_statement,
+        statement_sql_parameters,
+        statement_execution_context,
+        is_bulk_execution,
+    ):
+        """Record SELECT statements touching media-operation tables.
 
-    from astrophoto.services.media.imports import commit as commit_module
+        Args:
+            database_sql_connection: SQLAlchemy connection intercepted by the test observer.
+            observed_database_cursor: SQLAlchemy cursor supplied by the query event.
+            executed_sql_statement: SQL statement supplied to the SQLAlchemy event.
+            statement_sql_parameters: Bound parameters supplied to the SQLAlchemy event.
+            statement_execution_context: SQLAlchemy execution context supplied to the event.
+            is_bulk_execution: Whether SQLAlchemy reports executemany execution.
+        """
+        if "asset_operation" in executed_sql_statement and executed_sql_statement.startswith("SELECT"):
+            recorded_sql_statements.append(executed_sql_statement)
 
-    release = commit_module._release_operation_uploads
+    from astrophoto.services.media.imports import commit as import_commit_service
 
-    def measured(runtime, operation_id, upload_ids):
-        event.listen(isolated_transaction_manager._database_read_engine, "before_cursor_execute", observe)
+    upload_release_function = import_commit_service._release_completed_uploads
+
+    def measure_upload_release(media_runtime_service, media_operation_id, browser_upload_ids):
+        """Measure the database reads caused by completed-upload release.
+
+        Args:
+            media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
+            media_operation_id: Identifier of the durable media operation.
+            browser_upload_ids: Set of upload identifiers eligible for cleanup.
+        """
+        event.listen(isolated_transaction_manager._database_read_engine, "before_cursor_execute", record_database_query)
         try:
-            release(runtime, operation_id, upload_ids)
+            upload_release_function(media_runtime_service, media_operation_id, browser_upload_ids)
         finally:
-            event.remove(isolated_transaction_manager._database_read_engine, "before_cursor_execute", observe)
+            event.remove(isolated_transaction_manager._database_read_engine, "before_cursor_execute", record_database_query)
 
-    monkeypatch.setattr(commit_module, "_release_operation_uploads", measured)
-    runner.jobs[op](OperationControl(Event(), Event()))
-    assert len(statements) == 1
-    assert import_receipt(service, op).created_count == count
-    assert not service._uploads
-    assert plan.preview_id not in service._plans
-    assert commit(service, plan.preview_id, "upload-series").operation_id == op
-    result = lookup_operation(service, "import", "upload-series", caller_scope="workbench")
-    assert "request_metadata" not in result.result
+    monkeypatch.setattr(import_commit_service, "_release_completed_uploads", measure_upload_release)
+    media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
+    assert len(recorded_sql_statements) == 1
+    assert read_import_receipt(library_media_runtime, media_operation_id).created_count == item_record_count
+    assert not library_media_runtime._browser_uploads_by_id
+    assert import_plan_snapshot.preview_id not in library_media_runtime._import_plans_by_id
+    assert commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "upload-series").operation_id == media_operation_id
+    operation_result_payload = lookup_operation_receipt(
+        library_media_runtime, "import", "upload-series", operation_caller_scope="workbench"
+    )
+    assert "request_metadata" not in operation_result_payload.result
 
 
-def test_cancel_previews_preserves_shared_upload(make_media, tmp_path, fits_probe):
-    service, _ = make_media()
-    data = uploaded(service, 1)
-    uid = data.source.items[0].upload_id
-    first = preview(service, data)
-    second = preview(service, data)
+def test_cancel_previews_preserves_shared_upload(media_runtime_factory, tmp_path, fixture_fits_probe):
+    """Verify that cancel previews preserves shared upload."""
+    library_media_runtime, _ = media_runtime_factory()
+    media_import_request = uploaded(library_media_runtime, 1)
+    browser_upload_id = media_import_request.source.items[0].upload_id
+    first_import_item = build_import_preview(library_media_runtime, media_import_request)
+    second_import_plan = build_import_preview(library_media_runtime, media_import_request)
     with pytest.raises(AstroPhotoError):
-        revoke_plan(service, first.preview_id, caller_scope="agent")
-    revoke_plan(service, first.preview_id, caller_scope="workbench")
+        cancel_import_plan(library_media_runtime, first_import_item.preview_id, operation_caller_scope="agent")
+    cancel_import_plan(library_media_runtime, first_import_item.preview_id, operation_caller_scope="workbench")
     with pytest.raises(AstroPhotoError):
-        commit(service, first.preview_id, "revoked")
-    release_uploads(service, {uid}, caller_scope="workbench")
-    assert uid in service._uploads
-    revoke_plan(service, second.preview_id, caller_scope="workbench")
-    release_uploads(service, {uid}, caller_scope="workbench")
+        commit_import_plan(library_media_runtime, first_import_item.preview_id, "revoked")
+    release_unclaimed_uploads(library_media_runtime, {browser_upload_id}, operation_caller_scope="workbench")
+    assert browser_upload_id in library_media_runtime._browser_uploads_by_id
+    cancel_import_plan(library_media_runtime, second_import_plan.preview_id, operation_caller_scope="workbench")
+    release_unclaimed_uploads(library_media_runtime, {browser_upload_id}, operation_caller_scope="workbench")
     assert not list(tmp_path.rglob("*.upload"))
 
 
-def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(make_media, isolated_transaction_manager, tmp_path):
-    service, _ = make_media()
-    data = uploaded(service, 8)
-    ids = {item.upload_id for item in data.source.items}
+def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(
+    media_runtime_factory, isolated_transaction_manager, tmp_path
+):
+    """Verify that batch release checks owners before cleanup and reads protection once."""
+    library_media_runtime, _ = media_runtime_factory()
+    media_import_request = uploaded(library_media_runtime, 8)
+    selected_upload_ids = {operation_work_item.upload_id for operation_work_item in media_import_request.source.items}
     with pytest.raises(AstroPhotoError):
-        release_uploads(service, ids, caller_scope="agent")
-    assert set(service._uploads) == ids
-    reads = []
+        release_unclaimed_uploads(library_media_runtime, selected_upload_ids, operation_caller_scope="agent")
+    assert set(library_media_runtime._browser_uploads_by_id) == selected_upload_ids
+    recorded_read_sessions = []
 
-    def observe(connection):
-        reads.append(connection)
+    def record_read_session_start(observed_database_connection):
+        """Record each begin event on the isolated read engine.
 
-    event.listen(isolated_transaction_manager._database_read_engine, "begin", observe)
+        Args:
+            observed_database_connection: SQLAlchemy connection supplied by the SQLAlchemy event.
+        """
+        recorded_read_sessions.append(observed_database_connection)
+
+    event.listen(isolated_transaction_manager._database_read_engine, "begin", record_read_session_start)
     try:
-        release_uploads(service, set(sorted(ids)[:4]), caller_scope="workbench")
-        assert len(reads) == 1 and len(service._uploads) == 4
-        _cleanup_expired_uploads(service, datetime.now(UTC) + timedelta(days=1))
-        assert len(reads) == 2 and not service._uploads
+        release_unclaimed_uploads(
+            library_media_runtime,
+            set(sorted(selected_upload_ids)[:4]),
+            operation_caller_scope="workbench",
+        )
+        assert len(recorded_read_sessions) == 1 and len(library_media_runtime._browser_uploads_by_id) == 4
+        _release_expired_media_uploads(library_media_runtime, datetime.now(UTC) + timedelta(days=1))
+        assert len(recorded_read_sessions) == 2 and not library_media_runtime._browser_uploads_by_id
     finally:
-        event.remove(isolated_transaction_manager._database_read_engine, "begin", observe)
+        event.remove(isolated_transaction_manager._database_read_engine, "begin", record_read_session_start)
     assert not list(tmp_path.rglob("*.upload"))
 
 
-def test_startup_recovery_uses_the_ttl_expired_upload_cutoff(make_media, monkeypatch):
-    service, _runner = make_media()
-    observed = []
+def test_startup_recovery_uses_the_ttl_expired_upload_cutoff(media_runtime_factory, monkeypatch):
+    """Verify that startup recovery uses the ttl expired upload cutoff."""
+    library_media_runtime, media_operation_runner = media_runtime_factory()
+    observed_expiration_cutoffs = []
 
-    def cleanup_expired_uploads(_files, *, expiration_cutoff_time):
-        observed.append(expiration_cutoff_time)
+    def record_expired_upload_cleanup(managed_media_paths, *, expiration_cutoff_time):
+        """Capture the expiry cutoff passed to upload cleanup.
+
+        Args:
+            managed_media_paths: Checked storage path service for the active library.
+            expiration_cutoff_time: Expiry cutoff used by upload cleanup.
+        """
+        observed_expiration_cutoffs.append(expiration_cutoff_time)
         return 0, 0
 
-    monkeypatch.setattr(media_uploads, "remove_expired_uploads", cleanup_expired_uploads)
-    recover_startup(service)
+    monkeypatch.setattr(media_upload_storage, "remove_expired_uploads", record_expired_upload_cleanup)
+    recover_startup_operations(library_media_runtime)
 
-    assert observed
-    assert observed[0] <= datetime.now(UTC) - timedelta(seconds=service.settings.preview_ttl_seconds - 1)
+    assert observed_expiration_cutoffs
+    assert observed_expiration_cutoffs[0] <= datetime.now(UTC) - timedelta(
+        seconds=library_media_runtime.media_runtime_settings.preview_ttl_seconds - 1
+    )

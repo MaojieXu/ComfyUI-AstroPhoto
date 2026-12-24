@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 
 from aiohttp import web
 
-from ..services.media.pixels import PixelFrame
+from ..services.media.pixels import PixelFrameBuffer
 
 
 async def _chunks(data: memoryview) -> AsyncIterator[memoryview]:
@@ -14,15 +14,15 @@ async def _chunks(data: memoryview) -> AsyncIterator[memoryview]:
         yield data[offset : offset + size]
 
 
-def pixel_response(frame: PixelFrame, headers: dict[str, str] | None = None) -> web.Response:
-    data = frame.data
+def pixel_response(frame: PixelFrameBuffer, headers: dict[str, str] | None = None) -> web.Response:
+    data = frame.packed_pixel_bytes
     return web.Response(
         body=_chunks(data) if isinstance(data, memoryview) else data,
         content_type="application/octet-stream",
         headers={
-            "X-AstroPhoto-Width": str(frame.width),
-            "X-AstroPhoto-Height": str(frame.height),
-            "X-AstroPhoto-Channels": str(frame.channels),
+            "X-AstroPhoto-Width": str(frame.image_width_pixels),
+            "X-AstroPhoto-Height": str(frame.image_height_pixels),
+            "X-AstroPhoto-Channels": str(frame.image_channel_count),
             **(headers or {}),
             "Content-Length": str(len(data)),
         },

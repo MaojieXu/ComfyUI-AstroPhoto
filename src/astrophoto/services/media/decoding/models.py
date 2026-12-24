@@ -9,82 +9,122 @@ import numpy as np
 
 from ....domain.assets import AssetMediaType, PixelRepresentation
 
-MediaAction = Literal["copy", "to_fits", "to_npy", "to_ser", "blocked"]
-ImportStatus = Literal["supported", "conditional", "unsupported"]
+type MediaImportActionType = Literal["copy", "to_fits", "to_npy", "to_ser", "blocked"]
+type MediaImportStatusType = Literal["supported", "conditional", "unsupported"]
 
 
 @dataclass(frozen=True, slots=True)
-class MediaFacts:
-    file_format: str
-    size_bytes: int
-    width: int | None
-    height: int | None
-    channels: int | None
-    pixel_representation: PixelRepresentation
-    bit_depth: int | None
-    sample_type: str | None
-    media_properties: dict[str, object]
-    nonstandard_scaling: bool = False
+class MediaProbeFactsRecord:
+    """Store the storage facts measured for one media input."""
+
+    media_file_format: str
+    media_file_size_bytes: int
+    image_width_pixels: int | None
+    image_height_pixels: int | None
+    image_channel_count: int | None
+    pixel_value_representation: PixelRepresentation
+    sample_bit_depth: int | None
+    sample_data_type: str | None
+    media_format_properties: dict[str, object]
+    has_nonstandard_scaling: bool = False
 
     @property
     def estimated_decoded_bytes(self) -> int | None:
-        if self.width is None or self.height is None or self.channels is None or self.bit_depth is None or self.sample_type is None:
+        """Estimate the in-memory pixel bytes required for one decoded image."""
+        if (
+            self.image_width_pixels is None
+            or self.image_height_pixels is None
+            or self.image_channel_count is None
+            or self.sample_bit_depth is None
+            or self.sample_data_type is None
+        ):
             return None
         try:
-            sample_bytes = np.dtype(self.sample_type).itemsize
+            sample_byte_count = np.dtype(self.sample_data_type).itemsize
         except TypeError:
             return None
-        return self.width * self.height * self.channels * max(sample_bytes, (self.bit_depth + 7) // 8)
+        return (
+            self.image_width_pixels
+            * self.image_height_pixels
+            * self.image_channel_count
+            * max(sample_byte_count, (self.sample_bit_depth + 7) // 8)
+        )
 
 
 @dataclass(frozen=True, slots=True)
-class ProbeResult:
-    action: MediaAction
-    source_format: str
-    internal_format: str | None
-    pixel_representation: PixelRepresentation | None
-    source_bit_depth: int | None
-    linearity: str | None
-    media_properties: dict[str, object]
+class MediaProbeResult:
+    """Report whether one media input may enter the managed media flow."""
+
+    import_media_action: MediaImportActionType
+    source_file_format: str
+    internal_file_format: str | None
+    pixel_value_representation: PixelRepresentation | None
+    source_sample_bit_depth: int | None
+    pixel_linearity_mode: str | None
+    media_format_properties: dict[str, object]
     estimated_output_bytes: int | None
-    warnings: tuple[str, ...]
-    blockers: tuple[str, ...]
-    facts: MediaFacts | None
+    probe_warning_codes: tuple[str, ...]
+    probe_blocker_codes: tuple[str, ...]
+    media_probe_facts: MediaProbeFactsRecord | None
     can_copy_fits: bool = False
 
     @property
-    def supported(self) -> bool:
-        return self.action != "blocked" and not self.blockers
+    def is_media_supported(self) -> bool:
+        """Return whether the probe has an action and no blocking reason."""
+        return self.import_media_action != "blocked" and not self.probe_blocker_codes
 
     @property
     def estimated_decoded_bytes(self) -> int | None:
-        return self.facts.estimated_decoded_bytes if self.facts else None
+        """Return the decoded pixel estimate from the recorded media facts."""
+        return self.media_probe_facts.estimated_decoded_bytes if self.media_probe_facts else None
 
 
 @dataclass(frozen=True, slots=True)
-class ConversionResult:
-    facts: MediaFacts
-    conversion: dict[str, object]
+class MediaConversionResult:
+    """Pair converted media facts with their conversion method metadata."""
+
+    media_probe_facts: MediaProbeFactsRecord
+    conversion_metadata_record: dict[str, object]
 
 
 @dataclass(frozen=True, slots=True)
-class DecoderCapability:
-    source_format: str
-    media_type: AssetMediaType
-    probe: bool
-    import_status: ImportStatus
-    internal_format: str | None
-    representations: tuple[str, ...]
-    limitations: tuple[str, ...]
+class MediaDecoderCapabilityRecord:
+    """Describe one decoder format and the operations verified for it."""
+
+    source_file_format: str
+    asset_media_type: AssetMediaType
+    can_probe_media: bool
+    import_support_status: MediaImportStatusType
+    internal_file_format: str | None
+    supported_pixel_representations: tuple[str, ...]
+    media_decoder_limitations: tuple[str, ...]
 
 
 class MediaDecodeError(ValueError):
-    """A media input is malformed or cannot be represented under this contract."""
+    """Report malformed media or a representation rejected by the contract."""
 
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
+    def __init__(self, media_error_code: str) -> None:
+        """Store the stable media decode error code.
+
+        Args:
+            media_error_code: Stable code describing the rejected media condition.
+        """
+        super().__init__(media_error_code)
+        self.media_error_code = media_error_code
 
 
-def blocked(source_format: str, reason: str) -> ProbeResult:
-    return ProbeResult("blocked", source_format, None, None, None, None, {}, None, (), (reason,), None)
+def create_blocked_probe(source_file_format: str, probe_blocker_reason: str) -> MediaProbeResult:
+    """Build a blocked probe for one source format and reason code."""
+    return MediaProbeResult(
+        "blocked",
+        source_file_format,
+        None,
+        None,
+        None,
+        None,
+        {},
+        None,
+        (),
+        (probe_blocker_reason,),
+        None,
+    )

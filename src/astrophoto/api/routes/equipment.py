@@ -23,7 +23,7 @@ def routes() -> list[JsonRoute]:
             body_limit=0,
             query_model=EquipmentListQuery,
             response_model=EquipmentPage,
-            action=lambda ctx, data: require_services(ctx).equipment.list(data.query),
+            action=lambda ctx, data: require_services(ctx).equipment_device_service.list_equipment_profiles(data.query),
         ),
         equipment_route(
             method="POST",
@@ -32,7 +32,7 @@ def routes() -> list[JsonRoute]:
             body_required=True,
             response_model=EquipmentDetail,
             status=201,
-            action=lambda ctx, data: require_services(ctx).equipment.create(data.body),
+            action=lambda ctx, data: require_services(ctx).equipment_device_service.create_equipment_profile(data.body),
         ),
         equipment_route(
             method="GET",
@@ -40,7 +40,7 @@ def routes() -> list[JsonRoute]:
             body_limit=0,
             path_model=IdPath,
             response_model=EquipmentDetail,
-            action=lambda ctx, data: require_services(ctx).equipment.get(data.path.id),
+            action=lambda ctx, data: require_services(ctx).equipment_device_service.get_equipment_profile(data.path.id),
         ),
         equipment_route(
             method="PATCH",
@@ -49,7 +49,7 @@ def routes() -> list[JsonRoute]:
             body_model=EquipmentPatch,
             body_required=True,
             response_model=EquipmentDetail,
-            action=lambda ctx, data: require_services(ctx).equipment.update(data.path.id, data.body),
+            action=lambda ctx, data: require_services(ctx).equipment_device_service.update_equipment_profile(data.path.id, data.body),
         ),
         equipment_route(
             method="GET",
@@ -58,7 +58,7 @@ def routes() -> list[JsonRoute]:
             path_model=IdPath,
             query_model=EquipmentUsageQuery,
             response_model=UsagePage,
-            action=lambda ctx, data: require_services(ctx).equipment.usage(data.path.id, data.query),
+            action=lambda ctx, data: require_services(ctx).equipment_device_service.list_equipment_usage(data.path.id, data.query),
         ),
         equipment_route(
             method="GET",
@@ -66,7 +66,7 @@ def routes() -> list[JsonRoute]:
             body_limit=0,
             path_model=IdPath,
             response_model=DeletionImpact,
-            action=lambda ctx, data: require_services(ctx).equipment.deletion_impact(data.path.id),
+            action=lambda ctx, data: require_services(ctx).equipment_device_service.read_equipment_deletion_impact(data.path.id),
         ),
         equipment_route(
             method="DELETE",
@@ -76,6 +76,6 @@ def routes() -> list[JsonRoute]:
             body_required=True,
             response_model=None,
             status=204,
-            action=lambda ctx, data: require_services(ctx).equipment.delete(data.path.id, data.body),
+            action=lambda ctx, data: require_services(ctx).equipment_device_service.delete_equipment_profile(data.path.id, data.body),
         ),
     ]

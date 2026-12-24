@@ -4,8 +4,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy.orm import Session, load_only
 
 from ...domain.operations import (
     MediaOperationKind,
@@ -228,6 +228,79 @@ def find_media_operation_by_preview(
         MediaOperationRecord.media_operation_preview_id == preview_resource_id,
     )
     return database_read_session.scalar(operation_lookup_statement)
+
+
+def list_recovery_operations(
+    database_read_session: Session, *, after_operation_id: int, maximum_item_count: int
+) -> list[tuple[int, MediaOperationKind]]:
+    """Page through interrupted work without dashboard counts or receipt payloads.
+
+    Args:
+        database_read_session: Read snapshot owned by startup recovery.
+        after_operation_id: Exclusive operation identifier, initially zero.
+        maximum_item_count: Upper bound for this recovery page.
+    """
+    recovery_operation_query = (
+        select(MediaOperationRecord.media_operation_id, MediaOperationRecord.media_operation_kind)
+        .where(
+            MediaOperationRecord.media_operation_id > after_operation_id,
+            or_(
+                MediaOperationRecord.media_operation_status.in_(_ACTIVE_OPERATION_STATUSES),
+                MediaOperationRecord.is_cleanup_pending.is_(True),
+                and_(
+                    MediaOperationRecord.media_operation_status == "unconfirmed",
+                    MediaOperationRecord.media_operation_kind.in_(("import", "delete", "delete_frame", "repair")),
+                ),
+            ),
+        )
+        .order_by(MediaOperationRecord.media_operation_id)
+        .limit(maximum_item_count)
+    )
+    return [
+        (recovery_operation_id, recovery_operation_kind)
+        for recovery_operation_id, recovery_operation_kind in database_read_session.execute(recovery_operation_query)
+    ]
+
+
+def list_pending_import_items(database_read_session: Session) -> list[tuple[MediaOperationRecord, MediaOperationItemRecord]]:
+    """Group incomplete imports with their source items for upload ownership checks.
+
+    Args:
+        database_read_session: Snapshot shared by operation state and item results.
+    """
+    # A sibling without an upload may decide whether the entire unit can be retried.
+    uploaded_unit_keys = select(MediaOperationItemRecord.media_operation_id, MediaOperationItemRecord.operation_unit_index).where(
+        MediaOperationItemRecord.media_operation_item_intent["upload_key"].as_string().is_not(None)
+    )
+    pending_import_query = (
+        select(MediaOperationRecord, MediaOperationItemRecord)
+        .join(MediaOperationItemRecord, MediaOperationRecord.media_operation_id == MediaOperationItemRecord.media_operation_id)
+        .options(
+            load_only(
+                MediaOperationRecord.media_operation_kind,
+                MediaOperationRecord.media_operation_status,
+                MediaOperationRecord.is_cleanup_pending,
+                MediaOperationRecord.media_operation_receipt,
+                MediaOperationRecord.media_operation_error,
+            ),
+            load_only(
+                MediaOperationItemRecord.operation_unit_index,
+                MediaOperationItemRecord.media_operation_item_intent,
+                MediaOperationItemRecord.operation_item_receipt,
+                MediaOperationItemRecord.media_operation_item_error,
+            ),
+        )
+        .where(
+            MediaOperationRecord.media_operation_kind == "import",
+            MediaOperationRecord.media_operation_status != "completed",
+            tuple_(MediaOperationItemRecord.media_operation_id, MediaOperationItemRecord.operation_unit_index).in_(uploaded_unit_keys),
+        )
+        .order_by(MediaOperationRecord.media_operation_id, MediaOperationItemRecord.operation_item_index)
+    )
+    return [
+        (pending_import_record, pending_item_record)
+        for pending_import_record, pending_item_record in database_read_session.execute(pending_import_query)
+    ]
 
 
 def list_media_operations(

@@ -8,7 +8,7 @@ from .discovery import Catalog, Operation
 
 if TYPE_CHECKING:
     from ..app import Application
-    from ..services import Services
+    from ..services import LibraryServiceRegistry
 
 
 class Domain(Protocol):
@@ -17,10 +17,10 @@ class Domain(Protocol):
     CATEGORY: str
     DESCRIPTION: str
 
-    def operations(self, app: "Application[Services]") -> Sequence[Operation[InputModel]]: ...
+    def operations(self, app: "Application[LibraryServiceRegistry]") -> Sequence[Operation[InputModel]]: ...
 
 
-def assemble(app: "Application[Services]", domains: Iterable[Domain]) -> Catalog:
+def assemble(app: "Application[LibraryServiceRegistry]", domains: Iterable[Domain]) -> Catalog:
     categories: dict[str, str] = {}
     operations: list[Operation[InputModel]] = []
     for domain in domains:
@@ -35,7 +35,7 @@ def assemble(app: "Application[Services]", domains: Iterable[Domain]) -> Catalog
     return Catalog(categories, operations, instance=lambda: app.storage.library_instance_identifier)
 
 
-def build_catalog(app: "Application[Services]") -> Catalog:
+def build_catalog(app: "Application[LibraryServiceRegistry]") -> Catalog:
     if not app.production_services:
         return assemble(app, ())
     from .operations import assets, equipment, node_preview, workflow

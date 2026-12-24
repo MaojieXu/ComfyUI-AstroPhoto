@@ -23,12 +23,12 @@ from tests.performance.support.runtime import InlineRunner
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import ManagedFileRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto.services.assets import AssetService, AssetTokens
-from astrophoto.services.media import MediaRuntime
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.receipts import import_receipt
-from astrophoto.services.media.runner import OperationControl
+from astrophoto.services.assets import AssetLibraryService, AssetTokenManager
+from astrophoto.services.media import MediaLibraryService
+from astrophoto.services.media.imports.commit import commit_import_plan
+from astrophoto.services.media.imports.preview import build_import_preview
+from astrophoto.services.media.receipts import read_import_receipt
+from astrophoto.services.media.runner import MediaOperationControlState
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.media import ManagedMediaPaths
 
@@ -172,17 +172,17 @@ def run_ser_import_benchmark(
     benchmark_storage_root.mkdir()
     managed_media_files = ManagedMediaPaths(LibraryStorageLayout(benchmark_storage_root))
     inline_import_runner = InlineRunner(benchmark_database_manager, RuntimeMediaSettings())
-    media_runtime_service = MediaRuntime(
-        database=benchmark_database_manager,
-        assets=AssetService(
+    media_runtime_service = MediaLibraryService(
+        database_transaction_manager=benchmark_database_manager,
+        asset_record_service=AssetLibraryService(
             benchmark_database_manager,
-            AssetTokens("test", "bench"),
+            AssetTokenManager("test", "bench"),
             managed_media_files,
         ),
-        files=managed_media_files,
-        runner=inline_import_runner,
-        settings=inline_import_runner.settings,
-        runtime_id="test",
+        managed_media_paths=managed_media_files,
+        media_operation_runner=inline_import_runner,
+        media_runtime_settings=inline_import_runner.settings,
+        application_runtime_id="test",
     )
     import_media_request = MediaImportInput(
         media_type="video",
@@ -198,22 +198,24 @@ def run_ser_import_benchmark(
             initial_cpu_seconds = time.process_time()
             benchmark_start_seconds = time.perf_counter()
             with video_import_profile.measure_span_duration("preview"):
-                import_preview_plan = preview(media_runtime_service, import_media_request)
+                import_preview_plan = build_import_preview(media_runtime_service, import_media_request)
                 assert import_preview_plan.allowed and import_preview_plan.items[0].action == "to_ser", import_preview_plan.blockers
             with video_import_profile.measure_span_duration("submit"):
-                submitted_operation_id = commit(
+                submitted_operation_id = commit_import_plan(
                     media_runtime_service,
                     import_preview_plan.preview_id,
                     "benchmark",
                 ).operation_id
             with video_import_profile.measure_span_duration("execute"):
-                inline_import_runner.jobs[submitted_operation_id](OperationControl(Event(), Event()))
+                inline_import_runner.jobs[submitted_operation_id](MediaOperationControlState(Event(), Event()))
             with video_import_profile.measure_span_duration("receipt"):
-                imported_receipt_record = import_receipt(media_runtime_service, submitted_operation_id)
+                imported_receipt_record = read_import_receipt(media_runtime_service, submitted_operation_id)
                 assert imported_receipt_record.status == "completed" and imported_receipt_record.created_count == 1, repr(
                     imported_receipt_record
                 )[:500]
-                created_asset_detail = media_runtime_service.assets.get(imported_receipt_record.created[0].asset_id)
+                created_asset_detail = media_runtime_service.asset_record_service.read_asset_detail(
+                    imported_receipt_record.created[0].asset_id
+                )
                 assert created_asset_detail.file_count == 1 and created_asset_detail.media_type == "video"
             elapsed_benchmark_seconds = time.perf_counter() - benchmark_start_seconds
             elapsed_cpu_seconds = time.process_time() - initial_cpu_seconds

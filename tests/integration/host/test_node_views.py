@@ -8,8 +8,8 @@ from tests.support.nodes.geometry import geometry_examples
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.host.nodes.views import receipt, view_schema
 from astrophoto.nodes import register
-from astrophoto.services.nodes.execution import execute_node
-from astrophoto.services.nodes.results import NodeResults
+from astrophoto.services.nodes.execution import run_node_operation
+from astrophoto.services.nodes.results import NodeResultStore
 
 
 def test_component_projection_preserves_directions_and_field_names():
@@ -30,25 +30,25 @@ def test_component_projection_preserves_directions_and_field_names():
 
 def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
     source, _, batch = register(examples)
-    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
+    results = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     for i, entry in enumerate((source, batch), 1):
         path = tmp_path / str(i)
         path.mkdir()
-        results.attach(1, str(i), path, entry.node.node_id)
-    first = execute_node(source, results, 1, "1", {}, False)
+        results.attach_node_cache(1, str(i), path, entry.node.node_id)
+    first = run_node_operation(source, results, 1, "1", {}, False)
     assert receipt(source, results, first, {})["ports"][1]["count"] == 2
-    supplied = {"image": first.output(frames), "astrophoto_frame": 1, "astrophoto_preview": True, "factor": 4}
-    output = execute_node(batch, results, 1, "2", supplied, True)
+    supplied = {"image": first.resolve_output_port(frames), "astrophoto_frame": 1, "astrophoto_preview": True, "factor": 4}
+    output = run_node_operation(batch, results, 1, "2", supplied, True)
     data = receipt(batch, results, output, supplied)
     assert data["ports"] == [{"id": "result", "count": 2, "sequence": True, "frame": 1}]
-    assert data["parents"] == {"image": ["1", first.refs[0].generation, "frames"]}
+    assert data["parents"] == {"image": ["1", first.execution_result_references[0].result_publication_generation, "frames"]}
     assert data["parameters"] == {"factor": 4}
     assert data["trial"] and data["kind"] == "preview"
-    assert data["generation"] == output.refs[0].generation
-    assert output.refs[0].port == "result.1"
+    assert data["generation"] == output.execution_result_references[0].result_publication_generation
+    assert output.execution_result_references[0].output_port_identifier == "result.1"
     assert str(tmp_path) not in str(data)
-    full = execute_node(batch, results, 1, "2", supplied, False)
-    assert len(full.refs) == 2
-    hit = execute_node(batch, results, 1, "2", supplied, True)
+    full = run_node_operation(batch, results, 1, "2", supplied, False)
+    assert len(full.execution_result_references) == 2
+    hit = run_node_operation(batch, results, 1, "2", supplied, True)
     assert hit == full
     assert receipt(batch, results, hit, supplied)["ports"] == [{"id": "result", "count": 2, "sequence": True}]

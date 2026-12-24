@@ -123,7 +123,7 @@ path = 'C:\Siril\bin\siril-cli.exe'
 
 import_checkpoint_files（默认 64）控制新建、追加和库内复制的批次大小，不决定解码并发数。追加在文件操作前后分别登记意图与结果，整组共同提交。视频按首帧探测，执行时逐帧核对结构，不设无效的探测数量开关。
 
-[RuntimeMediaSettings](../../src/astrophoto/core/config/system.py) 由 RuntimeAppSettings.effective_media_settings 注入任务运行器和 MediaRuntime。max_workers 管理业务任务，默认 1。conversion_workers 管理单批图像转换窗口，默认 4，最大 8。多个业务任务按 max_workers 分摊并行名额，至少串行处理一张。单张直接在当前后台线程执行。
+[RuntimeMediaSettings](../../src/astrophoto/core/config/system.py) 由 RuntimeAppSettings.effective_media_settings 注入任务运行器和 MediaLibraryService。max_workers 管理业务任务，默认 1。conversion_workers 管理单批图像转换窗口，默认 4，最大 8。多个业务任务按 max_workers 分摊并行名额，至少串行处理一张。单张直接在当前后台线程执行。
 
 conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor（默认 4）分摊，以批内最大解码尺寸计算同时驻留的图像数。max_decoded_bytes 默认 512 MiB，预检同时检查单张和分摊预算。该预算是工作集估算，不能当作进程 RSS 硬上限。max_upload_bytes 限制上传，FITS 暂存按实际编码长度写入。公开范围见下节。
 

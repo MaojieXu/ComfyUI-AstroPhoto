@@ -1,6 +1,5 @@
 import asyncio
 from collections.abc import Callable
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -8,27 +7,30 @@ from astropy.io import fits
 from numpy.typing import NDArray
 from tests.support.application import INSTANCE, LOCAL, RUNTIME
 from tests.support.http import client_for
+from tests.support.nodes.canvas import build_node_reference_payload
 
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE
 from astrophoto.app import Application
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
-from astrophoto.services import Services
-from astrophoto.services.nodes.cache import CacheNode, CanvasSnapshot
-from astrophoto.services.nodes.results import Kind, NodeResult, NodeResults, ResultInfo
+from astrophoto.services import LibraryServiceRegistry
+from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord
+from astrophoto.services.nodes.results import NodePublicationKind, NodeResultStore, PublishedNodeReference, PublishedResultMetadata
 
 _PATH = "/nodes/render"
 _write_fits: Callable[[Path, NDArray[np.float32]], None] = fits.writeto
 
 
-def _publish(results: NodeResults, canvas: int, kind: Kind, data: NDArray[np.float32], info: ResultInfo | None = None) -> NodeResult:
+def _publish(
+    results: NodeResultStore, canvas: int, kind: NodePublicationKind, data: NDArray[np.float32], info: PublishedResultMetadata | None = None
+) -> PublishedNodeReference:
     """Publish a renderable fixture to the node result store."""
-    info = ResultInfo() if info is None else info
-    with results.begin(canvas, "1", kind, (), 0, node_type="Registered") as run:
-        _write_fits(run.work.allocate_output_file_path("image.2", "result.fits"), data)
-        run.metadata["image.2"] = info
-    return run.ref("image.2")
+    info = PublishedResultMetadata() if info is None else info
+    with results.begin_result_stage(canvas, "1", kind, (), 0, registered_node_type="Registered") as run:
+        _write_fits(run.staged_result_store.allocate_output_file_path("image.2", "result.fits"), data)
+        run.result_metadata_by_port["image.2"] = info
+    return run.create_node_reference("image.2")
 
 
 def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
@@ -37,23 +39,33 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
         settings = RuntimeAppSettings(
             data_home=tmp_path, runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0))
         )
-        app = Application[Services](settings, trusted_local=True)
+        app = Application[LibraryServiceRegistry](settings, trusted_local=True)
         app.node_types = frozenset({"Registered"})
         await app.start()
         try:
             cache = app.node_cache
-            scope = cache.sync(CanvasSnapshot(canvas="Render", nodes=[CacheNode(id="1", name="Image", type="Registered")]))
-            assert scope.canvas_id is not None
-            canvas = scope.canvas_id
+            scope = cache.sync_canvas_cache(
+                CanvasCacheSnapshotRecord(canvas="Render", nodes=[CanvasCacheNodeRecord(id="1", name="Image", type="Registered")])
+            )
+            assert scope.scope_canvas_identifier is not None
+            canvas = scope.scope_canvas_identifier
             data = np.arange(1200 * 600, dtype=np.float32).reshape(600, 1200)
-            baseline = _publish(cache.results, canvas, "output", np.stack([data, data, data]))
+            baseline = _publish(cache.node_result_store, canvas, "output", np.stack([data, data, data]))
             source = _publish(
-                cache.results, canvas, "preview", data, ResultInfo(original_size=(1200, 600), placement=(3, 5, 1200, 600), frame_count=3)
+                cache.node_result_store,
+                canvas,
+                "preview",
+                data,
+                PublishedResultMetadata(
+                    original_pixel_dimensions=(1200, 600), output_placement_rect=(3, 5, 1200, 600), member_frame_count=3
+                ),
             )
             instance = app.storage.library_instance_identifier
             assert instance is not None
             headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: instance}
-            payload = {"source": asdict(source), "baseline": asdict(baseline), "mode": "normal", "linked": True}
+            source_reference_payload = build_node_reference_payload(source)
+            baseline_reference_payload = build_node_reference_payload(baseline)
+            payload = {"source": source_reference_payload, "baseline": baseline_reference_payload, "mode": "normal", "linked": True}
             async with client_for(*build_routes(app, groups=("canvas_cache",)), runtime=app.runtime) as http:
                 async with http.post(BASE + _PATH, headers=headers, json=payload) as response:
                     assert response.status == 200, await response.text()
@@ -74,7 +86,7 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     image = np.frombuffer(body, dtype="<u2").reshape(600, 1200)
                     assert image[0, 0] > image[-1, 0]
 
-                mono_payload = {"source": asdict(source), "mode": "none", "linked": True}
+                mono_payload = {"source": source_reference_payload, "mode": "none", "linked": True}
                 async with http.post(BASE + _PATH, headers=headers, json=mono_payload) as response:
                     assert response.status == 200, await response.text()
                     assert response.headers["Content-Type"] == "application/octet-stream"
@@ -93,7 +105,7 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     assert image[-1, 0] == 0
                     np.testing.assert_array_equal(image[-1, 1:], 65535)
 
-                formal_payload = {"source": asdict(baseline), "mode": "none", "linked": False}
+                formal_payload = {"source": baseline_reference_payload, "mode": "none", "linked": False}
                 async with http.post(BASE + _PATH, headers=headers, json=formal_payload) as response:
                     assert response.status == 200, await response.text()
                     assert response.headers["Content-Type"] == "application/octet-stream"
@@ -122,16 +134,22 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     (_PATH, {**LOCAL, "Sec-Fetch-Site": "same-origin"}, payload, 422, "INVALID_REQUEST"),
                     (_PATH + "?edge=2", headers, payload, 422, "INVALID_REQUEST"),
                     (_PATH, headers, {**payload, "linked": 1}, 422, "INVALID_REQUEST"),
-                    (_PATH, headers, {**payload, "baseline": {**asdict(baseline), "canvas_id": canvas + 1}}, 422, "INVALID_REQUEST"),
-                    (_PATH, headers, {**payload, "source": {**asdict(source), "port": "image.0"}}, 404, "RESOURCE_NOT_FOUND"),
-                    (_PATH, headers, {**payload, "baseline": {**asdict(baseline), "port": "missing"}}, 404, "RESOURCE_NOT_FOUND"),
+                    (
+                        _PATH,
+                        headers,
+                        {**payload, "baseline": {**baseline_reference_payload, "canvas_id": canvas + 1}},
+                        422,
+                        "INVALID_REQUEST",
+                    ),
+                    (_PATH, headers, {**payload, "source": {**source_reference_payload, "port": "image.0"}}, 404, "RESOURCE_NOT_FOUND"),
+                    (_PATH, headers, {**payload, "baseline": {**baseline_reference_payload, "port": "missing"}}, 404, "RESOURCE_NOT_FOUND"),
                 ]:
                     async with http.post(BASE + path, headers=target, json=body) as response:
                         assert response.status == status, await response.text()
                         assert response.headers["X-AstroPhoto-Error-Code"] == code
 
-                with cache.results.acquire(source, formal=False) as previous:
-                    _publish(cache.results, canvas, "preview", data)
+                with cache.node_result_store.acquire_result_path(source, is_formal_lease=False) as previous:
+                    _publish(cache.node_result_store, canvas, "preview", data)
                     assert previous.is_file()
                     async with http.post(BASE + _PATH, headers=headers, json=payload) as response:
                         assert response.status == 404, await response.text()

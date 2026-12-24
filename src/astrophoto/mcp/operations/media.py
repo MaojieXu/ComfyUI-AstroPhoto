@@ -43,20 +43,20 @@ from ...schemas.media import (
     SequenceFrameSource,
     SourcePath,
 )
-from ...services import Services
+from ...services import LibraryServiceRegistry
 from ...services.assets.equipment import resolve_equipment_names
-from ...services.media.access import capabilities
-from ...services.media.exports.export import export_asset, export_destination
-from ...services.media.exports.verification import verify_export
-from ...services.media.imports.commit import commit
-from ...services.media.imports.preview import preview, read_plan
-from ...services.media.imports.retry import retry_import
-from ...services.media.operations import cancel
+from ...services.media.access import list_media_capabilities
+from ...services.media.exports.export import create_export_destination, schedule_asset_export
+from ...services.media.exports.verification import verify_export_operation
+from ...services.media.imports.commit import commit_import_plan
+from ...services.media.imports.preview import build_import_preview, read_import_plan
+from ...services.media.imports.retry import retry_import_operation
+from ...services.media.operations import cancel_media_operation
 from ...services.media.receipts import (
-    lookup_operation,
-    lookup_operation_by_preview,
-    operation_page,
-    operation_receipt,
+    list_operation_receipts,
+    lookup_operation_receipt,
+    lookup_preview_operation,
+    read_operation_receipt,
 )
 from ..discovery import Operation, validate
 from .assets_inputs import AssetExportArguments
@@ -160,7 +160,7 @@ class FlatMediaImportInput(InputModel):
                 raise ValueError(f"Provide {field} or {field}_id, not both")
         return self
 
-    def to_shared(self, services: Services) -> MediaImportInput:
+    def to_shared(self, services: LibraryServiceRegistry) -> MediaImportInput:
         if self.paths is not None:
             source = validate(HostPathsSource, {"kind": "host_paths", "paths": self.paths})
         elif self.directory is not None:
@@ -188,11 +188,11 @@ class FlatMediaImportInput(InputModel):
             exclude_unset=True,
         )
         resolved = resolve_equipment_names(
-            services.assets.database,
-            camera=self.camera,
-            primary_optics=self.primary_optics,
-            equipment_setup=self.equipment_setup,
-            filters=self.filter,
+            services.asset_record_service.database_transaction_manager,
+            camera_profile_name=self.camera,
+            primary_optics_name=self.primary_optics,
+            equipment_setup_name=self.equipment_setup,
+            filter_profile_names=self.filter,
         )
         fields.update(resolved)
         fields["source"] = source
@@ -200,7 +200,7 @@ class FlatMediaImportInput(InputModel):
 
 
 def media_operations(
-    app: "Application[Services]",
+    app: "Application[LibraryServiceRegistry]",
     *,
     visible: Callable[[], bool] = lambda: True,
     can_read: Callable[[], bool] = lambda: True,
@@ -224,8 +224,14 @@ def media_operations(
             allowed=lambda: app.runtime.trusted_local and permit(),
         )
 
-    def get_operation(services: Services, data: OperationGetInput):
-        return operation_receipt(services.media, data.operation_id, after=data.after, limit=data.limit, caller_scope="agent")
+    def get_operation(services: LibraryServiceRegistry, data: OperationGetInput):
+        return read_operation_receipt(
+            services.library_media_runtime,
+            data.operation_id,
+            after_page_cursor=data.after,
+            maximum_item_count=data.limit,
+            operation_caller_scope="agent",
+        )
 
     return [
         op(
@@ -233,7 +239,7 @@ def media_operations(
             "Read supported media probing and import capabilities.",
             Empty,
             MediaCapabilities,
-            lambda s, _: capabilities(s.media),
+            lambda s, _: list_media_capabilities(),
             read_only=True,
         ),
         op(
@@ -241,7 +247,7 @@ def media_operations(
             "Check selected sources. For replacement, bind retry_for to one failed operation_id and unit_index. Review ignored data and order before submitting.",
             FlatMediaImportInput,
             ImportPlan,
-            lambda s, d: preview(s.media, d.to_shared(s), caller_scope="agent"),
+            lambda s, d: build_import_preview(s.library_media_runtime, d.to_shared(s), operation_caller_scope="agent"),
             read_only=False,
         ),
         op(
@@ -249,7 +255,13 @@ def media_operations(
             "Refresh or page an import preview by preview ID.",
             PlanReadInput,
             ImportPlan,
-            lambda s, d: read_plan(s.media, d.preview_id, after=d.after, limit=d.limit, caller_scope="agent"),
+            lambda s, d: read_import_plan(
+                s.library_media_runtime,
+                d.preview_id,
+                operation_page_cursor=d.after,
+                maximum_page_import_item_count=d.limit,
+                operation_caller_scope="agent",
+            ),
             read_only=True,
         ),
         op(
@@ -257,7 +269,7 @@ def media_operations(
             "Submit a ready import preview.",
             McpImportCommitInput,
             AcceptedOperation,
-            lambda s, d: commit(s.media, d.preview_id, str(uuid4()), caller_scope="agent"),
+            lambda s, d: commit_import_plan(s.library_media_runtime, d.preview_id, str(uuid4()), operation_caller_scope="agent"),
             read_only=False,
         ),
         op(
@@ -265,7 +277,7 @@ def media_operations(
             "Retry unfinished units. For a changed source use a preview bound to one failed unit, after the user confirms the replacement.",
             RetryImportArguments,
             AcceptedOperation,
-            lambda s, d: retry_import(s.media, d.operation_id, d, caller_scope="agent"),
+            lambda s, d: retry_import_operation(s.library_media_runtime, d.operation_id, d, operation_caller_scope="agent"),
             read_only=False,
         ),
         op(
@@ -273,7 +285,7 @@ def media_operations(
             "List media operations by kind and state view.",
             OperationListQuery,
             OperationPage,
-            lambda s, d: operation_page(s.media, d, caller_scope="agent"),
+            lambda s, d: list_operation_receipts(s.library_media_runtime, d, operation_caller_scope="agent"),
             read_only=True,
         ),
         op(
@@ -290,9 +302,9 @@ def media_operations(
             McpOperationLookupInput,
             OperationDetail,
             lambda s, d: (
-                lookup_operation_by_preview(s.media, d.preview_id, caller_scope="agent")
+                lookup_preview_operation(s.library_media_runtime, d.preview_id, operation_caller_scope="agent")
                 if d.preview_id is not None
-                else lookup_operation(s.media, d.kind, d.idempotency_key, caller_scope="agent")
+                else lookup_operation_receipt(s.library_media_runtime, d.kind, d.idempotency_key, operation_caller_scope="agent")
             ),
             read_only=True,
         ),
@@ -301,7 +313,7 @@ def media_operations(
             "Request cancellation of an active import or export.",
             OperationCancelInput,
             CancelReceipt,
-            lambda s, d: cancel(s.media, d.operation_id, caller_scope="agent"),
+            lambda s, d: cancel_media_operation(s.library_media_runtime, d.operation_id, operation_caller_scope="agent"),
             read_only=False,
         ),
         op(
@@ -309,7 +321,7 @@ def media_operations(
             "Authorize only the export directory explicitly supplied by the user in this request. The result contains no path.",
             ExportDestinationInput,
             ExportDestination,
-            lambda s, d: export_destination(s.media, d, caller_scope="agent"),
+            lambda s, d: create_export_destination(s.library_media_runtime, d, operation_caller_scope="agent"),
             read_only=False,
         ),
         op(
@@ -317,7 +329,7 @@ def media_operations(
             "Export all registered files for the selected asset, including excluded sequence frames, to a currently authorized destination.",
             AssetExportArguments,
             AcceptedOperation,
-            lambda s, d: export_asset(s.media, d.asset_id, d, caller_scope="agent"),
+            lambda s, d: schedule_asset_export(s.library_media_runtime, d.asset_id, d, operation_caller_scope="agent"),
             read_only=False,
         ),
         op(
@@ -325,7 +337,7 @@ def media_operations(
             "Verify the original export output after the user reselects its directory. This never copies or repeats the export.",
             ExportVerifyArguments,
             AcceptedOperation,
-            lambda s, d: verify_export(s.media, d.operation_id, d, caller_scope="agent"),
+            lambda s, d: verify_export_operation(s.library_media_runtime, d.operation_id, d, operation_caller_scope="agent"),
             read_only=False,
         ),
     ]

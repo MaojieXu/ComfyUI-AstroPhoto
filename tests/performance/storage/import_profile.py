@@ -16,7 +16,7 @@ from unittest.mock import patch
 from astrophoto.core.filesystem.paths import resolve_checked_path
 from astrophoto.database.connection import transactions
 from astrophoto.database.connection.transactions import DatabaseTransactionManager
-from astrophoto.services.assets import AssetService
+from astrophoto.services.assets import AssetLibraryService
 from astrophoto.services.media import decoding
 from astrophoto.services.media.decoding import fits as fits_image_codec
 from astrophoto.services.media.imports import generated, publish
@@ -32,7 +32,7 @@ _ATTRIBUTE_PROBE_METRICS = (
     (import_preview_module, "_resolve_sources", "_resolve_sources"),
     (generated, "_set_item", "_set_item"),
     (publish, "_set_item", "_set_item"),
-    (AssetService, "get", "get"),
+    (AssetLibraryService, "get", "get"),
     (publish, "_update_state", "_update_state"),
     (publish, "_update_item", "_update_item"),
     (publication, "add_staged_file", "add_staged_file"),

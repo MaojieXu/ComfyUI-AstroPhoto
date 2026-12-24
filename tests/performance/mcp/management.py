@@ -293,8 +293,8 @@ def run(context: ScenarioContext) -> None:
             client = bridge.run(client_manager.__aenter__())
             try:
                 with app.storage.acquire_library_service_binding() as binding:
-                    database = binding.active_library_services.media.database
-                    managed_files = binding.active_library_services.media.files
+                    database = binding.active_library_services.library_media_runtime.database_transaction_manager
+                    managed_files = binding.active_library_services.library_media_runtime.managed_media_paths
                 trial = context.trial(
                     "mcp-management",
                     index,

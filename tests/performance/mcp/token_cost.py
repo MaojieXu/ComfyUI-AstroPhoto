@@ -16,10 +16,10 @@ from tests.performance.support.reporting import git_identity
 from tests.performance.support.runtime import application
 
 from astrophoto.schemas.workflow import Reply
-from astrophoto.services.workflow import WorkflowBridge
+from astrophoto.services.workflow import WorkflowClientRouterService
 
 
-def _browser() -> WorkflowBridge:
+def _browser() -> WorkflowClientRouterService:
     """Use the production bridge with a deterministic browser reply fixture."""
     tab = {"canvas_id": 1797753600001, "name": "Benchmark", "active": True, "saved": False, "modified": False, "node_count": 0}
 
@@ -38,7 +38,7 @@ def _browser() -> WorkflowBridge:
                 assert args["node_id"] == node["id"]
                 node["title"] = args["title"]
             data = {"node_id": node["id"], "node": node}
-        bridge.reply(
+        bridge.receive_workflow_reply(
             Reply.model_validate(
                 {
                     "request_id": message["request_id"],
@@ -48,8 +48,8 @@ def _browser() -> WorkflowBridge:
             )
         )
 
-    bridge = WorkflowBridge(send, lambda sid: sid == "benchmark")
-    bridge.register("benchmark")
+    bridge = WorkflowClientRouterService(send, lambda sid: sid == "benchmark")
+    bridge.register_workflow_client("benchmark")
     return bridge
 
 

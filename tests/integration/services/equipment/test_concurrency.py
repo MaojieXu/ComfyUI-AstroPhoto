@@ -15,9 +15,9 @@ from astrophoto.database.models import EquipmentSetupRecord
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
 from astrophoto.schemas.equipment_common import DeleteInput
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupListInput, SetupPatch
-from astrophoto.services.equipment import setups as setup_service
-from astrophoto.services.equipment.devices import EquipmentService
-from astrophoto.services.equipment.tokens import EquipmentTokens
+from astrophoto.services.equipment import setups as setup_service_module
+from astrophoto.services.equipment.devices import EquipmentProfileService
+from astrophoto.services.equipment.tokens import EquipmentTokenCodec
 
 
 @pytest.fixture
@@ -37,256 +37,497 @@ def isolated_transaction_manager(application_database_endpoint, committed_change
         yield concurrent_transaction_manager
 
 
-def attempt(action):
+def capture_operation_outcome(submitted_operation_action):
+    """Return either the committed result or the captured domain error.
+
+    Args:
+        submitted_operation_action: Zero-argument service write awaiting an outcome.
+
+    Returns:
+        Committed receipt, confirmed error, or operation result from the action.
+    """
     try:
-        return action()
-    except AstroPhotoError as error:
-        return error
+        return submitted_operation_action()
+    except AstroPhotoError as raised_operation_error:
+        return raised_operation_error
 
 
-def race(left, right):
-    start = Barrier(2, timeout=5)
+def run_concurrent_pair(left_writer_operation, right_writer_operation):
+    """Start two writers together and require one success and one rejection.
 
-    def run(action):
-        start.wait()
-        return attempt(action)
+    Args:
+        left_writer_operation: First zero-argument service write to execute.
+        right_writer_operation: Second zero-argument service write to execute.
 
-    with ThreadPoolExecutor(2) as pool:
-        futures = [pool.submit(run, action) for action in (left, right)]
-        results = [future.result(timeout=10) for future in futures]
-    successes = [value for value in results if isinstance(value, CommittedWriteReceipt)]
-    errors = [value for value in results if isinstance(value, AstroPhotoError)]
-    assert len(successes) == len(errors) == 1, results
-    return successes[0], errors[0]
+    Returns:
+        Successful write receipt paired with the rejected domain error.
+    """
+    thread_start_barrier = Barrier(2, timeout=5)
+
+    def invoke_operation_callable(submitted_operation_action):
+        """Synchronize one writer call and capture its observable outcome.
+
+        Args:
+            submitted_operation_action: Zero-argument service write to execute.
+
+        Returns:
+            Observable receipt, error, or operation result from the writer.
+        """
+        thread_start_barrier.wait()
+        return capture_operation_outcome(submitted_operation_action)
+
+    with ThreadPoolExecutor(2) as thread_executor_pool:
+        submitted_future_handles = [
+            thread_executor_pool.submit(invoke_operation_callable, submitted_operation_action)
+            for submitted_operation_action in (left_writer_operation, right_writer_operation)
+        ]
+        concurrent_operation_outcomes = [submitted_future_handle.result(timeout=10) for submitted_future_handle in submitted_future_handles]
+    successful_write_receipts = [
+        concurrent_operation_outcome
+        for concurrent_operation_outcome in concurrent_operation_outcomes
+        if isinstance(concurrent_operation_outcome, CommittedWriteReceipt)
+    ]
+    raised_equipment_errors = [
+        concurrent_operation_outcome
+        for concurrent_operation_outcome in concurrent_operation_outcomes
+        if isinstance(concurrent_operation_outcome, AstroPhotoError)
+    ]
+    assert len(successful_write_receipts) == len(raised_equipment_errors) == 1, concurrent_operation_outcomes
+    return successful_write_receipts[0], raised_equipment_errors[0]
 
 
-def ordered(database, first, second):
-    """Hold the first real transaction until a second connection attempts SELECT pg_advisory_xact_lock(1095980111)."""
-    writer = database._database_write_engine
-    committing, competing, release = Event(), Event(), Event()
+def run_ordered_concurrent_operations(
+    database_transaction_manager,
+    first_operation_callable,
+    second_operation_callable,
+):
+    """Hold one real transaction until a second connection waits for its lock.
 
-    def pause(connection):
-        if not committing.is_set():
-            committing.set()
-            assert release.wait(5)
+    Args:
+        database_transaction_manager: Transaction manager opening database connections.
+        first_operation_callable: Service write whose commit is paused for ordering.
+        second_operation_callable: Competing service write waiting for the lock.
 
-    def entering(conn, cursor, statement, parameters, context, executemany):
-        """Intercept transaction entry to control the order of concurrent writers."""
-        if committing.is_set() and statement == "SELECT pg_advisory_xact_lock(1095980111)":
-            competing.set()
+    Returns:
+        Winning write outcome paired with the competing operation outcome.
+    """
+    database_writer_engine = database_transaction_manager._database_write_engine
+    commit_started_event, competing_writer_event, release_commit_event = Event(), Event(), Event()
 
-    event.listen(writer, "commit", pause)
-    event.listen(writer, "before_cursor_execute", entering)
+    def wait_commit_callback(database_driver_connection):
+        """Pause the first writer when its real commit callback begins.
+
+        Args:
+            database_driver_connection: Database connection entering commit.
+        """
+        if not commit_started_event.is_set():
+            commit_started_event.set()
+            assert release_commit_event.wait(5)
+
+    def record_lock_statement_callback(
+        database_driver_connection,
+        continuation_cursor_token,
+        executed_sql_statement,
+        bound_query_parameters,
+        execution_context_record,
+        is_batch_execution,
+    ):
+        """Record the advisory-lock statement issued by the competing writer.
+
+        Args:
+            database_driver_connection: Database connection executing the statement.
+            continuation_cursor_token: Driver cursor used for the execution.
+            executed_sql_statement: SQL text sent to the isolated database.
+            bound_query_parameters: Parameters bound to the executed statement.
+            execution_context_record: Driver execution context for this statement.
+            is_batch_execution: Whether the driver invokes the statement in batch mode.
+        """
+        if commit_started_event.is_set() and executed_sql_statement == "SELECT pg_advisory_xact_lock(1095980111)":
+            competing_writer_event.set()
+
+    event.listen(database_writer_engine, "commit", wait_commit_callback)
+    event.listen(
+        database_writer_engine,
+        "before_cursor_execute",
+        record_lock_statement_callback,
+    )
     try:
-        with ThreadPoolExecutor(2) as pool:
-            winner = pool.submit(first)
+        with ThreadPoolExecutor(2) as thread_executor_pool:
+            winning_future_handle = thread_executor_pool.submit(first_operation_callable)
             try:
-                assert committing.wait(5)
-                other = pool.submit(attempt, second)
-                assert competing.wait(5)
+                assert commit_started_event.wait(5)
+                competing_future_handle = thread_executor_pool.submit(capture_operation_outcome, second_operation_callable)
+                assert competing_writer_event.wait(5)
             finally:
-                release.set()
-            return winner.result(timeout=10), other.result(timeout=10)
+                release_commit_event.set()
+            return winning_future_handle.result(timeout=10), competing_future_handle.result(timeout=10)
     finally:
-        event.remove(writer, "commit", pause)
-        event.remove(writer, "before_cursor_execute", entering)
+        event.remove(database_writer_engine, "commit", wait_commit_callback)
+        event.remove(
+            database_writer_engine,
+            "before_cursor_execute",
+            record_lock_statement_callback,
+        )
 
 
-@pytest.mark.parametrize("resource", ["device", "setup"])
-def test_concurrent_folded_name_has_one_owner(resource, camera, devices, setups, committed_change_scopes):
-    if resource == "device":
+@pytest.mark.parametrize("competing_resource_kind", ["device", "setup"])
+def test_concurrent_folded_name_has_one_owner(
+    competing_resource_kind,
+    primary_camera_profile,
+    equipment_profile_service,
+    equipment_setup_service,
+    committed_change_scopes,
+):
+    """Give a folded name one owner under concurrent profile creation."""
+    if competing_resource_kind == "device":
 
-        def create(name):
-            return devices.create(EquipmentCreate(name=name, product_name="Model", equipment_type="filter"))
+        def create_competing_profile(profile_display_name):
+            """Create one device profile with the requested display name.
+
+            Args:
+                profile_display_name: Display name assigned to the new profile.
+
+            Returns:
+                Committed write receipt returned by the equipment service.
+            """
+            return equipment_profile_service.create_equipment_profile(
+                EquipmentCreate(name=profile_display_name, product_name="Model", equipment_type="filter")
+            )
     else:
 
-        def create(name):
-            return setups.create(SetupCreate(name=name, camera_id=camera.id))
+        def create_competing_profile(profile_display_name):
+            """Create one setup profile with the requested display name.
 
-    saved, rejected = race(lambda: create("Straße"), lambda: create(" STRASSE "))
-    assert rejected.code is ApplicationErrorCode.EQUIPMENT_CONFLICT and rejected.details == {"reason": "name_taken"}
-    page = devices.list(EquipmentListInput(q="strasse")) if resource == "device" else setups.list(SetupListInput(q="strasse"))
-    assert page.total == 1 and page.items[0].id == saved.confirmed_write_result.id
-    assert saved.confirmed_write_result.row_version == 1 and committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
+            Args:
+                profile_display_name: Display name assigned to the new profile.
 
+            Returns:
+                Committed write receipt returned by the setup service.
+            """
+            return equipment_setup_service.create_setup_profile(SetupCreate(name=profile_display_name, camera_id=primary_camera_profile.id))
 
-def test_device_same_revision_has_one_effective_write(devices, camera, committed_change_scopes):
-    def rename(name):
-        return devices.update(camera.id, EquipmentPatch(expected_version=1, name=name))
-
-    saved, rejected = race(lambda: rename("Local"), lambda: rename("Remote"))
-    assert rejected.code is ApplicationErrorCode.REVISION_CONFLICT
-    assert devices.get(camera.id) == saved.confirmed_write_result
-    assert saved.confirmed_write_result.row_version == 2 and committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
-
-
-def test_setup_member_and_parent_edits_share_one_revision(setups, kit, committed_change_scopes):
-    item = setups.create(kit).confirmed_write_result
-    committed_change_scopes.clear()
-    saved, rejected = race(
-        lambda: setups.update(item.id, SetupPatch(expected_version=1, notes="Site")),
-        lambda: setups.update(item.id, SetupPatch(expected_version=1, optical_accessory_ids=kit.optical_accessory_ids[::-1])),
+    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+        lambda: create_competing_profile("Straße"), lambda: create_competing_profile(" STRASSE ")
     )
-    assert rejected.code is ApplicationErrorCode.REVISION_CONFLICT
-    current = setups.get(item.id)
-    assert current == saved.confirmed_write_result and current.row_version == 2
-    assert (current.notes, current.summary.accessories) in [("Site", ["A", "B"]), (None, ["B", "A"])]
+    assert rejected_operation_error.code is ApplicationErrorCode.EQUIPMENT_CONFLICT and rejected_operation_error.details == {
+        "reason": "name_taken"
+    }
+    returned_page_result = (
+        equipment_profile_service.list_equipment_profiles(EquipmentListInput(q="strasse"))
+        if competing_resource_kind == "device"
+        else equipment_setup_service.list_setup_profiles(SetupListInput(q="strasse"))
+    )
+    assert returned_page_result.total == 1 and returned_page_result.items[0].id == saved_operation_state.confirmed_write_result.id
+    assert saved_operation_state.confirmed_write_result.row_version == 1 and committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
+
+
+def test_device_same_revision_has_one_effective_write(equipment_profile_service, primary_camera_profile, committed_change_scopes):
+    def rename_device_profile(profile_display_name):
+        """Rename the camera profile through a versioned update.
+
+        Args:
+            profile_display_name: Display name submitted for the concurrent update.
+
+        Returns:
+            Committed write receipt returned by the equipment service.
+        """
+        return equipment_profile_service.update_equipment_profile(
+            primary_camera_profile.id, EquipmentPatch(expected_version=1, name=profile_display_name)
+        )
+
+    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+        lambda: rename_device_profile("Local"), lambda: rename_device_profile("Remote")
+    )
+    assert rejected_operation_error.code is ApplicationErrorCode.REVISION_CONFLICT
+    assert equipment_profile_service.get_equipment_profile(primary_camera_profile.id) == saved_operation_state.confirmed_write_result
+    assert saved_operation_state.confirmed_write_result.row_version == 2 and committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
+
+
+def test_setup_member_and_parent_edits_share_one_revision(equipment_setup_service, setup_creation_input, committed_change_scopes):
+    affected_profile_record = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
+    committed_change_scopes.clear()
+    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+        lambda: equipment_setup_service.update_setup_profile(affected_profile_record.id, SetupPatch(expected_version=1, notes="Site")),
+        lambda: equipment_setup_service.update_setup_profile(
+            affected_profile_record.id,
+            SetupPatch(expected_version=1, optical_accessory_ids=setup_creation_input.optical_accessory_ids[::-1]),
+        ),
+    )
+    assert rejected_operation_error.code is ApplicationErrorCode.REVISION_CONFLICT
+    current_profile_detail = equipment_setup_service.get_setup_profile(affected_profile_record.id)
+    assert current_profile_detail == saved_operation_state.confirmed_write_result and current_profile_detail.row_version == 2
+    assert (current_profile_detail.notes, current_profile_detail.summary.accessories) in [("Site", ["A", "B"]), (None, ["B", "A"])]
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
 
-@pytest.mark.parametrize("first", ["setup", "device"])
-@pytest.mark.parametrize("change", ["correct", "retire", "delete"])
-def test_membership_vs_device_write(isolated_transaction_manager, devices, setups, camera, committed_change_scopes, first, change):
-    impact = devices.deletion_impact(camera.id)
+@pytest.mark.parametrize("first_operation_callable", ["setup", "device"])
+@pytest.mark.parametrize("requested_change_kind", ["correct", "retire", "delete"])
+def test_membership_vs_device_write(
+    isolated_transaction_manager,
+    equipment_profile_service,
+    equipment_setup_service,
+    primary_camera_profile,
+    committed_change_scopes,
+    first_operation_callable,
+    requested_change_kind,
+):
+    """Serialize setup creation against type changes, retirement, and deletion."""
+    device_deletion_impact = equipment_profile_service.read_equipment_deletion_impact(primary_camera_profile.id)
 
-    def build():
-        return setups.create(SetupCreate(name="Night", camera_id=camera.id))
+    def create_setup_proposal():
+        """Create one setup profile attached to the existing camera.
 
-    def modify():
-        if change == "delete":
-            return devices.delete(camera.id, DeleteInput(expected_version=1, confirmation=impact.confirmation))
-        patch = (
+        Returns:
+            Committed write receipt returned by the setup service.
+        """
+        return equipment_setup_service.create_setup_profile(SetupCreate(name="Night", camera_id=primary_camera_profile.id))
+
+    def apply_device_profile_change():
+        """Apply the parameterized deletion, type change, or retirement.
+
+        Returns:
+            Committed write receipt or confirmed domain error.
+        """
+        if requested_change_kind == "delete":
+            return equipment_profile_service.delete_equipment_profile(
+                primary_camera_profile.id, DeleteInput(expected_version=1, confirmation=device_deletion_impact.confirmation)
+            )
+        validated_patch_input = (
             EquipmentPatch(expected_version=1, equipment_type="filter")
-            if change == "correct"
+            if requested_change_kind == "correct"
             else EquipmentPatch(expected_version=1, status="inactive")
         )
-        return devices.update(camera.id, patch)
+        return equipment_profile_service.update_equipment_profile(primary_camera_profile.id, validated_patch_input)
 
-    if first == "setup":
-        saved, later = ordered(isolated_transaction_manager, build, modify)
-        group = setups.get(saved.confirmed_write_result.id)
-        assert group.row_version == 1 and group.components[0].equipment.id == camera.id
-        current = devices.get(camera.id)
-        assert current.equipment_type == "camera" and current.usage_summary[0].id == group.id
-        if change == "retire":
-            assert isinstance(later, CommittedWriteReceipt) and current.status == "inactive"
-            assert group.status == "active" and not group.availability.available
-            assert group.availability.blockers[0].code == "camera_inactive"
+    if first_operation_callable == "setup":
+        saved_operation_state, later_operation_outcome = run_ordered_concurrent_operations(
+            isolated_transaction_manager,
+            create_setup_proposal,
+            apply_device_profile_change,
+        )
+        created_setup_profile = equipment_setup_service.get_setup_profile(saved_operation_state.confirmed_write_result.id)
+        assert created_setup_profile.row_version == 1 and created_setup_profile.components[0].equipment.id == primary_camera_profile.id
+        current_profile_detail = equipment_profile_service.get_equipment_profile(primary_camera_profile.id)
+        assert current_profile_detail.equipment_type == "camera" and current_profile_detail.usage_summary[0].id == created_setup_profile.id
+        if requested_change_kind == "retire":
+            assert isinstance(later_operation_outcome, CommittedWriteReceipt) and current_profile_detail.status == "inactive"
+            assert created_setup_profile.status == "active" and not created_setup_profile.availability.available
+            assert created_setup_profile.availability.blockers[0].code == "camera_inactive"
             assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT] * 2
             return
-        assert later.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
-        assert later.details == {"reason": "in_use" if change == "delete" else "type_locked"}
-        assert current.row_version == 1
+        assert later_operation_outcome.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
+        assert later_operation_outcome.details == {"reason": "in_use" if requested_change_kind == "delete" else "type_locked"}
+        assert current_profile_detail.row_version == 1
     else:
-        _, later = ordered(isolated_transaction_manager, modify, build)
-        assert setups.list(SetupListInput(status="all")).total == 0
-        if change == "retire":
-            assert later.code is ApplicationErrorCode.EQUIPMENT_CONFLICT and later.details == {"reason": "inactive_member"}
-            assert devices.get(camera.id).status == "inactive"
+        _, later_operation_outcome = run_ordered_concurrent_operations(
+            isolated_transaction_manager,
+            apply_device_profile_change,
+            create_setup_proposal,
+        )
+        assert equipment_setup_service.list_setup_profiles(SetupListInput(status="all")).total == 0
+        if requested_change_kind == "retire":
+            assert later_operation_outcome.code is ApplicationErrorCode.EQUIPMENT_CONFLICT and later_operation_outcome.details == {
+                "reason": "inactive_member"
+            }
+            assert equipment_profile_service.get_equipment_profile(primary_camera_profile.id).status == "inactive"
         else:
-            assert later.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
-            assert later.details == {"fields": {"camera_id": "missing_equipment" if change == "delete" else "invalid_value"}}
-            if change == "delete":
-                assert devices.list(EquipmentListInput(status="all")).total == 0
+            assert later_operation_outcome.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
+            assert later_operation_outcome.details == {
+                "fields": {"camera_id": "missing_equipment" if requested_change_kind == "delete" else "invalid_value"}
+            }
+            if requested_change_kind == "delete":
+                assert equipment_profile_service.list_equipment_profiles(EquipmentListInput(status="all")).total == 0
             else:
-                assert devices.get(camera.id).equipment_type == "filter"
+                assert equipment_profile_service.get_equipment_profile(primary_camera_profile.id).equipment_type == "filter"
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
 
-def test_one_confirmation_can_delete_only_once(devices, camera, committed_change_scopes):
-    data = DeleteInput(expected_version=1, confirmation=devices.deletion_impact(camera.id).confirmation)
-    saved, rejected = race(lambda: devices.delete(camera.id, data), lambda: devices.delete(camera.id, data))
-    assert saved.confirmed_write_result.id == camera.id and rejected.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
-    assert devices.list(EquipmentListInput(status="all")).total == 0
-    assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
-
-
-def test_member_retirement_does_not_expand_setup_deletion(isolated_transaction_manager, devices, setups, kit, committed_change_scopes):
-    group = setups.create(kit).confirmed_write_result
-    data = DeleteInput(expected_version=1, confirmation=setups.deletion_impact(group.id).confirmation)
-    committed_change_scopes.clear()
-    _, deleted = ordered(
-        isolated_transaction_manager,
-        lambda: devices.update(kit.camera_id, EquipmentPatch(expected_version=1, status="inactive")),
-        lambda: setups.delete(group.id, data),
+def test_one_confirmation_can_delete_only_once(equipment_profile_service, primary_camera_profile, committed_change_scopes):
+    operation_input_payload = DeleteInput(
+        expected_version=1, confirmation=equipment_profile_service.read_equipment_deletion_impact(primary_camera_profile.id).confirmation
     )
-    assert deleted.confirmed_write_result.id == group.id
-    assert setups.list(SetupListInput()).total == 0
-    camera = devices.get(kit.camera_id)
-    assert camera.status == "inactive" and not camera.usage_summary
+    saved_operation_state, rejected_operation_error = run_concurrent_pair(
+        lambda: equipment_profile_service.delete_equipment_profile(primary_camera_profile.id, operation_input_payload),
+        lambda: equipment_profile_service.delete_equipment_profile(primary_camera_profile.id, operation_input_payload),
+    )
+    assert (
+        saved_operation_state.confirmed_write_result.id == primary_camera_profile.id
+        and rejected_operation_error.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
+    )
+    assert equipment_profile_service.list_equipment_profiles(EquipmentListInput(status="all")).total == 0
+    assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
+
+
+def test_member_retirement_does_not_expand_setup_deletion(
+    isolated_transaction_manager, equipment_profile_service, equipment_setup_service, setup_creation_input, committed_change_scopes
+):
+    created_setup_profile = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
+    operation_input_payload = DeleteInput(
+        expected_version=1, confirmation=equipment_setup_service.read_setup_deletion_impact(created_setup_profile.id).confirmation
+    )
+    committed_change_scopes.clear()
+    _, deleted_setup_receipt = run_ordered_concurrent_operations(
+        isolated_transaction_manager,
+        lambda: equipment_profile_service.update_equipment_profile(
+            setup_creation_input.camera_id, EquipmentPatch(expected_version=1, status="inactive")
+        ),
+        lambda: equipment_setup_service.delete_setup_profile(created_setup_profile.id, operation_input_payload),
+    )
+    assert deleted_setup_receipt.confirmed_write_result.id == created_setup_profile.id
+    assert equipment_setup_service.list_setup_profiles(SetupListInput()).total == 0
+    primary_camera_profile = equipment_profile_service.get_equipment_profile(setup_creation_input.camera_id)
+    assert primary_camera_profile.status == "inactive" and not primary_camera_profile.usage_summary
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT] * 2
 
 
-@pytest.mark.parametrize("first", ["history", "edit", "history_before_delete"])
-def test_first_use_marker_is_checked_under_write_lock(isolated_transaction_manager, setups, kit, mark_used, committed_change_scopes, first):
-    group = setups.create(kit).confirmed_write_result
-    data = DeleteInput(expected_version=1, confirmation=setups.deletion_impact(group.id).confirmation)
+@pytest.mark.parametrize(
+    "first_operation_callable",
+    ["history", "edit", "history_before_delete"],
+)
+def test_first_use_marker_is_checked_under_write_lock(
+    isolated_transaction_manager,
+    equipment_setup_service,
+    setup_creation_input,
+    mark_profile_used,
+    committed_change_scopes,
+    first_operation_callable,
+):
+    """Serialize first-use history with setup edits and deletion."""
+    created_setup_profile = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
+    operation_input_payload = DeleteInput(
+        expected_version=1, confirmation=equipment_setup_service.read_setup_deletion_impact(created_setup_profile.id).confirmation
+    )
     committed_change_scopes.clear()
 
-    def mark():
-        mark_used(group.id, model=EquipmentSetupRecord)
+    def record_usage_history():
+        """Mark the setup as captured through a competing write transaction."""
+        mark_profile_used(
+            created_setup_profile.id,
+            profile_model_type=EquipmentSetupRecord,
+        )
 
-    def change():
-        if first == "history_before_delete":
-            return setups.delete(group.id, data)
-        return setups.update(group.id, SetupPatch(expected_version=1, optical_accessory_ids=kit.optical_accessory_ids[::-1]))
+    def apply_selected_change():
+        """Apply the edit or delete selected by this parametrized case."""
+        if first_operation_callable == "history_before_delete":
+            return equipment_setup_service.delete_setup_profile(created_setup_profile.id, operation_input_payload)
+        return equipment_setup_service.update_setup_profile(
+            created_setup_profile.id, SetupPatch(expected_version=1, optical_accessory_ids=setup_creation_input.optical_accessory_ids[::-1])
+        )
 
-    if first == "edit":
-        saved, marked = ordered(isolated_transaction_manager, change, mark)
-        assert marked is None and saved.confirmed_write_result.row_version == 2
-        current = setups.get(group.id)
-        assert current.has_capture_references and current.summary.accessories == ["B", "A"]
-        denied = attempt(lambda: setups.update(group.id, SetupPatch(expected_version=2, optical_accessory_ids=[])))
+    if first_operation_callable == "edit":
+        saved_operation_state, mark_operation_outcome = run_ordered_concurrent_operations(
+            isolated_transaction_manager, apply_selected_change, record_usage_history
+        )
+        assert mark_operation_outcome is None and saved_operation_state.confirmed_write_result.row_version == 2
+        current_profile_detail = equipment_setup_service.get_setup_profile(created_setup_profile.id)
+        assert current_profile_detail.has_capture_references and current_profile_detail.summary.accessories == ["B", "A"]
+        denied_operation_outcome = capture_operation_outcome(
+            lambda: equipment_setup_service.update_setup_profile(
+                created_setup_profile.id, SetupPatch(expected_version=2, optical_accessory_ids=[])
+            )
+        )
         assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
-    elif first == "history_before_delete":
-        marked, deleted = ordered(isolated_transaction_manager, mark, change)
-        assert marked is None
-        assert isinstance(deleted, CommittedWriteReceipt) and deleted.confirmed_write_result.id == group.id
+    elif first_operation_callable == "history_before_delete":
+        mark_operation_outcome, deleted_setup_receipt = run_ordered_concurrent_operations(
+            isolated_transaction_manager, record_usage_history, apply_selected_change
+        )
+        assert mark_operation_outcome is None
+        assert (
+            isinstance(deleted_setup_receipt, CommittedWriteReceipt)
+            and deleted_setup_receipt.confirmed_write_result.id == created_setup_profile.id
+        )
         assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
-        with pytest.raises(AstroPhotoError) as missing:
-            setups.get(group.id)
-        assert missing.value.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
+        with pytest.raises(AstroPhotoError) as missing_setup_error:
+            equipment_setup_service.get_setup_profile(created_setup_profile.id)
+        assert missing_setup_error.value.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
         return
     else:
-        _, denied = ordered(isolated_transaction_manager, mark, change)
-        current = setups.get(group.id)
-        assert current.has_capture_references and current.components == group.components and current.row_version == 1
+        _, denied_operation_outcome = run_ordered_concurrent_operations(
+            isolated_transaction_manager, record_usage_history, apply_selected_change
+        )
+        current_profile_detail = equipment_setup_service.get_setup_profile(created_setup_profile.id)
+        assert (
+            current_profile_detail.has_capture_references
+            and current_profile_detail.components == created_setup_profile.components
+            and current_profile_detail.row_version == 1
+        )
         assert not committed_change_scopes
-    assert denied.code is ApplicationErrorCode.REVISION_CONFLICT and denied.details == {"reason": "save_as_required"}
+    assert denied_operation_outcome.code is ApplicationErrorCode.REVISION_CONFLICT and denied_operation_outcome.details == {
+        "reason": "save_as_required"
+    }
 
 
-def test_setup_list_keeps_parent_and_member_snapshot(setups, kit, monkeypatch):
-    group = setups.create(kit).confirmed_write_result
-    parents_read, resume = Event(), Event()
-    original = setup_service.load_setup_members
+def test_setup_list_keeps_parent_and_member_snapshot(equipment_setup_service, setup_creation_input, monkeypatch):
+    created_setup_profile = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
+    parents_loaded_event, resume_member_read_event = Event(), Event()
+    load_members_function = setup_service_module.load_setup_members
 
-    def pause_reader(session, keys):
-        if not parents_read.is_set():
-            parents_read.set()
-            assert resume.wait(5)
-        return original(session, keys)
+    def wait_member_lookup_reader(database_read_session, requested_name_keys):
+        """Pause the setup member lookup until the competing update commits.
 
-    monkeypatch.setattr(setup_service, "load_setup_members", pause_reader)
-    with ThreadPoolExecutor(1) as pool:
-        reader = pool.submit(setups.list, SetupListInput())
+        Args:
+            database_read_session: Database session loading setup member profiles.
+            requested_name_keys: Name keys requested by the setup list projection.
+
+        Returns:
+            Loaded setup member profiles from the original service query.
+        """
+        if not parents_loaded_event.is_set():
+            parents_loaded_event.set()
+            assert resume_member_read_event.wait(5)
+        return load_members_function(database_read_session, requested_name_keys)
+
+    monkeypatch.setattr(
+        setup_service_module,
+        "load_setup_members",
+        wait_member_lookup_reader,
+    )
+    with ThreadPoolExecutor(1) as thread_executor_pool:
+        reader_future_handle = thread_executor_pool.submit(equipment_setup_service.list_setup_profiles, SetupListInput())
         try:
-            assert parents_read.wait(5)
-            setups.update(group.id, SetupPatch(expected_version=1, optical_accessory_ids=kit.optical_accessory_ids[::-1]))
+            assert parents_loaded_event.wait(5)
+            equipment_setup_service.update_setup_profile(
+                created_setup_profile.id,
+                SetupPatch(expected_version=1, optical_accessory_ids=setup_creation_input.optical_accessory_ids[::-1]),
+            )
         finally:
-            resume.set()
-        before = reader.result(timeout=5).items[0]
-    after = setups.list(SetupListInput()).items[0]
-    assert (before.row_version, before.summary.accessories) == (1, ["A", "B"])
-    assert (after.row_version, after.summary.accessories) == (2, ["B", "A"])
+            resume_member_read_event.set()
+        before_setup_detail = reader_future_handle.result(timeout=5).items[0]
+    after_setup_detail = equipment_setup_service.list_setup_profiles(SetupListInput()).items[0]
+    assert (before_setup_detail.row_version, before_setup_detail.summary.accessories) == (1, ["A", "B"])
+    assert (after_setup_detail.row_version, after_setup_detail.summary.accessories) == (2, ["B", "A"])
 
 
-def test_busy_is_distinct_from_a_revision_conflict_and_releases_connection(
-    isolated_transaction_manager, application_database_endpoint, camera, committed_change_scopes
+def test_busy_write_timeout_releases_database_connection(
+    isolated_transaction_manager, application_database_endpoint, primary_camera_profile, committed_change_scopes
 ):
-    impatient = DatabaseTransactionManager(
+    short_timeout_manager = DatabaseTransactionManager(
         application_database_endpoint,
         library_instance_id="first",
         database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=0.025),
         database_change_listener=committed_change_scopes.append,
     )
     try:
-        devices = EquipmentService(impatient, EquipmentTokens("busy", impatient.library_instance_id))
-        patch = EquipmentPatch(expected_version=1, notes="Retry explicitly")
-        with isolated_transaction_manager.open_write_transaction(), pytest.raises(AstroPhotoError) as caught:
-            devices.update(camera.id, patch)
-        assert caught.value.code is ApplicationErrorCode.DATABASE_BUSY and caught.value.diagnostic.stage == "begin_write"
-        assert not committed_change_scopes and devices.get(camera.id) == camera
-        assert devices.update(camera.id, patch).confirmed_write_result.row_version == 2
+        equipment_profile_service = EquipmentProfileService(
+            short_timeout_manager, EquipmentTokenCodec("busy", short_timeout_manager.library_instance_id)
+        )
+        validated_patch_input = EquipmentPatch(expected_version=1, notes="Retry explicitly")
+        with isolated_transaction_manager.open_write_transaction(), pytest.raises(AstroPhotoError) as raised_equipment_error:
+            equipment_profile_service.update_equipment_profile(primary_camera_profile.id, validated_patch_input)
+        assert (
+            raised_equipment_error.value.code is ApplicationErrorCode.DATABASE_BUSY
+            and raised_equipment_error.value.diagnostic.stage == "begin_write"
+        )
+        assert (
+            not committed_change_scopes
+            and equipment_profile_service.get_equipment_profile(primary_camera_profile.id) == primary_camera_profile
+        )
+        assert (
+            equipment_profile_service.update_equipment_profile(
+                primary_camera_profile.id, validated_patch_input
+            ).confirmed_write_result.row_version
+            == 2
+        )
         assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
     finally:
-        impatient.close_database_engines()
+        short_timeout_manager.close_database_engines()

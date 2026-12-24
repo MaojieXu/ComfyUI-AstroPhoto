@@ -71,8 +71,8 @@ class VideoImportProfile(ImportBenchmarkProfile):
     @contextmanager
     def activate_import_probes(self) -> Iterator[None]:
         """Activate import, video decoding and staging probes for one benchmark pass."""
-        original_video_frames = video._frames
-        original_ser_frame_iterator = video.iter_ser_frames
+        original_video_frames = video._decode_video_frames
+        original_ser_frame_iterator = video.stream_ser_frame_views
         original_source_open_function = reading.open_verified_source
 
         def measure_video_frames(source_video_container: Any, *positional_frame_arguments: Any) -> Iterator[Any]:

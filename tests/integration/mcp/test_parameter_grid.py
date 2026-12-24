@@ -14,24 +14,30 @@ from astrophoto.mcp.discovery import Catalog
 from astrophoto.mcp.operations.node_preview import operations
 from astrophoto.mcp.server import create_server
 from astrophoto.schemas.workflow import Result
-from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
-from astrophoto.services.nodes.results import ImageTrial, ResultInfo
+from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
+from astrophoto.services.nodes.results import ImageParameterTrialRecord, PublishedResultMetadata
 
 
 @pytest.fixture
 def grid(tmp_path, request):
-    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
-    cache.start(frozenset({"Test"}))
-    nodes = [CacheNode(id=str(i), name="Test", type="Test") for i in (1, 2)]
-    cache.sync(CanvasSnapshot(canvas="grid", nodes=nodes))
+    cache = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
+    cache.start_canvas_cache(frozenset({"Test"}))
+    nodes = [CanvasCacheNodeRecord(id=str(i), name="Test", type="Test") for i in (1, 2)]
+    cache.sync_canvas_cache(CanvasCacheSnapshotRecord(canvas="grid", nodes=nodes))
     calls = []
     requests = []
     source = np.full((1, 6, 8, 3), 0.1, np.float32)
 
     def publish(node, array, trial=None):
         tensor = Record(detach=lambda: Record(numpy=lambda: array))
-        with cache.results.image_writer(1, node, "preview", "Test") as (_, save):
-            return save("image", tensor, ResultInfo(), trial.source if trial else None, trial=trial)
+        with cache.node_result_store.open_native_image_writer(1, node, "preview", "Test") as (_, save):
+            return save(
+                "image",
+                tensor,
+                PublishedResultMetadata(),
+                trial.source_node_reference if trial else None,
+                image_trial_record=trial,
+            )
 
     def run(path, pixels, *, source_key, cancel, gain, linked):
         cancel()
@@ -51,24 +57,29 @@ def grid(tmp_path, request):
         run = simulate
     entry = Record(node=Record(parameters=fields, image_backend=run), bundle=object())
     parent = publish("1", source)
-    ref = publish("2", source * 2, ImageTrial(entry, parent, params))
+    ref = publish("2", source * 2, ImageParameterTrialRecord(entry, parent, params))
 
     def resolve(name, request):
         requests.append(name)
-        return Result(ok=True, data={"sources": [dict(canvas_id=1, node_id="2", generation=ref.generation, port="image")]})
+        return Result(
+            ok=True, data={"sources": [dict(canvas_id=1, node_id="2", generation=ref.result_publication_generation, port="image")]}
+        )
 
-    program = Record(current=lambda: True, path=tmp_path)
+    program = Record(is_program_current=lambda: True, executable_file_path=tmp_path)
     app = Record(
         image_demo=True,
         cache_available=True,
         stopping=False,
         node_cache=cache,
         runtime=Record(trusted_local=True),
-        workflow=Record(call=resolve),
-        software=Record(enabled=lambda _: True, program=lambda _: program),
+        workflow=Record(call=resolve, dispatch_workflow_request=resolve),
+        software=Record(
+            is_software_enabled=lambda _: True,
+            get_software_program=lambda _: program,
+        ),
     )
     yield app, calls, requests, parent, ref, lambda: publish("1", source)
-    cache.close()
+    cache.close_canvas_cache()
 
 
 def catalog(app):
@@ -84,7 +95,7 @@ def test_ranked_reference_uses_original_and_preserves_canvas(grid):
             await client.call_tool("list_category_tools", {"category": "node_preview"})
             tiles = {}
             for search, winner in [({}, None), ({"leaders": [1, 2]}, 1), ({"leaders": [1, 2], "finalists": [16, 12]}, 16)]:
-                args = dict(canvas_id=1, node_id=2, expected_generation=ref.generation, search=search)
+                args = dict(canvas_id=1, node_id=2, expected_generation=ref.result_publication_generation, search=search)
                 reply = await client.call_tool("call_tool", {"name": "compare_parameters", "arguments": args})
                 data = reply.structured_content["data"]
                 image = imagecodecs.png_decode(base64.b64decode(next(c.data for c in reply.content if c.type == "image")))
@@ -101,7 +112,7 @@ def test_ranked_reference_uses_original_and_preserves_canvas(grid):
 
     asyncio.run(exercise())
     assert len(calls) == 32 and all(call[0] == parent for call in calls)
-    assert app.node_cache.results.image_trial(ref).parameters["targetbg"] == 1.0
+    assert app.node_cache.node_result_store.resolve_image_trial_record(ref).selected_parameter_values["targetbg"] == 1.0
 
 
 def test_compare_parameters_image_reply(grid):
@@ -115,7 +126,7 @@ def test_compare_parameters_image_reply(grid):
             variants = [{"gain": 3}, {"gain": 4, "linked": False}, {"gain": 3}, {"gain": 2}]
             reply = await client.call_tool("call_tool", {"name": name, "arguments": dict(canvas_id=1, node_id=2, variants=variants)})
             data = reply.structured_content["data"]
-            assert data["generation"] == ref.generation and data["computations"] == 2
+            assert data["generation"] == ref.result_publication_generation and data["computations"] == 2
             image = imagecodecs.png_decode(base64.b64decode(next(c.data for c in reply.content if c.type == "image")))
             assert len(data["panels"]) == 6
             for panel, value in zip(data["panels"], [26, 51, 77, 102, 77, 51], strict=True):
@@ -125,7 +136,7 @@ def test_compare_parameters_image_reply(grid):
     asyncio.run(exercise())
     assert calls == [(parent, 3, True), (parent, 4, False)]
     assert requests == ["get_preview", "get_preview"]
-    assert app.node_cache.results.image_trial(ref).parameters == {"gain": 2.0, "linked": True}
+    assert app.node_cache.node_result_store.resolve_image_trial_record(ref).selected_parameter_values == {"gain": 2.0, "linked": True}
 
 
 @pytest.mark.parametrize("bad", [{"gain": True}, {"gain": 6}, {"linked": 1}, {"other": 1}])
@@ -139,7 +150,10 @@ def test_checks_every_variant_before_running(grid, bad):
 def test_stale_or_unsupported_grid(grid):
     app, calls, _, _, ref, replace_source = grid
     args = dict(canvas_id=1, node_id=2, variants=[{"gain": 3}])
-    assert catalog(app).call("compare_parameters", dict(args, expected_generation=ref.generation + 1))["error"] == "PREVIEW_STALE"
+    assert (
+        catalog(app).call("compare_parameters", dict(args, expected_generation=ref.result_publication_generation + 1))["error"]
+        == "PREVIEW_STALE"
+    )
     replace_source()
     assert not catalog(app).call("compare_parameters", args)["ok"]
     assert not calls
@@ -149,14 +163,14 @@ def test_stale_or_unsupported_grid(grid):
 
 def test_discard_grid_if_user_changes_the_canvas(grid):
     app, calls, requests, _, _, _ = grid
-    resolve = app.workflow.call
+    resolve = app.workflow.dispatch_workflow_request
 
     def changed(name, request):
         if requests:
             return Result(ok=False, error="PREVIEW_STALE")
         return resolve(name, request)
 
-    app.workflow.call = changed
+    app.workflow.dispatch_workflow_request = changed
     args = dict(canvas_id=1, node_id=2, variants=[{"gain": 3}], stretch="strong", stretch_scope="shared")
     assert catalog(app).call("compare_parameters", args)["error"] == "PREVIEW_STALE"
     assert len(calls) == 1

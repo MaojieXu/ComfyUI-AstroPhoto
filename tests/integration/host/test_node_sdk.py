@@ -10,9 +10,9 @@ from tests.support.nodes.examples import examples, frames, image, read, result, 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.nodes import Batch, Input, NodeDefinition, Output, Parameter, Preview, Text, register
 from astrophoto.nodes.declarations.locales import export_locales
-from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
-from astrophoto.services.nodes.execution import Publication, execute_node
-from astrophoto.services.nodes.results import NodeResult
+from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
+from astrophoto.services.nodes.execution import PublishedNodeExecutionResult, run_node_operation
+from astrophoto.services.nodes.results import PublishedNodeReference
 
 entries = register(examples)
 
@@ -57,54 +57,55 @@ def test_registration_and_translations(tmp_path):
 
 @pytest.fixture
 def results(tmp_path):
-    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
-    cache.start(frozenset(e.node.node_id for e in entries))
-    cache.sync(
-        CanvasSnapshot(
-            canvas="SDK", nodes=[CacheNode(id=str(i), name="Test", type=e.node.node_id) for i, e in enumerate((*entries, entries[1]), 1)]
+    cache = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
+    cache.start_canvas_cache(frozenset(e.node.node_id for e in entries))
+    cache.sync_canvas_cache(
+        CanvasCacheSnapshotRecord(
+            canvas="SDK",
+            nodes=[CanvasCacheNodeRecord(id=str(i), name="Test", type=e.node.node_id) for i, e in enumerate((*entries, entries[1]), 1)],
         )
     )
-    yield cache.results
-    cache.close()
+    yield cache.node_result_store
+    cache.close_canvas_cache()
 
 
 def test_trial_chain_formal_reuse_and_batch(results):
-    def run(i: int, preview: bool = True, **kwargs: object) -> Publication:
-        return execute_node(entries[1 if i == 4 else i - 1], results, 1, str(i), kwargs, preview)
+    def run(i: int, preview: bool = True, **kwargs: object) -> PublishedNodeExecutionResult:
+        return run_node_operation(entries[1 if i == 4 else i - 1], results, 1, str(i), kwargs, preview)
 
     trial = run(1)
-    first = run(2, image=trial.output(image))
-    second = run(4, image=first.output(result))
-    with results.acquire(second.output(result), formal=False) as path:
+    first = run(2, image=trial.resolve_output_port(image))
+    second = run(4, image=first.resolve_output_port(result))
+    with results.acquire_result_path(second.resolve_output_port(result), is_formal_lease=False) as path:
         pixels, header = read(path)
         assert pixels.shape == (32, 32)
         assert header["ROWORDER"] == "TOP-DOWN"
     with pytest.raises(RuntimeError):
-        run(2, False, image=trial.output(image))
+        run(2, False, image=trial.resolve_output_port(image))
     full = run(1, False)
-    assert execute_node(entries[0], results, 1, "1", {}, True) == full
-    processed = run(2, False, image=full.output(image))
-    assert execute_node(entries[1], results, 1, "2", {"image": full.output(image)}, True) == processed
-    other = run(2, image=full.output(image), factor=3)
-    with results.acquire(other.output(result), formal=False) as path:
+    assert run_node_operation(entries[0], results, 1, "1", {}, True) == full
+    processed = run(2, False, image=full.resolve_output_port(image))
+    assert run_node_operation(entries[1], results, 1, "2", {"image": full.resolve_output_port(image)}, True) == processed
+    other = run(2, image=full.resolve_output_port(image), factor=3)
+    with results.acquire_result_path(other.resolve_output_port(result), is_formal_lease=False) as path:
         assert read(path)[0].shape == (32, 32)
-    with results.acquire(processed.output(result)) as path:
+    with results.acquire_result_path(processed.resolve_output_port(result)) as path:
         assert read(path)[0].shape == (32, 32)
-    batch = run(3, False, image=full.output(frames))
-    members = batch.output(entries[2].outputs[0])
+    batch = run(3, False, image=full.resolve_output_port(frames))
+    members = batch.resolve_output_port(entries[2].outputs[0])
     assert isinstance(members, tuple) and len(members) == 2
     for i, ref in enumerate(members):
-        with results.acquire(ref) as path:
+        with results.acquire_result_path(ref) as path:
             assert read(path)[0][0, 0] == (2 + i) * 2
-    full_image = full.output(image)
-    assert isinstance(full_image, NodeResult)
+    full_image = full.resolve_output_port(image)
+    assert isinstance(full_image, PublishedNodeReference)
     with pytest.raises(ValueError, match="canvas"):
-        run(2, image=replace(full_image, canvas_id=99))
+        run(2, image=replace(full_image, target_canvas_identifier=99))
 
 
 def test_trial_and_formal_execute_independently_on_same_grid(results):
-    full = execute_node(entries[0], results, 1, "1", {}, False)
-    params = {"image": full.output(image)}
+    full = run_node_operation(entries[0], results, 1, "1", {}, False)
+    params = {"image": full.resolve_output_port(image)}
     calls = []
     transform_entry = entries[1]
 
@@ -113,26 +114,29 @@ def test_trial_and_formal_execute_independently_on_same_grid(results):
         transform.backend(ctx)
 
     entry = replace(transform_entry, node=replace(transform, backend=recorded))
-    trial = execute_node(entry, results, 1, "2", params, True)
-    formal = execute_node(entry, results, 1, "2", params, False)
-    assert trial.kind == "preview" and formal.kind == "output"
-    with results.acquire(full.output(image)) as path:
+    trial = run_node_operation(entry, results, 1, "2", params, True)
+    formal = run_node_operation(entry, results, 1, "2", params, False)
+    assert trial.result_publication_kind == "preview" and formal.result_publication_kind == "output"
+    with results.acquire_result_path(full.resolve_output_port(image)) as path:
         assert calls == [path, path]
-    with results.acquire(trial.refs[0], formal=False) as first, results.acquire(formal.refs[0]) as second:
+    with (
+        results.acquire_result_path(trial.execution_result_references[0], is_formal_lease=False) as first,
+        results.acquire_result_path(formal.execution_result_references[0]) as second,
+    ):
         a, a_header = read(first)
         b, b_header = read(second)
         assert a.shape == b.shape == (32, 32)
         assert (a == b).all()
         for key in ("BITPIX", "NAXIS1", "NAXIS2", "ROWORDER"):
             assert a_header[key] == b_header[key]
-    assert execute_node(entry, results, 1, "2", params, True) == formal
+    assert run_node_operation(entry, results, 1, "2", params, True) == formal
     assert len(calls) == 2
 
 
 def test_failed_batch_keeps_complete_generation(results):
-    full = execute_node(entries[0], results, 1, "1", {}, False)
-    params = {"image": full.output(frames)}
-    good = execute_node(entries[2], results, 1, "3", params, False)
+    full = run_node_operation(entries[0], results, 1, "1", {}, False)
+    params = {"image": full.resolve_output_port(frames)}
+    good = run_node_operation(entries[2], results, 1, "3", params, False)
     count = 0
 
     def fail(ctx):
@@ -144,72 +148,72 @@ def test_failed_batch_keeps_complete_generation(results):
 
     entry = replace(entries[2], node=replace(entries[2].node, backend=fail))
     with pytest.raises(RuntimeError, match="second member"):
-        execute_node(entry, results, 1, "3", dict(params, factor=3), False)
-    assert execute_node(entries[2], results, 1, "3", params, False) == good
+        run_node_operation(entry, results, 1, "3", dict(params, factor=3), False)
+    assert run_node_operation(entries[2], results, 1, "3", params, False) == good
 
 
 def test_trial_invalidated_when_reused_formal_disappears(results):
-    full = execute_node(entries[0], results, 1, "1", {}, False)
-    stamp = results.fingerprint(1, "1", "preview", (2,), node_type=source.node_id)
-    with results.acquire(full.output(image)) as path:
+    full = run_node_operation(entries[0], results, 1, "1", {}, False)
+    stamp = results.calculate_input_fingerprint(1, "1", "preview", (2,), registered_node_type=source.node_id)
+    with results.acquire_result_path(full.resolve_output_port(image)) as path:
         pass
     path.unlink()
-    assert results.fingerprint(1, "1", "preview", (2,), node_type=source.node_id) != stamp
-    assert execute_node(entries[0], results, 1, "1", {}, True).kind == "preview"
+    assert results.calculate_input_fingerprint(1, "1", "preview", (2,), registered_node_type=source.node_id) != stamp
+    assert run_node_operation(entries[0], results, 1, "1", {}, True).result_publication_kind == "preview"
 
 
 def test_readonly_resource_preview_can_only_reuse_formal_image_result(results):
     with pytest.raises(ValueError, match="Run the upstream"):
-        execute_node(entries[0], results, 1, "1", {}, True, readonly=True)
-    assert results.used == 0
-    formal = execute_node(entries[0], results, 1, "1", {}, False)
-    assert execute_node(entries[0], results, 1, "1", {}, True, readonly=True) == formal
+        run_node_operation(entries[0], results, 1, "1", {}, True, is_readonly_execution=True)
+    assert results.used_cache_bytes == 0
+    formal = run_node_operation(entries[0], results, 1, "1", {}, False)
+    assert run_node_operation(entries[0], results, 1, "1", {}, True, is_readonly_execution=True) == formal
 
 
 def test_queued_source_cannot_replace_another_type(tmp_path):
-    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
-    cache.start(frozenset(e.node.node_id for e in entries))
+    cache = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
+    cache.start_canvas_cache(frozenset(e.node.node_id for e in entries))
 
     def sync(first: NodeDefinition) -> int | None:
-        return cache.sync(
-            CanvasSnapshot(
+        return cache.sync_canvas_cache(
+            CanvasCacheSnapshotRecord(
                 canvas="SDK",
                 nodes=[
-                    CacheNode(id="1", name="Same", type=first.node_id),
-                    CacheNode(id="2", name="Source", type=source.node_id),
+                    CanvasCacheNodeRecord(id="1", name="Same", type=first.node_id),
+                    CanvasCacheNodeRecord(id="2", name="Source", type=source.node_id),
                 ],
             )
-        ).canvas_id
+        ).scope_canvas_identifier
 
     try:
         assert sync(source) == sync(transform) == 1
-        results = cache.results
-        original = execute_node(entries[0], results, 1, "2", {}, False)
-        inputs = {"image": original.output(image)}
-        current = execute_node(entries[1], results, 1, "1", inputs, False)
-        used = results.used
+        results = cache.node_result_store
+        original = run_node_operation(entries[0], results, 1, "2", {}, False)
+        inputs = {"image": original.resolve_output_port(image)}
+        current = run_node_operation(entries[1], results, 1, "1", inputs, False)
+        used = results.used_cache_bytes
         with pytest.raises(RuntimeError, match="type changed"):
-            execute_node(entries[0], results, 1, "1", {}, False)
+            run_node_operation(entries[0], results, 1, "1", {}, False)
         with pytest.raises(RuntimeError, match="type changed"):
-            with results.begin(1, "1", "output", (), 0, node_type=source.node_id):
+            with results.begin_result_stage(1, "1", "output", (), 0, registered_node_type=source.node_id):
                 pytest.fail("Stale writer admitted")
-        assert results.used == used
-        assert execute_node(entries[1], results, 1, "1", inputs, False) == current
-        assert not list(cache.root.rglob("temp"))
+        assert results.used_cache_bytes == used
+        assert run_node_operation(entries[1], results, 1, "1", inputs, False) == current
+        assert not list(cache.cache_storage_root.rglob("temp"))
     finally:
-        cache.close()
+        cache.close_canvas_cache()
 
 
 def test_source_reclaims_only_idle_trial_at_publish(results):
-    trial = execute_node(entries[0], results, 1, "1", {}, True)
+    trial = run_node_operation(entries[0], results, 1, "1", {}, True)
     # Three 32x32 float FITS files, one header and two data blocks each.
     limit = 3 * 3 * 2880
-    results.settings = RuntimeCacheSettings(cache_limit_bytes=limit, minimum_free_bytes=0)
-    with results.acquire(trial.output(image), formal=False) as path:
+    results.runtime_cache_settings = RuntimeCacheSettings(cache_limit_bytes=limit, minimum_free_bytes=0)
+    with results.acquire_result_path(trial.resolve_output_port(image), is_formal_lease=False) as path:
         with pytest.raises(OSError, match="Insufficient"):
-            execute_node(entries[0], results, 1, "1", {}, False)
+            run_node_operation(entries[0], results, 1, "1", {}, False)
         assert path.is_file()
-    full = execute_node(entries[0], results, 1, "1", {}, False)
-    assert full.kind == "output"
+    full = run_node_operation(entries[0], results, 1, "1", {}, False)
+    assert full.result_publication_kind == "output"
     assert not path.exists()
-    assert results.used == limit
+    assert results.used_cache_bytes == limit

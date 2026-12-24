@@ -49,7 +49,7 @@
 | [services/media/decoding/](../../src/astrophoto/services/media/decoding/) | 格式探测与解码 | 按格式处理输入，遵循[媒体保真](media.md)要求，不决定入库 |
 | [storage/media/](../../src/astrophoto/storage/media/) | 受管路径、文件身份、暂存、发布与清理 | 按[文件所有权](storage.md#文件所有权)操作，不裁决业务状态 |
 
-[存储运行时](../../src/astrophoto/storage/library/runtime.py)验证存储后，将同一根的 `DatabaseTransactionManager` 和 `LibraryStorageLayout` 传给服务工厂。正式装配由 [Application](../../src/astrophoto/app.py) 为 [build_services](../../src/astrophoto/services/__init__.py) 预绑定运行时身份和任务执行器。测试替换工厂时保留这两个位置参数 `(database, layout)`，不要另推数据根。
+[存储运行时](../../src/astrophoto/storage/library/runtime.py)验证存储后，将同一根的 `DatabaseTransactionManager` 和 `LibraryStorageLayout` 传给服务工厂。正式装配由 [Application](../../src/astrophoto/app.py) 为 [build_library_services](../../src/astrophoto/services/__init__.py) 预绑定运行时身份和任务执行器。测试替换工厂时保留这两个位置参数 `(database, layout)`，不要另推数据根。
 
 ## 接入一个同时支持 HTTP 和 MCP 的写操作
 

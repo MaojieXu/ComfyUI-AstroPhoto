@@ -15,90 +15,121 @@ from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecor
 from astrophoto.database.models.equipment import EquipmentProfileRecord
 from astrophoto.domain.equipment import name_key
 from astrophoto.schemas.assets import AssetPatch, AssetQuery
-from astrophoto.services.assets.service import AssetService
-from astrophoto.services.assets.tokens import AssetTokens
+from astrophoto.services.assets.service import AssetLibraryService
+from astrophoto.services.assets.tokens import AssetTokenManager
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.media import ManagedMediaPaths
-from astrophoto.storage.media import reading as media_reading
+from astrophoto.storage.media import reading as managed_file_reader
 
 
-def test_asset_detail_preserves_media_type_and_file_count(asset_service, asset_factory):
-    cases = [
+def test_asset_detail_preserves_media_type_and_file_count(asset_record_service, asset_record_factory):
+    asset_test_cases = [
         ("Single", "image", 1),
         ("Series", "sequence", 3),
         ("Movie", "video", 1),
     ]
-    asset_ids = [asset_factory(media_type=media_type, name=name, files=files) for name, media_type, files in cases]
+    created_asset_identifiers = [
+        asset_record_factory(
+            asset_media_type=asset_media_type,
+            requested_asset_name=requested_asset_name,
+            registered_file_count=registered_file_count,
+        )
+        for requested_asset_name, asset_media_type, registered_file_count in asset_test_cases
+    ]
 
-    details = [asset_service.get(asset_id) for asset_id in asset_ids]
+    asset_detail_results = [
+        asset_record_service.read_asset_detail(created_asset_identifier) for created_asset_identifier in created_asset_identifiers
+    ]
 
-    assert [(item.media_type, item.file_count) for item in details] == [
+    assert [(asset_detail_record.media_type, asset_detail_record.file_count) for asset_detail_record in asset_detail_results] == [
         ("image", 1),
         ("sequence", 3),
         ("video", 1),
     ]
 
 
-def test_camera_filter_returns_only_assets_with_selected_camera(isolated_transaction_manager, asset_service, asset_factory):
-    with isolated_transaction_manager.open_write_transaction() as tx:
-        first_camera = EquipmentProfileRecord(
+def test_camera_filter_returns_only_assets_with_selected_camera(isolated_transaction_manager, asset_record_service, asset_record_factory):
+    with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
+        first_camera_record = EquipmentProfileRecord(
             equipment_profile_name="Camera A",
             equipment_name_key=name_key("Camera A"),
             equipment_profile_equipment_type="camera",
             equipment_profile_product_name="Model",
         )
-        second_camera = EquipmentProfileRecord(
+        second_camera_record = EquipmentProfileRecord(
             equipment_profile_name="Camera B",
             equipment_name_key=name_key("Camera B"),
             equipment_profile_equipment_type="camera",
             equipment_profile_product_name="Model",
         )
-        tx.database_write_session.add_all([first_camera, second_camera])
-        tx.database_write_session.flush()
-        first_camera_id = first_camera.equipment_profile_id
-        second_camera_id = second_camera.equipment_profile_id
-    selected_id = asset_factory(name="Selected", camera_id=first_camera_id)
-    asset_factory(name="Other", camera_id=second_camera_id)
-    asset_factory(name="Unspecified")
+        database_write_transaction.database_write_session.add_all([first_camera_record, second_camera_record])
+        database_write_transaction.database_write_session.flush()
+        first_camera_identifier = first_camera_record.equipment_profile_id
+        second_camera_identifier = second_camera_record.equipment_profile_id
+    selected_asset_identifier = asset_record_factory(
+        requested_asset_name="Selected",
+        camera_equipment_identifier=first_camera_identifier,
+    )
+    asset_record_factory(
+        requested_asset_name="Other",
+        camera_equipment_identifier=second_camera_identifier,
+    )
+    asset_record_factory(requested_asset_name="Unspecified")
 
-    page = asset_service.list(AssetQuery(camera_id=first_camera_id))
+    camera_filter_page = asset_record_service.list_asset_summaries(AssetQuery(camera_id=first_camera_identifier))
 
-    assert page.total == 1
-    assert [item.id for item in page.items] == [selected_id]
+    assert camera_filter_page.total == 1
+    assert [asset_summary_record.id for asset_summary_record in camera_filter_page.items] == [selected_asset_identifier]
 
 
-def test_stale_metadata_update_preserves_first_commit(asset_service, asset_factory):
-    asset_id = asset_factory(name="Target")
+def test_stale_metadata_update_preserves_first_commit(asset_record_service, asset_record_factory):
+    target_asset_identifier = asset_record_factory(requested_asset_name="Target")
 
-    committed = asset_service.update(asset_id, AssetPatch(expected_version=1, notes="First writer"))
-    with pytest.raises(AstroPhotoError) as caught:
-        asset_service.update(asset_id, AssetPatch(expected_version=1, notes="Stale writer"))
+    committed_write_receipt = asset_record_service.update_asset_details(
+        target_asset_identifier,
+        AssetPatch(expected_version=1, notes="First writer"),
+    )
+    with pytest.raises(AstroPhotoError) as stale_version_error:
+        asset_record_service.update_asset_details(
+            target_asset_identifier,
+            AssetPatch(expected_version=1, notes="Stale writer"),
+        )
 
-    current = asset_service.get(asset_id)
-    assert isinstance(committed, CommittedWriteReceipt)
-    assert committed.confirmed_write_result.row_version == 2
-    assert caught.value.code is ApplicationErrorCode.REVISION_CONFLICT
-    assert current.row_version == 2
-    assert current.notes == "First writer"
+    current_asset_detail = asset_record_service.read_asset_detail(target_asset_identifier)
+    assert isinstance(committed_write_receipt, CommittedWriteReceipt)
+    assert committed_write_receipt.confirmed_write_result.row_version == 2
+    assert stale_version_error.value.code is ApplicationErrorCode.REVISION_CONFLICT
+    assert current_asset_detail.row_version == 2
+    assert current_asset_detail.notes == "First writer"
 
 
 def test_simultaneous_same_version_updates_commit_once(application_database_endpoint, tmp_path):
-    database = DatabaseTransactionManager(
+    database_transaction_manager = DatabaseTransactionManager(
         application_database_endpoint,
         library_instance_id="first",
         database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=3),
     )
-    storage_root = tmp_path / "concurrent-storage"
-    storage_root.mkdir()
-    files = ManagedMediaPaths(LibraryStorageLayout(storage_root))
-    service = AssetService(database, AssetTokens("phase2-concurrency", database.library_instance_id), files)
+    concurrent_storage_root = tmp_path / "concurrent-storage"
+    concurrent_storage_root.mkdir()
+    managed_media_paths = ManagedMediaPaths(LibraryStorageLayout(concurrent_storage_root))
+    asset_library_service = AssetLibraryService(
+        database_transaction_manager,
+        AssetTokenManager(
+            "phase2-concurrency",
+            database_transaction_manager.library_instance_id,
+        ),
+        managed_media_paths,
+    )
     try:
-        directory = create_test_asset_directory(files, "image", "Concurrent")
-        source = directory / "frame.fit"
-        source.write_bytes(b"fits-frame")
-        identity = media_reading.read_managed_file_identity(files, files.build_asset_relative_key("image", "Concurrent", source.name))
-        with database.open_write_transaction() as tx:
-            asset = MediaAssetRecord(
+        asset_directory_path = create_test_asset_directory(managed_media_paths, "image", "Concurrent")
+        source_frame_path = asset_directory_path / "frame.fit"
+        source_frame_path.write_bytes(b"fits-frame")
+        registered_file_identity = managed_file_reader.read_managed_file_identity(
+            managed_media_paths,
+            managed_media_paths.build_asset_relative_key("image", "Concurrent", source_frame_path.name),
+        )
+        with database_transaction_manager.open_write_transaction() as database_write_transaction:
+            managed_asset_record = MediaAssetRecord(
                 asset_media_type="image",
                 media_asset_origin="imported",
                 media_asset_name="Concurrent",
@@ -107,44 +138,58 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
                 asset_frame_type="light",
                 is_asset_calibrated=False,
             )
-            tx.database_write_session.add(asset)
-            tx.database_write_session.flush()
-            asset_id = asset.media_asset_id
-            tx.database_write_session.add(
+            database_write_transaction.database_write_session.add(managed_asset_record)
+            database_write_transaction.database_write_session.flush()
+            created_asset_identifier = managed_asset_record.media_asset_id
+            database_write_transaction.database_write_session.add(
                 ManagedFileRecord(
-                    media_asset_id=asset_id,
+                    media_asset_id=created_asset_identifier,
                     managed_file_position=0,
-                    managed_file_original_filename=source.name,
-                    managed_file_stored_filename=source.name,
-                    stored_name_key=source.name.casefold(),
+                    managed_file_original_filename=source_frame_path.name,
+                    managed_file_stored_filename=source_frame_path.name,
+                    stored_name_key=source_frame_path.name.casefold(),
                     managed_file_format="fits",
-                    managed_file_size_bytes=identity.media_size_bytes,
+                    managed_file_size_bytes=registered_file_identity.media_size_bytes,
                     managed_file_pixel_representation="mono",
-                    managed_file_registered_fingerprint=identity.encode_file_identity(),
+                    managed_file_registered_fingerprint=registered_file_identity.encode_file_identity(),
                     managed_file_media_properties={},
                     managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
                 )
             )
 
-        start = Barrier(2)
+        update_start_barrier = Barrier(2)
 
-        def update(notes):
-            """Race two edits issued against the same version."""
-            start.wait(timeout=2)
+        def update_asset_notes(submitted_notes_text):
+            """Apply one racing notes update against the same asset version.
+
+            Args:
+                submitted_notes_text: Notes text sent by this competing writer.
+
+            Returns:
+                Committed write receipt or business rejection raised by the update.
+            """
+            update_start_barrier.wait(timeout=2)
             try:
-                return service.update(asset_id, AssetPatch(expected_version=1, notes=notes))
-            except AstroPhotoError as exc:
-                return exc
+                return asset_library_service.update_asset_details(
+                    created_asset_identifier,
+                    AssetPatch(expected_version=1, notes=submitted_notes_text),
+                )
+            except AstroPhotoError as business_error_result:
+                return business_error_result
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            results = list(executor.map(update, ("Writer A", "Writer B")))
+        with ThreadPoolExecutor(max_workers=2) as worker_thread_executor:
+            asset_write_results = list(worker_thread_executor.map(update_asset_notes, ("Writer A", "Writer B")))
 
-        committed = [result for result in results if isinstance(result, CommittedWriteReceipt)]
-        rejected = [result for result in results if isinstance(result, AstroPhotoError)]
-        assert len(committed) == len(rejected) == 1
-        assert rejected[0].code is ApplicationErrorCode.REVISION_CONFLICT
-        current = service.get(asset_id)
-        assert current.row_version == committed[0].confirmed_write_result.row_version == 2
-        assert current.notes == committed[0].confirmed_write_result.notes
+        committed_write_results = [
+            write_attempt_result for write_attempt_result in asset_write_results if isinstance(write_attempt_result, CommittedWriteReceipt)
+        ]
+        rejected_error_results = [
+            write_attempt_result for write_attempt_result in asset_write_results if isinstance(write_attempt_result, AstroPhotoError)
+        ]
+        assert len(committed_write_results) == len(rejected_error_results) == 1
+        assert rejected_error_results[0].code is ApplicationErrorCode.REVISION_CONFLICT
+        current_asset_detail = asset_library_service.read_asset_detail(created_asset_identifier)
+        assert current_asset_detail.row_version == committed_write_results[0].confirmed_write_result.row_version == 2
+        assert current_asset_detail.notes == committed_write_results[0].confirmed_write_result.notes
     finally:
-        database.close_database_engines()
+        database_transaction_manager.close_database_engines()

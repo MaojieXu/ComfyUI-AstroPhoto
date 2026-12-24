@@ -65,10 +65,10 @@ def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path
                 ("dark", "capture"),
             ]
             with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.media
+                media = binding.active_library_services.library_media_runtime
                 for index, (frame, role) in enumerate(frames):
-                    key, _, _ = create_asset_file(media.database, media.files, name=f"Frame {index}")
-                    with media.database.open_write_transaction() as tx:
+                    key, _, _ = create_asset_file(media.database_transaction_manager, media.managed_media_paths, name=f"Frame {index}")
+                    with media.database_transaction_manager.open_write_transaction() as tx:
                         row = tx.database_write_session.get(MediaAssetRecord, key)
                         row.asset_frame_type, row.media_asset_role = frame, role
                         if index < len(frames) - 1:
@@ -109,8 +109,8 @@ def test_library_rejects_legacy_project_tables_without_modifying_asset_reference
         """Create legacy tables as administrator and verify rejection preserves their rows."""
         async with application(tmp_path) as app:
             with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.media
-                asset_id, _, _ = create_asset_file(media.database, media.files)
+                media = binding.active_library_services.library_media_runtime
+                asset_id, _, _ = create_asset_file(media.database_transaction_manager, media.managed_media_paths)
         with _legacy_database(tmp_path) as db:
             db.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY)")
             db.execute("CREATE TABLE project_folders (id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id))")

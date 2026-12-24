@@ -6,25 +6,25 @@ assets, retain source paths, or change process-wide decoder settings.
 
 from .fits import convert_to_fits
 from .models import (
-    ConversionResult,
-    DecoderCapability,
-    ImportStatus,
-    MediaAction,
+    MediaConversionResult,
     MediaDecodeError,
-    MediaFacts,
-    ProbeResult,
+    MediaDecoderCapabilityRecord,
+    MediaImportActionType,
+    MediaImportStatusType,
+    MediaProbeFactsRecord,
+    MediaProbeResult,
 )
-from .probing import capabilities, probe
+from .probing import list_decoder_capabilities, probe_media_input
 
 __all__ = [
-    "ConversionResult",
-    "DecoderCapability",
-    "ImportStatus",
-    "MediaAction",
     "MediaDecodeError",
-    "MediaFacts",
-    "ProbeResult",
-    "capabilities",
+    "MediaConversionResult",
+    "MediaDecoderCapabilityRecord",
+    "MediaImportActionType",
+    "MediaImportStatusType",
+    "MediaProbeFactsRecord",
+    "MediaProbeResult",
     "convert_to_fits",
-    "probe",
+    "list_decoder_capabilities",
+    "probe_media_input",
 ]

@@ -154,10 +154,10 @@ def test_startup_continues_after_one_expired_upload_cannot_be_removed(make_app, 
         await first.start()
         try:
             with first.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.media
-                assert media.runner is first.media_operations
-                assert media.files.library_storage_layout is first.storage.library_storage_layout
-                skipped, expired = (media_uploads.resolve_upload_path(media.files, str(uuid4())) for _ in range(2))
+                media = binding.active_library_services.library_media_runtime
+                assert media.media_operation_runner is first.media_operations
+                assert media.managed_media_paths.library_storage_layout is first.storage.library_storage_layout
+                skipped, expired = (media_uploads.resolve_upload_path(media.managed_media_paths, str(uuid4())) for _ in range(2))
                 for path in (skipped, expired):
                     path.write_bytes(b"old")
                     os.utime(path, (1, 1))

@@ -15,7 +15,7 @@ from tests.support.runtime_http import opened
 
 from astrophoto.api.router import BASE
 from astrophoto.host.events import RESOURCE_CHANGED
-from astrophoto.services.equipment.devices import EquipmentService
+from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 
 
@@ -102,10 +102,13 @@ def test_cross_protocol_competition(tmp_path, monkeypatch, resource):
                 monkeypatch.setattr(cls, operation, race)
 
             if resource == "delete":
-                synchronize(EquipmentService, "delete")
-                synchronize(EquipmentSetupService, "create")
+                synchronize(EquipmentProfileService, "delete_equipment_profile")
+                synchronize(EquipmentSetupService, "create_setup_profile")
             else:
-                synchronize(EquipmentSetupService if resource == "setup" else EquipmentService, "update")
+                synchronize(
+                    EquipmentSetupService if resource == "setup" else EquipmentProfileService,
+                    "update_setup_profile" if resource == "setup" else "update_equipment_profile",
+                )
             events.clear()
             response, result = await asyncio.gather(
                 http.request(method, BASE + path, headers=h, json=data),
@@ -156,7 +159,7 @@ def test_history_conflict_matches_both_protocols(tmp_path, monkeypatch):
 
 
 def test_mcp_receipt_loss_keeps_http_lookup_id(tmp_path, monkeypatch):
-    original = EquipmentService.create
+    original = EquipmentProfileService.create_equipment_profile
 
     def create(self, data):
         def lost(connection):
@@ -165,10 +168,10 @@ def test_mcp_receipt_loss_keeps_http_lookup_id(tmp_path, monkeypatch):
             raise psycopg.OperationalError("lost receipt")
 
         with monkeypatch.context() as patch:
-            patch.setattr(self.database._database_write_engine.dialect, "do_commit", lost)
+            patch.setattr(self.database_transaction_manager._database_write_engine.dialect, "do_commit", lost)
             return original(self, data)
 
-    monkeypatch.setattr(EquipmentService, "create", create)
+    monkeypatch.setattr(EquipmentProfileService, "create_equipment_profile", create)
 
     async def exercise():
         async with opened(tmp_path, monkeypatch, lambda *_: None) as (http, mcp, h):

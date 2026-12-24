@@ -21,197 +21,384 @@ from ...database.repositories.assets import get_asset_record
 from ...domain.assets import AssetMediaType
 from ...schemas.common import InputModel, ResourceId
 from ...storage.media import ManagedMediaPaths, MediaDirectoryIdentity, MediaFileIdentity
-from ...storage.media import directories as media_directories
-from ...storage.media import reading as media_reading
-from .occupancy import asset_has_active_operations
+from ...storage.media import directories as managed_directory_operations
+from ...storage.media import reading as managed_file_reader
+from .occupancy import is_asset_operation_active
 
-_logger = get_module_logger(__name__)
-_INTENT_LIMIT = 4096
+asset_rename_logger = get_module_logger(__name__)
+MAX_RENAME_INTENT_DOCUMENT_BYTES = 4096
 
 
-class _Intent(InputModel):
-    instance_id: str
-    asset_id: ResourceId
-    version: ResourceId
-    media_type: AssetMediaType
-    old_name: str
-    new_name: str
-    temporary_name: str | None = Field(pattern=r"^\.ap-rename-[0-9a-f]{32}$")
-    device: int
-    inode: int
-    manifest_digest: str
+class _RenameIntentDocument(InputModel):
+    """Persist one owned directory rename intent for commit reconciliation."""
+
+    library_instance_identifier: str = Field(alias="instance_id")
+    target_asset_identifier: ResourceId = Field(alias="asset_id")
+    expected_asset_version: ResourceId = Field(alias="version")
+    asset_media_type: AssetMediaType = Field(alias="media_type")
+    previous_asset_name: str = Field(alias="old_name")
+    requested_asset_name: str = Field(alias="new_name")
+    temporary_directory_name: str | None = Field(alias="temporary_name", pattern=r"^\.ap-rename-[0-9a-f]{32}$")
+    directory_storage_device: int = Field(alias="device")
+    directory_file_number: int = Field(alias="inode")
+    registered_manifest_digest: str = Field(alias="manifest_digest")
 
     @property
-    def identity(self) -> MediaDirectoryIdentity:
-        return MediaDirectoryIdentity(self.device, self.inode)
+    def build_directory_identity(self) -> MediaDirectoryIdentity:
+        """Build the recorded directory identity for manifest verification."""
+        return MediaDirectoryIdentity(self.directory_storage_device, self.directory_file_number)
 
 
-def _manifest(session: Session, asset_id: int) -> tuple[dict[str, MediaFileIdentity], str]:
-    rows = session.execute(
+def _load_registered_manifest(database_read_session: Session, target_asset_identifier: int) -> tuple[dict[str, MediaFileIdentity], str]:
+    """Load registered filenames and identities for one asset manifest.
+
+    Args:
+        database_read_session: Session whose registered file rows are read.
+        target_asset_identifier: Asset identifier whose manifest is loaded.
+
+    Returns:
+        Registered file identities by stored filename and their canonical digest.
+    """
+    registered_file_rows = database_read_session.execute(
         select(ManagedFileRecord.managed_file_stored_filename, ManagedFileRecord.managed_file_registered_fingerprint).where(
-            ManagedFileRecord.media_asset_id == asset_id
+            ManagedFileRecord.media_asset_id == target_asset_identifier
         )
     )
-    registered = {name: fingerprint for name, fingerprint in rows}
-    digest = hashlib.sha256(json.dumps(registered, sort_keys=True).encode()).hexdigest()
-    return {name: MediaFileIdentity.decode_file_identity(identity) for name, identity in registered.items()}, digest
+    registered_fingerprints_by_name = {
+        stored_file_name: stored_file_fingerprint for stored_file_name, stored_file_fingerprint in registered_file_rows
+    }
+    registered_manifest_digest = hashlib.sha256(json.dumps(registered_fingerprints_by_name, sort_keys=True).encode()).hexdigest()
+    return (
+        {
+            stored_file_name: MediaFileIdentity.decode_file_identity(stored_file_fingerprint)
+            for stored_file_name, stored_file_fingerprint in registered_fingerprints_by_name.items()
+        },
+        registered_manifest_digest,
+    )
 
 
-def _directory(files: ManagedMediaPaths) -> Path:
-    return join_storage_key(files.library_storage_root, "runtime/staging/renames")
+def _resolve_rename_marker_directory(managed_media_paths: ManagedMediaPaths) -> Path:
+    """Resolve the runtime directory that owns rename intent markers.
+
+    Args:
+        managed_media_paths: Verified paths for the active library root.
+
+    Returns:
+        Absolute staging directory for owned rename intent documents.
+    """
+    return join_storage_key(managed_media_paths.library_storage_root, "runtime/staging/renames")
 
 
 @dataclass(frozen=True, slots=True)
-class AssetRename:
-    """Track one rename intent until its database outcome can be reconciled."""
+class AssetRenameTransaction:
+    """Coordinate one managed directory rename with its database commit outcome."""
 
-    files: ManagedMediaPaths
-    intent: _Intent
-    marker: Path
-    fingerprint: MediaFileIdentity
+    managed_media_paths: ManagedMediaPaths
+    rename_intent_document: _RenameIntentDocument
+    marker_document_path: Path
+    marker_file_identity: MediaFileIdentity
 
     @classmethod
-    def prepare(
-        cls, session: Session, database: DatabaseTransactionManager, files: ManagedMediaPaths, asset: MediaAssetRecord, new_name: str
-    ) -> "AssetRename":
-        if asset_has_active_operations(session, asset.media_asset_id):
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "in_use"})
-        marker = resolve_checked_path(_directory(files) / f"{asset.media_asset_id}.json")
-        if marker.exists():
-            raise WriteUnconfirmedError(details={"resource_id": asset.media_asset_id, "reason": "asset_rename_pending"})
-        expected, digest = _manifest(session, asset.media_asset_id)
-        try:
-            identity = media_directories.read_asset_directory_identity(files, asset.asset_media_type, asset.media_asset_name)
-            target = files.resolve_asset_directory(asset.asset_media_type, new_name)
-            case_only = asset.media_asset_name.casefold() == new_name.casefold()
-            if target.exists() and not case_only:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
-            actual = media_reading.inspect_asset_entries(files, asset.asset_media_type, asset.media_asset_name)
-            if actual is None or dict(actual) != expected:
-                raise ValueError("Asset manifest changed")
-        except (ValueError, OSError) as exc:
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"}) from exc
-        intent = _Intent(
-            instance_id=database.library_instance_id,
-            asset_id=asset.media_asset_id,
-            version=asset.asset_row_version,
-            media_type=asset.asset_media_type,
-            old_name=asset.media_asset_name,
-            new_name=new_name,
-            temporary_name=f".ap-rename-{uuid.uuid4().hex}" if case_only else None,
-            device=identity.storage_device_id,
-            inode=identity.storage_file_number,
-            manifest_digest=digest,
-        )
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        write_atomic_json(
-            resolve_checked_path(marker), intent.model_dump(), should_replace_destination=False, maximum_document_bytes=_INTENT_LIMIT
-        )
-        record = cls(files, intent, marker, media_reading.read_source_fingerprint(marker))
-        record._check_marker()
-        return record
+    def prepare_rename_intent(
+        cls,
+        database_write_session: Session,
+        database_transaction_manager: DatabaseTransactionManager,
+        managed_media_paths: ManagedMediaPaths,
+        managed_asset_record: MediaAssetRecord,
+        requested_asset_name: str,
+    ) -> "AssetRenameTransaction":
+        """Validate and persist an owned rename intent before moving its directory.
 
-    def _check_marker(self) -> None:
-        if media_reading.read_source_fingerprint(self.marker) != self.fingerprint or self.marker.stat().st_nlink != 1:
+        Args:
+            database_write_session: Caller-owned write session for the asset update.
+            database_transaction_manager: Transaction manager recorded in the intent.
+            managed_media_paths: Verified paths for the active library root.
+            managed_asset_record: Current asset row whose directory will move.
+            requested_asset_name: Validated destination name for the directory.
+
+        Returns:
+            Prepared rename transaction carrying its durable intent marker.
+
+        Raises:
+            AstroPhotoError: If active work, a marker, or a destination blocks rename.
+            WriteUnconfirmedError: If another rename already owns the marker path.
+        """
+        if is_asset_operation_active(database_write_session, managed_asset_record.media_asset_id):
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "in_use"})
+        marker_document_path = resolve_checked_path(
+            _resolve_rename_marker_directory(managed_media_paths) / f"{managed_asset_record.media_asset_id}.json"
+        )
+        if marker_document_path.exists():
+            raise WriteUnconfirmedError(
+                details={
+                    "resource_id": managed_asset_record.media_asset_id,
+                    "reason": "asset_rename_pending",
+                }
+            )
+        (
+            expected_registered_files_by_name,
+            registered_manifest_digest,
+        ) = _load_registered_manifest(database_write_session, managed_asset_record.media_asset_id)
+        try:
+            source_directory_identity = managed_directory_operations.read_asset_directory_identity(
+                managed_media_paths,
+                managed_asset_record.asset_media_type,
+                managed_asset_record.media_asset_name,
+            )
+            target_directory_path = managed_media_paths.resolve_asset_directory(managed_asset_record.asset_media_type, requested_asset_name)
+            is_case_only_rename = managed_asset_record.media_asset_name.casefold() == requested_asset_name.casefold()
+            if target_directory_path.exists() and not is_case_only_rename:
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
+            actual_files_by_name = managed_file_reader.inspect_asset_entries(
+                managed_media_paths,
+                managed_asset_record.asset_media_type,
+                managed_asset_record.media_asset_name,
+            )
+            if actual_files_by_name is None or dict(actual_files_by_name) != expected_registered_files_by_name:
+                raise ValueError("Asset manifest changed")
+        except (ValueError, OSError) as rename_check_error:
+            raise AstroPhotoError(
+                ApplicationErrorCode.REVISION_CONFLICT,
+                details={"reason": "managed_files_changed"},
+            ) from rename_check_error
+        rename_intent_document = _RenameIntentDocument.model_validate(
+            {
+                "instance_id": database_transaction_manager.library_instance_id,
+                "asset_id": managed_asset_record.media_asset_id,
+                "version": managed_asset_record.asset_row_version,
+                "media_type": managed_asset_record.asset_media_type,
+                "old_name": managed_asset_record.media_asset_name,
+                "new_name": requested_asset_name,
+                "temporary_name": (f".ap-rename-{uuid.uuid4().hex}" if is_case_only_rename else None),
+                "device": source_directory_identity.storage_device_id,
+                "inode": source_directory_identity.storage_file_number,
+                "manifest_digest": registered_manifest_digest,
+            }
+        )
+        marker_document_path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic_json(
+            resolve_checked_path(marker_document_path),
+            rename_intent_document.model_dump(by_alias=True),
+            should_replace_destination=False,
+            maximum_document_bytes=MAX_RENAME_INTENT_DOCUMENT_BYTES,
+        )
+        rename_transaction_record = cls(
+            managed_media_paths,
+            rename_intent_document,
+            marker_document_path,
+            managed_file_reader.read_source_fingerprint(marker_document_path),
+        )
+        rename_transaction_record._check_rename_marker()
+        return rename_transaction_record
+
+    def _check_rename_marker(self) -> None:
+        """Require the owned marker file to retain its identity and recorded intent."""
+        if (
+            managed_file_reader.read_source_fingerprint(self.marker_document_path) != self.marker_file_identity
+            or self.marker_document_path.stat().st_nlink != 1
+        ):
             raise ValueError("Rename intent was replaced")
-        if _Intent.model_validate(read_json_document(self.marker, maximum_document_bytes=_INTENT_LIMIT)) != self.intent:
+        current_marker_document = _RenameIntentDocument.model_validate(
+            read_json_document(
+                self.marker_document_path,
+                maximum_document_bytes=MAX_RENAME_INTENT_DOCUMENT_BYTES,
+            )
+        )
+        if current_marker_document != self.rename_intent_document:
             raise ValueError("Rename intent changed")
 
-    def move(self, session: Session) -> None:
-        intent = self.intent
-        expected, digest = _manifest(session, intent.asset_id)
-        if digest != intent.manifest_digest:
+    def move_asset_directory(self, database_write_session: Session) -> None:
+        """Move the verified managed directory using the recorded rename intent.
+
+        Args:
+            database_write_session: Caller-owned write session used to recheck the manifest.
+
+        Raises:
+            ValueError: If registered files changed after intent preparation.
+            AstroPhotoError: If the directory cannot move without conflict or unsafe access.
+        """
+        rename_intent_document = self.rename_intent_document
+        (
+            registered_files_by_name,
+            registered_manifest_digest,
+        ) = _load_registered_manifest(database_write_session, rename_intent_document.target_asset_identifier)
+        if registered_manifest_digest != rename_intent_document.registered_manifest_digest:
             raise ValueError("Asset manifest changed")
         try:
-            media_directories.rename_asset_directory(
-                self.files,
-                intent.media_type,
-                intent.old_name,
-                intent.new_name,
-                expected_files_by_name=expected,
-                expected_directory_identity=intent.identity,
-                temporary_directory_name=intent.temporary_name,
+            managed_directory_operations.rename_asset_directory(
+                self.managed_media_paths,
+                rename_intent_document.asset_media_type,
+                rename_intent_document.previous_asset_name,
+                rename_intent_document.requested_asset_name,
+                expected_files_by_name=registered_files_by_name,
+                expected_directory_identity=rename_intent_document.build_directory_identity,
+                temporary_directory_name=rename_intent_document.temporary_directory_name,
             )
-        except (ValueError, OSError) as exc:
-            reason = "managed_files_changed"
-            if isinstance(exc, PermissionError):
-                reason = "in_use"
-            elif isinstance(exc, FileExistsError):
-                reason = "asset_name_conflict"
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": reason}) from exc
+        except (ValueError, OSError) as rename_operation_error:
+            conflict_reason_code = "managed_files_changed"
+            if isinstance(rename_operation_error, PermissionError):
+                conflict_reason_code = "in_use"
+            elif isinstance(rename_operation_error, FileExistsError):
+                conflict_reason_code = "asset_name_conflict"
+            raise AstroPhotoError(
+                ApplicationErrorCode.REVISION_CONFLICT,
+                details={"reason": conflict_reason_code},
+            ) from rename_operation_error
 
-    def finish(self) -> None:
-        self._check_marker()
-        self.marker.unlink()
+    def finish_rename_intent(self) -> None:
+        """Verify ownership and remove the completed rename intent marker."""
+        self._check_rename_marker()
+        self.marker_document_path.unlink()
 
-    def committed(self) -> None:
+    def finish_committed_rename(self) -> None:
         """Report leftover markers without retrying a committed rename."""
         try:
-            self.finish()
-        except (OSError, ValueError) as exc:
-            _logger.warning("asset.rename_cleanup_pending", resource_id=self.intent.asset_id, error=exc)
+            self.finish_rename_intent()
+        except (OSError, ValueError) as marker_cleanup_error:
+            asset_rename_logger.warning(
+                "asset.rename_cleanup_pending",
+                resource_id=self.rename_intent_document.target_asset_identifier,
+                error=marker_cleanup_error,
+            )
 
-    def reconcile(self, database: DatabaseTransactionManager) -> None:
-        """Only an unchanged old row authorizes moving the original directory back."""
-        intent = self.intent
-        with database.open_write_transaction() as tx:
-            self._check_marker()
-            asset = get_asset_record(tx.database_write_session, intent.asset_id)
+    def restore_rename_intent(self, database_transaction_manager: DatabaseTransactionManager) -> None:
+        """Reconcile the marker against the committed or rolled-back database state.
+
+        Args:
+            database_transaction_manager: Transaction manager owning the recovery transaction.
+
+        Raises:
+            ValueError: If ownership, manifest identity, or database state is uncertain.
+        """
+        rename_intent_document = self.rename_intent_document
+        with database_transaction_manager.open_write_transaction() as database_write_transaction:
+            self._check_rename_marker()
+            managed_asset_record = get_asset_record(
+                database_write_transaction.database_write_session,
+                rename_intent_document.target_asset_identifier,
+            )
             if (
-                database.library_instance_id != intent.instance_id
-                or asset is None
-                or asset.asset_media_type != intent.media_type
-                or intent.old_name == intent.new_name
-                or (intent.old_name.casefold() == intent.new_name.casefold()) != (intent.temporary_name is not None)
-                or asset_has_active_operations(tx.database_write_session, intent.asset_id)
+                database_transaction_manager.library_instance_id != rename_intent_document.library_instance_identifier
+                or managed_asset_record is None
+                or managed_asset_record.asset_media_type != rename_intent_document.asset_media_type
+                or rename_intent_document.previous_asset_name == rename_intent_document.requested_asset_name
+                or (rename_intent_document.previous_asset_name.casefold() == rename_intent_document.requested_asset_name.casefold())
+                != (rename_intent_document.temporary_directory_name is not None)
+                or is_asset_operation_active(
+                    database_write_transaction.database_write_session,
+                    rename_intent_document.target_asset_identifier,
+                )
             ):
                 raise ValueError("Rename ownership is uncertain")
-            expected, digest = _manifest(tx.database_write_session, asset.media_asset_id)
-            if digest != intent.manifest_digest:
+            (
+                registered_files_by_name,
+                registered_manifest_digest,
+            ) = _load_registered_manifest(
+                database_write_transaction.database_write_session,
+                managed_asset_record.media_asset_id,
+            )
+            if registered_manifest_digest != rename_intent_document.registered_manifest_digest:
                 raise ValueError("Registered files changed")
-            if (asset.media_asset_name, asset.asset_row_version) == (intent.old_name, intent.version):
-                old = self.files.resolve_asset_directory(asset.asset_media_type, intent.old_name)
-                names = {path.name for path in old.parent.iterdir()}
-                if intent.old_name not in names:
-                    candidates = [name for name in (intent.new_name, intent.temporary_name) if name and name in names]
-                    if len(candidates) != 1:
+            if (
+                managed_asset_record.media_asset_name,
+                managed_asset_record.asset_row_version,
+            ) == (
+                rename_intent_document.previous_asset_name,
+                rename_intent_document.expected_asset_version,
+            ):
+                previous_directory_path = self.managed_media_paths.resolve_asset_directory(
+                    managed_asset_record.asset_media_type,
+                    rename_intent_document.previous_asset_name,
+                )
+                existing_entry_names = {existing_entry_path.name for existing_entry_path in previous_directory_path.parent.iterdir()}
+                if rename_intent_document.previous_asset_name not in existing_entry_names:
+                    candidate_directory_names = [
+                        candidate_directory_name
+                        for candidate_directory_name in (
+                            rename_intent_document.requested_asset_name,
+                            rename_intent_document.temporary_directory_name,
+                        )
+                        if (candidate_directory_name and candidate_directory_name in existing_entry_names)
+                    ]
+                    if len(candidate_directory_names) != 1:
                         raise ValueError("Ambiguous rename location")
-                    media_directories.rename_asset_directory(
-                        self.files,
-                        asset.asset_media_type,
-                        candidates[0],
-                        asset.media_asset_name,
-                        expected_files_by_name=expected,
-                        expected_directory_identity=intent.identity,
-                        temporary_directory_name=intent.temporary_name,
+                    managed_directory_operations.rename_asset_directory(
+                        self.managed_media_paths,
+                        managed_asset_record.asset_media_type,
+                        candidate_directory_names[0],
+                        managed_asset_record.media_asset_name,
+                        expected_files_by_name=registered_files_by_name,
+                        expected_directory_identity=rename_intent_document.build_directory_identity,
+                        temporary_directory_name=rename_intent_document.temporary_directory_name,
                     )
-            elif (asset.media_asset_name, asset.asset_row_version) != (intent.new_name, intent.version + 1):
+            elif (
+                managed_asset_record.media_asset_name,
+                managed_asset_record.asset_row_version,
+            ) != (
+                rename_intent_document.requested_asset_name,
+                rename_intent_document.expected_asset_version + 1,
+            ):
                 raise ValueError("Unexpected Asset revision")
             if (
-                media_directories.read_asset_directory_identity(self.files, asset.asset_media_type, asset.media_asset_name)
-                != intent.identity
+                managed_directory_operations.read_asset_directory_identity(
+                    self.managed_media_paths,
+                    managed_asset_record.asset_media_type,
+                    managed_asset_record.media_asset_name,
+                )
+                != rename_intent_document.build_directory_identity
             ):
                 raise ValueError("Asset directory was replaced")
-            if dict(media_reading.list_asset_entries(self.files, asset.asset_media_type, asset.media_asset_name)) != expected:
+            if (
+                dict(
+                    managed_file_reader.list_asset_entries(
+                        self.managed_media_paths,
+                        managed_asset_record.asset_media_type,
+                        managed_asset_record.media_asset_name,
+                    )
+                )
+                != registered_files_by_name
+            ):
                 raise ValueError("Asset files were replaced")
-            self.finish()
+            self.finish_rename_intent()
 
 
-def recover_asset_renames(database: DatabaseTransactionManager, files: ManagedMediaPaths) -> None:
-    """Reconcile owned markers and leave conflicting entries untouched."""
-    directory = _directory(files)
-    if not directory.exists():
+def recover_asset_renames(
+    database_transaction_manager: DatabaseTransactionManager,
+    managed_media_paths: ManagedMediaPaths,
+) -> None:
+    """Reconcile owned markers and leave conflicting entries untouched.
+
+    Args:
+        database_transaction_manager: Transaction manager used by each marker recovery.
+        managed_media_paths: Verified paths containing owned rename markers and directories.
+    """
+    rename_marker_directory = _resolve_rename_marker_directory(managed_media_paths)
+    if not rename_marker_directory.exists():
         return
-    for marker in directory.iterdir():
-        if marker.suffix != ".json" or not marker.stem.isascii() or not marker.stem.isdecimal():
+    for marker_entry_path in rename_marker_directory.iterdir():
+        if marker_entry_path.suffix != ".json" or not marker_entry_path.stem.isascii() or not marker_entry_path.stem.isdecimal():
             continue
-        asset_id = None
+        target_asset_identifier = None
         try:
-            fingerprint = media_reading.read_source_fingerprint(marker)
-            intent = _Intent.model_validate(read_json_document(marker, maximum_document_bytes=_INTENT_LIMIT))
-            if marker.name != f"{intent.asset_id}.json":
+            marker_file_identity = managed_file_reader.read_source_fingerprint(marker_entry_path)
+            rename_intent_document = _RenameIntentDocument.model_validate(
+                read_json_document(
+                    marker_entry_path,
+                    maximum_document_bytes=MAX_RENAME_INTENT_DOCUMENT_BYTES,
+                )
+            )
+            if marker_entry_path.name != f"{rename_intent_document.target_asset_identifier}.json":
                 raise ValueError("Unexpected rename intent key")
-            asset_id = intent.asset_id
-            AssetRename(files, intent, marker, fingerprint).reconcile(database)
-        except (OSError, ValueError, AstroPhotoError) as exc:
-            _logger.warning("asset.rename_recovery_conflict", error=exc, resource_id=asset_id)
+            target_asset_identifier = rename_intent_document.target_asset_identifier
+            AssetRenameTransaction(
+                managed_media_paths,
+                rename_intent_document,
+                marker_entry_path,
+                marker_file_identity,
+            ).restore_rename_intent(database_transaction_manager)
+        except (OSError, ValueError, AstroPhotoError) as recovery_conflict_error:
+            asset_rename_logger.warning(
+                "asset.rename_recovery_conflict",
+                error=recovery_conflict_error,
+                resource_id=target_asset_identifier,
+            )

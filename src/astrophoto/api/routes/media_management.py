@@ -22,14 +22,14 @@ from ...schemas.media import (
     RepairInput,
     RepairPreview,
 )
-from ...services.media.access import open_folder
-from ...services.media.deletion import delete, deletion_impact
-from ...services.media.exports.export import export_asset, export_destination
-from ...services.media.exports.verification import verify_export
-from ...services.media.frame_deletion import delete_frame, frame_deletion_impact
-from ...services.media.operations import cancel
-from ...services.media.receipts import export_receipt
-from ...services.media.repair import repair_file
+from ...services.media.access import open_asset_folder
+from ...services.media.deletion import delete_managed_asset, read_asset_deletion_impact
+from ...services.media.exports.export import create_export_destination, schedule_asset_export
+from ...services.media.exports.verification import verify_export_operation
+from ...services.media.frame_deletion import delete_managed_frame, read_frame_deletion_impact
+from ...services.media.operations import cancel_media_operation
+from ...services.media.receipts import read_export_receipt
+from ...services.media.repair import restore_managed_media_file
 from ..dependencies import Scope, require_services
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..router import JsonRoute
@@ -48,7 +48,7 @@ def open_folder_routes() -> list[JsonRoute]:
             body_model=Empty,
             body_required=True,
             response_model=OpenFolderResult,
-            action=lambda ctx, data: open_folder(require_services(ctx).media, data.path.id),
+            action=lambda ctx, data: open_asset_folder(require_services(ctx).library_media_runtime, data.path.id),
         )
     ]
 
@@ -62,7 +62,9 @@ def frame_delete_routes() -> list[JsonRoute]:
             body_limit=0,
             path_model=AssetFilePath,
             response_model=FrameDeletionImpact,
-            action=lambda ctx, data: frame_deletion_impact(require_services(ctx).media, data.path.id, data.path.file_id),
+            action=lambda ctx, data: read_frame_deletion_impact(
+                require_services(ctx).library_media_runtime, data.path.id, data.path.file_id
+            ),
         ),
         media_route(
             method="DELETE",
@@ -71,7 +73,9 @@ def frame_delete_routes() -> list[JsonRoute]:
             body_model=DeleteInput,
             body_required=True,
             response_model=FrameDeleteReceipt,
-            action=lambda ctx, data: delete_frame(require_services(ctx).media, data.path.id, data.path.file_id, data.body),
+            action=lambda ctx, data: delete_managed_frame(
+                require_services(ctx).library_media_runtime, data.path.id, data.path.file_id, data.body
+            ),
         ),
     ]
 
@@ -85,7 +89,7 @@ def asset_delete_routes() -> list[JsonRoute]:
             body_limit=0,
             path_model=IdPath,
             response_model=AssetDeletionImpact,
-            action=lambda ctx, data: deletion_impact(require_services(ctx).media, data.path.id),
+            action=lambda ctx, data: read_asset_deletion_impact(require_services(ctx).library_media_runtime, data.path.id),
         ),
         media_route(
             method="DELETE",
@@ -94,7 +98,7 @@ def asset_delete_routes() -> list[JsonRoute]:
             body_model=DeleteInput,
             body_required=True,
             response_model=DeleteReceipt,
-            action=lambda ctx, data: delete(require_services(ctx).media, data.path.id, data.body),
+            action=lambda ctx, data: delete_managed_asset(require_services(ctx).library_media_runtime, data.path.id, data.body),
         ),
     ]
 
@@ -109,7 +113,9 @@ def repair_routes() -> list[JsonRoute]:
             body_required=True,
             response_model=RepairPreview | AcceptedOperation,
             status=lambda result: 202 if "operation_id" in result else 200,
-            action=lambda ctx, data: repair_file(require_services(ctx).media, data.path.id, data.path.file_id, data.body),
+            action=lambda ctx, data: restore_managed_media_file(
+                require_services(ctx).library_media_runtime, data.path.id, data.path.file_id, data.body
+            ),
         )
     ]
 
@@ -122,7 +128,7 @@ def export_routes() -> list[JsonRoute]:
             body_model=ExportDestinationInput,
             body_required=True,
             response_model=ExportDestination,
-            action=lambda ctx, data: export_destination(require_services(ctx).media, data.body),
+            action=lambda ctx, data: create_export_destination(require_services(ctx).library_media_runtime, data.body),
         ),
         media_route(
             method="POST",
@@ -132,7 +138,7 @@ def export_routes() -> list[JsonRoute]:
             body_required=True,
             response_model=AcceptedOperation,
             status=202,
-            action=lambda ctx, data: export_asset(require_services(ctx).media, data.path.id, data.body),
+            action=lambda ctx, data: schedule_asset_export(require_services(ctx).library_media_runtime, data.path.id, data.body),
         ),
         media_route(
             method="GET",
@@ -140,7 +146,7 @@ def export_routes() -> list[JsonRoute]:
             path_model=IdPath,
             body_limit=0,
             response_model=ExportReceipt,
-            action=lambda ctx, data: export_receipt(require_services(ctx).media, data.path.id),
+            action=lambda ctx, data: read_export_receipt(require_services(ctx).library_media_runtime, data.path.id),
         ),
         media_route(
             method="POST",
@@ -150,7 +156,7 @@ def export_routes() -> list[JsonRoute]:
             body_required=True,
             response_model=AcceptedOperation,
             status=202,
-            action=lambda ctx, data: verify_export(require_services(ctx).media, data.path.id, data.body),
+            action=lambda ctx, data: verify_export_operation(require_services(ctx).library_media_runtime, data.path.id, data.body),
         ),
         media_route(
             method="POST",
@@ -160,7 +166,9 @@ def export_routes() -> list[JsonRoute]:
             body_required=True,
             response_model=CancelReceipt,
             status=202,
-            action=lambda ctx, data: cancel(require_services(ctx).media, data.path.id, caller_scope="workbench", kind="export"),
+            action=lambda ctx, data: cancel_media_operation(
+                require_services(ctx).library_media_runtime, data.path.id, operation_caller_scope="workbench", media_operation_kind="export"
+            ),
         ),
     ]
 

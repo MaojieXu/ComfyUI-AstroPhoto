@@ -1,0 +1,45 @@
+"""Assert invalid configuration files are never rewritten during startup."""
+
+import pytest
+
+from astrophoto.core.config import load_runtime_settings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import StartupConfigurationError
+
+pytestmark = pytest.mark.usefixtures("isolated_settings_home")
+
+
+@pytest.mark.parametrize(
+    ("settings_file_name", "settings_document_text"),
+    [
+        ("system.toml", "[protocol]\napi_version = 2"),
+        ("system.toml", "[protocol]\nnode_sdk_version = true"),
+        ("system.toml", "[image]\ndtype = 'float16'"),
+        ("system.toml", "[image]\nlayout = 'BCHW'"),
+        ("system.toml", "[postgres]\nauth = 'trust'"),
+        ("system.toml", "[postgres]\nmajor = 17"),
+        ("system.toml", "[postgres]\nport_attempts = 0"),
+        ("system.toml", "[zarr]\nformat = 2"),
+        ("system.toml", "[postgres]\nhost = '0.0.0.0'"),
+        ("system.toml", "[postgres]\nmax_connections = 3"),
+        ("system.toml", "[zarr]\ntile = 0"),
+        ("system.toml", "[media]\nconversion_workers = 1"),
+        ("preferences.toml", "[postgres]\npool_size = 5"),
+        ("preferences.toml", "[preview]\nhover_delay_ms = 22"),
+        ("preferences.toml", "[mcp]\nport = '8765'"),
+        ("preferences.toml", "[mcp]\nport = 65536"),
+        ("preferences.toml", "[application]\ndata_home = 'relative'"),
+        ("preferences.toml", "[media]\nconversion_workers = 9"),
+        ("preferences.toml", "[broken"),
+    ],
+)
+def test_invalid_settings_never_replaced(tmp_path, settings_file_name, settings_document_text):
+    """Reject wrong ownership, invalid values and malformed TOML before startup."""
+    settings_file_path = tmp_path / settings_file_name
+    settings_file_path.write_text(settings_document_text, encoding="utf8")
+    with pytest.raises(StartupConfigurationError) as configuration_load_error:
+        load_runtime_settings(tmp_path)
+    assert configuration_load_error.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
+    assert configuration_load_error.value.diagnostic.reason_code == f"invalid_{settings_file_name[:-5]}"
+    assert settings_file_path.read_text(encoding="utf8") == settings_document_text
+    assert list(tmp_path.iterdir()) == [settings_file_path]

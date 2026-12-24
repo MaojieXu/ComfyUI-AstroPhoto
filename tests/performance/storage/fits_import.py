@@ -17,7 +17,7 @@ from tests.performance.support.scenario import Scenario, ScenarioContext
 from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto.services.media import MediaRuntime
+from astrophoto.services.media import MediaLibraryService
 
 from .import_profile import assert_import_plan_total
 
@@ -133,7 +133,7 @@ def _write_fits_datasets(
 
 def _assert_fits_import_products(
     benchmark_database_manager: DatabaseTransactionManager,
-    media_runtime_service: MediaRuntime,
+    media_runtime_service: MediaLibraryService,
     benchmark_storage_root: Path,
     *,
     import_media_type: str,
@@ -215,12 +215,12 @@ def _assert_fits_import_products(
         assert image_channel_count == 1
         assert managed_file_bit_depth == 16
         assert managed_file_sample_type == "uint16"
-        managed_relative_key = media_runtime_service.files.build_asset_relative_key(
+        managed_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
             media_asset_type,
             media_asset_name,
             managed_file_stored_name,
         )
-        managed_file_path = media_runtime_service.files.resolve_managed_file_path(managed_relative_key)
+        managed_file_path = media_runtime_service.managed_media_paths.resolve_managed_file_path(managed_relative_key)
         with fits.open(managed_file_path, memmap=False) as fits_hdu_list:
             assert len(fits_hdu_list) == 1
             assert "OBJECT" not in fits_hdu_list[0].header
@@ -374,7 +374,9 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
                             if import_media_type == "sequence":
                                 assert import_completion_receipt.created[0].file_count == total_frame_count
                                 assert (
-                                    media_runtime_service.assets.get(import_completion_receipt.created[0].asset_id).file_count
+                                    media_runtime_service.asset_record_service.read_asset_detail(
+                                        import_completion_receipt.created[0].asset_id
+                                    ).file_count
                                     == total_frame_count
                                 )
                             else:

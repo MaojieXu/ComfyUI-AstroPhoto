@@ -18,7 +18,14 @@ class QueryModel(BaseModel):
 
 
 class OutputModel(BaseModel):
-    model_config = ConfigDict(extra="ignore", strict=True, allow_inf_nan=False, revalidate_instances="always")
+    model_config = ConfigDict(
+        extra="ignore",
+        strict=True,
+        allow_inf_nan=False,
+        revalidate_instances="always",
+        validate_by_alias=True,
+        validate_by_name=True,
+    )
 
 
 class Empty(InputModel):

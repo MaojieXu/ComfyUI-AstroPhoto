@@ -3,7 +3,7 @@
 from typing import cast
 
 from ...schemas.workflow import Browser, Reply
-from ...services.workflow import WorkflowBridge
+from ...services.workflow import WorkflowClientRouterService
 from ..dependencies import RequestContext, Scope
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..request import JsonInput
@@ -12,12 +12,12 @@ from ..router import JsonRoute
 WORKFLOW_REPLY_LIMIT = 8 * 1024**2
 
 
-def workflow_routes(bridge: WorkflowBridge) -> list[JsonRoute]:
+def workflow_routes(bridge: WorkflowClientRouterService) -> list[JsonRoute]:
     async def register(ctx: RequestContext, request: JsonInput) -> None:
-        bridge.register(cast(Browser, request.body).client_id)
+        bridge.register_workflow_client(cast(Browser, request.body).client_id)
 
     async def reply(ctx: RequestContext, request: JsonInput) -> None:
-        bridge.reply(cast(Reply, request.body))
+        bridge.receive_workflow_reply(cast(Reply, request.body))
 
     return [
         JsonRoute(
