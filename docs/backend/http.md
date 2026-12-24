@@ -13,7 +13,7 @@
 | GET /status | Local，首次或重连不附旧目标 | 总体状态、runtime_id、storage、mcp 摘要和 capabilities。能报告时即使降级也返回 200 |
 | GET /mcp | Local、Runtime | 同一控制器的监听状态、transport、url、recent_clients、error，不要求开库 |
 | POST /mcp/retry | Local、Runtime、同源浏览器，正文 `{}` | 返回完整状态。200 表示取得尝试结果，检查 mcp.status，重读详情后才能使用 URL |
-| 已声明的存储读写 | Local、Runtime、Instance | 在取得实际租约时核对库身份。当前 Probe 只在[隔离测试](../testing.md#真实宿主验证)注册 |
+| 已声明的存储读写 | Local、Runtime、Instance | 在取得实际租约时核对库身份。当前 Probe 只在[隔离测试](../testing/host.md#真实宿主验证)注册 |
 | [素材和媒体路由组](../../src/astrophoto/api/registry.py) | 可信回环、同源浏览器、Local、Runtime、Instance；上传使用原始字节流 | 按正式分组及状态能力调用；长任务按[原操作核账](../contracts.md#长任务核账) |
 
 Local 为 `X-AstroPhoto-Local: 1`，Runtime 和 Instance 分别为 `X-AstroPhoto-Runtime-ID` 和 `X-AstroPhoto-Instance-ID`。不要把这些头附加到宿主原生请求。浏览器目标用 BrowserTarget 显式声明。MCP 协议调用不模拟这些头。
@@ -52,11 +52,11 @@ GET 禁止请求体，写操作必传 JSON 对象。公开冲突及回读语义�
 | [权限](../../src/astrophoto/api/middleware/security.py) | 先校验可信部署、环回来源与业务域，再用可选 `caller=CallerKind.AGENT` 或 `BROWSER` 限制调用者。调用者标记不授予权限。需要浏览器同源证据时使用 `SAME_ORIGIN`。 |
 | [依赖](../../src/astrophoto/api/dependencies.py) | `Scope.RUNTIME` 不取得存储租约，`OPTIONAL` 在库已打开时持有租约，`STORAGE` 必须取得租约。Runtime ID 约束运行实例，Instance ID 与租约内的实际库核对。 |
 | [输入](../../src/astrophoto/api/request.py) | `JsonRoute` 声明路径、查询和正文模型。使用 [公共 Schema](../../src/astrophoto/schemas/common.py)，拒绝重复查询参数。JSON 以路由和宿主有效字节上限中较小者为准，宿主上限为零时只用路由预算。 |
-| [输出](../../src/astrophoto/api/response.py) | JSON 按声明模型投影，204 无正文。路由在业务确认提交后可返回 [Committed(result, reference)](../../src/astrophoto/core/receipts.py)。同步处理器不能返回协程。原生上传、二进制与 WebSocket 使用 `NativeRoute`，发送前调用 `await reply.prepare(request, stream)`。 |
+| [输出](../../src/astrophoto/api/response.py) | JSON 按声明模型投影，204 无正文。路由在业务确认提交后可返回 [CommittedWriteReceipt(result, reference)](../../src/astrophoto/core/receipts.py)。同步处理器不能返回协程。原生上传、二进制与 WebSocket 使用 `NativeRoute`，发送前调用 `await reply.prepare(request, stream)`。 |
 | [错误](../../src/astrophoto/api/errors.py) | 按 [HTTP 公共契约](../api/README.md#新后端-http-错误契约)映射状态与响应头。输入模型校验统一为 422 `INVALID_REQUEST`，领域校验由 Service 裁决。保留宿主正文上限等原生 4xx 状态。 |
 | [日志](../../src/astrophoto/api/middleware/logging.py) | 请求编号关联工作线程及响应。`action` 由方法和路径模板生成，例如 `get_equipment_id`。事件循环筛选轮询，实际日志写入交给工作线程。 |
 
-同步业务在线程内获取和释放存储。异步处理器需要执行同步工作时使用 [公共执行器](../../src/astrophoto/core/concurrency.py) 的 `await run_blocking(work, source="http")`。取消后跳过尚未开始的工作，已开始的工作结束后再释放外层资源，迟发错误关联原请求编号。客户端断开与服务端任务取消需分别验证。
+同步业务在线程内获取和释放存储。异步处理器需要执行同步工作时使用 [公共执行器](../../src/astrophoto/core/concurrency.py) 的 `await run_blocking_work(work, worker_event_source="http")`。取消后跳过尚未开始的工作，已开始的工作结束后再释放外层资源，迟发错误关联原请求编号。客户端断开与服务端任务取消需分别验证。
 
 ### 正文读取边界
 

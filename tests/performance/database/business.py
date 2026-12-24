@@ -10,11 +10,15 @@ from pathlib import Path
 from threading import Event, Thread
 
 from sqlalchemy import select, text
+from tests.performance.support.equipment import build_scenarios, seed_equipment, validate_page
+from tests.performance.support.postgres import BenchmarkDatabase
+from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.core.config import DatabaseSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.config import RuntimeDatabaseSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database import Database
+from astrophoto.database.engine import Endpoint
 from astrophoto.database.models import (
     Asset,
     AssetSource,
@@ -23,7 +27,6 @@ from astrophoto.database.models import (
     EquipmentSetupMember,
     ManagedFile,
 )
-from astrophoto.database.schema import create_database
 from astrophoto.domain.equipment import name_key
 from astrophoto.schemas.assets import (
     AssetQuery,
@@ -38,22 +41,19 @@ from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.equipment.devices import EquipmentService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokens
-from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.library.layout import StorageLayout
 from astrophoto.storage.media import ManagedMediaFiles
-from tests.performance.support.equipment import build_scenarios, seed_equipment, validate_page
-from tests.performance.support.scenario import Scenario, ScenarioContext
 
 
 def _scope(trial):
     return trial.profiler.span("scenario.total", category="scenario") if trial.profiler is not None else nullcontext()
 
 
-def _new_database(root: Path, *, busy_timeout: float = 3.0) -> tuple[Database, Path]:
+def _new_database(root: Path, *, busy_timeout: float = 3.0) -> tuple[BenchmarkDatabase, Endpoint]:
+    """Open a private benchmark library and return its endpoint."""
     root.mkdir(parents=True, exist_ok=True)
-    path = root / "bench.sqlite3"
-    create_database(path, "bench")
-    settings = DatabaseSettings(busy_timeout_seconds=busy_timeout)
-    return Database(path, instance_id="bench", settings=settings), path
+    database = BenchmarkDatabase(settings=RuntimeDatabaseSettings(lock_timeout_seconds=busy_timeout))
+    return database, database.endpoint
 
 
 def _equipment(index: int) -> Equipment:
@@ -68,6 +68,7 @@ def _equipment(index: int) -> Equipment:
 
 
 def run_transactions(context: ScenarioContext) -> None:
+    """Measure transaction outcomes within the selected benchmark scope."""
     rows = int(context.scale_parameters["rows"])
     batch = int(context.scale_parameters["batch"])
     batch_sizes = tuple(dict.fromkeys((1, 8, min(32, batch), batch)))
@@ -94,13 +95,14 @@ def run_transactions(context: ScenarioContext) -> None:
                     phases: dict[str, float | int] = {}
                     state: dict[str, Database | None] = {"db": None}
 
-                    def create_operation():
-                        path = root / "bench.sqlite3"
+                    def create_operation(*, phases=phases, state=state, trial=trial):
+                        """Create the record used by this transaction sample."""
                         started = time.perf_counter()
-                        create_database(path, "bench")
+                        first = BenchmarkDatabase()
+                        state["db"] = first
+                        path = first.server.layout.postgres / "PG_VERSION"
                         created = time.perf_counter()
                         phases["create_ms"] = (created - started) * 1000
-                        first = Database(path, instance_id="bench")
                         if trial.profiler is not None:
                             trial.profiler.attach_engine(first._reader)
                             trial.profiler.attach_engine(first._writer)
@@ -108,8 +110,8 @@ def run_transactions(context: ScenarioContext) -> None:
                         with first.read() as session:
                             assert session.scalar(text("SELECT 1")) == 1
                         read_done = time.perf_counter()
-                        first.close()
-                        second = Database(path, instance_id="bench")
+                        first.suspend()
+                        second = first.reopen()
                         if trial.profiler is not None:
                             trial.profiler.attach_engine(second._reader)
                             trial.profiler.attach_engine(second._writer)
@@ -138,6 +140,7 @@ def run_transactions(context: ScenarioContext) -> None:
 
                 busy_timeout = 0.01 if label == "lock-timeout-busy" else 3.0
                 database, database_path = _new_database(root, busy_timeout=busy_timeout)
+                service = existing = None
                 waiter_database: Database | None = None
                 try:
                     if label in {"read-identity", "write-single"}:
@@ -151,19 +154,30 @@ def run_transactions(context: ScenarioContext) -> None:
                         service = EquipmentService(database, EquipmentTokens("bench", "bench"))
                         existing = service.create(
                             EquipmentCreate(name="Versioned", product_name="ASI 2600", equipment_type="camera")
-                        ).result
+                        ).confirmed_write_result
                     elif label in {"lock-hold", "lock-timeout-busy"}:
                         with database.write() as tx:
                             tx.session.add(_equipment(0))
                         waiter_database = Database(
                             database_path,
-                            instance_id="bench",
-                            settings=DatabaseSettings(busy_timeout_seconds=busy_timeout),
+                            instance_id=database.instance_id,
+                            settings=RuntimeDatabaseSettings(lock_timeout_seconds=busy_timeout),
                         )
                     trial = context.trial(label, index, warmup=warmup, load={"operation": label, "rows": rows}, database=database)
                     phases = {}
 
-                    def operation():
+                    def operation(
+                        *,
+                        database=database,
+                        existing=existing,
+                        index=index,
+                        label=label,
+                        phases=phases,
+                        service=service,
+                        trial=trial,
+                        waiter_database=waiter_database,
+                    ):
+                        """Exercise the chosen transaction case on its isolated database."""
                         with _scope(trial):
                             if label == "read-identity":
                                 with database.read() as session:
@@ -194,7 +208,8 @@ def run_transactions(context: ScenarioContext) -> None:
                             waiter_error: list[BaseException] = []
                             finished = Event()
 
-                            def waiter() -> None:
+                            def waiter(*, index=index, waiter_database=waiter_database) -> None:
+                                """Wait for transaction access on an independent worker."""
                                 started_wait = time.perf_counter()
                                 try:
                                     assert waiter_database is not None
@@ -225,11 +240,12 @@ def run_transactions(context: ScenarioContext) -> None:
                                 return waiter_error[0]
                             return "completed"
 
-                    def validate(result) -> None:
+                    def validate(result, *, database=database, label=label, phases=phases) -> None:
+                        """Check the committed outcome for this transaction case."""
                         if label == "version-conflict":
-                            assert result is ErrorCode.REVISION_CONFLICT
+                            assert result is ApplicationErrorCode.REVISION_CONFLICT
                         elif label == "lock-timeout-busy":
-                            assert isinstance(result, AstroPhotoError) and result.code is ErrorCode.DATABASE_BUSY
+                            assert isinstance(result, AstroPhotoError) and result.code is ApplicationErrorCode.DATABASE_BUSY
                         elif label == "lock-hold":
                             assert result == "completed"
                         elif label.startswith("batch-insert-"):
@@ -363,7 +379,8 @@ def run_equipment(context: ScenarioContext) -> None:
                     )
                     metrics: dict[str, int] = {}
 
-                    def operation(call=call, metrics=metrics):
+                    def operation(call=call, metrics=metrics, *, trial=trial):
+                        """Execute one equipment workload against the prepared database."""
                         with _scope(trial):
                             result = call()
                         metrics["result_rows"] = len(result.items) if hasattr(result, "items") else 1
@@ -395,6 +412,7 @@ def _ts(offset: int) -> str:
 
 
 def _seed_library(database: Database, storage_root: Path, count: int):
+    """Populate the synthetic library used by the database workload."""
     storage_root.mkdir(parents=True, exist_ok=True)
     files = ManagedMediaFiles(StorageLayout(storage_root))
     tokens = AssetTokens("bench", "bench")
@@ -466,7 +484,7 @@ def _seed_library(database: Database, storage_root: Path, count: int):
     assert first_sequence_id is not None
     first_sequence_files: list[ManagedFile] = []
     with database.write() as tx:
-        for position, index in enumerate(ids):
+        for _position, index in enumerate(ids):
             media_type = media_types[index % 3]
             format_name = "ser" if media_type == "video" else "fits"
             positions = (0, 3, 7) if index == first_sequence_id - 1 else ((0, 2) if media_type == "sequence" else (0,))
@@ -657,7 +675,8 @@ def run_library(context: ScenarioContext) -> None:
                     )
                     metrics: dict[str, int] = {}
 
-                    def operation(call=call, metrics=metrics):
+                    def operation(call=call, metrics=metrics, *, trial=trial):
+                        """Run the selected library operation with this iteration's fixture."""
                         with _scope(trial):
                             result = call()
                         metrics["result_rows"] = len(result.items) if hasattr(result, "items") else 1
@@ -677,8 +696,8 @@ SCENARIOS = (
     Scenario(
         id="database.transactions",
         layer="database",
-        business="sqlite_transactions",
-        title="SQLite lifecycle, transactions, batching and lock contention",
+        business="postgresql_transactions",
+        title="PostgreSQL lifecycle, transactions, batching and lock contention",
         description="Create/reopen identity, read/write transactions, batch insert windows, lock wait, busy timeout and version conflicts.",
         owner="tests/performance/database",
         entry="tests/performance/database/business.py",
@@ -688,7 +707,7 @@ SCENARIOS = (
             "standard": {"rows": 5000, "batch": 128},
             "large": {"rows": 50000, "batch": 128},
         },
-        tags=("v02", "v05", "v08", "v09", "sqlite", "lock", "transaction"),
+        tags=("v02", "v05", "v08", "v09", "postgresql", "lock", "transaction"),
     ),
     Scenario(
         id="database.equipment",

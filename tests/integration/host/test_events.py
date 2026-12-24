@@ -6,9 +6,9 @@ import pytest
 from tests.support.probe import Probe, Record
 
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
-from astrophoto.host.events import publish_change
+from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.database.session import ChangeScope
+from astrophoto.host.events import publish_change
 
 
 def test_image_import_keeps_library_scope():
@@ -20,7 +20,7 @@ def test_image_import_keeps_library_scope():
 def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
     events = []
     send = partial(publish_change, lambda name, data: events.append((name, data)))
-    settings = AppSettings(data_home=tmp_path)
+    settings = RuntimeAppSettings(data_home=tmp_path)
     app = Application(settings, trusted_local=True, services=Probe, publish_change=send)
 
     def rollback():

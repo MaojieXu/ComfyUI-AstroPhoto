@@ -3,8 +3,8 @@ from dataclasses import replace
 import pytest
 from tests.support.mcp import sample_operation
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.mcp.discovery import Catalog
 
 
@@ -28,12 +28,12 @@ def test_visibility_and_permissions_are_evaluated_again_for_each_instance():
     rights["allowed"] = False
     with pytest.raises(AstroPhotoError) as denied:
         catalog.call("item", {})
-    assert denied.value.code is ErrorCode.UNAUTHORIZED_STORAGE_OPERATION
+    assert denied.value.code is ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION
     rights["visible"] = False
     assert not catalog.available()
     with pytest.raises(AstroPhotoError) as hidden:
         catalog.call("item", {})
-    assert hidden.value.code is ErrorCode.UNKNOWN_TOOL
+    assert hidden.value.code is ApplicationErrorCode.UNKNOWN_TOOL
     assert other.call("item", {})["value"] == "item"
 
 

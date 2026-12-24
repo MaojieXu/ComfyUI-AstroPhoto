@@ -11,7 +11,7 @@ from astrophoto.api.middleware.security import INSTANCE_HEADER, RUNTIME_HEADER, 
 from astrophoto.api.router import BASE, JsonRoute
 from astrophoto.api.routes.status import mcp_routes, snapshot, status_route
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
+from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.schemas.common import Empty
 from astrophoto.schemas.status import ClientActivity, ListenerError, McpDetails, McpStatus
 
@@ -19,7 +19,7 @@ LOCAL = {"X-AstroPhoto-Local": "1"}
 
 
 def application(root, *, trusted=True):
-    return Application(AppSettings(data_home=root), trusted_local=trusted, services=Probe)
+    return Application(RuntimeAppSettings(data_home=root), trusted_local=trusted, services=Probe)
 
 
 def storage_routes():
@@ -66,6 +66,7 @@ async def check(response, status, code=None):
 
 def test_live_status_and_degraded_storage(tmp_path):
     async def exercise():
+        """Check readiness, lock contention and rejection of a damaged identity."""
         app = application(tmp_path)
         async with opened(app) as client:
             before = await check(await client.get(BASE + "/status", headers=LOCAL), 200)
@@ -87,7 +88,7 @@ def test_live_status_and_degraded_storage(tmp_path):
                 assert status["storage"] == {"status": "unavailable", "instance_id": None, "reason_code": "storage_in_use"}
                 headers = {**LOCAL, RUNTIME_HEADER: status["runtime_id"], INSTANCE_HEADER: before["storage"]["instance_id"]}
                 await check(await client.get(BASE + "/record", headers=headers), 503, "STORAGE_NOT_OPEN")
-        (tmp_path / "config/identity.json").write_text("private-root", encoding="utf-8")
+        (tmp_path / "database/identity.json").write_text("private-root", encoding="utf-8")
         async with opened(application(tmp_path)) as client:
             status = await check(await client.get(BASE + "/status", headers=LOCAL), 200)
             assert status["storage"] == {"status": "unavailable", "instance_id": None}

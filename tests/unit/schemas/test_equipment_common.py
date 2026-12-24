@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from astrophoto.api.request import RequestData
 from astrophoto.api.routes.equipment_queries import EquipmentListQuery, EquipmentUsageQuery, SetupListQuery, SetupUsageQuery
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPage
 from astrophoto.schemas.equipment_common import DeleteInput, DeletionImpact, EquipmentUsageInput, UsagePage
 from astrophoto.schemas.equipment_setup import SetupListInput, SetupUsageInput

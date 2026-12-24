@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
-from ...core.files import rename_noreplace, retry_file_operation
+from ...core.filesystem.operations import rename_without_replacement, retry_file_operation
 from ...domain.assets import AssetMediaType
 from .identity import DirectoryIdentity, FileIdentity, assert_directory_identity, directory_identity, verify_manifest
 from .paths import ManagedMediaFiles, check_directory
@@ -21,7 +21,7 @@ def rename_directory_verified(
 ) -> None:
     def move(current: Path, target: Path) -> None:
         verify_manifest(current, expected_entries, expected_identity=identity)
-        rename_noreplace(current, target)
+        rename_without_replacement(current, target)
 
     retry_file_operation(lambda: move(source, destination))
     try:
@@ -87,19 +87,19 @@ def rename_asset_directory(
         # Reuse the persisted sibling for both the forward move and interrupted rollback.
         temporary = paths.asset_directory(media_type, temporary_name or f".ap-rename-{uuid.uuid4().hex}")
         assert_directory_identity(source, identity)
-        rename_noreplace(source, temporary)
+        rename_without_replacement(source, temporary)
         try:
             verify_manifest(temporary, expected_entries, expected_identity=identity)
-            rename_noreplace(temporary, target)
+            rename_without_replacement(temporary, target)
         except BaseException as exc:
             try:
                 verify_manifest(temporary, expected_entries, expected_identity=identity)
-                rename_noreplace(temporary, source)
+                rename_without_replacement(temporary, source)
             except Exception as recovery:
                 exc.add_note(f"Case-only directory rename recovery failed ({type(recovery).__name__})")
             raise
     else:
         assert_directory_identity(source, identity)
-        rename_noreplace(source, target)
+        rename_without_replacement(source, target)
     verify_manifest(target, expected_entries, expected_identity=identity)
     return paths.relative_key(source), paths.relative_key(target)

@@ -1,40 +1,40 @@
-"""Translate known SQLite failures without exposing statements or parameters."""
+"""Translate known PostgreSQL failures without exposing statements or parameters."""
 
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+import psycopg
 from sqlalchemy.exc import DBAPIError
 
-from ..core.error_catalog import ErrorCode
-from ..core.errors import AstroPhotoError, FailureEvidence
+from ..core.errors.catalog import ApplicationErrorCode
+from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 
 _FAILURES = {
-    sqlite3.SQLITE_BUSY: ErrorCode.DATABASE_BUSY,
-    sqlite3.SQLITE_LOCKED: ErrorCode.DATABASE_BUSY,
-    sqlite3.SQLITE_FULL: ErrorCode.INSUFFICIENT_DISK_SPACE,
-    sqlite3.SQLITE_READONLY: ErrorCode.DATABASE_READ_ONLY,
-    sqlite3.SQLITE_CANTOPEN: ErrorCode.DATABASE_UNAVAILABLE,
-    sqlite3.SQLITE_PERM: ErrorCode.DATABASE_UNAVAILABLE,
-    sqlite3.SQLITE_IOERR: ErrorCode.DATABASE_IO_ERROR,
-    sqlite3.SQLITE_CORRUPT: ErrorCode.DATABASE_INVALID,
-    sqlite3.SQLITE_NOTADB: ErrorCode.DATABASE_INVALID,
+    "55P03": ApplicationErrorCode.DATABASE_BUSY,
+    "40P01": ApplicationErrorCode.DATABASE_BUSY,
+    "40001": ApplicationErrorCode.DATABASE_BUSY,
+    "53100": ApplicationErrorCode.INSUFFICIENT_DISK_SPACE,
+    "25006": ApplicationErrorCode.DATABASE_READ_ONLY,
+    "58030": ApplicationErrorCode.DATABASE_IO_ERROR,
+    "XX001": ApplicationErrorCode.DATABASE_INVALID,
+    "XX002": ApplicationErrorCode.DATABASE_INVALID,
+    "42P01": ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH,
+    "42703": ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH,
 }
 
 
 def database_failure(exc: Exception, *, stage: str) -> AstroPhotoError | None:
     """Return a mapped failure to raise from exc. Leave constraints to the owning domain."""
     original = exc.orig if isinstance(exc, DBAPIError) else exc
-    if not isinstance(original, sqlite3.Error):
+    if not isinstance(original, psycopg.Error):
         return None
-    result = getattr(original, "sqlite_errorcode", None)
-    if result is None:
-        return None
-    # The low byte identifies the primary failure. Keep the extended code for diagnosis.
-    code = _FAILURES.get(result & 0xFF)
+    state = original.sqlstate
+    code = _FAILURES.get(state)
+    if code is None and (isinstance(original, psycopg.OperationalError) or (state or "")[:2] in {"08", "28", "53", "57", "3D"}):
+        code = ApplicationErrorCode.DATABASE_UNAVAILABLE
     if code is None:
         return None
-    return AstroPhotoError(code, diagnostic=FailureEvidence(stage, "sqlite_error", {"sqlite_errorcode": result}))
+    return AstroPhotoError(code, diagnostic=OperationFailureEvidence(stage, "postgres_error", {"sqlstate": state or "unknown"}))
 
 
 @contextmanager
@@ -42,7 +42,7 @@ def translate_database_errors(stage: str) -> Iterator[None]:
     """Preserve the original exception for unmapped failures and domain constraints."""
     try:
         yield
-    except (sqlite3.Error, DBAPIError) as exc:
+    except (psycopg.Error, DBAPIError) as exc:
         failure = database_failure(exc, stage=stage)
         if failure is None:
             raise

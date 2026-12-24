@@ -7,10 +7,11 @@ from collections.abc import Callable, Mapping
 from contextvars import Context
 from typing import TYPE_CHECKING
 
-from ..core.concurrency import run_blocking
-from ..core.config.mcp import MCP_HOST, load_mcp_config
-from ..core.errors import ConfigurationError
-from ..core.logging import fallback
+from ..core.concurrency import run_blocking_work
+from ..core.config import load_mcp_settings
+from ..core.constants import DEFAULT_MCP_HOST
+from ..core.errors.exceptions import StartupConfigurationError
+from ..core.logging import write_fallback_message
 from ..schemas.status import ListenerConfigField, ListenerError, McpDetails, McpStatus
 
 if TYPE_CHECKING:
@@ -39,8 +40,8 @@ class Listener:
         self._reserved_port = reserved_port
         self._invalid_fields: list[ListenerConfigField] = []
         try:
-            self._settings = load_mcp_config() if port is None else load_mcp_config(port)
-        except ConfigurationError as exc:
+            self._settings = load_mcp_settings() if port is None else load_mcp_settings(port)
+        except StartupConfigurationError as exc:
             self._settings = None
             fields = (exc.details or {}).get("fields")
             if isinstance(fields, Mapping):
@@ -68,7 +69,7 @@ class Listener:
         return McpDetails(
             status=state.status,
             transport="streamable_http",
-            url=config.url if config and state.status == "running" else None,
+            url=config.mcp_listener_url if config and state.status == "running" else None,
             recent_clients=server.activities.snapshot() if state.status == "running" and server is not None else [],
             error=error,
         )
@@ -107,7 +108,7 @@ class Listener:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 try:
-                    sock.bind((MCP_HOST, self._settings.port))
+                    sock.bind((DEFAULT_MCP_HOST, self._settings.port))
                 except OSError as exc:
                     if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in (10048, 10013):
                         reason = "port_in_use"
@@ -115,7 +116,9 @@ class Listener:
                     raise
                 sock.setblocking(False)
                 module = await asyncio.to_thread(_build_listener)
-                catalog = await run_blocking(self._catalog_factory, source="mcp") if self._catalog_factory is not None else None
+                catalog = (
+                    await run_blocking_work(self._catalog_factory, worker_event_source="mcp") if self._catalog_factory is not None else None
+                )
                 if self._closing:
                     return
                 try:
@@ -134,7 +137,7 @@ class Listener:
                         # Uvicorn uses sys.exit on startup failure. Never exit the host.
                         raise RuntimeError("Listener startup failed") from exc
         except Exception as exc:
-            fallback(f"stage=mcp_listener exception={type(exc).__name__}")
+            write_fallback_message(f"stage=mcp_listener exception={type(exc).__name__}")
         finally:
             self._server = None
             if not self._closing:

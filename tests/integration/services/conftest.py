@@ -2,13 +2,13 @@ from contextlib import contextmanager
 
 import pytest
 
-from astrophoto.core.config.media import MediaSettings
+from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.services.assets.service import AssetService
 from astrophoto.services.assets.tokens import AssetTokens
 from astrophoto.services.media import MediaRuntime, decoding
-from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.library.layout import StorageLayout
+from astrophoto.storage.library.runtime import StorageBinding
 from astrophoto.storage.media import ManagedMediaFiles
-from astrophoto.storage.runtime import StorageBinding
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ class InlineRunner:
 @pytest.fixture
 def make_media(database, asset_service, asset_files):
     def create(settings=None):
-        settings = settings or MediaSettings()
+        settings = settings or RuntimeMediaSettings()
         runner = InlineRunner(database, settings)
         service = MediaRuntime(
             database=database,

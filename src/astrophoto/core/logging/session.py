@@ -1,6 +1,5 @@
-"""One Windows session log. Storage never moves or owns its file handle."""
+"""Own one session log, including its file handle and history retention."""
 
-import _winapi
 import logging
 import re
 import stat
@@ -9,132 +8,149 @@ from pathlib import Path
 from typing import BinaryIO
 from uuid import UUID
 
-from ..config.logging import DEFAULT_LOGGING, LoggingSettings
-from ..paths import checked_path
-from .processors import fallback, render_event
+from ..config.system import RUNTIME_DEFAULT_LOGGING_SETTINGS, RuntimeLoggingSettings
+from ..filesystem import local_filesystem_driver
+from ..filesystem.paths import resolve_checked_path
+from .processors import write_fallback_message
 
-_STAMP = "%Y%m%dT%H%M%SZ"
-_FILE = re.compile(r"astrophoto-(\d{8}T\d{6}Z)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl")
+_LOG_TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
+_LOG_FILENAME_PATTERN = re.compile(r"astrophoto-(\d{8}T\d{6}Z)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl")
 
 
-def _prune(directory: Path, current: Path, keep: int) -> None:
-    """Only count regular, closed session files. Windows rejects exclusive opens of active writers."""
-    closed = []
-    failures = 0
-    for path in directory.iterdir():
-        match = _FILE.fullmatch(path.name)
-        if path == current or match is None:
+def _prune_closed_logs(runtime_log_dir: Path, current_log_path: Path, retained_log_count: int) -> None:
+    """Count exclusively accessible logs and skip deletion if probing is unsupported.
+
+    Args:
+        runtime_log_dir: Directory searched for managed session log files.
+        current_log_path: Active session log excluded from deletion.
+        retained_log_count: Number of newest closed session logs kept before older logs are removed.
+    """
+    closed_log_entries = []
+    prune_failure_count = 0
+    for session_log_path in runtime_log_dir.iterdir():
+        log_filename_match = _LOG_FILENAME_PATTERN.fullmatch(session_log_path.name)
+        if session_log_path == current_log_path or log_filename_match is None:
             continue
         try:
-            started = datetime.strptime(match[1], _STAMP)
-            info = path.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            session_start_time = datetime.strptime(log_filename_match[1], _LOG_TIMESTAMP_FORMAT)
+            log_stat_record = session_log_path.lstat()
+            if (
+                not stat.S_ISREG(log_stat_record.st_mode)
+                or log_stat_record.st_nlink != 1
+                or local_filesystem_driver.is_reparse_point(log_stat_record)
+            ):
                 continue
             # Share mode zero conflicts with any open writer. Never create a missing candidate.
-            handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
-            _winapi.CloseHandle(handle)
-            closed.append((started, info.st_birthtime_ns, path))
+            local_filesystem_driver.probe_exclusive_file(session_log_path)
+            closed_log_entries.append(
+                (session_start_time, getattr(log_stat_record, "st_birthtime_ns", log_stat_record.st_mtime_ns), session_log_path)
+            )
         except (ValueError, FileNotFoundError):
             continue
-        except OSError as exc:
-            if getattr(exc, "winerror", None) not in (32, 33):
-                failures += 1
-    for _, _, path in sorted(closed, reverse=True)[keep:]:
+        except OSError as log_removal_error:
+            if not local_filesystem_driver.is_transient_sharing_error(log_removal_error):
+                prune_failure_count += 1
+    for _, _, session_log_path in sorted(closed_log_entries, reverse=True)[retained_log_count:]:
         try:
-            path.unlink(missing_ok=True)
+            session_log_path.unlink(missing_ok=True)
         except OSError:
-            failures += 1
-    if failures:
-        fallback(f"stage=prune_sessions failures={failures}")
+            prune_failure_count += 1
+    if prune_failure_count:
+        write_fallback_message(f"stage=prune_sessions failures={prune_failure_count}")
 
 
-class SessionLog(logging.Handler):
+class RuntimeLogHandler(logging.Handler):
     """Serialize writes, snapshots and shutdown using the handler's reentrant lock."""
 
     def __init__(
-        self, directory: Path, runtime_id: str, *, settings: LoggingSettings = DEFAULT_LOGGING, owner: logging.Logger | None = None
+        self,
+        runtime_log_dir: Path,
+        application_runtime_id: str | UUID,
+        *,
+        session_log_settings: RuntimeLoggingSettings = RUNTIME_DEFAULT_LOGGING_SETTINGS,
+        parent_session_logger: logging.Logger | None = None,
     ) -> None:
-        self.runtime_id = str(UUID(runtime_id))
-        self._settings = settings
-        super().__init__()
-        self._owner = owner
-        stamp = datetime.now(UTC).strftime(_STAMP)
-        self.path = directory / f"astrophoto-{stamp}-{self.runtime_id}.jsonl"
-        self._stream: BinaryIO | None = None
-        self._pending_close: BinaryIO | None = None
-        try:
-            checked_path(directory).mkdir(parents=True, exist_ok=True)
-            # A buffered close can retry an incomplete write after an I/O failure.
-            self._stream = checked_path(self.path).open("xb", buffering=0)
-        except (OSError, ValueError) as exc:
-            fallback(f"stage=open_session exception={type(exc).__name__}")
-            return
-        if owner is None:
-            self.prune_history()
+        """Create one session log file and optionally prune older sessions.
 
-    def prune_history(self) -> None:
+        Args:
+            runtime_log_dir: Directory that stores managed session log files.
+            application_runtime_id: Runtime identifier as a UUID or string normalized into canonical string form.
+            session_log_settings: Retention settings used when pruning closed session logs.
+            parent_session_logger: Owning logger for a replacement handler; None marks the initial session.
+        """
+        application_runtime_uuid = application_runtime_id if isinstance(application_runtime_id, UUID) else UUID(application_runtime_id)
+        self.application_runtime_id = str(application_runtime_uuid)
+        self._runtime_log_settings = session_log_settings
+        super().__init__()
+        self._owner_session_logger = parent_session_logger
+        log_timestamp_text = datetime.now(UTC).strftime(_LOG_TIMESTAMP_FORMAT)
+        self.session_log_path = runtime_log_dir / f"astrophoto-{log_timestamp_text}-{self.application_runtime_id}.jsonl"
+        self._session_log_stream: BinaryIO | None = None
+        self._pending_close_stream: BinaryIO | None = None
+        try:
+            resolve_checked_path(runtime_log_dir).mkdir(parents=True, exist_ok=True)
+            # A buffered close can retry an incomplete write after an I/O failure.
+            self._session_log_stream = resolve_checked_path(self.session_log_path).open("xb", buffering=0)
+        except (OSError, ValueError) as session_open_error:
+            write_fallback_message(f"stage=open_session exception={type(session_open_error).__name__}")
+            return
+        if parent_session_logger is None:
+            self.prune_log_history()
+
+    def prune_log_history(self) -> None:
         """Managed sessions prune only after their predecessor releases its file."""
-        if not self.available:
+        if not self.is_session_available:
             return
         try:
-            _prune(self.path.parent, self.path, self._settings.retained_sessions)
-        except OSError as exc:
-            fallback(f"stage=prune_sessions exception={type(exc).__name__}")
+            _prune_closed_logs(self.session_log_path.parent, self.session_log_path, self._runtime_log_settings.retained_sessions)
+        except (OSError, NotImplementedError) as session_pruning_error:
+            write_fallback_message(f"stage=prune_sessions exception={type(session_pruning_error).__name__}")
 
     @property
-    def available(self) -> bool:
-        return self._stream is not None
+    def is_session_available(self) -> bool:
+        return self._session_log_stream is not None
 
     def emit(self, record: logging.LogRecord) -> None:
-        if getattr(record, "astrophoto_session", None) is self and isinstance(record.msg, bytes):
-            self._append(record.msg)
+        """Append a byte payload only when it is tagged for this session handler.
 
-    def record(self, event: str, *, level: int = logging.INFO, **fields: object) -> bool:
-        """Return a write receipt for diagnostic endpoints that require confirmation."""
-        line = render_event(logging.getLevelName(level), {**fields, "event": event}, self.runtime_id)
-        if line is None:
-            return False
-        with self.lock:
-            return self._append(line)
-
-    def _append(self, line: bytes) -> bool:
-        if self._stream is not None:
-            stage = "write_session"
+        Args:
+            record: Log record whose payload is written only when tagged for this handler.
+        """
+        if getattr(record, "astrophoto_session", None) is not self or not isinstance(record.msg, bytes):
+            return
+        encoded_log_line = record.msg
+        if self._session_log_stream is not None:
+            log_write_stage = "write_session"
             try:
-                if self._stream.write(line) != len(line):
+                if self._session_log_stream.write(encoded_log_line) != len(encoded_log_line):
                     raise OSError("Incomplete session log write")
-                stage = "flush_session"
-                self._stream.flush()
-                return True
-            except OSError as exc:
-                self._close_stream()
-                fallback(f"stage={stage} exception={type(exc).__name__}")
-        fallback(f"session unavailable: {line.decode().rstrip()}")
-        return False
+                log_write_stage = "flush_session"
+                self._session_log_stream.flush()
+                return
+            except OSError as session_write_error:
+                self._close_log_stream()
+                write_fallback_message(f"stage={log_write_stage} exception={type(session_write_error).__name__}")
+        write_fallback_message(f"session unavailable: {encoded_log_line.decode().rstrip()}")
 
-    def _close_stream(self) -> None:
-        stream = self._stream if self._stream is not None else self._pending_close
-        self._stream = self._pending_close = None
-        if stream is not None:
+    def _close_log_stream(self) -> None:
+        """Close the active stream and retain a failed handle for shutdown retry."""
+        active_log_stream = self._session_log_stream if self._session_log_stream is not None else self._pending_close_stream
+        self._session_log_stream = self._pending_close_stream = None
+        if active_log_stream is not None:
             try:
-                stream.close()
-            except OSError as exc:
+                active_log_stream.close()
+            except OSError as session_close_error:
                 # Retire the writer immediately, but keep an open handle for shutdown retry.
-                if not stream.closed:
-                    self._pending_close = stream
-                fallback(f"stage=close_session exception={type(exc).__name__}")
-
-    def snapshot(self) -> tuple[str, bytes]:
-        with self.lock:
-            if not self.available:
-                raise OSError("Session log unavailable")
-            return self.path.name, self.path.read_bytes()
+                if not active_log_stream.closed:
+                    self._pending_close_stream = active_log_stream
+                write_fallback_message(f"stage=close_session exception={type(session_close_error).__name__}")
 
     def close(self) -> None:
-        if self._owner is not None:
-            self._owner.removeHandler(self)
+        """Detach from the owner logger, close the stream, and fail if a pending handle remains."""
+        if self._owner_session_logger is not None:
+            self._owner_session_logger.removeHandler(self)
         with self.lock:
-            self._close_stream()
-            if self._pending_close is not None:
+            self._close_log_stream()
+            if self._pending_close_stream is not None:
                 raise OSError("Session stream still open")
         super().close()

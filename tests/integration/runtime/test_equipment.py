@@ -2,13 +2,15 @@
 
 import asyncio
 import json
-import sqlite3
-from contextlib import closing
 from threading import Barrier
 
+import psycopg
 import pytest
-from tests.support.equipment import CAMERA, INSTANCE, RUNTIME, call, request
+from tests.support.application import INSTANCE, RUNTIME
+from tests.support.equipment import CAMERA, call
+from tests.support.http import request
 from tests.support.mcp import failure
+from tests.support.postgres import connection
 from tests.support.runtime_http import opened
 
 from astrophoto.api.router import BASE
@@ -133,12 +135,13 @@ def test_cross_protocol_competition(tmp_path, monkeypatch, resource):
 
 def test_history_conflict_matches_both_protocols(tmp_path, monkeypatch):
     async def exercise():
+        """Exercise the same conflict through HTTP and MCP."""
         async with opened(tmp_path, monkeypatch, lambda *_: None) as (http, mcp, h):
             camera = await call(mcp, "create", **CAMERA)
             other = await call(mcp, "create", **{**CAMERA, "name": "Backup"})
             group = await call(mcp, "setup_create", camera_id=camera["id"], name="Night")
-            with closing(sqlite3.connect(tmp_path / "database/astrophoto.sqlite3")) as db:
-                db.execute("UPDATE equipment_setups SET first_used_at_utc=created_at_utc WHERE id=?", (group["id"],))
+            with connection(tmp_path, write=True) as db:
+                db.execute("UPDATE equipment_setups SET first_used_at_utc=created_at_utc WHERE id=%s", (group["id"],))
                 db.commit()
             patch = {"expected_version": 1, "camera_id": other["id"]}
             http_error = await request(http, h, "PATCH", "/equipment-setups/" + str(group["id"]), 409, json=patch)
@@ -157,8 +160,9 @@ def test_mcp_receipt_loss_keeps_http_lookup_id(tmp_path, monkeypatch):
 
     def create(self, data):
         def lost(connection):
+            """Simulate a missing commit receipt."""
             connection.commit()
-            raise sqlite3.OperationalError("lost receipt")
+            raise psycopg.OperationalError("lost receipt")
 
         with monkeypatch.context() as patch:
             patch.setattr(self.database._writer.dialect, "do_commit", lost)

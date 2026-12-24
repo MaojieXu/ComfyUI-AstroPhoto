@@ -3,22 +3,22 @@ import json
 import pytest
 
 from astrophoto.api.errors import error_response, http_status
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError, FailureEvidence, WriteUnconfirmedError
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureEvidence, WriteUnconfirmedError
 
 
 @pytest.mark.parametrize(
     "code,status",
     [
-        (ErrorCode.DATABASE_BUSY, 423),
-        (ErrorCode.DATABASE_INVALID, 503),
-        (ErrorCode.DATABASE_READ_ONLY, 503),
-        (ErrorCode.INSUFFICIENT_DISK_SPACE, 507),
-        (ErrorCode.INVALID_REQUEST, 422),
-        (ErrorCode.WRITE_UNCONFIRMED, 409),
-        (ErrorCode.RESOURCE_NOT_FOUND, 404),
-        (ErrorCode.UNAUTHORIZED_LIBRARY_OPERATION, 403),
-        (ErrorCode.INTERNAL_ERROR, 500),
+        (ApplicationErrorCode.DATABASE_BUSY, 423),
+        (ApplicationErrorCode.DATABASE_INVALID, 503),
+        (ApplicationErrorCode.DATABASE_READ_ONLY, 503),
+        (ApplicationErrorCode.INSUFFICIENT_DISK_SPACE, 507),
+        (ApplicationErrorCode.INVALID_REQUEST, 422),
+        (ApplicationErrorCode.WRITE_UNCONFIRMED, 409),
+        (ApplicationErrorCode.RESOURCE_NOT_FOUND, 404),
+        (ApplicationErrorCode.UNAUTHORIZED_LIBRARY_OPERATION, 403),
+        (ApplicationErrorCode.INTERNAL_ERROR, 500),
     ],
 )
 def test_transport_status(code, status):
@@ -27,7 +27,9 @@ def test_transport_status(code, status):
 
 def test_error_projection_omits_private_facts_and_unsafe_headers():
     exc = AstroPhotoError(
-        ErrorCode.INTERNAL_ERROR, details={"token": "secret"}, diagnostic=FailureEvidence("secret\nheader", "failed", {"path": "secret"})
+        ApplicationErrorCode.INTERNAL_ERROR,
+        details={"token": "secret"},
+        diagnostic=OperationFailureEvidence("secret\nheader", "failed", {"path": "secret"}),
     )
     response = error_response(exc, "id", native=True)
     assert b"secret" not in response.body

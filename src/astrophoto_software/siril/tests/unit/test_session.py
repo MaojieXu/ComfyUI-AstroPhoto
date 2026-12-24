@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from astrophoto_software.siril import session
+from astrophoto_software.siril.adapter import session
 
 
 class _Cancelled(Exception):
@@ -312,13 +312,7 @@ def test_status_matches_command_name_and_errors_do_not_echo_input(
     [
         b"  status :\tsuccess   load \r\n",
         b"status:success load\n",
-        (
-            b"log: status: success save\n"
-            b"status: starting load\n"
-            b"progress: 50%\n"
-            b"\n"
-            b"status:\t success \t load \r\n"
-        ),
+        (b"log: status: success save\nstatus: starting load\nprogress: 50%\n\nstatus:\t success \t load \r\n"),
     ],
 )
 def test_command_status_tolerates_whitespace_and_ignores_logs(monkeypatch, tmp_path, reply):
@@ -462,7 +456,9 @@ def test_startup_fails_immediately_on_protocol_error_or_unknown_status(
 
 
 class _CountingSession:
-    created: list["_CountingSession"] = []
+    """Record Siril session use for lifecycle assertions."""
+
+    created: list[_CountingSession] = []
     fail_next = False
 
     def __init__(self, executable: Path, identity, workdir: Path) -> None:

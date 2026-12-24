@@ -41,7 +41,7 @@ def test_fresh_database_registers_asset_tables_and_reopens_without_changing_equi
     tables = set(inspect(engine).get_table_names())
     assert {"assets", "managed_files", "asset_sources"} <= tables
     assert {"equipment", "equipment_setups", "equipment_setup_members"} <= tables
-    assert validate_database(engine, "first").foreign_keys
+    validate_database(engine, "first")
 
     with Session(engine) as session, session.begin():
         record = asset()
@@ -52,7 +52,7 @@ def test_fresh_database_registers_asset_tables_and_reopens_without_changing_equi
 
     reopened = create_database_engine(database_path, read_only=True)
     try:
-        assert validate_database(reopened, "first").foreign_keys
+        validate_database(reopened, "first")
         with Session(reopened) as session:
             assert session.scalar(select(Asset.name)) == "Nebula"
             assert session.scalar(select(ManagedFile.registered_fingerprint)) == {
@@ -85,8 +85,11 @@ def test_asset_checks_enums_master_eligibility_and_numeric_domains(engine):
         asset(exposure_s=0),
         asset(gain=float("inf")),
         asset(iso=0),
-        asset(bin=1.5),
     ]
+    from sqlalchemy.exc import StatementError
+
+    with pytest.raises(StatementError, match="Expected an integer"), Session(engine) as session, session.begin():
+        session.add(asset(bin=1.5))
     for record in invalid:
         with pytest.raises(IntegrityError):
             with Session(engine) as session, session.begin():

@@ -11,10 +11,10 @@ from uuid import uuid4
 
 import numpy as np
 from astropy.io import fits
-
 from tests.performance.support.async_bridge import AsyncBridge
 from tests.performance.support.runtime import application, http_client
 from tests.performance.support.scenario import Scenario, ScenarioContext
+
 from astrophoto.api.router import BASE
 
 
@@ -96,6 +96,7 @@ async def _exercise(
     index: int,
     phases: dict[str, float],
 ):
+    """Drive the selected management scenario through its public interface."""
     started = time.perf_counter()
     # Equipment and setup catalog write paths.
     _s, camera, _b = await _request(
@@ -194,7 +195,6 @@ async def _exercise(
             {204},
         )
     phases["catalog_ms"] = (time.perf_counter() - started) * 1000
-
 
     # Capabilities, upload release, preview read/revoke and import commit/receipt.
     media_started = time.perf_counter()
@@ -476,7 +476,20 @@ def run(context: ScenarioContext) -> None:
                 phases: dict[str, float] = {}
                 try:
 
-                    def operation():
+                    def operation(
+                        *,
+                        bridge=bridge,
+                        client=client,
+                        headers=headers,
+                        index=index,
+                        managed_files=managed_files,
+                        phases=phases,
+                        replacement=replacement,
+                        root=root,
+                        sources=sources,
+                        trial=trial,
+                    ):
+                        """Run the HTTP management operation with the current case's inputs."""
                         with _scope(trial):
                             return bridge.run(
                                 _exercise(

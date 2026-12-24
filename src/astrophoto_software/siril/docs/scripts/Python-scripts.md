@@ -99,10 +99,10 @@ import sirilpy as s
 
 siril = s.SirilInterface()
 try:
-   siril.connect()
-   print("Connected successfully!")
+    siril.connect()
+    print("Connected successfully!")
 except SirilConnectionError as e:
-   print(f"Connection failed: {e}")
+    print(f"Connection failed: {e}")
 ```
 
 (The status reporting is optional but is good practice.)
@@ -332,6 +332,7 @@ to avoid clashes between the modules required by different scripts. Only
 
 ```python
 import sirilpy as s
+
 s.ensure_installed("astropy")
 import astropy as ap
 ```
@@ -360,12 +361,14 @@ ecosystem of python modules provides limitless capability.
 
 ```python
 import sirilpy as s
+
 s.ensure_installed("astropy")
 import astropy
 from astropy.io import fits
-with fits.open("filename.fit", mode='update') as image:
-   if isinstance(image[0].data, np.ndarray):
-      image[0].data *= 2
+
+with fits.open("filename.fit", mode="update") as image:
+    if isinstance(image[0].data, np.ndarray):
+        image[0].data *= 2
 ```
 
 This looks much like our last example - all we do is multiply the pixel data

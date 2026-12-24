@@ -6,11 +6,11 @@ from dataclasses import dataclass, field
 from time import monotonic
 from uuid import uuid4
 
-from ...core.config import LoggingSettings
-from ...core.errors import AstroPhotoError
-from ...core.logging import fallback, get_logger, log_context
+from ...core.config import RuntimeLoggingSettings
+from ...core.errors.exceptions import AstroPhotoError
+from ...core.logging import bind_log_context, get_module_logger, write_fallback_message
 
-_logger = get_logger(__name__)
+_logger = get_module_logger(__name__)
 _TRACE_PARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
 
 
@@ -19,7 +19,7 @@ class RequestLog:
     method: str
     action: str
     background: bool
-    settings: LoggingSettings
+    settings: RuntimeLoggingSettings
     request_id: str = field(default_factory=lambda: str(uuid4()))
     started: float = field(default_factory=monotonic)
     status: int | None = None
@@ -29,7 +29,7 @@ class RequestLog:
     def context(self, traceparent: str):
         match = _TRACE_PARENT.fullmatch(traceparent)
         trace_id = match[1] if match and int(match[1], 16) and int(match[2], 16) else uuid4().hex
-        return log_context(request_id=self.request_id, trace_id=trace_id)
+        return bind_log_context(request_id=self.request_id, trace_id=trace_id)
 
     async def finish(self) -> None:
         duration = (monotonic() - self.started) * 1000
@@ -60,4 +60,4 @@ class RequestLog:
                 error=self.error,
             )
         except Exception as exc:
-            fallback(f"stage=http_log request_id={self.request_id} exception={type(exc).__name__}")
+            write_fallback_message(f"stage=http_log request_id={self.request_id} exception={type(exc).__name__}")

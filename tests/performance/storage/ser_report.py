@@ -26,6 +26,7 @@ def stage(row, keys):
 
 
 def summary(data):
+    """Summarize the recorded SER import samples."""
     print("# SER import benchmark")
     print(data["os"], data["cpu"], "Python", data["python"], "PyAV", data["av"], "NumPy", data["numpy"])
     for name in dict.fromkeys(row["case"] for row in data["rows"]):
@@ -38,16 +39,16 @@ def summary(data):
         suffix, w, h, n = data["cases"][name]
         plain = next(r for r in data["rows"] if r["case"] == name and r["plain"])
         print(f"\n## {name}: {suffix} {w}x{h} x {n}")
-        print("No stage hooks: %.3fs. Timed runs:" % plain["total"], [round(r["total"], 3) for r in rows])
+        print("No stage hooks: {:.3f}s. Timed runs:".format(plain["total"]), [round(r["total"], 3) for r in rows])
         r = rows[0]
-        print("Input %.2f MiB, output %.2f MiB" % (r["input_bytes"] / MIB, r["output_bytes"] / MIB))
+        print("Input {:.2f} MiB, output {:.2f} MiB".format(r["input_bytes"] / MIB, r["output_bytes"] / MIB))
 
-        def med(fn):
+        def med(fn, *, rows=rows):
+            """Compute the median for one recorded SER measurement."""
             return median(fn(row) for row in rows)
 
         print(
-            "Median %.3fs, %.1f fps, %.1f output MiB/s, CPU %.3fs, RSS baseline %.1f MiB, peak %.1f MiB, increase %.1f MiB"
-            % (
+            "Median {:.3f}s, {:.1f} fps, {:.1f} output MiB/s, CPU {:.3f}s, RSS baseline {:.1f} MiB, peak {:.1f} MiB, increase {:.1f} MiB".format(
                 med(lambda x: x["total"]),
                 med(lambda x: x["fps"]),
                 med(lambda x: x["output_bytes"] / x["total"] / MIB),
@@ -66,10 +67,10 @@ def summary(data):
         )
         print("\n|Stage|ms|Share %|RSS peak MiB|\n|---|---:|---:|---:|")
         for label, keys in STAGES.items():
-            times = med(lambda x: stage(x, keys))
+            times = med(lambda x, *, keys=keys: stage(x, keys))
             peaks = [max((r["rss"].get(key, 0) for key in keys), default=0) for r in rows]
             peak = f"{median(peaks) / MIB:.1f}" if all(peaks) else "-"
-            print(f"|{label}|{1000 * times:.1f}|{100 * med(lambda x: stage(x, keys) / x['total']):.1f}|{peak}|")
+            print(f"|{label}|{1000 * times:.1f}|{100 * med(lambda x, *, keys=keys: stage(x, keys) / x['total']):.1f}|{peak}|")
 
 
 if __name__ == "__main__":

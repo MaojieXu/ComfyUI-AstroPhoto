@@ -29,13 +29,17 @@ def test_deterministic_search_and_boundary_repair():
                     assert p in third[:8]
 
 
-@pytest.mark.parametrize("args", [
-    {}, {"search": {}, "variants": [{"gain": 1}]}, {"search": {"leaders": [1, 2]}},
-    {"search": {"leaders": [3, 3]}, "expected_generation": 1},
-    {"search": {"leaders": [11, 2]}, "expected_generation": 1},
-    {"search": {"finalists": [2, 3]}, "expected_generation": 1},
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"search": {}, "variants": [{"gain": 1}]},
+        {"search": {"leaders": [1, 2]}},
+        {"search": {"leaders": [3, 3]}, "expected_generation": 1},
+        {"search": {"leaders": [11, 2]}, "expected_generation": 1},
+        {"search": {"finalists": [2, 3]}, "expected_generation": 1},
+    ],
+)
 def test_invalid_round(args):
     with pytest.raises(ValidationError):
         CompareParameters(canvas_id=1, node_id=2, **args)
-

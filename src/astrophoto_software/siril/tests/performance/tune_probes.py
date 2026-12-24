@@ -47,6 +47,7 @@ def inject(file, needle, replacement):
 
 
 def install(plugin: Path, work):
+    """Install timing hooks for the tuning workflow."""
     plan = json.loads(Path(os.environ["ASTROPHOTO_TUNE_PLAN"]).read_text())["expanded"]
     if "render" in plan:
         display = plugin / "src/astrophoto/services/nodes/preview/display.py"
@@ -65,7 +66,7 @@ def install(plugin: Path, work):
             "    return frame, independent",
             "    tune_probes.panels.append([_start,_stop,time.time_ns()])\n    return frame, independent",
         )
-    bridge = plugin / "src/astrophoto_software/siril/image_bridge.py"
+    bridge = plugin / "src/astrophoto_software/siril/adapter/image_bridge.py"
     if "compute.after" in plan:
         image = plugin / "src/astrophoto/host/nodes/image.py"
         for statement in (

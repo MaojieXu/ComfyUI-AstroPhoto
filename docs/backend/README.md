@@ -38,7 +38,7 @@
 | pathlib、tempfile、os | 路径检查、同目录暂存和文件发布 |
 | structlog、logging | 生成结构化事件，隔离宿主日志配置，协调文件写入 |
 | ContextVar | 绑定当前调用的关联编号，离开作用域后恢复 |
-| SQLAlchemy 2.x、sqlite3 | 声明式 ORM、同步事务、数据库校验与一致性快照 |
+| SQLAlchemy 2.x、psycopg | 声明式 ORM、同步事务、数据库校验与一致性快照 |
 | pytest、Ruff | 行为验证、导入排序、静态检查和格式化 |
 | aiohttp | 复用宿主路由表、启动与清理钩子 |
 | filelock | Windows 数据根独占保护 |

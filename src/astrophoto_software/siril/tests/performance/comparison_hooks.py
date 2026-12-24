@@ -3,18 +3,18 @@
 import json
 import os
 import time
-from dataclasses import dataclass
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from aiohttp import web
 
 from astrophoto.api.routes import node_preview
-from astrophoto.services.nodes.preview.observation import encode_png
-from astrophoto.services.nodes.results import NodeResults
 from astrophoto.services.nodes.preview import display
 from astrophoto.services.nodes.preview.frames import open_image
+from astrophoto.services.nodes.preview.observation import encode_png
+from astrophoto.services.nodes.results import NodeResults
 
 acquire = NodeResults.acquire_working
 render = node_preview.render_pixels

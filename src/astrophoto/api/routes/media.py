@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING
 from aiohttp import web
 from pydantic import Field, TypeAdapter
 
-from ...core.concurrency import run_blocking
-from ...core.config.http import MEDIA_MANIFEST_JSON_LIMIT
-from ...core.config.media import MAX_MEDIA_PLAN_ITEMS
+from ...core.concurrency import run_blocking_work
+from ...core.constants import MAX_MEDIA_PLAN_ITEMS
 from ...domain.operations import OperationCallerScope
 from ...schemas.common import Empty, IdPath, InputModel
 from ...schemas.media import (
@@ -45,6 +44,7 @@ from ..router import JsonRoute, NativeResponse, NativeRoute
 if TYPE_CHECKING:
     from ..dependencies import RequestContext
 
+MEDIA_MANIFEST_JSON_LIMIT = 4 * 1024**2
 _route = partial(JsonRoute, policy=AccessPolicy.LIBRARY, target=BrowserTarget.STORAGE, scope=Scope.STORAGE)
 _upload_id = TypeAdapter(UploadId)
 
@@ -70,15 +70,17 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
             )
 
         scope = _scope(context)
-        writer = await run_blocking(partial(begin_upload, services.media, upload_id, caller_scope=scope), source="http")
+        writer = await run_blocking_work(partial(begin_upload, services.media, upload_id, caller_scope=scope), worker_event_source="http")
         try:
             async for chunk in request.content.iter_chunked(1024 * 1024):
                 if chunk:
-                    await run_blocking(partial(writer.write, chunk), source="http")
-            receipt = await run_blocking(partial(finish_upload, services.media, writer, caller_scope=scope), source="http")
+                    await run_blocking_work(partial(writer.write, chunk), worker_event_source="http")
+            receipt = await run_blocking_work(
+                partial(finish_upload, services.media, writer, caller_scope=scope), worker_event_source="http"
+            )
         except BaseException:
             try:
-                await run_blocking(writer.abort, source="http")
+                await run_blocking_work(writer.abort, worker_event_source="http")
             except Exception:
                 pass
             raise

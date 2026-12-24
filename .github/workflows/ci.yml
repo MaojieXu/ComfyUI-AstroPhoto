@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
   workflow_dispatch:
     inputs:
       full:
@@ -39,15 +40,21 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           python-version: '3.13'
           enable-cache: true
       - run: uv lock --check
-      - run: uv run --frozen ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto tests
+      - run: uv run --frozen ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto src/astrophoto_software tests
       - run: uv run --frozen ruff check scripts __init__.py
-      - run: uv run --frozen ruff format --check src/astrophoto tests
+      - run: uv run --frozen ruff format --check src/astrophoto src/astrophoto_software tests
+      - run: uv run --frozen python scripts/check_architecture.py
+      - run: uv run --frozen python scripts/check_i18n.py
+      - run: uv run --frozen python scripts/check_standards.py
+      - run: uv run --frozen python scripts/check_policy.py
       - run: uv run --frozen python scripts/release.py check
       - if: github.ref_type == 'tag'
         run: uv run --frozen python scripts/release.py check --tag "$env:GITHUB_REF_NAME"
@@ -77,6 +84,22 @@ jobs:
           .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile, fitsio, rawpy, imagecodecs, av, fastmcp, sqlalchemy"
       - run: uv sync --locked --python ${{ matrix.python }}
       - run: uv run --frozen --python ${{ matrix.python }} --with pytest-xdist==3.9.0 python scripts/ci_tests.py ${{ matrix.group }} -n 2 --dist loadfile --durations=10
+
+  software:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.full && '[{"python":"3.13","suite":"basic_nodes"},{"python":"3.13","suite":"siril"},{"python":"3.12","suite":"basic_nodes"},{"python":"3.12","suite":"siril"},{"python":"3.14","suite":"basic_nodes"},{"python":"3.14","suite":"siril"}]' || '[{"python":"3.13","suite":"basic_nodes"},{"python":"3.13","suite":"siril"}]') }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - run: uv run --frozen --python ${{ matrix.python }} --with pytest-xdist==3.9.0 python scripts/ci_tests.py ${{ matrix.suite }} -n 2 --dist loadfile --durations=10
 
   frontend:
     runs-on: windows-latest
@@ -114,7 +137,7 @@ jobs:
 
   packaging:
     if: inputs.full
-    needs: [quality, backend, frontend]
+    needs: [quality, backend, software, frontend]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1

@@ -2,7 +2,7 @@
 
 from functools import cache
 
-from astrophoto.node_sdk import SoftwareBundle, Text
+from astrophoto.nodes import SoftwareBundle, Text
 
 from .environment import BasicNodesEnvironment
 from .registry import NODES

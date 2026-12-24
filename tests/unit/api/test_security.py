@@ -2,7 +2,7 @@ import pytest
 from aiohttp.test_utils import make_mocked_request
 
 from astrophoto.api.middleware.security import AccessPolicy, authorize, loopback, trusted_deployment
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 
 
 @pytest.mark.parametrize("address", ["localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"])

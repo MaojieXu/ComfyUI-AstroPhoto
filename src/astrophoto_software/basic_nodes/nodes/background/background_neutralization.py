@@ -3,7 +3,7 @@
 import numpy as np
 from photutils.background import MedianBackground
 
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     Input,
     NodeContext,
@@ -14,8 +14,7 @@ from astrophoto.node_sdk import (
     RectSelector,
     Text,
 )
-
-from astrophoto.node_sdk.fits import matrix_rect
+from astrophoto.nodes.fits.images import matrix_rect
 
 from ...environment import Pixels, require_debayered
 

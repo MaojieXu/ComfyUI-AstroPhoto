@@ -7,36 +7,40 @@ from functools import partial
 from typing import cast
 from uuid import uuid4
 
-from .core.concurrency import run_blocking
-from .core.config import AppSettings
-from .core.logging import SessionLog, configure_logging, fallback
+from .core.concurrency import run_blocking_work
+from .core.config import RuntimeAppSettings
+from .core.logging import RuntimeLogHandler, configure_runtime_logging, write_fallback_message
 from .database.session import ChangeScope, Database
 from .mcp.lifecycle import Listener
 from .runtime import Runtime
 from .services import Services, build_services
-from .services.nodes.cache import CanvasCache
-from .services.environment import Environment
-from .services.software import Software
+from .services.environment.service import Environment
 from .services.media.recovery.startup import recover_startup
 from .services.media.runner import AssetOperationRunner
+from .services.nodes.cache import CanvasCache
+from .services.software import Software
 from .services.workflow import WorkflowBridge
-from .storage.layout import StorageLayout
-from .storage.runtime import StorageRuntime
+from .storage.library.layout import StorageLayout
+from .storage.library.runtime import StorageRuntime
 
 
 class Application[T]:
+    """Coordinate admission and shutdown for one host or isolated storage run."""
+
     def __init__(
         self,
-        settings: AppSettings,
+        settings: RuntimeAppSettings,
         *,
         trusted_local: bool,
+        image_demo: bool = False,
         services: Callable[[Database, StorageLayout], T] | None = None,
         listener: Listener | None = None,
         environment: Environment | None = None,
         publish_change: Callable[[str, str, ChangeScope], None] | None = None,
     ) -> None:
-        self.settings = settings
-        self.image_demo = settings.image_demo
+        """Bind the host services without acquiring storage until startup."""
+        self._settings = settings
+        self.image_demo = image_demo
         if self.image_demo and not trusted_local:
             raise ValueError("Image demo requires a trusted local host")
         self.environment = environment
@@ -45,7 +49,7 @@ class Application[T]:
         self.workflow: WorkflowBridge | None = None
         self.production_services = services is None
         runtime_id = str(uuid4())
-        self.media_operations = AssetOperationRunner(settings.media)
+        self.media_operations = AssetOperationRunner(settings.effective_media_settings)
         self.storage = StorageRuntime(
             settings.data_home,
             services
@@ -55,17 +59,21 @@ class Application[T]:
                 runtime_id=runtime_id,
                 operation_runner=self.media_operations,
                 environment=environment,
-                cache_settings=settings.cache,
+                cache_settings=settings.runtime_system_settings.cache,
                 image_demo=self.image_demo,
             ),
-            database_settings=settings.database,
+            postgres_settings=settings.runtime_system_settings.postgres,
             on_change=partial(publish_change, runtime_id) if publish_change else None,
         )
         self.media_operations.bind_storage(self.storage)
         self.runtime = Runtime(
-            runtime_id, trusted_local, storage_request=self.storage.request, operation=self.operation, logging=settings.logging
+            runtime_id,
+            trusted_local,
+            storage_request=self.storage.request,
+            operation=self.operation,
+            logging=settings.runtime_system_settings.logging,
         )
-        self._log: SessionLog | None = None
+        self._log: RuntimeLogHandler | None = None
         self._cache: CanvasCache | None = None
         self.node_types: frozenset[str] = frozenset()
         self._started = False
@@ -74,6 +82,11 @@ class Application[T]:
         self._active = 0
         self._idle = asyncio.Event()
         self._idle.set()
+
+    @property
+    def settings(self) -> RuntimeAppSettings:
+        """Expose the latest saved preferences without switching active storage."""
+        return self.environment.manager.get_runtime_settings() if self.environment else self._settings
 
     @property
     def stopping(self) -> bool:
@@ -96,7 +109,7 @@ class Application[T]:
             if self._started:
                 return
             try:
-                await run_blocking(self._open, source="app")
+                await run_blocking_work(self._open, worker_event_source="app")
                 self._started = True
                 # stop_accepting can run while the storage worker is opening.
                 if self.stopping:
@@ -110,9 +123,12 @@ class Application[T]:
                 raise
 
     def _open(self) -> None:
+        """Open only the selected storage lifetime on the worker thread."""
         self.storage.open()
         if self.storage.status != "ready":
             return
+        if self.environment:
+            self.environment.manager.ensure_runtime_document_files()
         if self.production_services:
             with self.storage.acquire() as binding:
                 # Only the production branch uses build_services as its factory.
@@ -121,11 +137,11 @@ class Application[T]:
                 services.cache.start(self.node_types)
                 self._cache = services.cache
         try:
-            session = configure_logging(self.settings, self.runtime.runtime_id)
+            session = configure_runtime_logging(self.settings, self.runtime.runtime_id)
         except OSError:
-            fallback("stage=open_session reason=unavailable")
+            write_fallback_message("stage=open_session reason=unavailable")
             return
-        # SessionLog still emits filtered stderr events if the file could not open.
+        # RuntimeLogHandler still emits filtered stderr events if the file could not open.
         self._log = session
 
     @contextmanager
@@ -183,6 +199,7 @@ class Application[T]:
             raise asyncio.CancelledError
 
     def _release(self) -> None:
+        """Release resources after host activity has drained."""
         self.software.close()
         if self._cache is not None:
             self._cache.close()
@@ -197,5 +214,5 @@ class Application[T]:
             stage = "release_root"
             self.storage.release_lock()
         except Exception as exc:
-            fallback(f"stage={stage} runtime_id={self.runtime.runtime_id} exception={type(exc).__name__}")
+            write_fallback_message(f"stage={stage} runtime_id={self.runtime.runtime_id} exception={type(exc).__name__}")
             raise

@@ -11,14 +11,17 @@ from typing import Literal, NamedTuple
 
 from pydantic import MISSING, TypeAdapter
 
-from ...core.config.equipment import DELETE_CONFIRMATION_TTL_SECONDS, MAX_EQUIPMENT_TOKEN_LENGTH
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.equipment.queries import PageKey
 from ...domain.equipment import name_key
 from ...schemas.common import ResourceId
 from ...schemas.equipment import EquipmentListInput
 from ...schemas.equipment_common import EquipmentUsageInput, ListInput, PageInput
+
+# Covers a case-folded 128-character name, integer ID, encoding and signature.
+MAX_EQUIPMENT_TOKEN_LENGTH = 4096
 
 
 class DeletionScope(NamedTuple):
@@ -92,7 +95,9 @@ class EquipmentTokens:
             payload = self._verify(purpose, scope, token)
             return adapter.validate_json(base64.b64decode(payload, altchars=b"-_", validate=True), strict=True)
         except ValueError:
-            raise AstroPhotoError(ErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"after": "invalid_cursor"}}) from None
+            raise AstroPhotoError(
+                ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"after": "invalid_cursor"}}
+            ) from None
 
     def list_cursor(self, query: ListInput, key: PageKey | None) -> str | None:
         return self._cursor("list", _list_scope(query), key)
@@ -120,4 +125,4 @@ class EquipmentTokens:
             if expiry <= self.clock():
                 raise ValueError("Expired confirmation")
         except ValueError:
-            raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "confirmation_invalid"}) from None
+            raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "confirmation_invalid"}) from None

@@ -1,9 +1,7 @@
 """Extract lexical scopes without importing the analyzed modules."""
 
 import ast
-import io
 import sys
-import tokenize
 from collections import defaultdict
 from pathlib import PurePosixPath
 
@@ -29,11 +27,6 @@ def dotted(node):
     return ""
 
 
-def lines(node):
-    """Return all source lines covered by a node."""
-    return set(range(node.lineno, node.end_lineno + 1))
-
-
 def describe(node):
     """Map top-level statements to spans without summing overlapping child ranges."""
     if isinstance(node, ast.Lambda):
@@ -53,7 +46,7 @@ def describe(node):
 
 
 def signature(node, method):
-    """Exclude only bound self/cls parameters from the user argument budget."""
+    """Count declared arguments, excluding bound self/cls parameters."""
     args = node.args
     positional = args.posonlyargs + args.args
     decorators = {dotted(d) for d in getattr(node, "decorator_list", [])}
@@ -79,8 +72,6 @@ class Visitor(ast.NodeVisitor):
         self.class_docs = []
         self.class_scopes = []
         self.imports = defaultdict(dict)
-        self.import_lines = set()
-        self.docs = set()
         self.top = []
         self.references = []
         self.types = defaultdict(dict)
@@ -133,9 +124,7 @@ class Visitor(ast.NodeVisitor):
         self.scope, self.depth = prev, depth
 
     def body(self, items):
-        """Exclude the leading docstring from executable line counts."""
-        if items and isinstance(items[0], ast.Expr) and isinstance(items[0].value, ast.Constant) and isinstance(items[0].value.value, str):
-            self.docs.update(lines(items[0]))
+        """Visit statements without maintaining size or documentation counters."""
         for item in items:
             self.visit(item)
 
@@ -170,13 +159,11 @@ class Visitor(ast.NodeVisitor):
 
     def visit_Import(self, node):
         """Record the name Python binds in the current scope."""
-        self.import_lines.update(lines(node))
         for a in node.names:
             self.imports[self.scope][a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
 
     def visit_ImportFrom(self, node):
         """Resolve relative imports against the containing package."""
-        self.import_lines.update(lines(node))
         prefix = self.package[: len(self.package) + 1 - node.level] if node.level else []
         for a in node.names:
             self.imports[self.scope][a.asname or a.name] = ".".join(filter(None, [*prefix, node.module, a.name]))
@@ -234,19 +221,11 @@ def analyze(path, source):
     tree = ast.parse(source)
     doc = ast.get_docstring(tree)
     v.body(tree.body)
-    comments = set()
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type == tokenize.COMMENT and not token.line[: token.start[1]].strip():
-            comments.add(token.start[0])
-    nonblank = {i for i, line in enumerate(source.splitlines(), 1) if line.strip()}
     return dict(
         functions=v.functions,
         file_doc=doc.splitlines()[0] if doc else None,
         classes=v.class_docs,
         class_count=v.classes,
-        comment_lines=len(comments),
-        docstring_lines=len(v.docs & nonblank),
-        import_lines=len(v.import_lines),
         imports=v.imports,
         top=v.top,
         references=v.references,

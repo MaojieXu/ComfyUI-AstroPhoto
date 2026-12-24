@@ -8,16 +8,17 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 from tests.support.http import Count, client_for
+from tests.support.logging import read_session_snapshot
 
 from astrophoto.api.dependencies import Scope
 from astrophoto.api.middleware.security import AccessPolicy
 from astrophoto.api.router import BASE, JsonRoute, register_routes
-from astrophoto.core.concurrency import run_blocking
-from astrophoto.core.config import AppSettings
-from astrophoto.core.errors import FailureEvidence, WriteUnconfirmedError
-from astrophoto.core.logging import configure_logging
+from astrophoto.core.concurrency import run_blocking_work
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.errors.exceptions import OperationFailureEvidence, WriteUnconfirmedError
+from astrophoto.core.logging import configure_runtime_logging
 from astrophoto.runtime import Runtime
-from astrophoto.storage.runtime import StorageBinding
+from astrophoto.storage.library.runtime import StorageBinding
 
 
 def test_unopened_storage_and_lease_release_on_service_error():
@@ -70,7 +71,9 @@ def test_cancelled_server_task_observes_late_write_failure_once(tmp_path):
         events.append(ctx.request_id)
         entered.set()
         assert release.wait(5)
-        raise WriteUnconfirmedError(details={"secret": "private"}, diagnostic=FailureEvidence("commit_database", "commit_outcome_unknown"))
+        raise WriteUnconfirmedError(
+            details={"secret": "private"}, diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown")
+        )
 
     async def exercise():
         table = web.RouteTableDef()
@@ -88,10 +91,10 @@ def test_cancelled_server_task_observes_late_write_failure_once(tmp_path):
         with pytest.raises(asyncio.CancelledError):
             await handler
 
-    settings = AppSettings(data_home=tmp_path)
-    with closing(configure_logging(settings, str(uuid4()))) as log:
+    settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
         asyncio.run(exercise())
-        raw = log.snapshot()[1]
+        raw = read_session_snapshot(log)[1]
     assert events == [events[0], "released"] and b"private" not in raw
     failure, request = [json.loads(line) for line in raw.splitlines()]
     assert failure["event_name"] == "http.worker_failed"
@@ -120,7 +123,7 @@ def test_cancelled_waiter_never_releases_an_active_worker(asynchronous):
         return Count(count=1)
 
     async def async_work(ctx, call):
-        return await run_blocking(lambda: work(ctx, call))
+        return await run_blocking_work(lambda: work(ctx, call))
 
     async def exercise():
         route = JsonRoute(

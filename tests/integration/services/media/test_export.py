@@ -3,9 +3,9 @@ from threading import Event
 from unittest.mock import patch
 
 from sqlalchemy import select
-from tests.integration.services.media.helpers import create_asset_file, create_two_frame_sequence, mark_unconfirmed
+from tests.support.media import create_asset_file, create_two_frame_sequence, mark_unconfirmed
 
-from astrophoto.core.config.media import MediaSettings
+from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models.assets import Asset, ManagedFile
 from astrophoto.database.models.media_operations import AssetOperationItem
 from astrophoto.schemas.assets import DeleteInput
@@ -31,7 +31,7 @@ from astrophoto.storage.media import reading as media_reading
 
 
 def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_limit(make_media, database, tmp_path, fits_probe):
-    service, runner = make_media(MediaSettings(max_plan_items=2))
+    service, runner = make_media(RuntimeMediaSettings(max_plan_items=2))
     asset_id, _, _, version, _ = create_two_frame_sequence(database, service)
     third = tmp_path / "third.fit"
     third.write_bytes(b"THIRD-FRAME!")
@@ -335,9 +335,7 @@ def test_external_cleanup_pending_does_not_own_source(make_media, database, tmp_
 
 
 def test_export_admission_checks_identity_outside_write_transaction(make_media, database, database_path, tmp_path, monkeypatch):
-    import sqlite3
-    from contextlib import closing
-
+    from astrophoto.database.engine import create_database_engine
     from astrophoto.storage.media import identity
 
     runtime, _ = make_media()
@@ -347,14 +345,13 @@ def test_export_admission_checks_identity_outside_write_transaction(make_media, 
     original = identity.file_identity
 
     def track(path, **kwargs):
-        with closing(sqlite3.connect(database_path, timeout=0)) as other:
-            try:
-                other.execute("BEGIN IMMEDIATE")
-                other.rollback()
-                blocked = False
-            except sqlite3.OperationalError as exc:
-                assert "locked" in str(exc)
-                blocked = True
+        """Track the transaction state during identity verification."""
+        engine = create_database_engine(database_path)
+        try:
+            with engine.begin() as other:
+                blocked = not other.exec_driver_sql("SELECT pg_try_advisory_xact_lock(1095980111)").scalar_one()
+        finally:
+            engine.dispose()
         result = original(path, **kwargs)
         reads.append((result.size_bytes, blocked))
         return result

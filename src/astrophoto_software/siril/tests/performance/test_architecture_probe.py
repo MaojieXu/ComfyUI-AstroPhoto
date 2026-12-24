@@ -5,17 +5,17 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tune_probes import install
 
 here = Path(__file__).resolve().parent
-sys.path.insert(0, str(here))
-from tune_probes import install
 
 
 def test_live_probe_keeps_native_exchange(tmp_path, monkeypatch):
     key = "EX-ref"
     for name in (
-        "astrophoto_software/siril/image_bridge.py",
-        "astrophoto_software/siril/image_worker.py",
+        "astrophoto_software/siril/adapter/image_bridge.py",
+        "astrophoto_software/siril/adapter/image_worker.py",
         "astrophoto/host/nodes/image.py",
         "astrophoto/services/nodes/preview/display.py",
         "astrophoto/services/nodes/preview/stretch.py",
@@ -29,10 +29,10 @@ def test_live_probe_keeps_native_exchange(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("ASTROPHOTO_TUNE_PLAN", str(plan))
     install(tmp_path, tmp_path)
-    worker = (tmp_path / "src/astrophoto_software/siril/image_worker.py").read_text(encoding="utf8")
+    worker = (tmp_path / "src/astrophoto_software/siril/adapter/image_worker.py").read_text(encoding="utf8")
     assert 'siril.cmd("load", "input.xisf")' in worker
     assert 'siril.cmd("savetif32"' in worker
     assert 'siril.cmd("autostretch"' in worker
-    assert (tmp_path / "src/astrophoto_software/siril/image_worker.py").read_bytes() == (
-        here.parents[4] / "src/astrophoto_software/siril/image_worker.py"
+    assert (tmp_path / "src/astrophoto_software/siril/adapter/image_worker.py").read_bytes() == (
+        here.parents[4] / "src/astrophoto_software/siril/adapter/image_worker.py"
     ).read_bytes()

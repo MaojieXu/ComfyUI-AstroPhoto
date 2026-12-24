@@ -16,7 +16,8 @@ host = root.parents[1]
 
 
 def run(work, scenario=None, detail=False):
-    if work.exists() or work.parent != root / ".artifact/benchmark":
+    """Launch one isolated measurement in an unused performance directory."""
+    if work.exists() or work.parent != root / ".artifact/performance":
         raise ValueError("Expected new run directory")
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
@@ -108,4 +109,4 @@ if __name__ == "__main__":
     for name in args:
         if not name.isalnum():
             raise ValueError("Expected simple run name")
-        run(root / ".artifact/benchmark" / ("image-" + name), scenario, detail)
+        run(root / ".artifact/performance" / ("image-" + name), scenario, detail)

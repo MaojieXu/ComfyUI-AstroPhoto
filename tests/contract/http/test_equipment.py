@@ -1,7 +1,9 @@
 import asyncio
 
 import pytest
-from tests.support.equipment import CAMERA, INSTANCE, LOCAL, RUNTIME, http_app, request
+from tests.support.application import INSTANCE, LOCAL, RUNTIME
+from tests.support.equipment import CAMERA
+from tests.support.http import http_app, request
 
 
 def test_device_crud_and_usage(tmp_path):

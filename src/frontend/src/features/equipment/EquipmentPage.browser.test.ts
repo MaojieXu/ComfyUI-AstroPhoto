@@ -149,7 +149,7 @@ it('confirms clearing the native array and protects a draft when changing tabs',
     const pattern = page.getByRole('combobox', { name: '原生阵列' })
     await pattern.click()
     await page.getByRole('option', { name: 'RGGB', exact: true }).click()
-    await page.getByRole('tab', { name: '项目' }).click()
+    await page.getByRole('tab', { name: '素材' }).click()
     await expect.element(pattern).toHaveTextContent('RGGB')
     const type = page.getByRole('combobox', { name: '设备类型' })
     await type.click()

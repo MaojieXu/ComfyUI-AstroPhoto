@@ -10,6 +10,7 @@ from ..router import JsonRoute
 
 
 def snapshot[T](app: Application[T], mcp: McpStatus, groups: tuple[str, ...] = ()) -> Status:
+    """Publish one consistent preview revision alongside current storage health."""
     state, identity, reason = app.storage.snapshot()
     storage = StorageStatus.model_validate(
         {
@@ -36,13 +37,13 @@ def snapshot[T](app: Application[T], mcp: McpStatus, groups: tuple[str, ...] = (
         capabilities["canvas_cache"] = Capability(available=False, reason_code="cache_unavailable")
     preview = None
     if app.environment:
-        current = app.environment.saved
+        current = app.environment.manager.current_saved_environment
         preview = PreviewPreferences(
             revision=current.revision,
-            hover_enabled=current.values.hover_enabled,
-            node_auto_preview=current.values.node_auto_preview,
-            hover_delay_ms=current.values.hover_delay_ms,
-            max_edge=current.values.max_edge,
+            hover_enabled=current.preview.hover_enabled,
+            node_auto_preview=current.preview.node_auto_preview,
+            hover_delay_ms=current.preview.hover_delay_ms,
+            max_edge=current.preview.max_edge,
         )
     return Status(preview=preview, status=overall, runtime_id=app.runtime.runtime_id, storage=storage, mcp=mcp, capabilities=capabilities)
 

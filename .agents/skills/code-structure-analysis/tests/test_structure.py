@@ -1,4 +1,4 @@
-"""End-to-end contracts for structure metrics, without importing application code."""
+"""Contracts for live syntax metrics and call graph traversal."""
 
 import sys
 from pathlib import Path
@@ -10,7 +10,6 @@ try:
     import call_tree
     import inventory
     import python_ast
-    import rotation
 finally:
     sys.path.pop(0)
 
@@ -19,14 +18,12 @@ def python_files(**sources):
     """Build an isolated project without executing the fixture source."""
     rows = {path: python_ast.analyze(path, text) for path, text in sources.items()}
     python_ast.resolve(rows)
-    for name, row in rows.items():
-        row.update(physical_lines=len(sources[name].splitlines()), blank_lines=sum(not line.strip() for line in sources[name].splitlines()))
-        inventory.fingerprint_symbols(row, sources[name])
+    for row in rows.values():
         inventory.measure(row)
     return rows
 
 
-def test_closure_cycle_and_shared_calls():
+def test_closure_cycle_shared_calls_and_ast_metrics():
     rows = python_files(
         **{
             "src/main.py": """from .shared import leaf as call_leaf
@@ -41,12 +38,20 @@ def run():
             "src/shared.py": "def leaf():\n    return 1\n",
         }
     )
-    f = rows["src/main.py"]["functions"][0]
-    assert (f["length"], f["self_length"], f["children"], f["call_sites"]) == (7, 4, 1, 3)
+    function = rows["src/main.py"]["functions"][0]
+    assert (
+        function["params"],
+        function["depth"],
+        function["children"],
+        function["named_children"],
+        function["fanout"],
+        function["call_sites"],
+    ) == (0, 0, 1, 1, 2, 3)
+    assert rows["src/main.py"]["max_fanout"] == 2
     graph = call_tree.graph(rows)
-    for mode, expected in [("definition", 7), ("file", 7), ("project", 9)]:
-        result = call_tree.tree(*graph, [(f["id"], 1)], mode)
-        assert result["reachable_length"] == expected
+    for mode, expected in [("definition", 2), ("file", 2), ("project", 3)]:
+        result = call_tree.tree(*graph, [(function["id"], 1)], mode)
+        assert result["functions"] == expected
     text = "\n".join(result["lines"])
     assert "x2" in text and "[cycle]" in text and "[reference]" in text
 
@@ -57,7 +62,6 @@ def test_classes_and_boundaries():
             "app.py": """import os
 import numpy as np
 from comfy import run
-# doc
 class A:
     def a(self):
         'Description'
@@ -73,11 +77,12 @@ class A:
         }
     )["app.py"]
     calls = row["functions"][0]["calls"]
-    assert [c["kind"] for c in calls] == ["project", "stdlib", "external", "host", "unresolved"]
-    assert (row["comment_lines"], row["docstring_lines"], row["import_lines"]) == (1, 1, 3)
+    assert [call["kind"] for call in calls] == ["project", "stdlib", "external", "host", "unresolved"]
+    assert row["class_count"] == 1 and row["function_count"] == 2
+    assert row["max_params"] == 0 and row["max_nesting_depth"] == 0
 
 
-def test_direction_totals_docs_and_boundaries():
+def test_direction_sections_resolution_and_boundaries():
     rows = python_files(
         **{
             "src/a.py": """from pathlib import Path
@@ -99,20 +104,21 @@ register(check=consumer)
     nodes, children = call_tree.graph(rows)
     leaf, consumer = rows["src/a.py"]["functions"]
     assert leaf["doc"] == "Check local paths."
-    assert "guard length=2" in "\n".join(call_tree.assessment(leaf))
+    assert "guard x1" in "\n".join(call_tree.assessment(leaf))
     root = [(leaf["id"], 1)]
-    down = call_tree.tree(nodes, children, root, "project")
-    assert down["calls"] == {"stdlib": 2}
+    down = call_tree.tree(nodes, children, root, "project", "down")
+    assert down["functions"] == 1 and down["calls"] == {"stdlib": 2}
     assert "p.is_absolute" not in "\n".join(down["lines"])
-    assert "p.is_absolute" in "\n".join(call_tree.tree(nodes, children, root, "project", details=True)["lines"])
+    assert "p.is_absolute" in "\n".join(call_tree.tree(nodes, children, root, "project", "down", details=True)["lines"])
     up = call_tree.tree(nodes, children, root, "project", "up")
-    assert up["totals"][consumer["id"]] == 4 and up["reachable_length"] == 12
-    assert up["sites"] == 3 and call_tree.tree(nodes, children, root, "file", "up")["reachable_length"] == 10
-    assert "check=consumer" in call_tree.references(rows, up["totals"])[0]
-    assert call_tree.length(nodes, up["totals"].keys() | down["totals"].keys()) == 12
+    assert up["functions"] == 3 and up["sites"] == 3 and up["calls"] == {"project": 3}
+    assert consumer["id"] in up["reached"]
+    file_up = call_tree.tree(nodes, children, root, "file", "up")
+    assert file_up["functions"] == 2 and file_up["sites"] == 2
+    assert any("check=consumer" in reference for reference in call_tree.references(rows, up["reached"]))
 
 
-def test_web():
+def test_web_script_and_template_call_graph():
     sources = {
         "src/frontend/src/demo.ts": "/** Read one value. */\nexport function leaf() { return 1 }",
         "src/frontend/src/View.vue": """<template><button @click="run">Click</button></template>
@@ -133,69 +139,83 @@ const run = () => {
     assert rows["src/frontend/src/example.mjs"]["functions"][0]["doc"] == "Sample output."
     assert rows["src/frontend/src/demo.ts"]["functions"][0]["doc"] == "Read one value."
     row = rows["src/frontend/src/View.vue"]
-    row.update(physical_lines=9, blank_lines=0)
-    inventory.fingerprint_symbols(row, sources["src/frontend/src/View.vue"])
     inventory.measure(row)
     outer, inner = row["functions"]
-    assert (outer["start"], outer["length"], outer["self_length"]) == (4, 4, 3)
+    assert (outer["start"], outer["params"], outer["children"], outer["named_children"]) == (4, 0, 1, 1)
     assert row["top"][0]["target"] == outer["id"]
     assert inner["calls"][0]["target"] == rows["src/frontend/src/demo.ts"]["functions"][0]["id"]
     assert outer["calls"][0]["target"] == inner["id"]
 
 
-def test_thresholds_and_recheck():
-    row = dict(physical_lines=200, language="py", kind="business", functions=[], file_doc="Main.", digest="v1")
-    assert not rotation.rank(row, 50)
-    row["physical_lines"] = 320
-    assert rotation.rank(row, 0)[0]["level"] == 1
-    row["physical_lines"] = 321
-    data = {"files": {"a.py": row}}
-    assert not rotation.queue(data, {}, {}, [], {"stamp": "before", "files": {}})
-    item = rotation.queue(data, {}, {}, [])[0]
-    assert item["findings"][0]["level"] == 2
-    state = {"a.py": dict(item, rules=inventory.RULES, status="retained", reason="Shared cleanup")}
-    assert rotation.queue(data, {}, state, [])[0]["status"] == "retained"
-    row["digest"] = "v2"
-    assert rotation.queue(data, {}, state, [])[0]["status"] == "recheck"
+def test_python_parameters_nesting_and_lexical_children():
+    row = python_files(
+        **{
+            "src/store.py": """'''Store values.'''
+class Store:
+    '''Own values.'''
+    @property
+    def total(self):
+        return 1
+    @classmethod
+    def make(cls, /, value, *, flag=False):
+        '''Build a value.'''
+        if value:
+            for item in range(value):
+                while flag:
+                    flag = False
+        return value
+    @staticmethod
+    def build(first, *items, flag=False, **options):
+        if first:
+            callback = lambda item: item
+            callback(first)
+        return options
+"""
+        }
+    )["src/store.py"]
+    total, make, build, callback = row["functions"]
+    assert total["getter"] and total["params"] == 0
+    assert (make["params"], make["depth"]) == (2, 3)
+    assert (build["params"], build["depth"], build["children"], build["named_children"]) == (4, 1, 1, 0)
+    assert callback["anonymous"] and callback["parent"] == build["id"]
+    assert (row["max_params"], row["max_nesting_depth"], row["max_children"], row["max_fanout"]) == (4, 3, 1, 0)
 
 
-def test_diff_and_stale(tmp_path, monkeypatch):
-    p = tmp_path / "a.py"
-    p.write_text("different")
-    monkeypatch.setattr(inventory, "sources", lambda: [("a.py", p)])
-    old = {"a.py": {"physical_lines": 4, "digest": "v1"}}
-    new = {"b.py": {"physical_lines": 5, "digest": "v2"}}
-    changes = inventory.diff(new, old)
-    assert changes["a.py"]["growth_lines"] == -4
-    assert changes["b.py"]["growth_lines"] == 5
-    with pytest.raises(ValueError, match="Source changed"):
-        inventory.verify(dict(files=old, version=inventory.VERSION, rules=inventory.RULES))
+def test_shadowed_import_is_not_a_resolved_call():
+    rows = python_files(
+        **{
+            "a.py": "def leaf(): pass",
+            "b.py": "from a import leaf\ndef call(leaf): return leaf()",
+            "c.py": "from a import leaf\ndef call(): return leaf()",
+        }
+    )
+    assert rows["b.py"]["functions"][0]["calls"][0]["kind"] == "unresolved"
+    call = rows["c.py"]["functions"][0]["calls"][0]
+    assert call["kind"] == "project" and call["target"] == rows["a.py"]["functions"][0]["id"]
 
 
-def test_decision_cli(tmp_path, monkeypatch):
-    monkeypatch.setattr(rotation, "OUT", tmp_path)
-    monkeypatch.setattr(rotation, "ROOT", tmp_path)
-    monkeypatch.setattr(rotation, "verify", lambda data: None)
-    p = tmp_path / "example.py"
-    p.write_bytes(b"test")
-    row = dict(physical_lines=800, language="py", kind="business", functions=[], digest=inventory.hashlib.sha256(b"test").hexdigest())
-    inventory.save(tmp_path / "before.json", dict(stamp="before", files={}))
-    inventory.save(tmp_path / "latest.json", dict(stamp="now", rules=inventory.RULES, errors={}, changes={}, files={"example.py": row}))
-    monkeypatch.setattr(sys, "argv", ["rotation.py", "--fast", "--check"])
+def test_cli_directions_without_report_files(monkeypatch, capsys):
+    rows = python_files(
+        **{
+            "src/a.py": "def leaf():\n    return 1\ndef caller():\n    return leaf()\n",
+            "src/b.py": "from a import caller\ndef outer():\n    return caller()\n",
+        }
+    )
+    monkeypatch.setattr(call_tree.inventory, "collect", lambda: rows)
+    monkeypatch.setattr(call_tree.inventory, "errors", lambda files: {})
+    for direction, expected in [("down", 1), ("up", 3), ("both", 3)]:
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["call_tree.py", "--function", "leaf", "--mode", "project", "--direction", direction],
+        )
+        call_tree.main()
+        output = capsys.readouterr().out
+        assert f"Union functions={expected}" in output
+        assert "params=0 depth=0" in output
+        if direction == "both":
+            assert "\ndown\n" in output and "\nup\n" in output
+    monkeypatch.setattr(sys, "argv", ["call_tree.py", "--function", "leaf", "--direction", "sideways"])
     with pytest.raises(SystemExit) as exc:
-        rotation.main()
-    assert exc.value.code == 1
-    sys.argv.extend(["--decide", str(p), "--status", "planned", "--reason", "Shared cleanup"])
-    with pytest.raises(SystemExit) as exc:
-        rotation.main()
+        call_tree.main()
     assert exc.value.code == 2
-    sys.argv[-3] = "retained"
-    rotation.main()
-    assert inventory.read(tmp_path / "fast.json")["example.py"]["status"] == "retained"
-    assert not (tmp_path / "rotation.json").exists()
-    sys.argv[1:] = ["--fast", "--check"]
-    rotation.main()
-    inventory.save(tmp_path / "before.json", dict(stamp="different", files={}))
-    with pytest.raises(SystemExit) as exc:
-        rotation.main()
-    assert exc.value.code == 1

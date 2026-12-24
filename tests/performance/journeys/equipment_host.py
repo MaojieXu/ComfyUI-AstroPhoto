@@ -12,14 +12,12 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[3]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 import httpx
 import psutil
 from fastmcp import Client
-
+from tests.performance.support.common import environment, prepare_output, summarize, write_report
 from tests.support.host.environment import (
     ADDRESS,
     E2E,
@@ -29,10 +27,10 @@ from tests.support.host.environment import (
     child_command,
     prepare,
 )
-from tests.performance.support.common import environment, prepare_output, summarize, write_report
-
 
 BASE = "/api/astrophoto/v1"
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def parse_args() -> argparse.Namespace:

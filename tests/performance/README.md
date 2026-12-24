@@ -20,7 +20,7 @@
 从仓库根运行。模块自行声明 SCENARIOS，无需集中注册。先列出 ID、规模及模式，再选择单项。省略 `--scenario` 会执行该模块的所有场景，包括可能需要额外授权的浏览器或宿主。
 
 ```powershell
-uv run --no-sync python -m pytest tests/performance/check_entrypoints.py tests/performance/support/check_measurement.py tests/performance/storage/test_import_transaction_audit.py -q
+uv run --no-sync python -m pytest tests/performance/check_entrypoints.py tests/performance/support/check_measurement.py tests/unit/storage/test_import_transaction_audit.py -q
 uv run --no-sync python -m tests.performance list database.business --json
 uv run --no-sync python -m tests.performance run database.business --scenario database.transactions --scale smoke --runs 1 --warmup 0
 uv run --no-sync python -m tests.performance compare $baselineJson $candidateJson
@@ -30,8 +30,8 @@ uv run --no-sync python -m tests.performance compare $baselineJson $candidateJso
 
 ```powershell
 uv run --no-sync python -m tests.performance.storage.import_transaction_audit $timelineCsv
-uv run --no-sync python -m tests.performance.storage.ser_import --cases small --output .artifact/benchmark/video.json
-uv run --no-sync python -m tests.performance.storage.ser_report .artifact/benchmark/video.json
+uv run --no-sync python -m tests.performance.storage.ser_import --cases small --output .artifact/performance/video.json
+uv run --no-sync python -m tests.performance.storage.ser_report .artifact/performance/video.json
 ```
 
 ## 测量视图
@@ -47,10 +47,10 @@ uv run --no-sync python -m tests.performance.storage.ser_report .artifact/benchm
 - Benchmark 是唯一正式耗时对比模式；Profile/Trace 用于解释瓶颈，报告明确标出插桩开销。 日常探查按[每轮报告](../../.agents/skills/performance-analysis/references/report.md)记录单次观测，探针变化的轮次不合并统计。
 - 公共场景和独立 Software 实验都记录实现版本及本地差异、环境、并发、参数、预热与正式次数、缓存状态、计时起止、结果校验及异常样本。图像分列原始、实际处理和输出尺寸、类型与通道。少于 5 个正式样本不发布 P95。
 - 仅对照条件一致、输出等价的组。分别列出各批中位数和波动，批间漂移或顺序变化先排查，避免合并掩盖偏差。独立实验声明采样及波动判据，超预算仍不稳定标为不确定。累计改动只说明阶段差异，单因素归因需控制其他变化。
-- 手动新增插桩不改变生产逻辑；退出时恢复 SQLAlchemy 监听、SQLite/OS 包装、Future 包装和临时宿主。
+- 手动新增插桩不改变生产逻辑；退出时恢复 SQLAlchemy 监听、psycopg/OS 包装、Future 包装和临时宿主。
 - 不把 `StopIteration` 等正常迭代控制流计为函数错误；`StopIteration` 与真实异常有独立自测。
 - 基准场景应经过目标操作的真实入口，不为提高覆盖率执行无关操作。
 
 ## 实验归属与资源
 
-原始 JSON、Markdown、Trace 和数据集全部位于 `.artifact/benchmark/`，可删除、不提交、不随发行包提交。每个实验使用独立临时库、文件目录和必要的数据根；隔离宿主仅使用专用端口，不操作日常 8188/8765 或开发数据。
+默认报告写入 `.artifact/performance/reports/`，分轮实验使用 `.artifact/performance/<实验名>/`。数据归属与清理见[开发产物管理](../../docs/development.md#开发产物管理)。每个实验使用独立临时库和文件目录，隔离宿主仅使用专用端口，避开日常 8188/8765 和开发数据。

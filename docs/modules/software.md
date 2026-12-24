@@ -1,6 +1,6 @@
 # Software 开发指南
 
-一个 Software 是一组共用算法环境和开关的节点。当前开发宿主接入 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式发行和 CI 暂停。
+一个 Software 是一组共用算法环境和开关的节点。扩展随包交付 [Basic Nodes](../../src/astrophoto_software/basic_nodes/)，提供 27 个算法节点。逐帧类型由 SDK 派生，当前顺序见[清单](../../src/astrophoto_software/basic_nodes/registry.py)。`AstroPhotoResult` 依赖文本和整数输出，当前 SDK 尚无该端口协议，暂不注册。正式清单还包含 11 个 Siril 文件节点。具体软件分开运行 CI。
 
 ## Software 结构
 
@@ -9,8 +9,8 @@
 | [bundle.py](../../src/astrophoto_software/basic_nodes/bundle.py) | 声明稳定的可读 ID、双语名称、用途、默认状态和环境提供者 |
 | [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) | 显式列出已迁移节点及顺序，分类由各节点声明 |
 | [environment.py](../../src/astrophoto_software/basic_nodes/environment.py) | 读取公共层准备的工作像素，保存 float32 结果。共享环境不持有某次运行的像素或参数 |
-| [软件清单](../../src/astrophoto_software/registry.py) | 列出已安装的软件，[宿主装配](../../src/astrophoto/host/nodes/registry.py)仅在开发实例启用这些注册项 |
-| [SDK](../../src/astrophoto/node_sdk/__init__.py) | 展开单帧和 Batch，保留软件归属并检查重复 ID |
+| [软件清单](../../src/astrophoto_software/registry.py) | 列出已安装的软件，[宿主装配](../../src/astrophoto/host/nodes/registry.py)读取同一清单。资源节点独立装配，关闭 Basic Nodes 不影响资源入口 |
+| [SDK](../../src/astrophoto/nodes/__init__.py) | 展开单帧和 Batch，保留软件归属并检查重复 ID |
 | [V3 工厂](../../src/astrophoto/host/nodes/factory.py) | 将定义投影到宿主，保留宿主参数验证、试算与执行准入 |
 
 ## 算法职责
@@ -32,7 +32,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 ### 节点间 FITS 契约
 
 - 原件和素材引用保留原始位深。进入图像计算时，[公共执行层](../../src/astrophoto/services/nodes/execution.py)为每帧准备 float32 FITS。单图、序列、批量的试算和正式结果均以未缩放的 `BITPIX=-32` 交付。算法内部可用更高精度累加或拟合。输出格式不符则拒绝发布。
-- [工作像素转换](../../src/astrophoto/node_sdk/samples.py)先处理 `BLANK`、`BSCALE`、`BZERO`。普通 uint8 和 uint16 分别除以 255 和 65535，去掉原始计数单位。普通指单位为空、ADU、count 或 counts，比例为 1，零点分别为 0 和 32768。其他物理单位、非标准标定、有符号整数和浮点图保留物理值。无效像素用 NaN 表示。
+- [工作像素转换](../../src/astrophoto/nodes/fits/samples.py)先处理 `BLANK`、`BSCALE`、`BZERO`。普通 uint8 和 uint16 分别除以 255 和 65535，去掉原始计数单位。普通指单位为空、ADU、count 或 counts，比例为 1，零点分别为 0 和 32768。其他物理单位、非标准标定、有符号整数和浮点图保留物理值。无效像素用 NaN 表示。
 - 0～1 是普通图像的计算基准。禁止按单帧极值自动改写输入或统一截断，保留负值和超过 1 的高光。拉伸等算法按自身定义映射，显示范围只控制预览。例：uint16 的 32768 经恒等节点仍为约 0.500008，乘 3 后约为 1.500023。
 - 软件直接在全尺寸工作 FITS 上计算统计量，避免重复归一化。
 
@@ -44,7 +44,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 4. 无效像素用 NaN 表示。叠加忽略无效样本，无有效帧处仍为 NaN。配准未覆盖区为 NaN。去马赛克和空间滤波要求有限像素，先处理源坏点或裁掉配准空边。TV 权重以实际工作像素为单位。
 5. 旧图中已替换的类型需要重新添加并接线，不复用旧参数位置。四平面 RGGB 拆分改为先 Debayer 再 Split RGB 得到三个全尺寸通道。平均、中值和 Sigma 剔除共用 Image Stack。双边滤波、手动背景采样、点与区域减均值不再注册。
 
-其他输入输出组合直接声明 NodeDefinition，参考 [SDK 测试源](../../tests/support/node_sdk/examples.py)。节点类型保持稳定，画布内的实例由宿主数字编号定位。界面标题更改不影响类型。分类按 AstroPhoto、软件英文名称、分组英文名称组织。
+其他输入输出组合直接声明 NodeDefinition，参考 [SDK 测试源](../../tests/support/nodes/examples.py)。节点类型保持稳定，画布内的实例由宿主数字编号定位。界面标题更改不影响类型。分类按 AstroPhoto、软件英文名称、分组英文名称组织。
 
 ### 参数与控件
 
@@ -57,7 +57,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 ### 基础节点
 
-本机工作台通过 [Core 声明](../../src/astrophoto/nodes/bundle.py) 注册导入文件、导入文件夹、汇集文件、提取单图、筛选文件、结果入库和目录入库。七个类型保留原节点 ID、端口顺序和工作流字段。将素材侧栏的单图或视频拖到画布会创建导入文件节点，拖动序列会创建导入文件夹节点。拖动时显示节点预览，放下时填入该素材的引用。节点也可切换本地选择和素材库。视频来源提供托管 SER 文件引用。
+本机工作台通过 [Core 声明](../../src/astrophoto_software/basic_nodes/nodes/resources/bundle.py) 注册导入文件、导入文件夹、汇集文件、提取单图、筛选文件、结果入库和目录入库。七个类型保留原节点 ID、端口顺序和工作流字段。将素材侧栏的单图或视频拖到画布会创建导入文件节点，拖动序列会创建导入文件夹节点。拖动时显示节点预览，放下时填入该素材的引用。节点也可切换本地选择和素材库。视频来源提供托管 SER 文件引用。
 
 资源节点通过 [同一个 V3 工厂](../../src/astrophoto/host/nodes/factory.py) 接入。预览只读取候选成员或已有正式图像。汇集与筛选正式运行时会发布新目录，提取单图沿用原件引用。目录输出仍使用 FOLDER_PATH，单图使用 IMAGE_PATH。新版图像计算节点可直接接收这些素材引用。
 
@@ -69,7 +69,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 ### 画布、查看器和几何编辑
 
-下面是[几何示例](../../tests/support/node_sdk/geometry.py)的声明核心，输入、输出和参数保持对象绑定。需要区域编辑时，在节点的 components 中声明选择器及其关联的预览。
+下面是[几何示例](../../tests/support/nodes/geometry.py)的声明核心，输入、输出和参数保持对象绑定。需要区域编辑时，在节点的 components 中声明选择器及其关联的预览。
 
 ```python
 area = Parameter.rect("area", label=Text("Crop area", "裁剪区域"), relative_to=image)
@@ -89,11 +89,11 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 ## 软件管理
 
-开发实例中的 [Siril](../../src/astrophoto_software/siril/bundle.py) 通过 ExternalProgram 声明下载链接、检测、验证及驱动工厂。Windows 自动模式按 PATH、标准安装目录发现，手动模式只使用明确选择的本地程序。配置时读取 `siril-cli.exe --version`，最低版本为 1.4.5，不要求公司名或 Windows 文件版本与发行包一致。更高版本可尝试使用，具体命令是否兼容由节点实际执行确认。
+[Siril](../../src/astrophoto_software/siril/bundle.py) 通过 ExternalProgram 声明下载链接、检测、验证及驱动工厂。Windows 自动模式按 PATH、标准安装目录发现，手动模式只使用明确选择的本地程序。配置时读取 `siril-cli.exe --version`，最低版本为 1.4.5，不要求公司名或 Windows 文件版本与发行包一致。更高版本可尝试使用，具体命令是否兼容由节点实际执行确认。
 
 程序缺失或变化时保留启用意愿，重新检测并保存后恢复。程序路径、版本和文件身份参与节点缓存判断。有效程序变化时，旧的节点预览回执及其下游结果失效。
 
-首批包含自动拉伸、Asinh、线性拉伸、中间调变换、反相、像素合并、水平/垂直轴翻转、180 度旋转、高斯模糊、反锐化掩模和去除绿色噪声，全部是单图声明并通过公共 `Batch` 派生逐帧类型。节点在各自文件内构造固定的参数 token，由 [驱动](../../src/astrophoto_software/siril/driver.py) 执行 load → 固定命令 → save → close。首次计算时启动离线 Siril CLI，后续通过[命名管道会话](../../src/astrophoto_software/siril/session.py)串行复用进程；每次调用使用独立任务目录，检查输入身份、校验输出后无覆盖发布，不跨帧保留图像。执行中取消、超时或管道命令失败时销毁会话，下次计算按需重建。更换程序、受控关闭应用或正常退出 Python 时释放会话。
+正式清单包含 Asinh、线性拉伸、中间调变换、反相、像素合并、水平/垂直轴翻转、180 度旋转、高斯模糊、反锐化掩模和去除绿色噪声，全部是单图声明并通过公共 `Batch` 派生逐帧类型。节点在各自文件内构造固定的参数 token，由 [驱动](../../src/astrophoto_software/siril/adapter/driver.py) 执行 load → 固定命令 → save → close。首次计算时启动离线 Siril CLI，后续通过[命名管道会话](../../src/astrophoto_software/siril/adapter/session.py)串行复用进程；每次调用使用独立任务目录，检查输入身份、校验输出后无覆盖发布，不跨帧保留图像。执行中取消、超时或管道命令失败时销毁会话，下次计算按需重建。更换程序、受控关闭应用或正常退出 Python 时释放会话。
 
 默认暗部截断 -2.8、目标背景 0.25、通道联动。试算与正式运行均使用全尺寸输入统计。Siril 直接加载公共层的 float32 输入，驱动仅接受 float32 结果，自动拉伸声明显示范围 0～1，Preview(linear_display=True) 初始不再做显示拉伸。测试见 [Siril 专项](../../src/astrophoto_software/siril/tests/)。 驱动冷热对照、宿主分段和浏览器绘制见 [Siril 性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
 
@@ -122,7 +122,7 @@ components = (viewer, RectSelector(viewer, area, crop_output=result))
 
 选择接入路线时，在对应软件说明按需记录平台和版本、输入输出方式、会话复用、精度限制及证据来源（官方说明、本机源码或实测）。未确认的能力留空或标明待验证。仅某个适配器需要的文件交接不推及公共节点接口。
 
-Siril 等外部软件的节点只验证本项目负责的适配行为。项目自研算法仍按[用例设计](../testing.md#用例设计)验证数值。普通适配节点的自动化验收限于以下三项。
+Siril 等外部软件的节点只验证本项目负责的适配行为。项目自研算法仍按[用例设计](../testing/design.md#用例设计)验证数值。普通适配节点的自动化验收限于以下三项。
 
 1. **默认执行**。每个节点用一份合法的小型输入、声明的默认参数和真实软件独立执行，回读指定输出，确认可读且非空。缺少软件或版本不兼容时报告未完成的验收，模拟调用和跳过均不能算作通过。
 2. **参数传递**。有可调参数时选一组用户可选的合法非默认值，在软件调用边界核对命令、位置参数和选项语义。允许捕获调用，不穷举组合，不固定无语义的选项顺序。
@@ -140,21 +140,21 @@ uv run --no-sync python -m pytest -q src/astrophoto_software/siril/tests/contrac
 
 ## Siril 原生 IMAGE 实验
 
-[Demo 注册入口](../../src/astrophoto/nodes/image_demo.py)使用[自动拉伸节点](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py)的 `IMAGE_NODE`，类型为 `AstroPhotoSirilImageAutoStretch`。[宿主](../../src/astrophoto/host/nodes/image.py)接收一张灰度或 RGB 图像，转成 CPU Float32 BHWC 数组，调用 `image_backend` 后返回 IMAGE。
+[Demo 注册入口](../../src/astrophoto_software/image_demo.py)组合现行节点接口、软件双语帮助与图像桥接，类型为 `AstroPhotoSirilImageAutoStretch`。[宿主](../../src/astrophoto/host/nodes/image.py)接收一张灰度或 RGB 图像，转成 CPU Float32 BHWC 数组，调用 `image_backend` 后返回 IMAGE。
 
-[图像桥接](../../src/astrophoto_software/siril/image_bridge.py)可按上游结果引用复用 XISF 输入。[常驻工作进程](../../src/astrophoto_software/siril/image_worker.py)每次重新加载输入，执行 Siril 命令并保存 TIFF32，桥接层映射读取结果。复用输入仍会重新计算。见[性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
+[图像桥接](../../src/astrophoto_software/siril/adapter/image_bridge.py)可按上游结果引用复用 XISF 输入。[常驻工作进程](../../src/astrophoto_software/siril/adapter/image_worker.py)每次重新加载输入，执行 Siril 命令并保存 TIFF32，桥接层映射读取结果。复用输入仍会重新计算。见[性能实验](../../src/astrophoto_software/siril/tests/performance/README.md)。
 
 ## 原生 IMAGE 节点设计
 
-以下是已确定的目标接口。当前 Demo 仍使用上面的 `image_backend` 和内联双语文本。示例中的适配器方法、参数绑定和独立翻译加载尚未接入 SDK。
+以下是已确定的目标接口。[未来接口样板](../../src/astrophoto_software/siril/nodes/stretch/auto_stretch.py)保留供设计参照，未注册或打包。Demo 用现行 `image_backend` 读取 [Siril 文案](../../src/astrophoto_software/siril/i18n/)，只在含实验源码的专用副本 `.artifact/image-demo/.astrophoto` 中启用。
 
 ### 节点与执行入口
 
-一个普通算法节点用一个 Python 文件，通常约 40～80 行，规模检查沿用[源码规模与职责](../development.md#源码规模与职责)。保留稳定的节点 ID、分类、端口、参数、独立的 `execute()` 和绑定它的 `NODE`。迁移 Demo 时保持原生类型 ID 和端口顺序，避免同名 FITS 节点接错线。
+一个普通算法节点用一个 Python 文件，按职责拆分对象与算法。保留稳定的节点 ID、分类、端口、参数、独立的 `execute()` 和绑定它的 `NODE`。迁移 Demo 时保持原生类型 ID 和端口顺序，避免同名 FITS 节点接错线。
 
 - 画布传递原生 `IMAGE → IMAGE`。SDK 绑定参数、转换 Tensor 与数组、发布结果，并把软件环境和取消回调交给适配层。节点只接收图像和算法参数。
 - `execute()` 明确调用算法，必要时组织多步计算和参数转换。软件适配层管理程序路径、会话、命令映射、文件交换、输入复用和资源释放。其他软件可采用各自的交换方式。
-- 自动拉伸默认预览输出，显示模式为不拉伸，避免二次拉伸。用户切换显示模式只影响观察。参数详细帮助放在翻译资源，函数按[开发规范](../development.md#源码规模与职责)说明调用契约。
+- 自动拉伸默认预览输出，显示模式为不拉伸，避免二次拉伸。用户切换显示模式只影响观察。参数详细帮助放在翻译资源，函数按[命名规范](../standards/naming.md)说明调用契约。
 
 以下片段展示目标执行函数，`siril` 表示由软件层提供的适配器。节点声明通过 `backend=execute` 绑定它。
 

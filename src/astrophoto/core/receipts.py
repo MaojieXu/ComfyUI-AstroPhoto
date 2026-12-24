@@ -3,15 +3,18 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .errors import FailureEvidence, WriteUnconfirmedError
+from .errors.exceptions import OperationFailureEvidence, WriteUnconfirmedError
 
 
 @dataclass(frozen=True, slots=True)
-class Committed:
+class CommittedWriteReceipt:
     """Explicit service confirmation for writes whose response can require reconciliation."""
 
-    result: object
-    reference: Mapping[str, str | int]
+    confirmed_write_result: object
+    write_lookup_reference: Mapping[str, str | int]
 
-    def invalid_receipt(self) -> WriteUnconfirmedError:
-        return WriteUnconfirmedError(details=self.reference, diagnostic=FailureEvidence("serialize_response", "receipt_invalid"))
+    def build_receipt_error(self) -> WriteUnconfirmedError:
+        """Preserve the lookup reference when serialization fails after commit."""
+        return WriteUnconfirmedError(
+            details=self.write_lookup_reference, diagnostic=OperationFailureEvidence("serialize_response", "receipt_invalid")
+        )

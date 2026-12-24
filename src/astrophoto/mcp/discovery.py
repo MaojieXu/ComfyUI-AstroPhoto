@@ -7,10 +7,10 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..core.error_catalog import ErrorCode
-from ..core.error_details import validation_failure
-from ..core.errors import AstroPhotoError
-from ..core.receipts import Committed
+from ..core.errors.catalog import ApplicationErrorCode
+from ..core.errors.details import build_validation_failure
+from ..core.errors.exceptions import AstroPhotoError
+from ..core.receipts import CommittedWriteReceipt
 from ..schemas.common import InputModel, OutputModel
 from .references import References, reference_schema
 
@@ -38,7 +38,7 @@ class Operation[T: InputModel]:
     description: str
     parameters: type[T]
     output: type[OutputModel]
-    execute: Callable[[T], OutputModel | Committed | ImageReply]
+    execute: Callable[[T], OutputModel | CommittedWriteReceipt | ImageReply]
     read_only: bool
     visible: Callable[[], bool]
     allowed: Callable[[], bool]
@@ -67,9 +67,9 @@ class Catalog:
     def describe(self, category: str, names: list[str] | None = None, *, include_output: bool = False) -> dict[str, object]:
         visible = {name: op for name, op in self._operations.items() if op.category == category and op.visible()}
         if not visible:
-            raise AstroPhotoError(ErrorCode.UNKNOWN_CATEGORY)
+            raise AstroPhotoError(ApplicationErrorCode.UNKNOWN_CATEGORY)
         if names is not None and any(name not in visible for name in names):
-            raise AstroPhotoError(ErrorCode.UNKNOWN_TOOL)
+            raise AstroPhotoError(ApplicationErrorCode.UNKNOWN_TOOL)
         tools = []
         for name in visible if names is None else names:
             op = visible[name]
@@ -91,23 +91,23 @@ class Catalog:
     def call(self, name: str, arguments: dict[str, object]) -> dict[str, object] | ImageReply:
         op = self._operations.get(name)
         if op is None or not op.visible():
-            raise AstroPhotoError(ErrorCode.UNKNOWN_TOOL)
+            raise AstroPhotoError(ApplicationErrorCode.UNKNOWN_TOOL)
         if not op.allowed():
-            raise AstroPhotoError(ErrorCode.UNAUTHORIZED_STORAGE_OPERATION)
+            raise AstroPhotoError(ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION)
         instance = self._instance()
         params = validate(op.parameters, self._references.decode(arguments, instance, raw_fields=op.raw_fields))
         result = op.execute(params)
-        confirmed = result if isinstance(result, Committed) else None
+        confirmed = result if isinstance(result, CommittedWriteReceipt) else None
         try:
             output = op.output.model_validate(
-                result.metadata if isinstance(result, ImageReply) else confirmed.result if confirmed else result
+                result.metadata if isinstance(result, ImageReply) else confirmed.confirmed_write_result if confirmed else result
             )
             data = output.model_dump(mode="json", by_alias=True, warnings="error")
             encoded = self._references.encode(data, instance)
             return ImageReply(result.png, encoded) if isinstance(result, ImageReply) else encoded
         except Exception as exc:
             if confirmed:
-                raise confirmed.invalid_receipt() from exc
+                raise confirmed.build_receipt_error() from exc
             raise
 
 
@@ -115,4 +115,4 @@ def validate[T: InputModel](model: type[T], data: dict[str, object]) -> T:
     try:
         return model.model_validate(data)
     except ValidationError as exc:
-        raise validation_failure(model, exc) from exc
+        raise build_validation_failure(model, exc) from exc

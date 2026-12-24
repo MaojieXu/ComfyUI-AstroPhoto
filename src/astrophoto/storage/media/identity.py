@@ -8,8 +8,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core.files import rename_noreplace, retry_file_operation
-from ...core.paths import validate_filename
+from ...core.filesystem.operations import rename_without_replacement, retry_file_operation
+from ...core.filesystem.paths import validate_storage_filename
 from .paths import check_directory
 
 CHUNK_SIZE = 1024 * 1024
@@ -60,7 +60,7 @@ def list_directory_entries(directory: Path, *, expected_identity: DirectoryIdent
         assert_directory_identity(directory, expected_identity)
     entries: list[tuple[str, FileIdentity]] = []
     for item in directory.iterdir():
-        validate_filename(item.name)
+        validate_storage_filename(item.name)
         entries.append((item.name, file_identity(item, single_link=True)))
     return sorted(entries, key=lambda entry: (entry[0].casefold(), entry[0]))
 
@@ -150,7 +150,7 @@ def written_identity(path: Path, opened: os.stat_result, size: int) -> FileIdent
 def move_owned_file(source: Path, destination: Path, expected: FileIdentity) -> None:
     def move() -> None:
         assert_identity(source, expected)
-        rename_noreplace(source, destination)
+        rename_without_replacement(source, destination)
 
     retry_file_operation(move)
     assert_identity(destination, expected)

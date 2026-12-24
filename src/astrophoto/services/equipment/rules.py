@@ -4,8 +4,8 @@ from collections.abc import Collection, Mapping, Sequence
 
 from pydantic import MISSING
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models import Equipment
 from ...database.repositories.equipment.setups import Member
 from ...domain.equipment import EQUIPMENT_TYPES, EquipmentType, ProfileStatus
@@ -38,7 +38,7 @@ def resolve_specifications(
     """Resolve the entire JSON value without mutating the tracked dictionary."""
     if target_type != "camera":
         if patch is not MISSING:
-            raise AstroPhotoError(ErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"specifications": "invalid_value"}})
+            raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"specifications": "invalid_value"}})
         return {}
     if patch is MISSING or patch.cfa_pattern is MISSING:
         return current if current_type == "camera" else {}
@@ -104,9 +104,9 @@ def validate_members(
                 inactive = True
             seen.add(key)
     if errors:
-        raise AstroPhotoError(ErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": errors})
+        raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": errors})
     if inactive:
-        raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "inactive_member"})
+        raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "inactive_member"})
 
 
 def changed_roles(previous: Members, target: Members) -> Members:

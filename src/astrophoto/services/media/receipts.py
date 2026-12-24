@@ -7,8 +7,8 @@ import json
 
 from sqlalchemy.orm import Session
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models.media_operations import AssetOperation, AssetOperationItem
 from ...database.repositories.assets import find_operation, find_operation_by_preview, get_operation, list_operations
 from ...domain.operations import MediaOperationKind, OperationCallerScope
@@ -47,7 +47,7 @@ def operation_receipt(
     with runtime.database.read() as session:
         operation = get_operation(session, operation_id)
         if operation is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if operation.kind == "import":
             return _import_receipt(session, operation, caller_scope, after, limit)
         if operation.kind == "export":
@@ -66,7 +66,7 @@ def import_receipt(
     with runtime.database.read() as session:
         operation = get_operation(session, operation_id)
         if operation is None or operation.kind != "import":
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return _import_receipt(session, operation, caller_scope, after, limit)
 
 
@@ -77,7 +77,7 @@ def _import_receipt(
         summary, retryable = _retry_state(session, operation, caller_scope)
         result = (operation.receipt or {}).get("append_result") or {}
         if not result:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return AppendReceipt(
             retryable_units=retryable,
             expected_version=((operation.receipt or {}).get("request_metadata") or {}).get("append_to", {}).get("expected_version"),
@@ -183,7 +183,7 @@ def operation_detail(
     with runtime.database.read() as session:
         operation = get_operation(session, operation_id)
         if operation is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return _detail(session, operation, caller_scope)
 
 
@@ -203,9 +203,9 @@ def lookup_operation(
             if operation and (
                 operation.kind != kind or operation.caller_scope != caller_scope or idempotency_key not in operation.retry_receipts
             ):
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if operation is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return _detail(session, operation, caller_scope)
 
 
@@ -218,7 +218,7 @@ def lookup_operation_by_preview(
     with runtime.database.read() as session:
         operation = find_operation_by_preview(session, caller_scope, preview_id)
         if operation is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return _detail(session, operation, caller_scope)
 
 
@@ -236,7 +236,7 @@ def export_receipt(runtime: MediaRuntime, operation_id: int, *, caller_scope: Op
     with runtime.database.read() as session:
         operation = get_operation(session, operation_id)
         if operation is None or operation.kind != "export":
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return _export_receipt(operation, caller_scope)
 
 
@@ -303,7 +303,7 @@ def _read_import_cursor(operation_id: int, cursor: str | None) -> int:
             raise ValueError
         return offset
     except (ValueError, TypeError, json.JSONDecodeError, UnicodeError):
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
 
 
 def _read_operation_cursor(cursor: str | None) -> tuple[str, int] | None:
@@ -315,4 +315,4 @@ def _read_operation_cursor(cursor: str | None) -> tuple[str, int] | None:
             raise ValueError
         return created, operation_id
     except (ValueError, TypeError, json.JSONDecodeError, UnicodeError):
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None

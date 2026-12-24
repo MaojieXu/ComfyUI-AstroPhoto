@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from ...node_sdk import Input, NumberField, Output, PointsSelector, Preview, RectSelector, RegionsSelector, Registration, Slider
-from ...node_sdk.components import Control, Select
+from ...nodes import Input, NumberField, Output, PointsSelector, Preview, RectSelector, RegionsSelector, Registration, Slider
+from ...nodes.declarations.components import Control, Select
 from ...services.nodes.execution import Publication
 from ...services.nodes.results import NodeResult, NodeResults
 

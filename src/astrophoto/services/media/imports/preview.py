@@ -11,9 +11,9 @@ from datetime import UTC, datetime, timedelta
 from pydantic import MISSING
 from sqlalchemy import select
 
-from ....core.config.media import MediaSettings
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
+from ....core.config.system import RuntimeMediaSettings
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
 from ....database.models.assets import Asset, ManagedFile
 from ....database.repositories.assets import get_asset, get_file, get_operation
 from ....domain.assets import AssetOrigin
@@ -56,9 +56,9 @@ from ..operations import _can_retry_import, _import_units, _retryable_units, _ut
 from ..runtime import MediaRuntime
 
 
-def check_settings(plan: _Plan, current: MediaSettings) -> None:
+def check_settings(plan: _Plan, current: RuntimeMediaSettings) -> None:
     if plan.settings != current and any(entry.probe.action in ("to_fits", "to_npy") or entry.probe.can_copy_fits for entry in plan.entries):
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "import_settings_changed"})
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "import_settings_changed"})
 
 
 def preview(
@@ -87,18 +87,18 @@ def preview(
     elif isinstance(data.source, PlanSelectionSource):
         previous = _get_plan(runtime, data.source.preview_id)
         if previous.caller_scope != caller_scope:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if previous.consumed_operation_id is not None:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
         if data.retry_for is not None and data.retry_for != previous.request.retry_for:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
         if data.media_type != previous.request.media_type or (
             previous.request.retry_for is None and data.append_to != previous.request.append_to
         ):
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_target_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "plan_target_changed"})
         source_by_index = {entry.source_index: entry for entry in previous.entries}
         if not set(data.source.indices).issubset(source_by_index):
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "plan_selection_out_of_range"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "plan_selection_out_of_range"})
         selected_entries = tuple(source_by_index[index] for index in data.source.indices)
         if previous.origin == "library_copy":
             checks = _library_checks(runtime, selected_entries)
@@ -127,7 +127,7 @@ def preview(
     else:
         sources = _resolve_sources(runtime, data.source)
     if len(sources) > runtime.settings.max_plan_items:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "media_plan_limit"})
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "media_plan_limit"})
 
     if data.retry_for is not None:
         data, equipment_basis, retry_count = _retry_request(runtime, data, caller_scope, plan_origin)
@@ -138,7 +138,7 @@ def preview(
         and data.is_calibrated is not MISSING
         and (plan_origin != "library_copy" or data.is_calibrated is not append_target["is_calibrated"])
     ):
-        raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "configuration_conflict"})
+        raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "configuration_conflict"})
     if plan_origin == "library_copy":
         summaries = [item.source_summary or {} for item in sources]
         if data.media_type == "sequence":
@@ -150,7 +150,7 @@ def preview(
                 states.add(append_target["is_calibrated"])
             known = states - {None}
             if len(configs) != 1 or len(known) > 1:
-                raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "configuration_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "configuration_conflict"})
             if known and None in states:
                 required = next(iter(known))
                 if append_target is not None and append_target["is_calibrated"] is None:
@@ -214,7 +214,7 @@ def preview(
                 item_blockers.append("decoded_memory_limit")
         if (probe.action in ("to_fits", "to_npy") or probe.can_copy_fits) and (
             probe.estimated_decoded_bytes is None
-            or probe.estimated_decoded_bytes > min(settings.max_decoded_bytes, settings.import_pixel_budget)
+            or probe.estimated_decoded_bytes > min(settings.max_decoded_bytes, settings.import_pixel_budget_bytes)
         ):
             item_blockers.append("decoded_memory_limit")
         if duplicate_of is not None and not data.keep_duplicates:
@@ -290,9 +290,9 @@ def preview(
         blockers.append("image_structure_conflict")
     if data.retry_for is not None:
         if len({entry.unit_index for entry in entries}) != 1:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_unit_count_mismatch"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_unit_count_mismatch"})
         if len(entries) != retry_count:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_file_count_mismatch"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_file_count_mismatch"})
     if not entries:
         blockers.append("no_importable_media")
     try:
@@ -328,7 +328,7 @@ def preview(
     with runtime._plans_lock:
         _expire_plans(runtime, now)
         if previous is not None and runtime._plans.get(previous.preview_id) is not previous:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
         runtime._plans[preview_id] = plan
         if previous is not None:
             del runtime._plans[previous.preview_id]
@@ -349,13 +349,13 @@ def _inspect_source(source: _Source, data: MediaImportInput):
             else media_reading.source_fingerprint(source.path)
         )
         if source.upload_id and source.fingerprint != fingerprint:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "source_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "source_changed"})
         if source.fingerprint == fingerprint and source.probe is not None:
             return fingerprint, source.probe
         return fingerprint, decoding.probe(source.path, data.media_type, original_name=source.name)
     except (OSError, ValueError) as exc:
         if source.upload_id:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"}) from exc
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"}) from exc
         return None, blocked("unknown", "unreadable")
 
 
@@ -364,19 +364,19 @@ def _retry_request(runtime: MediaRuntime, data: MediaImportInput, caller_scope: 
     with runtime.database.read() as session:
         operation = get_operation(session, target.operation_id)
         if operation is None or operation.caller_scope != caller_scope or operation.kind != "import":
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         groups = _import_units(session, operation.id, [target.unit_index])
         if not _can_retry_import(operation) or operation.cleanup_pending or target.unit_index not in _retryable_units(operation, groups):
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "units_not_retryable"})
         count = len(groups[target.unit_index])
         receipt = operation.receipt
         saved_origin = (receipt or {}).get("origin")
         allowed_origin = origin == saved_origin or (origin == "imported" and saved_origin == "workflow")
         if not allowed_origin or data.media_type != receipt["request_metadata"]["media_type"]:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
         metadata = dict(receipt["request_metadata"])
         if metadata.pop("project_target", None) is not None:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "project_target_retired"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "project_target_retired"})
         request = MediaImportInput.model_validate(
             {
                 **metadata,
@@ -386,7 +386,7 @@ def _retry_request(runtime: MediaRuntime, data: MediaImportInput, caller_scope: 
             }
         )
         if data.append_to is not None and data.append_to != request.append_to:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "retry_target_changed"})
         basis = receipt["equipment_basis"]
         return request, EquipmentBasis.model_validate(basis) if basis else None, count
 
@@ -401,7 +401,7 @@ def read_plan(
 ) -> ImportPlan:
     plan = _get_plan(runtime, preview_id)
     if plan.caller_scope != caller_scope:
-        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     start = _read_plan_cursor(preview_id, after)
     end = min(start + limit, len(plan.plan_items))
     return _project_plan(runtime, plan, start=start, end=end)
@@ -413,9 +413,9 @@ def revoke_plan(runtime: MediaRuntime, preview_id: str, *, caller_scope: Operati
         if plan is None:
             return
         if plan.caller_scope != caller_scope:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if plan.consumed_operation_id is not None:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
         del runtime._plans[preview_id]
 
 
@@ -462,10 +462,10 @@ def _get_plan(runtime: MediaRuntime, preview_id: str) -> _Plan:
     with runtime._plans_lock:
         plan = runtime._plans.get(preview_id)
         if plan is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if datetime.now(UTC) - plan.created_at > timedelta(seconds=runtime.settings.preview_ttl_seconds):
             runtime._plans.pop(preview_id, None)
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return plan
 
 
@@ -481,27 +481,27 @@ def _library_sources(runtime: MediaRuntime, source: LibraryImagesSource | Sequen
             for input_item in source.items:
                 asset = assets.get(input_item.asset_id)
                 if asset is None:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 if asset.media_type != "image":
-                    raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "image_source_required"})
+                    raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "image_source_required"})
                 if asset.row_version != input_item.expected_version:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 rows = files.get(asset.id, [])
                 if len(rows) != 1:
-                    raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "single_image_file_required"})
+                    raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "single_image_file_required"})
                 media_file = rows[0]
                 sources.append(_library_source(runtime.files, asset, media_file))
         else:
             asset = get_asset(session, source.asset_id)
             if asset is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if asset.media_type != "sequence":
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "sequence_source_required"})
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_source_required"})
             if asset.row_version != source.expected_version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             media_file = get_file(session, asset.id, source.file_id)
             if media_file is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             sources.append(_library_source(runtime.files, asset, media_file))
 
     return sources
@@ -522,4 +522,4 @@ def _read_plan_cursor(preview_id: str, cursor: str | None) -> int:
             raise ValueError
         return int(index)
     except (ValueError, UnicodeError):
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None

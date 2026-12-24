@@ -4,9 +4,10 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
+from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.services.media.decoding.matrix import load_matrix, matrix_probe, write_matrix
 from astrophoto.services.media.decoding.probing import probe
-from astrophoto.services.media.preview import render_matrix_preview, PreviewSettings
+from astrophoto.services.media.preview import render_matrix_preview
 from astrophoto.storage.media.staging import _BudgetedWriter
 
 
@@ -84,7 +85,7 @@ def test_matrix_preserves_primary(tmp_path, shape, dtype):
     assert stored.dtype == dtype
     np.testing.assert_array_equal(stored[0].transpose(2, 0, 1), data.reshape(-1, 6, 8))
     buf.seek(0)
-    frame = render_matrix_preview(buf, PreviewSettings())
+    frame = render_matrix_preview(buf, RuntimePreviewSettings())
     assert (frame.width, frame.height) == (8, 6)
 
 

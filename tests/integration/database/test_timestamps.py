@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import URL, create_engine, insert, select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from astrophoto.database.models import TimestampMixin, base
@@ -18,14 +18,10 @@ class Record(TimestampMixin, SampleBase):
     name: Mapped[str]
 
 
-@pytest.fixture
-def engine(tmp_path):
-    db = create_engine(URL.create("sqlite", database=str(tmp_path / "timestamps.db")))
-    try:
-        SampleBase.metadata.create_all(db)
-        yield db
-    finally:
-        db.dispose()
+@pytest.fixture(autouse=True)
+def record_table(engine):
+    """Prepare a timestamp test table in the isolated database."""
+    SampleBase.metadata.create_all(engine)
 
 
 @pytest.fixture

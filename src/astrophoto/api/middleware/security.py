@@ -8,8 +8,8 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError, FailureEvidence
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 
 RUNTIME_HEADER = "X-AstroPhoto-Runtime-ID"
 INSTANCE_HEADER = "X-AstroPhoto-Instance-ID"
@@ -105,11 +105,11 @@ def _allowed(request: web.Request, policy: AccessPolicy, agent: bool) -> bool:
 
 
 _DENIED = {
-    AccessPolicy.EQUIPMENT: ErrorCode.UNAUTHORIZED_EQUIPMENT_OPERATION,
-    AccessPolicy.LIBRARY: ErrorCode.UNAUTHORIZED_LIBRARY_OPERATION,
-    AccessPolicy.DIRECT: ErrorCode.UNAUTHORIZED_LIBRARY_OPERATION,
-    AccessPolicy.CANVAS_AGENT: ErrorCode.UNAUTHORIZED_CANVAS_OPERATION,
-    AccessPolicy.CANVAS_SOCKET: ErrorCode.UNAUTHORIZED_CANVAS_OPERATION,
+    AccessPolicy.EQUIPMENT: ApplicationErrorCode.UNAUTHORIZED_EQUIPMENT_OPERATION,
+    AccessPolicy.LIBRARY: ApplicationErrorCode.UNAUTHORIZED_LIBRARY_OPERATION,
+    AccessPolicy.DIRECT: ApplicationErrorCode.UNAUTHORIZED_LIBRARY_OPERATION,
+    AccessPolicy.CANVAS_AGENT: ApplicationErrorCode.UNAUTHORIZED_CANVAS_OPERATION,
+    AccessPolicy.CANVAS_SOCKET: ApplicationErrorCode.UNAUTHORIZED_CANVAS_OPERATION,
 }
 
 
@@ -126,7 +126,9 @@ def _identity(request: web.Request, header: str) -> str | None:
     if not values:
         return None
     if len(values) != 1 or not values[0]:
-        raise AstroPhotoError(ErrorCode.TARGET_INSTANCE_MISMATCH, diagnostic=FailureEvidence("check_identity", "invalid_header"))
+        raise AstroPhotoError(
+            ApplicationErrorCode.TARGET_INSTANCE_MISMATCH, diagnostic=OperationFailureEvidence("check_identity", "invalid_header")
+        )
     return values[0]
 
 
@@ -149,14 +151,17 @@ def authorize(
         allowed = allowed and direct and request.headers.get("X-AstroPhoto-Local") == "1" and "X-AstroPhoto-Agent" not in request.headers
     if not allowed:
         raise AstroPhotoError(
-            _DENIED.get(policy, ErrorCode.UNAUTHORIZED_STORAGE_OPERATION), diagnostic=FailureEvidence("authorize", "denied")
+            _DENIED.get(policy, ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION),
+            diagnostic=OperationFailureEvidence("authorize", "denied"),
         )
     expected = _identity(request, RUNTIME_HEADER)
     if target in (BrowserTarget.RUNTIME, BrowserTarget.STORAGE) and expected is None:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     if expected is not None and expected != runtime_id:
-        raise AstroPhotoError(ErrorCode.TARGET_INSTANCE_MISMATCH, diagnostic=FailureEvidence("check_runtime", "runtime_mismatch"))
+        raise AstroPhotoError(
+            ApplicationErrorCode.TARGET_INSTANCE_MISMATCH, diagnostic=OperationFailureEvidence("check_runtime", "runtime_mismatch")
+        )
     instance = _identity(request, INSTANCE_HEADER)
     if target == BrowserTarget.STORAGE and instance is None:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     return Caller(agent, request.remote or "", instance, direct and expected is not None)

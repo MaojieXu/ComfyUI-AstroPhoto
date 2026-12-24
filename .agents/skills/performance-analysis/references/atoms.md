@@ -7,7 +7,7 @@
 仅在[选中分支](tree.md)到达末端时，按这里的格式核对调用与事件。每次循环保留真实区间，只有合计时不要均摊。未展开的业务阶段仍保留在性能树中。离线末端排名不能用作下一轮下钻队列。
 
 - `np.save` 在项目调用处计 SERIALIZATION。遇到项目自有 Writer 回调，另记内部 FILE_WRITE。同一执行流上扣除整个回调区间，留下的是调用自身成本，未拆的外部时间不能命名为某个库内部算法。
-- `await run_blocking(...)` 可以分别观察提交、工作线程实际执行和调用侧恢复。有提交与开始证据才能标队列等待。工作结束到调用侧恢复可能包含调度、探针和事件循环。没有更细证据就保留边界名称，不把等待归为线程 CPU。
+- `await run_blocking_work(...)` 可以分别观察提交、工作线程实际执行和调用侧恢复。有提交与开始证据才能标队列等待。工作结束到调用侧恢复可能包含调度、探针和事件循环。没有更细证据就保留边界名称，不把等待归为线程 CPU。
 - 浏览器从 fetch 到响应头是客户端 HTTP 往返。后端执行与该区间重叠，观察记录分流展示。自动化点击、界面可操作、首个可见行、动画帧按实际信号区分。时钟误差大于间隔时标明先后不确定。
 - 记录失败、取消和截断，确认探针没有改变调用参数、输入精度、执行顺序或成功条件。
 
@@ -80,8 +80,8 @@
 
 ```powershell
 $report = '.agents/skills/performance-analysis/scripts/atom_report.py'
-uv run --no-sync python $report .artifact/benchmark/epoch-001/import
-uv run --no-sync python $report .artifact/benchmark/epoch-002/import --previous .artifact/benchmark/epoch-001/import
+uv run --no-sync python $report .artifact/performance/epoch-001/import
+uv run --no-sync python $report .artifact/performance/epoch-002/import --previous .artifact/performance/epoch-001/import
 ```
 
 1. `timeline.csv` 保留全部事件，按起点升序，同起点外层在先。total_ms 含子调用，self_ms 扣除同流直接子区间并集。

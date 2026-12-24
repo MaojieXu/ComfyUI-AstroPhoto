@@ -1,0 +1,154 @@
+"""Verify the installed core resource bundle and real import/reopen lifecycle."""
+
+import asyncio
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from tests.support.temp_roots import local_appdata_root
+
+from astrophoto.app import Application
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
+from astrophoto.host.nodes.views import view_schema
+from astrophoto.nodes import register
+from astrophoto.services import Services
+from astrophoto.services.media.receipts import import_receipt
+from astrophoto.services.nodes.cache import CacheNode, CanvasSnapshot
+from astrophoto.services.nodes.resources import asset_node_source, execute_resources, source_members
+from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
+from astrophoto_software.registry import installed_bundles
+
+entries = register(core_nodes)
+
+
+def test_core_resource_registration_contract():
+    expected = (
+        ("AstroPhotoFileSource", (), ("source",), ("file_path",), False),
+        ("AstroPhotoFolderSource", (), ("source",), ("folder_path",), False),
+        ("AstroPhotoAggregate", ("files", "folders"), (), ("folder_path",), True),
+        ("AstroPhotoExtractFile", ("folder_path",), ("selection",), ("file_path",), False),
+        ("AstroPhotoExtractFiles", ("folder_path",), ("selection",), ("folder_path",), True),
+        ("AstroPhotoCollectResult", ("source",), ("catalog",), (), True),
+        ("AstroPhotoCollectFolder", ("source",), ("catalog",), (), True),
+    )
+    assert (
+        tuple(
+            (
+                entry.node.node_id,
+                tuple(field.id for field in entry.inputs),
+                tuple(parameter.id for parameter in entry.node.parameters),
+                tuple(port.id for port in entry.outputs),
+                entry.node.terminal,
+            )
+            for entry in entries
+        )
+        == expected
+    )
+    assert view_schema(entries[2])["dynamicInputs"] == ["files", "folders"]
+    assert view_schema(entries[4])["controls"] == [{"id": "selection", "kind": "members", "relativeTo": "folder_path"}]
+    assert view_schema(entries[4])["viewers"][0]["compareInputs"] is False
+    assert [entry.locale()["display_name"] for entry in entries] == [
+        "导入文件",
+        "导入文件夹",
+        "汇集文件",
+        "提取单图",
+        "筛选文件",
+        "结果入库",
+        "目录入库",
+    ]
+    assert core_nodes.id not in {bundle.id for bundle in installed_bundles()}
+
+
+def _app(data_home):
+    """Build an isolated application for the real resource declarations."""
+    app = Application[Services](
+        RuntimeAppSettings(
+            data_home=data_home,
+            runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0)),
+        ),
+        trusted_local=True,
+    )
+    app.node_types = frozenset(entry.node.node_id for entry in entries)
+    return app
+
+
+@pytest.fixture
+def isolated_root():
+    """Allocate and release an independent storage root for the resource contract."""
+    with local_appdata_root() as work:
+        yield work
+
+
+def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
+    data_home = isolated_root / ".astrophoto"
+    source = isolated_root / "frames"
+    source.mkdir()
+    fits.writeto(source / "A.fits", np.full((8, 8), 11, dtype=np.int16))
+    fits.writeto(source / "B.fits", np.full((8, 8), 29, dtype=np.int16))
+    by_id = {entry.node.node_id: entry for entry in entries}
+
+    async def exercise():
+        """Import source files and verify the sequence after reopening the library."""
+        app = _app(data_home)
+        await app.start()
+        try:
+            with app.storage.acquire() as binding:
+                media = binding.services.media
+                cache = app.node_cache
+                node_ids = {"AstroPhotoFolderSource": "1", "AstroPhotoCollectFolder": "2"}
+                canvas = cache.sync(
+                    CanvasSnapshot(
+                        canvas="Core Resources",
+                        nodes=[CacheNode(id=node_ids[node_id], name=by_id[node_id].node.title.en, type=node_id) for node_id in node_ids],
+                    )
+                ).canvas_id
+                assert canvas is not None
+                folder = execute_resources(
+                    by_id["AstroPhotoFolderSource"],
+                    cache.results,
+                    media,
+                    canvas,
+                    "1",
+                    {"source": str(source)},
+                    False,
+                    lambda: None,
+                    None,
+                )
+                operation = execute_resources(
+                    by_id["AstroPhotoCollectFolder"],
+                    cache.results,
+                    media,
+                    canvas,
+                    "2",
+                    {"source": folder.refs, "catalog": '{"catalog":{"name":"Night"}}'},
+                    False,
+                    lambda: None,
+                    "import-folder",
+                )
+                assert isinstance(operation, int)
+                for _ in range(500):
+                    outcome = import_receipt(media, operation)
+                    if outcome.status == "completed":
+                        break
+                    await asyncio.sleep(0.01)
+                else:
+                    pytest.fail("Core folder import did not complete")
+                asset_id = outcome.created[0].asset_id
+        finally:
+            await app.close()
+
+        reopened = _app(data_home)
+        await reopened.start()
+        try:
+            with reopened.storage.acquire() as binding:
+                media = binding.services.media
+                selected = asset_node_source(media, asset_id, None)
+                assert (selected.node_type, selected.title) == ("AstroPhotoFolderSource", "Night")
+                members = source_members(media, selected.source, True)
+                assert [member.name for member in members] == ["A.fits", "B.fits"]
+                assert [int(fits.getdata(member.ref.read_path())[0, 0]) for member in members] == [11, 29]
+        finally:
+            await reopened.close()
+
+    asyncio.run(exercise())

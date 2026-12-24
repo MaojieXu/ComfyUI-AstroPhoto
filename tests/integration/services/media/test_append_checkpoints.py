@@ -2,11 +2,11 @@ from threading import Event
 from unittest.mock import patch
 
 import pytest
-from tests.integration.services.media.helpers import create_asset_file
+from tests.support.media import create_asset_file
 
-from astrophoto.core.config.media import MediaSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.config.system import RuntimeMediaSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.media_operations import AssetOperationItem
 from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput
 from astrophoto.services.media.imports import append
@@ -21,7 +21,7 @@ from astrophoto.storage.media import publication, reading
 @pytest.fixture
 def queued_append(make_media, database, tmp_path, fits_probe, request):
     count, batch_size = getattr(request, "param", (5, 2))
-    service, runner = make_media(MediaSettings(import_checkpoint_files=batch_size))
+    service, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=batch_size))
     asset_id, _, version = create_asset_file(database, service.files, media_type="sequence")
     sources = [tmp_path / f"extra{i}.fit" for i in range(count)]
     for source in sources:
@@ -78,7 +78,7 @@ def test_failure_after_rename_before_publication_checkpoint(queued_append, datab
         if published.stored_filename == "extra2.fit":
             if failure == "ordinary":
                 raise OSError("lost publication return")
-            raise AstroPhotoError(ErrorCode.WRITE_UNCONFIRMED)
+            raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
         return published
 
     with patch.object(publication, "publish", interrupt):
@@ -112,7 +112,7 @@ def test_recovery_preserves_stage_without_checkpointed_identity(queued_append):
 
     def interrupt(*args, **kwargs):
         staged.append(prepare(*args, **kwargs)[0])
-        raise AstroPhotoError(ErrorCode.WRITE_UNCONFIRMED)
+        raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
 
     with patch.object(append, "prepare_file", interrupt):
         job(OperationControl(Event(), Event()))

@@ -40,6 +40,7 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
         return app.runtime.trusted_local and not app.stopping
 
     def execute(name: str, request: InputModel) -> Result | PreviewResult | ImageReply:
+        """Dispatch a bound preview request and report unavailable cache state."""
         if not app.cache_available:
             return PreviewResult(ok=False, error="CACHE_UNAVAILABLE")
         public = cast(RefreshPreview | ComparePreview, request)
@@ -69,9 +70,7 @@ def operations(app: "Application[Services]") -> list[Operation[InputModel]]:
                 latest = bridge.call(name, lookup)
                 if not latest.ok or latest.data.get("sources") != resolved.data.get("sources"):
                     return PreviewResult(ok=False, error="PREVIEW_STALE")
-                return ImageReply(
-                    png, PreviewResult(ok=True, data=data, stretch=request.stretch, stretch_scope=request.stretch_scope)
-                )
+                return ImageReply(png, PreviewResult(ok=True, data=data, stretch=request.stretch, stretch_scope=request.stretch_scope))
             png, images = observe(app.node_cache.results, refs, display)
         except InvalidVariant as exc:
             return PreviewResult(ok=False, error="INVALID_PARAMETER", data={"variant": exc.index, "field": exc.field})

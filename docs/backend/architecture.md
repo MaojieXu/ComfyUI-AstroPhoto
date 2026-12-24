@@ -4,11 +4,13 @@
 
 ## 依赖方向
 
+采用模块化单体。一个宿主、一个扩展版本，按业务组织协作。领域规则有多个调用者且可脱离 I/O 判断时才提取到 `domain/`。例如 [master 角色判定](../../src/astrophoto/domain/assets.py)只回答角色是否适用，Schema 和服务分别负责报告输入错误与业务拒绝。单个操作直接在原有服务里实现，不强制新增仓储接口、事件总线或目录层级。
+
 图示为业务接入时的依赖方向。[设备与组合服务](services.md)随存储绑定装配，由[设备 HTTP 路由](http.md#设备与组合)和[MCP 领域操作](mcp.md#设备操作)共享。显式替换服务工厂时，公共运行时路由保留，默认设备路由、能力键和 MCP 分类均不装配。
 
 ```text
 前端 → HTTP 路由 ──────────────┐
-Agent → MCP → 宿主公开服务 ───┼→ 业务服务 ┬→ Repository → ORM → SQLite
+Agent → MCP → 宿主公开服务 ───┼→ 业务服务 ┬→ Repository → ORM → PostgreSQL
 ComfyUI → 节点入口 ────────────┘           └→ Storage → 工作区与文件
 ```
 
@@ -27,9 +29,9 @@ ComfyUI → 节点入口 ────────────┘           └�
 | 启动和关闭 | [app.py](../../src/astrophoto/app.py) | Application 管理准入、排空、日志、存储和可选 Listener。运行身份与数据库身份有不同生命周期 |
 | 取得运行上下文 | [runtime.py](../../src/astrophoto/runtime.py) | Runtime 是冻结的依赖视图，提供运行身份、部署可信性、操作和存储作用域入口及日志策略，不负责开库或关闭 |
 | 校验请求目标 | [api/dependencies.py](../../src/astrophoto/api/dependencies.py) | HTTP 绑定调用者和实际存储租约。MCP 直接使用应用提供的服务入口，不伪造浏览器请求 |
-| 持有数据库和服务 | [storage/runtime.py](../../src/astrophoto/storage/runtime.py) | StorageRuntime 在同一临界区取得绑定和使用权。StorageBinding 关联库身份与业务服务，禁止跨租约缓存 |
+| 持有数据库和服务 | [storage/library/runtime.py](../../src/astrophoto/storage/library/runtime.py) | StorageRuntime 在同一临界区取得绑定和使用权。StorageBinding 关联库身份与业务服务，禁止跨租约缓存 |
 | 执行阻塞操作 | [core/concurrency.py](../../src/astrophoto/core/concurrency.py) | 已启动的线程持有资源时，应等它真正结束。仅等待协程取消不能证明线程已停止 |
-| 区分写入与响应失败 | [core/receipts.py](../../src/astrophoto/core/receipts.py) · [公开引用](../../src/astrophoto/core/error_details.py) | HTTP 和 MCP 共享提交事实、字段白名单及回读标识，分别负责封装和调用权限 |
+| 区分写入与响应失败 | [core/receipts.py](../../src/astrophoto/core/receipts.py) · [公开引用](../../src/astrophoto/core/errors/details.py) | HTTP 和 MCP 共享提交事实、字段白名单及回读标识，分别负责封装和调用权限 |
 | 发布宿主事件 | [host/events.py](../../src/astrophoto/host/events.py) | 数据变更携带运行身份、库身份和范围。MCP 活动只标识运行实例。事件提示重读，不能代替真实回执 |
 
 ## 故障边界
@@ -37,7 +39,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 - 启动时先确认数据根所有权和库身份，再初始化文件日志。文件日志不可用时可降级，日志失败不能重放业务操作。公共日志 API 从 `core.logging` 导入。
 - MCP 由 Listener 管理监听、重试和关闭。EmbeddedServer 管理嵌入式 HTTP 服务，ClientActivities 跟随监听会话。停止监听不关闭数据库。
 - 应用受控关闭先停止新操作，等待监听、请求与存储使用者排空，再按数据库、日志、根锁顺序释放。原生进程退出不保证执行受控清理，详见[运行时限制](runtime.md)。
-- [配置](config.md)提供部署设置和运行策略。[路径校验](../../src/astrophoto/core/paths.py)负责通用 Windows 安全检查，StorageLayout 负责库、锁和身份路径，日志会话与 MCP Skill 各自管理专属文件。不要通过配置绕过路径检查。
+- [配置](config.md)提供部署设置和运行策略。[路径校验](../../src/astrophoto/core/filesystem/paths.py)负责通用 Windows 安全检查，StorageLayout 负责库、锁和身份路径，日志会话与 MCP Skill 各自管理专属文件。不要通过配置绕过路径检查。
 
 ## 目录与职责
 
@@ -47,16 +49,17 @@ ComfyUI → 节点入口 ────────────┘           └�
 
 | 源码 | 负责 | 交给调用方或其他模块 |
 | --- | --- | --- |
-| [core/config/](../../src/astrophoto/core/config/) | 应用与 MCP 启动设置、各领域运行策略 | 目录创建、持久化用户偏好、端口监听 |
-| [core/errors.py](../../src/astrophoto/core/errors.py) | 异常对象、失败事实和写入结果不确定的语义 | 底层异常转换、事务状态跟踪 |
-| [core/error_catalog.py](../../src/astrophoto/core/error_catalog.py) | 错误码及业务分类 | HTTP 状态、MCP 消息和界面翻译 |
-| [core/paths.py](../../src/astrophoto/core/paths.py) | 路径语法、链接检查、相对键拼接 | 工作区归属、卷准入、配额和删除权限 |
+| [core/config/](../../src/astrophoto/core/config/) | 运行设置、双 TOML 与设置快照 | 本地卷准入、环境诊断、端口监听 |
+| [core/constants.py](../../src/astrophoto/core/constants.py) | 模块共用固定值 | 可变偏好、运行状态 |
+| [core/errors/exceptions.py](../../src/astrophoto/core/errors/exceptions.py) | 异常对象、失败事实和写入结果不确定的语义 | 底层异常转换、事务状态跟踪 |
+| [core/errors/catalog.py](../../src/astrophoto/core/errors/catalog.py) | 错误码及业务分类 | HTTP 状态、MCP 消息和界面翻译 |
+| [core/filesystem/paths.py](../../src/astrophoto/core/filesystem/paths.py) | 路径语法、链接检查、相对键拼接 | 工作区归属、卷准入、配额和删除权限 |
 | [core/json_codec.py](../../src/astrophoto/core/json_codec.py) | UTF-8 对象解码及非有限数值拒绝 | HTTP 状态与文件读取 |
-| [core/files.py](../../src/astrophoto/core/files.py) | JSON 对象读写、小文件原子发布、短暂占用重试 | 大型 FITS 流式处理、文件所有权和恢复 |
+| [core/filesystem/operations.py](../../src/astrophoto/core/filesystem/operations.py) | JSON 对象读写、小文件原子发布、短暂占用重试 | 大型 FITS 流式处理、文件所有权和恢复 |
 | [core/logging/setup.py](../../src/astrophoto/core/logging/setup.py) | Logger 装配、会话选择与替换 | 宿主启动、卸载时机 |
 | [core/logging/processors.py](../../src/astrophoto/core/logging/processors.py) | 上下文、字段筛选、异常转换、UTC 时间和 JSON 序列化 | 选择本次业务确实需要的事实 |
-| [core/logging/session.py](../../src/astrophoto/core/logging/session.py) | 会话写入、历史清理、快照、关闭 | 下载鉴权、业务数据根重置 |
-| [database/engine.py](../../src/astrophoto/database/engine.py) | 物理连接、文件安全、WAL 与事务模式 | 卷准入、数据根锁、正式发布 |
+| [core/logging/session.py](../../src/astrophoto/core/logging/session.py) | 会话写入、故障回退、历史清理与关闭 | 测试读取日志快照、业务数据根重置 |
+| [database/engine.py](../../src/astrophoto/database/engine.py) | 连接池、认证和事务隔离 | 卷准入、数据根锁、正式发布 |
 | [database/models/](../../src/astrophoto/database/models/) | 存储身份、设备、组合和成员、素材、文件、来源及操作记录的映射与约束 | 当前引用和历史保护规则 |
 | [services/assets/](../../src/astrophoto/services/assets/) | 资料、投影、设备依据、改名与占用 | 媒体任务执行 |
 | [services/media/](../../src/astrophoto/services/media/) | 导入、导出、删除、修复、解码与恢复编排，见[操作入口](media.md#媒体操作归属) | 文件原语、浏览器事件和外部协议 |
@@ -64,9 +67,9 @@ ComfyUI → 节点入口 ────────────┘           └�
 | [database/repositories/equipment/](../../src/astrophoto/database/repositories/equipment/) | 组合与单件分页、引用查询及关系替换 | 事务提交和对外回执 |
 | [services/equipment/](../../src/astrophoto/services/equipment/) | 单件与组合各七项操作、变更登记和结果投影 | 协议适配、权限和界面恢复 |
 | [database/schema.py](../../src/astrophoto/database/schema.py) | 独占建库、结构与身份验证、健康检查 | 数据根实例 ID 的来源 |
-| [database/errors.py](../../src/astrophoto/database/errors.py) | SQLite 结果码和异常链 | 约束冲突的业务语义 |
+| [database/errors.py](../../src/astrophoto/database/errors.py) | PostgreSQL 结果码和异常链 | 约束冲突的业务语义 |
 | [database/session.py](../../src/astrophoto/database/session.py) | 读写事务、提交结果、提交后通知 | 业务范围、可查询凭据、宿主消息投递 |
-| [database/backup.py](../../src/astrophoto/database/backup.py) | 只读来源、一致性复制、副本复验 | 暂存目录清理、恢复编排与素材文件备份 |
+| [database/postgres/backup.py](../../src/astrophoto/database/postgres/backup.py) | 只读来源、一致性复制、副本复验 | 暂存目录清理、恢复编排与素材文件备份 |
 | [schemas/common.py](../../src/astrophoto/schemas/common.py) | 公共输入、查询、输出和标识符模型 | 具体业务字段及约束 |
 | [api/registry.py](../../src/astrophoto/api/registry.py) | 组合正式与显式注入的路由 | 请求执行和宿主装配 |
 | [api/router.py](../../src/astrophoto/api/router.py) | 路由声明、注册与调度 | 宿主启动和卸载 |
@@ -78,18 +81,36 @@ ComfyUI → 节点入口 ────────────┘           └�
 | [api/middleware/logging.py](../../src/astrophoto/api/middleware/logging.py) | 请求关联、耗时与结果 | 业务事实与日志文件管理 |
 | [runtime.py](../../src/astrophoto/runtime.py) | 应用依赖视图 | HTTP 请求解析 |
 | [core/concurrency.py](../../src/astrophoto/core/concurrency.py) | 工作线程取消与排空 | 协议错误转换 |
-| [core/receipts.py](../../src/astrophoto/core/receipts.py) · [error_details.py](../../src/astrophoto/core/error_details.py) | 写入回执、校验事实和公共错误投影 | 业务提交与协议封装 |
+| [core/receipts.py](../../src/astrophoto/core/receipts.py) · [error_details.py](../../src/astrophoto/core/errors/details.py) | 写入回执、校验事实和公共错误投影 | 业务提交与协议封装 |
 | [app.py](../../src/astrophoto/app.py) | 装配、运行身份与关闭顺序 | 宿主 API 适配 |
 | [host/](../../src/astrophoto/host/) | V3 接入、事件投递 | 业务决策 |
 | [host/nodes/](../../src/astrophoto/host/nodes/) | 按环境注册节点、投影 V3 控件与回执、内部试算目标 | 图像算法与素材写入 |
-| [node_sdk/](../../src/astrophoto/node_sdk/) | 声明契约、参数工厂、组件绑定、批量派生 | 具体算法与宿主加载 |
-| [nodes/](../../src/astrophoto/nodes/) | 七个内置资源节点声明及中文资源生成入口 | 外部软件节点与事务 |
+| [nodes/](../../src/astrophoto/nodes/) | 声明契约、参数工厂、组件绑定、批量派生 | 具体算法与宿主加载 |
+| [资源声明](../../src/astrophoto_software/basic_nodes/nodes/resources/) | 资源端口、文案和动作标识 | 素材读写、软件开关、宿主注册 |
+| [软件适配](../../src/astrophoto_software/siril/adapter/) | 程序、命令、会话、工作目录与像素交换 | 框架端口、数据库与用户素材所有权 |
 | [services/nodes/](../../src/astrophoto/services/nodes/) | 执行编排、资源操作、缓存发布和预览 | [软件节点](../modules/software.md)的算法实现 |
-| [storage/](../../src/astrophoto/storage/) | 根锁、初始化、绑定与租约 | SQLite 事务 |
+| [database/postgres/](../../src/astrophoto/database/postgres/) | PostgreSQL 进程、凭据和备份工具 | 根目录归属、运行绑定 |
+| [storage/library/](../../src/astrophoto/storage/library/) | 库目录、根锁、集群绑定、租约和关闭 | PostgreSQL 事务 |
+| [storage/nodes/](../../src/astrophoto/storage/nodes/) | 工作目录、试算结果与按归属清理 | 算法执行、正式素材 |
+| [services/environment/](../../src/astrophoto/services/environment/) | 环境操作、容量与依赖诊断 | 配置持久化、协议序列化 |
 | [api/routes/status.py](../../src/astrophoto/api/routes/status.py) | 概览、详情和重试 | 监听生命周期 |
 | [MCP 协议入口](../../src/astrophoto/mcp/entrypoints.py) | 四入口、请求编号和[工具恢复指导](../../src/astrophoto/mcp/recovery.py) | 正式业务注册 |
 | [领域装配](../../src/astrophoto/mcp/registry.py) · [操作声明](../../src/astrophoto/mcp/operations/) | [领域接入](mcp.md#领域操作接入)、业务调用适配 | 业务规则与数据库查询 |
 | [监听](../../src/astrophoto/mcp/lifecycle.py) | 启停、目录工厂、状态与重试 | 领域权限 |
+
+## 架构检查
+
+运行 `uv run --no-sync python scripts/check_architecture.py`。按输出文件、行号、规则和导入目标排查。先纠正职责归属，再处理导入。新边界在[反例测试](../../tests/unit/architecture/)同时加入应通过和应拒绝的最小样本。
+
+- ARCH001～004 分别限制 Core 反向导入、领域规则依赖协议、Repository 调用服务、服务依赖协议或宿主。
+- ARCH005～007 限制软件直接访问数据库、具体节点调用宿主、公共节点框架反向依赖软件。依赖由 `host/` 装配，具体声明读取 `astrophoto.nodes` 公开接口。
+- ARCH008 限制 Core 内 Windows 专属模块和属性的直接访问，统一放到 [文件系统适配器](../../src/astrophoto/core/filesystem/_windows.py)。规则只覆盖 Core，其他层的操作系统依赖按各自边界处理。
+- ARCH009 限制配置包导入套接字、数据库驱动及 Zarr 编解码库。配置只给出策略值，探测和驱动参数由实际使用方负责。
+- TEST001～004 约束测试互导、公共测试耦合软件、单元测试依赖集成层及真实负载进入默认收集。详见[测试所有权](../testing.md#测试所有权)。
+
+[翻译检查](../development.md#文案归属)与架构检查在 CI 中独立运行。I18N001 检查资源缺失、格式、重复键和空值，I18N002 检查两种语言的键、值类型和占位符，I18N003 提示新增的源码文案。存量按[相对路径和内容指纹](../../scripts/i18n_baseline.json)逐次匹配，迁移后移除对应项。不得整文件放行或为新增文案扩充存量。前端通过行规则识别中文及常见英文属性和提示，不能覆盖所有表达式。
+
+静态检查只覆盖源码能解析的引用和收集条件。插件加载、配置开关、错误时序与真实交付仍需装配测试、pytest 实际收集和[包验证](../testing/integration.md#发行验证)。
 
 ## 跨端契约变更
 

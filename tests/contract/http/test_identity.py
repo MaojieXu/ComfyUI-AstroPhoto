@@ -7,10 +7,10 @@ from tests.support.http import Count, client_for
 from astrophoto.api.dependencies import Scope
 from astrophoto.api.middleware.security import AccessPolicy, CallerKind
 from astrophoto.api.router import BASE, JsonRoute, NativeRoute
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.runtime import Runtime
-from astrophoto.storage.runtime import StorageBinding
+from astrophoto.storage.library.runtime import StorageBinding
 
 RUNTIME_HEADER = "X-AstroPhoto-Runtime-ID"
 INSTANCE_HEADER = "X-AstroPhoto-Instance-ID"
@@ -69,7 +69,7 @@ def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
 
 def test_authorized_request_denied_by_action_never_echoes_runtime():
     def deny(ctx, call):
-        raise AstroPhotoError(ErrorCode.UNAUTHORIZED_LIBRARY_OPERATION)
+        raise AstroPhotoError(ApplicationErrorCode.UNAUTHORIZED_LIBRARY_OPERATION)
 
     async def native(request, ctx, reply):
         return web.Response(status=403)

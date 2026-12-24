@@ -7,8 +7,11 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
+from tests.performance.support.media import create_media
+from tests.performance.support.scenario import Scenario, ScenarioContext
+
 from astrophoto.database import ChangeScope
-from astrophoto.database.models import Asset, ManagedFile
+from astrophoto.database.models import Asset, Equipment, EquipmentSetup, EquipmentSetupMember, ManagedFile
 from astrophoto.schemas.assets import AssetPatch, FramePatch
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto.schemas.equipment_common import DeleteInput
@@ -16,9 +19,6 @@ from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
 from astrophoto.services.equipment.devices import EquipmentService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokens
-from astrophoto.database.models import Equipment, EquipmentSetup, EquipmentSetupMember
-from tests.performance.support.media import create_media
-from tests.performance.support.scenario import Scenario, ScenarioContext
 
 
 def _scope(trial):
@@ -108,10 +108,14 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             def operation():
                 with _scope(trial):
                     started = time.perf_counter()
-                    created = equipment.create(EquipmentCreate(name="Bench Camera", product_name="ASI", equipment_type="camera")).result
+                    created = equipment.create(
+                        EquipmentCreate(name="Bench Camera", product_name="ASI", equipment_type="camera")
+                    ).confirmed_write_result
                     phases["create_ms"] = (time.perf_counter() - started) * 1000
                     updated_at = time.perf_counter()
-                    updated = equipment.update(created.id, EquipmentPatch(expected_version=created.row_version, notes="Bench")).result
+                    updated = equipment.update(
+                        created.id, EquipmentPatch(expected_version=created.row_version, notes="Bench")
+                    ).confirmed_write_result
                     phases["update_ms"] = (time.perf_counter() - updated_at) * 1000
                     impact = equipment.deletion_impact(created.id)
                     assert impact.allowed and impact.confirmation
@@ -136,14 +140,20 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
 
             def operation():
                 with _scope(trial):
-                    camera = equipment.create(EquipmentCreate(name="Setup Camera", product_name="ASI", equipment_type="camera")).result
+                    camera = equipment.create(
+                        EquipmentCreate(name="Setup Camera", product_name="ASI", equipment_type="camera")
+                    ).confirmed_write_result
                     filter_device = equipment.create(
                         EquipmentCreate(name="Setup Filter", product_name="7nm", equipment_type="filter")
-                    ).result
+                    ).confirmed_write_result
                     started = time.perf_counter()
-                    created = setups.create(SetupCreate(name="Bench Setup", camera_id=camera.id, filter_ids=[filter_device.id])).result
+                    created = setups.create(
+                        SetupCreate(name="Bench Setup", camera_id=camera.id, filter_ids=[filter_device.id])
+                    ).confirmed_write_result
                     phases["create_ms"] = (time.perf_counter() - started) * 1000
-                    changed = setups.update(created.id, SetupPatch(expected_version=created.row_version, notes="Bench")).result
+                    changed = setups.update(
+                        created.id, SetupPatch(expected_version=created.row_version, notes="Bench")
+                    ).confirmed_write_result
                     impact = setups.deletion_impact(created.id)
                     assert impact.allowed
                     setups.delete(
@@ -174,13 +184,15 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             def operation():
                 with _scope(trial):
                     started = time.perf_counter()
-                    first = service.update(asset_id, AssetPatch(expected_version=1, notes="Edited", frame_type="flat")).result
+                    first = service.update(
+                        asset_id, AssetPatch(expected_version=1, notes="Edited", frame_type="flat")
+                    ).confirmed_write_result
                     phases["first_update_ms"] = (time.perf_counter() - started) * 1000
                     second_started = time.perf_counter()
                     second = service.update(
                         asset_id,
                         AssetPatch(expected_version=first.row_version, is_calibrated=True, role="intermediate"),
-                    ).result
+                    ).confirmed_write_result
                     phases["second_update_ms"] = (time.perf_counter() - second_started) * 1000
                     return second, list(notifications)
 
@@ -200,11 +212,13 @@ def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, w
             def operation():
                 with _scope(trial):
                     started = time.perf_counter()
-                    changed = service.set_frame_excluded(asset_id, first, FramePatch(expected_version=1, excluded=True)).result
+                    changed = service.set_frame_excluded(
+                        asset_id, first, FramePatch(expected_version=1, excluded=True)
+                    ).confirmed_write_result
                     phases["exclude_ms"] = (time.perf_counter() - started) * 1000
                     restored = service.set_frame_excluded(
                         asset_id, second, FramePatch(expected_version=changed.row_version, excluded=True)
-                    ).result
+                    ).confirmed_write_result
                     return changed, restored, list(notifications)
 
             def validate(outcome) -> None:

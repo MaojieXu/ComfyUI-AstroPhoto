@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NodeContext, NumberField, Slider
+from astrophoto.nodes import NodeContext, NumberField, Slider
 from astrophoto_software.basic_nodes.nodes.color.contrast import (
     CONTRAST,
     IMAGE,

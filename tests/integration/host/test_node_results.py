@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from astrophoto.core.config.cache import CacheSettings
+from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
 from astrophoto.services.nodes.preview.frames import WorkingFrame
 from astrophoto.services.nodes.results import ResultInfo, SourceFile
@@ -19,7 +19,7 @@ def snapshot(canvas="M31", title="Stretch", previous=None, node_type="Test"):
 def cache(tmp_path, monkeypatch):
     # These lifecycle tests publish byte strings instead of FITS images.
     monkeypatch.setattr("astrophoto.services.nodes.results.inspect_input", lambda path: (WorkingFrame(path, (1, 1), None), 5))
-    service = CanvasCache(tmp_path, CacheSettings(cache_limit_bytes=12, minimum_free_bytes=0))
+    service = CanvasCache(tmp_path, RuntimeCacheSettings(cache_limit_bytes=12, minimum_free_bytes=0))
     service.start(frozenset({"Test", "New"}))
     assert service.sync(snapshot()).canvas_id == 1
     yield service
@@ -206,7 +206,7 @@ def test_free_space_and_path_boundary(cache, monkeypatch):
 
 
 def test_working_cache_reuses_by_source_version_and_port(cache, monkeypatch):
-    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     calls = []
 
     def convert(source, destination):
@@ -239,7 +239,7 @@ def test_working_cache_reuses_by_source_version_and_port(cache, monkeypatch):
 
 
 def test_working_cache_checks_source_identity_and_reference_chain(cache, monkeypatch):
-    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     calls = 0
 
     def convert(source, destination):
@@ -284,7 +284,7 @@ def test_working_cache_checks_source_identity_and_reference_chain(cache, monkeyp
 
 
 def test_working_cache_uses_leaf_kind_for_preview_reference(cache, monkeypatch):
-    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     calls = []
 
     def convert(source, destination):
@@ -321,7 +321,7 @@ def test_working_cache_uses_leaf_kind_for_preview_reference(cache, monkeypatch):
 
 
 def test_working_lease_survives_replacement_and_migration_cleans(cache, monkeypatch):
-    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda source, destination: destination.write_bytes(b"working"))
     ref = publish(cache, b"first")
     with cache.results.acquire_working(ref, formal=False) as (working, _, _):
@@ -348,7 +348,7 @@ def test_working_lease_survives_replacement_and_migration_cleans(cache, monkeypa
 
 
 def test_working_budget_evicts_idle_entries_and_rejects_overflow(cache, monkeypatch):
-    cache.results.settings = CacheSettings(cache_limit_bytes=11, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=11, minimum_free_bytes=0)
     with cache.results.begin(1, "1", "output", "multi", 6, node_type="Test") as run:
         for port in ("a", "b"):
             run.work.output(port, port + ".fits").write_bytes(b"one")
@@ -373,7 +373,7 @@ def test_working_budget_evicts_idle_entries_and_rejects_overflow(cache, monkeypa
 
 
 def test_working_computation_does_not_hold_cache_lock(cache, monkeypatch):
-    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     ref = publish(cache, b"source")
 
     def convert(source, destination):
@@ -397,7 +397,7 @@ def test_concurrent_conversion_publishes_one_file(cache, monkeypatch):
     from threading import Barrier
     from types import SimpleNamespace
 
-    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     ref = publish(cache, b"source")
     barrier = Barrier(2)
 
@@ -440,7 +440,7 @@ def test_cancel_conversion_releases_space_and_staging(cache, monkeypatch):
 def test_concurrent_staging_survives_early_cleanup(cache, monkeypatch):
     from threading import Event
 
-    cache.results.settings = CacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
+    cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=128, minimum_free_bytes=0)
     ref = publish(cache, b"source")
     paused, resume = Event(), Event()
 
@@ -467,7 +467,7 @@ def test_concurrent_staging_survives_early_cleanup(cache, monkeypatch):
 
 
 def test_stage_cleanup_failure_releases_reader(cache, monkeypatch):
-    from astrophoto.storage.node_results import NodeDisk
+    from astrophoto.storage.nodes.results import NodeDisk
 
     ref = publish(cache)
     clean = NodeDisk.clean_stage

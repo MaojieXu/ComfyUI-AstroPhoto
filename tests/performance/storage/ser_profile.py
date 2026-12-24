@@ -6,11 +6,12 @@ from threading import Event, Thread
 from unittest.mock import patch
 
 import psutil
-from .import_profile import Profile
 
-from astrophoto.services.media.imports import prepare
 from astrophoto.services.media.decoding import video
-from astrophoto.storage.media import staging, reading
+from astrophoto.services.media.imports import prepare
+from astrophoto.storage.media import reading, staging
+
+from .import_profile import Profile
 
 
 class VideoProfile(Profile):
@@ -46,12 +47,14 @@ class VideoProfile(Profile):
         original_ser = video.iter_ser_frames
         original_open = reading.open_source
 
-        class Decoder:
-            def __init__(inner, container):
-                inner.container = container
+        measure_frame_iteration = self.iterate
 
-            def decode(inner, track):
-                return self.iterate(inner.container.decode(track), "decode")
+        class Decoder:
+            def __init__(self, container):
+                self.source_video_container = container
+
+            def decode(self, track):
+                return measure_frame_iteration(self.source_video_container.decode(track), "decode")
 
         def frames(container, *args):
             return self.iterate(original_frames(Decoder(container), *args), "frame_format")

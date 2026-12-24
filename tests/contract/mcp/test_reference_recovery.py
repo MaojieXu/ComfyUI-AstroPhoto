@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport
-from tests.support.equipment import application
+from tests.support.application import application
 from tests.support.image_samples import write_png16
 
 from astrophoto.mcp.registry import build_catalog

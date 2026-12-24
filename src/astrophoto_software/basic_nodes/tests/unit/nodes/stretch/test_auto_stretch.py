@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import Batch, Preview
+from astrophoto.nodes import Batch, Preview
 from astrophoto_software.basic_nodes.nodes.stretch.auto_stretch import (
     IMAGE,
     NODE,

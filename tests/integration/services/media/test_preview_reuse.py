@@ -1,9 +1,8 @@
 import pytest
 from PIL import Image
-from tests.integration.services.media.helpers import create_asset_file
-from tests.integration.services.media.test_upload_lifecycle import uploaded
+from tests.support.media import create_asset_file, uploaded
 
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.media import MediaImportInput
 from astrophoto.services.media import decoding
 from astrophoto.services.media.imports.preview import preview, revoke_plan

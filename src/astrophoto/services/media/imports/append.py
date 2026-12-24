@@ -6,8 +6,8 @@ from itertools import batched
 
 from sqlalchemy import func, select
 
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
 from ....database.models.assets import ManagedFile
 from ....database.repositories.assets import (
     AssetSourceInput,
@@ -124,7 +124,7 @@ def _append_unit(
                 or asset.row_version != plan.append_target_version
                 or current_count != plan.append_before_count
             ):
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             provenance: list[AssetSourceInput] = []
             for entry, _published, _facts, _conversion in published_rows:
                 if entry.source_asset_id is None or entry.source_file_id is None or entry.source_row_version is None:
@@ -132,7 +132,7 @@ def _append_unit(
                 source_asset = get_asset(tx.session, entry.source_asset_id)
                 source_file = get_file(tx.session, entry.source_asset_id, entry.source_file_id)
                 if source_asset is None or source_file is None or source_asset.row_version != entry.source_row_version:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 provenance.append(
                     AssetSourceInput(
                         source_asset_id=source_asset.id,
@@ -167,7 +167,7 @@ def _append_unit(
             append_sources(tx.session, asset.id, provenance)
             operation = get_operation(tx.session, operation_id)
             if operation is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             receipt = dict(operation.receipt or {})
             append_result = {
                 "asset_id": asset.id,
@@ -199,7 +199,7 @@ def _append_unit(
             tx.changed(ChangeScope.LIBRARY)
         return append_result
     except BaseException as original:
-        if isinstance(original, AstroPhotoError) and original.code == ErrorCode.WRITE_UNCONFIRMED:
+        if isinstance(original, AstroPhotoError) and original.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
             raise
         cleanup_pending = False
@@ -226,10 +226,10 @@ def _verify_append_target(runtime: MediaRuntime, plan: _Plan) -> None:
             or asset.row_version != plan.append_target_version
             or count != plan.append_before_count
         ):
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
     actual = dict(media_reading.list_asset_entries(runtime.files, "sequence", plan.entries[0].asset_name or ""))
     if actual != dict(plan.append_manifest):
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
 
 
 def _verify_append_directory(
@@ -241,4 +241,4 @@ def _verify_append_directory(
     expected.update({item.stored_filename: FileIdentity(**item.fingerprint) for _entry, item, _facts, _conversion in published})
     actual = dict(media_reading.list_asset_entries(runtime.files, "sequence", plan.entries[0].asset_name or ""))
     if actual != expected:
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})

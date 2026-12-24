@@ -8,8 +8,8 @@ from dataclasses import dataclass, field, replace
 from pydantic import MISSING
 from sqlalchemy.exc import IntegrityError
 
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
 from ....database.models.assets import Asset, ManagedFile
 from ....database.repositories.assets import (
     AssetSourceInput,
@@ -68,7 +68,7 @@ def _register_asset(
         source_asset = get_asset(session, entry.source_asset_id)
         source_file = get_file(session, entry.source_asset_id, entry.source_file_id)
         if source_asset is None or source_file is None or source_asset.row_version != entry.source_row_version:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         provenance.append(
             AssetSourceInput(
                 source_asset_id=source_asset.id,
@@ -227,7 +227,7 @@ def _publish_unit(
         with runtime.database.write() as tx:
             operation = get_operation(tx.session, operation_id)
             if operation is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             created_result = _register_asset(
                 tx.session,
                 runtime,
@@ -249,7 +249,7 @@ def _publish_unit(
             tx.reference = {"resource_id": created_result["asset_id"], "operation_id": operation_id}
         return created_result
     except BaseException as original:
-        if not isinstance(original, AstroPhotoError) or original.code != ErrorCode.WRITE_UNCONFIRMED:
+        if not isinstance(original, AstroPhotoError) or original.code != ApplicationErrorCode.WRITE_UNCONFIRMED:
             cleanup_pending = _rollback_asset_directory(
                 runtime,
                 operation_id,
@@ -351,7 +351,7 @@ def _publish_image_batch(
                     },
                 )
     except BaseException as exc:
-        if isinstance(exc, AstroPhotoError) and exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        if isinstance(exc, AstroPhotoError) and exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
         else:
             rollback(units)
@@ -408,7 +408,7 @@ def _publish_image_batch(
         publish_parent = runtime.files.asset_parent(plan.request.media_type)
         runtime.files.ensure_directory(publish_parent)
     except BaseException as exc:
-        if isinstance(exc, AstroPhotoError) and exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        if isinstance(exc, AstroPhotoError) and exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
         else:
             rollback(pending)
@@ -438,7 +438,7 @@ def _publish_image_batch(
         with runtime.database.write() as tx:
             operation = get_operation(tx.session, operation_id)
             if operation is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if operation.cancel_requested or control.stopping:
                 raise _OperationCancelled
             processed = operation.processed
@@ -457,9 +457,9 @@ def _publish_image_batch(
                         )
                 except (IntegrityError, AstroPhotoError) as exc:
                     if isinstance(exc, AstroPhotoError) and exc.code not in (
-                        ErrorCode.REVISION_CONFLICT,
-                        ErrorCode.INVALID_REQUEST,
-                        ErrorCode.RESOURCE_NOT_FOUND,
+                        ApplicationErrorCode.REVISION_CONFLICT,
+                        ApplicationErrorCode.INVALID_REQUEST,
+                        ApplicationErrorCode.RESOURCE_NOT_FOUND,
                     ):
                         raise
                     if not isolate:
@@ -489,7 +489,7 @@ def _publish_image_batch(
             # A new session sees no state from the failed flush. Never replay file publication.
             register(isolate=True)
     except BaseException as exc:
-        if isinstance(exc, AstroPhotoError) and exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        if isinstance(exc, AstroPhotoError) and exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
         else:
             rollback(published_units)

@@ -5,28 +5,32 @@ from pathlib import Path
 
 from comfy_api.latest import ComfyExtension, io
 
-_SRC_DIRECTORY = str(Path(__file__).resolve().parent / "src")
-if _SRC_DIRECTORY not in sys.path:
-    sys.path.insert(0, _SRC_DIRECTORY)
+_EXTENSION_SOURCE_DIRECTORY = str(Path(__file__).resolve().parent / "src")
+if _EXTENSION_SOURCE_DIRECTORY not in sys.path:
+    sys.path.insert(0, _EXTENSION_SOURCE_DIRECTORY)
 
 WEB_DIRECTORY = "./js"
 
 
 class AstroPhotoExtension(ComfyExtension):
-    _nodes: tuple[type[io.ComfyNode], ...] = ()
+    """Expose the node catalog assembled for this ComfyUI host."""
+
+    _registered_node_types: tuple[type[io.ComfyNode], ...] = ()
 
     async def on_load(self) -> None:
+        """Load the application before registering its enabled node catalog."""
         from astrophoto.host.extension import load_extension
-
         from astrophoto.host.nodes.registry import load_nodes
 
-        self._nodes = load_nodes(load_extension(), Path(__file__).resolve().parent)
+        self._registered_node_types = load_nodes(load_extension())
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
-        return list(self._nodes)
+        """Return a separate list for the host's registration pass."""
+        return list(self._registered_node_types)
 
 
 async def comfy_entrypoint() -> AstroPhotoExtension:
+    """Create the extension instance for ComfyUI discovery."""
     return AstroPhotoExtension()
 
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from ...core.paths import checked_path, validate_filename
+from ...core.filesystem.paths import resolve_checked_path, validate_storage_filename
 from ...domain.assets import AssetMediaType
 from .identity import (
     CHUNK_SIZE,
@@ -38,7 +38,7 @@ class CopiedOutFile:
 
 def source_fingerprint(source: Path) -> FileIdentity:
     """Read cheap identity metadata only. This does not authorize the external path."""
-    return file_identity(checked_path(source), single_link=False)
+    return file_identity(resolve_checked_path(source), single_link=False)
 
 
 def fingerprint_authorized_source(source: Path, *, single_link: bool = False) -> FileIdentity:
@@ -49,7 +49,7 @@ def fingerprint_authorized_source(source: Path, *, single_link: bool = False) ->
 @contextmanager
 def open_source(source: Path, expected: FileIdentity) -> Iterator[BinaryIO]:
     """Open a caller-authorized source and reject replacement or metadata changes."""
-    with _open_verified(checked_path(source), expected, single_link=False) as stream:
+    with _open_verified(resolve_checked_path(source), expected, single_link=False) as stream:
         yield stream
 
 
@@ -63,7 +63,7 @@ def _open_verified(path: Path, expected: FileIdentity, *, single_link: bool) -> 
         yield stream
         if (
             identity_from_stat(os.fstat(stream.fileno())) != expected
-            or file_identity(checked_path(path), single_link=single_link) != expected
+            or file_identity(resolve_checked_path(path), single_link=single_link) != expected
         ):
             raise ValueError("Source changed during read")
 
@@ -92,7 +92,7 @@ def inspect_asset_entries(paths: ManagedMediaFiles, media_type: AssetMediaType, 
     """Return immediate entries, or None when a safe parent contains no Asset directory."""
     directory = paths.asset_directory(media_type, name)
     check_directory(directory.parent)
-    checked_path(directory)
+    resolve_checked_path(directory)
     try:
         directory.lstat()
     except FileNotFoundError:
@@ -119,11 +119,11 @@ def copy_out(
 ) -> CopiedOutFile:
     """Copy an entire managed file to a runtime-authorized existing directory."""
     source = paths.managed_path(relative_key)
-    destination_directory = checked_path(destination_directory)
+    destination_directory = resolve_checked_path(destination_directory)
     check_directory(destination_directory)
     if within(destination_directory, paths.root):
         raise ValueError("Export destination must be outside managed storage")
-    target = checked_path(destination_directory / validate_filename(output_name))
+    target = resolve_checked_path(destination_directory / validate_storage_filename(output_name))
     if target.exists():
         regular_file(target, single_link=True)
         raise FileExistsError(target.name)
@@ -171,11 +171,11 @@ def verify_export_directory(
     expected_entries: Mapping[str, FileIdentity],
 ) -> int | None:
     """Verify one previously exported Asset directory without changing it."""
-    destination_directory = checked_path(destination_directory)
+    destination_directory = resolve_checked_path(destination_directory)
     check_directory(destination_directory)
     if within(destination_directory, paths.root):
         raise ValueError("Export destination must be outside managed storage")
-    exported = checked_path(destination_directory / validate_filename(asset_name))
+    exported = resolve_checked_path(destination_directory / validate_storage_filename(asset_name))
     try:
         exported.lstat()
     except FileNotFoundError:

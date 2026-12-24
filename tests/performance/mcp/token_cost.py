@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from fastmcp import Client
-
-from astrophoto.schemas.workflow import Reply
-from astrophoto.services.workflow import WorkflowBridge
 from tests.performance.mcp.management import _sources
 from tests.performance.support.reporting import git_identity
 from tests.performance.support.runtime import application
+
+from astrophoto.schemas.workflow import Reply
+from astrophoto.services.workflow import WorkflowBridge
 
 
 def _browser() -> WorkflowBridge:
@@ -24,6 +24,7 @@ def _browser() -> WorkflowBridge:
     tab = {"canvas_id": 1797753600001, "name": "Benchmark", "active": True, "saved": False, "modified": False, "node_count": 0}
 
     def send(event: str, message: dict[str, object], client: str) -> None:
+        """Relay one simulated browser response to the workflow."""
         operation = message["operation"]
         args = message["arguments"]
         assert isinstance(args, dict)
@@ -32,7 +33,7 @@ def _browser() -> WorkflowBridge:
             data = dict(tab)
         else:
             assert args["canvas_id"] == tab["canvas_id"]
-            node: dict[str, object] = {"id": 1, "type": "AstroPhotoFileSource", "pos": [100, 200]}
+            node: dict[str, object] = {"id": 1, "type": "AstroPhotoProbeSource", "pos": [100, 200]}
             if operation == "update_node":
                 assert args["node_id"] == node["id"]
                 node["title"] = args["title"]
@@ -61,6 +62,7 @@ def _totals(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 async def _trial(root: Path, encode: Callable[[str], list[int]]) -> dict[str, object]:
+    """Record one tool exchange for the token-cost comparison."""
     rows: list[dict[str, Any]] = []
 
     def cost(value: object) -> int:
@@ -161,7 +163,7 @@ async def _trial(root: Path, encode: Callable[[str], list[int]]) -> dict[str, ob
 
             tab = await call("workflow", "create_workflow", name="Benchmark")
             canvas = tab["data"]["canvas_id"]
-            added = await call("workflow", "add_node", canvas_id=canvas, type="AstroPhotoFileSource", position=[100, 200])
+            added = await call("workflow", "add_node", canvas_id=canvas, type="AstroPhotoProbeSource", position=[100, 200])
             updated = await call("workflow", "update_node", canvas_id=canvas, node_id=added["data"]["node_id"], title="Test")
             assert updated["data"]["node"]["title"] == "Test"
 

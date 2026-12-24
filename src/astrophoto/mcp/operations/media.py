@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import MISSING, ConfigDict, NonNegativeInt, RootModel, model_validator
 
-from ...core.receipts import Committed
+from ...core.receipts import CommittedWriteReceipt
 from ...domain.assets import AssetMediaType, AssetRole, FrameType
 from ...schemas.assets import CaptureFieldsInput, Notes
 from ...schemas.common import Empty, InputModel, OutputModel, ResourceId
@@ -207,7 +207,7 @@ def media_operations(
     can_write: Callable[[], bool] = lambda: True,
 ) -> list[Operation]:
     def op[T: InputModel](name: str, description: str, parameters: type[T], output: type[OutputModel], action, *, read_only: bool):
-        def execute(data: T) -> OutputModel | Committed:
+        def execute(data: T) -> OutputModel | CommittedWriteReceipt:
             with app.storage.acquire() as binding:
                 return action(binding.services, data)
 

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from astrophoto.node_sdk.samples import SampleScale
+from astrophoto.nodes.fits.samples import SampleScale
 from astrophoto.schemas.node_preview import NodeRenderRequest
 from astrophoto.services.nodes.preview.display import _overview, render_pixels
 from astrophoto.services.nodes.preview.frames import DisplayCache, MatrixFrame

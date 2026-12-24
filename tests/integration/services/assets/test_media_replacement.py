@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from fastmcp import Client
-from tests.support.equipment import INSTANCE, LOCAL, RUNTIME, application, request
-from tests.support.http import client_for
+from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
+from tests.support.http import client_for, request
 
 from astrophoto.api.registry import build_routes
 from astrophoto.mcp.registry import build_catalog

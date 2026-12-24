@@ -5,11 +5,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ..core.error_catalog import ErrorCode
-from ..core.errors import AstroPhotoError, FailureEvidence
+from ..core.errors.catalog import ApplicationErrorCode
+from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 from ..runtime import Runtime
 from ..services import Services
-from ..storage.runtime import StorageBinding
+from ..storage.library.runtime import StorageBinding
 from .middleware.security import Caller
 
 
@@ -29,7 +29,7 @@ class RequestContext:
 def require_services(context: RequestContext) -> Services:
     binding = context.storage
     if binding is None or not isinstance(binding.services, Services):
-        raise AstroPhotoError(ErrorCode.STORAGE_NOT_OPEN)
+        raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
     return binding.services
 
 
@@ -40,9 +40,10 @@ def bind(runtime: Runtime, scope: Scope, caller: Caller, request_id: str) -> Ite
         return
     with runtime.storage_request() as storage:
         if storage is None and scope == Scope.STORAGE:
-            raise AstroPhotoError(ErrorCode.STORAGE_NOT_OPEN, diagnostic=FailureEvidence("bind_storage", "not_ready"))
+            raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN, diagnostic=OperationFailureEvidence("bind_storage", "not_ready"))
         if caller.expected_instance is not None and (storage is None or storage.instance_id != caller.expected_instance):
             raise AstroPhotoError(
-                ErrorCode.TARGET_INSTANCE_MISMATCH, diagnostic=FailureEvidence("check_instance", "workspace_identity_mismatch")
+                ApplicationErrorCode.TARGET_INSTANCE_MISMATCH,
+                diagnostic=OperationFailureEvidence("check_instance", "workspace_identity_mismatch"),
             )
         yield RequestContext(request_id, caller, storage)

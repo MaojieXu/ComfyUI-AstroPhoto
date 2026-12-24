@@ -14,21 +14,21 @@ from threading import Event
 import av
 import numpy as np
 from sqlalchemy import select
+from tests.performance.support.postgres import BenchmarkDatabase
 from tests.performance.support.runtime import InlineRunner
 
-from astrophoto.core.config.media import MediaSettings
-from astrophoto.database import Database
+from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import ManagedFile
-from astrophoto.database.schema import create_database
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.media import MediaRuntime
-from astrophoto.services.media.imports.preview import preview
 from astrophoto.services.media.imports.commit import commit
+from astrophoto.services.media.imports.preview import preview
 from astrophoto.services.media.receipts import import_receipt
 from astrophoto.services.media.runner import OperationControl
-from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.library.layout import StorageLayout
 from astrophoto.storage.media import ManagedMediaFiles
+
 from .ser_profile import VideoProfile
 
 HEADER = struct.Struct("<14s7I120sQQ")
@@ -99,13 +99,12 @@ def verify(source, output, case):
 
 
 def run(root, source, case, plain):
-    dbfile = root / "test.db"
-    create_database(dbfile, "bench")
-    db = Database(dbfile, instance_id="bench")
+    """Run the isolated SER import benchmark."""
+    db = BenchmarkDatabase()
     storage = root / ".astrophoto"
     storage.mkdir()
     files = ManagedMediaFiles(StorageLayout(storage))
-    runner = InlineRunner(db, MediaSettings())
+    runner = InlineRunner(db, RuntimeMediaSettings())
     service = MediaRuntime(
         database=db,
         assets=AssetService(db, AssetTokens("test", "bench"), files),

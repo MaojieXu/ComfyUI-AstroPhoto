@@ -1,6 +1,6 @@
 # 第 1 章　建立本地数据底座
 
-[返回六章计划](plan.md) · [公共契约 C1、C2](contracts.md) · 待实施
+[返回六章计划](plan.md) · [公共契约 C1、C2](contracts.md) · PostgreSQL 已接入，Zarr 待接入
 
 按素材编号重开并读回像素。仅替换扩展数据库，导入、节点、远端存储和旧库迁移不在本章。目标接口相对 [src/astrophoto/](../../../../../src/astrophoto/)，字段及错误码沿用公共契约。
 
@@ -12,14 +12,14 @@
 | `database/cluster.py` 新增 | `resolve_tools() → PgTools` 通过 `importlib.metadata.distribution("embedded-postgres")` 定位包内 `embedded_postgres/pginstall/bin`。核对 postgres、initdb、pg_ctl、pg_dump、pg_restore 路径及版本。缺失或集群主版本不符时停止并提示修复。禁止调用 `get_server()`、借用系统程序或另行下载。 |
 | `storage/matrices/` | 复用 NumPy，仅新增 [zarr==3.4.2](https://pypi.org/project/zarr/3.4.2/)（Python ≥3.12），Numcodecs 随依赖解析。 |
 
-隔离单轮在管理员会话下验证了包自带启停、重开和异库恢复，首次就绪 4.97 s，再次 334 ms。受限进程在进入 Python 前退出，普通用户能力未验证。默认 `trust` 可免密取得超级权限。以下自管流程及 Manager 一键安装仍待验收。
+隔离单轮在管理员会话下验证了包自带启停、重开和异库恢复，首次就绪 4.97 s，再次 334 ms。受限进程在进入 Python 前退出，普通用户能力未验证。默认 `trust` 可免密取得超级权限。Batch 1 已在隔离环境验证自管启停、认证及中断恢复。日常宿主已使用 PostgreSQL 18.6 新库，Manager 安装待验收。
 
 ## 2　先固定文件和数据归属
 
 | 文件 | 接口与约束 |
 |---|---|
 | `domain/storage.py` 新增 | 纯值对象 `Store`、`MatrixRef(store_id,key,generation,shape,dtype)`、`MatrixSpec(height,width,channels,dtype,frame_count=None)`。引用记录实际四维形状。代次标识不可变像素，记录版本保护业务更新。改名只推进记录版本。 |
-| `storage/layout.py` | 保留根目录同级锁和 `config/identity.json`。以 `cluster_dir` 指向本地 `database/pgdata/`，首个位置为根下 `storage/`。数据库集群独占其目录，后续新增素材盘不移动集群。 |
+| `storage/layout.py` | 管理根目录同级锁、初始化准入和 `database/identity.json`。集群位于本地 `database/postgres/`，首个素材位置为根下 `storage/`。后续新增素材盘不移动集群。 |
 | `storage/media/paths.py` | `object_path(store,key,generation) → Path`。键由存储层生成，示例 `matrices/k1/g1.zarr/`。只在受管位置内解析，拒绝绝对键、越界、链接及覆盖。不把用户名、素材名或位置路径编码入引用。 |
 
 同一实例内用正整数定位记录。库身份由根目录与库内身份共同确认。位置和引用只在所属实例解析，退出会话前转为值对象。存储层接收位置解析器，禁止自行打开业务写事务。
@@ -30,9 +30,9 @@
 |---|---|
 | `core/config/database.py` | `DatabaseSettings` 以端口、超时和连接预算替换 SQLite 配置。**P2-01** 首测保留 `max_connections=100` 基线，比较 10 连接方案。汇总读写池上限及溢出，预留管理、备份和保留槽。保持 `fsync`、`synchronous_commit` 开启。 |
 | `database/credentials.py` 新增 | **P0-01** `create(instance_id)`、`load(instance_id,role)`。分开生成管理和应用随机口令，按库保存在当前账户专属凭据文件中，限制访问权限，日志、命令行及工作流不含明文。丢失时停止开库，禁止降级。 |
-| `database/cluster.py` | `initialize(dir,tools,credentials)` 调用 [initdb](https://www.postgresql.org/docs/18/app-initdb.html) 指定 UTF8、`--auth=scram-sha-256`、`--pwfile`，受限临时文件用后即清。只监听 `127.0.0.1`。管理连接首次调用 `bootstrap(endpoint,credentials,instance_id)` 创建独立登录角色、应用库并调用 `schema.create_database` 建表授权。业务角色仅获所需库、表和序列权限，使用 [SCRAM](https://www.postgresql.org/docs/18/auth-password.html)。 |
+| `database/cluster.py` | `initialize(dir,tools,credentials)` 调用 [initdb](https://www.postgresql.org/docs/18/app-initdb.html) 指定 UTF8、`--auth=scram-sha-256`、`--pwprompt`，通过匿名管道输入口令，不写明文文件。只监听 `127.0.0.1`。管理连接首次调用 `bootstrap(endpoint,credentials,instance_id)` 创建独立登录角色、应用库。后续批次再调用 `schema.create_database` 建表授权。业务角色仅获所需库、表和序列权限，使用 [SCRAM](https://www.postgresql.org/docs/18/auth-password.html)。 |
 | 同上 | **P1-01** `start(dir,tools,settings) → handle`、`stop(handle)` 用 [pg_ctl](https://www.postgresql.org/docs/18/app-pg-ctl.html) 等待启停。绑定本次启动的可执行文件、数据目录身份、PID 和创建时间，停机前复核。超时先查状态，归属不明不接管、不杀进程。 |
-| `storage/initialization.py` | **P0-02** `prepare_root(layout) → (instance_id,created)` 使用当前用户可写目录，预检程序可执行及数据目录可写，不注册系统服务。持锁在同卷暂存初始化，停机状态下无覆盖发布。仅新库建表，残缺根不重建。 |
+| `storage/postgres.py` | **P0-02** `PostgresRuntime.open() → (instance_id, endpoint)` 新目录继承父目录权限，不改 ACL，不注册系统服务。持锁在同卷暂存初始化，停机后整体发布 `database/`。仅重做归属明确的未发布初始化，正式库异常不重建。 |
 | `services/environment.py` | `_check_home(current,target)` 调用 `validate_root(layout) → instance_id` 只读检查布局、身份及版本，不启动目标库。 |
 | `storage/runtime.py` | `StorageRuntime.open()` 持锁启动，核对目录、库身份及结构，关闭初始化管理连接，用应用角色装配服务后发布。失败逆序释放。`close_database()` 停止接单、排空请求、关闭连接池，确认自有实例停机再解锁。 |
 
@@ -85,7 +85,7 @@
 |---|---|
 | `tests/integration/database/` P0-01 | 无密码和错密码均被拒绝。应用账户可读写素材，不能建库、建角色或取得超级权限。 |
 | Manager 实机 P0-02 | 干净 Windows x64 标准账户在含中文和空格的路径安装 AstroPhoto，重启可用，离线重开成功。无需提权、手装数据库或填写凭据。 |
-| `tests/integration/storage/` P1-01 | 冲突端口、重复启动、错库及残留进程不误停、不覆盖。正常退出释放端口和进程。 |
+| `tests/integration/database/test_postgres_lifecycle.py` P1-01 | 冲突端口、重复启动、错库及残留进程不误停、不覆盖。正常退出释放端口和进程。 |
 | `tests/integration/database/` P2-01 | 同负载比较空闲私有内存、峰值连接数和等待时间。记录读写池上限及保留槽。并发读写及备份无超时且有收益再下调。 |
 | `tests/integration/database/` 事务 | 两会话持同一旧版本并发修改，仅一次成功。重复提交不多建成员，回滚零通知，成功每范围一次。检索包含中文、大小写、百分号及下划线，批量登记后顺序不变。 |
 | `tests/integration/storage/` 像素 | 已知和未知帧数两条路径均分批写入三帧 513×515 单通道 UInt16 覆盖零块与 65535，另用 RGB Float32 覆盖负数及大于一的值。重开后全图、第二帧和跨块区域 `(510,510,5,3)` 与输入逐值、逐通道对照。确认全零块可读，移走该块后仅访问其他块仍成功，命中缺块必须失败。 |

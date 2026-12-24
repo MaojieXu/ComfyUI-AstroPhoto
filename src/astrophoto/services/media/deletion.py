@@ -7,8 +7,8 @@ import hashlib
 from pydantic import MISSING
 from sqlalchemy import select
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models.assets import ManagedFile
 from ...database.models.media_operations import AssetOperation
 from ...database.repositories.assets import (
@@ -47,7 +47,7 @@ def deletion_impact(runtime: MediaRuntime, asset_id: int, *, caller_scope: Opera
     with runtime.database.read() as session:
         asset = get_asset(session, asset_id)
         if asset is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         state = _asset_deletion_state(runtime, session, asset)
     allowed = not state.blockers
     confirmation = runtime.assets.tokens.confirmation("asset_delete", (caller_scope, *_asset_deletion_scope(state))) if allowed else MISSING
@@ -83,7 +83,7 @@ def delete(
         existing = find_operation(session, "delete", caller_scope, data.idempotency_key)
         if existing is not None:
             if existing.request_digest != digest:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
             if not _queue_blocked(existing):
                 return _delete_receipt(existing)
 
@@ -92,7 +92,7 @@ def delete(
         existing = find_operation(tx.session, "delete", caller_scope, data.idempotency_key)
         if existing is not None:
             if existing.request_digest != digest:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
             operation_id = existing.id
             if _queue_blocked(existing):
                 update_operation(tx.session, operation_id, {"status": "queued", "phase": "queued", "error": None})
@@ -100,13 +100,13 @@ def delete(
         else:
             asset = get_asset(tx.session, asset_id)
             if asset is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if asset.row_version != data.expected_version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             state = _asset_deletion_state(runtime, tx.session, asset)
             if state.blockers:
                 raise AstroPhotoError(
-                    ErrorCode.REVISION_CONFLICT,
+                    ApplicationErrorCode.REVISION_CONFLICT,
                     details={"reason": "asset_delete_blocked", "blockers": list(state.blockers)},
                 )
             scope = (caller_scope, *_asset_deletion_scope(state))
@@ -179,7 +179,7 @@ def delete(
     with runtime.database.read() as session:
         operation = get_operation(session, operation_id)
         if operation is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return _delete_receipt(operation)
 
 
@@ -213,24 +213,24 @@ def _run_asset_delete(
     try:
         with runtime.runner.acquire_storage() as binding:
             if binding.instance_id != runtime.database.instance_id:
-                raise AstroPhotoError(ErrorCode.STORAGE_NOT_OPEN)
+                raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
             with runtime.database.read() as session:
                 operation = get_operation(session, operation_id)
                 asset = get_asset(session, asset_id)
                 if operation is None or operation.caller_scope != caller_scope or asset is None:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 if asset.row_version != expected_version:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 state = _asset_deletion_state(runtime, session, asset, exclude_operation_id=operation_id)
                 if state.blockers:
                     raise AstroPhotoError(
-                        ErrorCode.REVISION_CONFLICT,
+                        ApplicationErrorCode.REVISION_CONFLICT,
                         details={"reason": "asset_delete_blocked", "blockers": list(state.blockers)},
                     )
                 asset_name, media_type = asset.name, asset.media_type
                 confirmed = (operation.receipt or {}).get("confirmed_scope")
                 if confirmed != _request_digest({"scope": (caller_scope, *_asset_deletion_scope(state))}):
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "delete_plan_changed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "delete_plan_changed"})
                 expected_entries = dict(state.actual_entries)
                 operation_items = list(_all_items(runtime, session, operation_id))
                 item_indices = {item.file_id: item.item_index for item in operation_items if item.file_id is not None}
@@ -240,7 +240,7 @@ def _run_asset_delete(
                     None,
                 )
             if media_type is None or asset_name is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if state.directory_present:
                 stage_key = stage_key or runtime.files.new_asset_removal_stage_key(operation_id)
                 _update_item(
@@ -264,18 +264,18 @@ def _run_asset_delete(
                 operation = get_operation(tx.session, operation_id)
                 asset = get_asset(tx.session, asset_id)
                 if operation is None or asset is None or operation.caller_scope != caller_scope:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 if asset.row_version != expected_version or asset.name != asset_name or asset.media_type != media_type:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 state_after_move = _asset_deletion_state(runtime, tx.session, asset, exclude_operation_id=operation_id)
                 if state_after_move.blockers:
                     raise AstroPhotoError(
-                        ErrorCode.REVISION_CONFLICT,
+                        ApplicationErrorCode.REVISION_CONFLICT,
                         details={"reason": "asset_delete_blocked", "blockers": list(state_after_move.blockers)},
                     )
                 planned_results = tuple(int(value) for value in (operation.receipt or {}).get("affected_result_ids", []))
                 if state_after_move.affected_results != planned_results or state_after_move.references != state.references:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "asset_references_changed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_references_changed"})
                 current_rows = list(
                     tx.session.scalars(
                         select(ManagedFile).where(ManagedFile.asset_id == asset_id).order_by(ManagedFile.position, ManagedFile.id)
@@ -283,12 +283,12 @@ def _run_asset_delete(
                 )
                 current_recorded = {row.stored_filename: FileIdentity(**row.registered_fingerprint) for row in current_rows}
                 if current_recorded != {item.stored_filename: item.expected for item in state.files if item.expected is not None}:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_records_changed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_records_changed"})
                 mark_source_deleted(tx.session, asset_id)
                 for row in current_rows:
                     item_index = item_indices.get(row.id)
                     if item_index is None:
-                        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "delete_plan_changed"})
+                        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "delete_plan_changed"})
                     update_operation_item(tx.session, operation_id, item_index, {"stage": "committed"})
                 tx.session.delete(asset)
                 receipt = dict(operation.receipt or {})
@@ -323,12 +323,12 @@ def _run_asset_delete(
                 cleanup_pending=cleanup_pending,
             )
     except AstroPhotoError as exc:
-        if staged is not None and not database_committed and exc.code != ErrorCode.WRITE_UNCONFIRMED:
+        if staged is not None and not database_committed and exc.code != ApplicationErrorCode.WRITE_UNCONFIRMED:
             try:
                 media_deletions.restore_asset_removal(runtime.files, staged)
             except Exception:
                 _mark_cleanup_pending(runtime, operation_id)
-        if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        if exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
         elif database_committed:
             _mark_cleanup_pending(runtime, operation_id)

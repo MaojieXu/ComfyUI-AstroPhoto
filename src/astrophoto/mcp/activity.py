@@ -3,17 +3,22 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Lock
 
 from fastmcp.server.middleware import Middleware
 
-from ..core.config.mcp import ACTIVITY_DEBOUNCE_SECONDS, MAX_CLIENTS, RETENTION
 from ..schemas.status import ClientActivity
+
+MCP_ACTIVITY_RETENTION = timedelta(minutes=30)
+MAX_DISPLAY_CLIENTS = 10
+ACTIVITY_DEBOUNCE_SECONDS = 0.25
 
 
 @dataclass
 class _Activity:
+    """Track concurrent calls and the last observation of one display name."""
+
     last_seen: datetime
     calls: int = 0
 
@@ -29,8 +34,9 @@ class ClientActivities(Middleware):
         self._pending: asyncio.TimerHandle | None = None
 
     def _prune(self, now: datetime) -> None:
+        """Expire idle display groups without losing live calls."""
         for name, item in list(self._recent.items()):
-            if not item.calls and now - item.last_seen >= RETENTION:
+            if not item.calls and now - item.last_seen >= MCP_ACTIVITY_RETENTION:
                 del self._recent[name]
 
     def snapshot(self) -> list[ClientActivity]:
@@ -53,7 +59,18 @@ class ClientActivities(Middleware):
         if self.notify and not self._closed:
             self.notify()
 
+    def _reserve_client_slot(self) -> bool:
+        """Evict the oldest idle group when the locked display list is full."""
+        if len(self._recent) < MAX_DISPLAY_CLIENTS:
+            return True
+        for name, item in self._recent.items():
+            if not item.calls:
+                del self._recent[name]
+                return True
+        return False
+
     def _update(self, name: str | None, delta: int) -> bool:
+        """Count one transition and coalesce notifications on the host loop."""
         with self._lock:
             if self._closed:
                 return False
@@ -61,15 +78,8 @@ class ClientActivities(Middleware):
             self._prune(now)
             item = self._recent.pop(name, None)
             if item is None:
-                if delta < 0:
+                if delta < 0 or not self._reserve_client_slot():
                     return False
-                if len(self._recent) >= MAX_CLIENTS:
-                    for key, previous in self._recent.items():
-                        if not previous.calls:
-                            del self._recent[key]
-                            break
-                    else:
-                        return False
                 item = _Activity(now)
             item.calls += delta
             item.last_seen = now

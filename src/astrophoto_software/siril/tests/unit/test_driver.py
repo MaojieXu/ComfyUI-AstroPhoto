@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto_software.siril import driver, session
+from astrophoto_software.siril.adapter import driver, session
 
 
 class _Cancelled(Exception):
@@ -22,7 +22,7 @@ class _Cancelled(Exception):
 
 @pytest.mark.parametrize("code", [32, 5])
 def test_workspace_retries_only_sharing_violations(tmp_path, monkeypatch, code):
-    from astrophoto_software.siril import workspace
+    from astrophoto_software.siril.adapter import workspace
 
     original = shutil.rmtree
     attempts = []

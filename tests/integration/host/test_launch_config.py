@@ -1,6 +1,7 @@
 """Exercise the development launcher without opening a port or starting ComfyUI."""
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -17,7 +18,17 @@ def launch(pytestconfig, command):
     )
 
 
-def test_mcp_port_priority(pytestconfig):
+def test_mcp_port_priority(pytestconfig, tmp_path, monkeypatch):
+    """Resolve the effective port without promoting the saved preference to an override."""
+    launcher = tmp_path / "scripts/start_astrophoto_dev_host.ps1"
+    launcher.parent.mkdir()
+    shutil.copyfile(pytestconfig.rootpath / "scripts" / launcher.name, launcher)
+    (tmp_path / "src").mkdir()
+    home = tmp_path / ".artifact/dev-home/.astrophoto"
+    home.mkdir(parents=True)
+    monkeypatch.setenv("PYTHONPATH", str(pytestconfig.rootpath / "src"))
+    monkeypatch.setenv("TEST_LAUNCHER", str(launcher))
+    monkeypatch.setenv("TEST_PREFS", str(home / "preferences.toml"))
     result = launch(
         pytestconfig,
         r"""
@@ -26,15 +37,17 @@ def test_mcp_port_priority(pytestconfig):
         function Get-CimInstance {}
         function Start-Process {
             if ($args -contains 'pnpm.cmd') { return }
-            Write-Host "Port $env:ASTROPHOTO_MCP_PORT"
+            Write-Host "Port $McpPort override=[$env:ASTROPHOTO_MCP_PORT]"
             throw 'Mock host launch'
         }
         function Invoke-TestLaunch {
-            try { & ./scripts/start_astrophoto_dev_host.ps1 -Python $env:TEST_PYTHON -HostRoot $PWD.Path @args }
+            try { & $env:TEST_LAUNCHER -Python $env:TEST_PYTHON -HostRoot $PWD.Path @args }
             catch { if ($_.Exception.Message -ne 'Mock host launch') { throw } }
         }
         $env:ASTROPHOTO_DATA_HOME = 'original'
         $env:ASTROPHOTO_MCP_PORT = $null
+        Invoke-TestLaunch
+        Set-Content -LiteralPath $env:TEST_PREFS -Encoding ascii -Value '[mcp]', 'port = 18764'
         Invoke-TestLaunch
         $env:ASTROPHOTO_MCP_PORT = '18765'
         Invoke-TestLaunch
@@ -43,8 +56,8 @@ def test_mcp_port_priority(pytestconfig):
         """,
     )
     assert result.returncode == 0, result.stderr
-    for port in (8765, 18765, 18766):
-        assert f"Port {port}".encode() in result.stdout
+    for port, override in ((8765, ""), (18764, ""), (18765, "18765"), (18766, "18766")):
+        assert f"Port {port} override=[{override}]".encode() in result.stdout
 
 
 @pytest.mark.parametrize("scenario", ["reuse", "partial", "split", "foreign"])

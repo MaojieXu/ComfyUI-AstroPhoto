@@ -7,7 +7,7 @@ from astrophoto.api.middleware.security import AccessPolicy, BrowserTarget
 from astrophoto.api.request import JsonInput
 from astrophoto.api.router import JsonRoute
 from astrophoto.app import Application
-from astrophoto.core.config.http import DEFAULT_JSON_LIMIT
+from astrophoto.core.constants import DEFAULT_JSON_LIMIT_BYTES
 from astrophoto.mcp.discovery import Catalog, Operation
 from astrophoto.schemas.common import Empty
 
@@ -35,7 +35,7 @@ def probe_routes() -> list[JsonRoute]:
             response_model=Record,
             body_model=model,
             body_required=model is not None,
-            body_limit=0 if model is None else DEFAULT_JSON_LIMIT,
+            body_limit=0 if model is None else DEFAULT_JSON_LIMIT_BYTES,
         )
         for method, action, model in (("GET", _get, None), ("PATCH", _set, ProbeUpdate))
     ]

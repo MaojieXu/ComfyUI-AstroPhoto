@@ -88,7 +88,7 @@ pnpm build
 
 ### 隔离测试
 
-测试宿主必须使用独立端口与数据根。测试专属构建只用于自动化和 Probe 联调，不能覆盖常规 js 产物。核对目标脚本和真实服务地址后再执行，见[宿主验证](../../docs/testing.md#真实宿主验证)。
+测试宿主必须使用独立端口与数据根。测试专属构建只用于自动化和 Probe 联调，不能覆盖常规 js 产物。核对目标脚本和真实服务地址后再执行，见[宿主验证](../../docs/testing/host.md#真实宿主验证)。
 
 ## 7. 常见问题
 
@@ -105,4 +105,4 @@ pnpm build
 | Chromium 首次运行意外重载 | 查看首条 Vite 依赖优化日志，核对 `vitest.config.mts` 的 `optimizeDeps.entries` 和 `include`。修复后冷启动复测受影响用例，不能仅凭第二次通过判断已解决。 |
 | 控件样式缺失 | 检查 `assets/main.css` 是否成功加载，再核对宿主实际提供的样式和主题变量 |
 | 宿主提示依赖版本不匹配 | 对照宿主 `requirements.txt` 检查启动实例使用的 Python 环境 |
-| 素材或设备数据不符 | 从启动环境核对 `ASTROPHOTO_DATA_HOME`。通过 `/astrophoto/v1/status` 检查 `storage.status`，就绪时将 `storage.instance_id` 与目标根 `config/identity.json` 的 `instance_id` 比对。状态接口不公开数据根路径。 |
+| 素材或设备数据不符 | 从启动环境核对 `ASTROPHOTO_DATA_HOME`。通过 `/astrophoto/v1/status` 检查 `storage.status`，就绪时将 `storage.instance_id` 与目标根 `database/identity.json` 的 `instance_id` 比对。状态接口不公开数据根路径。 |

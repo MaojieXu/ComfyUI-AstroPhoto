@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
-from ...core.paths import checked_path
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
+from ...core.filesystem.paths import resolve_checked_path
 from ...database.models.assets import ManagedFile
 from ...database.repositories.assets import (
     OperationCreate,
@@ -66,7 +66,7 @@ def _validate_layout(expected: dict[str, object], facts: decoding.MediaFacts, *,
     if video and preview and actual["frame_count"] == 0:
         actual["frame_count"] = expected["frame_count"]
     if None in expected.values() or actual != expected:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "repair_source_layout_mismatch"})
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_layout_mismatch"})
 
 
 def _impact(state: _AssetDeletionState, missing: tuple[int, ...] | None = None) -> str:
@@ -86,11 +86,11 @@ def repair_file(
     *,
     caller_scope: OperationCallerScope = "workbench",
 ) -> RepairPreview | AcceptedOperation:
-    source = checked_path(Path(data.source.paths[0]))
+    source = resolve_checked_path(Path(data.source.paths[0]))
     if not source.is_file():
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "repair_source_unavailable"})
-    if source.is_relative_to(checked_path(runtime.files.layout.root)):
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "repair_source_inside_storage"})
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_unavailable"})
+    if source.is_relative_to(resolve_checked_path(runtime.files.layout.root)):
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_inside_storage"})
     source_fingerprint = media_reading.source_fingerprint(source)
     digest = _request_digest(
         {
@@ -106,19 +106,19 @@ def repair_file(
             existing = find_operation(session, "repair", caller_scope, data.idempotency_key)
             if existing is not None:
                 if existing.request_digest != digest:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
                 if not _queue_blocked(existing):
                     return AcceptedOperation(operation_id=existing.id, kind="repair", status=existing.status)
         asset = get_asset(session, asset_id)
         row = get_file(session, asset_id, file_id)
         if asset is None or row is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if asset.row_version != data.expected_version:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         state = _asset_deletion_state(runtime, session, asset)
         if state.blockers or file_id not in state.missing_file_ids:
             raise AstroPhotoError(
-                ErrorCode.REVISION_CONFLICT,
+                ApplicationErrorCode.REVISION_CONFLICT,
                 details={"reason": "repair_target_not_missing", "blockers": list(state.blockers)},
             )
         asset_name = asset.name
@@ -132,10 +132,10 @@ def repair_file(
         runtime.assets.tokens.verify_confirmation("repair", scope, data.confirmation)
     probe = decoding.probe(source, media_type)
     if not probe.supported or probe.facts is None or probe.internal_format != file_format:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "repair_source_incompatible"})
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_incompatible"})
     _validate_layout(expected, probe.facts, video=media_type == "video", preview=True)
     if media_reading.source_fingerprint(source) != source_fingerprint:
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "repair_source_changed"})
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_source_changed"})
     if data.confirmation is None:
         return RepairPreview(
             asset_id=asset_id,
@@ -155,16 +155,16 @@ def repair_file(
         existing = find_operation(tx.session, "repair", caller_scope, data.idempotency_key)
         if existing is not None:
             if existing.request_digest != digest:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
             if not _queue_blocked(existing):
                 return AcceptedOperation(operation_id=existing.id, kind="repair", status=existing.status)
         asset = get_asset(tx.session, asset_id)
         row = get_file(tx.session, asset_id, file_id)
         if asset is None or row is None or asset.row_version != data.expected_version:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         current = _asset_deletion_state(runtime, tx.session, asset)
         if current != state:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_not_missing"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_not_missing"})
         operation = (
             existing
             if existing is not None
@@ -234,20 +234,20 @@ def _run_repair(
     try:
         with runtime.runner.acquire_storage() as binding:
             if binding.instance_id != runtime.database.instance_id:
-                raise AstroPhotoError(ErrorCode.STORAGE_NOT_OPEN)
+                raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
             if source is None:
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "repair_source_reselection_required"})
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_reselection_required"})
             source_path, source_fingerprint = source
             with runtime.database.read() as session:
                 operation = get_operation(session, operation_id)
                 asset = get_asset(session, asset_id)
                 row = get_file(session, asset_id, file_id)
                 if operation is None or operation.caller_scope != caller_scope or asset is None or row is None:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 item_page = list_operation_items(session, operation_id, limit=2)
                 item = item_page.items[0] if item_page.items else None
                 if item is None or not item.intent:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 expected_version = int(item.intent["expected_version"])
                 expected = item.intent["layout"]
                 impact = item.intent["impact"]
@@ -255,10 +255,10 @@ def _run_repair(
                 media_type = item.intent["media_type"]
                 stored_filename = str(item.intent["stored_filename"])
                 if asset.row_version != expected_version:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 state = _asset_deletion_state(runtime, session, asset, exclude_operation_id=operation_id)
                 if state.blockers or file_id not in state.missing_file_ids or _impact(state) != impact:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_not_missing"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_not_missing"})
                 stage_key = str(item.intent["stage_key"]) if item.intent.get("stage_key") else None
 
             stage_key = stage_key or runtime.files.new_operation_stage_key(operation_id, 0)
@@ -308,7 +308,7 @@ def _run_repair(
             database_committed = True
             _finish_management_operation(runtime, operation_id, status="completed", result=receipt)
     except Exception as exc:
-        if isinstance(exc, AstroPhotoError) and exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        if isinstance(exc, AstroPhotoError) and exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
             return
         if database_committed:
@@ -346,7 +346,7 @@ def _commit_repair(runtime: MediaRuntime, operation_id: int, asset_id: int, file
         page = list_operation_items(tx.session, operation_id, limit=2)
         item = page.items[0] if page.items else None
         if operation is None or asset is None or row is None or item is None or not item.intent or item.file_id != file_id:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         intent = item.intent
         if (
             asset.row_version != intent["expected_version"]
@@ -355,7 +355,7 @@ def _commit_repair(runtime: MediaRuntime, operation_id: int, asset_id: int, file
             or identity.as_json() != intent["staged_fingerprint"]
             or item.stage not in ("staged", "published")
         ):
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         # Verify the entire directory against the proposed registration in this transaction.
         row.registered_fingerprint = identity.as_json()
         row.size_bytes = identity.size_bytes
@@ -365,7 +365,7 @@ def _commit_repair(runtime: MediaRuntime, operation_id: int, asset_id: int, file
         state = _asset_deletion_state(runtime, tx.session, asset, exclude_operation_id=operation_id)
         missing = (*state.missing_file_ids, file_id)
         if state.blockers or file_id in state.missing_file_ids or _impact(state, missing) != intent["impact"]:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_changed"})
         asset.row_version += 1
         receipt = {
             "asset_id": asset_id,
@@ -388,7 +388,7 @@ def _rollback_published_repair(runtime: MediaRuntime, operation_id: int, publish
         page = list_operation_items(session, operation_id, limit=2)
         item = page.items[0] if page.items else None
         if item is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         cleanup_key = (item.intent or {}).get("cleanup_stage_key")
     if not isinstance(cleanup_key, str):
         cleanup_key = runtime.files.new_operation_stage_key(operation_id, 0)

@@ -121,13 +121,14 @@ PixelCoordinate = Annotated[int, Field(ge=0, le=9_007_199_254_740_991)]
 
 
 class NodeRenderRequest(InputModel):
+    """Describe a request to render an existing node result."""
+
     level: Annotated[int, Field(ge=0, le=6)] = 0
     viewport: Annotated[list[PixelCoordinate], Field(min_length=2, max_length=4)] | None = None
     source: NodeResultReference
     baseline: NodeResultReference | None = None
     mode: Literal["none", "normal", "strong"]
     linked: bool
-
 
     @model_validator(mode="after")
     def same_canvas(self) -> Self:

@@ -9,9 +9,9 @@ import pytest
 from astropy.io import fits
 from sqlalchemy import select
 
-from astrophoto.core.config.media import MediaSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.config.system import RuntimeMediaSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import AssetOperationItem, ManagedFile
 from astrophoto.schemas.media import HostDirectorySource, HostPathsSource, MediaImportInput
 from astrophoto.services.media.imports.commit import commit
@@ -23,7 +23,7 @@ from astrophoto.storage.media import directories, identity, publication, staging
 
 
 def schedule(make_media, tmp_path, kind="sequence", count=5):
-    media, runner = make_media(MediaSettings(import_checkpoint_files=2, conversion_workers=2))
+    media, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=2, conversion_workers=2))
     folder = tmp_path / "sky"
     folder.mkdir()
     for i in range(count):
@@ -70,7 +70,7 @@ def test_import_without_content_digest_and_durable_manifest(make_media, tmp_path
 def test_independent_image_batch_checks_each_read_once_and_batches_commits(make_media, tmp_path, monkeypatch):
     from astrophoto.storage.media import reading
 
-    media, runner = make_media(MediaSettings(import_checkpoint_files=4, conversion_workers=4))
+    media, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=4, conversion_workers=4))
     folder = tmp_path / "batch"
     folder.mkdir()
     for index in range(10):
@@ -97,7 +97,7 @@ def test_independent_image_batch_checks_each_read_once_and_batches_commits(make_
 def test_sequence_rejects_inaccessible_second_parent(make_media, tmp_path, monkeypatch):
     from astrophoto.storage.media import reading
 
-    media, runner = make_media(MediaSettings())
+    media, runner = make_media(RuntimeMediaSettings())
     paths = [tmp_path / "a" / "p0.fit", tmp_path / "b" / "p1.fit"]
     for path in paths:
         path.parent.mkdir()
@@ -181,14 +181,14 @@ def test_replacement_blocks_registration_and_remains_in_place(make_media, tmp_pa
     replacement = tmp_path / "replacement"
     replacement.write_bytes(b"belongs to user")
     if after_move:
-        original = directories.rename_noreplace
+        original = directories.rename_without_replacement
 
         def move(src, dst):
             original(src, dst)
             if replacement.exists():
                 replacement.replace(dst / "p0.fits")
 
-        monkeypatch.setattr(directories, "rename_noreplace", move)
+        monkeypatch.setattr(directories, "rename_without_replacement", move)
     else:
         original = publication.publish_asset_stage
 
@@ -221,7 +221,7 @@ def test_retry_preview_cannot_be_committed_as_a_new_import(make_media, tmp_path)
     assert plan.allowed
     with pytest.raises(AstroPhotoError) as exc:
         commit(media, plan.preview_id, "ordinary-commit")
-    assert exc.value.code == ErrorCode.INVALID_REQUEST
+    assert exc.value.code == ApplicationErrorCode.INVALID_REQUEST
     assert exc.value.details["reason"] == "retry_plan_requires_retry"
 
 

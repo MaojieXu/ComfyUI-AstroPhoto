@@ -4,14 +4,14 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.core.config.cache import CacheSettings
-from astrophoto.node_sdk import NodeContext, register
+from astrophoto.core.config.system import RuntimeCacheSettings
+from astrophoto.nodes import NodeContext, register
 from astrophoto.services.nodes.execution import execute_node
 from astrophoto.services.nodes.results import NodeResults, SourceFile
 from astrophoto.storage.media.reading import source_fingerprint
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-from astrophoto_software.basic_nodes.nodes.detail import gaussian_denoise
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
+from astrophoto_software.basic_nodes.nodes.detail import gaussian_denoise
 from astrophoto_software.basic_nodes.nodes.pixel_math import merge_rgb, pixel_math, split_rgb
 from astrophoto_software.basic_nodes.nodes.stretch import auto_stretch, linear_stretch
 
@@ -78,7 +78,7 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(tmp_path, mon
     path = tmp_path / "source.fits"
     fits.writeto(path, pixels, fits.Header({"ROWORDER": "TOP-DOWN"}))
     identity = source_fingerprint(path)
-    results = NodeResults(CacheSettings(minimum_free_bytes=0))
+    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
     for node, kind in (("1", "source"), ("2", entry.node.node_id), ("3", entry.node.node_id)):
         root = tmp_path / node
         root.mkdir()

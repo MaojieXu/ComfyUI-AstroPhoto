@@ -2,7 +2,7 @@ import asyncio
 
 from fastmcp import Client
 from pydantic import ValidationError
-from tests.support.equipment import application
+from tests.support.application import application
 from tests.support.mcp import category_definitions
 
 from astrophoto.mcp.operations.media import FlatMediaImportInput, OperationResult

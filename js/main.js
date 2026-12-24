@@ -30546,6 +30546,19 @@ var PP = ["aria-label"], FP = {
 	envOpen: "Open data folder",
 	envDisk: "Free / total space",
 	envAssets: "Registered media",
+	envMediaPath: "Media location",
+	envDatabase: "Active database",
+	envDatabaseSize: "Database size",
+	envOnline: "Available",
+	envUnavailable: "Unavailable",
+	envDisconnected: "Not connected",
+	envZarrUsage: "Zarr size / compression ratio",
+	envDependencies: "Storage dependency checks",
+	envChecksUnavailable: "The host has not provided storage diagnostics.",
+	envDependency_ready: "Passed",
+	envDependency_missing: "Missing",
+	envDependency_incompatible: "Version mismatch",
+	envDependency_broken: "Import or file check failed",
 	envExternal: "Managed at startup",
 	envNextPath: "Data folder after restart",
 	envPerformance: "Import performance",
@@ -30573,7 +30586,7 @@ var PP = ["aria-label"], FP = {
 	envConfirm: "After restart, media and devices will use {to} instead of {from}. Your original library stays in place. No files will be migrated. Save?",
 	envRestart: "Saved. Restart ComfyUI to apply startup changes.",
 	envSaved: "Environment saved",
-	envInvalidPort: "Enter an integer from 1 to 65535.",
+	envInvalidPort: "Enter an integer from {min} to {max}.",
 	envConflict: "Settings changed. Reload before editing.",
 	envFailure: "Could not read or save settings. Check the folder and port.",
 	envReload: "Reload",
@@ -30786,7 +30799,6 @@ var PP = ["aria-label"], FP = {
 	unspecified: "Unspecified",
 	cancelEdit: "Cancel",
 	save: "Save",
-	saving: "Saving…",
 	fieldRequired: "This field is required",
 	duplicateName: "This device name is already in use",
 	invalidField: "Check this value",
@@ -31100,6 +31112,7 @@ var PP = ["aria-label"], FP = {
 	role_intermediate: "Intermediate",
 	role_result: "Result",
 	role_unknown: "Unknown",
+	saving: "Saving…",
 	settings: "Settings",
 	connect: "Connect AI",
 	copied: "Address copied",
@@ -31280,6 +31293,19 @@ var PP = ["aria-label"], FP = {
 	envOpen: "打开数据目录",
 	envDisk: "可用空间 / 总容量",
 	envAssets: "已登记素材",
+	envMediaPath: "素材存储位置",
+	envDatabase: "当前数据库",
+	envDatabaseSize: "数据库占用",
+	envOnline: "可用",
+	envUnavailable: "不可用",
+	envDisconnected: "未接入",
+	envZarrUsage: "Zarr 占用 / 压缩率",
+	envDependencies: "存储依赖检查",
+	envChecksUnavailable: "当前宿主未提供存储诊断信息。",
+	envDependency_ready: "检查通过",
+	envDependency_missing: "缺失",
+	envDependency_incompatible: "版本不匹配",
+	envDependency_broken: "加载或文件检查失败",
 	envExternal: "由启动配置管理",
 	envNextPath: "下次启动的数据目录",
 	envPerformance: "导入性能",
@@ -31307,7 +31333,7 @@ var PP = ["aria-label"], FP = {
 	envConfirm: "当前目录 {from}。重启后将使用 {to} 中的素材和设备。原库保留，不会自动迁移。确认保存？",
 	envRestart: "已保存，重启 ComfyUI 后生效",
 	envSaved: "已保存环境配置",
-	envInvalidPort: "请输入 1 至 65535 之间的整数。",
+	envInvalidPort: "请输入 {min} 至 {max} 之间的整数。",
 	envConflict: "配置已变更，请重新读取后再修改。",
 	envFailure: "无法读取或保存环境配置，请检查目录和端口。",
 	envReload: "重新读取",
@@ -31520,7 +31546,6 @@ var PP = ["aria-label"], FP = {
 	unspecified: "未指定",
 	cancelEdit: "取消",
 	save: "保存",
-	saving: "正在保存…",
 	fieldRequired: "请填写此项",
 	duplicateName: "设备名称已存在，请使用其他名称",
 	invalidField: "请检查此项的值",
@@ -31834,6 +31859,7 @@ var PP = ["aria-label"], FP = {
 	role_intermediate: "中间结果",
 	role_result: "处理结果",
 	role_unknown: "未知",
+	saving: "正在保存…",
 	settings: "设置",
 	connect: "连接 AI",
 	copied: "地址已复制",
@@ -32696,46 +32722,6 @@ var LF = {
 				tooltip: "图像高度，单位为像素。"
 			}
 		}
-	},
-	AstroPhotoSirilAutoStretch: {
-		display_name: "Siril 自动拉伸",
-		description: "使用已配置的 Siril CLI 自动拉伸 FITS 图像。",
-		inputs: {
-			image: { name: "图像" },
-			shadowsclip: {
-				name: "暗部截断",
-				tooltip: "从主直方图峰值起按 sigma 单位计算的暗部截断点。"
-			},
-			targetbg: {
-				name: "目标背景",
-				tooltip: "拉伸后的目标背景亮度。"
-			},
-			linked: {
-				name: "联动通道",
-				tooltip: "所有颜色通道使用相同的拉伸参数。"
-			}
-		},
-		outputs: { 0: { name: "结果" } }
-	},
-	AstroPhotoSirilAutoStretchBatch: {
-		display_name: "批量Siril 自动拉伸",
-		description: "使用已配置的 Siril CLI 自动拉伸 FITS 图像。",
-		inputs: {
-			image: { name: "图像" },
-			shadowsclip: {
-				name: "暗部截断",
-				tooltip: "从主直方图峰值起按 sigma 单位计算的暗部截断点。"
-			},
-			targetbg: {
-				name: "目标背景",
-				tooltip: "拉伸后的目标背景亮度。"
-			},
-			linked: {
-				name: "联动通道",
-				tooltip: "所有颜色通道使用相同的拉伸参数。"
-			}
-		},
-		outputs: { 0: { name: "结果" } }
 	},
 	AstroPhotoImageCalibrationV2: {
 		display_name: "图像校准",
@@ -33704,23 +33690,23 @@ var LF = {
 	},
 	AstroPhotoSirilImageAutoStretch: {
 		display_name: "Siril 自动拉伸",
-		description: "使用 Siril 自动拉伸全分辨率图像。",
+		description: "根据图像的亮度分布自动设置黑场和中间调，使线性图像中的微弱结构更容易辨认。拉伸会改变传给下游节点的像素值。预览默认不再额外拉伸。",
 		inputs: {
 			image: { name: "图像" },
 			shadowsclip: {
 				name: "暗部截断",
-				tooltip: "从主直方图峰值起按 sigma 单位计算的暗部截断点。"
+				tooltip: "以直方图主峰为参考，用标准差（σ）表示黑场偏移。负值表示黑场位于主峰的暗侧。增大数值会提高截断阈值，更多低亮度像素可能变成纯黑。星系外围、暗淡星云和背景噪声可能处在相近的亮度范围，单靠截断很难把它们分开。"
 			},
 			targetbg: {
 				name: "目标背景",
-				tooltip: "拉伸后的目标背景亮度。"
+				tooltip: "用 0 到 1 的归一化亮度指定背景目标。Siril 据此调整中间调映射。该值表示背景的亮度目标，不代表整幅图像的平均亮度。提高目标值可让暗淡星云和星系光晕更容易辨认，同时也会显露背景梯度、噪声和校准残差。降低目标值可突出亮部，但微弱结构会更难看清。"
 			},
 			linked: {
 				name: "联动通道",
-				tooltip: "所有颜色通道使用相同的拉伸参数。"
+				tooltip: "联动拉伸让红、绿、蓝通道使用同一变换，有助于维持已有的色彩平衡。关闭后，Siril 根据各通道自身的亮度分布分别计算拉伸曲线，可能减轻可见的背景偏色，也可能改变恒星和星云的颜色。独立拉伸不能替代颜色校准。单通道灰度图没有需要联动的其他颜色通道。"
 			}
 		},
-		outputs: { 0: { name: "结果" } }
+		outputs: { 0: { name: "拉伸结果" } }
 	}
 }, RF = /* @__PURE__ */ new WeakMap(), zF = /* @__PURE__ */ new WeakSet(), BF = LF;
 function VF(e) {
@@ -34875,7 +34861,7 @@ var jI = {
 			e.impact.references.length ? (W(), G(U, { key: 1 }, [q("p", null, F(L(n)("results", { count: e.impact.references.length })), 1), q("ul", null, [(W(!0), G(U, null, V(e.impact.references, (e) => (W(), G("li", { key: e.id }, F(e.name) + " · #" + F(e.id), 1))), 128))])], 64)) : X("", !0)
 		], 64));
 	}
-}), [["__scopeId", "data-v-5bde82c4"]]), NI = ["aria-label"], PI = {
+}), [["__scopeId", "data-v-5168434e"]]), NI = ["aria-label"], PI = {
 	key: 0,
 	class: "frame-content"
 }, FI = { class: "ap-heading" }, II = {
@@ -44614,18 +44600,48 @@ function AW(e) {
 		pixel_limit: l
 	};
 }
-function jW(e) {
-	if (!r(e) || !r(e.storage)) throw TypeError("Invalid environment");
+var jW = [
+	"ready",
+	"missing",
+	"incompatible",
+	"broken"
+];
+function MW(e) {
+	return r(e) && typeof e.name == "string" && jW.some((t) => t === e.status) && (e.version === void 0 || typeof e.version == "string");
+}
+function NW(e) {
+	if (!r(e)) throw TypeError("Invalid storage diagnostics");
+	let { database: t, available: n, version: i, database_bytes: a, media_path: o, dependencies: s, postgres_connected: c, zarr_connected: l } = e;
+	if (t !== "PostgreSQL" || typeof n != "boolean" || i !== void 0 && typeof i != "string" || n && !i || o !== void 0 && typeof o != "string" || a !== void 0 && (typeof a != "number" || !Number.isSafeInteger(a) || a < 0) || c !== n || l !== !1 || !Array.isArray(s) || !s.length || !s.every(MW)) throw TypeError("Invalid storage diagnostics");
 	return {
-		...AW(e),
-		storage: e.storage
+		database: t,
+		available: n,
+		version: i,
+		database_bytes: a,
+		media_path: o,
+		dependencies: s
 	};
 }
-function MW(e, t) {
+function PW(e) {
+	if (!r(e) || !r(e.storage)) throw TypeError("Invalid environment");
+	let t = r(e.preference_schema) ? e.preference_schema.mcp_port : void 0;
+	if (!r(t) || typeof t.minimum != "number" || typeof t.maximum != "number" || !Number.isSafeInteger(t.minimum) || !Number.isSafeInteger(t.maximum) || t.minimum > t.maximum) throw TypeError("Invalid MCP port limits");
+	let n = {
+		min: t.minimum,
+		max: t.maximum
+	}, i = e.diagnostics === void 0 ? void 0 : NW(e.diagnostics);
+	return {
+		...AW(e),
+		storage: e.storage,
+		diagnostics: i,
+		portLimits: n
+	};
+}
+function FW(e, t) {
 	return e.endsWith("_bytes") ? OI(t) : e === "hover_delay_ms" ? t + " ms" : String(t);
 }
 // src/features/settings/EnvironmentPage.vue?vue&type=script&setup=true&lang.ts
-var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW = { key: 0 }, IW = { class: "ap-tools" }, LW = { key: 0 }, RW = /*#__PURE__*/ mC(/* @__PURE__ */ B({
+var IW = { class: "ap-panel environment" }, LW = { class: "ap-scroll-body" }, RW = { key: 0 }, zW = { class: "ap-tools" }, BW = { key: 0 }, VW = { key: 0 }, HW = /*#__PURE__*/ mC(/* @__PURE__ */ B({
 	__name: "EnvironmentPage",
 	props: { owner: {} },
 	emits: ["cancel", "back"],
@@ -44636,13 +44652,40 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 		}, {
 			title: "envPreview",
 			fields: CW
-		}], _ = (e) => typeof e == "number" ? OI(e) : "—", v = Q(() => !!d.value && u.value?.sources.mcp_port !== "external" && (!Number.isInteger(d.value.mcp_port) || d.value.mcp_port < 1 || d.value.mcp_port > 65535));
-		async function y() {
+		}], _ = (e) => typeof e == "number" ? OI(e) : "—", v = Q(() => {
+			let e = u.value;
+			if (!e) return [];
+			let { storage: t, diagnostics: n } = e, r = [{
+				label: a("envDisk"),
+				value: _(t.free) + " / " + _(t.total)
+			}, {
+				label: a("envAssets"),
+				value: _(t.registered)
+			}];
+			return n && r.push({
+				label: a("envMediaPath"),
+				value: n.media_path ?? "—"
+			}, {
+				label: a("envDatabase"),
+				value: n.available ? n.database + " " + n.version + " · " + a("envOnline") : a("envUnavailable")
+			}, {
+				label: a("envDatabaseSize"),
+				value: _(n.database_bytes)
+			}, {
+				label: a("envZarrUsage"),
+				value: a("envDisconnected")
+			}), r;
+		}), y = Q(() => {
+			if (!d.value || !u.value || u.value.sources.mcp_port === "external") return !1;
+			let { min: e, max: t } = u.value.portLimits, n = d.value.mcp_port;
+			return !Number.isInteger(n) || n < e || n > t;
+		});
+		async function b() {
 			return !f.value && (!h.value.length || !!await o?.(a("environment"), a("envDiscard")));
 		}
-		r({ canLeave: y });
-		let b;
-		function x(e) {
+		r({ canLeave: b });
+		let x;
+		function S(e) {
 			u.value = e, d.value = { ...e.values };
 			let { hover_enabled: t, node_auto_preview: n, hover_delay_ms: r, max_edge: a } = e.values;
 			i.owner.applyPreview({
@@ -44653,17 +44696,17 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				max_edge: a
 			});
 		}
-		async function S() {
-			if (await y()) {
+		async function C() {
+			if (await b()) {
 				f.value = !0, p.value = void 0;
 				try {
 					let e = i.owner.runtimeTarget(), t = await i.owner.client.json(xW, {
 						target: e,
 						signal: l,
 						cache: "no-store",
-						parse: jW
+						parse: PW
 					});
-					b = e, x(t);
+					x = e, S(t);
 				} catch (e) {
 					p.value = e;
 				} finally {
@@ -44671,7 +44714,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				}
 			}
 		}
-		function C() {
+		function w() {
 			let e = u.value;
 			e && (d.value = {
 				...e.defaults,
@@ -44679,9 +44722,9 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				mcp_port: e.sources.mcp_port === "external" ? e.values.mcp_port : e.defaults.mcp_port
 			});
 		}
-		async function w() {
+		async function T() {
 			let e = u.value, t = d.value;
-			if (e && t && !f.value && h.value.length && !v.value && t.data_home.trim()) {
+			if (e && t && !f.value && h.value.length && !y.value && t.data_home.trim()) {
 				f.value = !0, p.value = void 0;
 				try {
 					if (h.value.includes("data_home") && !await o?.(a("envSwitch"), a("envConfirm", {
@@ -44689,7 +44732,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 						to: t.data_home
 					}))) return;
 					let r = Object.fromEntries(h.value.map((n) => [n, t[n] === e.defaults[n] ? null : t[n]])), c = await i.owner.client.json(xW, {
-						target: b,
+						target: x,
 						signal: l,
 						method: "PATCH",
 						body: {
@@ -44700,15 +44743,15 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 					}).catch(async (r) => {
 						if (n(r) || l.aborted) throw r;
 						let a = await i.owner.client.json(xW, {
-							target: b,
+							target: x,
 							signal: l,
 							cache: "no-store",
-							parse: jW
+							parse: PW
 						});
 						if (a.revision <= e.revision || !h.value.every((e) => t[e] === a.values[e])) throw r;
 						return a;
 					});
-					x({
+					S({
 						...e,
 						...c
 					}), s?.("success", a(c.restart_required.length ? "envRestart" : "envSaved"));
@@ -44719,9 +44762,9 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				}
 			}
 		}
-		async function T() {
+		async function E() {
 			try {
-				if (b !== i.owner.runtimeTarget()) throw Error("Runtime changed");
+				if (x !== i.owner.runtimeTarget()) throw Error("Runtime changed");
 				await i.owner.client.json(xW + "/open-folder", {
 					method: "POST",
 					body: {},
@@ -44732,14 +44775,14 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				s?.("error", a("folderUnavailable"));
 			}
 		}
-		async function E(e) {
+		async function D(e) {
 			try {
 				await navigator.clipboard.writeText(e), s?.("success", a("envCopied"));
 			} catch {
 				s?.("error", a("envCopyFailed"));
 			}
 		}
-		return ni(S), oi(() => c.abort()), (e, n) => (W(), G("section", NW, [
+		return ni(C), oi(() => c.abort()), (e, n) => (W(), G("section", IW, [
 			J(EI, {
 				title: L(a)("environment"),
 				"back-disabled": f.value,
@@ -44748,30 +44791,30 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				actions: R(() => [J(L($), {
 					variant: "muted-textonly",
 					disabled: f.value || !u.value,
-					onClick: C
+					onClick: w
 				}, {
 					default: R(() => [Y(F(L(a)("envReset")), 1)]),
 					_: 1
 				}, 8, ["disabled"])]),
 				_: 1
 			}, 8, ["title", "back-disabled"]),
-			q("div", PW, [
-				f.value && !u.value ? (W(), G("p", FW, F(L(a)("loading")), 1)) : X("", !0),
+			q("div", LW, [
+				f.value && !u.value ? (W(), G("p", RW, F(L(a)("loading")), 1)) : X("", !0),
 				u.value && d.value ? (W(), G("form", {
 					key: 1,
 					id: "ap-environment",
-					onSubmit: Ps(w, ["prevent"]),
+					onSubmit: Ps(T, ["prevent"]),
 					onKeydown: n[6] ||= Ps(() => {}, ["stop"])
 				}, [J(xP, null, {
 					default: R(() => [
 						J(hP, { title: L(a)("envStorage") }, {
-							actions: R(() => [q("div", IW, [J(L($), {
+							actions: R(() => [q("div", zW, [J(L($), {
 								size: "icon",
 								variant: "muted-textonly",
 								icon: "icon-[lucide--copy]",
 								"aria-label": L(a)("envCopyPath"),
 								type: "button",
-								onClick: n[1] ||= (e) => E(u.value.effective.data_home)
+								onClick: n[1] ||= (e) => D(u.value.effective.data_home)
 							}, null, 8, ["aria-label"]), J(L($), {
 								size: "icon",
 								variant: "secondary",
@@ -44779,7 +44822,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 								"aria-label": L(a)("envOpen"),
 								type: "button",
 								disabled: u.value.storage.can_open !== !0,
-								onClick: T
+								onClick: E
 							}, null, 8, ["aria-label", "disabled"])])]),
 							default: R(() => [
 								J(jk, {
@@ -44806,14 +44849,18 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 									}), null, 16, ["modelValue", "disabled"])]),
 									_: 1
 								}, 8, ["label"])),
-								J(DI, { items: [{
-									label: L(a)("envDisk"),
-									value: _(u.value.storage.free) + " / " + _(u.value.storage.total)
-								}, {
-									label: L(a)("envAssets"),
-									value: _(u.value.storage.registered)
-								}] }, null, 8, ["items"])
+								J(DI, { items: v.value }, null, 8, ["items"])
 							]),
+							_: 1
+						}, 8, ["title"]),
+						J(hP, { title: L(a)("envDependencies") }, {
+							default: R(() => [u.value.diagnostics ? (W(), K(DI, {
+								key: 1,
+								items: u.value.diagnostics.dependencies.map((e) => ({
+									label: e.name,
+									value: [e.version, L(a)("envDependency_" + e.status)].filter(Boolean).join(" · ")
+								}))
+							}, null, 8, ["items"])) : (W(), G("p", BW, F(L(a)("envChecksUnavailable")), 1))]),
 							_: 1
 						}, 8, ["title"]),
 						(W(), G(U, null, V(g, (e) => J(hP, {
@@ -44873,7 +44920,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 										disabled: f.value || e === "hover_delay_ms" && !d.value.hover_enabled,
 										"model-value": String(d.value[e]),
 										options: u.value.choices[e].map((t) => ({
-											name: L(MW)(e, t),
+											name: L(FW)(e, t),
 											value: String(t)
 										})),
 										"onUpdate:modelValue": (t) => d.value[e] = Number(t)
@@ -44899,16 +44946,21 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 								id: "env-port",
 								label: L(a)("envPort"),
 								tooltip: u.value.sources.mcp_port === "external" ? L(a)("envExternal") : L(a)("envCurrent", { port: u.value.effective.mcp_port }),
-								error: v.value ? L(a)("envInvalidPort") : void 0
+								error: y.value ? L(a)("envInvalidPort", u.value.portLimits) : void 0
 							}, {
 								default: R(({ control: e }) => [J(L(xb), Z(e, {
 									type: "number",
-									min: "1",
-									max: "65535",
+									min: u.value.portLimits.min,
+									max: u.value.portLimits.max,
 									"model-value": d.value.mcp_port ? String(d.value.mcp_port) : "",
 									disabled: f.value || u.value.sources.mcp_port === "external",
 									"onUpdate:modelValue": n[5] ||= (e) => d.value.mcp_port = Number(e)
-								}), null, 16, ["model-value", "disabled"])]),
+								}), null, 16, [
+									"min",
+									"max",
+									"model-value",
+									"disabled"
+								])]),
 								_: 1
 							}, 8, [
 								"label",
@@ -44932,7 +44984,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 					J(L($), {
 						variant: "secondary",
 						disabled: f.value,
-						onClick: S
+						onClick: C
 					}, {
 						default: R(() => [Y(F(L(a)("envReload")), 1)]),
 						_: 1
@@ -44945,11 +44997,11 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				"cancel-disabled": f.value,
 				onCancel: n[7] ||= (t) => e.$emit("cancel")
 			}, {
-				default: R(() => [u.value.restart_required.length ? (W(), G("small", LW, F(L(a)("envRestart")), 1)) : X("", !0), J(L($), {
+				default: R(() => [u.value.restart_required.length ? (W(), G("small", VW, F(L(a)("envRestart")), 1)) : X("", !0), J(L($), {
 					type: "submit",
 					form: "ap-environment",
 					variant: "primary",
-					disabled: f.value || !h.value.length || v.value || !d.value?.data_home.trim()
+					disabled: f.value || !h.value.length || y.value || !d.value?.data_home.trim()
 				}, {
 					default: R(() => [Y(F(L(a)("save")), 1)]),
 					_: 1
@@ -44958,10 +45010,10 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 			}, 8, ["cancel-label", "cancel-disabled"])) : X("", !0)
 		]));
 	}
-}), [["__scopeId", "data-v-aee3068d"]]), zW = {
+}), [["__scopeId", "data-v-836b9468"]]), UW = {
 	key: 2,
 	class: "ap-panel"
-}, BW = { class: "ap-tools" }, VW = { class: "ap-heading" }, HW = /*#__PURE__*/ mC(/* @__PURE__ */ B({
+}, WW = { class: "ap-tools" }, GW = { class: "ap-heading" }, KW = /*#__PURE__*/ mC(/* @__PURE__ */ B({
 	__name: "SettingsPage",
 	props: {
 		page: {},
@@ -44977,7 +45029,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 		let n = Rr("environment");
 		t({ canLeave: () => n.value?.canLeave() ?? !0 });
 		let { t: r } = fk(), i = Rr("heading");
-		return ni(() => i.value?.focus({ preventScroll: !0 })), (t, a) => e.page === "environment" ? (W(), K(RW, {
+		return ni(() => i.value?.focus({ preventScroll: !0 })), (t, a) => e.page === "environment" ? (W(), K(HW, {
 			key: 0,
 			ref_key: "environment",
 			ref: n,
@@ -44988,19 +45040,19 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 			key: 1,
 			owner: e.owner,
 			onBack: a[2] ||= (e) => t.$emit("back")
-		}, null, 8, ["owner"])) : (W(), G("section", zW, [
+		}, null, 8, ["owner"])) : (W(), G("section", UW, [
 			q("header", {
 				ref_key: "heading",
 				ref: i,
 				class: "ap-toolbar",
 				tabindex: "-1"
-			}, [q("div", BW, [J(L($), {
+			}, [q("div", WW, [J(L($), {
 				size: "icon",
 				variant: "muted-textonly",
 				icon: "icon-[lucide--arrow-left]",
 				"aria-label": L(r)("back"),
 				onClick: a[3] ||= (e) => t.$emit("back")
-			}, null, 8, ["aria-label"]), q("h3", VW, F(L(r)(e.page)), 1)])], 512),
+			}, null, 8, ["aria-label"]), q("h3", GW, F(L(r)(e.page)), 1)])], 512),
 			q("button", {
 				class: "row",
 				onClick: a[4] ||= (e) => t.$emit("openEnvironment")
@@ -45018,16 +45070,16 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 			}, null, -1)])) : X("", !0)
 		]));
 	}
-}), [["__scopeId", "data-v-2661888e"]]), UW = { class: "retry-source" }, WW = { key: 0 }, GW = { key: 1 }, KW = {
+}), [["__scopeId", "data-v-2661888e"]]), qW = { class: "retry-source" }, JW = { key: 0 }, YW = { key: 1 }, XW = {
 	key: 2,
 	role: "alert"
-}, qW = {
+}, ZW = {
 	key: 3,
 	role: "status"
-}, JW = { role: "status" }, YW = {
+}, QW = { role: "status" }, $W = {
 	key: 0,
 	role: "alert"
-}, XW = { key: 1 }, ZW = { key: 2 }, QW = /*#__PURE__*/ mC(/* @__PURE__ */ B({
+}, eG = { key: 1 }, tG = { key: 2 }, nG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
 	__name: "RetrySource",
 	props: {
 		client: {},
@@ -45098,7 +45150,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				previewId: e
 			});
 		}
-		return (t, n) => (W(), G("section", UW, [
+		return (t, n) => (W(), G("section", qW, [
 			q("p", null, F(L(i)("retrySourceHelp")), 1),
 			q("label", null, [Y(F(L(i)("retryUnit")) + " ", 1), J(L(wS), {
 				"accessible-label": L(i)("retryUnit"),
@@ -45115,7 +45167,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				"disabled",
 				"options"
 			])]),
-			e.appendTarget ? (W(), G("p", WW, F(L(i)("retryAppend", { id: e.appendTarget.asset_id })), 1)) : (W(), G("label", GW, [Y(F(L(i)("mediaType")) + " ", 1), J(L(wS), {
+			e.appendTarget ? (W(), G("p", JW, F(L(i)("retryAppend", { id: e.appendTarget.asset_id })), 1)) : (W(), G("label", YW, [Y(F(L(i)("mediaType")) + " ", 1), J(L(wS), {
 				"accessible-label": L(i)("mediaType"),
 				"model-value": l.value,
 				disabled: g.value,
@@ -45151,15 +45203,15 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 				default: R(() => [Y(F(L(i)(p.value?.state === "checking" ? "refreshCheck" : "startCheck")), 1)]),
 				_: 1
 			}, 8, ["disabled"]),
-			m.value ? (W(), G("p", KW, [Y(F(L(i)(L(nN)(m.value))) + " ", 1), J(MP, { error: m.value }, null, 8, ["error"])])) : h.value || p.value?.state === "checking" ? (W(), G("p", qW, F(L(i)("assetImportChecking")), 1)) : p.value ? (W(), G(U, { key: 4 }, [
-				q("p", JW, F(L(i)("assetImportPlanCounts", {
+			m.value ? (W(), G("p", XW, [Y(F(L(i)(L(nN)(m.value))) + " ", 1), J(MP, { error: m.value }, null, 8, ["error"])])) : h.value || p.value?.state === "checking" ? (W(), G("p", ZW, F(L(i)("assetImportChecking")), 1)) : p.value ? (W(), G(U, { key: 4 }, [
+				q("p", QW, F(L(i)("assetImportPlanCounts", {
 					files: p.value.input_file_count,
 					assets: p.value.planned_asset_count,
 					ignored: p.value.ignored_count
 				})), 1),
-				_.value ? X("", !0) : (W(), G("p", YW, F(p.value.blockers.map(o).join(", ") || L(i)("mediaReviewNeeded")), 1)),
-				p.value.warnings.length ? (W(), G("p", XW, F(p.value.warnings.map(o).join(", ")), 1)) : X("", !0),
-				l.value === "video" ? X("", !0) : (W(), G("p", ZW, F(L(i)("imageSelectionHelp")), 1)),
+				_.value ? X("", !0) : (W(), G("p", $W, F(p.value.blockers.map(o).join(", ") || L(i)("mediaReviewNeeded")), 1)),
+				p.value.warnings.length ? (W(), G("p", eG, F(p.value.warnings.map(o).join(", ")), 1)) : X("", !0),
+				l.value === "video" ? X("", !0) : (W(), G("p", tG, F(L(i)("imageSelectionHelp")), 1)),
 				q("ul", null, [(W(!0), G(U, null, V(p.value.items, (e) => (W(), G("li", { key: e.source_index }, F(e.name) + " → " + F(e.asset_name) + " " + F([...e.blockers, ...e.warnings].map(o).join(", ")), 1))), 128))]),
 				_.value ? (W(), G(U, { key: 3 }, [q("p", null, F(L(i)("retryReplacement", {
 					id: e.operationId,
@@ -45177,10 +45229,10 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 			], 64)) : X("", !0)
 		]));
 	}
-}), [["__scopeId", "data-v-996141de"]]), $W = {
+}), [["__scopeId", "data-v-996141de"]]), rG = {
 	class: "retry-pending",
 	role: "alert"
-}, eG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
+}, iG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
 	__name: "RetryStatus",
 	props: {
 		message: {},
@@ -45189,7 +45241,7 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 	emits: ["verify"],
 	setup(e, { emit: t }) {
 		let n = t, { t: r } = fk();
-		return (t, i) => (W(), G("section", $W, [q("p", null, F(e.message), 1), J(L($), {
+		return (t, i) => (W(), G("section", rG, [q("p", null, F(e.message), 1), J(L($), {
 			type: "button",
 			size: "sm",
 			variant: "secondary",
@@ -45200,10 +45252,10 @@ var NW = { class: "ap-panel environment" }, PW = { class: "ap-scroll-body" }, FW
 			_: 1
 		}, 8, ["disabled"])]));
 	}
-}), [["__scopeId", "data-v-0257aece"]]), tG = /* @__PURE__ */ new WeakMap();
-function nG(e, r, i) {
-	let { t: a } = fk(), { target: o, busy: s } = r, { selected: c, error: l, reselect: u, reloadOperation: d } = i, f = Q(() => e.owner.availableStorageTarget("asset_import")), p = /* @__PURE__ */ un(e.owner), m = tG.get(p) ?? /* @__PURE__ */ tn(/* @__PURE__ */ new Map());
-	tG.set(p, m);
+}), [["__scopeId", "data-v-0257aece"]]), aG = /* @__PURE__ */ new WeakMap();
+function oG(e, r, i) {
+	let { t: a } = fk(), { target: o, busy: s } = r, { selected: c, error: l, reselect: u, reloadOperation: d } = i, f = Q(() => e.owner.availableStorageTarget("asset_import")), p = /* @__PURE__ */ un(e.owner), m = aG.get(p) ?? /* @__PURE__ */ tn(/* @__PURE__ */ new Map());
+	aG.set(p, m);
 	let h = Q(() => o.value && m.get(o.value.instanceId)), g = Q(() => {
 		let e = h.value;
 		return e ? e.status ? a("operationStillActive", {
@@ -45274,7 +45326,7 @@ function nG(e, r, i) {
 	};
 }
 // src/features/tasks/composables/useTaskDetail.ts
-function rG(e, t) {
+function sG(e, t) {
 	let { target: n, busy: r, open: i, readPage: a } = t, o = Q(() => e.owner.availableStorageTarget("asset_export")), s = /* @__PURE__ */ I(""), c = /* @__PURE__ */ hn(), l = /* @__PURE__ */ hn(), u = /* @__PURE__ */ I(!1), d = /* @__PURE__ */ hn(), f = 0;
 	z(n, p), z(i, (e) => {
 		e || p();
@@ -45373,7 +45425,7 @@ function rG(e, t) {
 	};
 }
 // src/features/tasks/composables/useTaskList.ts
-function iG(e) {
+function cG(e) {
 	let { t: n } = fk(), r = /* @__PURE__ */ I(!1), i = Q(() => r.value ? void 0 : e.owner.availableStorageTarget("tasks")), a = /* @__PURE__ */ I(!1), o = /* @__PURE__ */ I(!1), s = /* @__PURE__ */ hn(), c = /* @__PURE__ */ hn(), l, u, d = Q(() => s.value?.active_count ?? 0), f = Q(() => !i.value), p = Q(() => f.value ? n("disabledCapability") : s.value ? n("taskSummary", {
 		count: d.value,
 		total: s.value.total
@@ -45455,27 +45507,27 @@ function iG(e) {
 	};
 }
 // src/features/tasks/TaskBar.vue?vue&type=script&setup=true&lang.ts
-var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { role: "status" }, cG = ["aria-label"], lG = { class: "task-panel-heading" }, uG = {
+var lG = { class: "task-footer" }, uG = ["disabled", "aria-expanded"], dG = { role: "status" }, fG = ["aria-label"], pG = { class: "task-panel-heading" }, mG = {
 	key: 0,
 	role: "alert",
 	class: "task-error"
-}, dG = {
+}, hG = {
 	key: 1,
 	role: "alert",
 	class: "task-error"
-}, fG = {
+}, gG = {
 	key: 2,
 	role: "status"
-}, pG = {
+}, _G = {
 	key: 3,
 	role: "status"
-}, mG = {
+}, vG = {
 	key: 5,
 	class: "task-list"
-}, hG = ["onClick"], gG = {
+}, yG = ["onClick"], bG = {
 	key: 0,
 	class: "task-progress"
-}, _G = { key: 0 }, vG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
+}, xG = { key: 0 }, SG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
 	__name: "TaskBar",
 	props: {
 		owner: {},
@@ -45483,7 +45535,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 		refreshKey: {}
 	},
 	setup(e) {
-		let t = e, { t: n } = fk(), r = iG(t), { open: i, busy: a, page: o, listError: s, unavailable: c, summary: l, refresh: u } = r, d = rG(t, r), { selected: f, receipt: p, error: m, reselect: h, exportTarget: g, exportVerificationPath: _, showDetail: v, closeDetail: y, verifyExportResult: b, loadMoreReceipt: x, cancel: S } = d, { importTarget: C, retryPending: w, retryMessage: T, retryImport: E, verifyRetry: D } = nG(t, r, d), O = Q(() => {
+		let t = e, { t: n } = fk(), r = cG(t), { open: i, busy: a, page: o, listError: s, unavailable: c, summary: l, refresh: u } = r, d = sG(t, r), { selected: f, receipt: p, error: m, reselect: h, exportTarget: g, exportVerificationPath: _, showDetail: v, closeDetail: y, verifyExportResult: b, loadMoreReceipt: x, cancel: S } = d, { importTarget: C, retryPending: w, retryMessage: T, retryImport: E, verifyRetry: D } = oG(t, r, d), O = Q(() => {
 			let e = p.value;
 			if (e && "added_count" in e && typeof e.asset_id == "number" && typeof e.expected_version == "number") return {
 				asset_id: e.asset_id,
@@ -45493,7 +45545,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 		function k(e) {
 			return n(nN(e, "taskReadFailed"));
 		}
-		return (t, r) => (W(), G("footer", aG, [q("button", {
+		return (t, r) => (W(), G("footer", lG, [q("button", {
 			class: "toggle",
 			type: "button",
 			disabled: L(c),
@@ -45505,13 +45557,13 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 				"aria-hidden": "true"
 			}, null, 2),
 			Y(" " + F(L(n)("tasks")) + " ", 1),
-			q("span", sG, F(L(l)), 1)
-		], 8, oG), L(i) ? (W(), G("section", {
+			q("span", dG, F(L(l)), 1)
+		], 8, uG), L(i) ? (W(), G("section", {
 			key: 0,
 			class: "task-panel",
 			"aria-label": L(n)("tasks")
 		}, [
-			q("header", lG, [q("strong", null, F(L(n)("tasks")), 1), J(L($), {
+			q("header", pG, [q("strong", null, F(L(n)("tasks")), 1), J(L($), {
 				type: "button",
 				size: "icon",
 				variant: "muted-textonly",
@@ -45525,10 +45577,10 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 				}, null, -1)]]),
 				_: 1
 			}, 8, ["aria-label", "disabled"])]),
-			L(s) ? (W(), G("p", uG, [Y(F(L(o) ? L(n)("refreshStale") : k(L(s))) + " ", 1), J(MP, { error: L(s) }, null, 8, ["error"])])) : X("", !0),
-			L(m) && !L(f) ? (W(), G("p", dG, [Y(F(k(L(m))) + " ", 1), J(MP, { error: L(m) }, null, 8, ["error"])])) : X("", !0),
-			L(a) && !L(o) && !L(s) ? (W(), G("p", fG, F(L(n)("loadingTasks")), 1)) : L(o) && !L(o).items.length ? (W(), G("p", pG, F(L(n)("noTasks")), 1)) : X("", !0),
-			L(w) && !L(f) ? (W(), K(eG, {
+			L(s) ? (W(), G("p", mG, [Y(F(L(o) ? L(n)("refreshStale") : k(L(s))) + " ", 1), J(MP, { error: L(s) }, null, 8, ["error"])])) : X("", !0),
+			L(m) && !L(f) ? (W(), G("p", hG, [Y(F(k(L(m))) + " ", 1), J(MP, { error: L(m) }, null, 8, ["error"])])) : X("", !0),
+			L(a) && !L(o) && !L(s) ? (W(), G("p", gG, F(L(n)("loadingTasks")), 1)) : L(o) && !L(o).items.length ? (W(), G("p", _G, F(L(n)("noTasks")), 1)) : X("", !0),
+			L(w) && !L(f) ? (W(), K(iG, {
 				key: 4,
 				message: L(T),
 				busy: L(a),
@@ -45538,7 +45590,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 				"busy",
 				"onVerify"
 			])) : X("", !0),
-			L(o)?.items.length ? (W(), G("ul", mG, [(W(!0), G(U, null, V(L(o).items, (e) => (W(), G("li", {
+			L(o)?.items.length ? (W(), G("ul", vG, [(W(!0), G(U, null, V(L(o).items, (e) => (W(), G("li", {
 				key: e.operation_id,
 				class: "task-item"
 			}, [q("button", {
@@ -45549,8 +45601,8 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 			}, [
 				q("strong", null, F(L(n)("operation_" + e.kind)) + " #" + F(e.operation_id), 1),
 				q("span", { class: P({ "task-error": e.error }) }, F(L(n)("operationStatus_" + e.status)), 3),
-				e.total === null ? X("", !0) : (W(), G("span", gG, F(e.processed) + " / " + F(e.total), 1))
-			], 8, hG), e.cancellable && (e.kind === "import" || e.kind === "export") ? (W(), K(L($), {
+				e.total === null ? X("", !0) : (W(), G("span", bG, F(e.processed) + " / " + F(e.total), 1))
+			], 8, yG), e.cancellable && (e.kind === "import" || e.kind === "export") ? (W(), K(L($), {
 				key: 0,
 				type: "button",
 				size: "sm",
@@ -45560,7 +45612,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 			}, {
 				default: R(() => [Y(F(L(n)("cancel")), 1)]),
 				_: 1
-			}, 8, ["disabled", "onClick"])) : X("", !0)]))), 128)), L(o).next_cursor ? (W(), G("li", _G, [J(L($), {
+			}, 8, ["disabled", "onClick"])) : X("", !0)]))), 128)), L(o).next_cursor ? (W(), G("li", xG, [J(L($), {
 				type: "button",
 				variant: "secondary",
 				size: "sm",
@@ -45583,7 +45635,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 				onLoadMore: L(x),
 				onVerifyExport: L(b)
 			}, {
-				pending: R(() => [L(w) ? (W(), K(eG, {
+				pending: R(() => [L(w) ? (W(), K(iG, {
 					key: 0,
 					message: L(T),
 					busy: L(a),
@@ -45612,7 +45664,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 				}, {
 					default: R(() => [Y(F(L(n)(L(h) ? "back" : "hostPaths")), 1)]),
 					_: 1
-				}, 8, ["disabled"]), L(h) ? (W(), K(QW, {
+				}, 8, ["disabled"]), L(h) ? (W(), K(nG, {
 					key: L(f).operation_id + ":" + L(f).retryable_units.join(","),
 					"operation-id": L(f).operation_id,
 					client: e.owner.client,
@@ -45643,23 +45695,23 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 				"onLoadMore",
 				"onVerifyExport"
 			])
-		], 8, cG)) : X("", !0)]));
+		], 8, fG)) : X("", !0)]));
 	}
-}), [["__scopeId", "data-v-cee2d95d"]]), yG = { class: "ap-sidebar" }, bG = ["title"], xG = { class: "ap-sidebar-body" }, SG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
+}), [["__scopeId", "data-v-cee2d95d"]]), CG = { class: "ap-sidebar" }, wG = ["title"], TG = { class: "ap-sidebar-body" }, EG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
 	__name: "SidebarLayout",
 	props: { title: {} },
 	setup(e) {
-		return (t, n) => (W(), G("section", yG, [
+		return (t, n) => (W(), G("section", CG, [
 			q("header", null, [q("h2", {
 				class: "ap-heading",
 				title: e.title
-			}, F(e.title), 9, bG), H(t.$slots, "actions", {}, void 0, !0)]),
+			}, F(e.title), 9, wG), H(t.$slots, "actions", {}, void 0, !0)]),
 			H(t.$slots, "navigation", {}, void 0, !0),
-			q("div", xG, [H(t.$slots, "default", {}, void 0, !0)]),
+			q("div", TG, [H(t.$slots, "default", {}, void 0, !0)]),
 			H(t.$slots, "footer", {}, void 0, !0)
 		]));
 	}
-}), [["__scopeId", "data-v-4341ec7e"]]), CG = ["id", "aria-labelledby"], wG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
+}), [["__scopeId", "data-v-4341ec7e"]]), DG = ["id", "aria-labelledby"], OG = /*#__PURE__*/ mC(/* @__PURE__ */ B({
 	name: "AstroPhotoSidebar",
 	__name: "Sidebar",
 	props: {
@@ -45710,7 +45762,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 			c.value++;
 		}
 		return (e, n) => (W(), K(L(PS), null, {
-			default: R(() => [J(SG, { title: L(a)("title") }, {
+			default: R(() => [J(EG, { title: L(a)("title") }, {
 				actions: R(() => [J(TU, {
 					owner: L(r),
 					events: t.events
@@ -45742,7 +45794,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 					}, 1032, ["value"])), 64))]),
 					_: 1
 				}, 8, ["model-value", "aria-label"]), [[Uo, !u.value]])]),
-				footer: R(() => [J(vG, {
+				footer: R(() => [J(SG, {
 					owner: L(r),
 					sync: L(i),
 					"refresh-key": c.value
@@ -45774,7 +45826,7 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 					owner: L(r),
 					sync: L(i),
 					onTop: _
-				}, null, 8, ["owner", "sync"])) : X("", !0)], 1024))], 10, CG), [[Uo, !u.value && s.value === e]])), 64)), u.value ? (W(), K(HW, {
+				}, null, 8, ["owner", "sync"])) : X("", !0)], 1024))], 10, DG), [[Uo, !u.value && s.value === e]])), 64)), u.value ? (W(), K(KW, {
 					key: u.value,
 					ref_key: "settingsPage",
 					ref: l,
@@ -45792,10 +45844,10 @@ var aG = { class: "task-footer" }, oG = ["disabled", "aria-expanded"], sG = { ro
 	}
 }), [["__scopeId", "data-v-8e0d61e3"]]);
 // src/features/sidebar/mountSidebar.ts
-function TG(e, t) {
+function kG(e, t) {
 	let { settings: n, getLocale: r, client: i, confirm: a, setting: o, events: s } = t, c = QP(r()), l = document.createElement("div");
 	l.className = "astrophoto-ui", e.classList.add("astrophoto-host-container"), e.append(l);
-	let u = Bs(wG, {
+	let u = Bs(OG, {
 		client: i,
 		events: s,
 		previewChanged: t.previewChanged
@@ -45820,8 +45872,8 @@ function TG(e, t) {
 	return h;
 }
 // src/app/registerExtension.ts
-var EG = "astrophoto.sidebar";
-function DG(e, t) {
+var AG = "astrophoto.sidebar";
+function jG(e, t) {
 	let n = bI(CI(t.transport)), i, a, o = /* @__PURE__ */ new Map(), s, c = /* @__PURE__ */ hn(), l = /* @__PURE__ */ I(!1), u = /* @__PURE__ */ new Set();
 	e.registerExtension({
 		name: "AstroPhoto.Sidebar",
@@ -45849,7 +45901,7 @@ function DG(e, t) {
 		},
 		setup() {
 			let d = e.extensionManager;
-			if (d.getSidebarTabs().some((e) => e.id === EG)) return;
+			if (d.getSidebarTabs().some((e) => e.id === AG)) return;
 			let f = ZM(t.transport, [
 				"POST /cache/sync",
 				"POST /cache/close",
@@ -45932,7 +45984,7 @@ function DG(e, t) {
 			}));
 			let h = () => d.setting.get("Comfy.Locale") || navigator.language, g = ZP(h()), _;
 			d.registerSidebarTab({
-				id: EG,
+				id: AG,
 				type: "custom",
 				title: g,
 				tooltip: g,
@@ -45940,7 +45992,7 @@ function DG(e, t) {
 				render(r) {
 					if (r === _?.container) return;
 					_?.unmount();
-					let i = TG(r, {
+					let i = kG(r, {
 						onUnmount: () => {
 							_?.unmount === i && (_ = void 0);
 						},
@@ -45968,7 +46020,7 @@ function DG(e, t) {
 					_?.unmount(), _ = void 0;
 				}
 			}), e.ui.settings.addEventListener("Comfy.Locale.change", (e) => {
-				let t = d.getSidebarTabs().find((e) => e.id === EG);
+				let t = d.getSidebarTabs().find((e) => e.id === AG);
 				if (!t) return;
 				let n = e.detail?.value;
 				t.title = ZP(n ?? h()), t.tooltip = t.title;
@@ -45977,15 +46029,15 @@ function DG(e, t) {
 	});
 }
 // src/main.ts
-function OG(e, t) {
+function MG(e, t) {
 	if (!Array.from(document.querySelectorAll("link[rel=\"stylesheet\"]")).some((e) => e.href === t.href)) {
 		let e = document.createElement("link");
 		e.rel = "stylesheet", e.href = t.href, document.head.appendChild(e);
 	}
-	DG(e, p(m(e.api)));
+	jG(e, p(m(e.api)));
 }
 // frontend-entry.ts
-OG(e, new URL(
+MG(e, new URL(
 	/* @vite-ignore */
 	"./assets/main.css",
 	import.meta.url

@@ -31,6 +31,6 @@ description: 设计功能、技术方案或评估开工条件。默认只讨论�
 
 ## 交接
 
-计划按[可独立验收的结果](../../../docs/feature-design.md#12-实施计划)编号，沿用用户编号。交接时写明模式和实际验证范围（如 Deep + `smoke`），合并列出相关文件、依赖、验收和未决项，同一清单或命令只列一次。性能任务按[测试与验收](../../../docs/feature-design.md#11-测试与验收)交接业务终点、数据契约、主指标和[探查进度](../performance-analysis/references/workflow.md)，区分测量与实施范围。
+计划按[可独立验收的结果](../../../docs/feature-design.md#12-实施计划)编号，沿用用户编号。交接时写明模式和实际验证范围（如 Deep + `smoke`），合并列出相关文件、依赖、验收和未决项，同一清单或命令只列一次。需要细化用例时，将验收条件和最小反例交给 [test-design](../test-design/SKILL.md)，沿用已有编号。性能任务按[测试与验收](../../../docs/feature-design.md#11-测试与验收)交接业务终点、数据契约、主指标和[探查进度](../performance-analysis/references/workflow.md)，区分测量与实施范围。
 
 仅需交接或判断开工时按[就绪条件](../../../docs/feature-design.md#设计就绪判定)说明最高状态及缺口。设计就绪不代表授权。

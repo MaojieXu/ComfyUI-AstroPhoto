@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from pydantic import MISSING
 from sqlalchemy.orm import Session
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
-from ...core.receipts import Committed
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
+from ...core.receipts import CommittedWriteReceipt
 from ...database.models import Equipment
 from ...database.repositories.assets.equipment import equipment_usage
 from ...database.repositories.equipment.devices import list_devices
@@ -71,7 +71,7 @@ class EquipmentService:
             item = require_profile(session, Equipment, equipment_id)
             return equipment_detail(item, list_setup_references(session, item.id))
 
-    def create(self, data: EquipmentCreate) -> Committed:
+    def create(self, data: EquipmentCreate) -> CommittedWriteReceipt:
         item = Equipment(
             name=data.name,
             name_key=name_key(data.name),
@@ -86,9 +86,9 @@ class EquipmentService:
             result = equipment_detail(item, [])
             tx.reference = {"resource_id": item.id}
             tx.changed(ChangeScope.EQUIPMENT)
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)
 
-    def update(self, equipment_id: int, data: EquipmentPatch) -> EquipmentDetail | Committed:
+    def update(self, equipment_id: int, data: EquipmentPatch) -> EquipmentDetail | CommittedWriteReceipt:
         with self.database.write() as tx:
             item = require_profile(tx.session, Equipment, equipment_id, expected_version=data.expected_version)
             # Even unchanged requests exit through the transaction's commit boundary.
@@ -98,7 +98,7 @@ class EquipmentService:
             if kind != item.equipment_type and not type_change_allowed(
                 referenced=bool(references), has_history=item.first_used_at_utc is not None
             ):
-                raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "type_locked"})
+                raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "type_locked"})
             specs = resolve_specifications(item.equipment_type, kind, item.specifications, data.specifications)
 
             # Only explicitly writable fields participate, including for flat MCP inputs.
@@ -120,7 +120,7 @@ class EquipmentService:
             flush_profile(tx.session, Equipment)
             result = equipment_detail(item, references)
             tx.changed(ChangeScope.EQUIPMENT)
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)
 
     def usage(self, equipment_id: int | str, query: EquipmentUsageInput) -> UsagePage:
         with self.database.read() as session:
@@ -161,16 +161,16 @@ class EquipmentService:
                 confirmation=MISSING if blockers else self.tokens.confirmation(DeletionScope("equipment", item.id, item.row_version)),
             )
 
-    def delete(self, equipment_id: int, data: DeleteInput) -> Committed:
+    def delete(self, equipment_id: int, data: DeleteInput) -> CommittedWriteReceipt:
         with self.database.write() as tx:
             item = require_profile(tx.session, Equipment, equipment_id, expected_version=data.expected_version)
             _, _, blockers = _deletion_facts(tx.session, item)
             if blockers:
-                raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
+                raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
             self.tokens.verify_confirmation(DeletionScope("equipment", item.id, item.row_version), data.confirmation)
             tx.session.delete(item)
             tx.session.flush()
             result = DeletedResource(id=item.id)
             tx.reference = {"resource_id": item.id}
             tx.changed(ChangeScope.EQUIPMENT)
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)

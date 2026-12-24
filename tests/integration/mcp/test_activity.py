@@ -12,7 +12,7 @@ from astrophoto.api.middleware.security import RUNTIME_HEADER
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
+from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp.activity import ClientActivities
 from astrophoto.mcp.entrypoints import Entry
 from astrophoto.mcp.lifecycle import Listener
@@ -94,7 +94,7 @@ def test_two_real_clients_share_display_name_and_remain_recent(tmp_path, monkeyp
 
         monkeypatch.setattr(Entry, "run", blocked)
         listener = Listener(trusted_local=True)
-        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=listener)
+        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, listener=listener)
         await app.start()
         await listener.retry()
         url = listener.details().url

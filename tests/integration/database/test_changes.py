@@ -4,11 +4,12 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
+from tests.support.logging import read_session_snapshot
 
-from astrophoto.core.config import AppSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError, FailureEvidence
-from astrophoto.core.logging import configure_logging
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
+from astrophoto.core.logging import configure_runtime_logging
 from astrophoto.database import ChangeScope, Database
 from astrophoto.database import session as session_module
 
@@ -84,8 +85,8 @@ def test_released_savepoint_waits_for_outer_commit(database, notifications):
 
 @pytest.fixture
 def log(tmp_path):
-    settings = AppSettings(data_home=tmp_path)
-    with closing(configure_logging(settings, str(uuid4()))) as session:
+    settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(settings, str(uuid4()))) as session:
         yield session
 
 
@@ -94,12 +95,13 @@ def test_callback_failure_is_isolated_even_if_diagnostics_fail(database_path, mo
     attempted = []
 
     def notify(scope):
+        """Simulate failure of a post-commit subscriber."""
         attempted.append(scope)
         if len(attempted) == 1:
             raise AstroPhotoError(
-                ErrorCode.DATABASE_BUSY,
+                ApplicationErrorCode.DATABASE_BUSY,
                 details={"path": "sensitive data"},
-                diagnostic=FailureEvidence("read_database", "sqlite_error", {"secret": "private value"}),
+                diagnostic=OperationFailureEvidence("read_database", "postgres_error", {"secret": "private value"}),
             )
 
     def fail_log(event, **fields):
@@ -114,7 +116,7 @@ def test_callback_failure_is_isolated_even_if_diagnostics_fail(database_path, mo
             tx.changed(ChangeScope.LIBRARY)
         with db.read() as reader:
             assert reader.scalar(text("SELECT count(*) FROM changes")) == 1
-        raw = log.snapshot()[1]
+        raw = read_session_snapshot(log)[1]
     assert len(attempted) == 2
     assert set(attempted) == {ChangeScope.EQUIPMENT, ChangeScope.LIBRARY}
     if broken_log:
@@ -126,7 +128,7 @@ def test_callback_failure_is_isolated_even_if_diagnostics_fail(database_path, mo
         attrs = event["attributes"]
         assert attrs["phase"] == "publish_change"
         assert attrs["action"] == attempted[0]
-        assert (attrs["stage"], attrs["reason_code"]) == ("read_database", "sqlite_error")
+        assert (attrs["stage"], attrs["reason_code"]) == ("read_database", "postgres_error")
         assert attrs["error_code"] == "DATABASE_BUSY"
         assert b"sensitive data" not in raw and b"private value" not in raw
 
@@ -145,7 +147,7 @@ def test_cleanup_error_after_confirmed_commit_does_not_cancel_notification(datab
     assert notifications == [ChangeScope.LIBRARY]
     with database.read() as reader:
         assert reader.scalar(text("SELECT count(*) FROM changes")) == 1
-    raw = log.snapshot()[1]
+    raw = read_session_snapshot(log)[1]
     event = json.loads(raw)
     assert event["event_name"] == "database.post_commit_failed"
     assert event["attributes"]["phase"] == "close_session"

@@ -6,10 +6,10 @@ from secrets import randbelow
 from threading import Lock
 from typing import Any
 
-from ..core.config.mcp import MAX_MCP_REFERENCES
-from ..core.error_catalog import ErrorCode
-from ..core.errors import AstroPhotoError
+from ..core.errors.catalog import ApplicationErrorCode
+from ..core.errors.exceptions import AstroPhotoError
 
+MAX_MCP_REFERENCES = 8192
 session_scope: ContextVar[str | None] = ContextVar("mcp_session", default=None)
 _INPUT = ("preview_id", "destination", "confirmation", "after")
 _OUTPUT = ("preview_id", "destination", "confirmation", "next_cursor")
@@ -60,9 +60,8 @@ class References:
                 data[field] = key
         return data
 
-    def decode(
-        self, arguments: dict[str, object], instance: str | None, *, raw_fields: frozenset[str] = frozenset()
-    ) -> dict[str, object]:
+    def decode(self, arguments: dict[str, object], instance: str | None, *, raw_fields: frozenset[str] = frozenset()) -> dict[str, object]:
+        """Decode and validate a tool reference before using it."""
         result = arguments.copy()
         for field in _INPUT:
             key = arguments.get(field)
@@ -76,5 +75,5 @@ class References:
                         self._values.move_to_end(key)
                         result[field] = entry[3]
                         continue
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"field": field, "validation_type": "invalid_reference"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"field": field, "validation_type": "invalid_reference"})
         return result

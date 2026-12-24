@@ -11,15 +11,15 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from sqlalchemy import select
+from tests.performance.support.async_bridge import AsyncBridge
+from tests.performance.support.media import create_media, import_inline
+from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.core.config.preview import PreviewSettings
+from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.database.models import ManagedFile
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.assets.preview import AssetPreviewService
 from astrophoto.services.media.pixels import PixelFrame
-from tests.performance.support.async_bridge import AsyncBridge
-from tests.performance.support.media import create_media, import_inline
-from tests.performance.support.scenario import Scenario, ScenarioContext
 
 
 def _scope(trial):
@@ -91,7 +91,7 @@ def run(context: ScenarioContext) -> None:
                     media, assets = _prepared_assets(root, sources)
                     bridge = AsyncBridge()
                     try:
-                        service = AssetPreviewService(media.database, media.runtime.files, PreviewSettings())
+                        service = AssetPreviewService(media.database, media.runtime.files, RuntimePreviewSettings())
                         trial = context.trial(
                             label,
                             index,
@@ -109,13 +109,15 @@ def run(context: ScenarioContext) -> None:
                                 )
                             )
                         if label == "preview-miss":
-                            service = AssetPreviewService(media.database, media.runtime.files, PreviewSettings())
+                            service = AssetPreviewService(media.database, media.runtime.files, RuntimePreviewSettings())
 
-                        def record_cache() -> None:
+                        def record_cache(*, phases=phases, service=service) -> None:
+                            """Record cache observations for the selected preview case."""
                             phases["cache_items"] = len(service._cache)
                             phases["cache_bytes"] = service._size
 
-                        def operation():
+                        def operation(*, assets=assets, bridge=bridge, label=label, phases=phases, service=service, trial=trial):
+                            """Run the node preview operation with the current case's inputs."""
                             with _scope(trial):
                                 if label in {"preview-miss", "preview-hit"}:
                                     output = bridge.run(
@@ -145,7 +147,8 @@ def run(context: ScenarioContext) -> None:
                                     return outputs
                                 if label == "preview-cancelled":
 
-                                    async def cancelled_preview():
+                                    async def cancelled_preview(*, assets=assets, service=service):
+                                        """Exercise cancellation within the active preview request."""
                                         try:
                                             await service.preview(
                                                 assets[0]["asset_id"],
@@ -161,7 +164,8 @@ def run(context: ScenarioContext) -> None:
                                     record_cache()
                                     return result
 
-                                async def concurrent():
+                                async def concurrent(*, assets=assets, service=service):
+                                    """Run the preview request under concurrent load."""
                                     return await asyncio.gather(
                                         *(
                                             service.preview(
@@ -178,7 +182,8 @@ def run(context: ScenarioContext) -> None:
                                 record_cache()
                                 return outputs
 
-                        def validate(outputs) -> None:
+                        def validate(outputs, *, assets=assets, label=label, service=service) -> None:
+                            """Check the expected node preview outcome for this iteration."""
                             if isinstance(outputs, str):
                                 assert outputs == "cancelled" and not service._cache
                             else:
@@ -186,7 +191,7 @@ def run(context: ScenarioContext) -> None:
                                 assert frames and all(len(f.data) == f.width * f.height * f.channels > 0 for f in frames)
                                 if label == "preview-concurrent-wait":
                                     assert all(output == outputs[0] for output in outputs)
-                            assert service._size <= service.settings.cache_bytes
+                            assert service._size <= service.settings.preview_cache_capacity_bytes
                             if assets:
                                 path = assets[0]["path"]
                                 moved = path.with_suffix(".probe")

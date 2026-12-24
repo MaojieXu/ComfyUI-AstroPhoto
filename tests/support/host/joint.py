@@ -6,7 +6,6 @@ import hashlib
 import http.client
 import json
 import re
-import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -17,6 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from tests.support.host.environment import E2E, HTTP_PORT, MCP_PORT, MCP_URL, PROJECT
 from tests.support.host.environment import LOOPBACK as HOST
+from tests.support.postgres import connection
 
 WEB = Path("host/custom_nodes/isolated/web")
 ASSETS = ("main.js", "assets/main.css")
@@ -25,13 +25,13 @@ PREFIX = "/extensions/isolated/"
 
 def stage_assets(source: Path, run: Path) -> None:
     """Snapshot the two Vite outputs, never the whole shared build directory."""
-    from astrophoto.core.paths import checked_path
+    from astrophoto.core.filesystem.paths import resolve_checked_path
 
-    inputs = [checked_path(source / name) for name in ASSETS]
+    inputs = [resolve_checked_path(source / name) for name in ASSETS]
     for path in inputs:
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing or empty isolated frontend asset: {path}")
-    web = checked_path(run / WEB)
+    web = resolve_checked_path(run / WEB)
     (web / "assets").mkdir(parents=True)
     hashes = {}
     for name, path in zip(ASSETS, inputs, strict=True):
@@ -66,11 +66,12 @@ def verify_assets(run: Path) -> dict:
 
 
 def check_target(run: Path) -> dict:
+    """Verify host ownership before starting the joint probe."""
     import psutil
 
-    from astrophoto.core.paths import checked_path
+    from astrophoto.core.filesystem.paths import resolve_checked_path
 
-    ready = json.loads(checked_path(run / "ready.json").read_bytes())
+    ready = json.loads(resolve_checked_path(run / "ready.json").read_bytes())
     if (run / "CLOSE").exists() or (run / "joint.json").exists():
         raise RuntimeError("Window is closing or closed")
     if (
@@ -99,10 +100,9 @@ def check_target(run: Path) -> dict:
 
 
 async def operate(run: Path, action: str, value: str | None, version: int | None) -> dict:
+    """Exercise a joint host operation and inspect its persisted result."""
     from fastmcp import Client
     from fastmcp.skills import SkillsClientExtension
-
-    from astrophoto.core.paths import checked_path
 
     target = check_target(run)
     evidence = {"runtime": target["runtime"], "instance": target["instance"], "action": action}
@@ -129,22 +129,22 @@ async def operate(run: Path, action: str, value: str | None, version: int | None
             payload = {"name": "probe_set", "arguments": {"value": value, "expected_version": version}}
         result = await client.call_tool("call_tool", payload, raise_on_error=False)
         evidence.update(request=payload, is_error=result.is_error, result=json.loads(result.content[0].text))
-    path = checked_path(run / ".astrophoto/database/astrophoto.sqlite3")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+    with connection(run / ".astrophoto") as db:
         current = db.execute("SELECT instance_id FROM storage_identity WHERE id=1").fetchone()[0]
         if current != target["instance"]:
             raise RuntimeError("Database identity changed")
-        record = db.execute("SELECT value,row_version FROM probe WHERE id=1").fetchone()
+        record = db.execute("SELECT value,row_version FROM harness.probe WHERE id=1").fetchone()
         evidence["database"] = {"value": record[0], "row_version": record[1]}
     return evidence
 
 
 def main():
+    """Run the isolated host probe and report its evidence."""
     sys.path.insert(0, str(PROJECT / "src"))
     from tests.support.probe import ProbeUpdate
 
-    from astrophoto.core.files import write_json_atomic
-    from astrophoto.core.paths import checked_path
+    from astrophoto.core.filesystem.operations import write_atomic_json
+    from astrophoto.core.filesystem.paths import resolve_checked_path
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", help="joint-<id> printed by verify_lifecycle.py joint")
@@ -154,7 +154,7 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"joint-[0-9a-f]{10}", args.run):
         parser.error("Expected a joint run name, not a path")
-    run = checked_path(E2E / args.run)
+    run = resolve_checked_path(E2E / args.run)
     if args.action == "set":
         ProbeUpdate(value=args.value, expected_version=args.expected_version)
     elif args.value is not None or args.expected_version is not None:
@@ -165,7 +165,7 @@ def main():
         (run / "CLOSE").touch(exist_ok=False)
         return
     evidence = asyncio.run(operate(run, args.action, args.value, args.expected_version))
-    write_json_atomic(run / f"{args.action}-{uuid4().hex[:10]}.json", evidence, replace=False)
+    write_atomic_json(run / f"{args.action}-{uuid4().hex[:10]}.json", evidence, should_replace_destination=False)
     print(json.dumps(evidence, ensure_ascii=False))
     if evidence["is_error"]:
         raise SystemExit(1)

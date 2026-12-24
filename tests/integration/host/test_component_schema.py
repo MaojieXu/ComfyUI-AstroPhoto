@@ -3,9 +3,9 @@
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
+from tests.support.nodes.examples import examples, transform
 
-from tests.support.node_sdk.examples import examples, transform
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     NodeContext,
     NumberField,
@@ -90,7 +90,7 @@ def test_regions_declaration_selector_and_projection() -> None:
     assert region.override == {"sigma_high": 1.8}
     assert Region(2, 1, 3, 2) == Region(x=2, y=1, width=3, height=2, enabled=True, override=None)
     with pytest.raises(FrozenInstanceError):
-        setattr(region, "x", 4)
+        region.x = 4
 
     view = Preview(image, result)
     selector = RegionsSelector(view, regions)

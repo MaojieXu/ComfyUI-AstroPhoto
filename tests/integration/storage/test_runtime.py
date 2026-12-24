@@ -1,8 +1,8 @@
 import asyncio
 import ctypes
 import json
-import sqlite3
-from contextlib import closing
+import os
+from pathlib import Path
 from threading import Event
 
 import pytest
@@ -12,20 +12,53 @@ from tests.support.http import client_for
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
-from astrophoto.core.errors import AstroPhotoError
-from astrophoto.core.logging import get_logger
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.errors.exceptions import AstroPhotoError
+from astrophoto.core.logging import get_module_logger
 from astrophoto.database.models.identity import StorageIdentity
-from astrophoto.storage import initialization
-from astrophoto.storage.layout import StorageLayout
+from astrophoto.services.environment.service import _check_home
+from astrophoto.storage.library import postgres
+from astrophoto.storage.library.layout import StorageLayout
 
 
 def app(root):
-    return Application(AppSettings(data_home=root), trusted_local=True, services=lambda db, layout: db)
+    return Application(RuntimeAppSettings(data_home=root), trusted_local=True, services=lambda db, layout: db)
 
 
 def snapshot(root):
     return {p.relative_to(root): (p.stat().st_mtime_ns, p.read_bytes()) for p in root.rglob("*") if p.is_file()}
+
+
+def test_home_selection_ignores_write_predictions(tmp_path, monkeypatch):
+    target = tmp_path / "other"
+    monkeypatch.setattr(os, "access", lambda *args, **kwargs: False)
+    _check_home(tmp_path / "current", target)
+    assert not target.exists()
+    target.mkdir()
+    _check_home(tmp_path / "current", target)
+    assert not list(target.iterdir())
+
+
+def test_denied_stage_creation_releases_lock(tmp_path, monkeypatch):
+    root = tmp_path / "library"
+    mkdir = Path.mkdir
+    modes = []
+
+    def deny_stage(path, mode=0o777, parents=False, exist_ok=False):
+        """Simulate a denied create without changing any real directory permissions."""
+        if path.parent == tmp_path and path.name.startswith(".ap-init-"):
+            modes.append(mode)
+            raise PermissionError
+        mkdir(path, mode, parents, exist_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", deny_stage)
+        failed = app(root)
+        failed.storage.open()
+        assert failed.storage.reason == "PermissionError"
+        assert modes == [0o777] and not list(root.iterdir())
+        with FileLock(StorageLayout(root).lock, timeout=0):
+            assert failed.storage.status == "unavailable"
 
 
 @pytest.mark.parametrize("existing", [True, False])
@@ -37,18 +70,20 @@ def test_exclusive_open_and_reopen(tmp_path, existing):
     layout.lock.touch()
 
     async def exercise():
+        """Check exclusive ownership followed by a clean reopen."""
         first, second = app(root), app(root)
         await first.start()
         try:
             identity = first.storage.instance_id
-            assert identity and json.loads(layout.identity.read_bytes()) == {"instance_id": identity}
+            assert identity and json.loads((root / "database/identity.json").read_bytes()) == {"instance_id": identity}
+            assert not (root / "config").exists()
             with first.storage.acquire() as binding, binding.services.read() as session:
                 assert session.get(StorageIdentity, 1).instance_id == identity
-            before = snapshot(root)
+            before = layout.identity.read_bytes()
             await second.start()
             assert second.storage.reason == "storage_in_use"
             await second.close()
-            assert before == snapshot(root)
+            assert before == layout.identity.read_bytes()
         finally:
             await first.close()
         reopened = app(root)
@@ -62,19 +97,20 @@ def test_exclusive_open_and_reopen(tmp_path, existing):
 
 def test_database_from_another_root_is_not_adopted(tmp_path):
     async def exercise():
+        """Reject a library identity belonging to another root."""
         left, right = app(tmp_path / "left"), app(tmp_path / "right")
         for instance in (left, right):
             await instance.start()
             assert instance.storage.status == "ready"
             await instance.close()
         layout = left.storage.layout
-        layout.database.write_bytes(right.storage.layout.database.read_bytes())
-        before = layout.database.read_bytes()
+        layout.identity.write_bytes(right.storage.layout.identity.read_bytes())
+        before = layout.identity.read_bytes()
         failed = app(layout.root)
         await failed.start()
         assert failed.storage.status == "unavailable"
         assert not failed.storage.instance_id
-        assert before == layout.database.read_bytes()
+        assert before == layout.identity.read_bytes()
         await failed.close()
 
     asyncio.run(exercise())
@@ -83,7 +119,7 @@ def test_database_from_another_root_is_not_adopted(tmp_path):
 @pytest.mark.parametrize("failure", ["competing", "denied"])
 def test_failed_publication_never_overwrites(tmp_path, monkeypatch, failure):
     root = tmp_path / "data"
-    publish = initialization.rename_noreplace
+    publish = postgres.rename_without_replacement
 
     def race(stage, destination):
         if failure == "denied":
@@ -92,17 +128,18 @@ def test_failed_publication_never_overwrites(tmp_path, monkeypatch, failure):
         (destination / "original").write_bytes(b"keep")
         publish(stage, destination)
 
-    monkeypatch.setattr(initialization, "rename_noreplace", race)
+    monkeypatch.setattr(postgres, "rename_without_replacement", race)
 
     async def exercise():
+        """Keep a competing database intact and expose no partial publication."""
         failed = app(root)
         await failed.start()
         assert failed.storage.status == "unavailable"
         assert not (root / "logs").exists()
         if failure == "competing":
-            assert (root / "original").read_bytes() == b"keep"
+            assert (root / "database/original").read_bytes() == b"keep"
         else:
-            assert not root.exists()
+            assert not (root / "database").exists()
         await failed.close()
 
     asyncio.run(exercise())
@@ -170,7 +207,7 @@ def test_log_failure_preserves_valid_database(tmp_path, capsys):
         assert identity and second.storage.instance_id == identity
         with second.operation() as admitted:
             assert admitted
-        logger = get_logger("test.degraded")
+        logger = get_module_logger("test.degraded")
         logger.error("test.disk_unavailable", error=OSError("private-message"))
         output = capsys.readouterr().err
         assert "test.disk_unavailable" in output and second.runtime.runtime_id in output
@@ -229,15 +266,14 @@ def test_cancelled_shutdown_waits_for_admitted_operation(tmp_path):
     asyncio.run(exercise())
 
 
-def test_untyped_identity_degrades_storage_without_repair(tmp_path):
+def test_invalid_version_degrades_storage_without_repair(tmp_path):
     async def exercise():
+        """Reject an unsupported library version without modifying it."""
         initial = app(tmp_path)
         await initial.start()
-        path = initial.storage.layout.database
+        path = initial.storage.layout.postgres / "PG_VERSION"
         await initial.close()
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute("DROP TABLE storage_identity")
-            db.execute("CREATE TABLE storage_identity(id INTEGER NOT NULL PRIMARY KEY CHECK(id=1), instance_id NOT NULL)")
+        path.write_bytes(b"invalid")
         instance = app(tmp_path)
         await instance.start()
         try:
@@ -246,8 +282,8 @@ def test_untyped_identity_degrades_storage_without_repair(tmp_path):
                 assert response.status == 200
                 data = await response.json()
                 assert data["status"] == "degraded" and data["storage"]["status"] == "unavailable"
-            with FileLock(instance.storage.layout.lock, timeout=0), closing(sqlite3.connect(path)) as db:
-                assert db.execute("PRAGMA table_info(storage_identity)").fetchall()[1][2] == ""
+            with FileLock(instance.storage.layout.lock, timeout=0):
+                assert path.read_bytes() == b"invalid"
         finally:
             await instance.close()
 

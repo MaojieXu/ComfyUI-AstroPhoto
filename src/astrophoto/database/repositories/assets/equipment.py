@@ -28,21 +28,13 @@ def load_equipment_basis(
 
 
 def _snapshot_member_match(kind: EquipmentUsageKind, equipment_id: int):
-    member = func.json_each(Asset.equipment_snapshot, "$.members").table_valued("key", "value").alias("snapshot_member")
-    return (
-        select(1)
-        .select_from(member)
-        .where(
-            func.json_extract(member.c.value, "$.id") == equipment_id,
-            func.json_extract(member.c.value, "$.equipment_type") == kind,
-        )
-        .correlate(Asset)
-        .exists()
-    )
+    """Match a device in the captured setup."""
+    return Asset.equipment_snapshot.contains({"members": [{"id": equipment_id, "equipment_type": kind}]})
 
 
 def _setup_snapshot_match(setup_id: int):
-    return func.json_extract(Asset.equipment_snapshot, "$.setup.id") == setup_id
+    """Match a stored equipment setup snapshot."""
+    return Asset.equipment_snapshot.contains({"setup": {"id": setup_id}})
 
 
 def equipment_usage(

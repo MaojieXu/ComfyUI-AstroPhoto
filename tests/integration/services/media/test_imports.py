@@ -2,9 +2,9 @@ from threading import Event
 from unittest.mock import patch
 
 from sqlalchemy import select
-from tests.integration.services.media.helpers import create_asset_file
+from tests.support.media import create_asset_file
 
-from astrophoto.core.config.media import MediaSettings
+from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models.assets import AssetSource, ManagedFile
 from astrophoto.schemas.assets import CaptureFieldsInput
 from astrophoto.schemas.media import (
@@ -189,7 +189,7 @@ def test_library_images_copy_prefills_common_values_and_records_provenance(make_
 
 
 def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media, database, fits_probe):
-    service, runner = make_media(MediaSettings(import_checkpoint_files=2))
+    service, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=2))
     items = []
     for i in range(5):
         asset_id, _, version = create_asset_file(database, service.files, name=f"Image{i}", filename=f"file{i}.fit")

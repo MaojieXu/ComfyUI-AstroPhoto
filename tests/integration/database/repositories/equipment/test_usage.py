@@ -1,6 +1,8 @@
 import pytest
-from sqlalchemy.exc import OperationalError
 
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
+from astrophoto.database.engine import create_database_engine
 from astrophoto.database.models import Equipment, EquipmentSetup
 from astrophoto.database.repositories.equipment.setups import replace_setup_members
 from astrophoto.database.repositories.equipment.usage import count_setup_references, list_equipment_usage, list_setup_references
@@ -38,8 +40,13 @@ def test_delete_and_remove_only_affect_current_membership(database, catalog):
         assert list_equipment_usage(session, camera).total == 0
 
 
-def test_broken_reference_query_is_not_an_empty_result(database):
-    with database.write() as tx:
-        tx.session.connection().exec_driver_sql("DROP TABLE equipment_setup_members")
-    with pytest.raises(OperationalError), database.read() as session:
+def test_broken_reference_query_is_not_an_empty_result(database, empty_database):
+    admin = create_database_engine(empty_database)
+    try:
+        with admin.begin() as conn:
+            conn.exec_driver_sql("DROP TABLE equipment_setup_members")
+    finally:
+        admin.dispose()
+    with pytest.raises(AstroPhotoError) as caught, database.read() as session:
         count_setup_references(session, 99999)
+    assert caught.value.code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH

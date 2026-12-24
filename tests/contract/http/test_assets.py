@@ -1,11 +1,14 @@
+"""Exercise asset rules without a database or host."""
+
 import asyncio
 import json
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
-from tests.support.equipment import INSTANCE, LOCAL, RUNTIME, application, request
-from tests.support.http import client_for
+from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
+from tests.support.http import client_for, request
 
 from astrophoto.api.registry import _GROUPS, build_routes
 from astrophoto.api.routes.asset_queries import AssetFilesQuery, AssetListQuery
@@ -162,6 +165,7 @@ def test_only_import_manifest_routes_have_a_four_mib_budget():
 
 def test_large_preview_can_be_revoked_only_on_the_bound_instance(tmp_path):
     async def exercise():
+        """Verify that only the original instance can revoke a preview."""
         source = {"kind": "host_paths", "paths": [str(tmp_path / "missing.fit")]}
         body = json.dumps({"media_type": "image", "source": source}).encode().ljust(4 * 1024**2)
         async with application(tmp_path / "data") as app:
@@ -175,8 +179,8 @@ def test_large_preview_can_be_revoked_only_on_the_bound_instance(tmp_path):
             async with client_for(*routes, runtime=app.runtime, client_max_size=8 * 1024**2) as http:
                 path = "/asset-imports/preview"
                 json_headers = {**headers, "Content-Type": "application/json"}
-                plan = await request(http, json_headers, "POST", path, data=body)
-                failure = await request(http, json_headers, "POST", path, status=422, data=body + b" ")
+                plan = await request(http, json_headers, "POST", path, data=BytesIO(body))
+                failure = await request(http, json_headers, "POST", path, status=422, data=BytesIO(body + b" "))
                 assert failure["details"]["validation_type"] == "body_too_large"
                 item = f"{path}/{plan['preview_id']}"
                 await request(http, {**headers, INSTANCE: "other"}, "DELETE", item, status=409)

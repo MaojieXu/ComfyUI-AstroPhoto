@@ -1,6 +1,6 @@
 # 业务服务与事务编排
 
-[后端导航](README.md) · [功能接入](development.md) · [数据库](database.md) · [并发验证](../testing.md#业务并发与事务故障)
+[后端导航](README.md) · [功能接入](development.md) · [数据库](database.md) · [并发验证](../testing/integration.md#业务并发与事务故障)
 
 ## 1. 当前能力
 
@@ -57,14 +57,14 @@
 
 ## 5. 创建与差量更新
 
-1. 创建时写入领域名称键，flush 后取得 SQLite 分配的整数 ID。仅把对应名称唯一约束冲突映射为 name_taken。数据库其他错误沿原路径传播。
+1. 创建时写入领域名称键，flush 后取得 PostgreSQL 分配的整数 ID。仅把对应名称唯一约束冲突映射为 name_taken。数据库其他错误沿原路径传播。
 2. 修改在写事务内用 [require_profile](../../src/astrophoto/services/equipment/persistence.py) 取得当前记录，先核对 expected_version，再根据最新引用及历史做判断。即使输入与当前值相同，过期版本仍然冲突。
 3. 确定目标后登记 `tx.reference = {"resource_id": item.id}`。无变化分支也会经过事务退出时的提交步骤，需要保留同一个回读 ID。
 4. 合并明确字段。相机规格整体赋值，原位改动 JSON 字典可能不会被 ORM 识别。普通字段用 Session.is_modified 判断净变化。无变化返回详情，不增加版本、不登记通知。
 
 ## 6. 并发裁决
 
-`database.write()` 在业务读取前执行 BEGIN IMMEDIATE。竞争者取得写锁后重查最新版本和依赖。在同一 Session 内完成判断及写入，避免从写事务调用会再开事务的公开 get 或 list。
+`database.write()` 在业务读取前执行 `pg_advisory_xact_lock`。竞争者取得写锁后重查最新版本和依赖。在同一 Session 内完成判断及写入，避免从写事务调用会再开事务的公开 get 或 list。
 
 | 先提交 | 后执行的操作 | 结果 |
 |---|---|---|
@@ -96,14 +96,14 @@
 |---|---|
 | 校验拒绝、事务内结果构造失败、驱动明确拒绝提交 | 回滚，不发布变更。检查错误阶段和可纠正条件 |
 | 提交结果无法确认 | WRITE_UNCONFIRMED，凭 resource_id 在原库回读，不自动重放。删除后 404 只说明当前不存在 |
-| 已确认提交 | 有效写入登记 tx.changed，成功退出后返回 Committed。通知失败不撤销提交 |
+| 已确认提交 | 有效写入登记 tx.changed，成功退出后返回 CommittedWriteReceipt。通知失败不撤销提交 |
 | 已提交后协议输出失败 | 公共适配层保留安全回读引用，参见[HTTP](http.md)和[MCP](mcp.md) |
 
 通知用于提醒调用方重读，不能证明客户端已收到结果，也不能依靠到达顺序推断最新版本。
 
 ## 10. 验证方法
 
-先用[纯规则测试](../../tests/unit/services/equipment/)说明规则，再用[临时 SQLite](../../tests/integration/services/equipment/)验证正式业务结果。锁竞争、确定提交失败、未知提交和通知丢失分开构造。进程内关闭排空通过[实际服务绑定](../../tests/integration/host/test_equipment_services.py)验证。每类证据的边界见[测试规范](../testing.md#跨阶段验收)。
+先用[纯规则测试](../../tests/unit/services/equipment/)说明规则，再用[临时 PostgreSQL](../../tests/integration/services/equipment/)验证正式业务结果。锁竞争、确定提交失败、未知提交和通知丢失分开构造。进程内关闭排空通过[实际服务绑定](../../tests/integration/host/test_equipment_services.py)验证。每类证据的边界见[测试规范](../testing/integration.md#跨阶段验收)。
 
 ## 11. 接入下一项业务
 

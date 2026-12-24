@@ -16,11 +16,11 @@ from astrophoto.api.middleware.security import INSTANCE_HEADER, RUNTIME_HEADER
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import register_routes
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
+from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp.lifecycle import Listener
 from astrophoto.mcp.registry import build_catalog
 from astrophoto.services.workflow import WorkflowBridge
-from astrophoto.storage.runtime import StorageBinding
+from astrophoto.storage.library.runtime import StorageBinding
 
 
 def available_port() -> int:
@@ -48,9 +48,11 @@ def _listener_with_port(port: int, holder: dict[str, Application[Any]]) -> Liste
 
 
 @asynccontextmanager
-async def application(root: Path, *, listener: bool = False, settings: AppSettings | None = None, workflow: WorkflowBridge | None = None):
+async def application(
+    root: Path, *, listener: bool = False, settings: RuntimeAppSettings | None = None, workflow: WorkflowBridge | None = None
+):
     root = root.expanduser().resolve()
-    settings = settings or AppSettings(data_home=root)
+    settings = settings or RuntimeAppSettings(data_home=root)
     settings.data_home.mkdir(parents=True, exist_ok=True)
     holder: dict[str, Application[Any]] = {}
     listener_obj = _listener_with_port(available_port(), holder) if listener else None

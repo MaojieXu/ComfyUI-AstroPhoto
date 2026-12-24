@@ -7,7 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from ....node_sdk.samples import SampleScale
+from ....nodes.fits.samples import SampleScale
 
 Pixels = NDArray[np.generic]
 

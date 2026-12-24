@@ -9,8 +9,9 @@ import os
 import platform
 import statistics
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import psutil
 
@@ -98,7 +99,12 @@ def git_identity() -> dict[str, Any]:
 
 _LAYER_PATHS = {
     "database": ("src/astrophoto/database", "tests/performance/database", "tests/performance/support"),
-    "storage": ("src/astrophoto/storage", "src/astrophoto/services/media/decoding", "tests/performance/storage", "tests/performance/support"),
+    "storage": (
+        "src/astrophoto/storage",
+        "src/astrophoto/services/media/decoding",
+        "tests/performance/storage",
+        "tests/performance/support",
+    ),
     "workflow": ("src/astrophoto/services", "src/astrophoto/database", "tests/performance/workflow", "tests/performance/support"),
     "http": ("src/astrophoto/api", "src/astrophoto/services", "tests/performance/http", "tests/performance/support"),
     "mcp": ("src/astrophoto/mcp", "src/astrophoto/services", "tests/performance/mcp", "tests/performance/support"),

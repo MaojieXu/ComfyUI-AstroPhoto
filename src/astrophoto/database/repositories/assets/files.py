@@ -16,11 +16,12 @@ def _file_counts() -> tuple[ColumnElement[int], ColumnElement[int]]:
 
 
 def file_totals(session: Session, asset_id: int) -> tuple[int, int, int, bool]:
+    """Return file counts and byte totals for the selected scope."""
     statement = select(*_file_counts(), func.coalesce(func.sum(ManagedFile.size_bytes), 0), func.min(ManagedFile.file_format)).where(
         ManagedFile.asset_id == asset_id
     )
     total, excluded, size, fmt = session.execute(statement).one()
-    return total, excluded, size, fmt == "npy"
+    return total, excluded, int(size), fmt == "npy"
 
 
 def list_files(

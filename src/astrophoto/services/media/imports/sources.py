@@ -9,9 +9,9 @@ from pathlib import Path
 from pydantic import MISSING
 from sqlalchemy import select
 
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
-from ....core.paths import checked_path
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
+from ....core.filesystem.paths import resolve_checked_path
 from ....database.models.assets import Asset, ManagedFile
 from ....database.repositories.assets import get_asset
 from ....domain.assets import AssetMediaType
@@ -32,12 +32,12 @@ _FITS_SUFFIX = ".fits"
 
 def external_path(runtime: MediaRuntime, value: str | Path) -> Path:
     try:
-        path = checked_path(Path(value))
+        path = resolve_checked_path(Path(value))
         if path.is_relative_to(runtime.files.layout.root):
             raise ValueError("Managed source")
         return path
     except (ValueError, OSError) as exc:
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "invalid_external_source"}) from exc
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "invalid_external_source"}) from exc
 
 
 def _resolve_sources(runtime: MediaRuntime, source: HostPathsSource | HostDirectorySource) -> list[_Source]:
@@ -45,7 +45,7 @@ def _resolve_sources(runtime: MediaRuntime, source: HostPathsSource | HostDirect
         return [_Source(external_path(runtime, value), Path(value).name, None, path_admitted=True) for value in source.paths]
     directory = external_path(runtime, source.directory)
     if not directory.is_dir():
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "source_directory_unavailable"})
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "source_directory_unavailable"})
     return [_Source(item, item.name, None, path_admitted=True) for item in directory.iterdir() if not item.is_symlink() and item.is_file()]
 
 
@@ -64,7 +64,7 @@ def _asset_names(data: MediaImportInput, sources: list[_Source], *, append_name:
     overrides = {item.source_index: item.name for item in (data.names or [])}
     if data.name is not None:
         if len(sources) != 1:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "single_name_requires_one_asset"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "single_name_requires_one_asset"})
         return [data.name]
     return [
         overrides.get(
@@ -81,18 +81,18 @@ def _append_target(runtime: MediaRuntime, data: MediaImportInput):
     with runtime.database.read() as session:
         asset = get_asset(session, data.append_to.asset_id)
         if asset is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if asset.media_type != "sequence":
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "sequence_target_required"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_target_required"})
         if asset.row_version != data.append_to.expected_version:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         files = list(
             session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset.id).order_by(ManagedFile.position, ManagedFile.id))
         )
         expected_manifest = {row.stored_filename: _file_identity(row.registered_fingerprint) for row in files}
         actual_manifest = dict(media_reading.list_asset_entries(runtime.files, asset.media_type, asset.name))
         if actual_manifest != expected_manifest:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
         return {
             "asset_id": asset.id,
             "asset_name": asset.name,
@@ -136,7 +136,7 @@ def _library_checks(runtime: MediaRuntime, entries: tuple[_Entry, ...]) -> dict[
             continue
         row = rows.get(entry.source_file_id)
         if row is None or row.asset_id != entry.source_asset_id or row.row_version != entry.source_row_version:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         relative = runtime.files.asset_relative_key(row.media_type, row.name, row.stored_filename)
         checks[entry.item_index] = (relative, row.registered_fingerprint)
     return checks
@@ -146,14 +146,14 @@ def _verify_library_source(runtime: MediaRuntime, entry: _Entry, checks: dict[in
     relative, expected = checks[entry.item_index]
     current = media_reading.inspect(runtime.files, relative)
     if current != entry.fingerprint or current.as_json() != expected:
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
 
 
 def _library_source(files: ManagedMediaFiles, asset: Asset, media_file: ManagedFile) -> _Source:
     path = files.asset_directory(asset.media_type, asset.name) / media_file.stored_filename
     current = media_reading.inspect(files, files.asset_relative_key(asset.media_type, asset.name, media_file.stored_filename))
     if current.as_json() != media_file.registered_fingerprint:
-        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
     source_summary: dict[str, object] = {
         "asset_id": asset.id,
         "name": asset.name,

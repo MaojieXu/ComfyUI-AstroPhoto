@@ -3,7 +3,7 @@ from threading import Event
 
 import pytest
 from sqlalchemy import select
-from tests.integration.services.media.helpers import create_asset_file, create_two_frame_sequence
+from tests.support.media import create_asset_file, create_two_frame_sequence
 
 from astrophoto.database.models.assets import Asset, ManagedFile
 from astrophoto.schemas.assets import DeleteInput

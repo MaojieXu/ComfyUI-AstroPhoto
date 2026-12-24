@@ -1,4 +1,4 @@
-"""Real HTTP, Streamable HTTP MCP and SQLite; only the host event sink is a test double."""
+"""Real HTTP, Streamable HTTP MCP and PostgreSQL; only the host event sink is a test double."""
 
 import asyncio
 import sys

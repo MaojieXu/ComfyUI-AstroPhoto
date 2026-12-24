@@ -8,13 +8,15 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
+import psycopg
 from sqlalchemy import text
+from tests.performance.support.postgres import BenchmarkDatabase
 
 from astrophoto.database import Database
-from astrophoto.database.schema import create_database
 
 from .common import prepare_output
 from .profiler import Profiler, sql_fingerprint
@@ -88,18 +90,18 @@ def _async_queue_wait() -> None:
 
 
 def _sql_and_result_consumption() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        path = Path(temporary) / "selftest.db"
-        create_database(path, "selftest")
-        database = Database(path, instance_id="selftest")
-        profiler = Profiler()
-        try:
-            with profiler.active(database=database, futures=False, services=False):
-                with database.read() as session:
-                    value = session.execute(text("SELECT 42 AS answer")).scalar_one()
-                    assert value == 42
-        finally:
-            database.close()
+    """Check that SQL instrumentation distinguishes execution from consuming rows."""
+    connect = psycopg.connect
+    database = BenchmarkDatabase()
+    profiler = Profiler()
+    try:
+        with profiler.active(database=database, futures=False, services=False):
+            with database.read() as session:
+                value = session.execute(text("SELECT 42 AS answer")).scalar_one()
+                assert value == 42
+    finally:
+        database.close()
+    assert psycopg.connect is connect
     summary = profiler.summary()
     assert summary["sql"]["db.sql"]["calls"] >= 1, summary
     assert summary["functions"]["db.session.execute"]["calls"] >= 1, summary
@@ -108,6 +110,36 @@ def _sql_and_result_consumption() -> None:
     assert summary["database"]["transactions"]["read"]["attempted"] >= 1
     assert summary["database"]["statement_actions"]["SELECT"] >= 1
     assert "storage_identity" in summary["database"]["tables"]
+
+
+def test_profiled_descriptors_keep_the_calling_class() -> None:
+    """Exercise descriptors through a subclass before and after restoring the patch."""
+
+    class Base:
+        """Provide methods with different receiver binding rules."""
+
+        @classmethod
+        def owner(cls):
+            """Expose the actual class bound by the descriptor."""
+            return cls
+
+        @staticmethod
+        def value():
+            """Reject any accidental receiver through the empty signature."""
+            return 7
+
+    class Child(Base):
+        """Exercise inherited methods through a distinct type."""
+
+    profiler = Profiler()
+    with ExitStack() as stack:
+        profiler.patch_attribute(stack, Base, "owner", "test.owner")
+        profiler.patch_attribute(stack, Base, "value", "test.value")
+        assert Child.owner() is Child
+        assert Child().value() == 7
+
+    assert Child.owner() is Child
+    assert Child().value() == 7
 
 
 def _restore_and_repeat() -> None:

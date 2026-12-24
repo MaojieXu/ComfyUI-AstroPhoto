@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto_software.siril import driver, session
+from astrophoto_software.siril.adapter import driver, session
 
 
 @pytest.mark.parametrize(("width", "height"), [(512, 512), (4000, 3875), (8000, 7750)])
@@ -27,11 +27,10 @@ def test_session_latency(tmp_path, width, height):
     del pixels
 
     def run(label):
+        """Execute a command using the session under measurement."""
         target = tmp_path / f"{label}.fits"
         start = perf_counter()
-        driver.SirilDriver(executable).autostretch(
-            source, target, shadowsclip=-2.8, targetbg=0.25, linked=True, cancel=lambda: None
-        )
+        driver.SirilDriver(executable).autostretch(source, target, shadowsclip=-2.8, targetbg=0.25, linked=True, cancel=lambda: None)
         return (perf_counter() - start) * 1000
 
     timings = {"cold": [], "warm": []}

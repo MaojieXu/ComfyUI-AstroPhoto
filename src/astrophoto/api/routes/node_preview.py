@@ -7,10 +7,11 @@ from typing import Literal, cast
 
 from aiohttp import web
 
-from ...core.concurrency import run_blocking
-from ...core.config.http import DEFAULT_JSON_LIMIT
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.concurrency import run_blocking_work
+from ...core.constants import DEFAULT_JSON_LIMIT_BYTES
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
+from ...core.i18n import translate_public_message
 from ...host.source_dialog import pick_source
 from ...schemas.common import InputModel, OutputModel
 from ...schemas.node_preview import NodeRenderRequest, NodeResultReference
@@ -41,9 +42,10 @@ class SourcePicked(OutputModel):
 
 
 def _pick(data: SourcePicker) -> dict[str, str | None]:
+    """Open the host picker with a localized title for the requested source kind."""
     if data.kind == "program":
-        return pick_source("file", "选择命令行程序" if data.language == "zh" else "Select command-line program")
-    return pick_source(data.kind, "选择天文素材" if data.language == "zh" else "Select astrophotography source")
+        return pick_source("file", translate_public_message("dialogs.select_program", data.language))
+    return pick_source(data.kind, translate_public_message("dialogs.select_source", data.language))
 
 
 def _lease(results: NodeResults, reference: NodeResultReference, leases: ExitStack) -> tuple[Path | MatrixFrame, ResultInfo]:
@@ -54,7 +56,7 @@ def _lease(results: NodeResults, reference: NodeResultReference, leases: ExitSta
 
 def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[PixelFrame, dict[str, str]]:
     if not cache.available:
-        raise AstroPhotoError(ErrorCode.CACHE_UNAVAILABLE)
+        raise AstroPhotoError(ApplicationErrorCode.CACHE_UNAVAILABLE)
     results = cache.results
     with ExitStack() as leases:
         baseline = None
@@ -67,14 +69,14 @@ def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[PixelFrame, di
                     baseline, baseline_info = _lease(results, data.baseline, leases)
                     baseline_range = baseline_info.display_range
             except (FileNotFoundError, KeyError, RuntimeError) as exc:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND) from exc
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from exc
         original = path.shape[-2:] if isinstance(path, MatrixFrame) else None
         raw = None
         if data.viewport and len(data.viewport) == 4:
             x, y, width, height = data.viewport
             step = 1 << data.level
             if not original or (x + width - 1) * step >= original[1] or (y + height - 1) * step >= original[0]:
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             if not data.level and width == height == 1 and isinstance(path, MatrixFrame):
                 raw = ",".join(str(float(v)) for v in path.data.reshape(-1, *original)[:, y, x])
         frame, independent = render_pixels(
@@ -101,20 +103,22 @@ def _render(cache: CanvasCache, data: NodeRenderRequest) -> tuple[PixelFrame, di
 
 
 async def render(request: web.Request, ctx: RequestContext, response: NativeResponse) -> web.Response:
-    data = RequestData(dict(request.match_info), tuple(request.query.items()), await read_json_body(request, DEFAULT_JSON_LIMIT)).parse(
-        path_model=None, query_model=None, body_model=NodeRenderRequest, required=True, agent=ctx.caller.agent
+    data = RequestData(
+        dict(request.match_info), tuple(request.query.items()), await read_json_body(request, DEFAULT_JSON_LIMIT_BYTES)
+    ).parse(path_model=None, query_model=None, body_model=NodeRenderRequest, required=True, agent=ctx.caller.agent)
+    frame, headers = await run_blocking_work(
+        partial(_render, require_services(ctx).cache, cast(NodeRenderRequest, data.body)), worker_event_source="http"
     )
-    frame, headers = await run_blocking(partial(_render, require_services(ctx).cache, cast(NodeRenderRequest, data.body)), source="http")
     return pixel_response(frame, headers)
 
 
 def _names(cache: CanvasCache, data: NodeResultReference) -> MemberNames:
     if not cache.available:
-        raise AstroPhotoError(ErrorCode.CACHE_UNAVAILABLE)
+        raise AstroPhotoError(ApplicationErrorCode.CACHE_UNAVAILABLE)
     try:
         return MemberNames(names=cache.results.member_names(NodeResult(data.canvas_id, data.node_id, data.generation, data.port)))
     except (KeyError, RuntimeError) as exc:
-        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND) from exc
+        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from exc
 
 
 def routes() -> list[NativeRoute | JsonRoute]:

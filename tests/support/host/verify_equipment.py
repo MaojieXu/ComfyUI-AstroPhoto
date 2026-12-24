@@ -3,8 +3,6 @@
 import argparse
 import asyncio
 import json
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,17 +12,18 @@ from fastmcp import Client
 from tests.support.equipment import call as tool
 from tests.support.host.environment import E2E, PROJECT, prepare
 from tests.support.host.verify_isolation import LOCAL, database, endpoint, host, owner, production, target, url
+from tests.support.postgres import connection
 
 
 async def inspect_instance(http, mcp, data, evidence):
+    """Compare the isolated equipment API with its persistent state."""
     base = endpoint(data)
     assert owner(data["ports"]) == data["pid"]
     assert database(Path(data["root"]), formal=True) == data["instance"]
-    uri = (Path(data["root"]) / "database/astrophoto.sqlite3").as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    with connection(Path(data["root"])) as db:
+        tables = {row[0] for row in db.execute("SELECT tablename FROM pg_tables WHERE schemaname='public'")}
         assert {"storage_identity", "equipment", "equipment_setups", "equipment_setup_members"} <= tables
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert not db.execute("SELECT 1 FROM pg_constraint WHERE contype='f' AND NOT convalidated").fetchall()
     status = (await http.get(base + "/status", headers=LOCAL)).raise_for_status().json()
     assert status["status"] == "ready" and status["mcp"]["status"] == "running"
     assert status["runtime_id"] == data["runtime"] and status["storage"]["instance_id"] == data["instance"]

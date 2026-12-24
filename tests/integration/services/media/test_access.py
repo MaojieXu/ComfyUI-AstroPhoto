@@ -1,4 +1,4 @@
-from tests.integration.services.media.helpers import create_asset_file
+from tests.support.media import create_asset_file
 
 from astrophoto.services.media import access
 from astrophoto.services.media.access import open_folder

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
 from ....database.repositories.assets import get_operation, update_operation, update_operation_item
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import AcceptedOperation, ExportVerifyInput
@@ -27,15 +27,15 @@ def verify_export(
     with runtime.database.write() as tx:
         operation = get_operation(tx.session, operation_id)
         if operation is None or operation.kind != "export" or operation.caller_scope != caller_scope:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if operation.status == "completed":
             return AcceptedOperation(operation_id=operation.id, kind="export", status="completed")
         if operation.status in ("queued", "running"):
             if operation.phase == "verifying":
                 return AcceptedOperation(operation_id=operation.id, kind="export", status=operation.status)
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "export_still_running"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_still_running"})
         if operation.status != "unconfirmed":
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "export_not_verifiable"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_not_verifiable"})
         update_operation(
             tx.session,
             operation_id,
@@ -97,7 +97,7 @@ def _run_export_verification(
             with runtime.database.read() as session:
                 operation = get_operation(session, operation_id)
                 if operation is None or operation.kind != "export" or operation.caller_scope != caller_scope:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 items = [_operation_item_snapshot(item) for item in _all_items(runtime, session, operation_id)]
                 receipt = dict(operation.receipt or {})
                 asset_name = receipt.get("output_name")
@@ -106,7 +106,7 @@ def _run_export_verification(
                 with runtime._plans_lock:
                     target = runtime._export_jobs.get(operation_id)
             if target is None or target.caller_scope != caller_scope:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             expected_entries: dict[str, FileIdentity] = {}
             for item in items:
                 # Publication renames the staged directory. Only the copied files' identities survive that move.
@@ -196,7 +196,7 @@ def _run_export_verification(
             with runtime.database.write() as tx:
                 current = get_operation(tx.session, operation_id)
                 if current is None or current.status != "running" or current.phase != "verifying":
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "export_verification_state_changed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_verification_state_changed"})
                 for item in items:
                     item_result = {**(item.result or {}), "verified_after_restart": True}
                     update_operation_item(tx.session, operation_id, item.item_index, {"stage": "committed", "result": item_result})

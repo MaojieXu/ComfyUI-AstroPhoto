@@ -2,13 +2,14 @@
 
 from typing import cast
 
-from ...core.config.mcp import WORKFLOW_REPLY_LIMIT
 from ...schemas.workflow import Browser, Reply
 from ...services.workflow import WorkflowBridge
 from ..dependencies import RequestContext, Scope
 from ..middleware.security import AccessPolicy, BrowserTarget
 from ..request import JsonInput
 from ..router import JsonRoute
+
+WORKFLOW_REPLY_LIMIT = 8 * 1024**2
 
 
 def workflow_routes(bridge: WorkflowBridge) -> list[JsonRoute]:

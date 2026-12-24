@@ -3,7 +3,6 @@
 import csv
 import json
 import math
-import sqlite3
 import statistics
 import sys
 from collections import defaultdict
@@ -12,8 +11,13 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from tests.support.postgres import connection as inspect_library
+
 root = Path(__file__).resolve().parents[5]
-base = root / ".artifact/benchmark"
+
+base = root / ".artifact/performance"
 out = base / "image-results"
 out.mkdir(exist_ok=True)
 source = Path(sys.argv[1])
@@ -25,7 +29,8 @@ samples = defaultdict(list)
 
 
 def read(name):
-    return [json.loads(l) for l in (work / (name + ".jsonl")).read_text().splitlines()]
+    """Load recorded image measurements for reporting."""
+    return [json.loads(line) for line in (work / (name + ".jsonl")).read_text().splitlines()]
 
 
 def record(group, name, ms):
@@ -37,8 +42,7 @@ def record(group, name, ms):
 for case in sys.argv[2:]:
     work = base / ("image-" + case)
     home = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
-    db = home / "database/astrophoto.sqlite3"
-    with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
+    with inspect_library(home) as connection:
         assert connection.execute("select count(*) from assets").fetchone() == (1,)
         row = connection.execute("select file_format,size_bytes,position,sample_type from managed_files").fetchall()
         assert row == [("npy", 133252992, 0, "float32")], row
@@ -76,7 +80,8 @@ for case in sys.argv[2:]:
     assert [t["seq"] for t in traces] == list(range(1, 7))
     assert len(spans["load_matrix"]) == 3, spans["load_matrix"]
 
-    def duration(name, i=0):
+    def duration(name, i=0, *, spans=spans):
+        """Read one interval from the current sample's stage spans."""
         a, b = spans[name][i]
         return b - a
 
@@ -104,7 +109,8 @@ for case in sys.argv[2:]:
     for i, (start, draw) in enumerate(zip(triggers, draws, strict=True)):
         group = "cold" if i == 0 else "retune" if i < 5 else "display_warmup" if i == 5 else "display"
 
-        def add(name, ms):
+        def add(name, ms, *, group=group):
+            """Record a timing under the current sample group."""
             record(group, name, ms)
 
         assert draw[1:3] == [6652, 5008]

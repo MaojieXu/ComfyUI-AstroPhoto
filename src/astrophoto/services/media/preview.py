@@ -5,7 +5,7 @@ from typing import BinaryIO
 import numpy as np
 from astropy.io import fits
 
-from ...core.config.preview import PreviewSettings
+from ...core.config.preferences import RuntimePreviewSettings
 from .pixels import PixelFrame
 
 
@@ -38,12 +38,12 @@ def _sample(pixels: np.ndarray, edge: int) -> np.ndarray:
     return np.moveaxis(block, 0, -1) if block.ndim == 3 else block
 
 
-def _stretch(image: np.ndarray, settings: PreviewSettings) -> np.ndarray:
+def _stretch(image: np.ndarray, settings: RuntimePreviewSettings) -> np.ndarray:
     finite = np.isfinite(image)
     values = image[finite]
     if not values.size:
         raise ValueError("No finite pixels")
-    low, high = np.percentile(values, settings.percentiles)
+    low, high = np.percentile(values, settings.preview_intensity_percentiles)
     if high <= low:
         low, high = values.min(), values.max()
     if high <= low:
@@ -52,27 +52,27 @@ def _stretch(image: np.ndarray, settings: PreviewSettings) -> np.ndarray:
     image -= low
     image /= high - low
     np.clip(image, 0, 1, out=image)
-    image *= settings.stretch
+    image *= settings.preview_asinh_stretch_factor
     np.arcsinh(image, out=image)
-    image *= 255 / np.arcsinh(settings.stretch)
+    image *= 255 / np.arcsinh(settings.preview_asinh_stretch_factor)
     return np.rint(image).astype(np.uint8)
 
 
-def render_matrix_preview(stream: BinaryIO, settings: PreviewSettings) -> PixelFrame:
+def render_matrix_preview(stream: BinaryIO, settings: RuntimePreviewSettings) -> PixelFrame:
     from .decoding.matrix import load_matrix
 
-    image = _sample(load_matrix(stream)[0].transpose(2, 0, 1), settings.max_edge)
+    image = _sample(load_matrix(stream)[0].transpose(2, 0, 1), settings.preview_edge_limit_pixels)
     stretched = _stretch(image, settings)
     height, width = stretched.shape[:2]
     return PixelFrame(width, height, 3 if stretched.ndim == 3 else 1, stretched.tobytes())
 
 
-def render_preview(stream: BinaryIO, settings: PreviewSettings) -> PixelFrame:
+def render_preview(stream: BinaryIO, settings: RuntimePreviewSettings) -> PixelFrame:
     # A common positive linear scale and offset cancel in percentile normalization.
     # Read raw values to avoid materializing unsigned or scaled FITS arrays.
     with fits.open(stream, memmap=True, do_not_scale_image_data=True) as hdus:
         primary = hdus[0]
-        image = _sample(primary.data, settings.max_edge)
+        image = _sample(primary.data, settings.preview_edge_limit_pixels)
         if primary.header.get("BSCALE", 1) < 0:
             image *= -1
         del primary.data

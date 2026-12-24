@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from tests.performance import __main__ as cli
 
 
@@ -41,20 +40,13 @@ def test_video_instrumentation():
         pass
 
 
-def test_unknown_scale(tmp_path):
-    """Record rejected workloads without executing any scenario."""
-    args = cli.build_parser().parse_args(
-        [
-            "run",
-            "storage.fits_import",
-            "--scale",
-            "unknown",
-            "--output-dir",
-            str(tmp_path),
-        ]
-    )
+def test_unknown_scale(tmp_path, monkeypatch):
+    """Record rejected workloads under the default report tree without running a scenario."""
+    monkeypatch.setattr(cli, "REPORT_ROOT", tmp_path / cli.REPORT_ROOT.relative_to(cli.ROOT))
+    args = cli.build_parser().parse_args(["run", "storage.fits_import", "--scale", "unknown"])
     assert args.handler(args) == 1
-    report = json.loads((tmp_path / "manifest.json").read_text(encoding="utf8"))
+    (manifest,) = (tmp_path / ".artifact/performance/reports").glob("*/manifest.json")
+    report = json.loads(manifest.read_text(encoding="utf8"))
     assert report["failed_scenarios"] == ["storage.fits_import"]
     assert "unknown scale" in report["scenarios"][0]["error"]
 

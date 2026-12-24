@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import time
@@ -14,14 +13,17 @@ import numpy as np
 import psutil
 from astropy.io import fits
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / ".agents/skills/performance-analysis/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from perf_resources import Sampler
+from perf_tree import cli, read, save
+from tests.support.postgres import connection as inspect_library
+
 here = Path(__file__).resolve().parent
 root = here.parents[4]
 host = root.parents[1]
 source = Path(r"C:\Users\Administrator\Desktop\测试数据\NGC 7000\NA Nebula DSW - Hdrz57x600.fit")
-sys.path.insert(0, str(root / ".agents/skills/performance-analysis/scripts"))
-from perf_tree import cli, read, save
-from perf_resources import Sampler
-
 name = "fits-import"
 direct = False
 objectives = {"latency"}
@@ -149,16 +151,16 @@ def rebuild(folder, expanded):
 
 
 def recover(folder, expanded):
+    """Reconstruct the import timeline from a completed isolated run."""
     work = workspace(folder)
     browser = read(work / "browser.json")
     uploads = [c for c in browser["calls"] if "/asset-uploads/" in c["path"]]
     if direct and (uploads or browser["resources"] or browser.get("sourceKind") != "host_paths"):
         raise ValueError("Expected host paths without a browser upload")
     data = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
-    db = sqlite3.connect((data / "database/astrophoto.sqlite3").resolve().as_uri() + "?mode=ro", uri=True)
-    count = db.execute("select count(*) from assets").fetchone()[0]
-    status = db.execute("select status from asset_operations where kind='import'").fetchall()
-    db.close()
+    with inspect_library(data) as db:
+        count = db.execute("select count(*) from assets").fetchone()[0]
+        status = db.execute("select status from asset_operations where kind='import'").fetchall()
     if count != 1 or status != [("completed",)]:
         raise AssertionError((count, status))
     files = list(data.rglob("*.npy"))

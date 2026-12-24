@@ -1,6 +1,6 @@
 import pytest
 
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.mcp.references import References, session_scope
 
 

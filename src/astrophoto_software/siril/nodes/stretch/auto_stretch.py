@@ -1,4 +1,4 @@
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     IMAGE,
     NodeDefinition,
     Parameter,
@@ -6,7 +6,7 @@ from astrophoto.node_sdk import (
     load_i18n,
 )
 
-from ...driver import Siril
+from ...adapter.driver import Siril
 
 i18n = load_i18n(__file__)
 

@@ -10,11 +10,11 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError, WriteUnconfirmedError
-from ...core.files import read_json, write_json_atomic
-from ...core.logging import get_logger
-from ...core.paths import checked_path, safe_join
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
+from ...core.filesystem.operations import read_json_document, write_atomic_json
+from ...core.filesystem.paths import join_storage_key, resolve_checked_path
+from ...core.logging import get_module_logger
 from ...database.models.assets import Asset, ManagedFile
 from ...database.repositories.assets import get_asset
 from ...database.session import Database
@@ -25,7 +25,7 @@ from ...storage.media import directories as media_directories
 from ...storage.media import reading as media_reading
 from .occupancy import asset_has_active_operations
 
-_logger = get_logger(__name__)
+_logger = get_module_logger(__name__)
 _INTENT_LIMIT = 4096
 
 
@@ -54,11 +54,13 @@ def _manifest(session: Session, asset_id: int) -> tuple[dict[str, FileIdentity],
 
 
 def _directory(files: ManagedMediaFiles) -> Path:
-    return safe_join(files.layout.root, "runtime/staging/renames")
+    return join_storage_key(files.layout.root, "runtime/staging/renames")
 
 
 @dataclass(frozen=True, slots=True)
 class AssetRename:
+    """Track one rename intent until its database outcome can be reconciled."""
+
     files: ManagedMediaFiles
     intent: _Intent
     marker: Path
@@ -67,8 +69,8 @@ class AssetRename:
     @classmethod
     def prepare(cls, session: Session, database: Database, files: ManagedMediaFiles, asset: Asset, new_name: str) -> "AssetRename":
         if asset_has_active_operations(session, asset.id):
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "in_use"})
-        marker = checked_path(_directory(files) / f"{asset.id}.json")
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "in_use"})
+        marker = resolve_checked_path(_directory(files) / f"{asset.id}.json")
         if marker.exists():
             raise WriteUnconfirmedError(details={"resource_id": asset.id, "reason": "asset_rename_pending"})
         expected, digest = _manifest(session, asset.id)
@@ -77,12 +79,12 @@ class AssetRename:
             target = files.asset_directory(asset.media_type, new_name)
             case_only = asset.name.casefold() == new_name.casefold()
             if target.exists() and not case_only:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
             actual = media_reading.inspect_asset_entries(files, asset.media_type, asset.name)
             if actual is None or dict(actual) != expected:
                 raise ValueError("Asset manifest changed")
         except (ValueError, OSError) as exc:
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"}) from exc
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"}) from exc
         intent = _Intent(
             instance_id=database.instance_id,
             asset_id=asset.id,
@@ -96,7 +98,9 @@ class AssetRename:
             manifest_digest=digest,
         )
         marker.parent.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(checked_path(marker), intent.model_dump(), replace=False, max_bytes=_INTENT_LIMIT)
+        write_atomic_json(
+            resolve_checked_path(marker), intent.model_dump(), should_replace_destination=False, maximum_document_bytes=_INTENT_LIMIT
+        )
         record = cls(files, intent, marker, media_reading.source_fingerprint(marker))
         record._check_marker()
         return record
@@ -104,7 +108,7 @@ class AssetRename:
     def _check_marker(self) -> None:
         if media_reading.source_fingerprint(self.marker) != self.fingerprint or self.marker.stat().st_nlink != 1:
             raise ValueError("Rename intent was replaced")
-        if _Intent.model_validate(read_json(self.marker, max_bytes=_INTENT_LIMIT)) != self.intent:
+        if _Intent.model_validate(read_json_document(self.marker, maximum_document_bytes=_INTENT_LIMIT)) != self.intent:
             raise ValueError("Rename intent changed")
 
     def move(self, session: Session) -> None:
@@ -128,17 +132,18 @@ class AssetRename:
                 reason = "in_use"
             elif isinstance(exc, FileExistsError):
                 reason = "asset_name_conflict"
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": reason}) from exc
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": reason}) from exc
 
     def finish(self) -> None:
         self._check_marker()
         self.marker.unlink()
 
     def committed(self) -> None:
+        """Report leftover markers without retrying a committed rename."""
         try:
             self.finish()
         except (OSError, ValueError) as exc:
-            _logger.warning("asset.rename_cleanup_pending", resource_id=self.intent.asset_id, error=type(exc).__name__)
+            _logger.warning("asset.rename_cleanup_pending", resource_id=self.intent.asset_id, error=exc)
 
     def reconcile(self, database: Database) -> None:
         """Only an unchanged old row authorizes moving the original directory back."""
@@ -184,17 +189,20 @@ class AssetRename:
 
 
 def recover_asset_renames(database: Database, files: ManagedMediaFiles) -> None:
+    """Reconcile owned markers and leave conflicting entries untouched."""
     directory = _directory(files)
     if not directory.exists():
         return
     for marker in directory.iterdir():
         if marker.suffix != ".json" or not marker.stem.isascii() or not marker.stem.isdecimal():
             continue
+        asset_id = None
         try:
             fingerprint = media_reading.source_fingerprint(marker)
-            intent = _Intent.model_validate(read_json(marker, max_bytes=_INTENT_LIMIT))
+            intent = _Intent.model_validate(read_json_document(marker, maximum_document_bytes=_INTENT_LIMIT))
             if marker.name != f"{intent.asset_id}.json":
                 raise ValueError("Unexpected rename intent key")
+            asset_id = intent.asset_id
             AssetRename(files, intent, marker, fingerprint).reconcile(database)
         except (OSError, ValueError, AstroPhotoError) as exc:
-            _logger.warning("asset.rename_recovery_conflict", error=type(exc).__name__, resource_id=marker.stem)
+            _logger.warning("asset.rename_recovery_conflict", error=exc, resource_id=asset_id)

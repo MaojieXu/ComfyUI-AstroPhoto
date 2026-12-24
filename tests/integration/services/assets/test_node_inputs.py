@@ -1,7 +1,7 @@
 import pytest
-from tests.integration.services.media.helpers import create_two_frame_sequence
+from tests.support.media import create_two_frame_sequence
 
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import ManagedFile
 from astrophoto.services.nodes.execution import AssetMember, resolve_members
 

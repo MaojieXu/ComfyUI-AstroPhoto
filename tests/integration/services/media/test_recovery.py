@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from sqlalchemy import select
-from tests.integration.services.media.helpers import create_asset_file, create_two_frame_sequence, mark_unconfirmed
+from tests.support.media import create_asset_file, create_two_frame_sequence, mark_unconfirmed
 
 from astrophoto.database.models.assets import Asset, ManagedFile
 from astrophoto.schemas.assets import DeleteInput
@@ -351,13 +351,13 @@ def test_post_move_mismatch_requires_reconciliation(make_media, database, tmp_pa
     )
     replacement = tmp_path / "replacement.fit"
     replacement.write_bytes(b"replacement")
-    rename = media_deletions.rename_noreplace
+    rename = media_deletions.rename_without_replacement
 
     def swap(src, dst):
         replacement.replace(src)
         rename(src, dst)
 
-    monkeypatch.setattr(media_deletions, "rename_noreplace", swap)
+    monkeypatch.setattr(media_deletions, "rename_without_replacement", swap)
     runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
     assert operation_detail(runtime, accepted.operation_id).cleanup_pending
     recover_startup(runtime)

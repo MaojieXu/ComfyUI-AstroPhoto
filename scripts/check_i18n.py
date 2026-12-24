@@ -1,0 +1,164 @@
+"""Check bilingual resources and report new inline UI copy in production code."""
+
+import argparse
+import ast
+import json
+import re
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BASELINE = Path("scripts/i18n_baseline.json")
+FRONTEND_LOCALES = Path("src/frontend/src/i18n/locales")
+CORE_LOCALES = Path("src/astrophoto/core/i18n")
+_HAN = re.compile(r"[\u3400-\u9fff]")
+_PLACEHOLDER = re.compile(r"\{([A-Za-z_][\w.-]*)\}")
+_UI_COPY = re.compile(
+    r"""(?<![:\w-])(?:aria-label|title|placeholder|alt|tooltip|label)\s*=\s*["'][a-zA-Z]"""
+    r"""|(?:\b(?:alert|confirm|notify|prompt)\s*\(|document\.title\s*=)\s*["']\w"""
+    r"""|>\s*[a-zA-Z][a-zA-Z .!?-]*\s*</"""
+)
+
+
+def _resource_pairs(root: Path):
+    """Pair frontend catalogs and every registered backend or Software namespace."""
+    frontend = root / FRONTEND_LOCALES
+    yield frontend / "en.json", frontend / "zh.json"
+    core = root / CORE_LOCALES
+    for folder in (core, *sorted((root / "src/astrophoto_software").glob("*/i18n"))):
+        names = {p.relative_to(folder / lang) for lang in ("en", "zh-CN") for p in (folder / lang).rglob("*.json")}
+        if folder == core:
+            names.update((Path("dialogs.json"), Path("errors.json")))
+        for name in sorted(names):
+            yield folder / "en" / name, folder / "zh-CN" / name
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicates before the JSON decoder can overwrite an earlier key."""
+    result = {}
+    for key, value in pairs:
+        if not key.strip() or key in result:
+            raise ValueError(f"empty or duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
+def _message_signatures(value: object, key: str = ""):
+    """Compare named placeholders and message types without fixing translated list lengths."""
+    if isinstance(value, dict) and value:
+        for name, child in value.items():
+            yield from _message_signatures(child, f"{key}.{name}" if key else name)
+        return
+    messages = value if isinstance(value, list) else [value]
+    if not messages or any(not isinstance(item, str) or not item.strip() for item in messages):
+        raise ValueError(f"empty or invalid message at {key!r}")
+    yield key, (type(value), frozenset(_PLACEHOLDER.findall(" ".join(messages))))
+
+
+def _read_catalog(path: Path) -> dict:
+    """Load one UTF-8 message dictionary and check the resource structure."""
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    if not isinstance(data, dict):
+        raise ValueError("expected a message dictionary")
+    return dict(_message_signatures(data))
+
+
+def _check_resources(root: Path):
+    """Emit resource errors with JSON locations or the offending key path."""
+    for english, chinese in _resource_pairs(root):
+        catalogs = []
+        for path in (english, chinese):
+            try:
+                catalogs.append(_read_catalog(path))
+            except (OSError, ValueError) as exc:
+                line = getattr(exc, "lineno", 1)
+                detail = exc.strerror if isinstance(exc, OSError) else str(exc)
+                yield f"I18N001 {path.relative_to(root).as_posix()}:{line}: {detail}"
+        if len(catalogs) != 2:
+            continue
+        left, right = catalogs
+        for key in sorted(left.keys() | right.keys()):
+            if left.get(key) != right.get(key):
+                target = english if key not in left else chinese
+                yield f"I18N002 {target.relative_to(root).as_posix()}:1: check key, type and placeholders for {key!r}"
+
+
+def _python_copy(tree: ast.AST):
+    """Identify literal bilingual declarations, picker titles and Chinese user text."""
+    if isinstance(tree, ast.Raise):
+        return
+    if isinstance(tree, ast.Expr) and isinstance(tree.value, ast.Constant):
+        return
+    if isinstance(tree, ast.Call):
+        name = getattr(tree.func, "id", None) or getattr(tree.func, "attr", None)
+        if name in {"debug", "info", "warning", "error", "exception", "critical", "print"}:
+            return
+        if name in {"Text", "pick_source"}:
+            args = tree.args if name == "Text" else tree.args[1:]
+            literals = [*args, *(kw.value for kw in tree.keywords if kw.arg in {"en", "zh", "title"})]
+            values = [arg.value for arg in literals if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+            if any(value.strip() for value in values):
+                yield tree.lineno, json.dumps([name, *values])
+                return
+    if isinstance(tree, ast.Constant) and isinstance(tree.value, str) and _HAN.search(tree.value):
+        yield tree.lineno, tree.value
+    for child in ast.iter_child_nodes(tree):
+        yield from _python_copy(child)
+
+
+def _frontend_copy(source: str):
+    """Flag Chinese text and high-confidence static UI literals without parsing JavaScript."""
+    for number, raw in enumerate(source.splitlines(), 1):
+        line = raw.strip()
+        if line.startswith(("//", "/*", "*", "<!--", "console.", "throw ")):
+            continue
+        if _HAN.search(line) or _UI_COPY.search(line):
+            yield number, line
+
+
+def _production_sources(root: Path):
+    """Skip tests, generated bundles, JSON resources and non-product trees."""
+    for folder, suffixes in (("astrophoto", {".py"}), ("astrophoto_software", {".py"}), ("frontend/src", {".ts", ".vue"})):
+        for path in sorted((root / "src" / folder).rglob("*")):
+            if path.suffix in suffixes and "tests" not in path.relative_to(root).parts and not path.name.endswith((".test.ts", ".spec.ts")):
+                yield path
+
+
+def _check_source(root: Path, baseline: dict[str, str]):
+    """Allow only exact occurrences of legacy copy, irrespective of line numbers."""
+    for path in _production_sources(root):
+        rel = path.relative_to(root).as_posix()
+        allowed = Counter(baseline.get(rel, "").split())
+        source = path.read_text(encoding="utf-8")
+        if path.suffix == ".py":
+            findings = _python_copy(ast.parse(source, filename=rel))
+        else:
+            findings = _frontend_copy(source)
+        for number, value in findings:
+            signature = sha256(value.encode()).hexdigest()[:16]
+            if allowed[signature]:
+                allowed[signature] -= 1
+            else:
+                yield f"I18N003 {rel}:{number}: move inline copy to locale resources [{signature}]"
+
+
+def check_i18n(root: Path = ROOT) -> list[str]:
+    """Check all resource pairs and new inline copy, including untracked source."""
+    path = root / BASELINE
+    baseline = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object) if path.is_file() else {}
+    return [*_check_resources(root), *_check_source(root, baseline)]
+
+
+def main() -> int:
+    """Print actionable failures and exit unsuccessfully if any remain."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", nargs="?", type=Path, default=ROOT)
+    findings = check_i18n(parser.parse_args().root)
+    for finding in findings:
+        print(finding)
+    return int(bool(findings))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

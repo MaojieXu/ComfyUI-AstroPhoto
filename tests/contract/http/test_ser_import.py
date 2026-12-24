@@ -2,7 +2,7 @@ import asyncio
 import struct
 from uuid import uuid4
 
-from tests.support.equipment import http_app, request
+from tests.support.http import http_app, request
 
 
 def test_uploaded_video_preview_uses_ser_action_without_requiring_a_path(tmp_path):

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import MISSING, RootModel, field_validator, model_validator
 
-from ...core.receipts import Committed
+from ...core.receipts import CommittedWriteReceipt
 from ...domain.equipment import name_key
 from ...schemas.assets import (
     AssetDeletionImpact,
@@ -137,11 +137,11 @@ def operations(
         description: str,
         parameters: type[T],
         output: type[OutputModel],
-        action: Callable[[Services, T], OutputModel | Committed],
+        action: Callable[[Services, T], OutputModel | CommittedWriteReceipt],
         *,
         read_only: bool,
     ) -> Operation[T]:
-        def execute(data: T) -> OutputModel | Committed:
+        def execute(data: T) -> OutputModel | CommittedWriteReceipt:
             with app.storage.acquire() as binding:
                 return action(binding.services, data)
 

@@ -17,7 +17,7 @@ HTTP 与 MCP 的输入形状可不同。不要为了共用测试强迫两个协�
 
 ## 示例二：解除最后一台相机
 
-追踪表单差量、共享模型、设备关系、快照列和反向查询。保持设备组合时省略独立相机，用户主动解除时提交空值。用真实临时 SQLite 断言最后一项解除后快照为 SQL NULL、当前引用归零、历史依据仍在。对比相机改名后的登记快照与按当前档案名检索，防止误改两个不同用途的名称。
+追踪表单差量、共享模型、设备关系、快照列和反向查询。保持设备组合时省略独立相机，用户主动解除时提交空值。用真实临时 PostgreSQL 断言最后一项解除后快照为 SQL NULL、当前引用归零、历史依据仍在。对比相机改名后的登记快照与按当前档案名检索，防止误改两个不同用途的名称。
 
 ## 示例三：文件身份切换
 
@@ -35,11 +35,11 @@ HTTP 与 MCP 的输入形状可不同。不要为了共用测试强迫两个协�
 >
 > 对照[反双曲正弦节点](../../../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)与[拉伸执行测试](../../../../src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_execute.py)。调用 `normalization.image_range(ctx, IMAGE, pixels)` 获取范围。已知范围为 0～100，输入 [0, 25, 100]、Gamma 为 2 时输出 [0, 0.5, 1]，不得先把 25 截为 1。画布和检查器共用参数。
 >
-> 如果范围提供方尚未用正式导入路径验证样板，先写纯曲线和反例，暂缓接线及依赖该导入的测试。收到可加载证据后连接 execute。获准时从仓库根用 PowerShell 7 执行 `uv run --no-sync pytest -q src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_gamma_stretch.py`。若收集时报缺包，按[共享环境故障](../../../../docs/testing.md#共享环境故障)交接。回报改动、最后检查结果和未测项后停止写入。
+> 如果范围提供方尚未用正式导入路径验证样板，先写纯曲线和反例，暂缓接线及依赖该导入的测试。收到可加载证据后连接 execute。获准时从仓库根用 PowerShell 7 执行 `uv run --no-sync pytest -q src/astrophoto_software/basic_nodes/tests/unit/nodes/stretch/test_gamma_stretch.py`。若收集时报缺包，按[共享环境故障](../../../../docs/testing/execution.md#共享环境故障)交接。回报改动、最后检查结果和未测项后停止写入。
 
 ## 最小反例
 
-按[用例设计](../../../../docs/testing.md#用例设计)选择本批实际经过的边界。以下以 MCP 节点预览为例。
+按[用例设计](../../../../docs/testing/design.md#用例设计)选择本批实际经过的边界。以下以 MCP 节点预览为例。
 
 | 边界 | 触发和预期结果 |
 | --- | --- |

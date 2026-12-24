@@ -6,12 +6,12 @@ import argparse
 import csv
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Iterable
 
-DEFAULT_INPUT = Path(".artifact/benchmark/image-importEpoch01")
+DEFAULT_INPUT = Path(".artifact/performance/image-importEpoch01")
 _CONTEXT_NAME = re.compile(r"^(?P<stem>.+)_context_(?P<side>enter|exit)$")
 _REQUIRED_COLUMNS = {
     "epoch",
@@ -217,17 +217,12 @@ def merge_intervals(intervals: Iterable[tuple[int, int]]) -> list[tuple[int, int
     return [(start, end) for start, end in merged]
 
 
-def subtract_intervals(
-    window: tuple[int, int], covered: Iterable[tuple[int, int]]
-) -> list[tuple[int, int]]:
+def subtract_intervals(window: tuple[int, int], covered: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Return the gaps left in a nanosecond window after merging overlapping measurements."""
     window_start, window_end = window
     if window_end < window_start:
         raise ValueError("window ends before it starts")
-    clipped = (
-        (max(window_start, start), min(window_end, end))
-        for start, end in covered
-        if end > window_start and start < window_end
-    )
+    clipped = ((max(window_start, start), min(window_end, end)) for start, end in covered if end > window_start and start < window_end)
     gaps: list[tuple[int, int]] = []
     cursor = window_start
     for start, end in merge_intervals(clipped):
@@ -254,6 +249,7 @@ def _is_sql_leaf(event: Event) -> bool:
 
 
 def _infer_children(inside: tuple[Event, ...]) -> dict[str, list[Event]]:
+    """Group events by parent, inferring the narrowest enclosing span only for missing parent IDs."""
     by_id = {event.id: event for event in inside}
     children: dict[str, list[Event]] = {event.id: [] for event in inside}
     for event in inside:
@@ -265,26 +261,17 @@ def _infer_children(inside: tuple[Event, ...]) -> dict[str, list[Event]]:
                 if candidate.id != event.id
                 and candidate.start_ns <= event.start_ns
                 and candidate.end_ns >= event.end_ns
-                and (
-                    candidate.duration_ns > event.duration_ns
-                    or (
-                        candidate.duration_ns == event.duration_ns
-                        and candidate.id < event.id
-                    )
-                )
+                and (candidate.duration_ns > event.duration_ns or (candidate.duration_ns == event.duration_ns and candidate.id < event.id))
             ]
             if containers:
-                parent = min(
-                    containers, key=lambda item: (item.duration_ns, item.id)
-                )
+                parent = min(containers, key=lambda item: (item.duration_ns, item.id))
         if parent is not None:
             children[parent.id].append(event)
     return children
 
 
-def _gap_relation(
-    gap: tuple[int, int], sql_intervals: list[tuple[int, int]]
-) -> str:
+def _gap_relation(gap: tuple[int, int], sql_intervals: list[tuple[int, int]]) -> str:
+    """Locate an uncovered interval relative to measured SQL execution."""
     if not sql_intervals:
         return "no-sql-measured"
     start, end = gap
@@ -301,29 +288,19 @@ def _gap_container(
     exit: Event,
     inside: tuple[Event, ...],
 ) -> tuple[str, str]:
+    """Locate a gap in the transaction boundaries or the surrounding measured spans."""
     start, end = gap
     if enter.start_ns <= start and end <= enter.end_ns:
         return ("entry", enter.id)
     if exit.start_ns <= start and end <= exit.end_ns:
         return ("exit", exit.id)
     spans = [event for event in inside if not _is_context_boundary(event)]
-    full = [
-        event
-        for event in spans
-        if event.duration_ns > 0
-        and event.start_ns <= start
-        and end <= event.end_ns
-    ]
+    full = [event for event in spans if event.duration_ns > 0 and event.start_ns <= start and end <= event.end_ns]
     if full:
         container = min(full, key=lambda item: (item.duration_ns, item.id))
         return (f"inside:{container.name}", container.id)
     midpoint = (start + end) // 2
-    partial = [
-        event
-        for event in spans
-        if event.duration_ns > 0
-        and event.start_ns <= midpoint <= event.end_ns
-    ]
+    partial = [event for event in spans if event.duration_ns > 0 and event.start_ns <= midpoint <= event.end_ns]
     if partial:
         container = min(partial, key=lambda item: (item.duration_ns, item.id))
         return (f"crosses:{container.name}", container.id)
@@ -338,6 +315,7 @@ def audit_transaction(
     stem: str = "",
     kind: str | None = None,
 ) -> TransactionAudit:
+    """Measure same-stream event coverage and unattributed time within a paired transaction."""
     if exit.end_ns < enter.start_ns:
         raise ValueError(f"transaction {enter.id}..{exit.id} has a negative window")
     all_events = list(events)
@@ -356,17 +334,11 @@ def audit_transaction(
     )
     children = _infer_children(inside)
     terminal = tuple(
-        event
-        for event in inside
-        if not children[event.id]
-        and not _is_context_boundary(event)
-        and event.type != "UNATTRIBUTED"
+        event for event in inside if not children[event.id] and not _is_context_boundary(event) and event.type != "UNATTRIBUTED"
     )
     raw_terminal_ns = sum(event.duration_ns for event in terminal)
     coverage = tuple(merge_intervals((event.start_ns, event.end_ns) for event in terminal))
-    sql_intervals = merge_intervals(
-        (event.start_ns, event.end_ns) for event in terminal if _is_sql_leaf(event)
-    )
+    sql_intervals = merge_intervals((event.start_ns, event.end_ns) for event in terminal if _is_sql_leaf(event))
     covered_ns = _interval_total(coverage)
     gap_tuples = subtract_intervals((window_start, window_end), coverage)
     gaps = tuple(
@@ -385,17 +357,11 @@ def audit_transaction(
             continue
         if not children[event.id] and event.type != "UNATTRIBUTED":
             continue
-        child_coverage = merge_intervals(
-            (child.start_ns, child.end_ns) for child in children[event.id]
-        )
-        residual_intervals = subtract_intervals(
-            (event.start_ns, event.end_ns), child_coverage
-        )
+        child_coverage = merge_intervals((child.start_ns, child.end_ns) for child in children[event.id])
+        residual_intervals = subtract_intervals((event.start_ns, event.end_ns), child_coverage)
         residual_ns = _interval_total(residual_intervals)
         if residual_ns:
-            residuals.append(
-                Residual(event, residual_ns, tuple(residual_intervals))
-            )
+            residuals.append(Residual(event, residual_ns, tuple(residual_intervals)))
     if kind is None:
         names = {event.name for event in inside}
         if "BEGIN_immediate" in names:
@@ -466,14 +432,9 @@ def pair_contexts(events: Iterable[Event]) -> tuple[list[ContextPair], list[str]
     return pairs, warnings
 
 
-def _find_unpaired_candidates(
-    events: list[Event], transactions: list[TransactionAudit]
-) -> list[UnpairedCandidate]:
-    boundary_ids = {
-        event.id
-        for audit in transactions
-        for event in (audit.enter, audit.exit)
-    }
+def _find_unpaired_candidates(events: list[Event], transactions: list[TransactionAudit]) -> list[UnpairedCandidate]:
+    """Identify transaction events that may fall outside paired read and write contexts."""
+    boundary_ids = {event.id for audit in transactions for event in (audit.enter, audit.exit)}
     candidates: list[UnpairedCandidate] = []
     for event in events:
         if (
@@ -511,12 +472,10 @@ def _find_unpaired_candidates(
 
 
 def analyze_events(events: Iterable[Event]) -> AuditReport:
+    """Audit paired contexts and report unresolved events and pairing warnings separately."""
     event_list = list(events)
     pairs, warnings = pair_contexts(event_list)
-    transactions = [
-        audit_transaction(pair.enter, pair.exit, event_list, stem=pair.stem)
-        for pair in pairs
-    ]
+    transactions = [audit_transaction(pair.enter, pair.exit, event_list, stem=pair.stem) for pair in pairs]
     return AuditReport(
         transactions=tuple(transactions),
         warnings=tuple(warnings),
@@ -540,16 +499,14 @@ def _relation_totals(audit: TransactionAudit) -> dict[str, int]:
 
 
 def format_report(report: AuditReport, source: Path) -> str:
+    """Render the offline transaction report with durations in milliseconds."""
     writes = [item for item in report.transactions if item.kind == "write"]
     reads = [item for item in report.transactions if item.kind == "read"]
     unknown = [item for item in report.transactions if item.kind == "unknown"]
     lines = [
         "FITS import write-transaction audit (offline, CSV-only)",
         f"source: {source}",
-        (
-            f"context pairs: write={len(writes)}, read={len(reads)}, "
-            f"unknown={len(unknown)}, warnings={len(report.warnings)}"
-        ),
+        (f"context pairs: write={len(writes)}, read={len(reads)}, unknown={len(unknown)}, warnings={len(report.warnings)}"),
         "method: reconstruct each window from same-stream *_context_enter/*_context_exit pairs.",
         "method: subtract only the union of same-stream terminal measured intervals; nested/overlapping intervals are merged once.",
         "method: gaps are attribution-unknown intervals and are never labeled lock waits or filled with invented subitems.",
@@ -562,33 +519,18 @@ def format_report(report: AuditReport, source: Path) -> str:
         relations = _relation_totals(audit)
         lines.extend(
             [
-                (
-                    f"WRITE {index}/{len(writes)}: {audit.stem} "
-                    f"[epoch {audit.enter.epoch} / {audit.enter.flow}]"
-                ),
-                (
-                    f"  stream: pid={audit.enter.pid} tid={audit.enter.tid} "
-                    f"lane={audit.enter.lane}"
-                ),
+                (f"WRITE {index}/{len(writes)}: {audit.stem} [epoch {audit.enter.epoch} / {audit.enter.flow}]"),
+                (f"  stream: pid={audit.enter.pid} tid={audit.enter.tid} lane={audit.enter.lane}"),
                 f"  source: {audit.enter.location}",
                 f"  ids: enter={audit.enter.id} exit={audit.exit.id}",
-                (
-                    f"  window: {_format_time_range(audit.enter.start_ns, audit.exit.end_ns)} "
-                    f"({_ms(audit.window_ns)} ms)"
-                ),
-                (
-                    f"  boundary spans: entry={_ms(audit.enter.duration_ns)} ms, "
-                    f"exit={_ms(audit.exit.duration_ns)} ms"
-                ),
+                (f"  window: {_format_time_range(audit.enter.start_ns, audit.exit.end_ns)} ({_ms(audit.window_ns)} ms)"),
+                (f"  boundary spans: entry={_ms(audit.enter.duration_ns)} ms, exit={_ms(audit.exit.duration_ns)} ms"),
                 (
                     f"  terminal coverage: {_ms(audit.covered_ns)} ms "
                     f"({len(audit.terminal)} events; raw sum={_ms(audit.raw_terminal_ns)} ms, "
                     f"merged once={_ms(audit.covered_ns)} ms)"
                 ),
-                (
-                    f"  unmeasured gaps: {_ms(audit.uncovered_ns)} ms "
-                    f"({len(audit.gaps)} intervals)"
-                ),
+                (f"  unmeasured gaps: {_ms(audit.uncovered_ns)} ms ({len(audit.gaps)} intervals)"),
                 (
                     "  gap relation totals: "
                     + ", ".join(
@@ -631,10 +573,7 @@ def format_report(report: AuditReport, source: Path) -> str:
             lines.append("    (none)")
         for residual in audit.residuals:
             event = residual.event
-            residual_ranges = ", ".join(
-                _format_time_range(start, end)
-                for start, end in residual.intervals
-            )
+            residual_ranges = ", ".join(_format_time_range(start, end) for start, end in residual.intervals)
             lines.append(
                 f"    - {event.id} {event.type} {event.name} | "
                 f"total={_ms(event.duration_ns)} ms residual={_ms(residual.residual_ns)} ms "
@@ -648,18 +587,14 @@ def format_report(report: AuditReport, source: Path) -> str:
     for candidate in report.unpaired:
         event = candidate.event
         begins = ", ".join(
-            f"{item.id}:{item.name}@{_ms(item.start_ns)}ms"
-            for item in sorted(candidate.begins, key=lambda item: item.start_ns)
+            f"{item.id}:{item.name}@{_ms(item.start_ns)}ms" for item in sorted(candidate.begins, key=lambda item: item.start_ns)
         )
         lines.append(
             f"  - {event.id} {event.name} | "
             f"{_format_time_range(event.start_ns, event.end_ns)} = "
             f"{_ms(event.duration_ns)} ms | {event.location}"
         )
-        lines.append(
-            f"    contains begin boundaries: {begins}; "
-            "no paired enter/exit exists, so it cannot be audited as one transaction"
-        )
+        lines.append(f"    contains begin boundaries: {begins}; no paired enter/exit exists, so it cannot be audited as one transaction")
     lines.extend(["", "SESSION.PY SOURCE AUDIT (source-derived; not measured by this script)"])
     for heading, notes in SESSION_SOURCE_AUDIT:
         lines.append(f"  {heading}:")
@@ -667,10 +602,7 @@ def format_report(report: AuditReport, source: Path) -> str:
     if reads or unknown:
         lines.extend(["", "NON-WRITE CONTEXT PAIRS (excluded from write audit)"])
         for audit in reads + unknown:
-            lines.append(
-                f"  - {audit.stem} kind={audit.kind} enter={audit.enter.id} "
-                f"exit={audit.exit.id} {audit.enter.location}"
-            )
+            lines.append(f"  - {audit.stem} kind={audit.kind} enter={audit.enter.id} exit={audit.exit.id} {audit.enter.location}")
     if report.warnings:
         lines.extend(["", "WARNINGS"])
         lines.extend(f"  - {warning}" for warning in report.warnings)
@@ -682,11 +614,9 @@ def resolve_timeline(path: Path) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Print a transaction audit from an epoch directory or a timeline CSV file."""
     parser = argparse.ArgumentParser(
-        description=(
-            "Read an existing FITS import timeline.csv and audit write-transaction "
-            "coverage without touching live data."
-        )
+        description=("Read an existing FITS import timeline.csv and audit write-transaction coverage without touching live data.")
     )
     parser.add_argument(
         "path",

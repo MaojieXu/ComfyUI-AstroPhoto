@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from pydantic import MISSING
 from sqlalchemy.orm import Session
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
-from ...core.receipts import Committed
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
+from ...core.receipts import CommittedWriteReceipt
 from ...database.models import Equipment, EquipmentSetup
 from ...database.repositories.assets.equipment import equipment_usage
 from ...database.repositories.equipment.devices import get_devices_by_ids, get_devices_by_name_keys
@@ -55,7 +55,7 @@ def _resolve_target(
         devices.update((device.id, device) for device in matched.values())
         missing = {NAME_FIELDS[role]: "missing_equipment" for role, names in keys.items() if any(key not in matched for key in names)}
         if missing:
-            raise AstroPhotoError(ErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": missing})
+            raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": missing})
         for role, names in keys.items():
             target[role] = tuple(matched[key].id for key in names)
     validate_members(target, devices, previous=previous, named_roles=named.keys())
@@ -97,7 +97,7 @@ class EquipmentSetupService:
             setup = require_profile(session, EquipmentSetup, setup_id)
             return setup_detail(setup, load_setup_members(session, [setup.id])[setup.id])
 
-    def create(self, data: SetupCreate | SetupCreateSelection) -> Committed:
+    def create(self, data: SetupCreate | SetupCreateSelection) -> CommittedWriteReceipt:
         setup = EquipmentSetup(name=data.name, name_key=name_key(data.name), notes=data.notes)
         with self.database.write() as tx:
             target = _resolve_target(tx.session, data)
@@ -107,9 +107,9 @@ class EquipmentSetupService:
             result = setup_detail(setup, load_setup_members(tx.session, [setup.id])[setup.id])
             tx.reference = {"resource_id": setup.id}
             tx.changed(ChangeScope.EQUIPMENT)
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)
 
-    def update(self, setup_id: int, data: SetupPatch) -> SetupDetail | Committed:
+    def update(self, setup_id: int, data: SetupPatch) -> SetupDetail | CommittedWriteReceipt:
         with self.database.write() as tx:
             setup = require_profile(tx.session, EquipmentSetup, setup_id, expected_version=data.expected_version)
             tx.reference = {"resource_id": setup_id}
@@ -118,7 +118,7 @@ class EquipmentSetupService:
             target = _resolve_target(tx.session, data, rows, previous=previous)
             changes = changed_roles(previous, target)
             if requires_save_as(changes, has_history=setup.first_used_at_utc is not None):
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "save_as_required"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "save_as_required"})
 
             if data.name is not MISSING:
                 setup.name = data.name
@@ -138,7 +138,7 @@ class EquipmentSetupService:
                 rows = load_setup_members(tx.session, [setup_id])[setup_id]
             result = setup_detail(setup, rows)
             tx.changed(ChangeScope.EQUIPMENT)
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)
 
     def usage(self, setup_id: int | str, query: SetupUsageInput) -> UsagePage:
         with self.database.read() as session:
@@ -167,15 +167,15 @@ class EquipmentSetupService:
                 confirmation=MISSING if blockers else self.tokens.confirmation(_deletion_scope(session, setup)),
             )
 
-    def delete(self, setup_id: int, data: DeleteInput) -> Committed:
+    def delete(self, setup_id: int, data: DeleteInput) -> CommittedWriteReceipt:
         with self.database.write() as tx:
             setup = require_profile(tx.session, EquipmentSetup, setup_id, expected_version=data.expected_version)
             if equipment_usage(tx.session, "equipment_setup", setup.id).total:
-                raise AstroPhotoError(ErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
+                raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
             self.tokens.verify_confirmation(_deletion_scope(tx.session, setup), data.confirmation)
             tx.session.delete(setup)
             tx.session.flush()
             result = DeletedResource(id=setup_id)
             tx.reference = {"resource_id": setup_id}
             tx.changed(ChangeScope.EQUIPMENT)
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)

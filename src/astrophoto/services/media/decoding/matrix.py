@@ -7,6 +7,7 @@ from typing import BinaryIO
 
 import numpy as np
 
+from ....core.constants import IMAGE_TENSOR_LAYOUT
 from .fits import read_pixels
 from .models import MediaFacts, ProbeResult
 
@@ -57,6 +58,7 @@ def matrix_probe(probe: ProbeResult, *, single: bool) -> ProbeResult:
 
 
 def write_matrix(source: Path, probe: ProbeResult, output: BinaryIO) -> MediaFacts:
+    """Preserve the source precision when writing a batch of one in IMAGE axis order."""
     facts = probe.facts
     if not facts or not probe.estimated_output_bytes or not probe.pixel_representation:
         raise ValueError("Missing matrix facts")
@@ -71,7 +73,7 @@ def write_matrix(source: Path, probe: ProbeResult, output: BinaryIO) -> MediaFac
         file_format="npy",
         size_bytes=probe.estimated_output_bytes,
         pixel_representation=probe.pixel_representation,
-        media_properties={"array_shape": list(matrix.shape), "layout": "BHWC"},
+        media_properties={"array_shape": list(matrix.shape), "layout": IMAGE_TENSOR_LAYOUT},
     )
 
 

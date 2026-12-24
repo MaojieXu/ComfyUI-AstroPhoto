@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import Batch, NumberField, Preview
+from astrophoto.nodes import Batch, NumberField, Preview
 from astrophoto_software.basic_nodes.nodes.stretch.linear_stretch import (
     BLACK,
     IMAGE,

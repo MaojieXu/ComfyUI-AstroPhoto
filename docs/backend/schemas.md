@@ -47,7 +47,7 @@
 
 | 用途 | 入口和边界 |
 |---|---|
-| [共享字段与分页](../../src/astrophoto/schemas/equipment_common.py) | 名称、型号去首尾空白后校验单行和长度，备注空白按清空处理。分页预算读取[设备策略](../../src/astrophoto/core/config/equipment.py)。Page 传入实际摘要模型，UsagePage 只表达已接入的关系 |
+| [共享字段与分页](../../src/astrophoto/schemas/equipment_common.py) | 名称、型号去首尾空白后校验单行和长度，备注空白按清空处理。分页预算读取[设备策略](../../src/astrophoto/core/constants.py)。Page 传入实际摘要模型，UsagePage 只表达已接入的关系 |
 | [单件](../../src/astrophoto/schemas/equipment.py) | 仅相机创建时可传规格。创建、修改和读取规格分别声明，只有修改允许用 cfa_pattern 的 null 清空。未指定阵列读作空对象 |
 | [组合](../../src/astrophoto/schemas/equipment_setup.py) | 创建需要名称和相机。成员数组保留顺序和重复项，供服务合并后统一判断。详情嵌入单件摘要，避免递归展开。组合自身的停用原因使用空设备 ID，其他原因指向成员 |
 | [HTTP 查询](../../src/astrophoto/api/routes/equipment_queries.py) | 仅在查询入口把 ASCII 十进制 limit 转为整数，再复用业务范围约束。路径 ID 用 IdPath，不混入正文 |
@@ -62,7 +62,7 @@
 
 ## 验证
 
-[设备模型单测](../../tests/unit/schemas/)覆盖字段边界与差量语义。[序列化测试](../../tests/contract/mcp/test_equipment_schemas.py)对比条件字段。[跨协议集成](../../tests/integration/runtime/test_equipment.py)通过实际路由和 Streamable HTTP MCP 核对同一记录。实机验证见[设备验收](../testing.md#设备宿主验收)。
+[设备模型单测](../../tests/unit/schemas/)覆盖字段边界与差量语义。[序列化测试](../../tests/contract/mcp/test_equipment_schemas.py)对比条件字段。[跨协议集成](../../tests/integration/runtime/test_equipment.py)通过实际路由和 Streamable HTTP MCP 核对同一记录。实机验证见[设备验收](../testing/host.md#设备宿主验收)。
 
 公共解析机制在 [Core 单元测试](../../tests/unit/core/test_json_codec.py) 验证。入口测试只覆盖调用方差异，例如 [HTTP 参数与错误](../../tests/unit/api/test_request.py) 和 [MCP 发现与权限](../../tests/contract/mcp/test_discovery.py)。引入新业务时核对字段缺省、别名、清空、非法输入和真实消费方，不维护手写 JSON Schema 副本。
 

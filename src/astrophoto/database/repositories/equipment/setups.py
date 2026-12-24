@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from sqlalchemy import case, delete, func, insert, or_, select
 from sqlalchemy.orm import Session
 
-from ....core.config.equipment import DEFAULT_PAGE_SIZE
+from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ....domain.equipment import EQUIPMENT_TYPES, EquipmentSort, EquipmentType, ProfileStatus, name_key
 from ....schemas.common import SortDirection
 from ...models import Equipment, EquipmentSetup, EquipmentSetupMember
@@ -34,8 +34,9 @@ def list_setups(
     sort: EquipmentSort = "created",
     direction: SortDirection = "desc",
     after: PageKey | None = None,
-    limit: int = DEFAULT_PAGE_SIZE,
+    limit: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> PageResult[EquipmentSetup, PageKey]:
+    """List equipment setups with stable ordering and cursor pagination."""
     statement = select(EquipmentSetup)
     if exact_name is not None:
         statement = statement.where(EquipmentSetup.name_key == name_key(exact_name))
@@ -47,7 +48,7 @@ def list_setups(
             .where(EquipmentSetupMember.setup_id == EquipmentSetup.id, device_matches(folded))
             .exists()
         )
-        statement = statement.where(or_(func.instr(EquipmentSetup.name_key, folded) > 0, matching_member))
+        statement = statement.where(or_(func.strpos(EquipmentSetup.name_key, folded) > 0, matching_member))
     return profile_page(session, EquipmentSetup, statement, status=status, sort=sort, direction=direction, after=after, limit=limit)
 
 

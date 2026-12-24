@@ -6,8 +6,8 @@ from pydantic import field_serializer
 from tests.support.mcp import failure, sample_operation
 from tests.support.probe import Record
 
-from astrophoto.core.errors import FailureEvidence, WriteUnconfirmedError
-from astrophoto.core.receipts import Committed
+from astrophoto.core.errors.exceptions import OperationFailureEvidence, WriteUnconfirmedError
+from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.mcp import server
 from astrophoto.mcp.discovery import Catalog, Operation
 from astrophoto.schemas.common import Empty
@@ -20,7 +20,7 @@ def test_uncertain_commit_and_internal_failure_are_not_replayed(caplog, capsys):
         calls.append("write")
         raise WriteUnconfirmedError(
             details={"record_id": 7, "operation_id": "op-1", "resource_id": "C:/private-value", "secret": "private-value"},
-            diagnostic=FailureEvidence("commit_database", "commit_outcome_unknown"),
+            diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
         )
 
     def broken(_):
@@ -57,7 +57,7 @@ def test_output_failure_after_acknowledged_write(failure_mode):
         if failure_mode == "read":
             return Empty()
         result = Empty() if failure_mode == "validation" else Receipt(value="stored", row_version=2)
-        return Committed(result, {"record_id": 7, "secret": "private-value"})
+        return CommittedWriteReceipt(result, {"record_id": 7, "secret": "private-value"})
 
     async def exercise():
         operation = Operation(

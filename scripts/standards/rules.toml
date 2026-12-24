@@ -1,0 +1,115 @@
+# Development policy. Production settings never change these terms.
+[naming]
+actions = """
+acquire activate add allocate append apply archive assert attach await begin bind build cache calculate cancel capture change check choose classify
+clear close collect commit compare complete compute configure connect construct convert copy create crop decode delete denoise describe detach detect
+dispatch download drop emit encode ensure enter estimate evaluate expand export extract fetch filter finalize find finish flush format generate get
+group import initialize inspect install join launch link list load locate lock log lookup make map mark measure merge migrate move normalize notify
+invoke open parse plan prepare probe process project prune publish query read receive record recover register release remove rename render replace report
+request reset resolve restore retain retry return rollback rotate run sanitize save scan schedule select send serialize set shutdown sort split stage
+start stop store stream stretch submit subscribe sync translate try unpack update validate verify wait watch wrap write
+"""
+predicates = "is has can should"
+placeholders = "stuff something anything misc general common helper helpers utils util blah foo bar baz xxx abc tmp temp obj flag dummy whatever some logic thing"
+roles = """
+Extension Action Adapter Agent Application Array Base Binding Block Buffer Builder Cache Callback Catalog Change Client Code Codec Command Component Config
+Configuration Connection Context Contract Control Controller Cursor Data Database Decoder Definition Descriptor Document Driver Encoder Engine Entry
+Environment Error Event Evidence Exception Executor Factory Failure Field File Filter Form Handler Header Hint Identity Image Index Info Input Inspector
+Instance Interface Item Job Key Layout Limit Limits Listener Loader Location Lock Log Manager Map Matrix Metadata Mixin Mode Model Name Node Object
+Operation Options Output Page Parameters Parser Patch Path Paths Payload Plan Policy Pool Port Preferences Preview Probe Processor Profile Program
+Protocol Provider Queue Reader Receipt Record Reference Registry Renderer Repository Request Resource Response Result Runner Scheduler Schema Scope
+Selector Serializer Server Service Session Settings Snapshot Source Spec State Status Storage Store Stream Target Tensor Token Transaction Type Validator
+Value Version Viewer Worker Wrapper Writer
+"""
+units = "seconds ms ns bytes mib gib pixels count index ratio percent degrees mm celsius"
+abbreviations = "mgr cfg ctx req resp res db tmp str num cnt btn val params dirent fn func arg obj exc err idx src dst msg"
+# These names describe the actual object protocol. Matches are class and method specific.
+[imports]
+numpy = "np"
+cv2 = "cv"
+"matplotlib.pyplot" = "plt"
+
+[interfaces]
+"ComfyExtension" = ["on_load","get_node_list"]
+"logging.Handler" = ["emit", "close"]
+"threading.Event" = ["set"]
+"io.BytesIO" = ["read"]
+"concurrent.futures.ThreadPoolExecutor" = ["submit"]
+
+# Pre-existing published names only. Owner paths include the enclosing function, if present.
+
+[contracts."src/astrophoto/core/config/manager.py"]
+fields = [
+    "RuntimeAppSettings.data_home",
+    "RuntimeListenerPort.model_config",
+    "RuntimeListenerPort.port",
+    "_RuntimeEnvironmentSettings.data_home",
+    "_RuntimeEnvironmentSettings.model_config",
+]
+
+[contracts."src/astrophoto/core/config/preferences.py"]
+fields = [
+    "RuntimeApplicationPreferences.data_home",
+    "RuntimeMcpPreferences.port",
+    "RuntimeMediaPreferences.conversion_workers",
+    "RuntimePreferenceFile.application",
+    "RuntimePreferenceFile.mcp",
+    "RuntimePreferenceFile.media",
+    "RuntimePreferenceFile.preview",
+    "RuntimePreferenceFile.revision",
+    "RuntimePreferenceFile.software",
+    "RuntimePreferenceSettings.mcp_port",
+    "RuntimePreviewPreferences.cache_bytes",
+    "RuntimePreviewPreferences.hover_enabled",
+    "RuntimePreviewPreferences.max_edge",
+    "RuntimePreviewPreferences.node_auto_preview",
+    "RuntimeSoftwarePreferences.enabled",
+    "RuntimeSoftwarePreferences.path",
+]
+
+[contracts."src/astrophoto/core/config/system.py"]
+fields = [
+    "RuntimeImageSettings.dtype",
+    "RuntimeImageSettings.layout",
+    "RuntimeLoggingSettings.retained_sessions",
+    "RuntimeMediaLimits.max_pending",
+    "RuntimeMediaLimits.max_workers",
+    "RuntimeMediaSettings.conversion_workers",
+    "RuntimePostgresSettings.auth",
+    "RuntimePostgresSettings.connect_seconds",
+    "RuntimePostgresSettings.host",
+    "RuntimePostgresSettings.major",
+    "RuntimePostgresSettings.max_connections",
+    "RuntimePostgresSettings.max_overflow",
+    "RuntimePostgresSettings.pool_size",
+    "RuntimePostgresSettings.port_attempts",
+    "RuntimePostgresSettings.shutdown_seconds",
+    "RuntimePostgresSettings.startup_seconds",
+    "RuntimeProtocolSettings.api_version",
+    "RuntimeSettingsBase.model_config",
+    "RuntimeSystemSettings.cache",
+    "RuntimeSystemSettings.image",
+    "RuntimeSystemSettings.logging",
+    "RuntimeSystemSettings.media",
+    "RuntimeSystemSettings.postgres",
+    "RuntimeSystemSettings.protocol",
+    "RuntimeSystemSettings.zarr",
+    "RuntimeZarrSettings.concurrency",
+    "RuntimeZarrSettings.format",
+    "RuntimeZarrSettings.tile",
+    "RuntimeZarrSettings.zstd_level",
+]
+
+[contracts."src/astrophoto/core/errors/exceptions.py"]
+fields = [
+    "AstroPhotoError.__init__.code",
+    "AstroPhotoError.__init__.details",
+    "AstroPhotoError.__init__.diagnostic",
+    "OperationFailureEvidence.observed",
+    "OperationFailureEvidence.reason_code",
+    "OperationFailureEvidence.stage",
+    "StartupConfigurationError.__init__.details",
+    "StartupConfigurationError.__init__.diagnostic",
+    "WriteUnconfirmedError.__init__.details",
+    "WriteUnconfirmedError.__init__.diagnostic",
+]

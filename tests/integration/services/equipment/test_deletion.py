@@ -1,9 +1,9 @@
 import pytest
 from pydantic import MISSING
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
-from astrophoto.core.receipts import Committed
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
+from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import ChangeScope
 from astrophoto.database.models import EquipmentSetup
 from astrophoto.database.models.assets import Asset
@@ -23,19 +23,19 @@ def confirmed(devices, item):
 @pytest.mark.parametrize("inactive", [False, True])
 def test_delete_releases_name_and_repeated_delete_finds_no_target(devices, camera, notifications, inactive):
     if inactive:
-        camera = devices.update(camera.id, EquipmentPatch(expected_version=1, status="inactive")).result
+        camera = devices.update(camera.id, EquipmentPatch(expected_version=1, status="inactive")).confirmed_write_result
         notifications.clear()
     data = confirmed(devices, camera)
     assert devices.get(camera.id) == camera and not notifications
     result = devices.delete(camera.id, data)
-    assert result == Committed(DeletedResource(id=camera.id), {"resource_id": camera.id})
+    assert result == CommittedWriteReceipt(DeletedResource(id=camera.id), {"resource_id": camera.id})
     for action in (lambda: devices.get(camera.id), lambda: devices.delete(camera.id, data)):
         with pytest.raises(AstroPhotoError) as caught:
             action()
-        assert caught.value.code is ErrorCode.RESOURCE_NOT_FOUND
+        assert caught.value.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
     assert notifications == [ChangeScope.EQUIPMENT]
     replacement = devices.create(EquipmentCreate(name=camera.name, product_name=camera.product_name, equipment_type="camera"))
-    assert replacement.result.id != camera.id
+    assert replacement.confirmed_write_result.id != camera.id
 
 
 @pytest.mark.parametrize(
@@ -57,7 +57,7 @@ def test_new_dependency_after_preflight_blocks_old_confirmation(devices, camera,
     for token in (original.confirmation, "invalid"):
         with pytest.raises(AstroPhotoError) as caught:
             devices.delete(camera.id, DeleteInput(expected_version=1, confirmation=token))
-        assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT and caught.value.details == {"reason": "in_use"}
+        assert caught.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT and caught.value.details == {"reason": "in_use"}
     assert devices.get(camera.id) == before and not notifications
 
 
@@ -67,19 +67,19 @@ def test_version_precedes_both_usage_and_confirmation_checks(devices, camera, no
     notifications.clear()
     with pytest.raises(AstroPhotoError) as stale:
         devices.delete(camera.id, original)
-    assert stale.value.code is ErrorCode.REVISION_CONFLICT
+    assert stale.value.code is ApplicationErrorCode.REVISION_CONFLICT
     with pytest.raises(AstroPhotoError) as wrong_scope:
         devices.delete(camera.id, DeleteInput(expected_version=2, confirmation=original.confirmation))
     assert wrong_scope.value.details == {"reason": "confirmation_invalid"}
     attach_setup(camera.id)
     with pytest.raises(AstroPhotoError) as used:
         devices.delete(camera.id, original)
-    assert used.value.code is ErrorCode.REVISION_CONFLICT
+    assert used.value.code is ApplicationErrorCode.REVISION_CONFLICT
     assert devices.get(camera.id).row_version == 2 and not notifications
 
 
 def test_confirmation_cannot_delete_another_device(devices, camera, notifications):
-    other = devices.create(EquipmentCreate(name="Other", product_name="Model", equipment_type="camera")).result
+    other = devices.create(EquipmentCreate(name="Other", product_name="Model", equipment_type="camera")).confirmed_write_result
     notifications.clear()
     with pytest.raises(AstroPhotoError) as caught:
         devices.delete(other.id, confirmed(devices, camera))
@@ -98,7 +98,7 @@ def test_missing_target_precedes_version_cursor_and_token(devices, notifications
     ):
         with pytest.raises(AstroPhotoError) as caught:
             action()
-        assert caught.value.code is ErrorCode.RESOURCE_NOT_FOUND
+        assert caught.value.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
     assert not notifications
 
 
@@ -110,14 +110,14 @@ def setup_confirmation(setups, key):
 
 @pytest.mark.parametrize("status", ["active", "inactive"])
 def test_deleting_setup_preserves_shared_devices_even_after_member_status_change(devices, setups, kit, notifications, status):
-    original = setups.create(kit).result
-    other = setups.create(kit.model_copy(update={"name": "Other"})).result
+    original = setups.create(kit).confirmed_write_result
+    other = setups.create(kit.model_copy(update={"name": "Other"})).confirmed_write_result
     if status == "inactive":
         setups.update(original.id, SetupPatch(expected_version=1, status=status))
     data = setup_confirmation(setups, original.id)
     devices.update(kit.camera_id, EquipmentPatch(expected_version=1, status="inactive"))
     notifications.clear()
-    assert setups.delete(original.id, data) == Committed(DeletedResource(id=original.id), {"resource_id": original.id})
+    assert setups.delete(original.id, data) == CommittedWriteReceipt(DeletedResource(id=original.id), {"resource_id": original.id})
     assert notifications == [ChangeScope.EQUIPMENT]
     for component in original.components:
         item = devices.get(component.equipment.id)
@@ -130,13 +130,13 @@ def test_deleting_setup_preserves_shared_devices_even_after_member_status_change
     ):
         with pytest.raises(AstroPhotoError) as caught:
             action()
-        assert caught.value.code is ErrorCode.RESOURCE_NOT_FOUND
+        assert caught.value.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
     devices.update(kit.camera_id, EquipmentPatch(expected_version=2, status="active"))
-    assert setups.create(kit).result.id != original.id
+    assert setups.create(kit).confirmed_write_result.id != original.id
 
 
 def test_setup_history_alone_does_not_block_deletion(setups, kit, mark_used, notifications):
-    original = setups.create(kit).result
+    original = setups.create(kit).confirmed_write_result
     data = setup_confirmation(setups, original.id)
     mark_used(original.id, model=EquipmentSetup)
     notifications.clear()
@@ -170,12 +170,12 @@ def test_asset_reference_blocks_equipment_deletion(devices, camera, database, no
     assert impact.confirmation is MISSING
     with pytest.raises(AstroPhotoError) as caught:
         devices.delete(camera.id, DeleteInput(expected_version=camera.row_version, confirmation="invalid"))
-    assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT
+    assert caught.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
     assert not notifications
 
 
 def test_asset_reference_blocks_setup_deletion(setups, camera, database, notifications):
-    setup = setups.create(SetupCreate(name="Asset target", camera_id=camera.id)).result
+    setup = setups.create(SetupCreate(name="Asset target", camera_id=camera.id)).confirmed_write_result
     with database.write() as tx:
         tx.session.add(
             Asset(
@@ -195,12 +195,12 @@ def test_asset_reference_blocks_setup_deletion(setups, camera, database, notific
     assert impact.confirmation is MISSING
     with pytest.raises(AstroPhotoError) as caught:
         setups.delete(setup.id, DeleteInput(expected_version=setup.row_version, confirmation="invalid"))
-    assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT
+    assert caught.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
     assert not notifications
 
 
 def test_setup_confirmation_binds_actual_members_even_without_a_version_change(database, setups, kit, notifications):
-    setup = setups.create(kit).result
+    setup = setups.create(kit).confirmed_write_result
     data = setup_confirmation(setups, setup.id)
     # Isolate scope binding from the normal version check by changing only the links.
     with database.write() as tx:
@@ -215,16 +215,16 @@ def test_setup_confirmation_binds_actual_members_even_without_a_version_change(d
 
 def test_setup_rejects_device_confirmation_and_stale_member_revision(setups, devices, camera, kit, notifications):
     device_token = confirmed(devices, camera)
-    setup = setups.create(SetupCreate(name="Night", camera_id=camera.id)).result
+    setup = setups.create(SetupCreate(name="Night", camera_id=camera.id)).confirmed_write_result
     original = setup_confirmation(setups, setup.id)
     with pytest.raises(AstroPhotoError) as crossed:
         setups.delete(setup.id, device_token)
     assert crossed.value.details == {"reason": "confirmation_invalid"}
-    changed = setups.update(setup.id, SetupPatch(expected_version=1, filter_ids=kit.filter_ids)).result
+    changed = setups.update(setup.id, SetupPatch(expected_version=1, filter_ids=kit.filter_ids)).confirmed_write_result
     notifications.clear()
     with pytest.raises(AstroPhotoError) as stale:
         setups.delete(setup.id, original)
-    assert stale.value.code is ErrorCode.REVISION_CONFLICT
+    assert stale.value.code is ApplicationErrorCode.REVISION_CONFLICT
     with pytest.raises(AstroPhotoError) as bad:
         setups.delete(setup.id, DeleteInput(expected_version=2, confirmation=original.confirmation))
     assert bad.value.details == {"reason": "confirmation_invalid"}

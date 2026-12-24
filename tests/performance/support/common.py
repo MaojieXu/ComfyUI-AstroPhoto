@@ -7,10 +7,11 @@ import platform
 import statistics
 import threading
 import time
+from collections.abc import Iterable
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import psutil
 

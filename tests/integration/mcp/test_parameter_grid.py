@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from fastmcp import Client
 
-from astrophoto.core.config.cache import CacheSettings
+from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.mcp.discovery import Catalog
 from astrophoto.mcp.operations.node_preview import operations
 from astrophoto.mcp.server import create_server
@@ -20,7 +20,7 @@ from astrophoto.services.nodes.results import ImageTrial, ResultInfo
 
 @pytest.fixture
 def grid(tmp_path, request):
-    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
     cache.start(frozenset({"Test"}))
     nodes = [CacheNode(id=str(i), name="Test", type="Test") for i in (1, 2)]
     cache.sync(CanvasSnapshot(canvas="grid", nodes=nodes))

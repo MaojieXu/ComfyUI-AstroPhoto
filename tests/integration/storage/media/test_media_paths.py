@@ -29,6 +29,6 @@ def test_inspect_asset_entries_distinguishes_missing_directory_from_missing_pare
 
 def test_managed_key_validation_rejects_other_storage_roots(media_files):
     with pytest.raises(ValueError):
-        reading.inspect(media_files, "database/astrophoto.sqlite3")
+        reading.inspect(media_files, "database/postgres/PG_VERSION")
     with pytest.raises(ValueError):
         reading.inspect(media_files, "storage/images/../escape/file.fits")

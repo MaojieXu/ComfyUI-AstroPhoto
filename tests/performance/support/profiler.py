@@ -10,11 +10,12 @@ import re
 import sys
 import threading
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter_ns
-from typing import Any, Callable, Iterator
+from typing import Any
 from unittest.mock import patch
 
 from .profiling_astrophoto import instrument_astrophoto
@@ -376,9 +377,12 @@ class Profiler:
         static_attributes: dict[str, Any] | None = None,
         after: Callable[[Any, Span], None] | None = None,
     ) -> None:
-        original = getattr(target, attribute)
-        if inspect.ismethod(original):
-            original = original.__func__
+        """Wrap calls without losing a module alias's receiver or a class descriptor."""
+        descriptor = inspect.getattr_static(target, attribute) if inspect.isclass(target) else None
+        if isinstance(descriptor, (classmethod, staticmethod)):
+            original = descriptor.__func__
+        else:
+            original = getattr(target, attribute)
         if inspect.iscoroutinefunction(original):
             wrapped = self.wrap_async(
                 original,
@@ -404,6 +408,8 @@ class Profiler:
                 static_attributes=static_attributes,
                 after=after,
             )
+        if isinstance(descriptor, (classmethod, staticmethod)):
+            wrapped = type(descriptor)(wrapped)
         stack.enter_context(patch.object(target, attribute, wrapped))
 
     def attach_engine(self, engine: Any, role: str | None = None) -> None:

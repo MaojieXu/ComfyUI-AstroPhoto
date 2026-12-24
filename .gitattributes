@@ -5,12 +5,7 @@
 # not formatting preserved by Vite inside generated third-party code.
 js/** linguist-generated=true -whitespace
 
-# Keep whitespace checks independent of line endings.
-.agents/archive/** whitespace=trailing-space,space-before-tab
-.agents/handoff/** whitespace=trailing-space,space-before-tab
+# Keep historical Markdown whitespace checks independent of line endings.
 .agents/notes/abandoned/** whitespace=trailing-space,space-before-tab
-.agents/notes/abandoned/**/evidence/*.txt -whitespace
 .agents/notes/completed/** whitespace=trailing-space,space-before-tab
-.agents/notes/completed/**/evidence/*.txt -whitespace
 .agents/notes/paused/** whitespace=trailing-space,space-before-tab
-.agents/notes/paused/**/evidence/*.txt -whitespace

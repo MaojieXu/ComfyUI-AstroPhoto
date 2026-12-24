@@ -39,10 +39,11 @@ from tests.support.host.environment import (
 
 
 async def inspect_host(mode, root):
+    """Collect the host state needed to verify the lifecycle probe."""
     from server import PromptServer
 
-    from astrophoto.core.error_catalog import ErrorCode
-    from astrophoto.core.errors import AstroPhotoError
+    from astrophoto.core.errors.catalog import ApplicationErrorCode
+    from astrophoto.core.errors.exceptions import AstroPhotoError
     from astrophoto.host.extension import _APPLICATION
 
     app = PromptServer.instance.app[_APPLICATION]
@@ -93,7 +94,7 @@ async def inspect_host(mode, root):
                 with app.storage.acquire():
                     raise AssertionError("Late lease accepted")
             except AstroPhotoError as exc:
-                assert exc.code == ErrorCode.STORAGE_NOT_OPEN
+                assert exc.code == ApplicationErrorCode.STORAGE_NOT_OPEN
             result["blocked_until_release"] = True
         finally:
             release.set()
@@ -109,23 +110,20 @@ async def inspect_host(mode, root):
 
 
 def status_window(root, evidence, mode):
-    import sqlite3
-
+    """Verify host readiness and library identity during the observation window."""
     from server import PromptServer
+    from tests.support.postgres import connection
 
-    from astrophoto.core.files import write_json_atomic
+    from astrophoto.core.filesystem.operations import write_atomic_json
     from astrophoto.host.extension import _APPLICATION
 
     server = PromptServer.instance
     probe = mode in PROBE_MODES
     seconds = 0 if mode == "status" else 600
     try:
-        db = sqlite3.connect((root / "database/astrophoto.sqlite3").as_uri() + "?mode=ro", uri=True)
-        try:
+        with connection(root) as db:
             identity = db.execute("SELECT instance_id FROM storage_identity WHERE id=1").fetchone()[0]
-        finally:
-            db.close()
-        manifest = json.loads((root / "config/identity.json").read_text(encoding="utf-8"))
+        manifest = json.loads((root / "database/identity.json").read_text(encoding="utf-8"))
         assert identity == manifest["instance_id"] == evidence["instance"]
         conn = http.client.HTTPConnection(*ADDRESS, timeout=5)
         try:
@@ -157,7 +155,7 @@ def status_window(root, evidence, mode):
             from tests.support.host.joint import verify_assets
 
             evidence.update(pid=os.getpid(), assets=verify_assets(root.parent))
-        write_json_atomic(root.parent / "ready.json", evidence, replace=False)
+        write_atomic_json(root.parent / "ready.json", evidence, should_replace_destination=False)
         end = time.monotonic() + seconds
         while time.monotonic() < end and not (root.parent / "CLOSE").exists():
             time.sleep(0.25)
@@ -255,6 +253,7 @@ def child(mode):
     evidence = {}
 
     def watch():
+        """Observe the isolated host until the requested lifecycle transition."""
         try:
             for _ in range(140):
                 time.sleep(0.4)
@@ -277,14 +276,14 @@ def child(mode):
             elif mode == "listener":
                 verify_listener(blocker, evidence)
             elif mode in MANAGED_PORTS:
-                from astrophoto.core.files import write_json_atomic
+                from astrophoto.core.filesystem.operations import write_atomic_json
                 from astrophoto.host.extension import _APPLICATION
 
                 run = root.parent
                 server = PromptServer.instance
                 app = server.app[_APPLICATION]
                 evidence.update(pid=os.getpid(), ports=MANAGED_PORTS[mode])
-                write_json_atomic(run / f"{mode}-ready.json", evidence, replace=False)
+                write_atomic_json(run / f"{mode}-ready.json", evidence, should_replace_destination=False)
                 deadline = time.monotonic() + 180
                 while not (run / f"{mode}-stop").exists():
                     if time.monotonic() >= deadline:
@@ -327,13 +326,14 @@ def child(mode):
 
 
 def verify(mode=None):
+    """Verify the requested host lifecycle scenario using a separate process."""
     sys.path.insert(0, str(PROJECT / "src"))
-    from astrophoto.core.paths import checked_path
+    from astrophoto.core.filesystem.paths import resolve_checked_path
 
     check_port()
     if mode in ("listener", *PROBE_MODES):
         check_port(("127.0.0.1", MCP_PORT))
-    run = checked_path(E2E / f"{mode or 'a04'}-{uuid4().hex[:10]}")
+    run = resolve_checked_path(E2E / f"{mode or 'a04'}-{uuid4().hex[:10]}")
     print(run, flush=True)
     run.mkdir(parents=True)
     base, env = prepare(run, mode)

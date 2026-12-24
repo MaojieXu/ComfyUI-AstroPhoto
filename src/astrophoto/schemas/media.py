@@ -8,8 +8,8 @@ from uuid import UUID
 from pydantic import MISSING, AfterValidator, ConfigDict, Field, NonNegativeInt, StringConstraints, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
-from ..core.config.media import MAX_MEDIA_PLAN_ITEMS
-from ..domain.assets import AssetMediaType, AssetRole, FrameType, PixelRepresentation
+from ..core.constants import MAX_MEDIA_PLAN_ITEMS
+from ..domain.assets import AssetMediaType, AssetRole, FrameType, PixelRepresentation, master_role_allowed
 from ..domain.operations import MediaOperationKind, OperationPhase, OperationStatus
 from .assets import CaptureFieldsInput, CaptureFieldsOutput, Confirmation, Notes
 from .common import InputModel, OutputModel, QueryModel, ResourceId
@@ -123,7 +123,8 @@ class MediaImportInput(InputModel):
 
     @model_validator(mode="after")
     def validate_target_shape(self) -> Self:
-        if self.role == "master" and self.media_type != "image":
+        """Reject import targets that conflict with the requested media type."""
+        if not master_role_allowed(self.media_type, self.role):
             raise PydanticCustomError("master_image_only", "Master frames must be single images")
         if self.name is not None and self.names is not None:
             raise PydanticCustomError("name_exclusive", "Use name or names, not both", {"related_fields": ("name", "names")})

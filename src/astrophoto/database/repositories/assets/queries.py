@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
 from pydantic import MISSING
 from sqlalchemy import Select, and_, case, func, literal, or_, select
@@ -17,7 +18,8 @@ type GroupBy = StatisticsGroup | None
 
 
 def registered_bytes(session: Session) -> int:
-    return session.scalar(select(func.sum(ManagedFile.size_bytes))) or 0
+    """Return the total registered file size as a Python integer."""
+    return int(session.scalar(select(func.sum(ManagedFile.size_bytes))) or 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,14 +31,16 @@ class _FileCounts:
 
 
 def _file_match(query: str):
+    """Build a match expression for file search."""
     folded = query.casefold()
     return or_(
-        func.instr(func.astrophoto_casefold(ManagedFile.original_filename), folded) > 0,
-        func.instr(func.astrophoto_casefold(ManagedFile.stored_filename), folded) > 0,
+        func.strpos(func.casefold(ManagedFile.original_filename.collate("pg_unicode_fast")), folded) > 0,
+        func.strpos(func.casefold(ManagedFile.stored_filename.collate("pg_unicode_fast")), folded) > 0,
     )
 
 
 def _filtered_assets(filters: AssetFilters) -> Select[tuple[Asset]]:
+    """Apply the same asset predicates to pages and statistics."""
     statement = select(Asset)
     if filters.asset_ids is not MISSING:
         statement = statement.where(Asset.id.in_(filters.asset_ids))
@@ -89,8 +93,8 @@ def _filtered_assets(filters: AssetFilters) -> Select[tuple[Asset]]:
         file_hit = select(ManagedFile.id).where(ManagedFile.asset_id == Asset.id, _file_match(filters.q)).exists()
         statement = statement.where(
             or_(
-                func.instr(Asset.name_key, folded) > 0,
-                func.instr(func.astrophoto_casefold(func.coalesce(Asset.target, "")), folded) > 0,
+                func.strpos(Asset.name_key, folded) > 0,
+                func.strpos(func.casefold(func.coalesce(Asset.target, "").collate("pg_unicode_fast")), folded) > 0,
                 file_hit,
             )
         )
@@ -133,6 +137,7 @@ def _ordered_assets(statement: Select[tuple[Asset]], sort: AssetSort, direction:
 
 
 def _file_count_rows(session: Session, asset_ids: Sequence[int]) -> dict[int, _FileCounts]:
+    """Aggregate managed file counts for the requested assets."""
     if not asset_ids:
         return {}
     statement = (
@@ -147,7 +152,7 @@ def _file_count_rows(session: Session, asset_ids: Sequence[int]) -> dict[int, _F
         .group_by(ManagedFile.asset_id)
     )
     return {
-        asset_id: _FileCounts(file_count, excluded_count, size_bytes, fmt == "npy")
+        asset_id: _FileCounts(file_count, excluded_count, int(size_bytes), fmt == "npy")
         for asset_id, file_count, excluded_count, size_bytes, fmt in session.execute(statement)
     }
 
@@ -273,12 +278,14 @@ def _statistics_statement(filters: AssetFilters, *, grouped: bool = False):
 
 
 def _statistics_row(row) -> AssetStatisticsRow:
-    return AssetStatisticsRow(*row)
+    """Normalize aggregate counts and byte totals into the response model."""
+    return AssetStatisticsRow(*(int(value) if isinstance(value, Decimal) else value for value in row))
 
 
 def asset_statistics(
     session: Session, filters: AssetFilters, *, group_by: GroupBy = None
 ) -> tuple[AssetStatisticsRow, list[AssetStatisticsRow]]:
+    """Return totals for the selected asset filters and grouping."""
     statement = _statistics_statement(filters)
     totals = _statistics_row(session.execute(statement).one())
     if group_by is None:
@@ -287,9 +294,9 @@ def asset_statistics(
         grouped = (
             statement.add_columns(Asset.frame_type, Asset.role)
             .group_by(Asset.frame_type, Asset.role)
-            .order_by(Asset.frame_type, Asset.role)
+            .order_by(Asset.frame_type.nulls_first(), Asset.role)
         )
     else:
-        grouped = _statistics_statement(filters, grouped=True).group_by(Asset.filter_id).order_by(Asset.filter_id)
+        grouped = _statistics_statement(filters, grouped=True).group_by(Asset.filter_id).order_by(Asset.filter_id.nulls_first())
     groups = [_statistics_row(row) for row in session.execute(grouped)]
     return totals, groups

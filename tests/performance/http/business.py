@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import numpy as np
 from astropy.io import fits
-
 from tests.performance.database.business import _seed_library
 from tests.performance.support.async_bridge import AsyncBridge
 from tests.performance.support.equipment import build_scenarios, seed_equipment, validate_page
@@ -362,7 +361,10 @@ def run_media_import(context: ScenarioContext) -> None:
                         )
                         phases: dict[str, int | float] = {}
 
-                        def operation():
+                        def operation(
+                            *, bridge=bridge, client=client, headers=headers, index=index, label=label, phases=phases, trial=trial
+                        ):
+                            """Submit the prepared import over the measured HTTP route."""
                             with _scope(trial):
                                 if label == "invalid-request":
                                     status, raw = bridge.run(
@@ -454,7 +456,8 @@ def run_media_import(context: ScenarioContext) -> None:
                                 phases["receipt_bytes"] = len(json.dumps(receipt))
                                 return receipt
 
-                        def validate(result) -> None:
+                        def validate(result, *, label=label, storage_root=storage_root) -> None:
+                            """Check the response and completed import for this HTTP case."""
                             if label == "invalid-request":
                                 assert 400 <= result[0] < 500, result
                                 return

@@ -1,9 +1,10 @@
 import gc
+
 import numpy as np
 import pytest
 import tifffile
 
-from astrophoto_software.siril.image_bridge import ImageBridge, _map_output
+from astrophoto_software.siril.adapter.image_bridge import ImageBridge, _map_output
 
 
 @pytest.mark.parametrize("channels", [1, 3])

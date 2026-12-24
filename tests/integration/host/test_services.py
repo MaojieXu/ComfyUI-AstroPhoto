@@ -14,8 +14,8 @@ from tests.support.probe import Probe, Record
 from astrophoto.api.dependencies import Scope
 from astrophoto.api.middleware.security import INSTANCE_HEADER, AccessPolicy
 from astrophoto.api.router import BASE, JsonRoute
-from astrophoto.core.concurrency import run_blocking
-from astrophoto.core.logging import SessionLog
+from astrophoto.core.concurrency import run_blocking_work
+from astrophoto.core.logging import RuntimeLogHandler
 from astrophoto.database.session import Database
 from astrophoto.storage.media import uploads as media_uploads
 
@@ -104,7 +104,7 @@ def test_cancellation_waits_for_committed_operation(make_app):
             with app.storage.acquire() as binding:
                 binding.services.set("after", 1, before_commit=pause)
 
-        task = asyncio.create_task(run_blocking(write))
+        task = asyncio.create_task(run_blocking_work(write))
         try:
             assert await asyncio.to_thread(entered.wait, 3)
             task.cancel()
@@ -127,17 +127,22 @@ def test_cancellation_waits_for_committed_operation(make_app):
 
 def test_failed_service_construction_releases_root(make_app):
     async def exercise():
+        """Verify that failed assembly leaves the root available to a later owner."""
+
         def fail(db, layout):
             assert isinstance(db, Database)
             assert layout is app.storage.layout
             raise ValueError("invalid service")
 
         app = make_app(services=fail)
-        with pytest.raises(ValueError, match="invalid service"):
-            await app.start()
-        assert app.storage.instance_id is None
-        with FileLock(app.storage.layout.lock, timeout=0):
-            assert app.storage.status == "closed"
+        await app.start()
+        try:
+            assert app.storage.snapshot() == ("unavailable", None, "ValueError")
+            with FileLock(app.storage.layout.lock, timeout=0):
+                assert not (app.storage.layout.postgres / "postmaster.pid").exists()
+        finally:
+            await app.close()
+        assert app.storage.status == "closed"
 
     asyncio.run(exercise())
 
@@ -218,7 +223,7 @@ def test_cleanup_failure_retains_lock_and_retries_remaining_steps(make_app, tmp_
             monkeypatch.setattr(cls, method, release)
 
         intercept(Database, "close", "db")
-        intercept(SessionLog, "close", "log")
+        intercept(RuntimeLogHandler, "close", "log")
         intercept(FileLock, "release", "lock")
         with pytest.raises(OSError, match="busy"):
             await app.close()
@@ -243,7 +248,7 @@ def test_log_stream_error_only_delays_unlock_if_handle_remains_open(make_app, cl
     async def exercise():
         app = make_app()
         await app.start()
-        stream = app._log._stream
+        stream = app._log._session_log_stream
         original = stream.close
 
         def interrupt():

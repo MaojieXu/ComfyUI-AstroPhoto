@@ -1,6 +1,7 @@
 import asyncio
 
-from tests.support.equipment import CAMERA, http_app, request
+from tests.support.equipment import CAMERA
+from tests.support.http import http_app, request
 
 
 def test_setup_and_device_constraints(tmp_path):
@@ -43,5 +44,25 @@ def test_setup_and_device_constraints(tmp_path):
             assert bad["details"] == {"reason": "confirmation_invalid"} and "private-value" not in str(bad)
             await request(http, h, "DELETE", path, 204, json={"expected_version": 2, "confirmation": impact["confirmation"]})
             assert (await request(http, h, "GET", device))["type_change_allowed"]
+
+    asyncio.run(exercise())
+
+
+def test_http_does_not_accept_member_names(tmp_path):
+    async def exercise():
+        """Reject a name where the HTTP contract requires an ID."""
+        async with http_app(tmp_path) as (http, headers):
+            item = await request(http, headers, "POST", "/equipment", 201, json=CAMERA)
+            data = {"name": "Night", "camera_id": item["id"]}
+            await request(http, headers, "POST", "/equipment-setups", 422, json={**data, "filters": []})
+            group = await request(http, headers, "POST", "/equipment-setups", 201, json=data)
+            await request(
+                http,
+                headers,
+                "PATCH",
+                "/equipment-setups/" + str(group["id"]),
+                422,
+                json={"expected_version": 1, "camera": "Main", "notes": "must not change"},
+            )
 
     asyncio.run(exercise())

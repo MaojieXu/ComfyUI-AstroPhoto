@@ -6,7 +6,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import BinaryIO
 
-from ....core.config.media import MediaSettings
+from ....core.config.system import RuntimeMediaSettings
 from ....storage.media import DirectoryIdentity, reading, staging
 from ....storage.media.identity import verify_source_after_read
 from .. import decoding
@@ -20,7 +20,7 @@ type Converted = tuple[decoding.ConversionResult, bytes]
 type TakeConversion = Callable[[_Entry], Converted]
 
 
-def _convert(settings: MediaSettings, entry: _Entry, control: OperationControl) -> Converted:
+def _convert(settings: RuntimeMediaSettings, entry: _Entry, control: OperationControl) -> Converted:
     if control.stopping:
         raise _OperationCancelled
     fingerprint = reading.source_fingerprint(entry.path)
@@ -31,12 +31,12 @@ def _convert(settings: MediaSettings, entry: _Entry, control: OperationControl) 
     return result
 
 
-def conversion_slots(settings: MediaSettings, images) -> int:
+def conversion_slots(settings: RuntimeMediaSettings, images) -> int:
     largest = max((e.probe.estimated_decoded_bytes or 0 for e in images), default=0)
     return min(
         len(images),
         max(1, settings.conversion_workers // settings.max_workers),
-        max(1, settings.import_pixel_budget // max(1, largest)),
+        max(1, settings.import_pixel_budget_bytes // max(1, largest)),
     )
 
 
@@ -46,7 +46,7 @@ def conversion_window(
     entries: tuple[_Entry, ...],
     control: OperationControl,
     *,
-    settings: MediaSettings | None = None,
+    settings: RuntimeMediaSettings | None = None,
 ) -> Iterator[TakeConversion]:
     """Only prefetch separate images or append frames. New sequences schedule whole writes."""
     images = [entry for entry in entries if entry.probe.action == "to_fits"]

@@ -2,7 +2,8 @@ import asyncio
 import json
 
 from fastmcp import Client
-from tests.support.equipment import CAMERA, application, call
+from tests.support.application import application
+from tests.support.equipment import CAMERA, call
 from tests.support.mcp import category_definitions, failure
 
 from astrophoto.mcp.discovery import Catalog

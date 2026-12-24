@@ -3,7 +3,7 @@
 import numpy as np
 from photutils.background import Background2D
 
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     Input,
     NodeContext,

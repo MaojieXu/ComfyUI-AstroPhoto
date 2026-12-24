@@ -243,9 +243,10 @@ def progress(config):
 
 
 def experiment(root, name):
+    """Resolve an experiment name within the project performance directory."""
     if not name or not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
         raise ValueError("Expected an experiment name")
-    path = root / ".artifact/benchmark" / name
+    path = root / ".artifact/performance" / name
     if path.resolve().parent != path.parent.resolve():
         raise ValueError("Invalid experiment path")
     return path

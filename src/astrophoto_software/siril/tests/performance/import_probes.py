@@ -64,6 +64,7 @@ def setup_position(js, component):
 
 
 def install(plugin, work):
+    """Install timing hooks for the import workflow."""
     expanded = json.loads(Path(os.environ["IMPORT_PLAN"]).read_text())["expanded"]
     changes = {}
     if "form.render" in expanded:
@@ -116,7 +117,11 @@ def install(plugin, work):
         wrap(commit, '_finish_operation(runtime, operation_id, status=status, phase="finished")', "background.complete", "DB_TRANSACTION")
     if "upload.stream" in expanded:
         wrap(
-            route, "await run_blocking(partial(writer.write", "upload.stream.dispatch", "SCHEDULING", metrics=", transfer_bytes=len(chunk)"
+            route,
+            "await run_blocking_work(partial(writer.write",
+            "upload.stream.dispatch",
+            "SCHEDULING",
+            metrics=", transfer_bytes=len(chunk)",
         )
     if "background.batch" in expanded:
         publish = "services/media/imports/publish.py"
@@ -142,8 +147,8 @@ def install(plugin, work):
             batch("update_operation(", "register.progress", "DB_WRITE", -1)
         if "background.batch.mkdir" in expanded:
             for prefix, key, kind in [
-                ("path = validate_path(path)", "validate", "VALIDATION"),
-                ("checked_path(current)", "root", "FILE_METADATA"),
+                ("path = validate_storage_path(path)", "validate", "VALIDATION"),
+                ("resolve_checked_path(current)", "root", "FILE_METADATA"),
                 ("current.mkdir()", "create", "FILE_MANAGEMENT"),
                 ("check_directory(current)", "check", "FILE_METADATA"),
             ]:
@@ -199,7 +204,7 @@ def install(plugin, work):
         lines = []
         for i, line in enumerate(original):
             covering = sorted((a, b, h, x) for a, b, h, x in blocks if a <= i < b)
-            for depth, (start, _, header, extra) in enumerate(covering):
+            for depth, (start, _, header, _extra) in enumerate(covering):
                 if i == start:
                     pad = " " * (len(line) - len(line.lstrip()) + 4 * depth)
                     lines.append(pad + header + "\n")

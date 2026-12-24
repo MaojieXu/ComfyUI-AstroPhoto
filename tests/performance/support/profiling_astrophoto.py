@@ -7,18 +7,18 @@ from contextlib import ExitStack
 from typing import Any
 from unittest.mock import patch
 
-from astrophoto.core import files as core_files
-from astrophoto.core import paths as core_paths
+from astrophoto.core.filesystem import operations as core_files
+from astrophoto.core.filesystem import paths as core_paths
 from astrophoto.database import schema as database_schema
 from astrophoto.database import session as db_session
 from astrophoto.services.assets import preview as asset_preview
 from astrophoto.services.assets import service as asset_service
 from astrophoto.services.equipment.devices import EquipmentService
 from astrophoto.services.equipment.setups import EquipmentSetupService
-from astrophoto.services.media import decoding
+from astrophoto.services.media import decoding, receipts
 from astrophoto.services.media import operations as media_operations
 from astrophoto.services.media import preview as media_preview
-from astrophoto.services.media import receipts
+from astrophoto.services.media import repair as media_repair
 from astrophoto.services.media.decoding import fits as fits_codec
 from astrophoto.services.media.decoding import raster as raster_codec
 from astrophoto.services.media.decoding import video as video_codec
@@ -30,7 +30,6 @@ from astrophoto.services.media.imports import prepare as import_prepare
 from astrophoto.services.media.imports import preview as import_preview
 from astrophoto.services.media.imports import publish as import_publish
 from astrophoto.services.media.imports import retry as import_retry
-from astrophoto.services.media import repair as media_repair
 from astrophoto.storage.media import deletions as storage_deletions
 from astrophoto.storage.media import directories, identity, paths, publication, reading, staging
 from astrophoto.storage.media import uploads as uploads_module
@@ -66,7 +65,8 @@ class _RawPyProxy:
         self._raw = raw
         self._profiler = profiler
 
-    def __enter__(self) -> "_RawPyProxy":
+    def __enter__(self) -> _RawPyProxy:
+        """Record the decoder's context entry and retain the proxied decoder."""
         self._raw.__enter__()
         return self
 
@@ -109,7 +109,7 @@ def _identity_file_operations(profiler: Any, stack: ExitStack) -> None:
         )
     for name in ("rename_noreplace", "write_bytes_atomic"):
         profiler.patch_callable(stack, getattr(core_files, name), f"file.{name}", category="file")
-    profiler.patch_callable(stack, core_paths.checked_path, "file.checked_path", category="file")
+    profiler.patch_callable(stack, core_paths.resolve_checked_path, "file.checked_path", category="file")
     profiler.patch_callable(stack, paths.check_directory, "file.check_directory", category="file")
     profiler.patch_attribute(
         stack,
@@ -269,10 +269,11 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
 
 
 def _decoder_boundaries(profiler: Any, stack: ExitStack) -> None:
-    from astropy.io import fits as astropy_fits
-    from PIL import Image
+    """Instrument the media decoders for the duration of this measurement."""
     import rawpy
     import tifffile
+    from astropy.io import fits as astropy_fits
+    from PIL import Image
 
     profiler.patch_attribute(stack, Image, "open", "media.pillow_open", category="media")
     profiler.patch_attribute(stack, Image.Image, "load", "media.pillow_load", category="media")

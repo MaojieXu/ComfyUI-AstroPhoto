@@ -2,13 +2,13 @@ from dataclasses import replace
 
 import pytest
 
-from astrophoto.core.config.equipment import DELETE_CONFIRMATION_TTL_SECONDS, MAX_EQUIPMENT_TOKEN_LENGTH
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.constants import DELETE_CONFIRMATION_TTL_SECONDS
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.equipment import EquipmentListInput
 from astrophoto.schemas.equipment_common import EquipmentUsageInput
 from astrophoto.schemas.equipment_setup import SetupListInput
-from astrophoto.services.equipment.tokens import DeletionScope, EquipmentTokens
+from astrophoto.services.equipment.tokens import MAX_EQUIPMENT_TOKEN_LENGTH, DeletionScope, EquipmentTokens
 
 ID = 1
 OTHER = 2
@@ -31,7 +31,7 @@ def test_normalized_filter_and_position_are_bound_but_page_size_can_change(token
     for change in ({"type": "filter"}, {"status": "all"}, {"sort": "created"}, {"direction": "desc"}, {"q": "x"}):
         with pytest.raises(AstroPhotoError) as caught:
             tokens.list_key(same.model_copy(update=change))
-        assert caught.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED
+        assert caught.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
         assert caught.value.details == {"fields": {"after": "invalid_cursor"}}
 
 
@@ -81,7 +81,7 @@ def test_confirmation_requires_same_deletion_facts(tokens):
     ):
         with pytest.raises(AstroPhotoError) as caught:
             tokens.verify_confirmation(changed, token)
-        assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT
+        assert caught.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
         assert caught.value.details == {"reason": "confirmation_invalid"}
 
 

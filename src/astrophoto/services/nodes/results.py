@@ -9,15 +9,15 @@ from shutil import disk_usage
 from threading import Condition, Event
 from typing import Literal
 
-from ...core.config.cache import CacheSettings
-from ...core.logging import fallback
-from ...core.paths import checked_path
-from ...node_sdk import Registration
-from ...node_sdk.context import RegionReport
-from ...storage.cache import remove
+from ...core.config.system import RuntimeCacheSettings
+from ...core.filesystem.paths import resolve_checked_path
+from ...core.logging import write_fallback_message
+from ...nodes import Registration
+from ...nodes.context import RegionReport
 from ...storage.media import FileIdentity
 from ...storage.media.reading import fingerprint_authorized_source
-from ...storage.node_results import NodeDisk, Work
+from ...storage.nodes.cache import remove
+from ...storage.nodes.results import NodeDisk, Work
 from .preview.frames import WorkingFrame, convert_fits, inspect_input
 
 Kind = Literal["output", "preview"]
@@ -45,7 +45,7 @@ class SourceFile:
     managed: bool = False
 
     def read_path(self) -> Path:
-        path = checked_path(self.path)
+        path = resolve_checked_path(self.path)
         if fingerprint_authorized_source(path, single_link=self.managed) != self.identity:
             raise ValueError("Node source changed. Refresh the source.")
         return path
@@ -133,7 +133,7 @@ class _Node:
 
 
 class NodeResults:
-    def __init__(self, settings: CacheSettings):
+    def __init__(self, settings: RuntimeCacheSettings):
         from .preview.frames import DisplayCache
 
         self.display_cache = DisplayCache()
@@ -186,7 +186,7 @@ class NodeResults:
             if version.ports:
                 remove(state.directory(kind, version))
         except (OSError, ValueError) as error:
-            fallback(f"stage=retire_result exception={type(error).__name__}")
+            write_fallback_message(f"stage=retire_result exception={type(error).__name__}")
         else:
             self.used -= version.size
         if version.tensor is not None:
@@ -210,7 +210,7 @@ class NodeResults:
         try:
             state.disk.remove_working(version.generation, key)
         except (OSError, ValueError) as error:
-            fallback(f"stage=retire_working exception={type(error).__name__}")
+            write_fallback_message(f"stage=retire_working exception={type(error).__name__}")
             return
         if version.working.get(key) is entry:
             del version.working[key]
@@ -258,7 +258,9 @@ class NodeResults:
             candidates: tuple[Kind, ...] = ("output", "preview") if kind == "preview" else ("output",)
             for candidate in candidates:
                 item = state.current.get(candidate)
-                if item and not all(checked_path(state.directory(candidate, item) / file).is_file() for file in item.ports.values()):
+                if item and not all(
+                    resolve_checked_path(state.directory(candidate, item) / file).is_file() for file in item.ports.values()
+                ):
                     state.stamps.pop(kind, None)
                     break
             stamp = state.stamps.get(kind)
@@ -274,7 +276,7 @@ class NodeResults:
                 raise RuntimeError("Node already running")
             self._capacity(state, expected_bytes)
             generation = next(self._numbers)
-            work = Work(checked_path(state.path / "temp" / str(generation)))
+            work = Work(resolve_checked_path(state.path / "temp" / str(generation)))
             work.root.mkdir(parents=True)
             state.writers.add(kind)
             state.users += 1
@@ -307,7 +309,7 @@ class NodeResults:
                 try:
                     work.clean()
                 except (ValueError, OSError) as error:
-                    fallback(f"stage=clean_work exception={type(error).__name__}")
+                    write_fallback_message(f"stage=clean_work exception={type(error).__name__}")
                 self._release(state)
 
     @contextmanager
@@ -404,7 +406,7 @@ class NodeResults:
                 relative = item.ports.get(ref.port)
                 if relative is None:
                     raise KeyError(ref.port)
-                return kind, item, checked_path(state.directory(kind, item) / relative)
+                return kind, item, resolve_checked_path(state.directory(kind, item) / relative)
         raise RuntimeError("Stale or incompatible result")
 
     def describe(self, canvas: int, node: str, generation: int, port: str) -> tuple[NodeResult, Kind]:
@@ -468,7 +470,7 @@ class NodeResults:
                 if (
                     item
                     and item.inputs == inputs
-                    and all(checked_path(state.directory(kind, item) / file).is_file() for file in item.ports.values())
+                    and all(resolve_checked_path(state.directory(kind, item) / file).is_file() for file in item.ports.values())
                 ):
                     return kind, tuple(NodeResult(canvas, node, item.generation, key) for key in item.ports)
             return None
@@ -482,7 +484,7 @@ class NodeResults:
                 item = state.current.get(kind)
                 if item and item.inputs == inputs and port in item.ports:
                     path = state.directory(kind, item) / item.ports[port]
-                    if checked_path(path).is_file():
+                    if resolve_checked_path(path).is_file():
                         return NodeResult(canvas, node, item.generation, port)
             return None
 

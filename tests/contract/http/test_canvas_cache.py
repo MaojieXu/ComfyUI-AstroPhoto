@@ -6,17 +6,17 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from tests.support.equipment import INSTANCE, LOCAL, RUNTIME, request
-from tests.support.http import client_for
+from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
+from tests.support.http import client_for, request
 
 from astrophoto.api.registry import build_routes
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
+from astrophoto.core.config import RuntimeAppSettings
 
 
 @asynccontextmanager
 async def http_app(root):
-    app = Application(AppSettings(data_home=root), trusted_local=True)
+    app = Application(RuntimeAppSettings(data_home=root), trusted_local=True)
     app.node_types = frozenset({"Registered"})
     await app.start()
     try:
@@ -96,8 +96,6 @@ def test_cache_lifecycle(tmp_path):
 
 
 def test_startup_and_shutdown_only_clear_owned_cache(tmp_path):
-    from tests.support.equipment import application
-
     async def exercise():
         root = tmp_path / "cache"
         async with application(tmp_path):

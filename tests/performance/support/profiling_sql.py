@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 import threading
 from collections import defaultdict
+from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
-from typing import Any, Iterator
+from typing import Any
 from unittest.mock import patch
 
+import psycopg
 from sqlalchemy import event
-from sqlalchemy.dialects import sqlite
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 _WHITESPACE = re.compile(r"\s+")
@@ -164,8 +165,9 @@ class SQLInstrumentation:
             self.profiler.finish_span(span, getattr(exception_context, "original_exception", None))
 
     def _fingerprint_statement(self, statement: Any) -> str:
+        """Normalize PostgreSQL statements for aggregation without retaining bound values."""
         try:
-            compiled = statement.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": False})
+            compiled = statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": False})
             text = str(compiled)
         except Exception:
             text = str(statement)
@@ -273,6 +275,7 @@ class SQLInstrumentation:
 
     @contextmanager
     def active(self, database: Any | None = None) -> Iterator[None]:
+        """Track database activity only during the measured interval."""
         if database is not None:
             self.attach_engine(database._reader, "read")
             self.attach_engine(database._writer, "write")
@@ -327,7 +330,7 @@ class SQLInstrumentation:
                 stack.enter_context(patch.object(Session, "rollback", rollback))
                 self.profiler.patch_attribute(
                     stack,
-                    sqlite3,
+                    psycopg,
                     "connect",
                     "db.connection.connect",
                     category="db",
@@ -387,7 +390,7 @@ def database_summary(spans: list[Any]) -> dict[str, Any]:
             errors = 1 if span.error else 0
             param_groups = int(attrs.get("parameter_groups") or 0)
             batch = 1 if attrs.get("executemany") or param_groups > 1 else 0
-            if action in {"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "PRAGMA"}:
+            if action in {"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"}:
                 key = (action, fingerprint, role)
                 bucket = transaction_control.setdefault(
                     key,

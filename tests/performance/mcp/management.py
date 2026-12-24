@@ -11,7 +11,6 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from fastmcp import Client
-
 from tests.performance.support.async_bridge import AsyncBridge
 from tests.performance.support.runtime import application
 from tests.performance.support.scenario import Scenario, ScenarioContext
@@ -73,6 +72,7 @@ async def _exercise(
     index: int,
     phases: dict[str, float],
 ) -> dict[str, float]:
+    """Drive the selected management scenario through its public interface."""
     started = time.perf_counter()
     camera = await _call(
         client,
@@ -138,7 +138,6 @@ async def _exercise(
             },
         )
     phases["catalog_ms"] = (time.perf_counter() - started) * 1000
-
 
     media_started = time.perf_counter()
     await _call(client, "media_capabilities", {})
@@ -305,7 +304,19 @@ def run(context: ScenarioContext) -> None:
                 )
                 phases: dict[str, float] = {}
 
-                def operation():
+                def operation(
+                    *,
+                    bridge=bridge,
+                    client=client,
+                    index=index,
+                    managed_files=managed_files,
+                    phases=phases,
+                    replacement=replacement,
+                    root=root,
+                    sources=sources,
+                    trial=trial,
+                ):
+                    """Run the MCP management operation with the current case's inputs."""
                     with _scope(trial):
                         return bridge.run(_exercise(client, sources, replacement, managed_files, root / "export", index, phases))
 

@@ -9,6 +9,8 @@ from threading import Event
 
 import numpy as np
 from astropy.io import fits
+from tests.performance.support.media import IsolatedMedia, create_media, import_inline
+from tests.performance.support.scenario import Scenario, ScenarioContext
 
 from astrophoto.database.models import ManagedFile
 from astrophoto.schemas.assets import AssetPatch
@@ -16,8 +18,6 @@ from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RepairIn
 from astrophoto.services.media.receipts import operation_detail
 from astrophoto.services.media.repair import repair_file
 from astrophoto.services.media.runner import OperationControl
-from tests.performance.support.media import IsolatedMedia, create_media, import_inline
-from tests.performance.support.scenario import Scenario, ScenarioContext
 
 
 def _scope(trial):
@@ -75,14 +75,25 @@ def run(context: ScenarioContext) -> None:
                         old_directory = media.runtime.files.asset_directory("image", media.runtime.assets.get(asset_id).name)
                         new_directory = media.runtime.files.asset_directory("image", new_name)
 
-                        def operation():
+                        def operation(*, asset_id=asset_id, media=media, new_name=new_name, trial=trial, version=version):
+                            """Run the media repair operation with the current case's inputs."""
                             with _scope(trial):
                                 return media.runtime.assets.update(
                                     asset_id,
                                     AssetPatch(expected_version=version, name=new_name),
-                                ).result
+                                ).confirmed_write_result
 
-                        def validate(result) -> None:
+                        def validate(
+                            result,
+                            *,
+                            asset_id=asset_id,
+                            index=index,
+                            new_directory=new_directory,
+                            new_name=new_name,
+                            old_directory=old_directory,
+                            stored_filename=stored_filename,
+                        ) -> None:
+                            """Check the expected media repair outcome for this iteration."""
                             assert result.name == new_name and result.id == asset_id
                             assert new_directory.is_dir() and not old_directory.exists()
                             files = list(new_directory.iterdir())
@@ -108,7 +119,17 @@ def run(context: ScenarioContext) -> None:
                         replacement = root / "replacement.fits"
                         _write_fits(replacement, 9000 + index)
 
-                        def operation():
+                        def operation(
+                            *,
+                            asset_id=asset_id,
+                            file_id=file_id,
+                            index=index,
+                            media=media,
+                            replacement=replacement,
+                            trial=trial,
+                            version=version,
+                        ):
+                            """Run the media repair operation with the current case's inputs."""
                             with _scope(trial):
                                 preview_result = repair_file(
                                     media.runtime,
@@ -137,7 +158,10 @@ def run(context: ScenarioContext) -> None:
                                 media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
                                 return operation_detail(media.runtime, accepted.operation_id)
 
-                        def validate(detail) -> None:
+                        def validate(
+                            detail, *, asset_id=asset_id, index=index, managed_path=managed_path, media=media, version=version
+                        ) -> None:
+                            """Check the expected media repair outcome for this iteration."""
                             assert detail.status == "completed" and not detail.cleanup_pending, detail
                             assert detail.result and detail.result.get("repaired") is True, detail
                             assert media.runtime.assets.get(asset_id).row_version == version + 1

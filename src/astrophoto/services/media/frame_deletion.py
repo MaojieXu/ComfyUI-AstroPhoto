@@ -7,8 +7,8 @@ import hashlib
 from pydantic import MISSING
 from sqlalchemy import func, select
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models.assets import ManagedFile
 from ...database.models.media_operations import AssetOperation
 from ...database.repositories.assets import (
@@ -49,13 +49,13 @@ def frame_deletion_impact(
     with runtime.database.read() as session:
         asset = get_asset(session, asset_id)
         if asset is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if asset.media_type != "sequence":
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "sequence_required"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_required"})
         state = _asset_deletion_state(runtime, session, asset)
         target = next((item for item in state.files if item.file_id == file_id), None)
         if target is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     missing = file_id in state.missing_file_ids
     requires_asset_delete = state.file_count <= 1
     allowed = not state.blockers and not requires_asset_delete
@@ -106,7 +106,7 @@ def delete_frame(
         existing = find_operation(session, "delete_frame", caller_scope, data.idempotency_key)
         if existing is not None:
             if existing.request_digest != digest:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
             if not _queue_blocked(existing):
                 return _frame_delete_receipt(existing)
 
@@ -115,7 +115,7 @@ def delete_frame(
         existing = find_operation(tx.session, "delete_frame", caller_scope, data.idempotency_key)
         if existing is not None:
             if existing.request_digest != digest:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
             operation_id = existing.id
             if _queue_blocked(existing):
                 update_operation(tx.session, operation_id, {"status": "queued", "phase": "queued", "error": None})
@@ -123,18 +123,18 @@ def delete_frame(
         else:
             asset = get_asset(tx.session, asset_id)
             if asset is None or asset.media_type != "sequence":
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if asset.row_version != data.expected_version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             state = _asset_deletion_state(runtime, tx.session, asset)
             target = next((item for item in state.files if item.file_id == file_id), None)
             if target is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if len(state.files) <= 1:
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "last_frame_requires_asset_delete"})
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "last_frame_requires_asset_delete"})
             if state.blockers:
                 raise AstroPhotoError(
-                    ErrorCode.REVISION_CONFLICT,
+                    ApplicationErrorCode.REVISION_CONFLICT,
                     details={"reason": "frame_delete_blocked", "blockers": list(state.blockers)},
                 )
             missing = file_id in state.missing_file_ids
@@ -200,7 +200,7 @@ def delete_frame(
     with runtime.database.read() as session:
         operation = get_operation(session, operation_id)
         if operation is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         return _frame_delete_receipt(operation)
 
 
@@ -238,29 +238,29 @@ def _run_frame_delete(
     try:
         with runtime.runner.acquire_storage() as binding:
             if binding.instance_id != runtime.database.instance_id:
-                raise AstroPhotoError(ErrorCode.STORAGE_NOT_OPEN)
+                raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
             with runtime.database.read() as session:
                 operation = get_operation(session, operation_id)
                 asset = get_asset(session, asset_id)
                 if operation is None or operation.caller_scope != caller_scope or asset is None:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 if asset.media_type != "sequence" or asset.row_version != expected_version:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 state = _asset_deletion_state(runtime, session, asset, exclude_operation_id=operation_id)
                 target = next((item for item in state.files if item.file_id == file_id), None)
                 if target is None:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 if len(state.files) <= 1 or state.blockers:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "frame_delete_snapshot_changed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_delete_snapshot_changed"})
                 originally_missing = file_id in state.missing_file_ids
                 expected_identity = target.expected
                 relative_key = runtime.files.asset_relative_key(asset.media_type, asset.name, target.stored_filename)
                 item_page = list_operation_items(session, operation_id, limit=2)
                 operation_item = item_page.items[0] if item_page.items else None
                 if operation_item is None:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 if bool((operation_item.intent or {}).get("missing")) != originally_missing:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "frame_presence_changed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_presence_changed"})
                 originally_missing_ids = state.missing_file_ids
                 stage_key = (
                     str(operation_item.intent["stage_key"]) if operation_item.intent and operation_item.intent.get("stage_key") else None
@@ -268,7 +268,7 @@ def _run_frame_delete(
             if not originally_missing:
                 if expected_identity is None or relative_key is None:
                     raise AstroPhotoError(
-                        ErrorCode.INVALID_REQUEST,
+                        ApplicationErrorCode.INVALID_REQUEST,
                         details={"reason": "registered_file_identity_invalid"},
                     )
                 stage_key = stage_key or runtime.files.new_operation_stage_key(operation_id, 0)
@@ -291,11 +291,11 @@ def _run_frame_delete(
                 asset = get_asset(tx.session, asset_id)
                 row = get_file(tx.session, asset_id, file_id)
                 if operation is None or asset is None or row is None or asset.row_version != expected_version:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 if asset.media_type != "sequence" or row.registered_fingerprint != (
                     expected_identity.as_json() if expected_identity else row.registered_fingerprint
                 ):
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 current_state = _asset_deletion_state(runtime, tx.session, asset, exclude_operation_id=operation_id)
                 expected_missing_after = set(originally_missing_ids)
                 if not originally_missing:
@@ -305,7 +305,7 @@ def _run_frame_delete(
                     or set(current_state.missing_file_ids) != expected_missing_after
                     or current_state.file_count != len(state.files)
                 ):
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "frame_directory_changed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "frame_directory_changed"})
                 mark_source_deleted(tx.session, asset_id, file_id)
                 tx.session.delete(row)
                 tx.session.flush()
@@ -322,7 +322,7 @@ def _run_frame_delete(
                 )
                 operation = get_operation(tx.session, operation_id)
                 if operation is None:
-                    raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                    raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
                 receipt = {
                     "asset_id": asset_id,
                     "file_id": file_id,
@@ -362,12 +362,12 @@ def _run_frame_delete(
                 cleanup_pending=cleanup_pending,
             )
     except AstroPhotoError as exc:
-        if staged is not None and not database_committed and exc.code != ErrorCode.WRITE_UNCONFIRMED:
+        if staged is not None and not database_committed and exc.code != ApplicationErrorCode.WRITE_UNCONFIRMED:
             try:
                 media_deletions.restore_delete(runtime.files, staged)
             except Exception:
                 _mark_cleanup_pending(runtime, operation_id)
-        if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        if exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
         elif database_committed:
             _mark_cleanup_pending(runtime, operation_id)

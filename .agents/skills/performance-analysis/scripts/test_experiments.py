@@ -45,9 +45,10 @@ def experiment(tmp_path, monkeypatch):
     scenario = Fixture()
 
     def invoke(cmd, name="base", *args):
+        """Run the fixture and locate its expected on-disk result."""
         monkeypatch.setattr(sys, "argv", ["test", cmd, "--experiment", name, *args])
         cli(tmp_path, scenario)
-        return tmp_path / ".artifact/benchmark" / name
+        return tmp_path / ".artifact/performance" / name
 
     invoke("init", "base", "--expansions", "0")
     return scenario, invoke

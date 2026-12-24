@@ -8,9 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
-from astrophoto.core.config.media import MediaSettings
+from tests.performance.support.postgres import BenchmarkDatabase
+
+from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database import ChangeScope, Database
-from astrophoto.database.schema import create_database
 from astrophoto.schemas.media import MediaImportInput
 from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.media import MediaRuntime
@@ -18,7 +19,7 @@ from astrophoto.services.media.imports.commit import commit
 from astrophoto.services.media.imports.preview import preview
 from astrophoto.services.media.receipts import import_receipt
 from astrophoto.services.media.runner import OperationControl
-from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.library.layout import StorageLayout
 from astrophoto.storage.media import ManagedMediaFiles
 
 from .runtime import InlineRunner
@@ -43,14 +44,13 @@ def create_media(
     instance_id: str = "bench",
     on_change: Callable[[ChangeScope], None] | None = None,
 ) -> IsolatedMedia:
+    """Prepare media fixtures in a private benchmark library."""
     root.mkdir(parents=True, exist_ok=True)
-    database_path = root / "bench.sqlite3"
-    create_database(database_path, instance_id)
-    database = Database(database_path, instance_id=instance_id, on_change=on_change)
+    database = BenchmarkDatabase(on_change=on_change)
     storage_root = root / ".astrophoto"
     storage_root.mkdir()
     files = ManagedMediaFiles(StorageLayout(storage_root))
-    settings = MediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint)
+    settings = RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint)
     runner = InlineRunner(database, settings)
     runtime = MediaRuntime(
         database=database,

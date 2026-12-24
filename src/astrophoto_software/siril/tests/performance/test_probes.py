@@ -1,16 +1,16 @@
 """Isolated tests for the Siril performance probes and reports."""
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
+import imagecodecs
 import numpy as np
 import pytest
 from astropy.io import fits
-import imagecodecs
 
-from astrophoto.core.config.cache import CacheSettings
+from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.services.nodes.results import NodeResults, SourceFile
 from astrophoto.storage.media.reading import source_fingerprint
 from astrophoto_software.siril.tests.performance import comparison_hooks, report_latency, trace_host
@@ -187,7 +187,7 @@ def _fits_fixture(tmp_path: Path) -> tuple[Path, Path]:
 def test_comparison_leases_full_input_and_records_size(tmp_path, monkeypatch):
     path, work = _fits_fixture(tmp_path)
     monkeypatch.setenv("SIRIL_COMPARISON", str(work))
-    results = NodeResults(CacheSettings(minimum_free_bytes=0))
+    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
     results.attach(1, "1", work, "source")
     _, refs = results.publish_references(1, "1", "preview", {"image": SourceFile(path, source_fingerprint(path))}, {}, node_type="source")
     with comparison_hooks.cached_input(results, refs[0], formal=False) as frame:

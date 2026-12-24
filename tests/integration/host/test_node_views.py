@@ -2,11 +2,12 @@
 
 from pathlib import Path
 
-from astrophoto.core.config.cache import CacheSettings
+from tests.support.nodes.examples import examples, frames
+from tests.support.nodes.geometry import geometry_examples
+
+from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.host.nodes.views import receipt, view_schema
-from tests.support.node_sdk.examples import examples, frames
-from tests.support.node_sdk.geometry import geometry_examples
-from astrophoto.node_sdk import register
+from astrophoto.nodes import register
 from astrophoto.services.nodes.execution import execute_node
 from astrophoto.services.nodes.results import NodeResults
 
@@ -29,7 +30,7 @@ def test_component_projection_preserves_directions_and_field_names():
 
 def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
     source, _, batch = register(examples)
-    results = NodeResults(CacheSettings(minimum_free_bytes=0))
+    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
     for i, entry in enumerate((source, batch), 1):
         path = tmp_path / str(i)
         path.mkdir()

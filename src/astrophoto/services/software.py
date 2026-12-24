@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
-from ..core.config.environment import SavedEnvironment
-from ..core.error_catalog import ErrorCode
-from ..core.errors import AstroPhotoError
-from ..node_sdk import ExternalProgram, Registration, SoftwareBundle
+from ..core.config.preferences import RuntimePreferenceFile, RuntimeSoftwarePreferences
+from ..core.errors.catalog import ApplicationErrorCode
+from ..core.errors.exceptions import AstroPhotoError
+from ..nodes import ExternalProgram, Registration, SoftwareBundle
 from ..schemas.software import Group, ProgramInfo, SaveProgram, SoftwareItem, SoftwareList, Toggle
-from .environment import Environment
+from .environment.service import Environment
 
 
 def _identity(path: Path) -> tuple[int, ...] | None:
@@ -42,13 +42,21 @@ class Software:
         self._lock = RLock()
 
     def install(self, bundles: tuple[SoftwareBundle, ...], entries: tuple[Registration, ...]) -> None:
+        """Expose installed defaults to both the UI and the TOML writer."""
         for bundle in bundles:
+            if self.environment:
+                self.environment.manager.software_bundle_preferences_by_identifier[bundle.id] = RuntimeSoftwarePreferences(
+                    enabled=bundle.enabled_by_default, path="" if bundle.external else None
+                )
             groups = Counter(node.category or bundle.name for node in bundle.nodes)
             registered = [entry.node for entry in entries if entry.bundle is bundle]
             info = None
             if bundle.external:
                 self._external[bundle.id] = bundle.external
-                path = self.environment.saved.software_paths.get(bundle.id) if self.environment else None
+                software_bundle_preferences = (
+                    self.environment.manager.current_saved_environment.software.get(bundle.id) if self.environment else None
+                )
+                path = (software_bundle_preferences.path or None) if software_bundle_preferences else None
                 info, program = self._probe(bundle.id, path)
                 if program:
                     self._programs[bundle.id] = program
@@ -69,9 +77,9 @@ class Software:
     def _probe(self, key: str, path: str | None) -> tuple[ProgramInfo, Program | None]:
         spec = self._external.get(key)
         if not spec:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if path is not None and ("\x00" in path or not Path(path).is_absolute()):
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
         candidate = Path(path) if path else spec.detect()
         status, version = spec.validate(candidate) if candidate else ("not_found", None)
         program = None
@@ -101,13 +109,22 @@ class Software:
                 spec.shutdown()
 
     def save_program(self, key: str, change: SaveProgram) -> SoftwareList:
+        """Validate and persist an executable before retiring the previous program.
+
+        Args:
+            key: Registered software bundle identifier.
+            change: Requested path and expected preference revision.
+
+        Raises:
+            AstroPhotoError: If the environment or program is unavailable, invalid or stale.
+        """
         if not self.environment:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         info, program = self._probe(key, change.path)
         if not program:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
         with self._lock:
-            saved = self.environment.set_program(key, change.path, change.expected_revision)
+            saved = self.environment.manager.set_software_executable_path(key, change.path, change.expected_revision)
             previous = self._programs.get(key)
             program_changed = previous != program
             self._programs[key] = program
@@ -129,20 +146,22 @@ class Software:
         return program
 
     def enabled(self, bundle: SoftwareBundle) -> bool:
+        """Check availability and the persisted software switch."""
         if bundle.external:
             program = self._programs.get(bundle.id)
             if not program or not program.current():
                 return False
         if self.environment and bundle.id in self.items:
-            return self.environment.saved.software.get(bundle.id, bundle.enabled_by_default)
+            return self.environment.manager.current_saved_environment.is_software_enabled(bundle.id, bundle.enabled_by_default)
         return bundle.enabled_by_default
 
-    def snapshot(self, saved: SavedEnvironment | None = None) -> SoftwareList:
+    def snapshot(self, saved: RuntimePreferenceFile | None = None) -> SoftwareList:
+        """Combine one saved revision with current executable availability."""
         with self._lock:
-            saved = saved or (self.environment.saved if self.environment else SavedEnvironment())
+            saved = saved or (self.environment.manager.current_saved_environment if self.environment else RuntimePreferenceFile())
             items = []
             for item in self.items.values():
-                enabled = saved.software.get(item.id, item.enabled)
+                enabled = saved.is_software_enabled(item.id, item.enabled)
                 info = item.external
                 if info and info.status == "ready" and not self._programs[item.id].current():
                     info = info.model_copy(update={"status": "invalid", "version": None})
@@ -151,9 +170,21 @@ class Software:
             return SoftwareList(revision=saved.revision, items=items)
 
     def toggle(self, key: str, change: Toggle) -> SoftwareList:
+        """Persist one software switch and notify the host after a revision change.
+
+        Args:
+            key: Registered software bundle identifier.
+            change: Requested enabled state and expected preference revision.
+
+        Returns:
+            Software state at the committed revision.
+
+        Raises:
+            AstroPhotoError: If the software is unknown or persistence fails.
+        """
         if key not in self.items or not self.environment:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
-        saved = self.environment.set_software(key, change.enabled, self.items[key].enabled, change.expected_revision)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
+        saved = self.environment.manager.set_software_enabled_state(key, change.enabled, self.items[key].enabled, change.expected_revision)
         if self.notify and saved.revision != change.expected_revision:
             self.notify(False)
         return self.snapshot(saved)

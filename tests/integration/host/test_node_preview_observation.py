@@ -9,7 +9,7 @@ import pytest
 from astropy.io import fits
 from PIL import Image
 
-from astrophoto.core.config.cache import CacheSettings
+from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.mcp.discovery import ImageReply
 from astrophoto.mcp.entrypoints import Entry
 from astrophoto.schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview
@@ -20,7 +20,7 @@ from astrophoto.services.nodes.results import NodeResult, ResultInfo
 
 
 def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
-    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
     cache.start(frozenset({"Test"}))
     try:
         canvas = cache.sync(CanvasSnapshot(canvas="Preview", nodes=[CacheNode(name="Test", id="1", type="Test")])).canvas_id
@@ -139,7 +139,7 @@ def test_matched_crop_returns_actual_pixels_and_public_sequence_port(tmp_path, o
 def test_observation_png16_retains_panel_samples_and_placement(tmp_path, rgb):
     from astrophoto.services.nodes.results import NodeResults
 
-    cache = NodeResults(CacheSettings(minimum_free_bytes=0))
+    cache = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
     pixels = np.arange(36, dtype=np.uint16).reshape(6, 6) + 12345
     if rgb:
         pixels = np.stack([pixels, pixels + 5000, pixels + 10000], axis=-1)

@@ -10,7 +10,7 @@ import tifffile
 from astropy.io.fits.verify import VerifyError
 from PIL import Image, UnidentifiedImageError
 
-from ....core.paths import checked_path
+from ....core.filesystem.paths import resolve_checked_path
 from ....domain.assets import AssetMediaType
 from .fits import estimated_fits_size, inspect_fits
 from .formats import HEIF_FORMATS, RAW_EXTENSIONS, RAW_FORMATS, STATIC_FORMATS, extension_warnings, sniff_format
@@ -54,7 +54,7 @@ def capabilities() -> list[DecoderCapability]:
 
 def probe(path: Path, expected_media_type: AssetMediaType, *, original_name: str | None = None) -> ProbeResult:
     """Inspect actual content and report whether the input can be safely admitted."""
-    source = checked_path(path)
+    source = resolve_checked_path(path)
     name = Path(original_name or source.name)
     source_format = "unknown"
     try:

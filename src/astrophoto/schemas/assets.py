@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 from pydantic import MISSING, AfterValidator, Field, NonNegativeInt, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
-from ..core.config.equipment import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from ..core.constants import DEFAULT_PAGE_ITEM_COUNT, MAX_PAGE_ITEM_COUNT
 from ..domain.assets import AssetMediaType, AssetOrigin, AssetRole, FrameType, PixelRepresentation
 from ..domain.equipment import EquipmentType
 from .common import InputModel, OutputModel, ResourceId, SortDirection
@@ -106,14 +106,14 @@ class AssetQuery(AssetFilters):
     sort: AssetSort = "created"
     direction: SortDirection = "desc"
     after: OpaqueToken | MISSING = MISSING
-    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
+    limit: int = Field(default=DEFAULT_PAGE_ITEM_COUNT, ge=1, le=MAX_PAGE_ITEM_COUNT)
 
 
 class AssetSearchQuery(AssetQuery):
     """MCP search projection, whose default page is intentionally compact."""
 
     view: AssetSearchView = "compact"
-    limit: int = Field(default=10, ge=1, le=MAX_PAGE_SIZE)
+    limit: int = Field(default=10, ge=1, le=MAX_PAGE_ITEM_COUNT)
 
 
 class AssetStatisticsQuery(AssetFilters):
@@ -124,7 +124,7 @@ class FileQuery(InputModel):
     expected_version: RowVersion
     after: OpaqueToken | MISSING = MISSING
     start_position: NonNegativeIndex | MISSING = MISSING
-    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
+    limit: int = Field(default=DEFAULT_PAGE_ITEM_COUNT, ge=1, le=MAX_PAGE_ITEM_COUNT)
 
     @model_validator(mode="after")
     def exclusive_position(self) -> Self:
@@ -136,12 +136,12 @@ class FileQuery(InputModel):
 class RelationQuery(InputModel):
     relation: AssetRelation | MISSING = MISSING
     after: OpaqueToken | MISSING = MISSING
-    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
+    limit: int = Field(default=DEFAULT_PAGE_ITEM_COUNT, ge=1, le=MAX_PAGE_ITEM_COUNT)
 
 
 class SourceQuery(InputModel):
     after: OpaqueToken | MISSING = MISSING
-    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
+    limit: int = Field(default=DEFAULT_PAGE_ITEM_COUNT, ge=1, le=MAX_PAGE_ITEM_COUNT)
 
 
 class CaptureFieldsInput(InputModel):

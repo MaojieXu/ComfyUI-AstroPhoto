@@ -11,8 +11,8 @@ from astrophoto.api.middleware.security import RUNTIME_HEADER
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
-from astrophoto.core.errors import ConfigurationError
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.errors.exceptions import StartupConfigurationError
 from astrophoto.mcp.discovery import Catalog
 from astrophoto.mcp.lifecycle import Listener
 
@@ -71,7 +71,7 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
             second = available_port()
         mcp = listener(monkeypatch, first)
         monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(second))
-        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
+        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
         headers = {"X-AstroPhoto-Local": "1", RUNTIME_HEADER: app.runtime.runtime_id, "Sec-Fetch-Site": "same-origin"}
         async with client_for(*build_routes(app), runtime=app.runtime) as client:
             trace_id = "a" * 32
@@ -128,7 +128,7 @@ def test_invalid_listener_config_exposes_only_field_names_over_http(tmp_path, mo
 
     async def exercise():
         mcp = Listener(trusted_local=True)
-        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
+        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
         headers = {"X-AstroPhoto-Local": "1", RUNTIME_HEADER: app.runtime.runtime_id}
         async with client_for(*build_routes(app), runtime=app.runtime) as client:
             try:
@@ -154,9 +154,9 @@ def test_invalid_listener_config_exposes_only_field_names_over_http(tmp_path, mo
 @pytest.mark.parametrize("fields", [None, {"unknown": "private-value"}])
 def test_no_public_config_fields_omits_list(monkeypatch, fields):
     def fail():
-        raise ConfigurationError(details={"fields": fields})
+        raise StartupConfigurationError(details={"fields": fields})
 
-    monkeypatch.setattr("astrophoto.mcp.lifecycle.load_mcp_config", fail)
+    monkeypatch.setattr("astrophoto.mcp.lifecycle.load_mcp_settings", fail)
 
     async def exercise():
         mcp = Listener(trusted_local=True)
@@ -193,7 +193,7 @@ def test_catalog_failure_is_local_to_mcp_and_retry_reassembles(tmp_path, monkeyp
     async def exercise():
         nonlocal broken
         mcp = Listener(trusted_local=True, catalog_factory=build)
-        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
+        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, listener=mcp)
         async with client_for(*build_routes(app), runtime=app.runtime) as client:
             try:
                 await app.start()

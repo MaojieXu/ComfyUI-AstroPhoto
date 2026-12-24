@@ -6,9 +6,9 @@ import hashlib
 import json
 from datetime import UTC, datetime
 
-from ...core.config.media import MAX_MEDIA_PLAN_ITEMS
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.constants import MAX_MEDIA_PLAN_ITEMS
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models.media_operations import AssetOperation, AssetOperationItem
 from ...database.repositories.assets import get_operation, list_operation_items, request_cancel, update_operation, update_operation_item
 from ...domain.operations import MediaOperationKind, OperationCallerScope, OperationPhase, OperationStatus
@@ -36,16 +36,16 @@ def cancel(
     with runtime.database.write() as tx:
         operation = get_operation(tx.session, operation_id)
         if operation is None or operation.caller_scope != caller_scope or operation.kind not in ("import", "export"):
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if kind is not None and operation.kind != kind:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if operation.kind == "export" and operation.phase == "verifying":
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "operation_not_cancellable"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "operation_not_cancellable"})
         if operation.status not in ("queued", "running"):
             return CancelReceipt(operation_id=operation.id, status=operation.status, cancel_requested=operation.cancel_requested)
         operation = request_cancel(tx.session, operation_id)
         if operation is None:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         status = operation.status
     runtime.runner.request_cancel(operation_id)
     return CancelReceipt(operation_id=operation_id, status=status, cancel_requested=True)
@@ -122,7 +122,7 @@ def _update_item(runtime: MediaRuntime, operation_id: int, item_index: int, *, s
 def _set_item(session, operation_id: int, item_index: int, *, stage: str, intent=None, result=None) -> None:
     row = session.get(AssetOperationItem, (operation_id, item_index))
     if row is None:
-        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     changes = {"stage": stage}
     if intent is not None:
         changes["intent"] = intent

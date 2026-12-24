@@ -6,7 +6,7 @@
 
 端点、活动记录策略和嵌入式服务器参数见[配置管理](config.md)。同一监听器的重试沿用启动快照。修改环境变量后重启宿主。关闭等待限于 Uvicorn 的在途请求，不能保证宿主原生退出时执行清理钩子。
 
-[宿主装配](../../src/astrophoto/host/extension.py) 传入可信部署判断及可选业务目录。监听器读取独立 McpSettings，默认 `http://127.0.0.1:8765/mcp`。更换端口使用 ASTROPHOTO_MCP_PORT 并重启。当前只面向单用户可信本机，不用 IP 或客户端名称判定业务权限。
+[宿主装配](../../src/astrophoto/host/extension.py) 传入可信部署判断及可选业务目录。监听器读取独立 RuntimeMcpSettings，默认 `http://127.0.0.1:8765/mcp`。更换端口使用 ASTROPHOTO_MCP_PORT 并重启。当前只面向单用户可信本机，不用 IP 或客户端名称判定业务权限。
 
 | 入口 | 职责 |
 |---|---|
@@ -47,9 +47,9 @@ Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固�
 
 ### 公开入口
 
-[PublicTool](../../src/astrophoto/mcp/discovery.py) 统一提供四个公开名称，保留名检查和调用白名单从中派生。业务操作加入 Catalog，不能直接注册到 FastMCP。工作线程通过 `run_blocking(..., source="mcp")` 执行。
+[PublicTool](../../src/astrophoto/mcp/discovery.py) 统一提供四个公开名称，保留名检查和调用白名单从中派生。业务操作加入 Catalog，不能直接注册到 FastMCP。工作线程通过 `run_blocking_work(..., worker_event_source="mcp")` 执行。
 
-显式返回 [Committed](../../src/astrophoto/core/receipts.py) 的操作，提交后输出模型校验或 JSON 投影失败时返回 `WRITE_UNCONFIRMED`，附 `serialize_response / receipt_invalid` 和经筛选的回读标识。普通输出失败返回 `INTERNAL_ERROR`。此保护限于应用投影，不能保证客户端收到网络响应。
+显式返回 [CommittedWriteReceipt](../../src/astrophoto/core/receipts.py) 的操作，提交后输出模型校验或 JSON 投影失败时返回 `WRITE_UNCONFIRMED`，附 `serialize_response / receipt_invalid` 和经筛选的回读标识。普通输出失败返回 `INTERNAL_ERROR`。此保护限于应用投影，不能保证客户端收到网络响应。
 
 正式包只公开[四个入口](../../src/astrophoto/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
 
@@ -64,7 +64,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 协议错误交给 SDK。工具失败检查 is_error 和 request_id。未知或不可见名称统一 UNKNOWN_TOOL，未知分类 UNKNOWN_CATEGORY，输入问题 INVALID_REQUEST。提交结果不确定时只使用公开的回读引用，禁止自动重放。不要记录原始参数或任意工具名。
 
-公共入口在分派前用 `log_context` 绑定本次 `request_id`，贯穿工作线程、失败响应与日志。并发调用各自隔离，取消或返回后恢复父上下文。无需复制 HTTP 关联号。
+公共入口在分派前用 `bind_log_context` 绑定本次 `request_id`，贯穿工作线程、失败响应与日志。并发调用各自隔离，取消或返回后恢复父上下文。无需复制 HTTP 关联号。
 
 [恢复提示](../../src/astrophoto/mcp/recovery.py) 根据公开事实生成简短英文指引。只引用已声明操作和字段。重名用对应列表的 `exact_name` 和 `status=all` 查证；版本冲突先读最新记录，受保护的组合另存；删除确认失效须重新预检。区分提交未知与已提交但回执不可用，两者都回原库核对，不自动重放。
 
@@ -123,7 +123,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 [MCP 适配](../../src/astrophoto/mcp/references.py)将预检 preview_id、目录授权 destination、确认 confirmation 和 next_cursor 映射为最多八位的随机整数。翻页把 next_cursor 原样传给 after，保持原查询条件。HTTP 使用原凭据。两端各自预检和翻页，服务继续校验原签名、有效期、权限和版本。删除或修复仍需用户确认具体范围。
 
-引用随目录实例保存在内存中，容量见 [MCP 配置](../../src/astrophoto/core/config/mcp.py)。按库和用途区分，有会话的连接还绑定 MCP 会话。无会话 HTTP 客户端共享本地监听器的引用空间。重启、切换会话、淘汰后可能返回 INVALID_REQUEST / invalid_reference，需重新查询或授权。编号仅用于定位。
+引用随目录实例保存在内存中，容量见 [MCP 配置](../../src/astrophoto/core/constants.py)。按库和用途区分，有会话的连接还绑定 MCP 会话。无会话 HTTP 客户端共享本地监听器的引用空间。重启、切换会话、淘汰后可能返回 INVALID_REQUEST / invalid_reference，需重新查询或授权。编号仅用于定位。
 
 导入提交自动生成幂等键。其他要求 idempotency_key 的操作沿用调用者为本次动作选定的简短唯一键，重试或核账时复用。错误 request_id 仅供日志定位。提交结果未知时先通过原预检、操作编号或原键核账。原预检编号失效时查询原库操作列表和回执，无法确认时报告未知，禁止自动重放。
 

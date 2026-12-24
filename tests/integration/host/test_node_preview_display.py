@@ -9,7 +9,7 @@ from numpy.typing import NDArray
 
 from astrophoto.services.media.pixels import PixelFrame
 from astrophoto.services.nodes.preview.display import render_pixels
-from astrophoto.services.nodes.preview.frames import image_size, integer_range, convert_fits
+from astrophoto.services.nodes.preview.frames import convert_fits, image_size, integer_range
 
 fits = import_module("astropy.io.fits")
 WCS = import_module("astropy.wcs").WCS
@@ -80,7 +80,7 @@ def test_linear_pixels_respect_scale_blank_and_row_order(tmp_path: Path, top_dow
     assert frame.data == displayed.tobytes()
 
 
-@pytest.mark.parametrize(("mode", "background"), [("normal", 16384), ("strong", 49151)])
+@pytest.mark.parametrize(("mode", "background"), [("normal", round(0.25 * 65535)), ("strong", round(0.45 * 65535))])
 def test_shared_baseline_and_channel_mismatch(tmp_path: Path, mode: str, background: int) -> None:
     baseline = tmp_path / "baseline.fits"
     result = tmp_path / "result.fits"

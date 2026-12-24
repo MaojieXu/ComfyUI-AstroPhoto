@@ -8,18 +8,19 @@ from aiohttp import ClientPayloadError, ClientSession, TraceConfig, web
 from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 from tests.support.http import Count, client_for
+from tests.support.logging import read_session_snapshot
 
 from astrophoto.api.dependencies import Scope
 from astrophoto.api.middleware.security import AccessPolicy
 from astrophoto.api.router import BASE, JsonRoute, NativeRoute
-from astrophoto.core.config import AppSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError, FailureEvidence, WriteUnconfirmedError
-from astrophoto.core.logging import configure_logging
-from astrophoto.core.receipts import Committed
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureEvidence, WriteUnconfirmedError
+from astrophoto.core.logging import configure_runtime_logging
+from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.runtime import Runtime
 from astrophoto.schemas.common import InputModel, OutputModel, QueryModel
-from astrophoto.storage.runtime import StorageBinding
+from astrophoto.storage.library.runtime import StorageBinding
 
 
 class PublicResult(OutputModel):
@@ -78,7 +79,7 @@ def test_invalid_producer_output_and_confirmed_write_have_distinct_errors():
 
     def save(ctx, call):
         attempts.append(ctx.request_id)
-        return Committed({"count": "private-producer-value"}, {"operation_id": "op-1", "secret": "private"})
+        return CommittedWriteReceipt({"count": "private-producer-value"}, {"operation_id": "op-1", "secret": "private"})
 
     async def exercise():
         routes = [
@@ -122,7 +123,7 @@ def test_native_binary_stream_and_websocket_headers():
         return ws
 
     async def fail(request, ctx, reply):
-        raise AstroPhotoError(ErrorCode.DATABASE_BUSY, diagnostic=FailureEvidence("query", "locked"))
+        raise AstroPhotoError(ApplicationErrorCode.DATABASE_BUSY, diagnostic=OperationFailureEvidence("query", "locked"))
 
     async def exercise():
         routes = [
@@ -159,17 +160,20 @@ def test_database_commit_unknown_and_rejected_have_distinct_receipts():
     attempts = []
 
     def save(ctx, call):
+        """Inject a commit outcome into the request."""
         attempts.append(ctx.request_id)
         if len(attempts) == 1:
             raise WriteUnconfirmedError(
-                details={"record_id": 7, "secret": "private"}, diagnostic=FailureEvidence("commit_database", "commit_outcome_unknown")
+                details={"record_id": 7, "secret": "private"},
+                diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
             )
-        raise AstroPhotoError(ErrorCode.DATABASE_BUSY, diagnostic=FailureEvidence("commit_database", "sqlite_error"))
+        raise AstroPhotoError(ApplicationErrorCode.DATABASE_BUSY, diagnostic=OperationFailureEvidence("commit_database", "postgres_error"))
 
     async def exercise():
+        """Check the HTTP receipts for rejected and ambiguous commits."""
         route = JsonRoute(method="POST", path="/save", action=save, policy=AccessPolicy.LOCAL, response_model=Count)
         async with client_for(route) as client:
-            for status, code, reason in [(409, "WRITE_UNCONFIRMED", "commit_outcome_unknown"), (423, "DATABASE_BUSY", "sqlite_error")]:
+            for status, code, reason in [(409, "WRITE_UNCONFIRMED", "commit_outcome_unknown"), (423, "DATABASE_BUSY", "postgres_error")]:
                 response = await client.post("/astrophoto/v1/save")
                 body = await response.json()
                 assert response.status == status and body["request_id"] == response.headers["X-Request-ID"] == attempts[-1]
@@ -194,9 +198,10 @@ def test_wire_validation_field_errors_and_conflicts_are_distinct():
     def save(ctx, call):
         calls.append(call.body.name)
         if call.body.name == "copy":
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "save_as_required", "input": "private"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "save_as_required", "input": "private"})
         raise AstroPhotoError(
-            ErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"name": "duplicate", "token": "required", "gain": "private"}}
+            ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED,
+            details={"fields": {"name": "duplicate", "token": "required", "gain": "private"}},
         )
 
     async def exercise():
@@ -252,7 +257,7 @@ def test_field_reasons_survive_custom_validators_and_service_rejections():
 
     def resolve(ctx, call):
         reason = "duplicate_selector" if call.body.camera_id else "missing_equipment"
-        raise AstroPhotoError(ErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"camera_name": reason}})
+        raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED, details={"fields": {"camera_name": reason}})
 
     async def exercise():
         route = JsonRoute(
@@ -315,10 +320,10 @@ def test_partial_stream_failure_closes_transport_without_second_response(tmp_pat
                 await asyncio.wait_for(response.read(), 3)
             return response.headers["X-Request-ID"]
 
-    settings = AppSettings(data_home=tmp_path)
-    with closing(configure_logging(settings, str(uuid4()))) as log:
+    settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
         request_id = asyncio.run(exercise())
-        raw = log.snapshot()[1]
+        raw = read_session_snapshot(log)[1]
     assert released == [True] and b"private-filename" not in raw
     attrs = json.loads(raw)["attributes"]
     assert (attrs["request_id"], attrs["outcome"], attrs["error_code"]) == (request_id, "failed", "INTERNAL_ERROR")

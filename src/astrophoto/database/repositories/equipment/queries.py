@@ -20,9 +20,10 @@ class PageResult[T, K]:
 
 
 def device_matches(folded: str) -> ColumnElement[bool]:
+    """Build the device search predicate."""
     return or_(
-        func.instr(Equipment.name_key, folded) > 0,
-        func.instr(func.astrophoto_casefold(Equipment.product_name), folded) > 0,
+        func.strpos(Equipment.name_key, folded) > 0,
+        func.strpos(func.casefold(Equipment.product_name.collate("pg_unicode_fast")), folded) > 0,
     )
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NodeContext, Select
+from astrophoto.nodes import NodeContext, Select
 from astrophoto_software.basic_nodes.nodes.pixel_math.image_math import (
     LEFT,
     NODE,

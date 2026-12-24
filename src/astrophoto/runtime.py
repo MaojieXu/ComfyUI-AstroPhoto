@@ -4,8 +4,8 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 
-from .core.config.logging import DEFAULT_LOGGING, LoggingSettings
-from .storage.runtime import StorageBinding
+from .core.config.system import RUNTIME_DEFAULT_LOGGING_SETTINGS, RuntimeLoggingSettings
+from .storage.library.runtime import StorageBinding
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,4 +14,4 @@ class Runtime:
     trusted_local: bool
     storage_request: Callable[[], AbstractContextManager[StorageBinding[object] | None]] = nullcontext
     operation: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True)
-    logging: LoggingSettings = DEFAULT_LOGGING
+    logging: RuntimeLoggingSettings = RUNTIME_DEFAULT_LOGGING_SETTINGS

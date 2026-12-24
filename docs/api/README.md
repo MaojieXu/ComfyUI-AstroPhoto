@@ -77,7 +77,7 @@ Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_
 
 ## 新后端 HTTP 错误契约
 
-扩展 JSON 响应中的 `request_id` 与 `X-Request-ID` 相同。失败时 `error` 含 `code`、`message`，可附 `stage`、`reason_code` 和筛选后的 `details`。原生响应发送前发生错误时，`X-AstroPhoto-Error-Code` 与 JSON 错误码一致。见[状态映射](../../src/astrophoto/api/errors.py)和[公开详情](../../src/astrophoto/core/error_details.py)。
+扩展 JSON 响应中的 `request_id` 与 `X-Request-ID` 相同。失败时 `error` 含 `code`、`message`，可附 `stage`、`reason_code` 和筛选后的 `details`。原生响应发送前发生错误时，`X-AstroPhoto-Error-Code` 与 JSON 错误码一致。见[状态映射](../../src/astrophoto/api/errors.py)和[公开详情](../../src/astrophoto/core/errors/details.py)。
 
 `code` 和经筛选的详情用于程序判断。`message` 是受控英文说明，MCP 可以补充具体恢复步骤。前端按稳定事实本地化，跨端测试对比共同事实，不要求提示逐字一致。参数错误可返回 `details.validation_type`、单个 `field` 或声明字段对 `related_fields`，HTTP 可附 `location`。服务层的 `details.fields` 仍为字段与原因的映射。
 
@@ -92,7 +92,7 @@ Agent 连接[内置 MCP](../modules/mcp.md)，先调用 `usage_guide` 和 `list_
 | 版本冲突 | 409 `REVISION_CONFLICT`，需要另存时保留 `details.reason = save_as_required` |
 | 提交结果未知 | 409 `WRITE_UNCONFIRMED`，`commit_database / commit_outcome_unknown` |
 | 已确认提交但响应投影失败 | 409 `WRITE_UNCONFIRMED`，`serialize_response / receipt_invalid` |
-| SQLite 忙碌、数据库不可用、磁盘不足 | 423 `DATABASE_BUSY`、503（如 `DATABASE_INVALID`）、507 `INSUFFICIENT_DISK_SPACE` |
+| PostgreSQL 忙碌、数据库不可用、磁盘不足 | 423 `DATABASE_BUSY`、503（如 `DATABASE_INVALID`）、507 `INSUFFICIENT_DISK_SPACE` |
 | 未预期异常 | 500 `INTERNAL_ERROR`，不公开 SQL、原始输入、路径或堆栈 |
 
 两种 `WRITE_UNCONFIRMED` 都先核对结果。按返回的 `operation_id`、`record_id` 或 `resource_id` 查证，保留请求编号，不自动重放写入。

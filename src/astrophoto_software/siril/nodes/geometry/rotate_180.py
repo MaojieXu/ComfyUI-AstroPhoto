@@ -1,6 +1,6 @@
 """Rotate FITS images 180 degrees with Siril."""
 
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     Input,
     NodeContext,

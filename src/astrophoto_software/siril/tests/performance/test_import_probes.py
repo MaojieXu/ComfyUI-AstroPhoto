@@ -2,16 +2,30 @@
 
 import json
 import os
+import shutil
+import sys
+from pathlib import Path
 
 import pytest
-import shutil
-from pathlib import Path
-import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from import_probes import install
 
 here = Path(__file__).resolve().parent
 root = here.parents[4]
-sys.path.insert(0, str(here))
-from import_probes import install
+
+
+def test_trace_rejects_development_root(tmp_path, monkeypatch):
+    """Reject a misplaced workspace before creating a host or touching library data."""
+    import trace_host
+
+    home = tmp_path / ".artifact/dev-home"
+    monkeypatch.setattr(trace_host, "root", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["trace_host.py", str(home)])
+
+    with pytest.raises(ValueError, match="performance directory"):
+        trace_host.main()
+    assert not home.exists()
 
 
 def test_install(tmp_path, monkeypatch):
@@ -54,12 +68,13 @@ def test_install(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not os.getenv("ASTROPHOTO_IMPORT_REPLAY"), reason="Requires local diagnostic traces")
 def test_historical_evidence(tmp_path, monkeypatch):
+    """Replay recorded import traces under an isolated performance root."""
     import import_flow as flow
     from perf_compare import compare
     from perf_tree import cli, read
 
     data = Path(os.environ["ASTROPHOTO_IMPORT_REPLAY"])
-    dest = tmp_path / ".artifact/benchmark"
+    dest = tmp_path / ".artifact/performance"
     for name in ("fits-local-1222", "fits-local-drill", "fits-direct-p1-measured", "image-fits-local-1222-epoch-000"):
         folder = dest / name
         folder.mkdir(parents=True)

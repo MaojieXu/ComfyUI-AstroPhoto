@@ -6,9 +6,10 @@ from itertools import count
 from secrets import randbits
 from threading import Lock
 
-from ..core.config.mcp import WORKFLOW_TIMEOUT_SECONDS
 from ..schemas.common import InputModel
 from ..schemas.workflow import Reply, Result
+
+WORKFLOW_TIMEOUT_SECONDS = 15
 
 
 class WorkflowBridge:

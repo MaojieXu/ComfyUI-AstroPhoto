@@ -1,7 +1,7 @@
 import pytest
 
 from astrophoto.api.request import RequestData, decode_body
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.common import IdPath, InputModel, QueryModel
 
 

@@ -12,11 +12,11 @@ from sirilpy import SirilConnectionError
 siril = s.SirilInterface()
 
 try:
-   siril.connect()
-   siril.log("Hello, Siril!")
+    siril.connect()
+    siril.log("Hello, Siril!")
 
 except SirilConnectionError as e:
-   print(f"An error occurred: {e}")
+    print(f"An error occurred: {e}")
 ```
 
 That's it. All siril python scripts should import the siril module: this

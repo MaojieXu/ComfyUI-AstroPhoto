@@ -4,19 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..core.config.cache import CacheSettings
+from ..core.config.system import RuntimeCacheSettings
 from ..database.session import Database
-from ..storage.layout import StorageLayout
+from ..storage.library.layout import StorageLayout
 from ..storage.media import ManagedMediaFiles
 from .assets import AssetService, AssetTokens
 from .assets.preview import AssetPreviewService
-from .nodes.cache import CanvasCache
-from .environment import Environment
+from .environment.service import Environment
 from .equipment.devices import EquipmentService
 from .equipment.setups import EquipmentSetupService
 from .equipment.tokens import EquipmentTokens
 from .media import MediaRuntime
 from .media.runner import AssetOperationRunner
+from .nodes.cache import CanvasCache
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,9 +36,10 @@ def build_services(
     runtime_id: str,
     operation_runner: AssetOperationRunner,
     environment: Environment | None = None,
-    cache_settings: CacheSettings = CacheSettings(),
+    cache_settings: RuntimeCacheSettings | None = None,
     image_demo: bool = False,
 ) -> Services:
+    """Bind the opened library to the host budget and preview providers."""
     tokens = EquipmentTokens(runtime_id, database.instance_id)
     files = ManagedMediaFiles(layout)
     assets = AssetService(database, AssetTokens(runtime_id, database.instance_id), files)
@@ -49,14 +50,20 @@ def build_services(
         files=files,
         runner=operation_runner,
         image_demo=image_demo,
-        settings=environment.saved.values.media(operation_runner.settings) if environment else operation_runner.settings,
+        settings=environment.manager.get_runtime_settings().effective_media_settings if environment else operation_runner.settings,
         runtime_id=runtime_id,
     )
+    if environment:
+        environment.manager.register_media_listener(media.apply_settings)
     return Services(
         EquipmentService(database, tokens),
         EquipmentSetupService(database, tokens),
         assets,
         media,
-        AssetPreviewService(database, files, preferences=(lambda: environment.saved.values.preview()) if environment else None),
+        AssetPreviewService(
+            database,
+            files,
+            preferences=(lambda: environment.manager.current_saved_environment.preview.project_preview_settings()) if environment else None,
+        ),
         CanvasCache(layout.root, cache_settings),
     )

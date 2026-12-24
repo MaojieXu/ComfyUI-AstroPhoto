@@ -3,8 +3,8 @@
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import NodeContext
-from astrophoto_software.siril import driver, session
+from astrophoto.nodes import NodeContext
+from astrophoto_software.siril.adapter import driver, session
 from astrophoto_software.siril.nodes.detail import gaussian_blur
 from astrophoto_software.siril.nodes.geometry import pixel_binning
 from astrophoto_software.siril.registry import NODES

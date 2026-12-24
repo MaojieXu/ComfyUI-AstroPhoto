@@ -1,7 +1,7 @@
 import asyncio
 
 from fastmcp import Client
-from tests.support.equipment import application
+from tests.support.application import application
 from tests.support.mcp import category_definitions, failure
 
 from astrophoto.mcp.operations import assets as asset_operations

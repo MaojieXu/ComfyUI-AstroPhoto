@@ -138,7 +138,7 @@ AstroPhoto 节点的组件选择与挂载入口见[节点组件开发指南](nod
 
 独立表单用 [mountWithTooltips](../../src/frontend/tests/support/mountWithTooltips.ts) 补齐侧栏提供的 TooltipProvider，完整侧栏直接复用。按角色和可访问名称区分帮助按钮与字段。用 [checkFormWidths](../../src/frontend/tests/support/formLayout.ts) 检查多宽度。
 
-按[测试所有权](../testing.md#测试所有权)确定落点，再按行为选择[验证环境](../testing.md#新版前端测试环境)。就近测试与源码同名，跨业务场景集中到 `tests/integration/`。具体 Software 的控件和集成用例归对应 Software。
+按[测试所有权](../testing.md#测试所有权)确定落点，再按行为选择[验证环境](../testing/execution.md#新版前端测试环境)。就近测试与源码同名，跨业务场景集中到 `tests/integration/`。具体 Software 的控件和集成用例归对应 Software。
 
 | 风险 | 文件归属与命名 |
 | --- | --- |

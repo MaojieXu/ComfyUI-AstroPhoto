@@ -31,8 +31,29 @@ const alert = useTemplateRef('alert')
 const changed = computed(() => keys.filter(k => draft.value?.[k] !== info.value?.values[k]))
 const groups = [{ title: 'envPerformance', fields: performanceKeys }, { title: 'envPreview', fields: previewKeys }]
 const size = (n: unknown) => typeof n === 'number' ? formatSize(n) : '—'
-const invalidPort = computed(() => !!draft.value && info.value?.sources.mcp_port !== 'external'
-  && (!Number.isInteger(draft.value.mcp_port) || draft.value.mcp_port < 1 || draft.value.mcp_port > 65535))
+const storageItems = computed(() => {
+  const current = info.value
+  if (!current) return []
+  const { storage, diagnostics } = current
+  const items = [
+    { label: t('envDisk'), value: size(storage.free) + ' / ' + size(storage.total) },
+    { label: t('envAssets'), value: size(storage.registered) },
+  ]
+  if (diagnostics) items.push(
+    { label: t('envMediaPath'), value: diagnostics.media_path ?? '—' },
+    { label: t('envDatabase'), value: diagnostics.available
+      ? diagnostics.database + ' ' + diagnostics.version + ' · ' + t('envOnline') : t('envUnavailable') },
+    { label: t('envDatabaseSize'), value: size(diagnostics.database_bytes) },
+    { label: t('envZarrUsage'), value: t('envDisconnected') },
+  )
+  return items
+})
+const invalidPort = computed(() => {
+  if (!draft.value || !info.value || info.value.sources.mcp_port === 'external') return false
+  const { min, max } = info.value.portLimits
+  const port = draft.value.mcp_port
+  return !Number.isInteger(port) || port < min || port > max
+})
 
 async function canLeave() {
   return !busy.value && (!changed.value.length || !!await confirm?.(t('environment'), t('envDiscard')))
@@ -154,10 +175,13 @@ onUnmounted(() => controller.abort())
             <FormItem class="env-row" v-if="info.sources.data_home !== 'external'" id="env-path" v-slot="{ control }" size="notes" :label="t('envNextPath')">
               <Input v-bind="control" v-model="draft.data_home" required :disabled="busy" />
             </FormItem>
-            <ResourceDetailFields :items="[
-              { label: t('envDisk'), value: size(info.storage.free) + ' / ' + size(info.storage.total) },
-              { label: t('envAssets'), value: size(info.storage.registered) },
-            ]" />
+            <ResourceDetailFields :items="storageItems" />
+          </SettingGroup>
+          <SettingGroup :title="t('envDependencies')">
+            <p v-if="!info.diagnostics">{{ t('envChecksUnavailable') }}</p>
+            <ResourceDetailFields v-else :items="info.diagnostics.dependencies.map(item => ({
+              label: item.name, value: [item.version, t('envDependency_' + item.status)].filter(Boolean).join(' · '),
+            }))" />
           </SettingGroup>
           <SettingGroup v-for="group in groups" :key="group.title" responsive :title="t(group.title)">
             <FormItem class="env-row" v-if="group.fields === previewKeys" id="env-hover" v-slot="{ control }" size="compact" :label="t('envHover')">
@@ -177,8 +201,8 @@ onUnmounted(() => controller.abort())
           </SettingGroup>
           <SettingGroup :title="t('envAI')">
             <FormItem class="env-row" id="env-port" v-slot="{ control }" :label="t('envPort')"
-              :tooltip="info.sources.mcp_port === 'external' ? t('envExternal') : t('envCurrent', { port: info.effective.mcp_port })" :error="invalidPort ? t('envInvalidPort') : undefined">
-              <Input v-bind="control" type="number" min="1" max="65535" :model-value="draft.mcp_port ? String(draft.mcp_port) : ''"
+              :tooltip="info.sources.mcp_port === 'external' ? t('envExternal') : t('envCurrent', { port: info.effective.mcp_port })" :error="invalidPort ? t('envInvalidPort', info.portLimits) : undefined">
+              <Input v-bind="control" type="number" :min="info.portLimits.min" :max="info.portLimits.max" :model-value="draft.mcp_port ? String(draft.mcp_port) : ''"
                 :disabled="busy || info.sources.mcp_port === 'external'" @update:model-value="draft.mcp_port = Number($event)" />
             </FormItem>
           </SettingGroup>

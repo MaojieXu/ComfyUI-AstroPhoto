@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NodeContext
+from astrophoto.nodes import NodeContext
 from astrophoto_software.basic_nodes.nodes.pixel_math.merge_rgb import (
     BLUE,
     GREEN,

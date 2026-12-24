@@ -6,9 +6,9 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import BoundedSemaphore, Event, Lock
 
-from ...core.config.media import MediaSettings
-from ...core.logging import get_logger
-from ...storage.runtime import StorageRuntime
+from ...core.config.system import RuntimeMediaSettings
+from ...core.logging import get_module_logger
+from ...storage.library.runtime import StorageRuntime
 
 
 @dataclass(slots=True)
@@ -35,7 +35,7 @@ class OperationQueueFull(RuntimeError):
 class AssetOperationRunner:
     """Own media workers for one Application lifetime, not a general task scheduler."""
 
-    def __init__(self, settings: MediaSettings) -> None:
+    def __init__(self, settings: RuntimeMediaSettings) -> None:
         self.settings = settings
         self._executor = ThreadPoolExecutor(
             max_workers=settings.max_workers,
@@ -45,7 +45,7 @@ class AssetOperationRunner:
         self._guard = Lock()
         self._accepting = True
         self._jobs: dict[int, tuple[Future[object], OperationControl]] = {}
-        self._logger = get_logger("astrophoto.session")
+        self._logger = get_module_logger("astrophoto.session")
         self._storage: StorageRuntime[object] | None = None
 
     def bind_storage(self, storage: StorageRuntime[object]) -> None:

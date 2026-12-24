@@ -1,4 +1,4 @@
-# SQLite 持久化与事务
+# PostgreSQL 持久化与事务
 
 [后端导航](README.md) · [开发环境](../development.md#开发实例) · [测试规范](../testing.md#运行与验证)
 
@@ -7,17 +7,9 @@
 ### 建库和打开
 
 - [models/__init__.py](../../src/astrophoto/database/models/__init__.py) 显式导入映射类。SQLAlchemy 的 create_all 与结构检查都依赖 Base.metadata，未导入的表可能同时被两者忽略。不要依赖路由副作用、目录扫描或独立模型注册器。
-- [结构检查](../../src/astrophoto/database/schema.py) 使用 Inspector 获取实际列，按当前 SQLite 方言编译声明类型与反射类型后比较。实际反射为 NullType 时先报告 DATABASE_SCHEMA_MISMATCH，避免编译无类型列导致宿主启动失败。非原生 Enum 对应 VARCHAR，Uuid 对应 CHAR(32)。这能核对存储类型和参数，不能证明枚举取值、业务语义、排序规则等价。新增自定义类型要通过真实建库、写入和重开验证。
-- 保留身份、主键、可空性、外键和健康检查。发现结构不匹配时不自动修复。
-
-应用从 `AppSettings.database` 传递同一份 [DatabaseSettings](config.md) 给存储初始化、身份校验及读写引擎。独立调用 `backup_database` 时通过 `settings=` 指定源库、目标库和复制策略。SQLite 等锁与备份连续繁忙是两种独立预算，备份取得进展后重新计时。
-
-- 调用方提供已授权的本地绝对路径及预期实例 ID。在自有暂存目录调用 `schema.create_database(path, instance_id)`。目标主文件或任一旁文件存在时拒绝创建。建表与写入身份共用一个写事务。失败后由调用方清理暂存目录。
-- 已有库先用 `engine.create_database_engine(path, read_only=True)` 和 `schema.validate_database(engine, instance_id)` 验证。调用方在 finally 中执行 `engine.dispose()`。普通连接不会创建缺失文件、补表、迁移数据或改写日志模式。
-- `schema.check_health(engine, instance_id)` 检查身份、WAL 和外键开关。完整验证还核对必需结构、`quick_check` 与 `foreign_key_check`。外键定义错误对应 `DATABASE_SCHEMA_MISMATCH`，存量数据违反外键对应 `DATABASE_INVALID`。
-- 当前库包含单行 `storage_identity` 、[设备三表](../../src/astrophoto/database/models/equipment.py)、[素材三表](../../src/astrophoto/database/models/assets.py)及[任务与单元](../../src/astrophoto/database/models/media_operations.py)。完整校验还核对声明的唯一约束、外键列、目标及删除动作。可修改的档案继承 `TimestampMixin`，两个时间字段初值相同，按 UTC 文本存储，固定六位小数及 Z 后缀。仅修改成员行不会触发父表的更新时间。
-
-打开库和校验备份源时直接检查真实结构和身份，不依赖结构版本号。校准素材沿用 assets 的帧类型和角色，无独立登记表。正常启动拒绝不合格的根，不自动删库。只有核实归属的开发根才按[开发产物管理](../development.md#开发产物管理)重建。
+- [集群](../../src/astrophoto/storage/library/postgres.py)取得根锁后创建或重开 PostgreSQL。当前用户的 DPAPI 凭据绑定实例 ID、`database/` 与 `database/postgres/` 两级目录身份。[发布及中断恢复](storage.md#初始化中断)由存储层负责。
+- [建表与验证](../../src/astrophoto/database/schema.py) 在同一事务写入库身份、目录中各表列定义、约束和索引快照。重开时比较表集合和实时定义，结构或身份不同即拒绝。变更 ORM 时同步更新结构版本并测试新库与重开。
+- 管理账户负责建表、授权和受控恢复。业务连接只能读写业务表、调用序列和读取身份，禁止修改身份、建库或建角色。存储配置见[后端配置](config.md)。
 
 ### 事务和通知
 
@@ -25,7 +17,7 @@
 
 会话不跨线程或请求复用。调用者通过[服务绑定](runtime.md#服务与操作作用域)取得服务，业务决定事务范围。生产环境不包含测试记录表。
 
-校验通过后由运行实例持有 `Database(path, instance_id=identity, on_change=...)`。构造函数只准备 Engine 与 Session 工厂。所有调用结束后执行 `db.close()`。每次操作在同一工作线程内创建、使用并关闭独立 Session。
+校验通过后由运行实例持有 `Database(endpoint, instance_id=identity, on_change=...)`。构造函数只准备 Engine 与 Session 工厂。所有调用结束后执行 `db.close()`。每次操作在同一工作线程内创建、使用并关闭独立 Session。
 
 ```python
 from sqlalchemy import select
@@ -39,7 +31,7 @@ def read_instance_id(db: Database) -> str:
         return session.scalars(select(StorageIdentity.instance_id)).one()
 ```
 
-- NullPool 每次重连都可能打开新文件。读事务 BEGIN、写事务 BEGIN IMMEDIATE 后，在同一连接中用 [verify_identity](../../src/astrophoto/database/schema.py) 对照打开数据根时的预期身份，再将会话交给业务。正常路径增加一次单行查询，无额外连接或全库扫描。不同身份返回 DATABASE_IDENTITY_MISMATCH，不执行操作或发通知。相同身份的旧快照不能靠此判断新旧。
+- 读取使用只读可重复读快照，写入使用读已提交和事务级 advisory lock。在同一连接中用 [verify_identity](../../src/astrophoto/database/schema.py) 对照打开数据根时的预期身份，再将会话交给业务。正常路径增加一次单行查询，无额外连接或全库扫描。不同身份返回 DATABASE_IDENTITY_MISMATCH，不执行操作或发通知。相同身份的旧快照不能靠此判断新旧。
 - `db.read()` 使用只读连接。进入 `with db.write() as tx` 前取得写锁，Service 将 `tx.session` 交给多个 Repository，统一提交或回滚。返回值在会话内构建。避免在写锁内执行图像处理或等待网络。
 - 可选关联使用 `tx.session.begin_nested()`。在捕获可忽略的关联错误之前先执行 `tx.session.flush()`，因为进入保存点也会刷新外层数据。外层刷新失败必须终止本次写入。已失效会话的 `PendingRollbackError` 不能当作提交回执丢失。
 - 需要核账时将真实查询键放入 `tx.reference`。提交被拒且驱动仍持有事务时回滚。提交结果无法确认时抛出 `WriteUnconfirmedError`，调用方先查询结果，不自动重放。异常退出分别尝试回滚与关闭，保留原始故障。
@@ -48,7 +40,7 @@ def read_instance_id(db: Database) -> str:
 
 ### 设备 Repository
 
-单件与组合各自使用 SQLite `INTEGER PRIMARY KEY AUTOINCREMENT`，成员表两个外键也为 INTEGER。写入后 flush 取得 ID，再组装成员、结果和回执。已提交并删除的编号在当前库不再自动分配，不保证连续；同一数字可在两类资源中分别出现。结构检查同时核对自增声明。改名不改变 ID，重建后的空库重新编号，不迁移开发库。
+单件与组合各自使用 PostgreSQL 自增 BIGINT，成员外键与之匹配。写入后 flush 取得 ID，再组装成员、结果和回执。已提交并删除的编号在当前库不再自动分配，不保证连续；同一数字可在两类资源中分别出现。结构检查同时核对自增声明。改名不改变 ID，重建后的空库重新编号，不迁移开发库。
 
 [设备数据访问](../../src/astrophoto/database/repositories/equipment/)使用无状态函数。简单的按主键读取、新增和删除直接使用 Session。涉及筛选、关联、分页、批量读写时调用下表的函数。Repository 不创建连接、不提交、不发布通知。正式 HTTP 和 MCP 经[共享服务](services.md)调用。
 
@@ -60,7 +52,7 @@ def read_instance_id(db: Database) -> str:
 | [usage.py](../../src/astrophoto/database/repositories/equipment/usage.py) | count_setup_references 统计当前引用，含停用组合。list_setup_references 按名称键、ID 返回详情摘要。list_equipment_usage 按组合 ID 翻页，当前关系只有 equipment_setup。既往拍摄标记不产生当前位置，查询失败向上传播 |
 | [素材反查](../../src/astrophoto/database/repositories/assets/equipment.py) | 删除影响和执行复核使用同一实际关联条件；已有快照、当前成员和用户选用的滤镜分别核实 |
 
-**搜索与分页**　[领域类型](../../src/astrophoto/domain/equipment.py)中的 name_key 去首尾空白再 casefold，保留内部间距。设备及组合用 exact_name 精确匹配本表唯一名称键，不匹配型号或成员。q 执行子串匹配，名称直接查已保存的键，型号经 astrophoto_casefold 折叠，再用 SQLite instr 匹配，百分号和下划线按字面处理。该函数在引擎每次新建物理连接时注册，读写连接均有效。任意子串仍可能扫描记录。
+**搜索与分页**　[领域类型](../../src/astrophoto/domain/equipment.py)中的 name_key 去首尾空白再 casefold，保留内部间距。设备及组合用 exact_name 精确匹配本表唯一名称键，不匹配型号或成员。q 执行子串匹配，名称直接查已保存的键，型号使用 pg_unicode_fast 排序规则和 casefold，strpos 按字面匹配。任意子串仍可能扫描记录。
 
 1. 将公开查询中的 all 和省略的类型分别转换成内部的 None。默认只查启用档案。组合筛选只看组合自身状态，停用成员仍可命中。不要在成员 JOIN 行上分页。
 2. 同一读事务先按完整筛选计数，再按创建时间或名称键与同向 ID 取 limit + 1 项，默认创建时间降序。下一页从最后一条实际返回记录之后继续。每页独立读快照。服务负责将库身份、查询条件、资源范围、排序字段和方向与末项键绑定，校验后再向 Repository 传内部键。
@@ -71,13 +63,11 @@ def read_instance_id(db: Database) -> str:
 - 服务先判断实际变化。附件顺序有意义，滤镜和辅助设备只比较集合。传给 replace_setup_members 的映射中，缺少角色表示保留，空序列表示清空。先删除所有受影响角色的关系再批量插入，避免调序时冲突。成员读取用显式列投影。失败让异常退出外层事务，整次回滚。
 - 成员发生有效变化时服务负责让父组合版本递增一次，触发父记录更新时间。无变化不更新、不登记事件。组合可用性、删除资格、类型纠错及历史保护由服务判断。
 
-[临时 SQLite 集成测试](../../tests/integration/database/repositories/equipment/)覆盖查询、引用、调序和回滚。查询次数比较从身份校验后开始，观察读取不同数量组合时的业务 SELECT，避免引入逐组查询。
+[临时 PostgreSQL 集成测试](../../tests/integration/database/repositories/equipment/)覆盖查询、引用、调序和回滚。查询次数比较从身份校验后开始，观察读取不同数量组合时的业务 SELECT，避免引入逐组查询。
 
 ### 数据库快照
 
-`backup_database(source, destination, instance_id=...)` 接收调用方独占的暂存目标。来源结构和身份验证与分页复制共享一个只读快照，允许合法非 WAL 来源。复制预算为零时首次收到 BUSY 或 LOCKED 即失败。连续锁竞争受限，正常复制不受同一时长限制。
-
-仅在副本启用 WAL。复制连接关闭后重新打开副本完整验证，并拒绝带残留旁文件的结果。调用方负责清理暂存目录、校验工作区绑定及禁止覆盖的正式发布。SQLite 快照不含外部 FITS、TIFF 或其他素材文件。
+`backup_database(source, destination, instance_id=...)` 验证来源后调用同版 pg_dump 导出自定义格式归档，无覆盖发布。`restore_database(archive, admin, instance_id=...)` 只向独立空库单事务恢复可信归档，再核对身份和结构并授予业务权限。验证失败的目标不可发布。归档仅覆盖数据库，像素与凭据独立管理。
 
 ## 提交与事件的边界
 
@@ -103,7 +93,7 @@ return row.name
 with database.read() as session:
     row = session.get(Asset, asset_id)
     if row is None:
-        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     return row.id, row.name, row.row_version
 ```
 

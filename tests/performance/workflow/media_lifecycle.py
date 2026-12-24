@@ -12,10 +12,14 @@ from unittest.mock import patch
 import numpy as np
 from astropy.io import fits
 from sqlalchemy import func, select
+from tests.performance.support.async_bridge import AsyncBridge
+from tests.performance.support.media import IsolatedMedia, create_media, import_inline
+from tests.performance.support.runtime import InlineRunner, application
+from tests.performance.support.scenario import Scenario, ScenarioContext
 
-from astrophoto.core.config import AppSettings, MediaSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.config import RuntimeAppSettings, RuntimeMediaSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database import Database
 from astrophoto.database.models import Asset, ManagedFile
 from astrophoto.database.repositories.assets.sources import append_sources as real_append_sources
@@ -31,23 +35,18 @@ from astrophoto.schemas.media import (
 )
 from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.media import MediaRuntime
-from astrophoto.services.media.imports.commit import commit
-from astrophoto.services.media.imports.preview import preview
-from astrophoto.services.media.imports import publish as import_publish_module
-from astrophoto.services.media.imports.retry import retry_import
 from astrophoto.services.media.deletion import delete, deletion_impact
 from astrophoto.services.media.exports.export import export_asset, export_destination
+from astrophoto.services.media.imports import publish as import_publish_module
+from astrophoto.services.media.imports.commit import commit
+from astrophoto.services.media.imports.preview import preview
+from astrophoto.services.media.imports.retry import retry_import
 from astrophoto.services.media.operations import cancel
 from astrophoto.services.media.receipts import export_receipt, import_receipt, operation_detail
 from astrophoto.services.media.recovery.startup import recover_startup
 from astrophoto.services.media.runner import OperationControl
-from astrophoto.storage.layout import StorageLayout
-from astrophoto.storage.media import ManagedMediaFiles
-from astrophoto.storage.media import publication
-from tests.performance.support.async_bridge import AsyncBridge
-from tests.performance.support.media import IsolatedMedia, create_media, import_inline
-from tests.performance.support.runtime import InlineRunner, application
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from astrophoto.storage.library.layout import StorageLayout
+from astrophoto.storage.media import ManagedMediaFiles, publication
 
 
 def _scope(trial):
@@ -126,9 +125,9 @@ def _run_formal(
     warmup: bool,
     cancel_after_submit: bool,
 ) -> None:
-    settings = AppSettings(
+    settings = RuntimeAppSettings(
         data_home=run_root,
-        media=MediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
+        media=RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
     )
     bridge = AsyncBridge()
     manager = application(run_root, settings=settings)
@@ -212,6 +211,7 @@ def _run_inline_variant(
     checkpoint: int,
     append_count: int,
 ) -> None:
+    """Measure the selected media lifecycle in one isolated library."""
     media = create_media(root, workers=workers, checkpoint=checkpoint)
     try:
         trial = context.trial(
@@ -481,14 +481,14 @@ def _run_inline_variant(
                 )
                 _plan, receipt, operation_id = import_inline(media, request, f"reopen-{trial_index}")
                 assert receipt.status == "completed"
-                media.close()
+                media.database.suspend()
                 reopened: Database | None = None
 
                 def operation():
+                    """Run the measured media operation inside its assigned phase."""
                     nonlocal reopened
                     with _scope(trial):
-                        database_path = root / "bench.sqlite3"
-                        reopened = Database(database_path, instance_id="bench")
+                        reopened = media.database.reopen()
                         if trial.profiler is not None:
                             trial.profiler.attach_engine(reopened._reader)
                             trial.profiler.attach_engine(reopened._writer)
@@ -497,8 +497,8 @@ def _run_inline_variant(
                             database=reopened,
                             assets=AssetService(reopened, AssetTokens("bench", "bench"), files),
                             files=files,
-                            runner=InlineRunner(reopened, MediaSettings()),
-                            settings=MediaSettings(),
+                            runner=InlineRunner(reopened, RuntimeMediaSettings()),
+                            settings=RuntimeMediaSettings(),
                             runtime_id="bench",
                         )
                         return import_receipt(runtime, operation_id, limit=len(paths) + 1)
@@ -544,17 +544,17 @@ def _run_inline_variant(
 
                 def interrupted(*args, **kwargs):
                     original_publish(*args, **kwargs)
-                    raise AstroPhotoError(ErrorCode.WRITE_UNCONFIRMED)
+                    raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
 
                 def operation():
+                    """Run the measured media operation inside its assigned phase."""
                     with _scope(trial):
                         with patch.object(publication, "publish", interrupted):
                             media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
                         unconfirmed = import_receipt(media.runtime, accepted.operation_id)
                         assert unconfirmed.status == "unconfirmed", unconfirmed
-                        media.close()
-                        database_path = root / "bench.sqlite3"
-                        reopened = Database(database_path, instance_id="bench")
+                        media.database.suspend()
+                        reopened = media.database.reopen()
                         try:
                             files = ManagedMediaFiles(StorageLayout(media.storage_root))
                             runtime = MediaRuntime(
@@ -563,9 +563,9 @@ def _run_inline_variant(
                                 files=files,
                                 runner=InlineRunner(
                                     reopened,
-                                    MediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
+                                    RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
                                 ),
-                                settings=MediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
+                                settings=RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint),
                                 runtime_id="bench",
                             )
                             recover_startup(runtime)

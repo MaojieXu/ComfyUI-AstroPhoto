@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from ..node_sdk import Text
+from ..nodes import Text
 from .common import InputModel, OutputModel
 
 

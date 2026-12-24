@@ -1,25 +1,25 @@
 import asyncio
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
+import psycopg
 import pytest
 from sqlalchemy import ForeignKey, select
 from sqlalchemy.exc import IntegrityError, PendingRollbackError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from astrophoto.core.config import DatabaseSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError, WriteUnconfirmedError
+from astrophoto.core.config import RuntimeDatabaseSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
 from astrophoto.database import ChangeScope, Database
 
 
 def test_timeout_reaches_both_connection_modes(database_path):
-    db = Database(database_path, instance_id="first", settings=DatabaseSettings(busy_timeout_seconds=0.125))
+    db = Database(database_path, instance_id="first", settings=RuntimeDatabaseSettings(lock_timeout_seconds=0.125))
     try:
         with db.read() as session:
-            assert session.connection().exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 125
+            assert session.connection().exec_driver_sql("SHOW lock_timeout").scalar_one() == "125ms"
         with db.write() as tx:
-            assert tx.session.connection().exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 125
+            assert tx.session.connection().exec_driver_sql("SHOW lock_timeout").scalar_one() == "125ms"
     finally:
         db.close()
 
@@ -48,7 +48,7 @@ def ids(database):
 def test_read_rejects_pending_orm_writes(database):
     with pytest.raises(AstroPhotoError) as caught, database.read() as session:
         session.add(Record(id=1))
-    assert caught.value.code is ErrorCode.DATABASE_READ_ONLY
+    assert caught.value.code is ApplicationErrorCode.DATABASE_READ_ONLY
     assert ids(database) == []
 
 
@@ -66,19 +66,19 @@ def test_snapshot_survives_concurrent_commit_in_another_worker(database):
     assert ids(database) == [1, 2]
 
 
-def test_read_failure_preserves_application_error_and_releases_file(database, database_path):
+def test_read_failure_preserves_application_error_and_releases_session(database):
     with pytest.raises(LookupError, match="missing"), database.read() as session:
         session.get(Record, 1)
         raise LookupError("missing")
-    database_path.rename(database_path.with_suffix(".closed"))
+    assert ids(database) == []
 
 
 def test_writer_lock_precedes_business_code_and_releases_after_exit(database):
     with database.write(), pytest.raises(AstroPhotoError) as caught, database.write():
         pytest.fail("Competing writer entered business code")
-    assert caught.value.code is ErrorCode.DATABASE_BUSY
+    assert caught.value.code is ApplicationErrorCode.DATABASE_BUSY
     assert caught.value.diagnostic.stage == "begin_write"
-    assert caught.value.diagnostic.observed["sqlite_errorcode"] & 0xFF == sqlite3.SQLITE_BUSY
+    assert caught.value.diagnostic.observed["sqlstate"] == "55P03"
     with database.write() as tx:
         tx.session.add(Record(id=1))
     assert ids(database) == [1]
@@ -113,7 +113,7 @@ def test_deferred_constraint_rejects_commit_and_releases_lock(database, notifica
         tx.changed(ChangeScope.LIBRARY)
         tx.session.flush()
         assert tx.session.scalar(select(Record.id)) == 1
-    assert caught.value.orig.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
+    assert caught.value.orig.sqlstate == "23503"
     with database.write() as tx:
         tx.session.add(Record(id=2))
     assert ids(database) == [2]
@@ -122,14 +122,14 @@ def test_deferred_constraint_rejects_commit_and_releases_lock(database, notifica
 
 def test_driver_rejects_commit_while_transaction_is_still_open(database, monkeypatch):
     def reject(connection):
-        error = sqlite3.OperationalError("busy")
-        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
-        raise error
+        """Reject the commit before the transaction completes."""
+        connection.rollback()
+        raise psycopg.errors.LockNotAvailable("busy")
 
     with pytest.raises(AstroPhotoError) as caught, database.write() as tx:
         monkeypatch.setattr(tx.session.get_bind().dialect, "do_commit", reject)
         tx.session.add(Record(id=1))
-    assert caught.value.code is ErrorCode.DATABASE_BUSY
+    assert caught.value.code is ApplicationErrorCode.DATABASE_BUSY
     assert caught.value.diagnostic.stage == "commit_database"
     assert ids(database) == []
 
@@ -138,9 +138,10 @@ def test_lost_commit_receipt_keeps_lookup_key_and_never_replays(database, monkey
     attempts = []
 
     def lose_receipt(connection):
+        """Lose the response after the commit has completed."""
         attempts.append("commit")
         connection.commit()
-        raise sqlite3.OperationalError("lost receipt")
+        raise psycopg.OperationalError("lost receipt")
 
     with pytest.raises(WriteUnconfirmedError) as caught, database.write() as tx:
         monkeypatch.setattr(tx.session.get_bind().dialect, "do_commit", lose_receipt)
@@ -156,8 +157,9 @@ def test_lost_commit_receipt_keeps_lookup_key_and_never_replays(database, monkey
 
 def test_disconnected_driver_cannot_prove_the_commit_outcome(database, monkeypatch):
     def disconnect(connection):
+        """Simulate a disconnected driver at commit."""
         connection.driver_connection.close()
-        raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+        raise psycopg.ProgrammingError("Cannot operate on a closed database.")
 
     with pytest.raises(WriteUnconfirmedError) as caught, database.write() as tx:
         monkeypatch.setattr(tx.session.get_bind().dialect, "do_commit", disconnect)
@@ -219,8 +221,9 @@ def test_rollback_failure_still_releases_write_connection(database, notification
         rollback = dialect.do_rollback
 
         def reject_once(driver):
+            """Fail once to exercise rollback cleanup."""
             monkeypatch.setattr(dialect, "do_rollback", rollback)
-            raise sqlite3.OperationalError("rollback failed")
+            raise psycopg.OperationalError("rollback failed")
 
         tx.session.add(Record(id=1))
         tx.session.flush()

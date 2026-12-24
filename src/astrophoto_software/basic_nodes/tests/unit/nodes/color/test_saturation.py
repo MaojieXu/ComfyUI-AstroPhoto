@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NodeContext, Slider
+from astrophoto.nodes import NodeContext, Slider
 from astrophoto_software.basic_nodes.nodes.color.saturation import (
     IMAGE,
     NODE,

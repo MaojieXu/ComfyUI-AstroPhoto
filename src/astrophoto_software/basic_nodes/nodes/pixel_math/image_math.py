@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from astrophoto.node_sdk import Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, Text
+from astrophoto.nodes import Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, Text
 
 from ...environment import Pixels
 

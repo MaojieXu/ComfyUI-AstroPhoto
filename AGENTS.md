@@ -13,7 +13,7 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 ### 主 Chat 与业务交付
 
 - 默认单人。实施分工需用户明确授权并指定模型。主 Chat 说明收益与代价，首次派工前按[契约与分工](docs/development.md#契约与分工)核实就绪范围并填写任务，统一管理共享环境。仅主 Chat 派工，禁止嵌套。每项实现和测试同负责人，同文件同时只有一名写入者。跨会话发信另行授权。
-- **正式独立评审**按 [code_review](.agents/skills/code_review/SKILL.md) 触发。已授权只读委派，默认一名未参与实现的 Reviewer，按独立风险增至两或三名。默认沿用主模型与推理等级，用户指定优先。此默认不适用于实施分工。
+- **正式独立评审**仅在用户明确批准后按 [code_review](.agents/skills/code_review/SKILL.md) 执行。获准只读委派时，默认一名未参与实现的 Reviewer，按独立风险增至两或三名。默认沿用主模型与推理等级，用户指定优先。此默认不适用于实施分工。
 - 派工前核对可用模型及等级，遵守用户人数上限，无法满足时说明并询问，不擅自替换。核实实际启动与返回，未交付不计。主 Chat 负责体验、整合、复核与裁决，不占独立名额。明确跳过时记录范围。
 - 小改直接处理。复杂实施用 [implementation](.agents/skills/implementation/SKILL.md)，复用已确认决定。按[计划核销](docs/development.md#计划核销与交付)交付结果和偏差，不复述整份计划。
 
@@ -50,10 +50,10 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 ### 代码质量
 
-- 源码实施先记录 [Fast](.agents/skills/code-structure-analysis/SKILL.md#fast) 起点，交付前按[源码规模与职责](docs/development.md#源码规模与职责)处理本轮发现并通过检查。Skill 自带统计属于静态检查，纯文档跳过。全仓盘点与历史重构分别授权。
+- 源码命名、类型和职责说明按[命名规范](docs/standards/naming.md)执行，并用 `uv run --no-sync python scripts/check_standards.py` 检查。需要调用关系或 AST 非行数指标时使用[代码结构分析](.agents/skills/code-structure-analysis/SKILL.md)，不以行数或词数门槛裁决。
 - 按[增量探查](docs/development.md#增量探查)读完整相关上下文。局部改动读目标、依赖和调用方，整体重构读完整目标，高风险追完整业务与失败链。共享文件写前重核差异，未变证据复用。用户指定范围优先。
 - 合并独立查询与同文件改动。先返回命中、差异或失败断言，信息充分即停。状态未变不重复输出日志。源码和测试英文，界面中英文，文档中文，代码与提交不用表情。遵循[开发规范](docs/development.md)。
-- 类型反映实际输入。仅能恢复的层补偿或重试，释放资源、传播原错，诊断脱敏。按职责与生命周期组织文件，避免机械拆分。
+- 类型反映实际输入。仅能恢复的层补偿或重试，释放资源、传播原错，诊断脱敏。按[命名规范](docs/standards/naming.md)组织代码，按[文案归属](docs/development.md#文案归属)维护翻译。
 
 ## 开发环境与操作授权
 
@@ -92,9 +92,9 @@ MCP 操作按[工具设计规范](docs/backend/mcp.md#mcp-tool-设计规范)核�
 
 ## 命令与验证
 
-- 公共性能测试按[模块归属](tests/performance/README.md#分层与入口)维护，逐轮分析复用性能 Skill。具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行。节点按[效果验收](docs/modules/software.md#测试结构)交付。公共 tests/ 不依赖具体 Software。Basic Nodes 暂停 CI 与发行。
+- 公共性能测试按[模块归属](tests/performance/README.md#分层与入口)维护，逐轮分析复用性能 Skill。具体 Software 的全部测试、样本和夹具仅放 src/astrophoto_software/<软件名>/tests/，独立运行。节点按[效果验收](docs/modules/software.md#测试结构)交付。公共 tests/ 不依赖具体 Software。Basic Nodes 与 Siril 运行代码随扩展发行，各自运行独立 CI。
 - Siril 等[外部软件适配节点](docs/modules/software.md#外部软件适配节点)只测默认执行、代表性参数传递和特殊输出。扩大范围前先说明具体风险并取得用户授权。
-- 按[验证分级](docs/testing.md#选择验证范围)选最小反例，依赖就绪后集中检查。核实全部错误与警告。失败定向复测，保留必要复现环境。交付区分本次、复用、未测及用户验收。修改后给相关命令，闭环给全量及必需检查命令，不据此执行。
+- 新增、修改或清理测试时用 [test-design](.agents/skills/test-design/SKILL.md) 判断已有证据与缺口。按[验证分级](docs/testing.md#选择验证范围)和[执行指南](docs/testing/execution.md)集中检查、复测和报告。交付给出相关命令，闭环列全量及必需检查命令，不据此执行。
 
 ## 依赖管理
 

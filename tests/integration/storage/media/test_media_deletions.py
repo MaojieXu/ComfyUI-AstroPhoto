@@ -80,7 +80,7 @@ def test_delete_retry_does_not_move_a_replacement_after_sharing_violation(media_
     key = media_files.asset_relative_key("sequence", "Ha", original.name)
     expected = reading.inspect(media_files, key)
     stage_key = media_files.new_operation_stage_key(47, 0)
-    rename = deletions.rename_noreplace
+    rename = deletions.rename_without_replacement
     attempts = 0
 
     def fail_once(source, destination):
@@ -93,7 +93,7 @@ def test_delete_retry_does_not_move_a_replacement_after_sharing_violation(media_
             raise error
         rename(source, destination)
 
-    monkeypatch.setattr(deletions, "rename_noreplace", fail_once)
+    monkeypatch.setattr(deletions, "rename_without_replacement", fail_once)
     with pytest.raises(ValueError, match="identity changed before delete"):
         deletions.stage_delete(media_files, key, 47, expected, staged_key=stage_key)
     assert attempts == 1
@@ -110,13 +110,13 @@ def test_delete_rejects_a_replacement_moved_after_the_last_identity_check(media_
     key = media_files.asset_relative_key("sequence", "Ha", original.name)
     expected = reading.inspect(media_files, key)
     stage_key = media_files.new_operation_stage_key(48, 0)
-    rename = deletions.rename_noreplace
+    rename = deletions.rename_without_replacement
 
     def replace_then_move(source, destination):
         replacement.replace(source)
         rename(source, destination)
 
-    monkeypatch.setattr(deletions, "rename_noreplace", replace_then_move)
+    monkeypatch.setattr(deletions, "rename_without_replacement", replace_then_move)
     with pytest.raises(ValueError, match="Staged file identity changed"):
         deletions.stage_delete(media_files, key, 48, expected, staged_key=stage_key)
     with pytest.raises(ValueError, match="Staged file identity changed"):

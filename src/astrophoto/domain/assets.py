@@ -18,6 +18,11 @@ PIXEL_REPRESENTATIONS = get_args(PixelRepresentation)
 # persisted as a second, independently mutable classification.
 
 
+def master_role_allowed(media_type: AssetMediaType, role: AssetRole) -> bool:
+    """Apply master roles only to single-image assets."""
+    return role != "master" or media_type == "image"
+
+
 def sequence_exposure(media_type: AssetMediaType, seconds: float | None, count: int, excluded: int) -> tuple[float | None, float | None]:
     if media_type != "sequence" or seconds is None:
         return None, None

@@ -1,3 +1,5 @@
+"""Verify request-scoped logging context isolation and restoration."""
+
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -5,62 +7,74 @@ from contextvars import copy_context
 
 import pytest
 from structlog.contextvars import bound_contextvars, get_contextvars
+from tests.support.logging import read_session_snapshot
 
-from astrophoto.core.logging import SessionLog, get_logger, log_context
-
-
-def attributes(session: SessionLog) -> list[dict[str, object]]:
-    return [json.loads(line)["attributes"] for line in session.snapshot()[1].splitlines()]
+from astrophoto.core.logging import RuntimeLogHandler, bind_log_context, get_module_logger
 
 
-def test_nested_context_restores_outer_ids_after_failure(session):
-    logger = get_logger("test.context")
-    with log_context(trace_id="outer", request_id="request"):
-        with pytest.raises(RuntimeError), log_context(trace_id="inner", operation_id="op"):
-            logger.info("operation.started")
+def read_rendered_attributes(runtime_log_handler: RuntimeLogHandler) -> list[dict[str, object]]:
+    """Decode rendered JSON attributes from the current session snapshot."""
+    return [json.loads(encoded_log_line)["attributes"] for encoded_log_line in read_session_snapshot(runtime_log_handler)[1].splitlines()]
+
+
+def test_nested_context_restores_outer_ids_after_failure(runtime_log_session):
+    runtime_module_logger = get_module_logger("test.context")
+    with bind_log_context(trace_id="outer", request_id="request"):
+        with pytest.raises(RuntimeError), bind_log_context(trace_id="inner", operation_id="op"):
+            runtime_module_logger.info("operation.started")
             raise RuntimeError
-        logger.info("request.finished")
-    logger.info("unrelated.event")
-    first, second, last = attributes(session)
-    assert (first["trace_id"], first["request_id"], first["operation_id"]) == ("inner", "request", "op")
-    assert second["trace_id"] == "outer" and "operation_id" not in second
-    assert "trace_id" not in last and "request_id" not in last
+        runtime_module_logger.info("request.finished")
+    runtime_module_logger.info("unrelated.event")
+    inner_scope_attributes, restored_scope_attributes, unrelated_scope_attributes = read_rendered_attributes(runtime_log_session)
+    assert (
+        inner_scope_attributes["trace_id"],
+        inner_scope_attributes["request_id"],
+        inner_scope_attributes["operation_id"],
+    ) == ("inner", "request", "op")
+    assert restored_scope_attributes["trace_id"] == "outer" and "operation_id" not in restored_scope_attributes
+    assert "trace_id" not in unrelated_scope_attributes and "request_id" not in unrelated_scope_attributes
 
 
-def test_concurrent_async_requests_do_not_share_context(session):
-    logger = get_logger("test.async")
+def test_concurrent_async_requests_do_not_share_context(runtime_log_session):
+    runtime_module_logger = get_module_logger("test.async")
 
-    async def request(index):
-        with log_context(request_id=str(index)):
+    async def log_request_context(request_sequence_index):
+        """Bind one request identifier and emit a worker-thread log entry.
+
+        Args:
+            request_sequence_index: Request identifier used for context binding and the logged count.
+        """
+        with bind_log_context(request_id=str(request_sequence_index)):
             await asyncio.sleep(0)
-            await asyncio.to_thread(logger.info, "http.request", file_count=index)
+            await asyncio.to_thread(runtime_module_logger.info, "http.request", file_count=request_sequence_index)
 
-    async def run():
-        await asyncio.gather(*(request(index) for index in range(8)))
+    async def run_parallel_requests():
+        """Run all concurrent request-context checks on one event loop."""
+        await asyncio.gather(*(log_request_context(request_sequence_index) for request_sequence_index in range(8)))
 
-    asyncio.run(run())
-    rows = attributes(session)
-    assert len(rows) == 8
-    assert all(row["request_id"] == str(row["file_count"]) for row in rows)
-
-
-def test_explicit_context_copy_is_scoped_to_one_worker_call(session):
-    logger = get_logger("test.worker")
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with log_context(operation_id="first"):
-            pool.submit(copy_context().run, logger.info, "operation.started").result()
-        pool.submit(logger.info, "operation.finished").result()
-    first, last = attributes(session)
-    assert first["operation_id"] == "first"
-    assert "operation_id" not in last
+    asyncio.run(run_parallel_requests())
+    rendered_log_rows = read_rendered_attributes(runtime_log_session)
+    assert len(rendered_log_rows) == 8
+    assert all(rendered_log_record["request_id"] == str(rendered_log_record["file_count"]) for rendered_log_record in rendered_log_rows)
 
 
-def test_foreign_structlog_context_cannot_supply_project_ids(session):
-    logger = get_logger("test.worker")
+def test_explicit_context_copy_is_scoped_to_one_worker_call(runtime_log_session):
+    worker_module_logger = get_module_logger("test.worker")
+    with ThreadPoolExecutor(max_workers=1) as single_worker_executor:
+        with bind_log_context(operation_id="first"):
+            single_worker_executor.submit(copy_context().run, worker_module_logger.info, "operation.started").result()
+        single_worker_executor.submit(worker_module_logger.info, "operation.finished").result()
+    scoped_context_attributes, unscoped_context_attributes = read_rendered_attributes(runtime_log_session)
+    assert scoped_context_attributes["operation_id"] == "first"
+    assert "operation_id" not in unscoped_context_attributes
+
+
+def test_foreign_structlog_context_cannot_supply_project_ids(runtime_log_session):
+    foreign_module_logger = get_module_logger("test.worker")
     with bound_contextvars(operation_id="foreign", request_id="host"):
-        with log_context(request_id="ours"):
-            asyncio.run(asyncio.to_thread(logger.info, "project.started"))
+        with bind_log_context(request_id="ours"):
+            asyncio.run(asyncio.to_thread(foreign_module_logger.info, "project.started"))
         assert get_contextvars()["request_id"] == "host"
-    [row] = attributes(session)
-    assert row["request_id"] == "ours"
-    assert "operation_id" not in row
+    [rendered_context_attributes] = read_rendered_attributes(runtime_log_session)
+    assert rendered_context_attributes["request_id"] == "ours"
+    assert "operation_id" not in rendered_context_attributes

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NodeContext
+from astrophoto.nodes import NodeContext
 
 
 @pytest.fixture

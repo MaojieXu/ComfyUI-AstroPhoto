@@ -8,8 +8,8 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
 
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
 from ....database.repositories.assets import (
     OperationCreate,
     OperationItemCreate,
@@ -51,17 +51,17 @@ def commit(
         with runtime.database.read() as session:
             prior = find_operation(session, kind="import", caller_scope=caller_scope, idempotency_key=idempotency_key)
             if prior is not None and prior.preview_id != preview_id:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
             prior = prior or find_operation_by_preview(session, caller_scope, preview_id)
             if prior is not None and (not _queue_blocked(prior) or (prior.receipt or {}).get("pending_retry")):
                 return AcceptedOperation(operation_id=prior.id, kind="import", status=prior.status)
         plan = _get_plan(runtime, preview_id)
         if plan.caller_scope != caller_scope:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if plan.request.retry_for is not None:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_requires_retry"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_requires_retry"})
         if plan.blockers or not plan.entries:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
         check_settings(plan, runtime.settings)
         digest = _plan_digest(plan)
         should_schedule = False
@@ -80,7 +80,7 @@ def commit(
                 should_schedule = True
             else:
                 if plan.consumed_operation_id is not None:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
                 operation = create_operation(
                     tx.session,
                     OperationCreate(
@@ -225,7 +225,7 @@ def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: 
                     except _OperationCancelled:
                         cancelled = True
                     except Exception as exc:
-                        if isinstance(exc, AstroPhotoError) and exc.code == ErrorCode.WRITE_UNCONFIRMED:
+                        if isinstance(exc, AstroPhotoError) and exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
                             return
                         for unit_index, members in batch_units:
                             if unit_index not in failures:
@@ -249,7 +249,7 @@ def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: 
                         _finish_operation(runtime, operation_id, status="cancelled", phase="finished")
                         return
                     except AstroPhotoError as exc:
-                        if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+                        if exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
                             return
                         failed_count += 1
                         _fail_unit(runtime, operation_id, members, exc)

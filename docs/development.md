@@ -13,24 +13,38 @@
 | [src/frontend/](../src/frontend/) | 新版工作台、前端测试及构建配置，常规产物写入 `js/` |
 | [tests/performance/](../tests/performance/README.md#分层与入口) | 按被测边界分层的按需性能评估 |
 | [scripts/](../scripts/) | [工程脚本](#工程脚本) |
-| [docs/](README.md)、[.github/workflows/](../.github/workflows/) | 开发文档、持续集成与发布流程 |
+| [docs/](README.md)、[.agents/](../.agents/) | 正式规则与接口写进专题文档。Skill 引用规则并说明执行步骤，Notes 只记任务决定与证据 |
+| [.github/workflows/](../.github/workflows/) | 持续集成与发布流程 |
+| `reference/`、`.vscode/` | 本地参考工程和个人编辑器配置，均留在工作区 |
+| `.artifact/` | [开发库、工具缓存与实验输出](#开发产物管理) |
 
 ## 代码语言规范
 
 - 前端、后端、MCP、Software 和工程脚本的源码目录、文件、类、类型、函数和变量用英文命名。代码注释、Python Docstring 和 TypeScript JSDoc 使用英文，说明必要的设计原因、约束或副作用。
 - 日志和内部错误消息使用英文。保留错误码、请求编号、用户输入和外部系统返回的原始信息。
 - Git 提交标题和正文统一使用英文，文档更新和备份提交也遵循此约定。写法见 [Git 与协作](../AGENTS.md#git-与协作)。
-- 用户可见文案通过国际化资源或节点翻译声明提供中英文。界面根据错误码选择本地化提示，诊断信息保留原文。
+- 用户可见文案按[文案归属](#文案归属)维护。界面根据错误码选择本地化提示，诊断信息保留原文。
 - 开发文档和 Feature 记录使用中文，保留代码标识、命令和协议字段的原始拼写。测试命名和多语言样本见[测试语言规范](testing.md#测试语言规范)。
 
-## 源码规模与职责
+### 命名与辅助函数
 
-按实际职责选 [rules.json](../.agents/skills/code-structure-analysis/scripts/rules.json) 中的范围，见[分类和统计口径](../.agents/skills/code-structure-analysis/references/metrics.md)。短代码检查独立语义、消费者与注册入口，避免凑行。超过建议上限须评估精简，混入独立职责时即使未超限也要处理。
+按[命名规范](standards/naming.md)组织路径、类、类型、函数和调用关系。运行 `uv run --no-sync python scripts/check_standards.py` 检查受管源码，语义、类型和例外仍须结合调用点核实。
 
-- 新增或实质修改的文件、类、具名函数首行用一句英文概括职责。简单取值属性、匿名回调和名称清晰的测试用例可省略。既有缺口随对应对象的修改补齐。
-- Python 使用 [Google 风格 docstring](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings)。摘要后空一行，按需写 `Args:`、`Returns:`（生成器用 `Yields:`）和 `Raises:`。说明调用者需要知道的单位、形状、精度、副作用和可处理的异常。简单函数可只写摘要，不复述类型注解。见[图像节点示例](modules/software.md#原生-image-节点设计)。
-- 新增、修改后仍超常规上限的函数及新增或继续增长的超限文件，本轮先精简，再按独立变更、验证或释放的边界组织。保留时写明具体约束和拆分后果，如事务、共享锁、清理顺序、宿主接口或完整声明。禁止靠转发、改分类、压行或 Mixin 规避。
-- 按 [Fast](../.agents/skills/code-structure-analysis/SKILL.md#fast) 核销实际变化。同文件未触及的旧函数留在全仓基线。核对说明含义和例外依据，未通过时报告缺口，不扩大重构范围。
+### 文案归属
+
+新增或修改的用户文案在所属资源内维护英文和简体中文，按稳定键查找，参数用同名占位符。禁止在调用处按语言拼接句子或新增双语字面量。既有内联声明随对应模块改造迁移。
+
+| 所有者 | 资源与消费者 |
+| --- | --- |
+| Core | [core/i18n](../src/astrophoto/core/i18n/) 下的 `en`、`zh-CN` 按用途存放 JSON。公开错误与系统选择框按请求翻译。错误码、原因标识、配置键保持稳定 |
+| 工作台 | [前端词典](../src/frontend/src/i18n/locales/) 的 `en.json` 和 `zh.json` 提供界面文案 |
+| Software | 标题、端口、参数说明和详细帮助随[对应软件](modules/software.md#原生-image-节点设计)维护。宿主派生词典走现有生成入口 |
+
+运行 `uv run --no-sync python scripts/check_i18n.py` 检查资源和源码。语义、遗漏的英文提示和真实语言切换仍需针对消费者核实。内部日志、开发说明、TOML 英文注释和外部返回值不翻译。
+
+## 结构分析
+
+需要调用路径、影响方向或 AST 非行数指标时，使用[代码结构分析](../.agents/skills/code-structure-analysis/SKILL.md)。结果只用于定位和必要性判断，不设置行数、词数或历史增长门槛，也不自动生成报告。
 
 ## 防御性编程示例
 
@@ -75,10 +89,10 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 ## CodeGraph 索引
 
-从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只排除旧前后端、旧测试和旧构建产物。规则锚定仓库根，保留新版源码、相邻测试、`tests/`、工程工具及未来新增的 Software。已由 Git 忽略的开发产物无需重复列出。
+从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只额外排除根目录的前端构建产物 `/js/`。已由 Git 忽略的开发产物无需重复列出。
 
 - 首次使用由用户决定是否运行 `codegraph init`。已有索引时用 `codegraph sync` 同步范围变化，`codegraph status` 查看状态。若仍召回排除目录的旧符号，用 `codegraph index` 重新索引后复查。
-- 用新版入口及其测试做正向检查，再用旧工程独有的符号核对返回路径。对照 [Agent 检索规则](../AGENTS.md#codegraph) 处理索引盲区。Basic Nodes 已纳入索引范围。
+- 用源码入口及其测试核对索引，确认结果未指向 `js/`。按 [Agent 检索规则](../AGENTS.md#codegraph) 处理索引盲区。
 - Git 共享根配置，本机数据库留在 `.codegraph/`。两者均不进入 Registry 包。索引排除不改变 Git 跟踪、运行时注册或测试收集。
 
 查到正式调用路径、字段或方法声明、异常处理和对应测试即可进入实施。只有依赖或文件变化、上下文缺失、动态注册需核实、出现新消费者或实际结果与预期冲突时才补查对应部分。多人协作共用已核实的入口索引，各自核对受影响的最新声明，避免全员重复扫描。
@@ -126,7 +140,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 脚本复用已有服务，只补启动缺少的一端。两端都未运行时并行启动。返回地址、启动或复用状态、监听 PID 和脚本内耗时，不含对话、审批和浏览器加载。性能复测分别记录两端停止后首次执行、就绪后再次执行的结果，复用时两个 PID 应保持不变。不要为日常启动主动停止服务。
 
-- 后端核对 HTTP 和 MCP 同属原解释器启动的 main.py、状态接口就绪与开发根身份。显式 `-McpPort` 优先，其次是 `ASTROPHOTO_MCP_PORT`，最后使用 [Python 配置](backend/config.md)默认值。设备参数仅在新启动时生效。
+- 后端核对 HTTP 和 MCP 同属原解释器启动的 main.py、状态接口就绪与开发根身份。端口按[启动参数、环境变量及偏好的优先级](backend/config.md)解析。设备参数仅在新启动时生效。
 - 前端匹配本工作树的 Vite `build --watch`，检查非空的 `js/main.js` 和 `js/assets/main.css`，新启动时等待本轮产物。复用不证明最近一次增量构建成功。仅做前端开发时按[监听规则](../src/frontend/AGENTS.md#测试与收尾)复用监听，缺少时可单独运行 `pnpm -C src/frontend watch`。
 - 端口冲突、身份不符或重复监听时报错，不抢占端口。启动等待上限约 90 秒。失败按[宿主验证](#宿主验证)核对仍在运行的进程，前端失败时先看构建错误。不要在沙箱中重复探测宿主。
 
@@ -143,14 +157,18 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 ## 常用命令
 
+本地按需运行项目环境中的 Ruff，CI 独立检查。仓库不再维护 pre-commit 钩子配置。
+
 | 目的 | 命令 |
 | --- | --- |
 | 检查 Python 锁文件 | `uv lock --check` |
 | Python 静态检查 | `uv run --no-sync python -m ruff check src tests scripts __init__.py` |
+| 命名与说明检查 | `uv run --no-sync python scripts/check_standards.py` |
+| 依赖和测试边界 | [架构检查](backend/architecture.md#架构检查) |
 | 公共 Python 测试 | `uv run --no-sync python -m pytest` |
 | 单个 Software 测试 | `uv run --no-sync python -m pytest src/astrophoto_software/basic_nodes/tests` |
 | 前端监听与单次构建 | `pnpm -C src/frontend watch` 或 `pnpm -C src/frontend build` |
-| 前端检查与测试 | 见[新版验证环境](testing.md#新版前端测试环境)及[工程命令速查](../src/frontend/README.md#4-命令速查) |
+| 前端检查与测试 | 见[新版验证环境](testing/execution.md#新版前端测试环境)及[工程命令速查](../src/frontend/README.md#4-命令速查) |
 
 ### 测试分层与验证责任
 
@@ -170,28 +188,27 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 在同源工作台通过宿主 API 读取 `/astrophoto/v1/status`，携带 `X-AstroPhoto-Local: 1`。核对 `runtime_id`、存储状态、就绪时的 `storage.instance_id` 与独立根身份。按[接口契约](api/README.md)携带当前运行时身份读取 MCP 详情，核对运行时实际地址。根路径由启动环境核实，不要求状态响应公开本地路径。
 
-日常预览无需运行浏览器回归。需要自动化验证时，按[真实宿主验证](testing.md#真实宿主验证)选择隔离环境。启动、排空和原生退出限制见[运行时指南](backend/runtime.md)。仅要求重启时遵守[重启规则](../AGENTS.md#开发环境与操作授权)。
+日常预览无需运行浏览器回归。需要自动化验证时，按[真实宿主验证](testing/host.md#真实宿主验证)选择隔离环境。启动、排空和原生退出限制见[运行时指南](backend/runtime.md)。仅要求重启时遵守[重启规则](../AGENTS.md#开发环境与操作授权)。
 
 ### 数据根
 
-新版 [AppSettings](../src/astrophoto/core/config/app.py) 默认使用 `~/.astrophoto/`。`ASTROPHOTO_DATA_HOME` 直接指定最终根，不重复追加 `.astrophoto`。隔离测试不得复用开发根。
+新版 [RuntimeAppSettings](../src/astrophoto/core/config/manager.py) 默认从 `~/.astrophoto/` 读取[系统配置和用户偏好](backend/config.md)。`ASTROPHOTO_DATA_HOME` 直接指定最终根，不重复追加 `.astrophoto`。隔离测试不得复用开发根。
 
 ## 开发产物管理
 
-按[首版开发规则](../AGENTS.md#历史兼容与设计替换)，当场清理针对的是旧代码、旧实现及任何历史开发版本的兼容逻辑。获准实施时发现遗漏，无论是显式版本判断，还是通过字段、目录、表结构或失败回退隐式兼容，都在授权范围内当场移除，沿调用链同步清理专属测试和文档。不得借此扩大到无关修改。只读任务只报告。确认开发结构替换且需重建时，核对当前实例及路径，停对应宿主并确认锁已释放，移除旧开发根后启动当前入口。已有可用新根则只移除旧副本，不建立带版本号的根、备份或迁移流程。
-
-仓库根目录的 `.artifact/` 只存可丢弃数据，按需建目录，不提交 Git，不进入发行包。清空它会删除本地开发库、设备、项目和受管素材副本。普通重启保留这些数据。清理前核对实例和路径，不沿链接删除外部内容，详见[开发环境与操作授权](../AGENTS.md#开发环境与操作授权)。
+仓库根目录的 `.artifact/` 按需创建，排除在 Git 和发行包之外。**只清理工具缓存时选 `.artifact/cache/`**。清空整个目录会一并删除开发库和受管素材。重建与清理按[开发环境与操作授权](../AGENTS.md#开发环境与操作授权)执行。
 
 | 相对路径 | 内容 | 清理时机 |
 | --- | --- | --- |
 | `dev-home/` | 仅存放扩展数据根 `.astrophoto/` 和同级 `.astrophoto.lock` | 主动重置时先停用对应宿主 |
+| `cache/pytest/`、`cache/ruff/` | [项目配置](../pyproject.toml)指定的工具缓存 | 工具退出后可清理，pytest 会丢失上次失败记录 |
 | `tests/integration/<运行编号>/`、`tests/e2e/<运行编号>/` | 跨进程使用的隔离数据根、输入与输出 | 测试结束后释放资源，只清理本轮目录 |
-| `benchmark/` | 合成数据集和[产品性能实验](../tests/performance/README.md)结果 | 实验结束后按需清理 |
+| `performance/` | [性能实验](../tests/performance/README.md#实验归属与资源)的报告、数据集及隔离副本。IMAGE Demo 数据根位于副本内部的 `.artifact/image-demo/.astrophoto/` | 停止隔离实例并确认不再复用后按实验清理 |
 | `reports/coverage/`、`reports/performance/` | 覆盖率及需要留存的测试套件耗时报告 | 按需覆盖或删除 |
 | `reports/host/`、`reports/screenshots/` | 宿主验证报告及配套截图、独立截图 | 核对结果后按需删除 |
 | `temp/` | 一次性脚本、补丁、临时响应和验证用 ZIP | 任务结束时清理本次文件 |
 
-正式发行 ZIP 放入 `dist/`。固定测试样本随所属测试维护，外部原始素材保留在原位置。无需预建目录或运行定时清理服务。
+正式发行 ZIP 放入 `dist/`。固定测试样本随所属测试维护，外部原始素材保留在原位置。VS Code 可通过本地 `files.exclude` 隐藏 `__pycache__`、`.venv`、`.codegraph`、`node_modules` 和 `.artifact/cache`，保留开发库可见。
 
 ## 新增或修改功能
 
@@ -215,7 +232,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 | 已验收（Accepted） | 需要用户判断的视觉、交互与实际操作已由用户确认，其他验收条件有对应证据 |
 | 已接受限制 | 记录未覆盖场景、实际影响、用户决定与需要重新评估的条件。该结论不等于对应技术能力已经实现 |
 
-前后端依据同一份[跨端契约](contracts.md)和样例开发。某端使用模拟依赖时，只记录已验证的局部结果。依赖可用后按[跨阶段验收](testing.md#跨阶段验收)补测。
+前后端依据同一份[跨端契约](contracts.md)和样例开发。某端使用模拟依赖时，只记录已验证的局部结果。依赖可用后按[跨阶段验收](testing/integration.md#跨阶段验收)补测。
 
 ### 计划核销与交付
 
@@ -244,13 +261,13 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 例如多个性能探针共享聚合器，先让一条真实事件经过采集、关联、汇总与回读，再把这条输入和期望结果交给各负责人。互不依赖的软件调研可直接并行。
 
-先查本批目标、[跨端交接表](contracts.md#跨端交接表)、关键反例、实际文件及[验收依据](testing.md#用例设计)。已获实施授权且契约明确时直接推进。若设计与工作树不一致，按影响复核；普通实现差异由负责人处理，改变产品结果的冲突再请用户选择。设计、派工、脚本与验收分别按原授权执行。
+先查本批目标、[跨端交接表](contracts.md#跨端交接表)、关键反例、实际文件及[验收依据](testing/design.md#用例设计)。已获实施授权且契约明确时直接推进。若设计与工作树不一致，按影响复核；普通实现差异由负责人处理，改变产品结果的冲突再请用户选择。设计、派工、脚本与验收分别按原授权执行。
 
 1. **确定最小契约。** 从本批用户操作和完成条件倒推，按需明确输入输出样例、共享类型与函数签名、身份与权限、写入归属、失败后保留的状态和回读方式。已有声明、[跨端契约](contracts.md)和验收编号直接引用。缺口可以在会话或现有计划写清，无须另建文档、空接口或占位实现。
 2. **稳定公共依赖。** 指定提供方和消费者。已有正式实现且契约未变时复用有效证据。多个消费者依赖新接口时，先由提供方落盘最小实现、导出和必要注册，贯通一个代表性调用，主 Chat 核对正式入口及最小装配结果后再推广。例如先让素材预览实际引用 PixelCanvas，再派发节点和检查器接入。仅在消息中列出 Props 和事件，消费者仍无法核对组件行为。未获执行授权时只报静态核对。
 3. **按依赖分批。** 人数是上限。独立工作可并行，依赖未齐时只派可独立交付的部分，写明待接线项和恢复信号。消费者按[协作通信](#协作通信)报告缺口，不自行复制公共实现或增加临时回退。限流时主 Chat 核对已落地改动和原负责人状态，再错开恢复，避免同一任务有两个写入者。
 4. **文件唯一写入。** 同一文件的不同函数、导入区、翻译键及整文件格式化均归同一时段的负责人。共享声明、注册、配置、锁文件和夹具明确到路径。其他人提出需求，由负责人合并；交接先确认停止写入，接手人重读最新差异。主 Chat 保留最终体验、整合和验收责任。
-5. **集中验证。** 主 Chat 确认实际消费者与装配同步后，在本批[验证范围](testing.md#选择验证范围)内集中执行共享环境检查，按[交付阶段](testing.md#分工交付阶段)说明证据覆盖范围。
+5. **集中验证。** 主 Chat 确认实际消费者与装配同步后，在本批[验证范围](testing.md#选择验证范围)内集中执行共享环境检查，按[交付阶段](testing/execution.md#分工交付阶段)说明证据覆盖范围。
 
 性能分工由主 Chat 统一基线、候选顺序和测量环境。若事件来源等未决事实可能改变实现，先派独立验证，依赖方等 `READY` 再接线。比如先核实宿主通知与回执写入的顺序，再决定是否需要重试。
 
@@ -262,7 +279,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 |---|---|
 | ASSIGN | 主 Chat 按[首次派工模板](#实施派工模板)分配工作。子代理先核对正式入口与所引类型。 |
 | READY | 提供方给出公共入口、代表调用结果和可接入范围。主 Chat 按上节核实后，只通知等待该依赖的消费者恢复。部分就绪须标明剩余限制。 |
-| BLOCKED | 发现契约与反例冲突、用户行为有歧义、所需依赖意外缺失、需要越过写入范围或遇到[共享环境故障](testing.md#共享环境故障)时，向主 Chat 给出事实、最小复现、影响和所需决定。仅暂停受阻部分，局部实现或夹具错误自行解决。 |
+| BLOCKED | 发现契约与反例冲突、用户行为有歧义、所需依赖意外缺失、需要越过写入范围或遇到[共享环境故障](testing/execution.md#共享环境故障)时，向主 Chat 给出事实、最小复现、影响和所需决定。仅暂停受阻部分，局部实现或夹具错误自行解决。 |
 | CHANGE | 主 Chat 确认契约变化后，向受影响者说明旧行为、新行为、各自修改范围及复验条件。未变化的约定继续有效。 |
 | DONE | 负责人交付后停写，按下表回报结果。主 Chat 核实未完成项，再决定接管或定向返修。 |
 
@@ -277,7 +294,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 | 所有权 | 仅写〔实现、相邻测试〕，保护〔已有改动〕。〔负责人〕维护共享文件。交付后停止写入，接手前确认交接。 |
 | 契约与就绪信号 | 复用〔路径、签名、字段语义、调用样例〕。〔提供方〕已验证〔证据〕。先做〔独立部分〕，待〔信号〕再做〔接线及联验〕。 |
 | 状态与反例 | 给定〔输入及初始状态〕，执行〔操作〕应得到〔可核对的值、单位、状态或回读结果〕，不得〔错误结果或副作用〕。指定公式时附能区分错误实现的算例。多状态、缓存或提交场景按[交接表](contracts.md#跨端交接表)补有差异的路径。 |
-| 验证与结束 | 沿用〔设计模式〕和〔验证范围〕。〔执行人〕在〔环境〕执行〔最小验证或指定命令〕。主 Chat 集中执行时，子代理只交付约定用例和命令。范围外风险报主 Chat 裁决，遇阻按[共享环境故障](testing.md#共享环境故障)处理。回报路径、结果、未测项和阻塞。 |
+| 验证与结束 | 沿用〔设计模式〕和〔验证范围〕。〔执行人〕在〔环境〕执行〔最小验证或指定命令〕。主 Chat 集中执行时，子代理只交付约定用例和命令。范围外风险报主 Chat 裁决，遇阻按[共享环境故障](testing/execution.md#共享环境故障)处理。回报路径、结果、未测项和阻塞。 |
 
 参见[导入重构](../.agents/skills/implementation/references/integration.md#示例三文件身份切换)和[节点首次派工示例](../.agents/skills/implementation/references/integration.md#节点首次派工示例)。等待期间先整合独立结果，仅向受影响者补充变化。按[独立评审规则](../.agents/skills/code_review/SKILL.md#3-评审深度与委派授权)判断本批触发点。先做已授权的最小专项，再独立评审，按修复影响复测，集中生成产物、按需重载和联验。同一风险已评审且源码未变时沿用证据。纯文档维护按 L1 核对，用户明确要求正式评审时仍需独立 Reviewer。
 
@@ -297,11 +314,13 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 | 脚本 | 职责与使用时机 |
 | --- | --- |
-| [ci_tests.py](../scripts/ci_tests.py) | 运行互补的 `core`、`business` 或完整 `all`，见[验证范围](testing.md#ci-与验证结果) |
-| [release.py](../scripts/release.py) | Python 依赖变化后更新 `uv.lock`，用 `uv run --no-sync python scripts/release.py sync` 同步 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
+| [ci_tests.py](../scripts/ci_tests.py) | 运行互补的 `core`、`business` 或完整 `all`，见[验证范围](testing/execution.md#ci-与验证结果) |
+| [check_architecture.py](../scripts/check_architecture.py)、[check_i18n.py](../scripts/check_i18n.py) | 分别核对[依赖边界](backend/architecture.md)和[文案归属](#文案归属) |
+| [check_standards.py](../scripts/check_standards.py) | 按[命名规范](standards/naming.md)检查受管源码的名称、类型和职责说明 |
+| [release.py](../scripts/release.py) | 只在 `pyproject.toml` 维护直接依赖。依赖变化后由 uv 更新 `uv.lock`，用 `uv run --no-sync python scripts/release.py sync` 生成宿主用的 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
 | [start_astrophoto_dev_host.ps1](../scripts/start_astrophoto_dev_host.ps1) | 按[日常开发启动](#日常开发启动)启动 ComfyUI 并核对扩展和开发数据根 |
 
-业务实现放在 `src/`，测试与性能实验按[验证目标](testing.md#测试与性能评估)归类。一次性排查脚本放入 `.artifact/temp/`，用完清理。不保留历史开发数据迁移脚本。
+业务实现放在 `src/`，测试与性能实验按[验证目标](testing.md#测试与性能评估)归类。一次性文件见[开发产物管理](#开发产物管理)。
 
 ## 发行与安装
 
@@ -319,13 +338,13 @@ uv run --no-sync python scripts/release.py artifacts --registry dist/registry.zi
 | --- | --- |
 | `check` | 核对项目版本格式和运行依赖，传入 `--tag` 时同时核对标签。此步不读取 ZIP。 |
 | `registry` | 从 Git 已跟踪文件和未忽略的新文件中按 `.comfyignore` 筛选，在临时目录保留项目与 Comfy 元数据，打包并校验 ZIP。 |
-| `artifacts --registry <路径>` | 对照工作树筛选出的文件清单报告 ZIP 中的缺件和多余文件，独立检查交付边界、必要资源、项目元数据与运行依赖。复核 CI 构件时使用对应提交的干净工作树。 |
+| `artifacts --registry <路径>` | 独立枚举正式运行文件，报告 ZIP 中的缺件和多余文件，独立检查交付边界、必要资源、项目元数据与运行依赖。复核 CI 构件时使用对应提交的干净工作树。 |
 
-正式目录为 `src/astrophoto/`、`src/frontend/`、`tests/` 和 `js/`。源码与生成的 JS/CSS 同步提交。[日常开发启动](#日常开发启动)已包含前端监听，自行刷新浏览器。干净 CI 构建后核对已跟踪和新增产物。
+[.gitignore](../.gitignore) 管理本地未跟踪文件，[.comfyignore](../.comfyignore) 从发行候选中排除开发内容。修改任一文件后，核对本地数据仍被忽略，并用上面的命令检查 ZIP。前端源码与生成的 JS/CSS 同步提交，CI 构建后核对已跟踪和新增产物。
 
-发行包含正式 Python 运行包、JS/CSS、现行三份 MCP 指南、翻译资源、元数据、许可证和 README。`artifacts --registry dist/registry.zip --verify-install` 在隔离目录用宿主替身加载入口和正式 MCP 目录，以官方工具复打包并比对内容。真实宿主验收另行进行。当前 Software、开发工具、测试和本地数据均不随包发布。
+发行包含正式 Python 运行包、JS/CSS、现行三份 MCP 指南、翻译资源、元数据、许可证和 README。`artifacts --registry dist/registry.zip --verify-install` 在隔离目录用宿主替身加载入口和正式 MCP 目录，以官方工具复打包并比对内容。真实宿主验收另行进行。Basic Nodes、Siril 适配器及双语资源随扩展交付。Siril 可执行程序、开发 Demo、未来接口样板、测试和本地数据不打包。
 
-[发布工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时调用[完整 Windows CI](testing.md#ci-与验证结果)。标签与项目版本匹配且全部检查成功后，发布作业下载同次运行的 `distributions`，复核并解压 `registry.zip`，再从暂存目录调用 Windows 环境中的 `comfy.exe` 发布。手动运行 CI 只验证和打包，不发布。发布失败时先核对 Registry 上的实际状态。
+[发布工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时调用[完整 Windows CI](testing/execution.md#ci-与验证结果)。标签与项目版本匹配且全部检查成功后，发布作业下载同次运行的 `distributions`，复核并解压 `registry.zip`，再从暂存目录调用 Windows 环境中的 `comfy.exe` 发布。手动运行 CI 只验证和打包，不发布。发布失败时先核对 Registry 上的实际状态。
 
 ### 历史工程
 

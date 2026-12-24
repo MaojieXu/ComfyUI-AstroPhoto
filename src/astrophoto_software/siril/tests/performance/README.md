@@ -14,11 +14,11 @@
 
 ## 预览分段诊断
 
-需获准运行脚本、隔离宿主和自动化浏览器。准备当前工作树对应的 `js/`、宿主 Python 3.12+ 和前端 Playwright Chromium。确认专用端口 18189、18766 空闲，清除本次终端的 `TEST_PORT` 覆盖。浏览器会清空画布，只连接本轮副本。每次使用新的 `.artifact/benchmark/` 直属子目录，父目录须存在。以下两终端使用相同变量。
+需获准运行脚本、隔离宿主和自动化浏览器。准备当前工作树对应的 `js/`、宿主 Python 3.12+ 和前端 Playwright Chromium。确认专用端口 18189、18766 空闲，清除本次终端的 `TEST_PORT` 覆盖。浏览器会清空画布，只连接本轮副本。每次使用 `.artifact/performance/` 下的新目录。以下两终端使用相同变量。
 
 ```powershell
 $p = 'src/astrophoto_software/siril/tests/performance'
-$work = '.artifact/benchmark/siril-preview-B1'
+$work = '.artifact/performance/siril-preview-B1'
 # 终端一，生成输入并保持追踪宿主运行
 .venv/Scripts/python.exe "$p/make_frames.py" $work
 ../../.venv/Scripts/python.exe "$p/trace_host.py" $work
@@ -33,15 +33,15 @@ node "$p/preview_latency.mjs" $work
 
 ## NGC 7000 单图原生 IMAGE
 
-在仓库根使用宿主 Python 启动独立副本。新目录首次复制扩展和前端，已有目录重开该快照，更新源码后使用新的目录名。端口 18189 和 18766 必须空闲，Ctrl+C 关闭。仅使用此实验指定的单张 FITS。
+在仓库根使用宿主 Python 启动独立副本。首次运行按需创建目录并复制扩展和前端，重开时沿用快照。更新源码后换用新目录。端口 18189 和 18766 必须空闲，Ctrl+C 关闭。仅使用此实验指定的单张 FITS。
 
 ```powershell
-../../.venv/Scripts/python.exe src/astrophoto_software/siril/tests/performance/image_host.py .artifact/benchmark/image-ngc7000 --demo
+../../.venv/Scripts/python.exe src/astrophoto_software/siril/tests/performance/image_host.py .artifact/performance/image-ngc7000 --demo
 ```
 
 访问 http://127.0.0.1:18189/ 。已交付的本机副本可以直接打开工作流 NGC7000。新副本从 AstroPhoto → 素材 → 添加素材 → 导入媒体 → 单张图像开始，确认后拖出来源，连接 Siril 自动拉伸，展开结果预览。开启自动试算可直接改目标背景。MCP 位于 http://127.0.0.1:18766/mcp 。
 
-以下命令重新建五个独立实验并汇总，名称必须未使用。需要宿主、扩展、Siril 的 Python 环境、Playwright Chromium、Node 与项目 uv。实验会通过浏览器操作隔离库。报告写入 `.artifact/benchmark/image-results`，再次汇总前保留上次结果。真实 CLI 对照单独运行，避免和其他 Siril 实验重叠。
+以下命令重新建五个独立实验并汇总，名称必须未使用。需要宿主、扩展、Siril 的 Python 环境、Playwright Chromium、Node 与项目 uv。实验会通过浏览器操作隔离库。报告写入 `.artifact/performance/image-results`，再次汇总前保留上次结果。真实 CLI 对照单独运行，避免和其他 Siril 实验重叠。
 
 ```powershell
 $probe = 'src/astrophoto_software/siril/tests/performance'
@@ -52,7 +52,7 @@ uv run --no-sync python "$probe/image_report.py" $source trial1 trial2 trial3 tr
 uv run --no-sync python "$probe/image_exchange.py" $source 'C:\Program Files\Siril\bin\siril-cli.exe'
 ```
 
-重开测量另用宿主 Python 运行 `image_host.py .artifact/benchmark/image-trial1 --reopen`。就绪后在另一终端执行 `node src/astrophoto_software/siril/tests/performance/image_reopen.mjs .artifact/benchmark/image-trial1`。本机工作流的素材引用绑定数据库实例。
+重开测量另用宿主 Python 运行 `image_host.py .artifact/performance/image-trial1 --reopen`。就绪后在另一终端执行 `node src/astrophoto_software/siril/tests/performance/image_reopen.mjs .artifact/performance/image-trial1`。本机工作流的素材引用绑定数据库实例。
 
 ### 单张 FITS 逐轮探查
 
@@ -67,7 +67,7 @@ uv run --no-sync python $flow report --experiment fits-example
 uv run --no-sync python $flow compare --experiment fits-example
 ```
 
-状态与每轮报告在 `.artifact/benchmark/<实验名>/`，同级 `image-<实验名>-epoch-xxx/` 保留隔离副本和核验材料。此场景按延迟选点。选中未覆盖的分支时，先补 [import_probes.py](import_probes.py) 或浏览器探针和 preflight。
+状态与每轮报告在 `.artifact/performance/<实验名>/`，同级 `image-<实验名>-epoch-xxx/` 保留隔离副本和核验材料。此场景按延迟选点。选中未覆盖的分支时，先补 [import_probes.py](import_probes.py) 或浏览器探针和 preflight。
 
 本地直读的所有命令加 `--direct`。从点击直读按钮前开始计时，核对预检为 `host_paths` 且无上传。选择与输入路径单列为自动化。直读与上传的起点不同，分开对照。以下为[继承与对照](../../../../../.agents/skills/performance-analysis/references/workflow.md#继承与对照)示例，只有 compare-run 会实际导入一次。
 
@@ -88,7 +88,7 @@ uv run --no-sync python $flow compare --direct --experiment fits-candidate --bas
 
 F03 已切换为常驻 Siril + XISF 输入 + TIFF32 私有映射。在项目根运行 `uv run --no-sync python src/astrophoto_software/siril/tests/performance/architecture_flow.py EX-ref`，以已有 A 的契约、输出与显示字节为基线。首次展示仅准备常驻会话。核对热调参按上游发布引用复用 XISF，无需重读像素及输出一致性，额外采样 Siril 和 Worker。各进程 RSS 含共享页，不能相加作为物理内存。
 
-保留 `.artifact/benchmark/rgb-arch/` 和同级 `image-rgb-arch-*`。已有目录拒绝覆盖，追加 `--offline` 只复核已有证据。A～F、E2～E5、EX、Ecombo、EX-live 为历史方案，仅支持离线核对。EX-live 使用旧的整图比较，EX-ref 对未提供上游发布引用的输入每次重建。
+保留 `.artifact/performance/rgb-arch/` 和同级 `image-rgb-arch-*`。已有目录拒绝覆盖，追加 `--offline` 只复核已有证据。A～F、E2～E5、EX、Ecombo、EX-live 为历史方案，仅支持离线核对。EX-live 使用旧的整图比较，EX-ref 对未提供上游发布引用的输入每次重建。
 
 ### 三个流程逐步计时
 
@@ -106,4 +106,4 @@ uv run --no-sync python "$probe/image_suite.py" --agent --atoms lineA1 lineA2 li
 uv run --no-sync python "$probe/image_atom_report.py" flowU1 flowU2 flowU3 flowU4 flowU5 flowA1 flowA2 flowA3 flowA4 flowA5 lineU1 lineU2 lineU3 lineA1 lineA2 lineA3
 ```
 
-末条命令可独立重新汇总，读原 FITS、各库 NPY 和采样记录，写入 `.artifact/benchmark/image-atoms/` 同名 CSV。只接受该测试图。每轮 `timeline.csv` 按操作顺序列出互不重叠的客户端区间，`summary.csv` 的 function、line、nested、inside、overlap 和 cross-clock 用于查明原因，不能跨层相加。除 bytes 外样本时间为 ms。未通过导入一致性、输出、任务数或进程退出检查时先核对对应样本。
+末条命令可独立重新汇总，读原 FITS、各库 NPY 和采样记录，写入 `.artifact/performance/image-atoms/` 同名 CSV。只接受该测试图。每轮 `timeline.csv` 按操作顺序列出互不重叠的客户端区间，`summary.csv` 的 function、line、nested、inside、overlap 和 cross-clock 用于查明原因，不能跨层相加。除 bytes 外样本时间为 ms。未通过导入一致性、输出、任务数或进程退出检查时先核对对应样本。

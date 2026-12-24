@@ -4,7 +4,7 @@ from json import loads
 from math import isfinite
 from typing import Literal, overload
 
-from ....node_sdk import Points, Rect, Region, Regions
+from ....nodes import Points, Rect, Region, Regions
 
 Selection = Rect | Points | Regions
 

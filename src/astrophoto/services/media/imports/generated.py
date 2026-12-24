@@ -4,8 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from itertools import batched
 
-from ....core.config.media import MediaSettings
-from ....core.paths import validate_filename
+from ....core.config.system import RuntimeMediaSettings
+from ....core.filesystem.paths import validate_storage_filename
 from ....database.repositories.assets import update_operation
 from ....storage.media import AssetDirectoryStage, FileIdentity
 from ..decoding import MediaFacts
@@ -19,7 +19,7 @@ from .sources import _library_checks, _verify_library_source
 
 def stage_members(
     runtime: MediaRuntime,
-    settings: MediaSettings,
+    settings: RuntimeMediaSettings,
     operation_id: int,
     entries: list[_Entry],
     control: OperationControl,
@@ -34,7 +34,7 @@ def stage_members(
     def write(entry: _Entry):
         if entry.source_asset_id is not None:
             _verify_library_source(runtime, entry, checks)
-        filename = validate_filename(entry.stored_filename or entry.name)
+        filename = validate_storage_filename(entry.stored_filename or entry.name)
         staged, facts, conversion = prepare_file(
             runtime,
             entry,

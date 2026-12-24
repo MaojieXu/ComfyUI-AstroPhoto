@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import NodeContext
+from astrophoto.nodes import NodeContext
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.calibration import image_calibration
 from astrophoto_software.basic_nodes.nodes.calibration.image_calibration import calibrate

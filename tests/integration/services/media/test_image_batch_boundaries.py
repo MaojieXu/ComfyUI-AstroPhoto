@@ -9,7 +9,7 @@ from astropy.io import fits
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from astrophoto.core.config.media import MediaSettings
+from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import Asset, AssetOperationItem, ManagedFile
 from astrophoto.schemas.media import MediaImportInput, RetryImportInput
 from astrophoto.services.media.imports import commit, prepare, publish
@@ -22,7 +22,7 @@ from astrophoto.storage.media import publication, staging
 
 
 def schedule_images(make_media, tmp_path, names=("a", "b")):
-    media, runner = make_media(MediaSettings(import_checkpoint_files=2, conversion_workers=1))
+    media, runner = make_media(RuntimeMediaSettings(import_checkpoint_files=2, conversion_workers=1))
     folder = tmp_path / "input"
     folder.mkdir()
     paths = []

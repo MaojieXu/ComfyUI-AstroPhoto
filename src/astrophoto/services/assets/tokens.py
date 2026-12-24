@@ -10,9 +10,9 @@ from time import monotonic_ns
 
 from pydantic import MISSING
 
-from ...core.config.equipment import DELETE_CONFIRMATION_TTL_SECONDS
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.types import AssetPageKey
 from ...schemas.assets import AssetFilters, AssetQuery, OpaqueToken
 
@@ -57,7 +57,7 @@ class AssetTokens:
                 raise ValueError("invalid cursor")
             return AssetPageKey(sort_value, asset_id)
         except (ValueError, TypeError, json.JSONDecodeError):
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
 
     def list_cursor(self, query: AssetQuery, key: AssetPageKey | None, *, purpose: str = "list") -> str | None:
         if key is None:
@@ -74,7 +74,7 @@ class AssetTokens:
                 raise ValueError("invalid cursor")
             return value
         except (ValueError, TypeError, json.JSONDecodeError):
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
 
     def scoped_cursor(self, purpose: str, query: AssetFilters, key: int | None, extra: tuple[object, ...] = ()) -> str | None:
         if key is None:
@@ -91,4 +91,4 @@ class AssetTokens:
             if expires_at <= monotonic_ns():
                 raise ValueError("expired confirmation")
         except (ValueError, TypeError):
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "confirmation_invalid"}) from None
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "confirmation_invalid"}) from None

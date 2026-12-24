@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9]+$')][string]$CaseName)
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..\..\..\..\..").Path
-$work = Join-Path $root ".artifact\benchmark\image-$CaseName"
+$work = Join-Path $root ".artifact\performance\image-$CaseName"
 if (!(Test-Path -LiteralPath "$work\graph.jsonl") -or (Test-Path -LiteralPath "$work\stop-reopen")) {
     throw "Expected an existing run with no previous stop marker"
 }
@@ -23,7 +23,7 @@ try {
     }
     $watch.EnableRaisingEvents = $true
     $env:TMP = $env:TEMP = $temp.FullName
-    $proc = Start-Process -FilePath "..\..\.venv\Scripts\python.exe" -ArgumentList "src/astrophoto_software/siril/tests/performance/image_host.py .artifact/benchmark/image-$CaseName --reopen" -WindowStyle Hidden -PassThru -RedirectStandardError "$work\probe-stderr.log" -RedirectStandardOutput "$work\probe-stdout.log"
+    $proc = Start-Process -FilePath "..\..\.venv\Scripts\python.exe" -ArgumentList "src/astrophoto_software/siril/tests/performance/image_host.py `"$work`" --reopen" -WindowStyle Hidden -PassThru -RedirectStandardError "$work\probe-stderr.log" -RedirectStandardOutput "$work\probe-stdout.log"
     $env:TMP = $oldTmp
     $env:TEMP = $oldTemp
     $ready = $false

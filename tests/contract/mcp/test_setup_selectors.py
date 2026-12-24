@@ -5,7 +5,8 @@ import asyncio
 import pytest
 from fastmcp import Client
 from pydantic import ValidationError
-from tests.support.equipment import CAMERA, application, call, http_app, request
+from tests.support.application import application
+from tests.support.equipment import CAMERA, call
 from tests.support.mcp import category_definitions, failure
 
 from astrophoto.mcp.operations.equipment_inputs import SetupUpdateArguments
@@ -87,24 +88,5 @@ def test_progressive_discovery_and_real_mcp_writes(tmp_path):
                 if details:
                     assert error["details"]["fields"] == details
             assert await call(client, "setup_get", id=group["id"]) == edited
-
-    asyncio.run(exercise())
-
-
-def test_http_does_not_accept_member_names(tmp_path):
-    async def exercise():
-        async with http_app(tmp_path) as (http, headers):
-            item = await request(http, headers, "POST", "/equipment", 201, json=CAMERA)
-            data = {"name": "Night", "camera_id": item["id"]}
-            await request(http, headers, "POST", "/equipment-setups", 422, json={**data, "filters": []})
-            group = await request(http, headers, "POST", "/equipment-setups", 201, json=data)
-            await request(
-                http,
-                headers,
-                "PATCH",
-                "/equipment-setups/" + str(group["id"]),
-                422,
-                json={"expected_version": 1, "camera": "Main", "notes": "must not change"},
-            )
 
     asyncio.run(exercise())

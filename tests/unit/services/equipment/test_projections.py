@@ -2,8 +2,8 @@ from dataclasses import replace
 
 import pytest
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import Equipment, EquipmentSetup
 from astrophoto.database.repositories.equipment.setups import Member
 from astrophoto.database.repositories.equipment.usage import SetupReference
@@ -53,4 +53,4 @@ def test_details_keep_member_identity_and_current_status_without_changing_parent
 def test_invalid_stored_membership_cannot_be_advertised_as_available(rows):
     with pytest.raises(AstroPhotoError) as caught:
         setup_summary(EquipmentSetup(**PROFILE, id=S, name="Night"), rows)
-    assert caught.value.code is ErrorCode.DATABASE_INVALID
+    assert caught.value.code is ApplicationErrorCode.DATABASE_INVALID

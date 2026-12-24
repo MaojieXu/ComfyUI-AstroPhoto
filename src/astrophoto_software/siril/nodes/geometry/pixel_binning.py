@@ -1,6 +1,6 @@
 """Bin FITS images by averaging or summing square pixel blocks with Siril."""
 
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     Input,
     NodeContext,
@@ -13,7 +13,7 @@ from astrophoto.node_sdk import (
     Toggle,
 )
 
-from ...arguments import boolean_value, ranged_integer
+from ...adapter.arguments import boolean_value, ranged_integer
 
 IMAGE = Input.image("image", label=Text("Image", "图像"))
 RESULT = Output.image("result", label=Text("Result", "结果"))

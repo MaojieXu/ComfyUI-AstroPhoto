@@ -5,7 +5,7 @@ from math import isfinite
 import numpy as np
 from astropy.visualization import AsinhStretch
 
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     Input,
     NodeContext,

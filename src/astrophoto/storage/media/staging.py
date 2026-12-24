@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from ...core.paths import checked_path
+from ...core.filesystem.paths import resolve_checked_path
 from .identity import (
     CHUNK_SIZE,
     DirectoryIdentity,
@@ -107,7 +107,7 @@ def stage_copy(
     stage_identity: DirectoryIdentity | None = None,
 ) -> StagedFile:
     """Copy a caller-authorized source into an exclusive root-internal stage file."""
-    path = checked_path(source) if isinstance(source, Path) else None
+    path = resolve_checked_path(source) if isinstance(source, Path) else None
     before = regular_file(path) if path is not None else None
     if expected_source is not None and (before is None or identity_from_stat(before) != expected_source):
         raise ValueError("Source changed after preview")

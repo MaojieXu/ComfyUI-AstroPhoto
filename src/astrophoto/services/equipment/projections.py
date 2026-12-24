@@ -2,8 +2,8 @@
 
 from collections.abc import Sequence
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models import Equipment, EquipmentSetup
 from ...database.repositories.equipment.setups import Member
 from ...database.repositories.equipment.usage import SetupReference
@@ -44,10 +44,10 @@ def setup_summary(item: EquipmentSetup, members: Sequence[Member]) -> SetupSumma
     for member in members:
         group = names.setdefault(member.role, [])
         if member.equipment_type != member.role or member.position != len(group):
-            raise AstroPhotoError(ErrorCode.DATABASE_INVALID)
+            raise AstroPhotoError(ApplicationErrorCode.DATABASE_INVALID)
         group.append(member.name)
     if len(names.get("camera", [])) != 1 or len(names.get("primary_optics", [])) > 1:
-        raise AstroPhotoError(ErrorCode.DATABASE_INVALID)
+        raise AstroPhotoError(ApplicationErrorCode.DATABASE_INVALID)
     return SetupSummary(
         id=item.id,
         name=item.name,

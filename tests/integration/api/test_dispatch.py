@@ -1,3 +1,5 @@
+"""Exercise HTTP dispatch, cancellation and request budgets with a local host."""
+
 import asyncio
 import errno
 from contextlib import closing, contextmanager, nullcontext
@@ -12,16 +14,14 @@ from tests.support.http import Count, client_for
 
 from astrophoto.api.dependencies import Scope
 from astrophoto.api.middleware.security import AccessPolicy, CallerKind
-from astrophoto.api.request import read_json_body
+from astrophoto.api.request import HTTP_BODY_CHUNK_BYTES, read_json_body
 from astrophoto.api.router import BASE, JsonRoute, NativeRoute, register_routes
-from astrophoto.core.config.http import READ_CHUNK_BYTES
-from astrophoto.core.errors import AstroPhotoError
-from astrophoto.core.receipts import Committed
+from astrophoto.core.errors.exceptions import AstroPhotoError
+from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import ChangeScope, Database
-from astrophoto.database.schema import create_database
 from astrophoto.runtime import Runtime
 from astrophoto.schemas.common import InputModel
-from astrophoto.storage.runtime import StorageBinding
+from astrophoto.storage.library.runtime import StorageBinding
 
 
 class Value(InputModel):
@@ -145,16 +145,15 @@ def test_authorization_precedes_json_and_chunked_budget_precedes_action():
     asyncio.run(exercise())
 
 
-def test_http_write_is_not_replayed_after_committed_receipt_fails(tmp_path):
-    path = tmp_path / "service.db"
-    create_database(path, "instance")
+def test_http_write_is_not_replayed_after_committed_receipt_fails(database_path):
+    path = database_path
     changes = []
 
     def save(ctx, call):
         with ctx.storage.services.write() as tx:
             tx.session.execute(text("INSERT INTO samples(value) VALUES (:v)"), {"v": call.body.value})
             tx.changed(ChangeScope.LIBRARY)
-        return Committed({"count": "invalid"}, {"record_id": call.body.value})
+        return CommittedWriteReceipt({"count": "invalid"}, {"record_id": call.body.value})
 
     async def exercise(db):
         runtime = Runtime("runtime", True, lambda: nullcontext(StorageBinding("instance", db)))
@@ -178,7 +177,7 @@ def test_http_write_is_not_replayed_after_committed_receipt_fails(tmp_path):
             error = (await response.json())["error"]
             assert error["code"] == "WRITE_UNCONFIRMED" and error["details"] == {"record_id": 7}
 
-    with closing(Database(path, instance_id="instance", on_change=changes.append)) as db:
+    with closing(Database(path, instance_id="first", on_change=changes.append)) as db:
         with db.write() as tx:
             tx.session.execute(text("CREATE TABLE samples(value INTEGER)"))
         asyncio.run(exercise(db))
@@ -266,6 +265,7 @@ def test_cached_bodies_respect_route_budget_and_do_not_disappear():
 @pytest.mark.parametrize("known_length", [True, False])
 def test_body_budget_stops_before_consuming_oversized_buffer(known_length):
     async def exercise():
+        """Feed a single oversized buffer with or without a declared length."""
         protocol = Mock()
         protocol._reading_paused = False
         stream = StreamReader(protocol, limit=65536)
@@ -284,6 +284,6 @@ def test_body_budget_stops_before_consuming_oversized_buffer(known_length):
         if known_length:
             assert consumed == 0
         else:
-            assert budget < consumed <= budget + READ_CHUNK_BYTES
+            assert budget < consumed <= budget + HTTP_BODY_CHUNK_BYTES
 
     asyncio.run(exercise())

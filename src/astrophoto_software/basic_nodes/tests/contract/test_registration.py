@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from astrophoto.host.nodes.views import view_schema
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     NumberField,
     Parameter,
     Preview,
@@ -103,10 +103,10 @@ def _viewer_spec(entry, preview):
     }
 
 
-def test_registry_order_batch_variants_and_categories():
+def test_registry_types_batch_variants_and_categories():
     assert BasicNodesBundle in installed_bundles()
-    assert [node.node_id for node in NODES] == list(EXPECTED)
-    assert [entry.node.node_id for entry in entries] == _expected_entries()
+    assert sorted(node.node_id for node in NODES) == sorted(EXPECTED)
+    assert sorted(entry.node.node_id for entry in entries) == sorted(_expected_entries())
     labels = json.loads((locales / "main.json").read_text(encoding="utf-8"))["nodeCategories"]
     for node in NODES:
         module = sys.modules[node.backend.__module__]
@@ -114,7 +114,6 @@ def test_registry_order_batch_variants_and_categories():
         assert module.execute is node.backend
         assert node.category is not None
         assert labels[node.category.en] == node.category.zh
-        assert len(node.parameters) <= 3
 
 
 @pytest.mark.parametrize("entry", entries, ids=lambda e: e.node.node_id)

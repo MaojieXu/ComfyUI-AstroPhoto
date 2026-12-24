@@ -1,18 +1,23 @@
 """Run only the demo in a fresh benchmark directory, or reopen that copy."""
 
+import _thread
+import gc
 import json
 import os
 import runpy
 import shutil
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
+
+import sqlalchemy
 
 root = Path(__file__).resolve().parents[5]
 host = root.parents[1]
 work = Path(sys.argv[1]).resolve()
-if work.parent != root / ".artifact/benchmark" or not work.name.startswith("image-"):
+if work.parent != root / ".artifact/performance" or not work.name.startswith("image-"):
     raise ValueError("Choose a dedicated image-* benchmark directory")
 experiment = sys.argv[2:] in (["--atoms"], ["--control"], ["--tree"])
 port_pair = (18193, 18769) if experiment else (18189, 18766)
@@ -26,7 +31,7 @@ if reopen:
     if not (plugin / ".artifact/image-demo/.astrophoto").is_dir():
         raise ValueError("Missing demo copy")
 else:
-    work.mkdir()
+    work.mkdir(parents=True)
     plugin.mkdir(parents=True)
     shutil.copy(root / "__init__.py", plugin)
     for sub in ("src/astrophoto", "src/astrophoto_software", "js", "locales"):
@@ -53,10 +58,6 @@ names = set(
 names.update(
     "load_nodes install _probe recover_startup sync begin_upload finish_upload _summary _file_count_rows _resolve _lease _read_line _execute resolve _parse call_tool _call _call_tool _wait_for_receipt _process source_signature image_ref __init_unused".split()
 )
-import gc
-import threading
-import sqlalchemy
-import _thread
 
 
 def stop_on_request():

@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 import tifffile
 from astropy.io import fits
-from tests.integration.services.media.helpers import create_asset_file, create_two_frame_sequence
+from tests.support.media import create_asset_file, create_two_frame_sequence
 
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import Asset, ManagedFile
 from astrophoto.database.models.media_operations import AssetOperation, AssetOperationItem
 from astrophoto.schemas.media import HostPathsSource, RepairInput

@@ -11,14 +11,14 @@ from ..api.middleware.security import trusted_deployment
 from ..api.registry import build_routes
 from ..api.router import Route, register_routes
 from ..app import Application
-from ..core.config import load_config
-from ..core.config.mcp import MCP_HOST
+from ..core.config import load_runtime_settings
+from ..core.constants import DEFAULT_MCP_HOST
 from ..database.session import Database
 from ..mcp.discovery import Catalog
 from ..mcp.lifecycle import Listener
-from ..services.environment import Environment
+from ..services.environment.service import Environment
 from ..services.workflow import WorkflowBridge
-from ..storage.layout import StorageLayout
+from ..storage.library.layout import StorageLayout
 from .events import publish_activity, publish_change, publish_software
 
 _APPLICATION = web.AppKey("astrophoto.application", Application)
@@ -52,12 +52,22 @@ def install(host: web.Application, table: web.RouteTableDef, application: Applic
 
 
 def _production_catalog(app: Application[object]) -> Catalog:
-    # Domain import failures belong to the listener, not the HTTP application.
+    """Defer catalog imports to isolate listener failures from HTTP startup."""
     from ..mcp.registry import build_catalog
-
     from ..services import Services
 
     return build_catalog(cast(Application[Services], app))
+
+
+def _is_image_demo(home: Path) -> bool:
+    """Select only the isolated development copy, never a redirected directory."""
+    root = Path(__file__).resolve().parents[3]
+    expected = root / ".artifact/image-demo/.astrophoto"
+    if home != expected or not (root / "src/astrophoto_software/image_demo.py").is_file():
+        return False
+    if expected.resolve() != expected:
+        raise ValueError("Image demo requires a dedicated physical data directory")
+    return True
 
 
 def load_extension(
@@ -67,22 +77,20 @@ def load_extension(
     routes: Sequence[Route] = (),
     catalog: Callable[[Application[object]], Catalog] = _production_catalog,
 ) -> Application[object]:
+    """Load one configuration snapshot before registering services and routes."""
     from comfy.cli_args import args
-    from folder_paths import get_system_user_directory
     from server import PromptServer
 
-    server: PromptServer = getattr(PromptServer, "instance")
+    server: PromptServer = PromptServer.instance
     existing = server.app.get(_APPLICATION)
     if existing is not None:
         return cast(Application[object], existing)
     trusted = trusted_deployment(args.listen, multi_user=args.multi_user, enable_cors_header=args.enable_cors_header)
-    environment = (
-        Environment(Path(get_system_user_directory("astrophoto")) / "environment.json", load_config(), args.port)
-        if services is None
-        else None
-    )
+    environment = Environment(args.port) if services is None else None
+    settings = environment.manager.get_runtime_settings() if environment else load_runtime_settings()
     application = Application(
-        environment.settings if environment else load_config(),
+        settings,
+        image_demo=_is_image_demo(settings.data_home),
         environment=environment,
         trusted_local=trusted,
         services=services,
@@ -95,12 +103,16 @@ def load_extension(
             application.workflow = WorkflowBridge(server.send_sync, lambda sid: sid in server.sockets)
         # aiohttp runs startup callbacks before TCPSite binds the host socket.
         addresses = {address.strip().lower() for address in args.listen.split(",")}
-        reserved_port = args.port if addresses.intersection({MCP_HOST, "localhost"}) else None
+        reserved_port = args.port if addresses.intersection({DEFAULT_MCP_HOST, "localhost"}) else None
         application.listener = listener_factory(
             trusted_local=trusted,
             catalog_factory=partial(catalog, application),
             reserved_port=reserved_port,
-            **({"port": environment.startup.mcp_port} if environment and "mcp_port" not in environment.external else {}),
+            **(
+                {"port": environment.manager.startup_preference_values.mcp_port}
+                if environment and "mcp_port" not in environment.manager.external_process_overrides
+                else {}
+            ),
         )
         application.listener.on_activity = partial(publish_activity, server.send_sync, application.runtime.runtime_id)
     install(server.app, server.routes, application, build_routes(application, extra=routes))

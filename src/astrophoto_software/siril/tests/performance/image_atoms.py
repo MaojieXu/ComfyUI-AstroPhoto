@@ -16,7 +16,7 @@ matrix_source load_matrix execute_image publish receipt fingerprint_inputs _rend
 observe _observe encode_png post_prompt task_done put _start run _close _run_command begin_upload finish_upload
 _resolve _lease _execute resolve _parse call_tool _call _call_tool _process source_signature image_ref _apply_curve
 apply _open_verified _fits_storage_samples _read_array_data _get_raw_data readarray write_array read_array
-do_commit _prepare_impl _commit_impl _read_bytes _read _write _write_file run_blocking asset_node_source
+do_commit _prepare_impl _commit_impl _read_bytes _read _write _write_file run_blocking_work asset_node_source
 """.split()
 )
 SDK = set(
@@ -144,12 +144,14 @@ def trace(work: Path, worker=False):
 
 
 def attach(plugin, work):
+    """Attach image stage timings to the active probe."""
     import gc
+
     import sqlalchemy
     from sqlalchemy.engine import Engine
 
     # Instrument only the worker copy, never the installed SDK or the extension sources.
-    worker = plugin / "src/astrophoto_software/siril/image_worker.py"
+    worker = plugin / "src/astrophoto_software/siril/adapter/image_worker.py"
     assert worker.resolve().is_relative_to(work) and work.name.startswith("image-")
     source = worker.read_text(encoding="utf8")
     prelude = "import time as _timer\n_stamps = [_timer.perf_counter_ns()]\n"

@@ -10,8 +10,7 @@ export type { MediaType, FrameType, Role } from '@/api/media/mediaTypes'
 export type CalibrationState = 'calibrated' | 'uncalibrated' | 'undeclared'
 export type AssetSort = 'name' | 'captured' | 'created' | 'updated' | 'exposure_s' | 'gain' | 'temperature_c'
 
-export interface AssetImportContext {
-}
+export type AssetImportContext = Record<string, never>
 
 export interface AssetSummary {
   id: number

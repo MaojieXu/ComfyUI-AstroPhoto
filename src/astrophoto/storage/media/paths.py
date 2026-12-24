@@ -5,9 +5,9 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from ...core.paths import checked_path, safe_join, validate_filename, validate_path
+from ...core.filesystem.paths import join_storage_key, resolve_checked_path, validate_storage_filename, validate_storage_path
 from ...domain.assets import AssetMediaType
-from ..layout import StorageLayout
+from ..library.layout import StorageLayout
 
 _MEDIA_DIRECTORIES: dict[AssetMediaType, str] = {
     "image": "images",
@@ -18,7 +18,7 @@ _MAX_ASSET_ID = 9_007_199_254_740_991
 
 
 def check_directory(path: Path) -> None:
-    checked_path(path)
+    resolve_checked_path(path)
     if not path.is_dir():
         raise NotADirectoryError(path)
 
@@ -30,7 +30,7 @@ def key_parts(relative_key: str) -> tuple[str, ...]:
     if any(not part or part in (".", "..") for part in parts):
         raise ValueError("Invalid root-relative key")
     for part in parts:
-        validate_filename(part)
+        validate_storage_filename(part)
     return parts
 
 
@@ -70,17 +70,17 @@ class ManagedMediaFiles:
 
     def __init__(self, layout: StorageLayout) -> None:
         self.layout = layout
-        self.root = checked_path(layout.root)
+        self.root = resolve_checked_path(layout.root)
 
     def asset_directory(self, media_type: AssetMediaType, name: str) -> Path:
         directory = _MEDIA_DIRECTORIES.get(media_type)
         if directory is None:
             raise ValueError("Unsupported media type")
-        return self.root_path("storage", directory, validate_filename(name))
+        return self.root_path("storage", directory, validate_storage_filename(name))
 
     def asset_relative_key(self, media_type: AssetMediaType, name: str, filename: str) -> str:
-        validate_filename(filename)
-        return (Path("storage") / _MEDIA_DIRECTORIES[media_type] / validate_filename(name) / filename).as_posix()
+        validate_storage_filename(filename)
+        return (Path("storage") / _MEDIA_DIRECTORIES[media_type] / validate_storage_filename(name) / filename).as_posix()
 
     def asset_parent(self, media_type: AssetMediaType) -> Path:
         return self.root_path("storage", _MEDIA_DIRECTORIES[media_type])
@@ -94,13 +94,13 @@ class ManagedMediaFiles:
 
     @staticmethod
     def directory_name(requested: str, *, occupied: set[str]) -> str:
-        base = validate_filename(requested.strip())
+        base = validate_storage_filename(requested.strip())
         names = occupied
         if base.casefold() not in names:
             return base
         suffix = 2
         while True:
-            candidate = validate_filename(f"{base} ({suffix})")
+            candidate = validate_storage_filename(f"{base} ({suffix})")
             if candidate.casefold() not in names:
                 return candidate
             suffix += 1
@@ -112,35 +112,35 @@ class ManagedMediaFiles:
         target_extension: str | None = None,
         occupied: set[str] | frozenset[str] = frozenset(),
     ) -> str:
-        source_name = validate_filename(Path(original_filename).name)
+        source_name = validate_storage_filename(Path(original_filename).name)
         if target_extension is not None:
             if not target_extension.startswith(".") or len(target_extension) < 2:
                 raise ValueError("Expected a file extension")
             extension = target_extension.lower()
-            validate_filename("x" + extension)
+            validate_storage_filename("x" + extension)
             stem = Path(source_name).stem or source_name
         else:
             extension = Path(source_name).suffix
             stem = source_name[: -len(extension)] if extension else source_name
         names = occupied
-        candidate = validate_filename(stem + extension)
+        candidate = validate_storage_filename(stem + extension)
         if candidate.casefold() not in names:
             return candidate
         suffix = 2
         while True:
-            candidate = validate_filename(f"{stem} ({suffix}){extension}")
+            candidate = validate_storage_filename(f"{stem} ({suffix}){extension}")
             if candidate.casefold() not in names:
                 return candidate
             suffix += 1
 
     def root_path(self, *parts: str) -> Path:
-        return safe_join(self.root, "/".join(parts))
+        return join_storage_key(self.root, "/".join(parts))
 
     def managed_path(self, relative_key: str) -> Path:
         parts = key_parts(relative_key)
         if len(parts) != 4 or parts[0] != "storage" or parts[1] not in _MEDIA_DIRECTORIES.values():
             raise ValueError("Expected a managed media file key")
-        return safe_join(self.root, relative_key)
+        return join_storage_key(self.root, relative_key)
 
     def staging_path(self, relative_key: str) -> Path:
         parts = key_parts(relative_key)
@@ -152,15 +152,15 @@ class ManagedMediaFiles:
             raise ValueError("Operation staging key is not canonical")
         if len(parts) != 5:
             raise ValueError("Expected a staging file key")
-        return safe_join(self.root, relative_key)
+        return join_storage_key(self.root, relative_key)
 
     def asset_stage_path(self, relative_key: str) -> Path:
         parts = key_parts(relative_key)
         validate_asset_stage_parts(parts)
-        return safe_join(self.root, relative_key)
+        return join_storage_key(self.root, relative_key)
 
     def ensure_directory(self, path: Path) -> None:
-        path = validate_path(path)
+        path = validate_storage_path(path)
         if not within(path, self.root):
             raise ValueError("Directory is outside the storage root")
         relative = path.relative_to(self.root)
@@ -168,9 +168,9 @@ class ManagedMediaFiles:
             check_directory(path)
             return
         current = self.root
-        checked_path(current)
+        resolve_checked_path(current)
         for part in relative.parts:
-            current = current / validate_filename(part)
+            current = current / validate_storage_filename(part)
             try:
                 current.mkdir()
             except FileExistsError:

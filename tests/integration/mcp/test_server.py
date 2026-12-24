@@ -6,7 +6,7 @@ import httpx
 from fastmcp.server.mixins import transport
 from tests.support.listener import available_port, reserve
 
-from astrophoto.core.config import McpSettings
+from astrophoto.core.config import RuntimeMcpSettings
 from astrophoto.mcp import server
 from astrophoto.mcp.lifecycle import Listener
 
@@ -15,9 +15,6 @@ def test_invalid_guide_releases_socket_and_reloads(tmp_path, monkeypatch):
     source = server.GUIDE.read_bytes()
     path = tmp_path / "astrophoto-management" / "SKILL.md"
     path.parent.mkdir()
-    projects = tmp_path / "projects"
-    projects.mkdir()
-    (projects / "SKILL.md").write_bytes((server.GUIDE.parent.parent / "projects" / "SKILL.md").read_bytes())
     monkeypatch.setattr(server, "GUIDE", path)
     port = available_port()
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(port))
@@ -43,7 +40,7 @@ def test_invalid_guide_releases_socket_and_reloads(tmp_path, monkeypatch):
 
 def test_default_http_authority_in_memory():
     async def exercise():
-        embedded, lifespan = server.build(McpSettings(port=80, graceful_shutdown_seconds=9), lambda: None)
+        embedded, lifespan = server.build(RuntimeMcpSettings(port=80, graceful_shutdown_seconds=9), lambda: None)
         assert embedded.config.timeout_graceful_shutdown == 9
         async with lifespan, httpx.AsyncClient(transport=httpx.ASGITransport(app=embedded.boundary)) as client:
             for host in ("127.0.0.1", "127.0.0.1:80"):
@@ -103,7 +100,7 @@ def test_sdk_defaults_cannot_enable_debug_or_override_transport(monkeypatch):
     monkeypatch.setattr(transport, "create_streamable_http_app", capture)
 
     async def exercise():
-        embedded, lifespan = server.build(McpSettings(port=18766), lambda: None)
+        embedded, lifespan = server.build(RuntimeMcpSettings(port=18766), lambda: None)
         assert not embedded.boundary.app.debug
         assert calls[0]["json_response"] is False and calls[0]["session_idle_timeout"] == "auto"
         assert fastmcp.settings.debug and fastmcp.settings.json_response

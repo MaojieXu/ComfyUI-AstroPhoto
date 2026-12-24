@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from ...core.paths import checked_path, validate_filename
+from ...core.filesystem.paths import resolve_checked_path, validate_storage_filename
 from ...domain.assets import AssetMediaType
 from .directories import rename_directory_verified
 from .identity import (
@@ -62,7 +62,7 @@ def publish(
 ) -> PublishedFile:
     """Atomically publish a verified stage file without replacing an existing asset."""
     source = paths.staging_path(staged.relative_key)
-    destination = paths.asset_directory(media_type, asset_name) / validate_filename(stored_filename)
+    destination = paths.asset_directory(media_type, asset_name) / validate_storage_filename(stored_filename)
     if create_asset_directory:
         paths.ensure_directory(destination.parent)
     else:
@@ -94,7 +94,7 @@ def create_asset_stage(
 ) -> AssetDirectoryStage:
     validate_operation_id(operation_id)
     validate_index(unit_index)
-    validate_filename(asset_name)
+    validate_storage_filename(asset_name)
     if not parent_ready:
         paths.ensure_directory(paths.root_path("runtime", "staging", "operations", str(operation_id)))
     stage_key = stage_key or paths.new_asset_stage_key(operation_id, unit_index)
@@ -123,7 +123,7 @@ def add_staged_file(
     # The complete directory manifest is checked before atomic publication.
     source = paths.staging_path(staged.relative_key)
     identity = FileIdentity(**staged.fingerprint)
-    target = checked_path(directory / validate_filename(stored_filename))
+    target = resolve_checked_path(directory / validate_storage_filename(stored_filename))
     if target.exists():
         regular_file(target, single_link=True)
         raise FileExistsError(target.name)
@@ -187,7 +187,7 @@ def discard_asset_stage(
     verify_manifest(directory, expected_entries, expected_identity=stage.directory_identity)
     total = 0
     for name, identity in expected_entries.items():
-        path = checked_path(directory / validate_filename(name))
+        path = resolve_checked_path(directory / validate_storage_filename(name))
         total += identity.size_bytes
         unlink_owned_file(path, identity)
     directory.rmdir()
@@ -218,7 +218,7 @@ def discard_interrupted_asset_stage(
         raise ValueError("Unpublished Asset stage contains an unknown file")
     total = 0
     for name, identity in actual.items():
-        path = checked_path(directory / validate_filename(name))
+        path = resolve_checked_path(directory / validate_storage_filename(name))
         total += identity.size_bytes
         unlink_owned_file(path, identity)
     directory.rmdir()

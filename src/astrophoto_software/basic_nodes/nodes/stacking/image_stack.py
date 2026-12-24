@@ -5,7 +5,7 @@ from typing import cast
 
 import numpy as np
 
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Input,
     NodeContext,
     NodeDefinition,

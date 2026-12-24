@@ -3,9 +3,9 @@ from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
-from astrophoto.core.receipts import Committed
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
+from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import ChangeScope
 from astrophoto.database.models import Equipment, EquipmentSetup
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
@@ -13,8 +13,8 @@ from astrophoto.schemas.equipment_setup import SetupCreate, SetupListInput, Setu
 
 
 def test_replacement_loads_only_new_device_and_releases_previous_reference(devices, setups, kit):
-    original = setups.create(kit).result
-    other = devices.create(EquipmentCreate(name="Replacement", product_name="New", equipment_type="camera")).result
+    original = setups.create(kit).confirmed_write_result
+    other = devices.create(EquipmentCreate(name="Replacement", product_name="New", equipment_type="camera")).confirmed_write_result
     loaded = []
 
     def observe(session, instance):
@@ -23,7 +23,7 @@ def test_replacement_loads_only_new_device_and_releases_previous_reference(devic
 
     event.listen(Session, "loaded_as_persistent", observe)
     try:
-        changed = setups.update(original.id, SetupPatch(expected_version=1, camera_id=other.id)).result
+        changed = setups.update(original.id, SetupPatch(expected_version=1, camera_id=other.id)).confirmed_write_result
     finally:
         event.remove(Session, "loaded_as_persistent", observe)
     assert loaded == [other.id]
@@ -34,14 +34,14 @@ def test_replacement_loads_only_new_device_and_releases_previous_reference(devic
 
 def test_minimal_setup_and_same_configuration_have_independent_identities(devices, setups, camera, notifications):
     receipt = setups.create(SetupCreate(name=camera.name, camera_id=camera.id))
-    assert isinstance(receipt, Committed)
-    first = receipt.result
-    assert receipt.reference == {"resource_id": first.id}
+    assert isinstance(receipt, CommittedWriteReceipt)
+    first = receipt.confirmed_write_result
+    assert receipt.write_lookup_reference == {"resource_id": first.id}
     assert (first.status, first.row_version, first.has_capture_references) == ("active", 1, False)
     assert first.summary.primary_optics is None and first.availability.available
     assert [row.equipment.id for row in first.components] == [camera.id]
     assert notifications == [ChangeScope.EQUIPMENT]
-    second = setups.create(SetupCreate(name="Copy", camera_id=camera.id)).result
+    second = setups.create(SetupCreate(name="Copy", camera_id=camera.id)).confirmed_write_result
     assert first.id != second.id and first.components == second.components
     item = devices.get(camera.id)
     assert not item.type_change_allowed
@@ -50,16 +50,16 @@ def test_minimal_setup_and_same_configuration_have_independent_identities(device
 
 
 def test_inactive_name_is_reserved_and_conflicting_rename_preserves_members(setups, kit, notifications):
-    first = setups.create(kit).result
+    first = setups.create(kit).confirmed_write_result
     setups.update(first.id, SetupPatch(expected_version=1, status="inactive"))
-    other = setups.create(kit.model_copy(update={"name": "Other"})).result
+    other = setups.create(kit.model_copy(update={"name": "Other"})).confirmed_write_result
     notifications.clear()
     with pytest.raises(AstroPhotoError) as creating:
         setups.create(kit.model_copy(update={"name": "NIGHT"}))
     with pytest.raises(AstroPhotoError) as editing:
         setups.update(other.id, SetupPatch(expected_version=1, name=" night ", filter_ids=[]))
     for error in (creating, editing):
-        assert error.value.code is ErrorCode.EQUIPMENT_CONFLICT
+        assert error.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
         assert error.value.details == {"reason": "name_taken"}
     assert setups.get(other.id) == other and not notifications
 
@@ -75,18 +75,18 @@ def test_invalid_member_prevents_insert_and_partial_updates(setups, kit, notific
     with pytest.raises(AstroPhotoError) as creating:
         setups.create(SetupCreate.model_validate({**kit.model_dump(), **fields}))
     assert setups.list(SetupListInput()).total == 0 and not notifications
-    original = setups.create(kit).result
+    original = setups.create(kit).confirmed_write_result
     notifications.clear()
     with pytest.raises(AstroPhotoError) as editing:
         setups.update(original.id, SetupPatch(expected_version=1, notes="Rejected", **fields))
     for error in (creating, editing):
-        assert error.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED
+        assert error.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
         assert error.value.details == {"fields": {field: reason}}
     assert setups.get(original.id) == original and not notifications
 
 
 def test_multi_role_patch_round_trip_and_usage_release(devices, setups, kit, notifications):
-    original = setups.create(kit).result
+    original = setups.create(kit).confirmed_write_result
     assert original.summary.accessories == ["A", "B"]
     assert [c.role for c in original.components] == [
         "camera",
@@ -111,8 +111,8 @@ def test_multi_role_patch_round_trip_and_usage_release(devices, setups, kit, not
             other_ids=kit.other_ids[::-1],
         ),
     )
-    saved = receipt.result
-    assert receipt.reference == {"resource_id": original.id}
+    saved = receipt.confirmed_write_result
+    assert receipt.write_lookup_reference == {"resource_id": original.id}
     assert saved == setups.get(original.id)
     assert saved.row_version == 2 and saved.name == "New" and saved.notes == "Site"
     assert saved.summary.primary_optics is None and saved.summary.filters == []
@@ -124,28 +124,30 @@ def test_multi_role_patch_round_trip_and_usage_release(devices, setups, kit, not
 
 
 def test_only_ordered_roles_change_version_and_stale_equal_write_fails(setups, kit, notifications):
-    original = setups.create(kit).result
+    original = setups.create(kit).confirmed_write_result
     notifications.clear()
     equal = SetupPatch(expected_version=1, name=kit.name, filter_ids=kit.filter_ids[::-1], other_ids=kit.other_ids[::-1])
     assert setups.update(original.id, equal) == original
     assert setups.get(original.id) == original and not notifications
     reorder = SetupPatch(expected_version=1, optical_accessory_ids=kit.optical_accessory_ids[::-1])
-    saved = setups.update(original.id, reorder).result
+    saved = setups.update(original.id, reorder).confirmed_write_result
     assert saved.row_version == 2 and saved.summary.accessories == ["B", "A"]
     with pytest.raises(AstroPhotoError) as caught:
         setups.update(original.id, reorder)
-    assert caught.value.code is ErrorCode.REVISION_CONFLICT
+    assert caught.value.code is ApplicationErrorCode.REVISION_CONFLICT
     assert setups.get(original.id) == saved and notifications == [ChangeScope.EQUIPMENT]
 
 
 @pytest.mark.parametrize("role", ["camera", "primary_optics", "optical_accessory"])
 def test_used_core_requires_explicit_new_setup_and_preserves_original(role, setups, devices, kit, mark_used, notifications):
-    original = setups.create(kit).result
+    original = setups.create(kit).confirmed_write_result
     mark_used(original.id, model=EquipmentSetup)
     before = setups.get(original.id)
     assert before.has_capture_references
     if role == "camera":
-        fields = {"camera_id": devices.create(EquipmentCreate(name="New", product_name="New", equipment_type="camera")).result.id}
+        fields = {
+            "camera_id": devices.create(EquipmentCreate(name="New", product_name="New", equipment_type="camera")).confirmed_write_result.id
+        }
     elif role == "primary_optics":
         fields = {"primary_optics_id": None}
     else:
@@ -153,35 +155,35 @@ def test_used_core_requires_explicit_new_setup_and_preserves_original(role, setu
     notifications.clear()
     with pytest.raises(AstroPhotoError) as caught:
         setups.update(original.id, SetupPatch(expected_version=1, notes="Rejected", **fields))
-    assert caught.value.code is ErrorCode.REVISION_CONFLICT and caught.value.details == {"reason": "save_as_required"}
+    assert caught.value.code is ApplicationErrorCode.REVISION_CONFLICT and caught.value.details == {"reason": "save_as_required"}
     assert not notifications
-    copy = setups.create(kit.model_copy(update={"name": "Copy", **fields})).result
+    copy = setups.create(kit.model_copy(update={"name": "Copy", **fields})).confirmed_write_result
     assert copy.id != original.id and not copy.has_capture_references and copy.row_version == 1
     assert setups.get(original.id) == before
 
 
 def test_history_allows_metadata_status_and_optional_roles(setups, kit, mark_used):
-    key = setups.create(kit).result.id
+    key = setups.create(kit).confirmed_write_result.id
     mark_used(key, model=EquipmentSetup)
     result = setups.update(
         key, SetupPatch(expected_version=1, status="inactive", name="Edited", notes="Site", filter_ids=[], other_ids=[])
-    ).result
+    ).confirmed_write_result
     assert result.row_version == 2 and result.has_capture_references
     assert result.summary.filters == result.summary.others == []
     assert result.notes == "Site" and result.name == "Edited" and result.status == "inactive"
 
 
 def test_inactive_members_may_remain_but_cannot_be_added_or_copied(setups, devices, kit):
-    first = setups.create(kit).result
+    first = setups.create(kit).confirmed_write_result
     for key in (kit.camera_id, kit.filter_ids[1]):
         devices.update(key, EquipmentPatch(expected_version=1, status="inactive"))
-    retained = setups.update(first.id, SetupPatch(expected_version=1, notes="Keep")).result
+    retained = setups.update(first.id, SetupPatch(expected_version=1, notes="Keep")).confirmed_write_result
     assert retained.summary.filters == ["Ha", "SII"]
     for filters in (kit.filter_ids, kit.filter_ids[:1]):
         with pytest.raises(AstroPhotoError) as caught:
             setups.create(kit.model_copy(update={"name": "Copy", "filter_ids": filters}))
         assert caught.value.details == {"reason": "inactive_member"}
-    removed = setups.update(first.id, SetupPatch(expected_version=2, filter_ids=kit.filter_ids[:1])).result
+    removed = setups.update(first.id, SetupPatch(expected_version=2, filter_ids=kit.filter_ids[:1])).confirmed_write_result
     with pytest.raises(AstroPhotoError) as caught:
         setups.update(first.id, SetupPatch(expected_version=3, filter_ids=kit.filter_ids))
     assert caught.value.details == {"reason": "inactive_member"}
@@ -189,7 +191,7 @@ def test_inactive_members_may_remain_but_cannot_be_added_or_copied(setups, devic
 
 
 def test_current_availability_and_parent_status_are_independent(setups, devices, kit):
-    group = setups.create(kit).result
+    group = setups.create(kit).confirmed_write_result
     core = [kit.camera_id, kit.primary_optics_id, kit.optical_accessory_ids[1]]
     for key in [*core, kit.filter_ids[0], kit.other_ids[0]]:
         devices.update(key, EquipmentPatch(expected_version=1, status="inactive"))
@@ -199,7 +201,7 @@ def test_current_availability_and_parent_status_are_independent(setups, devices,
     assert [item.equipment_id for item in blocked.availability.warnings] == [kit.filter_ids[0], kit.other_ids[0]]
     setups.update(group.id, SetupPatch(expected_version=1, status="inactive"))
     devices.update(core[0], EquipmentPatch(expected_version=2, status="active"))
-    restored = setups.update(group.id, SetupPatch(expected_version=2, status="active")).result
+    restored = setups.update(group.id, SetupPatch(expected_version=2, status="active")).confirmed_write_result
     assert [item.equipment_id for item in restored.availability.blockers] == core[1:]
     for key in core[1:]:
         devices.update(key, EquipmentPatch(expected_version=2, status="active"))
@@ -207,16 +209,17 @@ def test_current_availability_and_parent_status_are_independent(setups, devices,
     assert current.row_version == 3 and current.availability.available and len(current.availability.warnings) == 2
 
 
-def test_member_write_failure_rolls_back_already_flushed_parent_and_links(database, setups, kit, notifications):
-    before = setups.create(kit).result
-    with database.write() as tx:
-        tx.session.connection().exec_driver_sql("""
-            CREATE TRIGGER fail_second_accessory BEFORE INSERT ON equipment_setup_members
-            WHEN NEW.role = 'optical_accessory' AND NEW.position = 1
-            BEGIN SELECT RAISE(ABORT, 'injected failure'); END
-        """)
+def test_member_write_failure_rolls_back_already_flushed_parent_and_links(empty_database, pg_server, setups, kit, notifications):
+    """Fail the second replacement insert without invalidating the original rows."""
+    before = setups.create(kit).confirmed_write_result
+    server, credentials = pg_server
+    with server.connect(credentials.admin, admin=True, database=empty_database.database) as connection:
+        connection.execute(
+            "ALTER TABLE equipment_setup_members ADD CONSTRAINT fail_second_accessory "
+            "CHECK (role <> 'optical_accessory' OR position <> 1) NOT VALID"
+        )
     notifications.clear()
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError, match="fail_second_accessory"):
         setups.update(
             before.id, SetupPatch(expected_version=1, name="Rollback", filter_ids=[], optical_accessory_ids=kit.optical_accessory_ids[::-1])
         )

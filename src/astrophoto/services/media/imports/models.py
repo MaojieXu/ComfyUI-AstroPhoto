@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
-from ....core.config.media import MediaSettings
+from ....core.config.system import RuntimeMediaSettings
 from ....domain.assets import AssetOrigin
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
@@ -50,7 +50,7 @@ class _Entry:
 
 @dataclass(frozen=True, slots=True)
 class _Plan:
-    settings: MediaSettings
+    settings: RuntimeMediaSettings
     preview_id: str
     caller_scope: OperationCallerScope
     created_at: datetime

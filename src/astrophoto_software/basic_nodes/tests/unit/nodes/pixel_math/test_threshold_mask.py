@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from astrophoto.node_sdk import NodeContext, NumberField, Toggle
+from astrophoto.nodes import NodeContext, NumberField, Toggle
 from astrophoto_software.basic_nodes.nodes.pixel_math.threshold_mask import (
     IMAGE,
     INVERT,

@@ -12,7 +12,7 @@ from tests.support.probe_adapters import probe_catalog
 
 from astrophoto.app import Application
 from astrophoto.core import concurrency
-from astrophoto.core.config import AppSettings, McpSettings
+from astrophoto.core.config import RuntimeAppSettings, RuntimeMcpSettings
 from astrophoto.mcp import server
 from astrophoto.mcp.lifecycle import Listener
 
@@ -104,7 +104,7 @@ def test_abnormal_listener_exit_withdraws_address(listener, monkeypatch, port):
 
 def test_shutdown_does_not_repeat_uvicorn_drain_after_timeout(monkeypatch):
     async def exercise():
-        embedded = server.EmbeddedServer(None, McpSettings(port=18766), lambda: None)
+        embedded = server.EmbeddedServer(None, RuntimeMcpSettings(port=18766), lambda: None)
         socket_server = await asyncio.start_server(lambda reader, writer: writer.close(), "127.0.0.1", 0)
         embedded.servers = [socket_server]
 
@@ -161,7 +161,7 @@ def test_closing_boundary_refuses_new_http_even_before_socket_closes():
         async def unexpected(scope, receive, send):
             pytest.fail("Late request entered MCP")
 
-        embedded = server.EmbeddedServer(unexpected, McpSettings(port=18766), lambda: None)
+        embedded = server.EmbeddedServer(unexpected, RuntimeMcpSettings(port=18766), lambda: None)
         embedded.stop_accepting()
         transport = httpx.ASGITransport(app=embedded.boundary)
         async with httpx.AsyncClient(transport=transport) as client:
@@ -173,7 +173,7 @@ def test_closing_boundary_refuses_new_http_even_before_socket_closes():
 def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path, monkeypatch):
     entered, release, finished = Event(), Event(), Event()
     logger = Mock()
-    monkeypatch.setattr(concurrency, "get_logger", lambda _: logger)
+    monkeypatch.setattr(concurrency, "get_module_logger", lambda _: logger)
 
     def blocked(self):
         entered.set()
@@ -186,7 +186,7 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
     monkeypatch.setattr(Probe, "get", blocked)
 
     async def exercise():
-        settings = AppSettings(data_home=tmp_path)
+        settings = RuntimeAppSettings(data_home=tmp_path)
         app = Application(settings, trusted_local=True, services=Probe)
         await app.start()
         identity = app.storage.instance_id

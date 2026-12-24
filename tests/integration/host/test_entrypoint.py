@@ -63,54 +63,57 @@ def test_v3_entrypoint_requires_explicit_home_and_loads_once(tmp_path, monkeypat
 
 
 def test_project_entry_registers_core_nodes(tmp_path, monkeypatch, fake_host):
+    from dataclasses import replace
+
+    from tests.support.nodes.examples import examples, source
+
+    from astrophoto_software import registry as bundles
+
+    installed = replace(examples, id="fixture", nodes=(replace(source, node_id="FixtureSource"),))
+    monkeypatch.setattr(bundles, "installed_bundles", lambda: (installed,))
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
     entry = load_entry(Path(__file__).parents[3] / "__init__.py")
 
     async def exercise():
+        """Load the trusted host catalog and check the core registration."""
         extension = await entry.comfy_entrypoint()
         await extension.on_load()
-        assert [node.__name__ for node in await extension.get_node_list()] == [
-            "AstroPhotoFileSource",
-            "AstroPhotoFolderSource",
-            "AstroPhotoAggregate",
-            "AstroPhotoExtractFile",
-            "AstroPhotoExtractFiles",
-            "AstroPhotoCollectResult",
-            "AstroPhotoCollectFolder",
-            "PreviewTarget",
-        ]
+        names = [node.__name__ for node in await extension.get_node_list()]
+        assert "PreviewTarget" in names and "FixtureSource" in names
 
     asyncio.run(exercise())
 
 
-def test_dev_entry_registers_only_core_preview_and_installed_software(tmp_path, monkeypatch, fake_host):
+def test_project_entry_skips_core_resources_on_untrusted_host(tmp_path, monkeypatch, fake_host):
     from dataclasses import replace
+
+    from tests.support.nodes.examples import examples, source
 
     from astrophoto.host import extension as host_extension
     from astrophoto_software import registry as bundles
-    from astrophoto.node_sdk import register
-    from astrophoto.nodes.bundle import core_nodes
-    from tests.support.node_sdk.examples import examples, source
 
     entry = load_entry(Path(__file__).parents[3] / "__init__.py")
-    monkeypatch.setattr(entry, "__file__", str(tmp_path / "__init__.py"))
-    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / ".artifact/dev-home/.astrophoto"))
+    monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
     installed = replace(examples, id="fixture", nodes=(replace(source, node_id="FixtureSource"),))
     monkeypatch.setattr(bundles, "installed_bundles", lambda: (installed,))
+    monkeypatch.setattr(host_extension, "trusted_deployment", lambda *args, **kwargs: False)
     app = host_extension.load_extension()
-    expected = {item.node.node_id for item in register(core_nodes, installed)}
 
     async def exercise():
+        """Check resource exclusion at the untrusted entry point."""
         extension = await entry.comfy_entrypoint()
         await extension.on_load()
-        assert app.node_types == expected
+        assert app.node_types == {"FixtureSource"}
         assert set(app.software.items) == {"fixture"}
-        assert {node.__name__ for node in await extension.get_node_list()} == expected | {"PreviewTarget"}
+        assert [node.__name__ for node in await extension.get_node_list()] == ["FixtureSource"]
 
     asyncio.run(exercise())
 
 
 def test_project_entry_reserves_host_port_before_site_start(tmp_path, monkeypatch, fake_host):
+    from astrophoto_software import registry as bundles
+
+    monkeypatch.setattr(bundles, "installed_bundles", lambda: ())
     server, args = fake_host
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(args.port))

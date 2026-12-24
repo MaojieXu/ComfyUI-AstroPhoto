@@ -163,58 +163,6 @@
       }
     }
   },
-  "AstroPhotoSirilAutoStretch": {
-    "display_name": "Siril 自动拉伸",
-    "description": "使用已配置的 Siril CLI 自动拉伸 FITS 图像。",
-    "inputs": {
-      "image": {
-        "name": "图像"
-      },
-      "shadowsclip": {
-        "name": "暗部截断",
-        "tooltip": "从主直方图峰值起按 sigma 单位计算的暗部截断点。"
-      },
-      "targetbg": {
-        "name": "目标背景",
-        "tooltip": "拉伸后的目标背景亮度。"
-      },
-      "linked": {
-        "name": "联动通道",
-        "tooltip": "所有颜色通道使用相同的拉伸参数。"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "结果"
-      }
-    }
-  },
-  "AstroPhotoSirilAutoStretchBatch": {
-    "display_name": "批量Siril 自动拉伸",
-    "description": "使用已配置的 Siril CLI 自动拉伸 FITS 图像。",
-    "inputs": {
-      "image": {
-        "name": "图像"
-      },
-      "shadowsclip": {
-        "name": "暗部截断",
-        "tooltip": "从主直方图峰值起按 sigma 单位计算的暗部截断点。"
-      },
-      "targetbg": {
-        "name": "目标背景",
-        "tooltip": "拉伸后的目标背景亮度。"
-      },
-      "linked": {
-        "name": "联动通道",
-        "tooltip": "所有颜色通道使用相同的拉伸参数。"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "结果"
-      }
-    }
-  },
   "AstroPhotoImageCalibrationV2": {
     "display_name": "图像校准",
     "description": "使用可选偏置场、暗场、平场暗场及中位数归一化主平场校准亮场，或从平场中扣除偏置场/平场暗场。",
@@ -1670,27 +1618,27 @@
   },
   "AstroPhotoSirilImageAutoStretch": {
     "display_name": "Siril 自动拉伸",
-    "description": "使用 Siril 自动拉伸全分辨率图像。",
+    "description": "根据图像的亮度分布自动设置黑场和中间调，使线性图像中的微弱结构更容易辨认。拉伸会改变传给下游节点的像素值。预览默认不再额外拉伸。",
     "inputs": {
       "image": {
         "name": "图像"
       },
       "shadowsclip": {
         "name": "暗部截断",
-        "tooltip": "从主直方图峰值起按 sigma 单位计算的暗部截断点。"
+        "tooltip": "以直方图主峰为参考，用标准差（σ）表示黑场偏移。负值表示黑场位于主峰的暗侧。增大数值会提高截断阈值，更多低亮度像素可能变成纯黑。星系外围、暗淡星云和背景噪声可能处在相近的亮度范围，单靠截断很难把它们分开。"
       },
       "targetbg": {
         "name": "目标背景",
-        "tooltip": "拉伸后的目标背景亮度。"
+        "tooltip": "用 0 到 1 的归一化亮度指定背景目标。Siril 据此调整中间调映射。该值表示背景的亮度目标，不代表整幅图像的平均亮度。提高目标值可让暗淡星云和星系光晕更容易辨认，同时也会显露背景梯度、噪声和校准残差。降低目标值可突出亮部，但微弱结构会更难看清。"
       },
       "linked": {
         "name": "联动通道",
-        "tooltip": "所有颜色通道使用相同的拉伸参数。"
+        "tooltip": "联动拉伸让红、绿、蓝通道使用同一变换，有助于维持已有的色彩平衡。关闭后，Siril 根据各通道自身的亮度分布分别计算拉伸曲线，可能减轻可见的背景偏色，也可能改变恒星和星云的颜色。独立拉伸不能替代颜色校准。单通道灰度图没有需要联动的其他颜色通道。"
       }
     },
     "outputs": {
       "0": {
-        "name": "结果"
+        "name": "拉伸结果"
       }
     }
   }

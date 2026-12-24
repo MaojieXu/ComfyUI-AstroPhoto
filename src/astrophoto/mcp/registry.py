@@ -3,8 +3,8 @@
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Protocol
 
-from .discovery import Catalog, Operation
 from ..schemas.common import InputModel
+from .discovery import Catalog, Operation
 
 if TYPE_CHECKING:
     from ..app import Application

@@ -4,12 +4,12 @@ import pytest
 from tests.support.mcp import sample_operation
 
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
+from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp.registry import assemble
 
 
 def test_explicit_domains_validate_ownership_without_opening_storage(tmp_path):
-    app = Application(AppSettings(data_home=tmp_path), trusted_local=True)
+    app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True)
 
     def domain(key, owner):
         return SimpleNamespace(CATEGORY=key, DESCRIPTION=key, operations=lambda app: (sample_operation(f"{key}_get", owner),))

@@ -4,7 +4,7 @@ from threading import Event
 
 import pytest
 
-from astrophoto.core.concurrency import run_blocking
+from astrophoto.core.concurrency import run_blocking_work
 
 
 def test_loop_shutdown_waits_for_actual_worker():
@@ -20,7 +20,7 @@ def test_loop_shutdown_waits_for_actual_worker():
     async def exercise():
         request.set("active")
         baseline = asyncio.all_tasks()
-        waiter = asyncio.create_task(run_blocking(work))
+        waiter = asyncio.create_task(run_blocking_work(work))
         try:
             assert await asyncio.to_thread(entered.wait, 3)
             for task in asyncio.all_tasks() - baseline:

@@ -83,7 +83,8 @@ def run(context: ScenarioContext) -> None:
                 )
                 phases: dict[str, float] = {"logical_bytes": size, "expected_sha256": expected_digest}
 
-                def operation():
+                def operation(*, label=label, phases=phases, source=source, target=target, trial=trial):
+                    """Run the storage I/O operation with the current case's inputs."""
                     profiler = trial.profiler
                     if label.startswith("write-"):
                         with target.open("xb") as stream:
@@ -128,7 +129,8 @@ def run(context: ScenarioContext) -> None:
                     phases["observed_sha256"] = digest.hexdigest()
                     return target
 
-                def validate(path: Path) -> None:
+                def validate(path: Path, *, label=label, phases=phases) -> None:
+                    """Check the expected storage I/O outcome for this iteration."""
                     if label in {"write-nosync", "write-fsync", "copy-fsync"}:
                         assert path.stat().st_size == size
                         assert _digest(path) == expected_digest

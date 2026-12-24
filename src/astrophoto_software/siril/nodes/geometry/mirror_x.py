@@ -1,6 +1,6 @@
 """Flip FITS images about the horizontal axis with Siril."""
 
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     Input,
     NodeContext,

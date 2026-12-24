@@ -1,8 +1,8 @@
 """Explicit Siril node catalog. Importing it never launches the CLI."""
 
-from astrophoto.node_sdk import ExternalProgram, SoftwareBundle, Text
+from astrophoto.nodes import ExternalProgram, SoftwareBundle, Text
 
-from . import driver, session
+from .adapter import driver, session
 from .registry import NODES
 
 SirilBundle = SoftwareBundle(

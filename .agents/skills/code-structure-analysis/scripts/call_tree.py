@@ -1,4 +1,4 @@
-"""Render exact source spans and conservative static edges."""
+"""Render call relationships and non-line AST metrics without writing reports."""
 
 import argparse
 import json
@@ -7,36 +7,44 @@ import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from inventory import OUT, ROOT, read, save, verify
+import inventory
 
 
 def graph(files):
     """Index function definitions and module-level calls, including template sites."""
     nodes, children = {}, defaultdict(list)
     for path, row in files.items():
-        for f in row["functions"]:
-            nodes[f["id"]] = dict(f, path=path)
-            children[f["parent"]].append(f["id"])
-        if row["top"]:
+        for function in row["functions"]:
+            nodes[function["id"]] = dict(function, path=path)
+            children[function["parent"]].append(function["id"])
+        if row.get("top"):
             key = path + ":<module>"
-            nodes[key] = dict(id=key, path=path, name="<module/template>", start=0, end=-1, length=0, self_length=0, calls=row["top"])
+            nodes[key] = dict(
+                id=key,
+                path=path,
+                name="<module/template>",
+                start=0,
+                end=-1,
+                calls=row["top"],
+                module=True,
+            )
     return nodes, children
 
 
 def adjacency(nodes, children, mode, direction):
     """Build only the requested orientation and keep original call locations."""
     links = defaultdict(lambda: defaultdict(list))
-    for key, f in nodes.items():
+    for key, function in nodes.items():
         if mode == "definition":
             for target in children[key]:
                 links[key][target].append(nodes[target]["start"])
             continue
-        for c in f["calls"]:
-            dest = c.get("target")
-            if not dest or (mode == "file" and nodes[dest]["path"] != f["path"]):
+        for call in function["calls"]:
+            dest = call.get("target")
+            if not dest or (mode == "file" and nodes[dest]["path"] != function["path"]):
                 continue
             source, target = (key, dest) if direction == "down" else (dest, key)
-            links[source][target].append(c["line"])
+            links[source][target].append(call["line"])
     return links
 
 
@@ -52,108 +60,113 @@ def closure(links, roots):
     return seen
 
 
-def length(nodes, keys):
-    """Merge physical source ranges independently in each file."""
-    spans = defaultdict(set)
-    for key in keys:
-        f = nodes[key]
-        spans[f["path"]].update(range(f["start"], f["end"] + 1))
-    return sum(map(len, spans.values()))
-
-
-def boundaries(f, nodes, mode, kinds, details):
+def boundaries(function, nodes, mode, kinds, details):
     """Fold library calls without hiding unresolved or out-of-scope sites."""
     groups = Counter()
-    for c in f["calls"]:
-        kind = c["kind"]
+    for call in function["calls"]:
+        kind = call["kind"]
         kinds[kind] += 1
-        dest = c.get("target")
+        dest = call.get("target")
         if dest:
-            if mode == "file" and nodes[dest]["path"] != f["path"]:
-                groups[f"{c['name']} [{nodes[dest]['path']}]"] += 1
+            if mode == "file" and nodes[dest]["path"] != function["path"]:
+                groups[f"{call['name']} [{nodes[dest]['path']}]"] += 1
         elif details or kind == "unresolved":
-            groups[f"L{c['line']} {c['name']} [{kind}]"] += 1
+            groups[f"L{call['line']} {call['name']} [{kind}]"] += 1
         else:
             groups[f"[{kind}]"] += 1
-    return [label + (f" x{n}" if n > 1 else "") for label, n in groups.items()]
+    return [label + (f" x{count}" if count > 1 else "") for label, count in groups.items()]
+
+
+def label(function, indent, sites):
+    """Format one symbol with non-line complexity metrics and call locations."""
+    if function.get("module"):
+        text = f"{indent}{function['path']} <module/template>"
+    else:
+        text = (
+            f"{indent}{function['path']}:{function['start']}-{function['end']} -> {function['name']} "
+            f"params={function['params']} depth={function['depth']} children={function['children']} "
+            f"named={function['named_children']} fanout={function['fanout']} calls={function['call_sites']}"
+        )
+    if sites:
+        text += f" x{len(sites)} L" + ",".join(map(str, sites))
+    return text
 
 
 def tree(nodes, children, roots, mode, direction="down", details=False):
-    """Render one direction. Each node total is independent of display order."""
+    """Render one call direction and return its reachable symbols."""
+    if direction not in {"down", "up"}:
+        raise ValueError("tree direction must be down or up")
     links = adjacency(nodes, children, mode, direction)
     seen, active = set(), set()
-    kinds, output, totals = Counter(), [], {}
+    kinds, output = Counter(), []
     stack = [(key, 0, None) for key, _ in reversed(roots)]
     while stack:
         key, depth, sites = stack.pop()
         if depth < 0:
             active.remove(key)
             continue
-        f = nodes[key]
+        function = nodes[key]
         indent = "  " * depth
-        if key not in totals:
-            totals[key] = length(nodes, closure(links, [key]))
-        label = (
-            f"{indent}{f['path']}:{f['start']}-{f['end']} -> {f['name']} length={f['length']} self={f['self_length']} total={totals[key]}"
-        )
-        if not f["length"]:
-            label = f"{indent}{f['path']} <module/template> total={totals[key]}"
-        if sites:
-            label += f" x{len(sites)} L" + ",".join(map(str, sites))
+        text = label(function, indent, sites)
         if key in seen:
-            output.append(label + (" [cycle]" if key in active else " [reference]"))
+            output.append(text + (" [cycle]" if key in active else " [reference]"))
             continue
-        output.append(label)
-        if f["length"]:
-            output.append(indent + "  doc: " + (f.get("doc") or "[missing]"))
+        output.append(text)
+        if not function.get("module") and function.get("doc"):
+            output.append(indent + "  doc: " + function["doc"])
         seen.add(key)
         active.add(key)
         stack.append((key, -1, None))
         if mode != "definition" and direction == "down":
-            output.extend(indent + "  " + line for line in boundaries(f, nodes, mode, kinds, details))
+            output.extend(indent + "  " + line for line in boundaries(function, nodes, mode, kinds, details))
         for target, positions in reversed(list(links[key].items())):
             if direction == "up":
                 kinds["project"] += len(positions)
             stack.append((target, depth + 1, positions))
     return dict(
-        reachable_length=length(nodes, seen),
-        functions=sum(bool(nodes[k]["length"]) for k in seen),
+        reached=seen,
+        functions=sum(not nodes[key].get("module") for key in seen),
         calls=dict(kinds),
         resolved=kinds["project"],
         sites=sum(kinds.values()),
         lines=output,
-        totals=totals,
     )
 
 
-def codegraph(f, direction):
-    """Keep index hints separate from verified AST totals."""
+def codegraph(function, direction):
+    """Keep index hints separate from verified static AST results."""
     operation = "callers" if direction == "up" else "callees"
-    exe = shutil.which("codegraph")
-    if not exe or not (ROOT / ".codegraph").is_dir():
+    executable = shutil.which("codegraph")
+    if not executable or not (inventory.ROOT / ".codegraph").is_dir():
         return "CodeGraph unavailable"
-    name = f["name"].split(".")[-1]
+    name = function["name"].split(".")[-1]
     try:
-        result = subprocess.check_output([exe, operation, name, "-f", f["path"], "-l", "100", "--json"], cwd=ROOT, timeout=20)
+        result = subprocess.check_output(
+            [executable, operation, name, "-f", function["path"], "-l", "100", "--json"],
+            cwd=inventory.ROOT,
+            timeout=20,
+        )
         for entry in json.loads(result)["definitions"]:
-            d = entry["definition"]
-            if d["filePath"] == f["path"] and d["startLine"] == f["start"] and d["name"] == name:
-                return [f"{v['filePath']}:{v['startLine']} {v['name']}" for v in entry[operation]]
+            definition = entry["definition"]
+            if definition["filePath"] == function["path"] and definition["startLine"] == function["start"] and definition["name"] == name:
+                return [f"{value['filePath']}:{value['startLine']} {value['name']}" for value in entry[operation]]
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return "CodeGraph query failed"
     return "No matching indexed definition"
 
 
-def assessment(f):
-    """Produce evidence and questions for a source-based necessity decision."""
-    lines = ["Blocks (outer statements; overlapping lines are not additive)"]
-    for kind, start, end in f["blocks"]:
-        names = [c["name"] for c in f["calls"] if start <= c["line"] <= end]
-        lines.append(f"  L{start}-{end} {kind} length={end - start + 1} " + ", ".join(names))
-    repeats = Counter(c["name"] for c in f["calls"] if c["name"] != "<dynamic>")
-    lines.append("Repeated names (inspect operands): " + str({k: n for k, n in repeats.items() if n > 1}))
-    lines.append("Review: consumers and intent / removal impact / replacement / merge / duplicate checks / protective boundaries")
-    return lines
+def assessment(function):
+    """Produce non-line metrics, AST block counts and review questions."""
+    blocks = Counter(block[0] for block in function.get("blocks", []))
+    repeated = Counter(call["name"] for call in function["calls"] if call["name"] != "<dynamic>")
+    block_text = ", ".join(f"{name} x{count}" for name, count in sorted(blocks.items())) or "none"
+    return [
+        f"Metrics: params={function['params']} depth={function['depth']} children={function['children']} "
+        f"named={function['named_children']} fanout={function['fanout']} calls={function['call_sites']}",
+        f"AST blocks (outer statements): {block_text}",
+        "Repeated names (inspect operands): " + str({name: count for name, count in repeated.items() if count > 1}),
+        "Review: consumers and intent / removal impact / replacement / merge / duplicate checks / protective boundaries",
+    ]
 
 
 def references(files, selected):
@@ -167,7 +180,7 @@ def references(files, selected):
 
 
 def arguments():
-    """Validate command options before opening a snapshot."""
+    """Validate command options before reading repository sources."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, nargs="?")
     parser.add_argument("--function")
@@ -182,48 +195,47 @@ def arguments():
 
 
 def main():
-    """Run one scoped analysis and keep separate reports per direction."""
+    """Analyze current sources on demand and print the requested direction."""
     parser, args = arguments()
-    data = read(OUT / "latest.json")
-    verify(data)
-    if data["errors"]:
-        parser.error("Resolve inventory errors first")
-    nodes, children = graph(data["files"])
-    path = args.file.resolve().relative_to(ROOT).as_posix() if args.file else None
-    if path and path not in data["files"]:
-        parser.error("File absent from inventory")
+    files = inventory.collect()
+    failures = inventory.errors(files)
+    if failures:
+        parser.error("Resolve source parse failures first: " + json.dumps(failures, ensure_ascii=False))
+    nodes, children = graph(files)
+    path = args.file.resolve().relative_to(inventory.ROOT).as_posix() if args.file else None
+    if path and path not in files:
+        parser.error("File absent from source set")
     selected = [
-        f
-        for f in nodes.values()
-        if (not path or f["path"] == path) and f["length"] and (not args.function or args.function in (f["name"], f["id"]))
+        function
+        for function in nodes.values()
+        if (not path or function["path"] == path)
+        and not function.get("module")
+        and (not args.function or args.function in (function["name"], function["id"]))
     ]
     if args.function and len(selected) != 1:
-        parser.error("Select one unique name or id: " + str([f["id"] for f in selected[:10]]))
+        parser.error("Select one unique name or id: " + str([function["id"] for function in selected[:10]]))
     if not args.function and (not path or args.codegraph):
         parser.error("Specify a file or --function. CodeGraph requires a function.")
     path = path or selected[0]["path"]
-    roots = [(f["id"], 1) for f in selected if args.function or args.mode != "definition" or not f["parent"]]
+    roots = [(function["id"], 1) for function in selected if args.function or args.mode != "definition" or not function["parent"]]
     if not args.function and args.mode != "definition" and path + ":<module>" in nodes:
         roots.insert(0, (path + ":<module>", 1))
-    header = f"{path} physical={data['files'][path]['physical_lines']} mode={args.mode} snapshot={data['stamp']}"
-    output = [header]
+    output = [f"{path} mode={args.mode}"]
     union = set()
     for direction in ["down", "up"] if args.direction == "both" else [args.direction]:
         result = tree(nodes, children, roots, args.mode, direction, args.details)
-        totals = result.pop("totals")
-        union.update(totals)
+        reached = result.pop("reached")
+        union.update(reached)
         section = [direction, *result.pop("lines"), json.dumps(result)]
         if direction == "up":
-            section.extend(references(data["files"] if args.mode == "project" else {path: data["files"][path]}, totals))
+            scoped = files if args.mode == "project" else {path: files[path]}
+            section.extend(references(scoped, reached))
         if args.codegraph:
             section.append("Index hints only: " + json.dumps(codegraph(selected[0], direction)))
         output.extend(section)
-    output.append(f"Union length={length(nodes, union)}")
+    output.append(f"Union functions={sum(not nodes[key].get('module') for key in union)}")
     if args.function:
         output.extend(assessment(selected[0]))
-    report = "~~~text\n" + "\n".join(output) + "\n~~~\n"
-    save(OUT / "reports" / f"call-tree-{args.direction}.md", report)
-    save(OUT / "reports/call-tree.md", report)
     print("\n".join(output))
 
 

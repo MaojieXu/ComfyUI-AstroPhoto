@@ -12,16 +12,13 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[3]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 import httpx
 import numpy as np
 import psutil
 from astropy.io import fits
 from fastmcp import Client
-
 from tests.performance.support.common import environment, prepare_output, summarize, write_report
 from tests.support.host.environment import (
     ADDRESS,
@@ -34,6 +31,8 @@ from tests.support.host.environment import (
 )
 
 BASE = "/api/astrophoto/v1"
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def parse_args() -> argparse.Namespace:
@@ -116,6 +115,7 @@ async def measure(
     runs: int,
     startup_ms: float,
 ) -> list[dict]:
+    """Measure a media journey on the isolated host."""
     headers = {
         "X-AstroPhoto-Local": "1",
         "X-AstroPhoto-Runtime-ID": app_evidence["runtime"],
@@ -168,7 +168,6 @@ async def measure(
             detail = await _mcp_call(mcp, "asset_get", {"asset_id": asset_id})
             assert detail["id"] == asset_id and detail["file_count"] == len(frames)
             readback_ms = (time.perf_counter() - readback_started) * 1000
-
 
             preview_image_started = time.perf_counter()
             image_response = await http.get(BASE + f"/assets/{asset_id}/preview?expected_version={detail['row_version']}")

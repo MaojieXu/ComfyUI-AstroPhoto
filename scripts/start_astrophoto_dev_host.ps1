@@ -19,7 +19,8 @@ $Python = (Resolve-Path -LiteralPath $Python).Path
 if (!$PSBoundParameters.ContainsKey('McpPort')) {
     Push-Location -LiteralPath (Join-Path $project 'src')
     try {
-        $resolvedPort = & $Python -c 'from astrophoto.core.config.mcp import ListenerPort; print(ListenerPort().port)'
+        # Keep Python string literals intact on both Windows PowerShell and pwsh.
+        $resolvedPort = & $Python -c "import os, sys; from pathlib import Path; from astrophoto.core.config import load_runtime_settings, load_mcp_settings; print(load_mcp_settings(None if os.getenv('ASTROPHOTO_MCP_PORT') else load_runtime_settings(Path(sys.argv[1])).runtime_preference_document.mcp.port).port)" $dataRoot
         if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the MCP port' }
         $McpPort = [int]$resolvedPort
     } finally {
@@ -44,7 +45,7 @@ function Confirm-DevHost($listeners) {
     if ($owner.ExecutablePath -ne $Python -or $owner.CommandLine -notmatch '\bmain\.py\b') {
         throw "Unexpected host on port $Port."
     }
-    $identity = Get-Content -Raw -LiteralPath "$dataRoot\config\identity.json" | ConvertFrom-Json
+    $identity = Get-Content -Raw -LiteralPath "$dataRoot\database\identity.json" | ConvertFrom-Json
     $status = Invoke-RestMethod "$url/astrophoto/v1/status" -Headers @{'X-AstroPhoto-Local'='1'} -TimeoutSec 3 -MaximumRedirection 0
     if (!$identity.instance_id -or $status.storage.instance_id -ne $identity.instance_id -or
         $status.status -ne 'ready' -or $status.mcp.status -ne 'running') {
@@ -77,7 +78,7 @@ if (!$listeners.Count) {
     $previousPort = $env:ASTROPHOTO_MCP_PORT
     try {
         $env:ASTROPHOTO_DATA_HOME = $dataRoot
-        $env:ASTROPHOTO_MCP_PORT = "$McpPort"
+        if ($PSBoundParameters.ContainsKey('McpPort')) { $env:ASTROPHOTO_MCP_PORT = "$McpPort" }
         $hostProcess = Start-Process -FilePath $Python -WorkingDirectory $HostRoot -ArgumentList $arguments -WindowStyle Hidden -PassThru
     } finally {
         $env:ASTROPHOTO_DATA_HOME = $previousHome

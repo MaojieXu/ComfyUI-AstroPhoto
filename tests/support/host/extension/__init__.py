@@ -5,7 +5,7 @@ from pathlib import Path
 
 from comfy_api.latest import ComfyExtension, io
 
-from astrophoto.core.paths import checked_path
+from astrophoto.core.filesystem.paths import resolve_checked_path
 from astrophoto.host import extension
 
 TEST_ROOT = Path(extension.__file__).parents[3] / ".artifact/tests/e2e"
@@ -19,7 +19,7 @@ class IsolatedExtension(ComfyExtension):
     async def on_load(self) -> None:
         if not os.environ.get("ASTROPHOTO_DATA_HOME", "").strip():
             raise RuntimeError("An explicit isolated data home is required")
-        root = checked_path(os.environ["ASTROPHOTO_DATA_HOME"])
+        root = resolve_checked_path(os.environ["ASTROPHOTO_DATA_HOME"])
         if root.name != ".astrophoto" or root.parent.parent != TEST_ROOT:
             raise RuntimeError("Expected a dedicated isolated test root")
         if os.environ.get("ASTROPHOTO_TEST_A04") == "1":

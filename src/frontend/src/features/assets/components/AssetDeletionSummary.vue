@@ -3,7 +3,7 @@ import { deletionBlocker } from '@/runtime/feedback'
 import { useI18n } from 'vue-i18n'
 import type { AssetDeletionImpact } from '@/api/media/mediaTypes'
 
-const props = defineProps<{ impact: AssetDeletionImpact }>()
+defineProps<{ impact: AssetDeletionImpact }>()
 const { t } = useI18n({ useScope: 'global' })
 const { t: label } = useI18n({
   useScope: 'local',

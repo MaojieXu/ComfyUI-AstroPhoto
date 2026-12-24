@@ -9,10 +9,9 @@ import pytest
 from astropy.io import fits
 from numpy.typing import NDArray
 
-from astrophoto.core.config.cache import CacheSettings
+from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.host.nodes.views import receipt
-from astrophoto.node_sdk.context import RegionReport
-from astrophoto.node_sdk import (
+from astrophoto.nodes import (
     Batch,
     Input,
     NodeContext,
@@ -28,6 +27,7 @@ from astrophoto.node_sdk import (
     Toggle,
     register,
 )
+from astrophoto.nodes.context import RegionReport
 from astrophoto.services.nodes.execution import execute_node
 from astrophoto.services.nodes.preview.frames import image_size
 from astrophoto.services.nodes.results import NodeResults, ResultInfo, SourceFile
@@ -81,7 +81,7 @@ def sample(tmp_path: Path):
         components=(view, RectSelector(view, rect, result)),
     )
     source_entry, _, batch_entry, crop_entry = register(SoftwareBundle("test", label, label, (source, batch, crop)))
-    results = NodeResults(CacheSettings(minimum_free_bytes=0))
+    results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
     for node, entry in (("1", source_entry), ("2", batch_entry), ("3", batch_entry), ("4", crop_entry)):
         path = tmp_path / node
         path.mkdir()

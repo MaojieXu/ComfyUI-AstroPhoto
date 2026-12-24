@@ -12,6 +12,7 @@
 
 | 我要做什么 | 从这里开始 | 需要时再看 |
 |---|---|---|
+| 命名、职责说明及历史基线 | [分层命名与自动准入](standards/naming.md) | 规则编号、检查命令和协议例外 |
 | 手动复盘开发过程 | [project-retrospective](../.agents/skills/project-retrospective/SKILL.md) | 仅用户明确调用 `$project-retrospective` 才执行。默认 Standard 只读，按问题查证。完整历史或量化审计才用 Deep，不自动触发或提醒 |
 | 判断产品范围与职责 | [产品原则](product.md) | [系统架构与运行边界](architecture.md) |
 | 写开发文档、设计功能或判断开工条件 | [统一编写标准](feature-design.md) · [就绪判定](feature-design.md#设计就绪判定) | [设计工作流](../.agents/skills/feature-design/SKILL.md) · [贯穿示例](feature-design.md#贯穿示例排除序列帧) |
@@ -28,7 +29,8 @@
 | 定位后端实现 | [后端导航](backend/README.md) | [装配](backend/runtime.md) · [存储](backend/storage.md) · [数据库](backend/database.md) · [日志与排障](backend/core.md) |
 | 定位前端实现 | [前端导航](frontend/README.md) | [视觉与交互](frontend/design.md) · [公共组件](frontend/components.md) · [状态与重连](frontend/runtime.md) |
 | 了解 Software 开发边界 | [节点与软件指南](modules/software.md) | [软件专属测试](modules/software.md#测试结构) · [实际宿主入口](../__init__.py) |
-| 选择检查与验收 | [验证分级](testing.md#选择验证范围) | [验证命令](testing.md#验证命令) · [真实宿主](testing.md#真实宿主验证) · [CI](testing.md#ci-与验证结果) |
+| 编写或精简测试 | [用例设计](testing/design.md) · [test-design](../.agents/skills/test-design/SKILL.md) | [集成与契约](testing/integration.md) |
+| 选择检查与验收 | [验证分级](testing.md#选择验证范围) | [验证命令](testing/execution.md#验证命令) · [真实宿主](testing/host.md#真实宿主验证) · [CI](testing/execution.md#ci-与验证结果) |
 | 分析慢操作、性能回归或模块基准 | [performance-analysis](../.agents/skills/performance-analysis/SKILL.md) · [探查与恢复](../.agents/skills/performance-analysis/references/workflow.md) · [三个案例](../.agents/skills/performance-analysis/references/evidence.md#三个可复用案例) | [基准入口](../tests/performance/README.md#按模块运行) · [测量与正确性](testing.md#测试与性能评估) |
 | 设计用户可见操作 | [默认展示与确认](product.md#默认展示与确认) · [页面复用](frontend/components.md#组件复用顺序) | [交互设计](feature-design.md#03-工作台交互) · [视觉验收](frontend/design.md#视觉验收) |
 | 管理脚本、实验与发行 | [脚本入口](../scripts/README.md) | [开发产物](development.md#开发产物管理) · [性能实验](../tests/performance/README.md) · [发行边界](development.md#发行与安装) |

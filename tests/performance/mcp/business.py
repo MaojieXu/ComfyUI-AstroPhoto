@@ -8,14 +8,14 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from fastmcp import Client
-
-from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery, RelationQuery, SourceQuery
-from astrophoto.schemas.equipment import EquipmentListInput
 from tests.performance.database.business import _seed_library
 from tests.performance.support.async_bridge import AsyncBridge
 from tests.performance.support.equipment import build_scenarios, seed_equipment, validate_page
 from tests.performance.support.runtime import application
 from tests.performance.support.scenario import Scenario, ScenarioContext
+
+from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery, RelationQuery, SourceQuery
+from astrophoto.schemas.equipment import EquipmentListInput
 
 
 def _scope(trial):
@@ -74,6 +74,7 @@ def _item_identity(item):
 
 
 def run_equipment(context: ScenarioContext) -> None:
+    """Measure equipment tool calls with independent case setup."""
     rows = int(context.scale_parameters["rows"])
     artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
     artifact_root.mkdir(parents=True, exist_ok=True)
@@ -93,7 +94,7 @@ def run_equipment(context: ScenarioContext) -> None:
                 ("category-tools-equipment", "list_category_tools", {"category": "equipment"}, False),
                 ("usage-guide", "usage_guide", {}, False),
             )
-            for label, name, arguments, entry in discovery:
+            for label, name, arguments, _entry in discovery:
                 for index in range(context.warmup + context.runs):
                     trial = context.trial(
                         f"mcp-{label}",
@@ -112,7 +113,7 @@ def run_equipment(context: ScenarioContext) -> None:
 
                     trial.measure(
                         operation,
-                        validate=lambda result: _assert_discovery(result, name),
+                        validate=lambda result, *, name=name: _assert_discovery(result, name),
                         check=f"{name}: public MCP discovery returns valid content",
                         metrics=metrics,
                     )

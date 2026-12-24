@@ -9,10 +9,9 @@ from importlib import import_module
 from time import perf_counter
 from unittest.mock import patch
 
-
-from astrophoto.core.paths import checked_path
-from astrophoto.database.session import Database
+from astrophoto.core.filesystem.paths import resolve_checked_path
 from astrophoto.database import session as transactions
+from astrophoto.database.session import Database
 from astrophoto.services.assets import AssetService
 from astrophoto.services.media import decoding
 from astrophoto.services.media.decoding import fits as image_io
@@ -93,7 +92,7 @@ class Profile:
             ]:
                 fn = getattr(obj, key)
                 stack.enter_context(patch.object(obj, key, self.wrap(fn, key)))
-            for fn in (identity.file_identity, identity.regular_file, identity.directory_identity, checked_path):
+            for fn in (identity.file_identity, identity.regular_file, identity.directory_identity, resolve_checked_path):
                 wrapped = self.wrap(fn, fn.__name__)
                 for module in list(sys.modules.values()):
                     if getattr(module, "__name__", "").startswith("astrophoto.") and vars(module).get(fn.__name__) is fn:

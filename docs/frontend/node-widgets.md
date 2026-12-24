@@ -11,10 +11,10 @@ Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用�
 | 调整数值、开关或选项 | Slider、NumberField、Toggle、Select | [反双曲正弦](../../src/astrophoto_software/basic_nodes/nodes/stretch/asinh_stretch.py)用 Slider，[线性拉伸](../../src/astrophoto_software/basic_nodes/nodes/stretch/linear_stretch.py)用 NumberField。画布使用宿主控件，检查器用 [ParameterControl](../../src/frontend/src/features/nodeEditor/components/ParameterControl.vue) 编辑同一值。 |
 | 观察输入、结果或序列帧 | Preview | [NodeView](../../src/frontend/src/features/nodeEditor/NodeView.vue) 组合工具栏、[图像区域](../../src/frontend/src/features/nodeEditor/components/ImagePreview.vue)和[检查器](../../src/frontend/src/features/nodeEditor/components/NodeInspector.vue)。只读图层优先用现有视图或插槽。 |
 | 多框采样 | Parameter.regions + RegionsSelector | [多框编辑器](../../src/frontend/src/features/nodeEditor/components/RegionsEditor.vue)在输入图绘制、移动、缩放。Ctrl + 左键平移。新建尺寸仅用于后续点选，应用全部才改变已有框。载入输入后点刷新可直接查看该帧的拟合报告，改参后旧统计失效。 |
-| 框选区域 | Parameter.rect + RectSelector | [矩形样例](../../tests/support/node_sdk/geometry.py)将参数、预览和相对输入关联。仅有对应裁切输出时指定 crop_output。 |
-| 选取多个采样点 | Parameter.points + PointsSelector | [多点样例](../../tests/support/node_sdk/geometry.py)与框选共用 [GeometryEditor](../../src/frontend/src/features/nodeEditor/components/GeometryEditor.vue)。若要选择带额外属性的星点，先确认坐标集合是否足够。 |
-| 选择文件或目录来源 | Parameter 的 resource 与 [NodeResourceControls](../../src/frontend/src/features/nodeEditor/components/NodeResourceControls.vue) | [导入文件](../../src/astrophoto/nodes/file_source.py)经注入的 [NodeSourcePicker](../../src/frontend/src/features/assets/components/NodeSourcePicker.vue) 写回来源引用。 |
-| 选择序列成员 | member 或 members | [筛选文件](../../src/astrophoto/nodes/extract_files.py)通过 relative_to 关联上游，[NodeFileSelection](../../src/frontend/src/features/nodeEditor/components/NodeFileSelection.vue) 写回所选成员，保留顺序。 |
+| 框选区域 | Parameter.rect + RectSelector | [矩形样例](../../tests/support/nodes/geometry.py)将参数、预览和相对输入关联。仅有对应裁切输出时指定 crop_output。 |
+| 选取多个采样点 | Parameter.points + PointsSelector | [多点样例](../../tests/support/nodes/geometry.py)与框选共用 [GeometryEditor](../../src/frontend/src/features/nodeEditor/components/GeometryEditor.vue)。若要选择带额外属性的星点，先确认坐标集合是否足够。 |
+| 选择文件或目录来源 | Parameter 的 resource 与 [NodeResourceControls](../../src/frontend/src/features/nodeEditor/components/NodeResourceControls.vue) | [导入文件](../../src/astrophoto_software/basic_nodes/nodes/resources/file_source.py)经注入的 [NodeSourcePicker](../../src/frontend/src/features/assets/components/NodeSourcePicker.vue) 写回来源引用。 |
+| 选择序列成员 | member 或 members | [筛选文件](../../src/astrophoto_software/basic_nodes/nodes/resources/extract_files.py)通过 relative_to 关联上游，[NodeFileSelection](../../src/frontend/src/features/nodeEditor/components/NodeFileSelection.vue) 写回所选成员，保留顺序。 |
 
 如需新交互，先按[公共组件复用顺序](components.md#组件复用顺序)选型。预览旁的直方图、编辑曲线的面板都可以先评估嵌入现有容器。只有需要宿主独立布局或独立值绑定且现有机制无法承载时，才评估单独注册 Widget。以上两例是选型示例，尚未提供对应的 SDK 声明。
 
@@ -28,7 +28,7 @@ Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用�
 
 按变化选取以下位置，普通节点只使用已有声明。
 
-1. **节点作者需要新语义**。检查 [Parameter](../../src/astrophoto/node_sdk/parameters.py) 能否承载数据。新增绑定时同步[组件类型](../../src/astrophoto/node_sdk/components.py)、[声明约束](../../src/astrophoto/node_sdk/definition.py)及 [SDK 导出](../../src/astrophoto/node_sdk/__init__.py)。绑定复用同一字段对象。
+1. **节点作者需要新语义**。检查 [Parameter](../../src/astrophoto/nodes/declarations/parameters.py) 能否承载数据。新增绑定时同步[组件类型](../../src/astrophoto/nodes/declarations/components.py)、[声明约束](../../src/astrophoto/nodes/declarations/definition.py)及 [SDK 导出](../../src/astrophoto/nodes/__init__.py)。绑定复用同一字段对象。
 2. **前端需要新信息**。[views.py](../../src/astrophoto/host/nodes/views.py) 将组件投影为 viewers 和 controls。[factory.py](../../src/astrophoto/host/nodes/factory.py) 经 astrophoto_preview 的 astrophoto_components 传递布局。仅改变显示方式时保留底层参数类型与顺序。前端对应修改[契约](../../src/frontend/src/contracts/nodeEditor.ts)和 [nodeDefinition](../../src/frontend/src/host/widgets/bindings.ts)。
 3. **需要写回值**。以原生 Widget 为参数来源。组件通过 actions.write 或注入的 write 提交，[参数适配](../../src/frontend/src/host/widgets/parameters.ts)处理值转换、回调与重置。MCP 编辑沿用 writeParameter 和已有工作流历史边界。缩放、显示拉伸等临时状态由[预览会话](../../src/frontend/src/host/nodePreviewSession.ts)或检查器持有。
 

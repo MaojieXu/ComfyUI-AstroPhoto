@@ -3,11 +3,10 @@
 import argparse
 import asyncio
 import json
-import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,6 +25,7 @@ from tests.support.host.environment import (
     child_command,
     prepare,
 )
+from tests.support.postgres import connection
 
 LOOPBACK = "127.0.0.1"
 PREFIX = "/api/astrophoto/v1"
@@ -39,14 +39,14 @@ def read(path):
 
 
 def database(root, *, formal=False):
-    uri = (root / "database/astrophoto.sqlite3").as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
+    """Check the database identity of the isolated host."""
+    with connection(root) as db:
         identity = db.execute("SELECT instance_id FROM storage_identity WHERE id=1").fetchone()[0]
-        assert identity == read(root / "config/identity.json")["instance_id"]
+        assert identity == read(root / "database/identity.json")["instance_id"]
         if formal:
-            assert db.execute("SELECT count(*) FROM sqlite_schema WHERE name='probe'").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM pg_tables WHERE tablename='probe'").fetchone()[0] == 0
             return identity
-        value, version = db.execute("SELECT value,row_version FROM probe WHERE id=1").fetchone()
+        value, version = db.execute("SELECT value,row_version FROM harness.probe WHERE id=1").fetchone()
         return identity, {"value": value, "row_version": version}
 
 
@@ -245,9 +245,9 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Acceptance requires assertions")
     sys.path.insert(0, str(PROJECT / "src"))
-    from astrophoto.core.paths import checked_path
+    from astrophoto.core.filesystem.paths import resolve_checked_path
 
-    directory = checked_path(E2E / f"{mode}-{uuid4().hex[:10]}")
+    directory = resolve_checked_path(E2E / f"{mode}-{uuid4().hex[:10]}")
     directory.mkdir(parents=True)
     print(directory, flush=True)
     evidence = {"passed": False}

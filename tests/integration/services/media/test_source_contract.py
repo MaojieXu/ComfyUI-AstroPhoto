@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 from PIL import Image
 from sqlalchemy import select
-from tests.integration.services.media.helpers import create_asset_file
+from tests.support.media import create_asset_file
 
-from astrophoto.core.config.media import MediaSettings
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.config.system import RuntimeMediaSettings
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFile
 from astrophoto.schemas.media import MediaImportInput, RetryImportInput
 from astrophoto.services.media.imports.commit import commit
@@ -85,7 +85,7 @@ def test_library_plan_cannot_change_into_append_or_external_source(make_media, d
 
 
 def test_palette_is_budgeted_before_expansion(make_media, tmp_path, monkeypatch):
-    runtime, _ = make_media(MediaSettings(max_decoded_bytes=4))
+    runtime, _ = make_media(RuntimeMediaSettings(max_decoded_bytes=4))
     path = tmp_path / "palette.png"
     Image.new("P", (8, 8)).save(path)
 

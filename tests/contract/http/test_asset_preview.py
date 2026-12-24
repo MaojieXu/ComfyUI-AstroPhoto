@@ -3,13 +3,13 @@ import asyncio
 import numpy as np
 import pytest
 from astropy.io import fits
-from tests.integration.services.media.helpers import create_asset_file
-from tests.support.equipment import INSTANCE, LOCAL, RUNTIME, application
+from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
 from tests.support.http import client_for
+from tests.support.media import create_asset_file
 
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE
-from astrophoto.core.config.preview import PreviewSettings
+from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.database.models import ManagedFile
 from astrophoto.services.assets import preview
 from astrophoto.services.media.preview import render_preview
@@ -23,7 +23,7 @@ def test_display_preserves_faint_detail_and_channel_order(tmp_path, channels, ex
     path = tmp_path / "input.fits"
     fits.writeto(path, data)
     with path.open("rb") as stream:
-        frame = render_preview(stream, PreviewSettings())
+        frame = render_preview(stream, RuntimePreviewSettings())
     assert (frame.width, frame.height, frame.channels) == (512, 200, expected_channels)
     assert len(frame.data) == frame.width * frame.height * frame.channels
     image = np.frombuffer(frame.data, dtype=np.uint8).reshape(frame.height, frame.width, frame.channels)
@@ -37,7 +37,7 @@ def test_packed_gray_and_interleaved_rgb(tmp_path):
     gray_path = tmp_path / "gray.fits"
     fits.writeto(gray_path, np.array([[0, 0, 0], [200, 200, 200]], dtype=np.uint16))
     with gray_path.open("rb") as stream:
-        gray = render_preview(stream, PreviewSettings())
+        gray = render_preview(stream, RuntimePreviewSettings())
     assert (gray.width, gray.height, gray.channels) == (3, 2, 1)
     assert gray.data == b"\x00\x00\x00\xff\xff\xff"
 
@@ -45,7 +45,7 @@ def test_packed_gray_and_interleaved_rgb(tmp_path):
     rgb = np.stack([np.full((2, 3), level, dtype=np.uint16) for level in (10, 100, 200)])
     fits.writeto(rgb_path, rgb)
     with rgb_path.open("rb") as stream:
-        color = render_preview(stream, PreviewSettings())
+        color = render_preview(stream, RuntimePreviewSettings())
     assert (color.width, color.height, color.channels) == (3, 2, 3)
     pixel = color.data[:3]
     assert pixel[0] == 0 and 0 < pixel[1] < 255 and pixel[2] == 255
@@ -57,11 +57,11 @@ def test_constant_and_nonfinite(tmp_path):
     data = np.full((20, 30), np.nan, dtype=np.float32)
     fits.writeto(path, data)
     with path.open("rb") as stream, pytest.raises(ValueError, match="finite"):
-        render_preview(stream, PreviewSettings())
+        render_preview(stream, RuntimePreviewSettings())
     data[:10] = 7
     fits.writeto(path, data, overwrite=True)
     with path.open("rb") as stream:
-        frame = render_preview(stream, PreviewSettings())
+        frame = render_preview(stream, RuntimePreviewSettings())
         assert frame.data == bytes(frame.width * frame.height)
 
 
@@ -88,7 +88,7 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
                     row.registered_fingerprint = identity.as_json()
                     row.size_bytes = identity.size_bytes
                 with path.open("rb") as stream:
-                    expected = render_preview(stream, PreviewSettings())
+                    expected = render_preview(stream, RuntimePreviewSettings())
                 headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
                 base = f"{BASE}/assets/{aid}/preview"
                 url = base + f"?expected_version={version}"

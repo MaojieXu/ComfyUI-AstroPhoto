@@ -7,8 +7,8 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from ....core.error_catalog import ErrorCode
-from ....core.errors import AstroPhotoError
+from ....core.errors.catalog import ApplicationErrorCode
+from ....core.errors.exceptions import AstroPhotoError
 from ....database.models.media_operations import AssetOperation, AssetOperationItem
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import UploadReceipt, UploadSource
@@ -40,7 +40,7 @@ def _upload_sources(runtime: MediaRuntime, source: UploadSource, caller_scope: O
         for item in source.items:
             record = runtime._uploads.get(item.upload_id)
             if record is None or record[1] != caller_scope or record[0] <= now:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"})
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"})
             path = media_uploads.upload_path(runtime.files, item.upload_id)
             sources.append(_Source(path, item.name, item.upload_id, fingerprint=record[2], path_admitted=True))
     return sources
@@ -78,7 +78,7 @@ def release_uploads(runtime: MediaRuntime, upload_ids: set[str], *, caller_scope
     with runtime._plans_lock:
         owned = upload_ids.intersection(runtime._uploads)
         if caller_scope is not None and any(runtime._uploads[uid][1] != caller_scope for uid in owned):
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if not owned:
             return
         for uid in owned - _protected_uploads(runtime):

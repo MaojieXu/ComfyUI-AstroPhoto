@@ -13,10 +13,10 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import Field, model_validator
 from pydantic_core import PydanticCustomError
 
-from ..core.concurrency import run_blocking
-from ..core.error_catalog import ErrorCode
-from ..core.errors import AstroPhotoError
-from ..core.logging import current_request_id, fallback, get_logger, log_context
+from ..core.concurrency import run_blocking_work
+from ..core.errors.catalog import ApplicationErrorCode
+from ..core.errors.exceptions import AstroPhotoError
+from ..core.logging import bind_log_context, get_current_request_id, get_module_logger, write_fallback_message
 from ..schemas.common import Empty, InputModel
 from .discovery import ENTRIES, Catalog, ImageReply, PublicTool, validate
 from .recovery import tool_error
@@ -44,14 +44,15 @@ class Call(InputModel):
 
 
 async def failure(exc: AstroPhotoError, public_fields: frozenset[str] = frozenset(), operation: str = "") -> ToolResult:
-    request_id = current_request_id()
+    request_id = get_current_request_id()
     error = tool_error(exc, public_fields, operation)
     try:
-        await run_blocking(
-            lambda: get_logger(__name__).warning("mcp.tool_failed", source="mcp", request_id=request_id, error=exc), source="mcp"
+        await run_blocking_work(
+            lambda: get_module_logger(__name__).warning("mcp.tool_failed", source="mcp", request_id=request_id, error=exc),
+            worker_event_source="mcp",
         )
     except Exception as log_error:
-        fallback(f"stage=mcp_tool_log request_id={request_id} exception={type(log_error).__name__}")
+        write_fallback_message(f"stage=mcp_tool_log request_id={request_id} exception={type(log_error).__name__}")
     return ToolResult(is_error=True, structured_content={"error": error, "request_id": request_id})
 
 
@@ -59,9 +60,9 @@ class PublicTools(Middleware):
     async def on_call_tool(
         self, context: MiddlewareContext[CallToolRequestParams], call_next: CallNext[CallToolRequestParams, ToolResult]
     ) -> ToolResult:
-        with log_context(request_id=str(uuid4())):
+        with bind_log_context(request_id=str(uuid4())):
             if context.message.name not in ENTRIES:
-                return await failure(AstroPhotoError(ErrorCode.UNKNOWN_TOOL))
+                return await failure(AstroPhotoError(ApplicationErrorCode.UNKNOWN_TOOL))
             ctx = context.fastmcp_context
             # Modern HTTP is sessionless. Its request ID changes on every call.
             scope = None
@@ -80,7 +81,7 @@ class Entry(Tool):
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         try:
-            result = await run_blocking(lambda: self.invoke(arguments), source="mcp")
+            result = await run_blocking_work(lambda: self.invoke(arguments), worker_event_source="mcp")
             if isinstance(result, str):
                 return ToolResult(content=result)
             if isinstance(result, ImageReply) and isinstance(result.metadata, dict):
@@ -90,11 +91,11 @@ class Entry(Tool):
         except AstroPhotoError as exc:
             name = arguments.get("name") if self.name == PublicTool.CALL else None
             fields = self.parameter_fields(name) if isinstance(name, str) else frozenset()
-            if exc.code == ErrorCode.INVALID_REQUEST:
+            if exc.code == ApplicationErrorCode.INVALID_REQUEST:
                 fields = fields.union(self.parameters["properties"])
             return await failure(exc, fields, name if isinstance(name, str) else "")
         except Exception:
-            return await failure(AstroPhotoError(ErrorCode.INTERNAL_ERROR))
+            return await failure(AstroPhotoError(ApplicationErrorCode.INTERNAL_ERROR))
 
 
 def register_entrypoints(server: FastMCP, catalog: Catalog, guide: str) -> None:

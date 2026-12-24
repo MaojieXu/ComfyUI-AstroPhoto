@@ -5,11 +5,11 @@ from threading import Event
 import numpy as np
 import pytest
 from astropy.io import fits
-from tests.integration.services.media.helpers import create_asset_file
+from tests.support.media import create_asset_file
 
-from astrophoto.core.config.media import MediaSettings
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.config.system import RuntimeMediaSettings
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.media import ExportDestinationInput, ExportInput, HostPathsSource, MediaImportInput, RepairInput
 from astrophoto.services.media import MediaRuntime
 from astrophoto.services.media.exports.export import export_asset, export_destination
@@ -19,12 +19,12 @@ from astrophoto.services.media.operations import cancel
 from astrophoto.services.media.receipts import export_receipt, import_receipt, operation_detail
 from astrophoto.services.media.repair import repair_file
 from astrophoto.services.media.runner import AssetOperationRunner
-from astrophoto.storage.runtime import StorageBinding
+from astrophoto.storage.library.runtime import StorageBinding
 
 
 @pytest.fixture
 def media_queue(database, asset_service, asset_files, monkeypatch):
-    settings = MediaSettings(max_workers=1, max_pending=0)
+    settings = RuntimeMediaSettings(max_workers=1, max_pending=0)
     runner = AssetOperationRunner(settings)
     monkeypatch.setattr(runner, "acquire_storage", lambda: nullcontext(StorageBinding(database.instance_id, asset_service)))
     try:
@@ -85,7 +85,7 @@ def test_full_queue_replays_original_operation_once(database, media_queue, tmp_p
         assert accept(data) == blocked
         with pytest.raises(AstroPhotoError) as conflict:
             accept(data.model_copy(update={"expected_version": version + 1}))
-        assert conflict.value.code == ErrorCode.REVISION_CONFLICT
+        assert conflict.value.code == ApplicationErrorCode.REVISION_CONFLICT
     finally:
         release.set()
     assert available.wait(timeout=10)

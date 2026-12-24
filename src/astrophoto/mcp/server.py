@@ -14,25 +14,14 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from uvicorn.protocols.http.auto import AutoHTTPProtocol
 
-from ..core.config.mcp import (
-    MCP_DEBUG,
-    MCP_HOST,
-    MCP_JSON_RESPONSE,
-    MCP_PATH,
-    MCP_SESSION_IDLE_TIMEOUT,
-    UVICORN_ACCESS_LOG,
-    UVICORN_LIFESPAN,
-    UVICORN_LOG_CONFIG,
-    UVICORN_PROXY_HEADERS,
-    UVICORN_WEBSOCKETS,
-    UVICORN_WORKERS,
-    McpSettings,
-)
-from ..core.paths import checked_path
+from ..core.config import RuntimeMcpSettings
+from ..core.constants import DEFAULT_MCP_HOST, DEFAULT_MCP_PATH
+from ..core.filesystem.paths import resolve_checked_path
 from .activity import ClientActivities
 from .discovery import Catalog
 from .entrypoints import register_entrypoints
 
+UVICORN_ACCESS_LOG = False
 GUIDE = Path(__file__).parent / "skills/astrophoto-management/SKILL.md"
 ASSET_GUIDE = Path(__file__).parent / "skills/assets/SKILL.md"
 NODE_TUNING_GUIDE = Path(__file__).parent / "skills/node-tuning/SKILL.md"
@@ -43,11 +32,11 @@ class GuideInvalid(Exception):
 
 
 class LocalOnly:
-    def __init__(self, app: ASGIApp, settings: McpSettings) -> None:
+    def __init__(self, app: ASGIApp, settings: RuntimeMcpSettings) -> None:
         self.app = app
-        self.authorities = [settings.authority]
+        self.authorities = [settings.mcp_listener_authority]
         if settings.port == 80:
-            self.authorities.append(MCP_HOST)
+            self.authorities.append(DEFAULT_MCP_HOST)
         self.origins = ["http://" + host for host in self.authorities]
         self.closing = False
 
@@ -58,7 +47,7 @@ class LocalOnly:
         origins = headers.getlist("origin")
         if (
             not client
-            or client[0] != MCP_HOST
+            or client[0] != DEFAULT_MCP_HOST
             or len(hosts) != 1
             or hosts[0] not in self.authorities
             or len(origins) > 1
@@ -87,21 +76,24 @@ class _EmbeddedHTTP(AutoHTTPProtocol):
 
 
 class EmbeddedServer(uvicorn.Server):
-    def __init__(self, app: ASGIApp, settings: McpSettings, ready: Callable[[], None]) -> None:
+    """Run the local listener with the host's logging and lifespan ownership."""
+
+    def __init__(self, app: ASGIApp, settings: RuntimeMcpSettings, ready: Callable[[], None]) -> None:
+        """Prepare a single worker without proxy or WebSocket handling."""
         # The outer context owns the SDK lifespan, including failed socket startup.
         self.boundary = LocalOnly(app, settings)
         super().__init__(
             _EmbeddedConfig(
                 self.boundary,
                 http=_EmbeddedHTTP,
-                host=MCP_HOST,
+                host=DEFAULT_MCP_HOST,
                 port=settings.port,
-                lifespan=UVICORN_LIFESPAN,
-                ws=UVICORN_WEBSOCKETS,
-                proxy_headers=UVICORN_PROXY_HEADERS,
-                log_config=UVICORN_LOG_CONFIG,
+                lifespan="off",
+                ws="none",
+                proxy_headers=False,
+                log_config=None,
                 access_log=UVICORN_ACCESS_LOG,
-                workers=UVICORN_WORKERS,
+                workers=1,
                 timeout_graceful_shutdown=settings.graceful_shutdown_seconds,
             )
         )
@@ -134,9 +126,9 @@ class EmbeddedServer(uvicorn.Server):
 
 def create_server(catalog: Catalog | None = None) -> FastMCP:
     try:
-        text = checked_path(GUIDE).read_text(encoding="utf-8")
-        asset_text = checked_path(ASSET_GUIDE).read_text(encoding="utf-8")
-        tuning_text = checked_path(NODE_TUNING_GUIDE).read_text(encoding="utf-8")
+        text = resolve_checked_path(GUIDE).read_text(encoding="utf-8")
+        asset_text = resolve_checked_path(ASSET_GUIDE).read_text(encoding="utf-8")
+        tuning_text = resolve_checked_path(NODE_TUNING_GUIDE).read_text(encoding="utf-8")
         skill = Skill.from_files({"SKILL.md": text})
         asset_skill = Skill.from_files({"SKILL.md": asset_text})
         tuning_skill = Skill.from_files({"SKILL.md": tuning_text})
@@ -155,20 +147,21 @@ def create_server(catalog: Catalog | None = None) -> FastMCP:
     return server
 
 
-def build(settings: McpSettings, ready: Callable[[], None], catalog: Catalog | None = None):
+def build(settings: RuntimeMcpSettings, ready: Callable[[], None], catalog: Catalog | None = None):
+    """Return the local listener and its separately managed SDK lifespan."""
     mcp = create_server(catalog)
     app = mcp.http_app(
-        path=MCP_PATH,
+        path=DEFAULT_MCP_PATH,
         transport="streamable-http",
         stateless_http=False,
-        json_response=MCP_JSON_RESPONSE,
-        session_idle_timeout=MCP_SESSION_IDLE_TIMEOUT,
+        json_response=False,
+        session_idle_timeout="auto",
         host_origin_protection=True,
-        allowed_hosts=[settings.authority],
-        allowed_origins=[settings.origin],
+        allowed_hosts=[settings.mcp_listener_authority],
+        allowed_origins=[settings.mcp_listener_origin],
     )
     # FastMCP reads its global debug setting. Override locally before Starlette builds middleware.
-    app.debug = MCP_DEBUG
+    app.debug = False
     listener = EmbeddedServer(app, settings, ready)
     mcp.add_middleware(listener.activities)
     return listener, app.lifespan(app)

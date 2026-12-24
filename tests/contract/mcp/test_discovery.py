@@ -8,14 +8,14 @@ from tests.support.probe import Probe, ProbeUpdate, Record
 from tests.support.probe_adapters import operations
 
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
+from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp import server
 from astrophoto.mcp.discovery import Catalog
 
 
 def test_visibility_and_input_safety(tmp_path, caplog, capsys):
     async def exercise():
-        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
+        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
         await app.start()
         rights = {"visible": True, "write": True}
         entries = operations(app, rights)
@@ -75,7 +75,7 @@ def test_visibility_and_input_safety(tmp_path, caplog, capsys):
 def test_discovery_tracks_visibility_without_open_storage(tmp_path):
     async def exercise():
         (tmp_path / "foreign").touch()
-        app = Application(AppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
+        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
         rights = {"visible": True, "write": True}
         catalog = Catalog({"probe": "Test record"}, operations(app, rights)[1:])
         await app.start()

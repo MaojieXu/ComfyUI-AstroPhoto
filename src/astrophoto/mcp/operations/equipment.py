@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ...core.receipts import Committed
+from ...core.receipts import CommittedWriteReceipt
 from ...schemas.common import InputModel, OutputModel
 from ...schemas.equipment import EquipmentCreate, EquipmentDetail, EquipmentListInput, EquipmentPage
 from ...schemas.equipment_common import DeletedResource, DeletionImpact, UsagePage
@@ -38,11 +38,11 @@ def operations(
         description: str,
         parameters: type[T],
         output: type[OutputModel],
-        action: Callable[[Services, T], OutputModel | Committed],
+        action: Callable[[Services, T], OutputModel | CommittedWriteReceipt],
         *,
         read_only: bool,
     ) -> Operation[T]:
-        def execute(data: T) -> OutputModel | Committed:
+        def execute(data: T) -> OutputModel | CommittedWriteReceipt:
             with app.storage.acquire() as binding:
                 return action(binding.services, data)
 

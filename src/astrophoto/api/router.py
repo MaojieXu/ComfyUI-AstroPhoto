@@ -11,8 +11,8 @@ from types import UnionType
 from aiohttp import web
 from pydantic import TypeAdapter
 
-from ..core.concurrency import run_blocking
-from ..core.config.http import DEFAULT_JSON_LIMIT
+from ..core.concurrency import run_blocking_work
+from ..core.constants import DEFAULT_JSON_LIMIT_BYTES, HTTP_API_VERSION
 from ..runtime import Runtime
 from ..schemas.common import InputModel, OutputModel, QueryModel
 from .dependencies import RequestContext, Scope, bind
@@ -22,7 +22,7 @@ from .middleware.security import RUNTIME_HEADER, AccessPolicy, BrowserTarget, Ca
 from .request import JsonInput, RequestData, invalid, read_json_body
 from .response import ResultStatus, encode_result, json_response
 
-BASE = "/astrophoto/v1"
+BASE = f"/astrophoto/v{HTTP_API_VERSION}"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -40,7 +40,7 @@ class JsonRoute:
     query_model: type[QueryModel] | None = None
     body_model: type[InputModel] | None = None
     body_required: bool = False
-    body_limit: int = DEFAULT_JSON_LIMIT
+    body_limit: int = DEFAULT_JSON_LIMIT_BYTES
     poll: bool = False
 
 
@@ -110,9 +110,11 @@ def _json_handler(runtime: Runtime, route: JsonRoute):
                 if not inspect.isawaitable(result):
                     raise TypeError("Async endpoint returned a non-awaitable")
                 value = await result
-                encoded = await run_blocking(partial(encode_result, value, adapter, route.status, request_id), source="http")
+                encoded = await run_blocking_work(
+                    partial(encode_result, value, adapter, route.status, request_id), worker_event_source="http"
+                )
         else:
-            encoded = await run_blocking(partial(work, data, caller, request_id), source="http")
+            encoded = await run_blocking_work(partial(work, data, caller, request_id), worker_event_source="http")
         return json_response(*encoded)
 
     return dispatch

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import Equipment
 from astrophoto.schemas.assets import AssetPatch
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
@@ -21,7 +21,7 @@ from astrophoto.services.media.runner import OperationControl
 @pytest.fixture
 def kit(services):
     def create(name, role):
-        return services.equipment.create(EquipmentCreate(name=name, product_name="Model", equipment_type=role)).result.id
+        return services.equipment.create(EquipmentCreate(name=name, product_name="Model", equipment_type=role)).confirmed_write_result.id
 
     camera = create("Camera", "camera")
     scope = create("Scope", "primary_optics")
@@ -38,7 +38,7 @@ def kit(services):
             filter_ids=[ha, red],
             other_ids=[mount],
         )
-    ).result
+    ).confirmed_write_result
     return SimpleNamespace(setup=setup.id, camera=camera, scope=scope, reducer=reducer, ha=ha, red=red, mount=mount)
 
 
@@ -80,7 +80,9 @@ def test_optional_members_in_import_and_edit(kit, services, preview, asset_facto
     receipt = preview.publish(plan)
     assert receipt.created_count == 1
     imported = services.assets.get(receipt.created[0].asset_id)
-    edited = services.assets.update(asset_factory(), AssetPatch(expected_version=1, equipment_basis=plan.equipment_basis, **fields)).result
+    edited = services.assets.update(
+        asset_factory(), AssetPatch(expected_version=1, equipment_basis=plan.equipment_basis, **fields)
+    ).confirmed_write_result
     for detail in (imported, edited):
         assert detail.filter_id == (kit.red if select_red else None)
         assert [row.id for row in detail.equipment_snapshot.members] == expected
@@ -106,13 +108,13 @@ def test_required_or_selected_inactive_member_requires_historical(kit, services,
     asset_id = asset_factory()
     with pytest.raises(AstroPhotoError) as failure:
         services.assets.update(asset_id, patch)
-    assert failure.value.code == ErrorCode.EQUIPMENT_CONFLICT
-    saved = services.assets.update(asset_id, patch.model_copy(update={"historical": True})).result
+    assert failure.value.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
+    saved = services.assets.update(asset_id, patch.model_copy(update={"historical": True})).confirmed_write_result
     assert saved.filter_id == kit.ha
 
 
 def test_history_does_not_allow_a_foreign_filter_or_wrong_role(kit, services, preview, asset_factory):
-    foreign = services.equipment.create(EquipmentCreate(name="Blue", product_name="Model", equipment_type="filter")).result
+    foreign = services.equipment.create(EquipmentCreate(name="Blue", product_name="Model", equipment_type="filter")).confirmed_write_result
     fields = {"equipment_setup_id": kit.setup, "historical": True}
     basis = preview.plan(**fields).equipment_basis
     asset_id = asset_factory()
@@ -120,7 +122,7 @@ def test_history_does_not_allow_a_foreign_filter_or_wrong_role(kit, services, pr
         assert "equipment_conflict" in preview.plan(**fields, **invalid).blockers
         with pytest.raises(AstroPhotoError) as failure:
             services.assets.update(asset_id, AssetPatch(expected_version=1, equipment_basis=basis, **fields, **invalid))
-        assert failure.value.code == ErrorCode.EQUIPMENT_CONFLICT
+        assert failure.value.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
     assert services.assets.get(asset_id).equipment_snapshot is None
 
 
@@ -129,9 +131,9 @@ def test_auxiliary_versions_remain_protected_but_unselected_filters_do_not(kit, 
     basis = preview.plan(**fields).equipment_basis
     patch = AssetPatch(expected_version=1, equipment_basis=basis, **fields)
     disable(services, kit.ha)
-    saved = services.assets.update(asset_factory(), patch).result
+    saved = services.assets.update(asset_factory(), patch).confirmed_write_result
     assert saved.filter_id is None
     disable(services, kit.mount)
     with pytest.raises(AstroPhotoError) as failure:
         services.assets.update(asset_factory(name="Later"), patch)
-    assert failure.value.code == ErrorCode.REVISION_CONFLICT
+    assert failure.value.code == ApplicationErrorCode.REVISION_CONFLICT

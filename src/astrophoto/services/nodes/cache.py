@@ -9,12 +9,12 @@ from urllib.parse import unquote
 
 from pydantic import Field, field_validator
 
-from ...core.config.cache import CacheSettings
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
-from ...core.logging import fallback
+from ...core.config.system import RuntimeCacheSettings
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
+from ...core.logging import write_fallback_message
 from ...schemas.common import InputModel, OutputModel
-from ...storage.cache import ensure, inventory, label, node_directories, remove
+from ...storage.nodes.cache import ensure, inventory, label, node_directories, remove
 from .results import NodeResults
 
 Name = Annotated[str, Field(min_length=1)]
@@ -52,8 +52,9 @@ class CanvasScope(OutputModel):
 
 
 class CanvasCache:
-    def __init__(self, root: Path, settings: CacheSettings = CacheSettings()) -> None:
-        self.results = NodeResults(settings)
+    def __init__(self, root: Path, settings: RuntimeCacheSettings | None = None) -> None:
+        """Bind per-canvas cache management to the selected storage root."""
+        self.results = NodeResults(settings if settings is not None else RuntimeCacheSettings())
         self._ids = count(1)
         self._canvases: dict[Path, int] = {}
         self.root = root / "cache"
@@ -66,7 +67,7 @@ class CanvasCache:
             remove(self.root)
             ensure(self.root)
         except (OSError, ValueError) as exc:
-            fallback(f"stage=initialize_canvas_cache exception={type(exc).__name__}")
+            write_fallback_message(f"stage=initialize_canvas_cache exception={type(exc).__name__}")
             return
         self._node_types = node_types
         self.available = True
@@ -86,11 +87,11 @@ class CanvasCache:
             try:
                 remove(self.root)
             except (OSError, ValueError) as exc:
-                fallback(f"stage=clear_canvas_cache exception={type(exc).__name__}")
+                write_fallback_message(f"stage=clear_canvas_cache exception={type(exc).__name__}")
 
     def _require_available(self) -> None:
         if not self.available:
-            raise AstroPhotoError(ErrorCode.CACHE_UNAVAILABLE)
+            raise AstroPhotoError(ApplicationErrorCode.CACHE_UNAVAILABLE)
 
     def read(self) -> CacheInventory:
         with self._lock:
@@ -129,7 +130,7 @@ class CanvasCache:
                 self._discard(previous)
                 return CanvasScope(canvas_id=None)
             if previous != canvas and canvas.exists():
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if scope is None:
                 scope = next(self._ids)
             targets = {node.id: canvas / f"{label(node.name)} #{node.id}" for node in nodes}
@@ -154,5 +155,5 @@ class CanvasCache:
                 for obsolete in existing.values():
                     remove(canvas / obsolete.name)
             except FileExistsError as exc:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT) from exc
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT) from exc
             return CanvasScope(canvas_id=scope)

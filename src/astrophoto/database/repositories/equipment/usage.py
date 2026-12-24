@@ -5,7 +5,7 @@ from typing import NamedTuple
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from ....core.config.equipment import DEFAULT_PAGE_SIZE
+from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ...models import EquipmentSetup, EquipmentSetupMember
 from .queries import PageResult
 
@@ -37,7 +37,7 @@ def list_setup_references(session: Session, equipment_id: int) -> list[SetupRefe
 
 
 def list_equipment_usage(
-    session: Session, equipment_id: int, *, after: int | None = None, limit: int = DEFAULT_PAGE_SIZE
+    session: Session, equipment_id: int, *, after: int | None = None, limit: int = DEFAULT_PAGE_ITEM_COUNT
 ) -> PageResult[SetupReference, int]:
     statement = _references(equipment_id)
     total = count_setup_references(session, equipment_id)

@@ -4,7 +4,6 @@ import csv
 import json
 import math
 import re
-import sqlite3
 import statistics as stats
 import sys
 from collections import defaultdict
@@ -13,8 +12,13 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from tests.support.postgres import connection as inspect_library
+
 ROOT = Path(__file__).resolve().parents[5]
-BASE = ROOT / ".artifact/benchmark"
+
+BASE = ROOT / ".artifact/performance"
 ORIGINAL = Path(r"C:\Users\Administrator\Desktop\测试数据\NGC 7000\NA Nebula DSW - Hdrz57x600.fit")
 rows = []
 sql = []
@@ -42,11 +46,11 @@ def save(folder, name, header, items):
 
 
 def collect(label, original):
+    """Collect image timings and verify them against the recorded library."""
     work = BASE / ("image-" + label)
     assert work.resolve().parent == BASE and read(work, "closed")[1] == 0
     home = work / "custom_nodes" / ROOT.name / ".artifact/image-demo/.astrophoto"
-    db = home / "database/astrophoto.sqlite3"
-    with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
+    with inspect_library(home) as connection:
         assert connection.execute("select count(*) from assets").fetchone() == (1,)
         assert connection.execute("select file_format,size_bytes,position,sample_type from managed_files").fetchall() == [
             ("npy", 133252992, 0, "float32")
@@ -449,7 +453,8 @@ def collect(label, original):
         def delta(name, start, end):
             add(name, (end - start) / 1e6, kind="inside")
 
-        def t(name, k1, k2):
+        def t(name, k1, k2, *, tr=tr):
+            """Read a timestamp from the captured image trace."""
             delta(name, tr[k1], tr[k2])
 
         t("serial lock", "start", "lock")
@@ -534,7 +539,7 @@ if __name__ == "__main__":
     save(out, "files.csv", "case function calls bytes ms", files)
     save(out, "resources.csv", "case group pid executable peak_private last_private cpu_s reads writes read_bytes write_bytes", resources)
     groups = defaultdict(list)
-    for case, mode, stage, trial, kind, key, n, v in rows:
+    for _case, mode, stage, _trial, kind, key, n, v in rows:
         groups[mode, stage, kind, key].append((n, v))
     summary = []
     for tag, pairs in sorted(groups.items()):
@@ -544,7 +549,7 @@ if __name__ == "__main__":
     header = "n calls median min max p95 spread_pct"
     save(out, "summary.csv", "mode flow kind metric " + header, summary)
     by_line = defaultdict(list)
-    for case, stage, trial, file, name, num, n, ms, code in source_lines:
+    for _case, stage, _trial, file, name, num, n, ms, code in source_lines:
         by_line[stage, file, name, num, code].append((n, ms))
     save(
         out,

@@ -9,7 +9,7 @@ from typing import Any, cast
 from comfy_api.latest import io
 
 from ...app import Application
-from ...node_sdk import Input, Parameter, Registration
+from ...nodes import Input, Parameter, Registration
 from ...services import Services
 from ...services.nodes.execution import execute_node
 from ...services.nodes.resources import execute_resources

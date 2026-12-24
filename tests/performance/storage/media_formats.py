@@ -15,12 +15,12 @@ import tifffile
 from astropy.io import fits
 from PIL import Image
 from sqlalchemy import select
+from tests.performance.support.media import IsolatedMedia, create_media, import_inline
+from tests.performance.support.scenario import Scenario, ScenarioContext
 
 from astrophoto.database.models import Asset, ManagedFile
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.media.decoding.ser import HEADER as SER_HEADER
-from tests.performance.support.media import IsolatedMedia, create_media, import_inline
-from tests.performance.support.scenario import Scenario, ScenarioContext
 
 _REQUIRED_STAGE_NODES = frozenset(
     {
@@ -278,7 +278,8 @@ def _execute_import(context: ScenarioContext, sample: FormatSample, artifact_roo
                     source=HostPathsSource(kind="host_paths", paths=[str(sample.path)]),
                 )
 
-                def operation():
+                def operation(*, index=index, media=media, phases=phases, request=request, trial=trial):
+                    """Run the import for this input format."""
                     profiler = trial.profiler
                     scope = profiler.span("scenario.total", category="scenario") if profiler is not None else nullcontext()
                     with scope:
@@ -293,7 +294,8 @@ def _execute_import(context: ScenarioContext, sample: FormatSample, artifact_roo
                     phases["output_bytes"] = product.stat().st_size
                     return receipt
 
-                def validate(receipt) -> None:
+                def validate(receipt, *, media=media) -> None:
+                    """Check the published result for the selected media format."""
                     assert receipt.status == "completed" and receipt.created_count == 1
                     assert receipt.failed_count == 0 and receipt.remaining_count == 0
                     if sample.product == "fits":
@@ -331,7 +333,8 @@ def _execute_rejection(context: ScenarioContext, sample: FormatSample, artifact_
                     source=HostPathsSource(kind="host_paths", paths=[str(sample.path)]),
                 )
 
-                def operation():
+                def operation(*, media=media, phases=phases, request=request):
+                    """Submit an unsupported input and capture its failure."""
                     from astrophoto.services.media.imports.preview import preview
 
                     started = time.perf_counter()

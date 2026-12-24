@@ -7,10 +7,11 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from threading import local
-from typing import Any, Callable
+from typing import Any
 
 root = Path(__file__).resolve().parents[5]
 MONITORED = frozenset(
@@ -79,6 +80,7 @@ def build_callbacks(
     mark: Callable[..., None],
 ) -> tuple[Callable[..., Any], Callable[..., None], Callable[..., None]]:
     def start(code: Any, offset: int) -> Any:
+        """Start the trace host with the selected callbacks."""
         if code.co_name not in names:
             return mon.DISABLE
         file = code.co_filename.replace("\\", "/")
@@ -90,7 +92,7 @@ def build_callbacks(
             return None
         if code.co_name == "convert_fits":
             probe.state("miss")
-        if file.endswith("/siril/session.py") and code.co_name == "_run_command":
+        if file.endswith("/siril/adapter/session.py") and code.co_name == "_run_command":
             command = sys._getframe(1).f_locals["command"]
             mark("command " + command.split()[0])
             if command.startswith("autostretch "):
@@ -122,11 +124,13 @@ def build_callbacks(
 
 
 def main() -> None:
+    """Start tracing inside the selected performance workspace."""
     host = root.parents[1]
     work = Path(sys.argv[1]).resolve()
     compare = sys.argv[2:] == ["--compare"]
-    assert work.parent == root / ".artifact/benchmark"
-    work.mkdir(exist_ok=True)
+    if work.parent != root / ".artifact/performance":
+        raise ValueError("Expected a dedicated performance directory")
+    work.mkdir(parents=True, exist_ok=True)
     source = Path(os.environ.get("ASTROPHOTO_BENCH_SOURCE", root)).resolve()
     plugin = work / "custom_nodes" / root.name
     plugin.mkdir(parents=True)
@@ -138,7 +142,7 @@ def main() -> None:
         shutil.copy(Path(__file__).with_name("comparison_hooks.py"), plugin / "comparison_hooks.py")
         entry = plugin / "__init__.py"
         text = entry.read_text(encoding="utf8")
-        marker = "self._nodes = load_nodes(load_extension(), Path(__file__).resolve().parent)"
+        marker = "self._nodes = load_nodes(load_extension())"
         assert text.count(marker) == 1
         entry.write_text(
             text.replace(

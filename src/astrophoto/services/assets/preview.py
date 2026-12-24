@@ -8,10 +8,10 @@ from functools import partial
 
 from sqlalchemy import select
 
-from ...core.concurrency import run_blocking
-from ...core.config.preview import PreviewSettings
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.concurrency import run_blocking_work
+from ...core.config.preferences import RuntimePreviewSettings
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.models import ManagedFile
 from ...database.repositories.assets import get_asset
 from ...database.session import Database
@@ -27,14 +27,14 @@ class AssetPreviewService:
         self,
         database: Database,
         files: ManagedMediaFiles,
-        settings: PreviewSettings | None = None,
+        settings: RuntimePreviewSettings | None = None,
         *,
-        preferences: Callable[[], PreviewSettings] | None = None,
+        preferences: Callable[[], RuntimePreviewSettings] | None = None,
     ):
         self._preferences = preferences
         self.database = database
         self.files = files
-        self.settings = settings if settings is not None else PreviewSettings()
+        self.settings = settings if settings is not None else RuntimePreviewSettings()
         self._cache: OrderedDict[tuple[int, FileIdentity, str], PixelFrame] = OrderedDict()
         self._size = 0
         self._slot = asyncio.Lock()
@@ -43,17 +43,17 @@ class AssetPreviewService:
         with self.database.read() as session:
             asset = get_asset(session, asset_id)
             if asset is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if asset.row_version != version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if asset.media_type == "video":
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             query = select(ManagedFile).where(ManagedFile.asset_id == asset_id)
             if file_id is not None:
                 query = query.where(ManagedFile.id == file_id)
             row = session.scalar(query.order_by(ManagedFile.position).limit(1))
             if row is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             path = self.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename)
             return path, (row.id, FileIdentity(**row.registered_fingerprint), row.file_format)
 
@@ -82,27 +82,27 @@ class AssetPreviewService:
             assert_path_matches(self.files.managed_path(relative), stat)
         except (ValueError, OSError, TypeError, OverflowError, EOFError) as exc:
             reason = "missing" if isinstance(exc, FileNotFoundError) else "unavailable"
-            raise AstroPhotoError(ErrorCode.ASSET_FILE_UNAVAILABLE, details={"file_id": fid, "reason": reason}) from exc
+            raise AstroPhotoError(ApplicationErrorCode.ASSET_FILE_UNAVAILABLE, details={"file_id": fid, "reason": reason}) from exc
         if self._resolve(asset_id, version, file_id) != (relative, key):
-            raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
-        if len(frame.data) <= self.settings.cache_bytes:
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
+        if len(frame.data) <= self.settings.preview_cache_capacity_bytes:
             self._cache[key] = frame
             self._size += len(frame.data)
             self._trim()
         return frame
 
     def _trim(self) -> None:
-        while self._size > self.settings.cache_bytes:
+        while self._size > self.settings.preview_cache_capacity_bytes:
             self._size -= len(self._cache.popitem(last=False)[1].data)
 
     def _apply_settings(self) -> None:
         if self._preferences:
             updated = self._preferences()
             if (
-                self.settings.max_edge,
-                self.settings.percentiles,
-                self.settings.stretch,
-            ) != (updated.max_edge, updated.percentiles, updated.stretch):
+                self.settings.preview_edge_limit_pixels,
+                self.settings.preview_intensity_percentiles,
+                self.settings.preview_asinh_stretch_factor,
+            ) != (updated.preview_edge_limit_pixels, updated.preview_intensity_percentiles, updated.preview_asinh_stretch_factor):
                 self._cache.clear()
                 self._size = 0
             self.settings = updated
@@ -118,4 +118,4 @@ class AssetPreviewService:
             self._apply_settings()
             if connected and not connected():
                 raise asyncio.CancelledError
-            return await run_blocking(partial(self._read, asset_id, version, file_id), source="http")
+            return await run_blocking_work(partial(self._read, asset_id, version, file_id), worker_event_source="http")

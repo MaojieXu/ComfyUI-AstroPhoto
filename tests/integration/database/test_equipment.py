@@ -2,7 +2,7 @@
 
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, StatementError
 
 from astrophoto.database.engine import create_database_engine
 from astrophoto.database.models import Equipment, EquipmentSetup, EquipmentSetupMember
@@ -88,7 +88,6 @@ def test_inactive_profiles_keep_their_unique_name_key(database, factory):
         (setup, "name", ""),
         (setup, "name_key", " "),
         (setup, "status", "unknown"),
-        (setup, "row_version", 1.5),
     ],
 )
 def test_invalid_profiles_are_rejected(database, factory, field, value):
@@ -112,7 +111,8 @@ def test_invalid_profiles_are_rejected(database, factory, field, value):
 )
 def test_bad_member_rolls_back_the_whole_setup(database, role, position, reuse):
     group, first, second = setup("Night"), device("Ha", "filter"), device("SII", "filter")
-    with pytest.raises(IntegrityError), database.write() as tx:
+    expected = StatementError if isinstance(position, float) else IntegrityError
+    with pytest.raises(expected), database.write() as tx:
         tx.session.add_all([group, first, second])
         tx.session.flush()
         tx.session.add(member(group.id, first.id, "filter"))
@@ -138,3 +138,10 @@ def test_committed_id_is_never_reissued_even_when_table_becomes_empty(database, 
         tx.session.add(new)
         tx.session.flush()
         assert new.id > key
+
+
+def test_fractional_version_is_not_rounded(database):
+    with pytest.raises(StatementError, match="Expected an integer"), database.write() as tx:
+        profile = setup("Main")
+        profile.row_version = 1.5
+        tx.session.add(profile)

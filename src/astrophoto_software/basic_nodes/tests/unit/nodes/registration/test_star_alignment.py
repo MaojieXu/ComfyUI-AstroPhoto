@@ -6,7 +6,7 @@ from astropy.io import fits
 from scipy.ndimage import maximum_filter, rotate
 from scipy.spatial import cKDTree
 
-from astrophoto.node_sdk import NodeContext, Preview
+from astrophoto.nodes import NodeContext, Preview
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.registration import star_alignment
 from astrophoto_software.basic_nodes.nodes.registration.star_alignment import NODE, RESULT, align

@@ -1,23 +1,21 @@
 """One synchronous session per service operation, owned by its calling thread."""
 
-import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
 
-from sqlalchemy.exc import PendingRollbackError
+from sqlalchemy.exc import DBAPIError, PendingRollbackError
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..core.config.database import DEFAULT_DATABASE, DatabaseSettings
-from ..core.errors import FailureEvidence, WriteUnconfirmedError
-from ..core.logging import fallback, get_logger
-from .engine import create_database_engine
+from ..core.config.system import RUNTIME_DEFAULT_DATABASE_SETTINGS, RuntimeDatabaseSettings
+from ..core.errors.exceptions import OperationFailureEvidence, WriteUnconfirmedError
+from ..core.logging import get_module_logger, write_fallback_message
+from .engine import Endpoint, create_database_engine
 from .errors import translate_database_errors
 from .schema import verify_identity
 
-_logger = get_logger(__name__)
+_logger = get_module_logger(__name__)
 
 
 class ChangeScope(StrEnum):
@@ -45,7 +43,7 @@ def _report_failure(phase: str, error: Exception, scope: ChangeScope | None = No
     try:
         _logger.error("database.post_commit_failed", phase=phase, action=scope, error=error)
     except Exception:
-        fallback(f"phase={phase} exception={type(error).__name__}")
+        write_fallback_message(f"phase={phase} exception={type(error).__name__}")
 
 
 @contextmanager
@@ -73,28 +71,20 @@ def _session(factory: sessionmaker[Session]) -> Iterator[Session]:
             _report_failure("close_session", cleanup)
 
 
-def _commit(tx: WriteTransaction, driver: sqlite3.Connection) -> None:
+def _commit(tx: WriteTransaction) -> None:
+    """Distinguish a rejected transaction from a lost commit acknowledgement."""
     try:
         tx.session.commit()
     except PendingRollbackError:
         # A failed pre-savepoint flush can invalidate the session before COMMIT.
         raise
     except Exception as exc:
-        # SQLAlchemy can deactivate its transaction on a rejected COMMIT even
-        # while SQLite still holds the write lock. Only the driver can tell us.
-        try:
-            pending = driver.in_transaction
-        except sqlite3.Error:
-            pending = False  # A disconnected driver cannot confirm the outcome.
-        if pending:
-            try:
-                driver.rollback()
-            except sqlite3.Error as cleanup:
-                exc.add_note(f"SQLite rollback failed ({type(cleanup).__name__})")
+        state = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        if isinstance(exc, DBAPIError) and state and not state.startswith(("08", "57")) and state != "40003":
             raise
         raise WriteUnconfirmedError(
             details=tx.reference,
-            diagnostic=FailureEvidence("commit_database", "commit_outcome_unknown"),
+            diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
         ) from exc
 
 
@@ -103,16 +93,17 @@ class Database:
 
     def __init__(
         self,
-        path: Path,
+        endpoint: Endpoint,
         *,
         instance_id: str,
-        settings: DatabaseSettings = DEFAULT_DATABASE,
+        settings: RuntimeDatabaseSettings = RUNTIME_DEFAULT_DATABASE_SETTINGS,
         on_change: Callable[[ChangeScope], None] | None = None,
     ) -> None:
+        """Bind the session factory to a verified library identity."""
         self._instance_id = instance_id
         self._on_change = on_change
-        self._reader = create_database_engine(path, read_only=True, settings=settings)
-        self._writer = create_database_engine(path, settings=settings).execution_options(sqlite_immediate=True)
+        self._reader = create_database_engine(endpoint, read_only=True, settings=settings)
+        self._writer = create_database_engine(endpoint, settings=settings)
         self._reads = sessionmaker(self._reader, autobegin=False)
         self._writes = sessionmaker(self._writer, autobegin=False)
 
@@ -135,15 +126,16 @@ class Database:
         with _session(self._writes) as session:
             with translate_database_errors("begin_write"):
                 connection = session.connection()
+                connection.exec_driver_sql("SELECT pg_advisory_xact_lock(1095980111)")
                 verify_identity(connection, self._instance_id, stage="begin_write")
-                driver = connection.connection.driver_connection
+
             tx = WriteTransaction(session)
             with translate_database_errors("execute_write"):
                 yield tx
             with translate_database_errors("flush_database"):
                 session.flush()
             with translate_database_errors("commit_database"):
-                _commit(tx, driver)
+                _commit(tx)
         self._publish_changes(tx)
 
     def _publish_changes(self, tx: WriteTransaction) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ....node_sdk.samples import SampleScale, sample_scale
+from ....nodes.fits.samples import SampleScale, sample_scale
 from ...media.pixels import PixelFrame
 from .frames import Header, ImageHDU, MatrixFrame, default_display_range, open_image
 from .stretch import EXTREME, LINEAR, ChannelStretch, Pixels, render_panel, statistics
@@ -71,9 +71,14 @@ def _overview(pixels: Pixels, width: int, height: int) -> Pixels:
 
 
 def _matrix_view(
-    hdu: MatrixFrame, planes: Pixels, curves: tuple[ChannelStretch, ...], samples: SampleScale,
-    viewport: list[int] | None, level: int,
+    hdu: MatrixFrame,
+    planes: Pixels,
+    curves: tuple[ChannelStretch, ...],
+    samples: SampleScale,
+    viewport: list[int] | None,
+    level: int,
 ) -> Pixels:
+    """Expose a display view over the selected image matrix."""
     height, width = planes.shape[-2:]
     cache = hdu.cache
     key = (hdu.generation, curves, samples)
@@ -84,7 +89,7 @@ def _matrix_view(
         if pixels is None:
             if crop and not level and viewport:
                 x, y, w, h = viewport
-                return render_panel(planes[:, y : y+h, x : x+w], curves, True, samples, (w, h), byte_pixels=True)
+                return render_panel(planes[:, y : y + h, x : x + w], curves, True, samples, (w, h), byte_pixels=True)
             pixels = render_panel(planes, curves, True, samples, (width, height), byte_pixels=True)
             if cache:
                 cache.put((*key, 0), pixels)
@@ -95,7 +100,7 @@ def _matrix_view(
                 cache.put((*key, level), pixels)
     if crop and viewport:
         x, y, w, h = viewport
-        return np.ascontiguousarray(pixels[y : y+h, x : x+w])
+        return np.ascontiguousarray(pixels[y : y + h, x : x + w])
     return pixels
 
 

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import NodeContext, Preview, Select, Slider
+from astrophoto.nodes import NodeContext, Preview, Select, Slider
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.stacking import sections
 from astrophoto_software.basic_nodes.nodes.stacking.image_stack import FRAMES, METHOD, NODE, RESULT, SIGMA, combine

@@ -1,71 +1,134 @@
+"""Verify sanitized event rendering, identifier bounds, and context isolation."""
+
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import pytest
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError, FailureEvidence
-from astrophoto.core.logging.processors import render_event
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
+from astrophoto.core.logging.processors import bind_log_context, render_log_event
 
 
-def render(**fields: object) -> bytes | None:
-    return render_event("WARNING", {"event": "asset.failed", **fields}, str(uuid4()))
+def render_warning_event(**warning_event_fields: object) -> bytes | None:
+    """Render one warning with a fixed runtime and overridable fields."""
+    return render_log_event("WARNING", {"event": "asset.failed", **warning_event_fields}, "runtime")
 
 
 def test_event_time_and_safe_failure_facts():
-    error = AstroPhotoError(
-        ErrorCode.INVALID_REQUEST,
+    application_failure_error = AstroPhotoError(
+        ApplicationErrorCode.INVALID_REQUEST,
         details={"password": "private"},
-        diagnostic=FailureEvidence("copy_asset", "write_failed", {"path": "private"}),
+        diagnostic=OperationFailureEvidence("copy_asset", "write_failed", {"path": "private"}),
     )
-    line = render(error=error, file_count=3, duration_ms=2.5)
-    assert b"private" not in line
-    event = json.loads(line)
-    assert set(event) == {"timestamp", "severity_text", "source", "event_name", "body", "attributes"}
-    stamp = datetime.fromisoformat(event["timestamp"])
-    assert stamp.tzinfo == UTC
-    assert event["timestamp"] == stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    assert event["severity_text"] == "WARN"
-    attrs = event["attributes"]
-    assert attrs["error_code"] == "INVALID_REQUEST"
-    assert (attrs["stage"], attrs["reason_code"]) == ("copy_asset", "write_failed")
-    assert (attrs["file_count"], attrs["duration_ms"]) == (3, 2.5)
+    encoded_event_line = render_warning_event(
+        error=application_failure_error,
+        operation_id=17,
+        resource_id=9,
+        file_count=3,
+        duration_ms=2.5,
+    )
+    assert encoded_event_line is not None
+    assert b"private" not in encoded_event_line
+    decoded_event_record = json.loads(encoded_event_line)
+    assert set(decoded_event_record) == {
+        "timestamp",
+        "severity_text",
+        "source",
+        "event_name",
+        "body",
+        "attributes",
+    }
+    parsed_event_timestamp = datetime.fromisoformat(decoded_event_record["timestamp"])
+    assert parsed_event_timestamp.tzinfo == UTC
+    assert decoded_event_record["timestamp"] == parsed_event_timestamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    assert decoded_event_record["severity_text"] == "WARN"
+    rendered_event_attributes = decoded_event_record["attributes"]
+    assert rendered_event_attributes["runtime_id"] == "runtime"
+    assert type(rendered_event_attributes["operation_id"]) is int and rendered_event_attributes["operation_id"] == 17
+    assert type(rendered_event_attributes["resource_id"]) is int and rendered_event_attributes["resource_id"] == 9
+    assert rendered_event_attributes["error_code"] == "INVALID_REQUEST"
+    assert (
+        rendered_event_attributes["stage"],
+        rendered_event_attributes["reason_code"],
+    ) == ("copy_asset", "write_failed")
+    assert (
+        rendered_event_attributes["file_count"],
+        rendered_event_attributes["duration_ms"],
+    ) == (3, 2.5)
 
 
 def test_mcp_never_exports_raw_arguments_bodies_or_nested_credentials():
-    secret = "private-value"
-    line = render(
+    private_secret_text = "private-value"
+    encoded_event_line = render_warning_event(
         event="mcp.tool",
         source="mcp",
         tool_name="library_import",
-        token=secret,
-        arguments_json=secret,
-        arguments={"nested": {"authorization": secret}},
-        body=secret,
-        request_body=secret,
-        workflow_json=secret,
-        operation_id={"password": secret},
+        token=private_secret_text,
+        arguments_json=private_secret_text,
+        arguments={"nested": {"authorization": private_secret_text}},
+        body=private_secret_text,
+        request_body=private_secret_text,
+        workflow_json=private_secret_text,
+        operation_id={"password": private_secret_text},
         stage="C:/private-value",
-        error=RuntimeError(secret),
+        error=RuntimeError(private_secret_text),
         exc_info=True,
     )
-    assert secret.encode() not in line
-    event = json.loads(line)
-    assert event["source"] == "mcp"
-    assert event["attributes"]["tool_name"] == "library_import"
-    assert event["attributes"]["error_code"] == ErrorCode.INTERNAL_ERROR.value
+    assert private_secret_text.encode() not in encoded_event_line
+    decoded_event_record = json.loads(encoded_event_line)
+    assert decoded_event_record["source"] == "mcp"
+    rendered_event_attributes = decoded_event_record["attributes"]
+    assert rendered_event_attributes["runtime_id"] == "runtime"
+    assert rendered_event_attributes["tool_name"] == "library_import"
+    assert rendered_event_attributes["error_code"] == ApplicationErrorCode.INTERNAL_ERROR.value
+    assert set(rendered_event_attributes) == {"runtime_id", "tool_name", "error_code"}
+
+
+@pytest.mark.parametrize("reference_field_name", ["operation_id", "resource_id"])
+@pytest.mark.parametrize("reference_integer_value", [1, 9_007_199_254_740_991])
+def test_bounded_reference_ids_survive_rendering(reference_field_name, reference_integer_value):
+    rendered_event_attributes = json.loads(render_warning_event(**{reference_field_name: reference_integer_value}))["attributes"]
+    assert type(rendered_event_attributes[reference_field_name]) is int
+    assert rendered_event_attributes[reference_field_name] == reference_integer_value
+
+
+@pytest.mark.parametrize("reference_field_name", ["operation_id", "resource_id"])
+@pytest.mark.parametrize("reference_integer_value", [True, False, 0, -1, 9_007_199_254_740_992, 1.0])
+def test_boolean_and_invalid_reference_integers_are_omitted(reference_field_name, reference_integer_value):
+    rendered_event_attributes = json.loads(render_warning_event(**{reference_field_name: reference_integer_value}))["attributes"]
+    assert reference_field_name not in rendered_event_attributes
+    assert rendered_event_attributes["runtime_id"] == "runtime"
+
+
+def test_operation_id_accepts_safe_tokens_while_resource_id_requires_integer():
+    rendered_event_attributes = json.loads(render_warning_event(operation_id="operation-7", resource_id="resource-7"))["attributes"]
+    assert rendered_event_attributes["operation_id"] == "operation-7"
+    assert "resource_id" not in rendered_event_attributes
+
+
+def test_integer_operation_id_is_scoped_by_log_context():
+    with bind_log_context(operation_id=37):
+        scoped_context_attributes = json.loads(render_warning_event())["attributes"]
+    unscoped_context_attributes = json.loads(render_warning_event())["attributes"]
+    assert type(scoped_context_attributes["operation_id"]) is int and scoped_context_attributes["operation_id"] == 37
+    assert "operation_id" not in unscoped_context_attributes
 
 
 def test_large_or_nonfinite_values_are_omitted_without_losing_the_event():
-    line = render(trace_id="a" * 129, duration_ms=float("inf"), file_count=-1, payload="x" * 100_000)
-    assert set(json.loads(line)["attributes"]) == {"runtime_id"}
-    assert len(line) < 4096
+    encoded_event_line = render_warning_event(
+        trace_id="a" * 129,
+        duration_ms=float("inf"),
+        file_count=-1,
+        payload="x" * 100_000,
+    )
+    assert set(json.loads(encoded_event_line)["attributes"]) == {"runtime_id"}
+    assert len(encoded_event_line) < 4096
 
 
-@pytest.mark.parametrize("name", ["invalid\nline", "C:/sensitive", "a" * 97])
-def test_invalid_event_names_cannot_inject_text(name, capsys):
-    assert render(event=name) is None
-    warning = capsys.readouterr().err
-    assert "stage=render_event event=invalid exception=ValueError" in warning
-    assert name not in warning
+@pytest.mark.parametrize("invalid_event_name", ["invalid\nline", "C:/sensitive", "a" * 97])
+def test_invalid_event_names_cannot_inject_text(invalid_event_name, capsys):
+    assert render_warning_event(event=invalid_event_name) is None
+    fallback_warning_text = capsys.readouterr().err
+    assert "stage=render_event event=invalid exception=ValueError" in fallback_warning_text
+    assert invalid_event_name not in fallback_warning_text

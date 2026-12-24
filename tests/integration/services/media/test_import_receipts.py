@@ -3,8 +3,9 @@ from threading import Barrier, Event
 
 import pytest
 from sqlalchemy import event, select
+from tests.support.media import create_asset_file
 
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFile
 from astrophoto.database.repositories.assets import get_operation, update_operation_item
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RetryImportInput
@@ -17,9 +18,7 @@ from astrophoto.services.media.runner import OperationControl, OperationQueueFul
 from astrophoto.storage.media import publication as media_publication
 
 
-def test_historical_project_import_receipt_is_readable_but_cannot_retry_to_retired_destination(
-    make_media, tmp_path, fits_probe
-):
+def test_historical_project_import_receipt_is_readable_but_cannot_retry_to_retired_destination(make_media, tmp_path, fits_probe):
     source = tmp_path / "Light.fit"
     source.write_bytes(b"FITS-CONTENT")
     media, runner = make_media()
@@ -40,7 +39,9 @@ def test_historical_project_import_receipt_is_readable_but_cannot_retry_to_retir
         operation.status = "failed"
     with pytest.raises(AstroPhotoError) as retry:
         retry_import(
-            media, accepted.operation_id, RetryImportInput(unit_indices=[0], idempotency_key="retired-target"),
+            media,
+            accepted.operation_id,
+            RetryImportInput(unit_indices=[0], idempotency_key="retired-target"),
             caller_scope="workbench",
         )
     assert retry.value.details == {"reason": "project_target_retired"}
@@ -345,8 +346,6 @@ def test_reselection_keeps_unit_mapping_and_manifest_order(make_media, tmp_path,
 
 
 def test_retry_cannot_replace_library_reference_with_same_named_file(make_media, database, monkeypatch):
-    from tests.integration.services.media.helpers import create_asset_file
-
     from astrophoto.schemas.media import LibraryImagesSource
 
     runtime, runner = make_media()
@@ -375,8 +374,6 @@ def test_retry_cannot_replace_library_reference_with_same_named_file(make_media,
 
 
 def test_retry_cannot_redirect_new_import_to_same_named_sequence(make_media, database, tmp_path, fits_probe, monkeypatch):
-    from tests.integration.services.media.helpers import create_asset_file
-
     from astrophoto.schemas.media import AppendTarget
 
     runtime, runner = make_media()

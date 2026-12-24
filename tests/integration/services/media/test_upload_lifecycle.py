@@ -1,30 +1,18 @@
 from datetime import UTC, datetime, timedelta
 from threading import Event
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import event
+from tests.support.media import uploaded
 
-from astrophoto.core.errors import AstroPhotoError
-from astrophoto.schemas.media import MediaImportInput, UploadSource, UploadSourceItem
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.services.media.imports.commit import commit
 from astrophoto.services.media.imports.preview import preview, revoke_plan
-from astrophoto.services.media.imports.uploads import _cleanup_expired_uploads, begin_upload, finish_upload, release_uploads
+from astrophoto.services.media.imports.uploads import _cleanup_expired_uploads, release_uploads
 from astrophoto.services.media.receipts import import_receipt, lookup_operation, operation_detail
 from astrophoto.services.media.recovery.startup import recover_startup
 from astrophoto.services.media.runner import OperationControl
 from astrophoto.storage.media import uploads as media_uploads
-
-
-def uploaded(service, count):
-    items = []
-    for index in range(count):
-        uid = str(uuid4())
-        writer = begin_upload(service, uid)
-        writer.write(b"FITS-CONTENT")
-        finish_upload(service, writer)
-        items.append(UploadSourceItem(upload_id=uid, name=f"Light_{index}.fit"))
-    return MediaImportInput(media_type="image", source=UploadSource(kind="uploads", items=items))
 
 
 def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(make_media, monkeypatch):

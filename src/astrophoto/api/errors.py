@@ -4,42 +4,44 @@ import errno
 
 from aiohttp import web
 
-from ..core.error_catalog import ErrorCategory, ErrorCode
-from ..core.error_details import public_error
-from ..core.errors import AstroPhotoError, FailureEvidence
+from ..core.errors.catalog import ApplicationErrorCategory, ApplicationErrorCode
+from ..core.errors.details import build_public_error
+from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 
 _CATEGORY_STATUS = {
-    ErrorCategory.VALIDATION: 422,
-    ErrorCategory.DENIED: 403,
-    ErrorCategory.NOT_FOUND: 404,
-    ErrorCategory.CONFLICT: 409,
-    ErrorCategory.UNCERTAIN: 409,
-    ErrorCategory.UNAVAILABLE: 503,
-    ErrorCategory.INTERNAL: 500,
+    ApplicationErrorCategory.VALIDATION: 422,
+    ApplicationErrorCategory.DENIED: 403,
+    ApplicationErrorCategory.NOT_FOUND: 404,
+    ApplicationErrorCategory.CONFLICT: 409,
+    ApplicationErrorCategory.UNCERTAIN: 409,
+    ApplicationErrorCategory.UNAVAILABLE: 503,
+    ApplicationErrorCategory.INTERNAL: 500,
 }
 _STATUS = {
-    ErrorCode.DATABASE_BUSY: 423,
-    ErrorCode.INSUFFICIENT_DISK_SPACE: 507,
-    ErrorCode.DATABASE_INVALID: 503,
-    ErrorCode.DATABASE_SCHEMA_MISMATCH: 503,
-    ErrorCode.DATABASE_IDENTITY_MISMATCH: 503,
-    ErrorCode.DATABASE_TARGET_EXISTS: 409,
+    ApplicationErrorCode.DATABASE_BUSY: 423,
+    ApplicationErrorCode.INSUFFICIENT_DISK_SPACE: 507,
+    ApplicationErrorCode.DATABASE_INVALID: 503,
+    ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH: 503,
+    ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH: 503,
+    ApplicationErrorCode.DATABASE_TARGET_EXISTS: 409,
 }
 
 
-def http_status(code: ErrorCode) -> int:
-    return _STATUS.get(code, _CATEGORY_STATUS[code.category])
+def http_status(code: ApplicationErrorCode) -> int:
+    return _STATUS.get(code, _CATEGORY_STATUS[code.public_error_category])
 
 
 def internal_error(stage: str = "dispatch_handler") -> AstroPhotoError:
-    return AstroPhotoError(ErrorCode.INTERNAL_ERROR, diagnostic=FailureEvidence(stage, "handler_exception"))
+    return AstroPhotoError(ApplicationErrorCode.INTERNAL_ERROR, diagnostic=OperationFailureEvidence(stage, "handler_exception"))
 
 
 def request_failure(exc: Exception) -> AstroPhotoError:
     if isinstance(exc, AstroPhotoError):
         return exc
     if isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) == 112):
-        return AstroPhotoError(ErrorCode.INSUFFICIENT_DISK_SPACE, diagnostic=FailureEvidence("write_file", "insufficient_disk_space"))
+        return AstroPhotoError(
+            ApplicationErrorCode.INSUFFICIENT_DISK_SPACE, diagnostic=OperationFailureEvidence("write_file", "insufficient_disk_space")
+        )
     return internal_error()
 
 
@@ -52,7 +54,7 @@ def error_response(
     public_fields: frozenset[str] = frozenset(),
 ) -> web.Response:
     status = client_error.status if client_error is not None else http_status(exc.code)
-    error = public_error(exc, public_fields)
+    error = build_public_error(exc, public_fields)
     headers = {"Cache-Control": "no-store", "X-Request-ID": request_id}
     if native:
         headers["X-AstroPhoto-Error-Code"] = exc.code.value

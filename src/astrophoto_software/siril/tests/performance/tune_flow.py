@@ -1,16 +1,15 @@
 """One real target background edit on a warm RGB preview."""
 
 import json
-import sqlite3
 import subprocess
 import sys
 
 import numpy as np
 from astropy.io import fits
-from PIL import Image
-
 from import_flow import here, launch, root, workspace
 from perf_tree import cli, read, save
+from PIL import Image
+from tests.support.postgres import connection as inspect_library
 
 name = "siril-rgb-tune"
 objectives = {"latency"}
@@ -53,6 +52,7 @@ def run(folder, expanded):
 
 
 def recover(folder, expanded):
+    """Reconstruct one warm parameter change from the recorded trace."""
     work = workspace(folder)
     b = read(work / "browser.json")
     origin, calls = read(work / "bridge.json")
@@ -78,12 +78,10 @@ def recover(folder, expanded):
         if canvas != dict(components=render["bytes"], different=0, max=0, alpha=0):
             raise ValueError("Canvas changed display pixels")
     data = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
-    db = sqlite3.connect((data / "database/astrophoto.sqlite3").as_uri() + "?mode=ro", uri=True)
-    try:
+    with inspect_library(data) as db:
         count = db.execute("select count(*) from assets").fetchone()[0]
         status = db.execute("select status from asset_operations where kind='import'").fetchall()
-    finally:
-        db.close()
+
     (matrix,) = data.rglob("*.npy")
     raw = np.load(matrix, mmap_mode="r")
     out = np.load(work / "output.npy", mmap_mode="r")
@@ -133,7 +131,7 @@ def recover(folder, expanded):
     add("render", ns(render["start"]), ns(render["end"]), "HTTP", preview)
     add("paint", ns(render["end"]), ns(frame["drawn"]), "UI", ui)
     add("frames", ns(frame["drawn"]), ns(end), "RAF", ui, "external")
-    bridge = "src/astrophoto_software/siril/image_bridge.py"
+    bridge = "src/astrophoto_software/siril/adapter/image_bridge.py"
     if "compute" in expanded:
         a, z = origin + trace["start"], origin + trace["end"]
         add("compute.before", ns(prompt["start"]), a, "QUEUE", ui)
@@ -181,21 +179,21 @@ def recover(folder, expanded):
     if "compute.bridge.worker" in expanded:
         bounds = [trace["send"], *trace["stages"], trace["received"]]
         labels = ("send", "load", "algorithm", "save", "reply")
-        for key, l, r in zip(labels, bounds[:-1], bounds[1:], strict=True):
+        for key, left, r in zip(labels, bounds[:-1], bounds[1:], strict=True):
             add(
                 "compute.bridge.worker." + key,
-                origin + l,
+                origin + left,
                 origin + r,
                 "SIRIL",
-                "src/astrophoto_software/siril/image_worker.py",
+                "src/astrophoto_software/siril/adapter/image_worker.py",
                 "external",
             )
     if "compute.bridge.return" in expanded:
         keys = ["received", "map_start", "map_end", "end"]
-        for key, l, r in zip(["check", "mapping", "finish"], keys[:-1], keys[1:], strict=True):
+        for key, left, r in zip(["check", "mapping", "finish"], keys[:-1], keys[1:], strict=True):
             add(
                 "compute.bridge.return." + key,
-                origin + trace[l],
+                origin + trace[left],
                 origin + trace[r],
                 "MAP",
                 bridge,

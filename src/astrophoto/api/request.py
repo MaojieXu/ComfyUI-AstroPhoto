@@ -5,20 +5,24 @@ from dataclasses import dataclass
 from aiohttp import web
 from pydantic import BaseModel, ValidationError
 
-from ..core.config.http import READ_CHUNK_BYTES
-from ..core.error_catalog import ErrorCode
-from ..core.error_details import validation_failure
-from ..core.errors import AstroPhotoError, FailureEvidence
-from ..core.json_codec import JsonObjectRequired, decode_json_object
+from ..core.errors.catalog import ApplicationErrorCode
+from ..core.errors.details import build_validation_failure
+from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
+from ..core.json_codec import JsonObjectRequiredError, decode_json_object
 from ..schemas.common import InputModel, QueryModel
+
+HTTP_BODY_CHUNK_BYTES = 8192
 
 
 def invalid(location: str, reason: str) -> AstroPhotoError:
     details = {"location": location, "validation_type": reason}
-    return AstroPhotoError(ErrorCode.INVALID_REQUEST, details=details, diagnostic=FailureEvidence("validate_input", reason))
+    return AstroPhotoError(
+        ApplicationErrorCode.INVALID_REQUEST, details=details, diagnostic=OperationFailureEvidence("validate_input", reason)
+    )
 
 
 async def read_json_body(request: web.Request, limit: int) -> bytes:
+    """Read a bounded JSON body, respecting any stricter host byte limit."""
     # An upstream middleware may have cached the entire body via Request.read().
     cached = None if request.can_read_body else await request.read()
     if cached == b"":
@@ -31,6 +35,7 @@ async def read_json_body(request: web.Request, limit: int) -> bytes:
         limit = host_limit
 
     def too_large(size: int) -> Exception:
+        """Report the error through the owner of the effective limit."""
         if host_limited:
             return web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=size)
         return invalid("body", "body_too_large")
@@ -44,7 +49,7 @@ async def read_json_body(request: web.Request, limit: int) -> bytes:
 
     # Request.read() accumulates all buffered bytes before checking its limit.
     data = bytearray()
-    async for chunk in request.content.iter_chunked(min(READ_CHUNK_BYTES, limit + 1)):
+    async for chunk in request.content.iter_chunked(min(HTTP_BODY_CHUNK_BYTES, limit + 1)):
         if len(data) + len(chunk) > limit:
             raise too_large(len(data) + len(chunk))
         data.extend(chunk)
@@ -58,7 +63,7 @@ def decode_body(data: bytes, *, required: bool) -> dict[str, object]:
         return {}
     try:
         return decode_json_object(data)
-    except JsonObjectRequired as exc:
+    except JsonObjectRequiredError as exc:
         raise invalid("body", "object_required") from exc
     except ValueError as exc:
         raise invalid("body", "invalid_json") from exc
@@ -77,7 +82,7 @@ def _validate[T: BaseModel](
     try:
         return model.model_validate(value, context=context)
     except ValidationError as exc:
-        raise validation_failure(model, exc, location=location) from exc
+        raise build_validation_failure(model, exc, validation_field_location=location) from exc
 
 
 @dataclass(frozen=True, slots=True)

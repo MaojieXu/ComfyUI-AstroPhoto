@@ -1,20 +1,16 @@
-"""Real HTTP, Streamable HTTP MCP and SQLite; only the host event sink is a test double."""
+"""Real HTTP, Streamable HTTP MCP and PostgreSQL; only the host event sink is a test double."""
 
 import asyncio
 import json
-import sqlite3
-from contextlib import closing
 from threading import Barrier, Event
 
+from tests.support.postgres import connection
 from tests.support.probe import Probe
 from tests.support.runtime_http import opened
 
 from astrophoto.api.middleware.security import INSTANCE_HEADER, RUNTIME_HEADER
 from astrophoto.api.router import BASE
-from astrophoto.database import Database
-from astrophoto.database.schema import create_database
 from astrophoto.host.events import MCP_ACTIVITY, RESOURCE_CHANGED
-from astrophoto.storage.layout import StorageLayout
 
 PATH = BASE + "/test/probe"
 
@@ -128,6 +124,7 @@ def test_delivery_failure_does_not_repeat_or_reject_commits(tmp_path, monkeypatc
 
 def test_default_host_does_not_offer_probe(tmp_path, monkeypatch):
     async def exercise():
+        """Confirm the production host does not expose test probes."""
         async with opened(tmp_path, monkeypatch, lambda *_: None, isolated=False) as (http, mcp, headers):
             status = await (await http.get(BASE + "/status", headers={"X-AstroPhoto-Local": "1"})).json()
             assert status["runtime_id"] == headers[RUNTIME_HEADER]
@@ -138,7 +135,7 @@ def test_default_host_does_not_offer_probe(tmp_path, monkeypatch):
             assert (await http.get(PATH, headers=headers)).status == 404
             assert (await http.patch(PATH, headers=headers, json={})).status == 404
             categories = (await mcp.call_tool("list_tool_categories", {})).structured_content["categories"]
-            assert {item["name"] for item in categories} == {"equipment", "assets", "projects", "workflow"}
+            assert {item["name"] for item in categories} == {"equipment", "assets", "node_preview", "workflow"}
             result = await write(mcp, {"value": "hidden", "expected_version": 1})
             assert result.is_error and json.loads(result.content[0].text)["error"]["code"] == "UNKNOWN_TOOL"
 
@@ -184,12 +181,6 @@ def test_activity_during_write_is_not_a_commit(tmp_path, monkeypatch):
 
 
 def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch):
-    replacement = StorageLayout(tmp_path / "replacement")
-    path = replacement.database
-    path.parent.mkdir(parents=True)
-    create_database(path, "other")
-    with closing(Database(path, instance_id="other")) as db:
-        Probe(db, replacement)
     changes = []
 
     def send(name, data):
@@ -197,11 +188,12 @@ def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch
             changes.append(data)
 
     async def exercise():
+        """Verify both adapters reject a changed library identity."""
         root = tmp_path / "owner"
         async with opened(root, monkeypatch, send, isolated=True) as (http, mcp, headers):
             assert await read(http, headers) == {"value": "before", "row_version": 1}
-            (root / "database").rename(tmp_path / "original")
-            path.parent.rename(root / "database")
+            with connection(root, admin=True, write=True) as db:
+                db.execute("UPDATE storage_identity SET instance_id='other'")
             update = {"value": "must-not-write", "expected_version": 1}
             for response in (await http.get(PATH, headers=headers), await http.patch(PATH, headers=headers, json=update)):
                 assert response.status == 503
@@ -209,9 +201,8 @@ def test_database_swapped_while_idle_rejects_both_adapters(tmp_path, monkeypatch
             for result in (await mcp.call_tool("call_tool", {"name": "probe_get"}, raise_on_error=False), await write(mcp, update)):
                 assert result.is_error
                 assert result.structured_content["error"]["code"] == "DATABASE_IDENTITY_MISMATCH"
-        for folder in (root / "database", tmp_path / "original"):
-            with closing(sqlite3.connect(folder / "astrophoto.sqlite3")) as conn:
-                assert conn.execute("SELECT value,row_version FROM probe").fetchall() == [("before", 1)]
+            with connection(root) as db:
+                assert db.execute("SELECT value,row_version FROM harness.probe").fetchall() == [("before", 1)]
         assert changes == []
 
     asyncio.run(exercise())

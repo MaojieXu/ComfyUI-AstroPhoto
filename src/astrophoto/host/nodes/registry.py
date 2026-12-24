@@ -1,38 +1,49 @@
 """Assemble the nodes enabled for this host before application startup."""
 
-from pathlib import Path
-
 from comfy_api.latest import io
 
 from ...app import Application
-from ...node_sdk import register
-from ...nodes.bundle import core_nodes
+from ...nodes import SoftwareBundle, register
 from .factory import build_node
 from .preview import preview_target
 
 
-def load_nodes(app: Application[object], root: Path) -> tuple[type[io.ComfyNode], ...]:
+def load_nodes(
+    app: Application[object],
+    *,
+    core_bundle: SoftwareBundle | None = None,
+    installed_bundles: tuple[SoftwareBundle, ...] | None = None,
+) -> tuple[type[io.ComfyNode], ...]:
+    """Assemble public software and trusted resources, or the isolated IMAGE catalog."""
     if app.image_demo:
-        from ...nodes.image_demo import image_bundles
+        from astrophoto_software.image_demo import image_bundles
 
         source, siril = image_bundles()
         entries = register(source, siril)
         app.software.install((siril,), entries)
+        if not app.software.enabled(siril):
+            app.node_types = frozenset()
+            return ()
         app.node_types = frozenset(entry.node.node_id for entry in entries)
         return (*(build_node(app, entry) for entry in entries), preview_target(app))
 
-    core = register(core_nodes) if app.runtime.trusted_local else ()
+    if core_bundle is None:
+        from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
+
+        core_bundle = core_nodes
+    if installed_bundles is None:
+        from astrophoto_software.registry import installed_bundles as load_installed_bundles
+
+        installed_bundles = load_installed_bundles()
+
+    bundles = (core_bundle, *installed_bundles) if app.runtime.trusted_local else installed_bundles
+    catalog = register(*bundles)
+    core = tuple(entry for entry in catalog if entry.bundle is core_bundle)
+    entries = tuple(entry for entry in catalog if entry.bundle is not core_bundle)
     nodes = [build_node(app, entry) for entry in core]
     if core:
         nodes.append(preview_target())
-    types = {entry.node.node_id for entry in core}
-    if app.settings.data_home == root / ".artifact/dev-home/.astrophoto":
-        from astrophoto_software.registry import installed_bundles
-
-        bundles = installed_bundles()
-        entries = register(*bundles)
-        app.software.install(bundles, entries)
-        nodes.extend(build_node(app, entry) for entry in entries)
-        types.update(entry.node.node_id for entry in entries)
-    app.node_types = frozenset(types)
+    app.software.install(installed_bundles, entries)
+    nodes.extend(build_node(app, entry) for entry in entries)
+    app.node_types = frozenset(entry.node.node_id for entry in catalog)
     return tuple(nodes)

@@ -13,11 +13,11 @@ import tifffile
 from astropy.io import fits
 from PIL import Image
 from sqlalchemy import select
+from tests.performance.support.media import IsolatedMedia, create_media, import_inline
+from tests.performance.support.scenario import Scenario, ScenarioContext
 
 from astrophoto.database.models import Asset, ManagedFile
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
-from tests.performance.support.media import IsolatedMedia, create_media, import_inline
-from tests.performance.support.scenario import Scenario, ScenarioContext
 
 _FORMATS = ("fits-uint16", "dng-uint16", "tiff-uint16", "png-uint16")
 _EXTENSIONS = {

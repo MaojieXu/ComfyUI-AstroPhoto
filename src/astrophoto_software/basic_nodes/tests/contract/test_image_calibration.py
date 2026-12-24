@@ -1,7 +1,7 @@
 """Check Image Calibration V2 registration and projected controls."""
 
 from astrophoto.host.nodes.views import view_schema
-from astrophoto.node_sdk import Preview, Select, Toggle, register
+from astrophoto.nodes import Preview, Select, Toggle, register
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
 from astrophoto_software.basic_nodes.nodes.calibration.image_calibration import (
     CALIBRATION_TYPE,

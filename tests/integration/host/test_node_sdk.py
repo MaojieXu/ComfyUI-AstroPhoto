@@ -5,11 +5,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tests.support.nodes.examples import examples, frames, image, read, result, source, transform
 
-from astrophoto.core.config.cache import CacheSettings
-from tests.support.node_sdk.examples import examples, frames, image, read, result, source, transform
-from astrophoto.node_sdk import Batch, Input, NodeDefinition, Output, Parameter, Preview, Text, register
-from astrophoto.node_sdk.locales import export_locales
+from astrophoto.core.config.system import RuntimeCacheSettings
+from astrophoto.nodes import Batch, Input, NodeDefinition, Output, Parameter, Preview, Text, register
+from astrophoto.nodes.declarations.locales import export_locales
 from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
 from astrophoto.services.nodes.execution import Publication, execute_node
 from astrophoto.services.nodes.results import NodeResult
@@ -57,7 +57,7 @@ def test_registration_and_translations(tmp_path):
 
 @pytest.fixture
 def results(tmp_path):
-    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
     cache.start(frozenset(e.node.node_id for e in entries))
     cache.sync(
         CanvasSnapshot(
@@ -167,7 +167,7 @@ def test_readonly_resource_preview_can_only_reuse_formal_image_result(results):
 
 
 def test_queued_source_cannot_replace_another_type(tmp_path):
-    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
     cache.start(frozenset(e.node.node_id for e in entries))
 
     def sync(first: NodeDefinition) -> int | None:
@@ -204,7 +204,7 @@ def test_source_reclaims_only_idle_trial_at_publish(results):
     trial = execute_node(entries[0], results, 1, "1", {}, True)
     # Three 32x32 float FITS files, one header and two data blocks each.
     limit = 3 * 3 * 2880
-    results.settings = CacheSettings(cache_limit_bytes=limit, minimum_free_bytes=0)
+    results.settings = RuntimeCacheSettings(cache_limit_bytes=limit, minimum_free_bytes=0)
     with results.acquire(trial.output(image), formal=False) as path:
         with pytest.raises(OSError, match="Insufficient"):
             execute_node(entries[0], results, 1, "1", {}, False)

@@ -1,17 +1,16 @@
 """Asset identity, owned file records, and direct provenance."""
 
 from sqlalchemy import (
-    JSON,
-    REAL,
     Boolean,
     CheckConstraint,
+    Double,
     ForeignKey,
     Index,
-    Integer,
     Text,
     UniqueConstraint,
     column,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ...domain.assets import (
@@ -26,10 +25,12 @@ from ...domain.assets import (
     FrameType,
     PixelRepresentation,
 )
-from .base import Base, TimestampMixin
+from .base import Base, TimestampMixin, WholeNumber
 
 
 class Asset(TimestampMixin, Base):
+    """Represent a library asset and its current revision."""
+
     __tablename__ = "assets"
     __table_args__ = (
         UniqueConstraint("media_type", "name_key", name="uq_assets_media_type_name_key"),
@@ -43,7 +44,6 @@ class Asset(TimestampMixin, Base):
             name="ck_assets_frame_type",
         ),
         CheckConstraint("role <> 'master' OR media_type = 'image'", name="ck_assets_master_image"),
-        CheckConstraint("is_calibrated IS NULL OR is_calibrated IN (0, 1)", name="ck_assets_is_calibrated"),
         CheckConstraint(
             "exposure_s IS NULL OR (exposure_s > 0 AND exposure_s <= 1.7976931348623157e308)", name="ck_assets_exposure_positive_finite"
         ),
@@ -51,7 +51,8 @@ class Asset(TimestampMixin, Base):
             "gain IS NULL OR (gain >= -1.7976931348623157e308 AND gain <= 1.7976931348623157e308)", name="ck_assets_gain_finite"
         ),
         CheckConstraint(
-            "offset IS NULL OR (offset >= -1.7976931348623157e308 AND offset <= 1.7976931348623157e308)", name="ck_assets_offset_finite"
+            '"offset" IS NULL OR ("offset" >= -1.7976931348623157e308 AND "offset" <= 1.7976931348623157e308)',
+            name="ck_assets_offset_finite",
         ),
         CheckConstraint(
             "temperature_c IS NULL OR (temperature_c >= -1.7976931348623157e308 AND temperature_c <= 1.7976931348623157e308)",
@@ -64,11 +65,11 @@ class Asset(TimestampMixin, Base):
         CheckConstraint(
             "f_number IS NULL OR (f_number > 0 AND f_number <= 1.7976931348623157e308)", name="ck_assets_f_number_positive_finite"
         ),
-        CheckConstraint("iso IS NULL OR (typeof(iso) = 'integer' AND iso > 0)", name="ck_assets_iso_positive_integer"),
-        CheckConstraint("bin IS NULL OR (typeof(bin) = 'integer' AND bin > 0)", name="ck_assets_bin_positive_integer"),
-        CheckConstraint("typeof(row_version) = 'integer' AND row_version > 0", name="ck_assets_row_version"),
+        CheckConstraint("iso IS NULL OR (iso > 0)", name="ck_assets_iso_positive_integer"),
+        CheckConstraint("bin IS NULL OR (bin > 0)", name="ck_assets_bin_positive_integer"),
+        CheckConstraint("row_version > 0", name="ck_assets_row_version"),
         CheckConstraint(
-            "equipment_snapshot IS NULL OR (json_valid(equipment_snapshot) AND json_type(equipment_snapshot) = 'object')",
+            "equipment_snapshot IS NULL OR (jsonb_typeof(equipment_snapshot) = 'object')",
             name="ck_assets_equipment_snapshot_object",
         ),
         CheckConstraint("result_reference IS NULL OR trim(result_reference) <> ''", name="ck_assets_result_reference_nonempty"),
@@ -78,10 +79,9 @@ class Asset(TimestampMixin, Base):
         Index("ix_assets_primary_optics", "primary_optics_id"),
         Index("ix_assets_filter", "filter_id"),
         Index("ix_assets_equipment_setup", "equipment_setup_id"),
-        {"sqlite_autoincrement": True},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(WholeNumber, primary_key=True)
     media_type: Mapped[AssetMediaType] = mapped_column(Text)
     origin: Mapped[AssetOrigin] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
@@ -92,100 +92,97 @@ class Asset(TimestampMixin, Base):
     is_calibrated: Mapped[bool | None] = mapped_column(Boolean)
     target: Mapped[str | None] = mapped_column(Text)
     captured_at_utc: Mapped[str | None] = mapped_column(Text)
-    exposure_s: Mapped[float | None] = mapped_column(REAL)
-    gain: Mapped[float | None] = mapped_column(REAL)
-    offset: Mapped[float | None] = mapped_column(REAL)
-    temperature_c: Mapped[float | None] = mapped_column(REAL)
-    focal_length_mm: Mapped[float | None] = mapped_column(REAL)
-    f_number: Mapped[float | None] = mapped_column(REAL)
-    iso: Mapped[int | None] = mapped_column(Integer)
-    bin: Mapped[int | None] = mapped_column(Integer)
+    exposure_s: Mapped[float | None] = mapped_column(Double)
+    gain: Mapped[float | None] = mapped_column(Double)
+    offset: Mapped[float | None] = mapped_column(Double)
+    temperature_c: Mapped[float | None] = mapped_column(Double)
+    focal_length_mm: Mapped[float | None] = mapped_column(Double)
+    f_number: Mapped[float | None] = mapped_column(Double)
+    iso: Mapped[int | None] = mapped_column(WholeNumber)
+    bin: Mapped[int | None] = mapped_column(WholeNumber)
     camera_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id", ondelete="RESTRICT"))
     primary_optics_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id", ondelete="RESTRICT"))
     filter_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id", ondelete="RESTRICT"))
     equipment_setup_id: Mapped[int | None] = mapped_column(ForeignKey("equipment_setups.id", ondelete="RESTRICT"))
-    equipment_snapshot: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True))
+    equipment_snapshot: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
     result_reference: Mapped[str | None] = mapped_column(Text)
-    row_version: Mapped[int] = mapped_column(Integer, server_default="1")
+    row_version: Mapped[int] = mapped_column(WholeNumber, server_default="1")
 
 
 class ManagedFile(TimestampMixin, Base):
+    """Track a file owned by the library."""
+
     __tablename__ = "managed_files"
     __table_args__ = (
         UniqueConstraint("asset_id", "position", name="uq_managed_files_asset_position"),
         UniqueConstraint("asset_id", "stored_name_key", name="uq_managed_files_asset_stored_name"),
         CheckConstraint("id BETWEEN 1 AND 9007199254740991", name="ck_managed_files_safe_id"),
-        CheckConstraint("typeof(position) = 'integer' AND position >= 0", name="ck_managed_files_position"),
+        CheckConstraint("position >= 0", name="ck_managed_files_position"),
         CheckConstraint(
-            "trim(original_filename) <> '' AND instr(original_filename, '/') = 0 AND instr(original_filename, char(92)) = 0",
+            "trim(original_filename) <> '' AND strpos(original_filename, '/') = 0 AND strpos(original_filename, chr(92)) = 0",
             name="ck_managed_files_original_basename",
         ),
         CheckConstraint(
-            "trim(stored_filename) <> '' AND instr(stored_filename, '/') = 0 AND instr(stored_filename, char(92)) = 0",
+            "trim(stored_filename) <> '' AND strpos(stored_filename, '/') = 0 AND strpos(stored_filename, chr(92)) = 0",
             name="ck_managed_files_stored_basename",
         ),
         CheckConstraint("trim(stored_name_key) <> ''", name="ck_managed_files_stored_name_key"),
         CheckConstraint("trim(file_format) <> ''", name="ck_managed_files_file_format"),
-        CheckConstraint("typeof(size_bytes) = 'integer' AND size_bytes > 0", name="ck_managed_files_size"),
-        CheckConstraint("width IS NULL OR (typeof(width) = 'integer' AND width > 0)", name="ck_managed_files_width"),
-        CheckConstraint("height IS NULL OR (typeof(height) = 'integer' AND height > 0)", name="ck_managed_files_height"),
-        CheckConstraint("channels IS NULL OR (typeof(channels) = 'integer' AND channels > 0)", name="ck_managed_files_channels"),
+        CheckConstraint("size_bytes > 0", name="ck_managed_files_size"),
+        CheckConstraint("width IS NULL OR (width > 0)", name="ck_managed_files_width"),
+        CheckConstraint("height IS NULL OR (height > 0)", name="ck_managed_files_height"),
+        CheckConstraint("channels IS NULL OR (channels > 0)", name="ck_managed_files_channels"),
         CheckConstraint(column("pixel_representation").in_(PIXEL_REPRESENTATIONS), name="ck_managed_files_pixel_representation"),
-        CheckConstraint("bit_depth IS NULL OR (typeof(bit_depth) = 'integer' AND bit_depth > 0)", name="ck_managed_files_bit_depth"),
+        CheckConstraint("bit_depth IS NULL OR (bit_depth > 0)", name="ck_managed_files_bit_depth"),
         CheckConstraint("sample_type IS NULL OR trim(sample_type) <> ''", name="ck_managed_files_sample_type"),
         CheckConstraint(
-            "json_valid(registered_fingerprint) AND json_type(registered_fingerprint) = 'object'",
+            "jsonb_typeof(registered_fingerprint) = 'object'",
             name="ck_managed_files_fingerprint_object",
         ),
-        CheckConstraint(
-            "json_valid(media_properties) AND json_type(media_properties) = 'object'", name="ck_managed_files_properties_object"
-        ),
-        CheckConstraint("json_valid(conversion) AND json_type(conversion) = 'object'", name="ck_managed_files_conversion_object"),
-        CheckConstraint("typeof(excluded) = 'integer' AND excluded IN (0, 1)", name="ck_managed_files_excluded"),
-        {"sqlite_autoincrement": True},
+        CheckConstraint("jsonb_typeof(media_properties) = 'object'", name="ck_managed_files_properties_object"),
+        CheckConstraint("jsonb_typeof(conversion) = 'object'", name="ck_managed_files_conversion_object"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(WholeNumber, primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"))
-    position: Mapped[int] = mapped_column(Integer)
+    position: Mapped[int] = mapped_column(WholeNumber)
     original_filename: Mapped[str] = mapped_column(Text)
     stored_filename: Mapped[str] = mapped_column(Text)
     stored_name_key: Mapped[str] = mapped_column(Text)
     file_format: Mapped[str] = mapped_column(Text)
-    size_bytes: Mapped[int] = mapped_column(Integer)
-    width: Mapped[int | None] = mapped_column(Integer)
-    height: Mapped[int | None] = mapped_column(Integer)
-    channels: Mapped[int | None] = mapped_column(Integer)
+    size_bytes: Mapped[int] = mapped_column(WholeNumber)
+    width: Mapped[int | None] = mapped_column(WholeNumber)
+    height: Mapped[int | None] = mapped_column(WholeNumber)
+    channels: Mapped[int | None] = mapped_column(WholeNumber)
     pixel_representation: Mapped[PixelRepresentation] = mapped_column(Text)
-    bit_depth: Mapped[int | None] = mapped_column(Integer)
+    bit_depth: Mapped[int | None] = mapped_column(WholeNumber)
     sample_type: Mapped[str | None] = mapped_column(Text)
-    registered_fingerprint: Mapped[dict[str, object]] = mapped_column(JSON)
-    media_properties: Mapped[dict[str, object]] = mapped_column(JSON)
-    conversion: Mapped[dict[str, object]] = mapped_column(JSON)
+    registered_fingerprint: Mapped[dict[str, object]] = mapped_column(JSONB)
+    media_properties: Mapped[dict[str, object]] = mapped_column(JSONB)
+    conversion: Mapped[dict[str, object]] = mapped_column(JSONB)
     excluded: Mapped[bool] = mapped_column(Boolean, server_default="0")
 
 
 class AssetSource(Base):
+    """Record the import origin of an asset."""
+
     __tablename__ = "asset_sources"
     __table_args__ = (
-        CheckConstraint("typeof(position) = 'integer' AND position >= 0", name="ck_asset_sources_position"),
+        CheckConstraint("position >= 0", name="ck_asset_sources_position"),
         CheckConstraint(
-            "typeof(source_asset_id) = 'integer' AND source_asset_id BETWEEN 1 AND 9007199254740991",
+            "source_asset_id BETWEEN 1 AND 9007199254740991",
             name="ck_asset_sources_source_asset",
         ),
         CheckConstraint("result_asset_id <> source_asset_id", name="ck_asset_sources_not_self"),
         CheckConstraint(
-            "source_file_id IS NULL OR (typeof(source_file_id) = 'integer' AND source_file_id BETWEEN 1 AND 9007199254740991)",
+            "source_file_id IS NULL OR (source_file_id BETWEEN 1 AND 9007199254740991)",
             name="ck_asset_sources_source_file",
         ),
-        CheckConstraint(
-            "frame_index IS NULL OR (typeof(frame_index) = 'integer' AND frame_index >= 0)", name="ck_asset_sources_frame_index"
-        ),
+        CheckConstraint("frame_index IS NULL OR (frame_index >= 0)", name="ck_asset_sources_frame_index"),
         CheckConstraint(
             "time_offset_s IS NULL OR (time_offset_s >= 0 AND time_offset_s <= 1.7976931348623157e308)", name="ck_asset_sources_time_offset"
         ),
-        CheckConstraint("json_valid(source_summary) AND json_type(source_summary) = 'object'", name="ck_asset_sources_summary_object"),
-        CheckConstraint("typeof(source_deleted) = 'integer' AND source_deleted IN (0, 1)", name="ck_asset_sources_deleted"),
+        CheckConstraint("jsonb_typeof(source_summary) = 'object'", name="ck_asset_sources_summary_object"),
         CheckConstraint("workflow_ref IS NULL OR trim(workflow_ref) <> ''", name="ck_asset_sources_workflow_ref"),
         CheckConstraint("external_reference IS NULL OR trim(external_reference) <> ''", name="ck_asset_sources_external_reference"),
         Index("ix_asset_sources_source", "source_asset_id", "result_asset_id"),
@@ -193,12 +190,12 @@ class AssetSource(Base):
     )
 
     result_asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
-    position: Mapped[int] = mapped_column(Integer, primary_key=True)
-    source_asset_id: Mapped[int] = mapped_column(Integer)
-    source_summary: Mapped[dict[str, object]] = mapped_column(JSON)
+    position: Mapped[int] = mapped_column(WholeNumber, primary_key=True)
+    source_asset_id: Mapped[int] = mapped_column(WholeNumber)
+    source_summary: Mapped[dict[str, object]] = mapped_column(JSONB)
     source_deleted: Mapped[bool] = mapped_column(Boolean, server_default="0")
-    source_file_id: Mapped[int | None] = mapped_column(Integer)
-    frame_index: Mapped[int | None] = mapped_column(Integer)
-    time_offset_s: Mapped[float | None] = mapped_column(REAL)
+    source_file_id: Mapped[int | None] = mapped_column(WholeNumber)
+    frame_index: Mapped[int | None] = mapped_column(WholeNumber)
+    time_offset_s: Mapped[float | None] = mapped_column(Double)
     workflow_ref: Mapped[str | None] = mapped_column(Text)
     external_reference: Mapped[str | None] = mapped_column(Text)

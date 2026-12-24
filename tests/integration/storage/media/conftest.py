@@ -1,6 +1,6 @@
 import pytest
 
-from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.library.layout import StorageLayout
 from astrophoto.storage.media import ManagedMediaFiles
 
 

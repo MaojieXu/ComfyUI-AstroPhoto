@@ -25,7 +25,7 @@ from tests.performance.support.reporting import (
 from tests.performance.support.scenario import Scenario, ScenarioContext
 from tests.performance.support.trace_compare import compare_trace_files, trace_comparison_markdown
 
-REPORT_ROOT = ROOT / ".artifact/benchmark/reports"
+REPORT_ROOT = ROOT / ".artifact/performance/reports"
 
 
 def _select_scenarios(args: argparse.Namespace) -> list[Scenario]:

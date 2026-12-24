@@ -7,8 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core.files import rename_noreplace, retry_file_operation
-from ...core.paths import checked_path, validate_filename
+from ...core.filesystem.operations import rename_without_replacement, retry_file_operation
+from ...core.filesystem.paths import resolve_checked_path, validate_storage_filename
 from ...domain.assets import AssetMediaType
 from .directories import rename_directory_verified
 from .identity import (
@@ -105,7 +105,7 @@ def recover_asset_removal(
 
     total = 0
     for name, expected in expected_entries.items():
-        path = checked_path(staged / validate_filename(name))
+        path = resolve_checked_path(staged / validate_storage_filename(name))
         total += expected.size_bytes
         unlink_owned_file(path, expected)
     staged.rmdir()
@@ -143,7 +143,7 @@ def purge_asset_removal(paths: ManagedMediaFiles, removal: StagedAssetRemoval) -
     verify_manifest(staged, dict(removal.entries))
     total = 0
     for name, identity in removal.entries:
-        path = checked_path(staged / validate_filename(name))
+        path = resolve_checked_path(staged / validate_storage_filename(name))
         total += identity.size_bytes
         unlink_owned_file(path, identity)
     staged.rmdir()
@@ -175,7 +175,7 @@ def stage_delete(
         # A sharing violation gives another process time to replace the original.
         if file_identity(original, single_link=True) != expected_identity:
             raise ValueError("Managed file identity changed before delete")
-        rename_noreplace(original, staged)
+        rename_without_replacement(original, staged)
 
     retry_file_operation(move_confirmed_file)
     assert_identity(staged, expected_identity)

@@ -8,7 +8,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.io.fits.header import Header
 
-from astrophoto.node_sdk.fits import first_image
+from astrophoto.nodes.fits.images import first_image
 
 from ...environment import Pixels
 

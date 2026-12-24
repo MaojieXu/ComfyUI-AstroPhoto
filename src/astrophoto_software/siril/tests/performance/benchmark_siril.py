@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 from time import perf_counter
-from typing import Callable, TypeVar
+from typing import TypeVar
 
 import numpy as np
 import pytest
@@ -53,7 +54,8 @@ def _assert_fits_output(path: Path, shape: tuple[int, int]) -> None:
     assert sample.size > 0 and np.isfinite(sample).all()
 
 
-def _repeat(operation: Callable[[], T]) -> tuple[list[T], list[float]]:
+def _repeat[T](operation: Callable[[], T]) -> tuple[list[T], list[float]]:
+    """Run the selected Siril operation for the configured sample count."""
     results: list[T] = []
     durations: list[float] = []
     for attempt in range(WARMUP_RUNS + MEASURED_RUNS):
@@ -98,7 +100,8 @@ def _measure_single_autostretch(
 
 @pytest.fixture(scope="module")
 def siril_driver():
-    from astrophoto_software.siril import driver
+    """Provide a driver bound to the installed Siril executable."""
+    from astrophoto_software.siril.adapter import driver
 
     executable = driver.detect()
     if executable is None:
@@ -167,7 +170,8 @@ def test_autostretch_batch(siril_driver, tmp_path):
 
 
 def test_detect_and_version():
-    from astrophoto_software.siril import driver
+    """Measure local Siril detection and version checks."""
+    from astrophoto_software.siril.adapter import driver
 
     locations, detect_durations = _repeat(driver.detect)
     missing = [location is None for location in locations]

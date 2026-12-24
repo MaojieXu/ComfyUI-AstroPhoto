@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from astrophoto.node_sdk import Input, NodeContext, NodeDefinition, Parameter
-from astrophoto_software.siril.driver import SirilDriver
+from astrophoto.nodes import Input, NodeContext, NodeDefinition, Parameter
+from astrophoto_software.siril.adapter.driver import SirilDriver
 
 
 @pytest.fixture

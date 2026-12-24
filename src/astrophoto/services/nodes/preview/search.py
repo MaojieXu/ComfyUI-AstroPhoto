@@ -7,9 +7,8 @@ from ....schemas.node_preview import ParameterSearch
 type Point = tuple[int, int]
 
 
-def candidates(
-    search: ParameterSearch, shadowsclip: float, targetbg: float
-) -> list[dict[str, float | int | bool]]:
+def candidates(search: ParameterSearch, shadowsclip: float, targetbg: float) -> list[dict[str, float | int | bool]]:
+    """Generate candidate parameter combinations for a preview comparison."""
     from scipy.stats import qmc
 
     grid = list(product(range(-60, -4), range(10, 46)))
@@ -51,4 +50,3 @@ def candidates(
         around(best, [(round(k * (x - u) / scale), round(k * (y - v) / scale)) for k in (2, 3)])
 
     return [{"shadowsclip": x / 10, "targetbg": y / 100} for x, y in history]
-

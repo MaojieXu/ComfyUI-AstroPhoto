@@ -5,11 +5,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tests.support.nodes.examples import examples, image, new_header, read, write
+from tests.support.nodes.geometry import geometry_examples
 
-from astrophoto.core.config.cache import CacheSettings
-from tests.support.node_sdk.examples import examples, image, new_header, read, write
-from tests.support.node_sdk.geometry import geometry_examples
-from astrophoto.node_sdk import NodeContext, NodeDefinition, Registration, Text, register
+from astrophoto.core.config.system import RuntimeCacheSettings
+from astrophoto.nodes import NodeContext, NodeDefinition, Registration, Text, register
 from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
 from astrophoto.services.nodes.execution import execute_node
 from astrophoto.services.nodes.results import NodeResult, NodeResults
@@ -34,7 +34,7 @@ _result = _crop.outputs[0]
 
 @pytest.fixture
 def results(tmp_path: Path) -> Iterator[NodeResults]:
-    cache = CanvasCache(tmp_path, CacheSettings(minimum_free_bytes=0))
+    cache = CanvasCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
     definitions = (_source.node, _crop.node, _points.node, _rgb_source)
     cache.start(frozenset(node.node_id for node in definitions))
     try:

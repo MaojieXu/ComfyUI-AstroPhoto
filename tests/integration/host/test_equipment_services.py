@@ -6,9 +6,9 @@ from threading import Event
 import pytest
 from sqlalchemy import event
 
-from astrophoto.core.concurrency import run_blocking
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.concurrency import run_blocking_work
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput
 from astrophoto.schemas.equipment_common import DeleteInput
 from astrophoto.schemas.equipment_setup import SetupCreate, SetupListInput
@@ -33,11 +33,15 @@ def test_default_services_share_verified_binding_and_restart_invalidates_confirm
                 groups = setups.list(SetupListInput())
                 assert page.items == groups.items == []
                 assert page.next_cursor is groups.next_cursor is None
-                created = devices.create(EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera")).result
+                created = devices.create(
+                    EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera")
+                ).confirmed_write_result
                 impact = devices.deletion_impact(created.id)
                 old_delete = DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation)
-                other = devices.create(EquipmentCreate(name="Backup", product_name="ASI2600", equipment_type="camera")).result
-                group = setups.create(SetupCreate(name="Night", camera_id=other.id)).result
+                other = devices.create(
+                    EquipmentCreate(name="Backup", product_name="ASI2600", equipment_type="camera")
+                ).confirmed_write_result
+                group = setups.create(SetupCreate(name="Night", camera_id=other.id)).confirmed_write_result
         finally:
             await first.close()
 
@@ -83,16 +87,16 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(make_app):
                 return reader.services.equipment.list(EquipmentListInput())
 
         event.listen(engine, "commit", pause)
-        task = asyncio.create_task(run_blocking(write))
+        task = asyncio.create_task(run_blocking_work(write))
         try:
             assert await asyncio.to_thread(entered.wait, 3)
-            assert (await asyncio.wait_for(run_blocking(read), 3)).total == 0
+            assert (await asyncio.wait_for(run_blocking_work(read), 3)).total == 0
             closing = asyncio.create_task(app.close())
             await asyncio.sleep(0)
             assert app.stopping and not closing.done() and not exited.is_set()
             with pytest.raises(AstroPhotoError) as denied, app.storage.acquire():
                 pytest.fail("Storage accepted a lease during shutdown")
-            assert denied.value.code is ErrorCode.STORAGE_NOT_OPEN
+            assert denied.value.code is ApplicationErrorCode.STORAGE_NOT_OPEN
         finally:
             release.set()
             try:
@@ -107,7 +111,7 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(make_app):
         try:
             with reopened.storage.acquire() as binding:
                 assert binding.instance_id == initial.instance_id
-                assert binding.services.equipment.get(receipt.result.id) == receipt.result
+                assert binding.services.equipment.get(receipt.confirmed_write_result.id) == receipt.confirmed_write_result
         finally:
             await reopened.close()
 

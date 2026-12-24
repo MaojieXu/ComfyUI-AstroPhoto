@@ -54,15 +54,15 @@ metadata:
 ```python
 # Get the global fits object
 with siril.image_lock():
-   fit = siril.get_image(True) # True indicates that we want the pixel data
-   # not just the metadata. It is not required as this is the default, but
-   # if you only want the metadata you can specify False here to save a bit
-   # of memory.
+    fit = siril.get_image(True)  # True indicates that we want the pixel data
+    # not just the metadata. It is not required as this is the default, but
+    # if you only want the metadata you can specify False here to save a bit
+    # of memory.
 
-   siril.log(f"The value of the first pixel is: {fit.data.flat[0]}")
-   fit.data[:] *= 2
-   siril.set_image_pixeldata(fit.data)
-   siril.log(f"The value of the first pixel is now: {fit.data.flat[0]}")
+    siril.log(f"The value of the first pixel is: {fit.data.flat[0]}")
+    fit.data[:] *= 2
+    siril.set_image_pixeldata(fit.data)
+    siril.log(f"The value of the first pixel is now: {fit.data.flat[0]}")
 ```
 
 We get the current image using `siril.get_image()`

@@ -10,13 +10,13 @@ from typing import Any, cast
 
 from sqlalchemy import select
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
-from ...core.paths import validate_filename
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
+from ...core.filesystem.paths import validate_storage_filename
 from ...database.models.assets import ManagedFile
 from ...database.repositories.assets import get_asset
 from ...database.repositories.assets.files import node_members
-from ...node_sdk import Registration
+from ...nodes import Registration
 from ...schemas.media import HostPathsSource, MediaImportInput
 from ...storage.media.reading import fingerprint_authorized_source
 from ..media.imports.commit import commit
@@ -51,13 +51,13 @@ def asset_node_source(media: MediaRuntime, asset_id: int, file_id: int | None) -
         if file_id is None:
             asset = get_asset(session, asset_id)
             if asset is None:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             title = asset.name
             folder = asset.media_type == "sequence"
         else:
             match = node_members(session, {asset_id}, {file_id}).get(file_id)
             if match is None or match[0].media_type != "sequence" or match[1].excluded:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             title = match[1].original_filename
             folder = False
 
@@ -65,7 +65,7 @@ def asset_node_source(media: MediaRuntime, asset_id: int, file_id: int | None) -
     if media.image_demo:
         matrix_source(media, source)
         if file_id is not None or folder:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
         return AssetNodeSource("AstroPhotoImageSource", title, source)
     if file_id is not None:
         source += f":{file_id}"
@@ -93,13 +93,13 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
         or not number.isdecimal()
         or (separator and (folder or not member.isascii() or not member.isdecimal()))
     ):
-        raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
+        raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
     asset_id = int(number)
     with media.database.read() as session:
         asset = get_asset(session, asset_id)
         accepted = ("sequence",) if folder or separator else ("image", "video")
         if asset is None or asset.media_type not in accepted:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
         query = (
             select(ManagedFile)
             .where(ManagedFile.asset_id == asset.id, ManagedFile.excluded.is_(False))
@@ -109,7 +109,7 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
             query = query.where(ManagedFile.id == int(member))
         rows = session.scalars(query).all()
         if separator and not rows:
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "reselect_source"})
         return tuple(
             Member(
                 row.stored_filename,
@@ -127,14 +127,14 @@ def matrix_source(media: MediaRuntime, value: str):
     prefix = f"asset:{media.database.instance_id}:"
     key = value.removeprefix(prefix)
     if not media.image_demo or key == value or not key.isascii() or not key.isdecimal():
-        raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
     with media.database.read() as session:
         asset = get_asset(session, int(key))
         if asset is None or asset.media_type != "image":
-            raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+            raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         row = session.scalars(select(ManagedFile).where(ManagedFile.asset_id == asset.id)).one_or_none()
         if not row or row.file_format != "npy" or row.excluded:
-            raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
         name = media.files.asset_relative_key("image", asset.name, row.stored_filename)
         source = SourceFile(media.files.managed_path(name), _file_identity(row.registered_fingerprint), managed=True)
         return asset.row_version, row.id, source
@@ -171,7 +171,7 @@ def _distinct(members: tuple[Member, ...]) -> tuple[Member, ...]:
                 if name.casefold() not in reserved and name.casefold() not in used:
                     break
                 number += 1
-        validate_filename(name)
+        validate_storage_filename(name)
         used.add(name.casefold())
         result.append(replace(item, name=name))
     return tuple(result)
@@ -185,7 +185,7 @@ def _select(members: tuple[Member, ...], raw: str, many: bool) -> tuple[Member, 
         raise ValueError("Selection repeats a file")
     available = {item.name: item for item in members}
     try:
-        return tuple(available[validate_filename(name)] for name in names)
+        return tuple(available[validate_storage_filename(name)] for name in names)
     except KeyError as exc:
         raise FileNotFoundError("Selected file is no longer in the input folder") from exc
 
@@ -330,7 +330,7 @@ def _import(
     try:
         return lookup_operation(media, "import", key, caller_scope="workbench").operation_id
     except AstroPhotoError as lookup_error:
-        if lookup_error.code != ErrorCode.RESOURCE_NOT_FOUND:
+        if lookup_error.code != ApplicationErrorCode.RESOURCE_NOT_FOUND:
             raise
     fields = _catalog(raw, folder=folder)
     leases = ExitStack()
@@ -361,7 +361,7 @@ def _import(
         committed = True
         return accepted.operation_id
     except AstroPhotoError as exc:
-        if exc.code == ErrorCode.WRITE_UNCONFIRMED:
+        if exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             committed = True
             return lookup_operation(media, "import", key, caller_scope="workbench").operation_id
         raise

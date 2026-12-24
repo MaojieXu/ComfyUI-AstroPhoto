@@ -6,13 +6,14 @@ from threading import Event
 from uuid import uuid4
 
 from tests.support.http import Count, client_for
+from tests.support.logging import read_session_snapshot
 
 from astrophoto.api.dependencies import Scope
 from astrophoto.api.middleware import logging as http_logging
 from astrophoto.api.middleware.security import AccessPolicy
 from astrophoto.api.router import BASE, JsonRoute
-from astrophoto.core.config import AppSettings, LoggingSettings
-from astrophoto.core.logging import configure_logging, get_logger
+from astrophoto.core.config import RuntimeAppSettings, RuntimeLoggingSettings
+from astrophoto.core.logging import configure_runtime_logging, get_module_logger
 from astrophoto.runtime import Runtime
 from astrophoto.schemas.common import InputModel
 
@@ -65,17 +66,17 @@ def test_same_callable_has_distinct_template_labels_without_actual_path_values(t
             for path in ("/equipment", "/equipment-setups"):
                 assert (await client.get(BASE + path + "/private-id")).status == 200
 
-    settings = AppSettings(data_home=tmp_path)
-    with closing(configure_logging(settings, str(uuid4()))) as log:
+    settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
         asyncio.run(exercise())
-        raw = log.snapshot()[1]
+        raw = read_session_snapshot(log)[1]
         actions = [json.loads(line)["attributes"]["action"] for line in raw.splitlines()]
     assert actions == ["get_equipment_id", "get_equipment_setups_id"]
     assert b"private-id" not in raw
 
 
 def test_concurrent_requests_correlate_worker_and_http_logs_without_raw_input(tmp_path):
-    logger = get_logger("test.http")
+    logger = get_module_logger("test.http")
 
     def create(ctx, call):
         logger.info("item.created")
@@ -94,10 +95,10 @@ def test_concurrent_requests_correlate_worker_and_http_logs_without_raw_input(tm
             assert invalid.status == 422
             return ids, invalid.headers["X-Request-ID"]
 
-    settings = AppSettings(data_home=tmp_path)
-    with closing(configure_logging(settings, str(uuid4()))) as log:
+    settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
         ids, failed = asyncio.run(exercise())
-        raw = log.snapshot()[1]
+        raw = read_session_snapshot(log)[1]
     assert b"sensitive" not in raw and b"secret" not in raw
     rows = [json.loads(line) for line in raw.splitlines()]
     for request_id, trace in ids.items():
@@ -122,14 +123,14 @@ def test_poll_logging_keeps_denials_and_slow_responses(tmp_path):
         async with client_for(route) as client:
             assert (await client.get(BASE + "/poll")).status == 200
             assert (await client.get(BASE + "/poll", headers={"Origin": "null"})).status == 403
-        runtime = Runtime("runtime", True, logging=LoggingSettings(slow_background_request_ms=0))
+        runtime = Runtime("runtime", True, logging=RuntimeLoggingSettings(slow_background_request_ms=0))
         async with client_for(route, runtime=runtime) as client:
             assert (await client.get(BASE + "/poll")).status == 200
 
-    settings = AppSettings(data_home=tmp_path)
-    with closing(configure_logging(settings, str(uuid4()))) as log:
+    settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
         asyncio.run(exercise())
-        rows = [json.loads(line)["attributes"] for line in log.snapshot()[1].splitlines()]
+        rows = [json.loads(line)["attributes"] for line in read_session_snapshot(log)[1].splitlines()]
     assert [row["outcome"] for row in rows] == ["denied", "succeeded"]
 
 

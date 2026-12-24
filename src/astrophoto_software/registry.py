@@ -1,6 +1,6 @@
-"""Software bundles installed in the development host."""
+"""Software bundles shipped with the AstroPhoto extension."""
 
-from astrophoto.node_sdk import SoftwareBundle
+from astrophoto.nodes import SoftwareBundle
 
 
 def installed_bundles() -> tuple[SoftwareBundle, ...]:

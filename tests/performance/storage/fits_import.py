@@ -9,13 +9,13 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from sqlalchemy import select
+from tests.performance.support.media import create_media, import_inline
+from tests.performance.support.scenario import Scenario, ScenarioContext
 
 from astrophoto.database import Database
 from astrophoto.database.models import Asset, ManagedFile
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.media import MediaRuntime
-from tests.performance.support.media import create_media, import_inline
-from tests.performance.support.scenario import Scenario, ScenarioContext
 
 
 def _variants(context: ScenarioContext) -> list[tuple[str, str, int, int]]:
@@ -177,7 +177,10 @@ def run(context: ScenarioContext) -> None:
                             source=HostPathsSource(kind="host_paths", paths=source_values),
                         )
 
-                        def operation():
+                        def operation(
+                            *, index=index, label=label, media=media, phase=phase, request=request, storage_root=storage_root, trial=trial
+                        ):
+                            """Run the FITS import operation with the current case's inputs."""
                             profiler = trial.profiler
                             span = profiler.span("scenario.total", category="scenario") if profiler is not None else nullcontext()
                             with span:
@@ -191,7 +194,8 @@ def run(context: ScenarioContext) -> None:
                             phase["output_bytes"] = sum(path.stat().st_size for path in storage_root.rglob("*.fits"))
                             return receipt
 
-                        def validate(receipt) -> None:
+                        def validate(receipt, *, database=database, kind=kind, runtime=runtime, storage_root=storage_root) -> None:
+                            """Check the expected FITS import outcome for this iteration."""
                             assert receipt.status == "completed", str(receipt)[:800]
                             assert receipt.failed_count == 0 and receipt.remaining_count == 0
                             assert receipt.created_count == (count if kind == "image" else 1)

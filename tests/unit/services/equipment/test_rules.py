@@ -1,8 +1,8 @@
 import pytest
 from pydantic import MISSING
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import Equipment
 from astrophoto.database.repositories.equipment.setups import Member
 from astrophoto.schemas.equipment import EquipmentSpecificationsPatch
@@ -41,7 +41,7 @@ def test_resolve_specs_keeps_original_json_unchanged(target, patch, expected):
 def test_non_camera_target_requires_omitted_specifications(current, patch):
     with pytest.raises(AstroPhotoError) as caught:
         resolve_specifications(current, "filter", {}, patch)
-    assert caught.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert caught.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
     assert caught.value.details == {"fields": {"specifications": "invalid_value"}}
 
 
@@ -77,7 +77,7 @@ def test_invalid_complete_target_reports_only_public_field_and_reason(fields, fi
     }
     with pytest.raises(AstroPhotoError) as caught:
         validate_members({"camera": (C,), **fields}, devices)
-    assert caught.value.code is ErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert caught.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
     assert caught.value.details == {"fields": {field: reason}}
 
 
@@ -93,7 +93,7 @@ def test_inactive_member_can_be_retained_or_removed_but_not_added_replaced_or_co
     for previous in (None, {"camera": (C,)}, {"camera": (C,), "filter": (B,)}):
         with pytest.raises(AstroPhotoError) as caught:
             validate_members(original, devices, previous=previous)
-        assert caught.value.code is ErrorCode.EQUIPMENT_CONFLICT
+        assert caught.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
         assert caught.value.details == {"reason": "inactive_member"}
 
 

@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from astrophoto_software.siril.image_bridge import bridge
-from astrophoto_software.siril.driver import SirilDriver
+from astrophoto_software.siril.adapter.driver import SirilDriver
+from astrophoto_software.siril.adapter.image_bridge import bridge
 
 
 def main():

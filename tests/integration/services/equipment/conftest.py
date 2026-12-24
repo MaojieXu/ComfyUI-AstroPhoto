@@ -30,7 +30,7 @@ def setups(services):
 def camera(devices, notifications):
     created = devices.create(
         EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera", specifications={"cfa_pattern": "Mono"})
-    ).result
+    ).confirmed_write_result
     notifications.clear()
     return created
 
@@ -38,7 +38,7 @@ def camera(devices, notifications):
 @pytest.fixture
 def attach_setup(setups, notifications):
     def attach(camera_id, *, name="Night", status="active"):
-        group = setups.create(SetupCreate(name=name, camera_id=camera_id)).result
+        group = setups.create(SetupCreate(name=name, camera_id=camera_id)).confirmed_write_result
         if status == "inactive":
             setups.update(group.id, SetupPatch(expected_version=group.row_version, status=status))
         notifications.clear()
@@ -50,7 +50,7 @@ def attach_setup(setups, notifications):
 @pytest.fixture
 def kit(devices, camera, notifications):
     def add(kind, name):
-        return devices.create(EquipmentCreate(equipment_type=kind, name=name, product_name=name)).result.id
+        return devices.create(EquipmentCreate(equipment_type=kind, name=name, product_name=name)).confirmed_write_result.id
 
     data = SetupCreate(
         name="Night",

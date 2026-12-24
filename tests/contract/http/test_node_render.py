@@ -6,14 +6,14 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
-from tests.support.equipment import INSTANCE, LOCAL, RUNTIME
+from tests.support.application import INSTANCE, LOCAL, RUNTIME
 from tests.support.http import client_for
 
 from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE
 from astrophoto.app import Application
-from astrophoto.core.config import AppSettings
-from astrophoto.core.config.cache import CacheSettings
+from astrophoto.core.config import RuntimeAppSettings
+from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
 from astrophoto.services import Services
 from astrophoto.services.nodes.cache import CacheNode, CanvasSnapshot
 from astrophoto.services.nodes.results import Kind, NodeResult, NodeResults, ResultInfo
@@ -22,7 +22,9 @@ _PATH = "/nodes/render"
 _write_fits: Callable[[Path, NDArray[np.float32]], None] = fits.writeto
 
 
-def _publish(results: NodeResults, canvas: int, kind: Kind, data: NDArray[np.float32], info: ResultInfo = ResultInfo()) -> NodeResult:
+def _publish(results: NodeResults, canvas: int, kind: Kind, data: NDArray[np.float32], info: ResultInfo | None = None) -> NodeResult:
+    """Publish a renderable fixture to the node result store."""
+    info = ResultInfo() if info is None else info
     with results.begin(canvas, "1", kind, (), 0, node_type="Registered") as run:
         _write_fits(run.work.output("image.2", "result.fits"), data)
         run.metadata["image.2"] = info
@@ -31,7 +33,10 @@ def _publish(results: NodeResults, canvas: int, kind: Kind, data: NDArray[np.flo
 
 def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
     async def exercise() -> None:
-        settings = AppSettings(data_home=tmp_path, cache=CacheSettings(minimum_free_bytes=0))
+        """Compare preview pixels and formal output in the same library."""
+        settings = RuntimeAppSettings(
+            data_home=tmp_path, runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0))
+        )
         app = Application[Services](settings, trusted_local=True)
         app.node_types = frozenset({"Registered"})
         await app.start()

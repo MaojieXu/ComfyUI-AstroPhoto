@@ -4,12 +4,13 @@ from collections.abc import Callable
 
 from pydantic import Field
 from sqlalchemy import text
+from tests.support.postgres import connection
 
-from astrophoto.core.error_catalog import ErrorCode
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.errors.catalog import ApplicationErrorCode
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.session import ChangeScope, Database
 from astrophoto.schemas.common import InputModel, OutputModel
-from astrophoto.storage.layout import StorageLayout
+from astrophoto.storage.library.layout import StorageLayout
 
 
 class ProbeUpdate(InputModel):
@@ -24,23 +25,29 @@ class Record(OutputModel):
 
 class Probe:
     def __init__(self, database: Database, layout: StorageLayout):
+        """Install the isolated probe table outside the business schema."""
         self.database = database
-        with database.write() as tx:
-            tx.session.execute(text("CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY, value TEXT, row_version INTEGER)"))
-            tx.session.execute(text("INSERT OR IGNORE INTO probe VALUES (1, 'before', 1)"))
+        with connection(layout.root, admin=True, write=True) as conn:
+            conn.execute("CREATE SCHEMA IF NOT EXISTS harness")
+            conn.execute("CREATE TABLE IF NOT EXISTS harness.probe (id INTEGER PRIMARY KEY, value TEXT, row_version INTEGER)")
+            conn.execute("GRANT USAGE ON SCHEMA harness TO astrophoto")
+            conn.execute("GRANT SELECT, UPDATE ON harness.probe TO astrophoto")
+            conn.execute("INSERT INTO harness.probe VALUES (1, 'before', 1) ON CONFLICT DO NOTHING")
 
     def get(self) -> Record:
+        """Read the current probe value and version."""
         with self.database.read() as session:
-            return Record(**session.execute(text("SELECT value, row_version FROM probe WHERE id=1")).mappings().one())
+            return Record(**session.execute(text("SELECT value, row_version FROM harness.probe WHERE id=1")).mappings().one())
 
     def set(self, value: str, expected_version: int, *, before_commit: Callable[[], None] | None = None) -> Record:
+        """Apply a versioned probe update with optional commit fault injection."""
         with self.database.write() as tx:
-            current, version = tx.session.execute(text("SELECT value, row_version FROM probe WHERE id=1")).one()
+            current, version = tx.session.execute(text("SELECT value, row_version FROM harness.probe WHERE id=1")).one()
             if version != expected_version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if current != value:
                 version += 1
-                tx.session.execute(text("UPDATE probe SET value=:v, row_version=:r WHERE id=1"), {"v": value, "r": version})
+                tx.session.execute(text("UPDATE harness.probe SET value=:v, row_version=:r WHERE id=1"), {"v": value, "r": version})
                 tx.changed(ChangeScope.EQUIPMENT)
                 if before_commit:
                     before_commit()

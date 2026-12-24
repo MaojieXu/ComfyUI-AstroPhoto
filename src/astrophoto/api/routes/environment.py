@@ -1,9 +1,9 @@
 from functools import partial
 
-from ...core.concurrency import run_blocking
+from ...core.concurrency import run_blocking_work
 from ...schemas.common import Empty
 from ...schemas.environment import EnvironmentDetails, EnvironmentPatch, EnvironmentResult
-from ...services.environment import Environment
+from ...services.environment.service import Environment
 from ...services.media.access import open_directory
 from ..dependencies import Scope, require_services
 from ..middleware.security import AccessPolicy, BrowserTarget
@@ -13,12 +13,15 @@ from ..router import JsonRoute
 def environment_routes(environment: Environment) -> list[JsonRoute]:
     path = "/settings/environment"
 
-    def details(ctx, call):
-        return environment.details(require_services(ctx).media if ctx.storage else None)
+    async def details(ctx, call):
+        """Keep local package and storage checks off the HTTP event loop."""
+        media = require_services(ctx).media if ctx.storage else None
+        return await run_blocking_work(partial(environment.details, media), worker_event_source="http")
 
     async def save(ctx, call):
+        """Commit preferences off-loop before refreshing preview caches."""
         services = require_services(ctx) if ctx.storage else None
-        result = await run_blocking(partial(environment.save, call.body, services.media if services else None), source="http")
+        result = await run_blocking_work(partial(environment.save, call.body), worker_event_source="http")
         if services:
             await services.preview.refresh_settings()
         return result

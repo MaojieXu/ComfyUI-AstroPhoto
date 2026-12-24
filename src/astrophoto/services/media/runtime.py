@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from ...core.config.media import MediaSettings
+from ...core.config.system import RuntimeMediaSettings
 from ...database.session import Database
 from ...domain.operations import OperationCallerScope
 from ...storage.media import FileIdentity, ManagedMediaFiles
@@ -35,7 +35,7 @@ class MediaRuntime:
         assets: AssetService,
         files: ManagedMediaFiles,
         runner: AssetOperationRunner,
-        settings: MediaSettings,
+        settings: RuntimeMediaSettings,
         runtime_id: str,
         image_demo: bool = False,
     ) -> None:
@@ -52,3 +52,7 @@ class MediaRuntime:
         self._export_jobs: dict[int, _ExportTarget] = {}
         self._repair_sources: dict[int, tuple[Path, FileIdentity]] = {}
         self._plans_lock = threading.RLock()
+
+    def apply_settings(self, settings: RuntimeMediaSettings) -> None:
+        """Use the new budget for future work while existing plans retain their snapshot."""
+        self.settings = settings

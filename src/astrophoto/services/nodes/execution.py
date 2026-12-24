@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.files import node_members
-from ...node_sdk import Input, NodeContext, Output, Parameter, Rect, RectSelector, RegionsSelector, Registration
-from ...node_sdk.ports import resolve_display_range
+from ...nodes import Input, NodeContext, Output, Parameter, Rect, RectSelector, RegionsSelector, Registration
+from ...nodes.declarations.ports import resolve_display_range
 from ...storage.media.reading import inspect
 from ..media.runtime import MediaRuntime
 from ..software import Program
@@ -34,12 +34,12 @@ def resolve_members(media: MediaRuntime, refs: set[AssetMember]) -> dict[AssetMe
         for ref in refs:
             match = rows.get(ref.file_id)
             if not match or match[0].id != ref.asset_id:
-                raise AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             asset, row = match
             if asset.row_version != ref.version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if asset.media_type == "video" or row.excluded:
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST)
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             pending[ref] = (media.files.asset_relative_key(asset.media_type, asset.name, row.stored_filename), row.registered_fingerprint)
     paths = {}
     for ref, (key, expected) in pending.items():
@@ -48,7 +48,7 @@ def resolve_members(media: MediaRuntime, refs: set[AssetMember]) -> dict[AssetMe
                 raise ValueError("Changed member")
             paths[ref] = media.files.managed_path(key)
         except (OSError, ValueError) as error:
-            raise AstroPhotoError(ErrorCode.ASSET_FILE_UNAVAILABLE) from error
+            raise AstroPhotoError(ApplicationErrorCode.ASSET_FILE_UNAVAILABLE) from error
     return paths
 
 

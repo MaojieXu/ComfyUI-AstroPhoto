@@ -1,11 +1,18 @@
+import { readFileSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import js from '@eslint/js'
 import ts from 'typescript-eslint'
 import vue from 'eslint-plugin-vue'
 import globals from 'globals'
+import { NAMING_TARGET_FILES, namingRule } from './eslint/naming-rule.mjs'
+import { validateNamingBaseline } from './eslint/naming-semantics.mjs'
 
 const src = fileURLToPath(new URL('./src/', import.meta.url))
+const frontendRoot = fileURLToPath(new URL('.', import.meta.url))
+const namingBaseline = validateNamingBaseline(
+  JSON.parse(readFileSync(new URL('./eslint/naming-baseline.json', import.meta.url), 'utf8')),
+)
 const localPath = file => relative(src, file).split(sep).join('/')
 const forbidden = {
   api: ['app', 'host', 'features', 'runtime', 'shared'],
@@ -71,6 +78,20 @@ export default ts.config(
         group: ['@comfyorg/design-system', '@comfyorg/design-system/*', 'reka-ui'],
         message: 'Use the shared UI exports from @/shared/ui.',
       }] }],
+    },
+  },
+  {
+    files: NAMING_TARGET_FILES,
+    plugins: {
+      astrophotoNaming: {
+        rules: { naming: namingRule },
+      },
+    },
+    rules: {
+      'astrophotoNaming/naming': ['error', {
+        baseline: namingBaseline,
+        rootDir: frontendRoot,
+      }],
     },
   },
   js.configs.recommended,

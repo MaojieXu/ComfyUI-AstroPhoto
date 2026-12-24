@@ -14,7 +14,7 @@ from astropy.io import fits
 from sqlalchemy import select
 from tests.support.image_samples import write_dng, write_png16
 
-from astrophoto.core.config.media import MediaSettings
+from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import ManagedFile
 from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput, SequenceFrameSource
 from astrophoto.services.media import decoding
@@ -202,7 +202,7 @@ def test_apng_concurrency_respects_frame_budget(tmp_path, make_media, monkeypatc
     files = [tmp_path / f"{i}.png" for i in range(4)]
     for path in files:
         path.write_bytes(imagecodecs.apng_encode(frames))
-    settings = MediaSettings(conversion_workers=4, conversion_memory_bytes=2 * 4 * frames[0].nbytes)
+    settings = RuntimeMediaSettings(conversion_workers=4, conversion_memory_bytes=2 * 4 * frames[0].nbytes)
     media, runner = make_media(settings)
     decode = imagecodecs.apng_decode
     pair = Barrier(2, timeout=5)
@@ -226,9 +226,9 @@ def test_budget_limits_single_and_combined_images(tmp_path, make_media, monkeypa
     files = inputs(tmp_path)
     data = MediaImportInput(media_type="sequence", source=paths(*files))
     # A 5x7 uint16 image is 70 bytes. Four buffers per image permit exactly one slot here.
-    small, _ = make_media(MediaSettings(conversion_memory_bytes=279))
+    small, _ = make_media(RuntimeMediaSettings(conversion_memory_bytes=279))
     assert not preview(small, data).allowed
-    media, runner = make_media(MediaSettings(conversion_workers=4, conversion_memory_bytes=280))
+    media, runner = make_media(RuntimeMediaSettings(conversion_workers=4, conversion_memory_bytes=280))
     caller = current_thread()
     original = decoding.convert_to_fits
 
@@ -291,7 +291,7 @@ def test_lossless_simple_raster(tmp_path, suffix):
 
 
 def test_out_of_order_append_and_copy(tmp_path, make_media, monkeypatch):
-    media, runner = make_media(MediaSettings(conversion_workers=2))
+    media, runner = make_media(RuntimeMediaSettings(conversion_workers=2))
     sources = inputs(tmp_path)
     original = decoding.convert_to_fits
     later = Event()

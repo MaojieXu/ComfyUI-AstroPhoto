@@ -5,7 +5,7 @@ from collections.abc import Collection
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ....core.config.equipment import DEFAULT_PAGE_SIZE
+from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ....domain.equipment import EquipmentSort, EquipmentType, ProfileStatus, name_key
 from ....schemas.common import SortDirection
 from ...models import Equipment
@@ -22,7 +22,7 @@ def list_devices(
     sort: EquipmentSort = "created",
     direction: SortDirection = "desc",
     after: PageKey | None = None,
-    limit: int = DEFAULT_PAGE_SIZE,
+    limit: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> PageResult[Equipment, PageKey]:
     statement = select(Equipment)
     if equipment_type is not None:

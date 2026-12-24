@@ -5,7 +5,7 @@ from typing import Annotated, Literal, Self
 from pydantic import MISSING, AfterValidator, Field, NonNegativeInt, PositiveInt, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
-from ..core.config.equipment import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from ..core.constants import DEFAULT_PAGE_ITEM_COUNT, MAX_PAGE_ITEM_COUNT
 from ..domain.equipment import EquipmentSort, ProfileStatus
 from .common import InputModel, OutputModel, ResourceId, SortDirection
 
@@ -32,7 +32,7 @@ DeletionBlocker = Literal["equipment_setup", "asset"]
 
 class PageInput(InputModel):
     after: OpaqueToken | MISSING = MISSING
-    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
+    limit: int = Field(default=DEFAULT_PAGE_ITEM_COUNT, ge=1, le=MAX_PAGE_ITEM_COUNT)
 
 
 class ListInput(PageInput):

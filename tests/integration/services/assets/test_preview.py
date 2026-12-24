@@ -1,10 +1,10 @@
 import asyncio
 
 import pytest
-from tests.integration.services.media.helpers import create_two_frame_sequence
+from tests.support.media import create_two_frame_sequence
 
-from astrophoto.core.config.preview import PreviewSettings
-from astrophoto.core.errors import AstroPhotoError
+from astrophoto.core.config.preferences import RuntimePreviewSettings
+from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.services.assets import preview
 from astrophoto.services.media.pixels import PixelFrame
 
@@ -16,7 +16,7 @@ def _frame(data: bytes) -> PixelFrame:
 def test_frame_selection_eviction_and_cancel(make_media, monkeypatch):
     media, _ = make_media()
     aid, first, second, version, path = create_two_frame_sequence(media.database, media)
-    service = preview.AssetPreviewService(media.database, media.files, PreviewSettings(cache_bytes=14))
+    service = preview.AssetPreviewService(media.database, media.files, RuntimePreviewSettings(preview_cache_capacity_bytes=14))
     calls = []
 
     def decode(stream, settings):
@@ -47,7 +47,7 @@ def test_frame_selection_eviction_and_cancel(make_media, monkeypatch):
 def test_oversized_frame_is_skipped_without_evicting_cache(make_media, monkeypatch):
     media, _ = make_media()
     aid, first, second, version, _ = create_two_frame_sequence(media.database, media)
-    service = preview.AssetPreviewService(media.database, media.files, PreviewSettings(cache_bytes=14))
+    service = preview.AssetPreviewService(media.database, media.files, RuntimePreviewSettings(preview_cache_capacity_bytes=14))
     calls = []
     oversized = b"OVERSIZED-FRAME"
 

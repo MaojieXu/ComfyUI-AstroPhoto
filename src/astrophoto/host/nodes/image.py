@@ -21,6 +21,7 @@ def source_signature(media, value):
 
 
 def execute_image(app, services, entry, canvas, node, trial, kwargs: dict[str, Any], prompt, cancel):
+    """Publish one native IMAGE under the validated host contract and writer lease."""
     results = services.cache.results
     kind = "preview" if trial else "output"
     definition = entry.node
@@ -44,7 +45,7 @@ def execute_image(app, services, entry, canvas, node, trial, kwargs: dict[str, A
                 raw = load_matrix(stream)
             if source_signature(services.media, kwargs["source"]) != signature:
                 raise RuntimeError("Source changed")
-            pixels = raw.astype(np.float32, copy=False)
+            pixels = raw.astype(app.settings.runtime_system_settings.image.dtype, copy=False)
             if raw.dtype in (np.uint8, np.uint16):
                 pixels /= np.iinfo(raw.dtype).max
             elif raw.dtype.kind in "ui":

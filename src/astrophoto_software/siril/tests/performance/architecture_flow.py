@@ -2,18 +2,17 @@
 
 import argparse
 import json
-import sqlite3
 import threading
 import time
 
 import numpy as np
 import psutil
 from astropy.io import fits
-
-from tune_flow import contract, launch, preflight, read, root, save, shape, source, workspace
 from perf_resources import Sampler, intervals
+from tests.support.postgres import connection as inspect_library
+from tune_flow import contract, launch, preflight, read, root, save, shape, source, workspace
 
-base = root / ".artifact/benchmark/rgb-arch"
+base = root / ".artifact/performance/rgb-arch"
 variants = (*"ABCDEF", "E5", "E3", "E4", "EX", "E2", "Ecombo", "EX-live", "EX-ref")
 
 
@@ -89,6 +88,7 @@ def diff(a, b):
 
 
 def report(key):
+    """Combine architecture measurements with the stored image evidence."""
     folder = base / key
     work = workspace(folder)
     b = read(work / "browser.json")
@@ -119,19 +119,17 @@ def report(key):
         or not (work / "last.png").exists()
     ):
         raise ValueError("Missing display evidence")
-    samples = [json.loads(l) for l in (folder / "resources.jsonl").read_text().splitlines()]
+    samples = [json.loads(line) for line in (folder / "resources.jsonl").read_text().splitlines()]
     rows = intervals(samples, round(start * 1e6), round(end * 1e6))
     if not {"host", "siril", "worker", "renderer"} <= {x["role"] for x in rows}:
         raise ValueError("Missing process samples")
     data = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
-    db = sqlite3.connect((data / "database/astrophoto.sqlite3").as_uri() + "?mode=ro", uri=True)
-    try:
+    with inspect_library(data) as db:
         if db.execute("select count(*) from assets").fetchone() != (1,) or db.execute(
             "select status from asset_operations where kind='import'"
         ).fetchall() != [("completed",)]:
             raise ValueError("Invalid isolated library")
-    finally:
-        db.close()
+
     (matrix,) = data.rglob("*.npy")
     raw = np.load(matrix, mmap_mode="r")
     with fits.open(source, memmap=True) as hdus:
@@ -170,8 +168,8 @@ def report(key):
             raise ValueError("Output differs from baseline")
         a, b, c, d = hot["stages"]
         result["exchange_ms"] = {
-            k: (z - l) / 1e6
-            for k, l, z in (
+            k: (z - left) / 1e6
+            for k, left, z in (
                 ("prepare", hot["start"], hot["mapped"]),
                 ("cache_check" if key == "EX-live" else "input_reuse", hot["mapped"], hot["send"]),
                 ("submit", hot["send"], a),

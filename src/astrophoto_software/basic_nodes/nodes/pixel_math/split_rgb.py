@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from astrophoto.node_sdk import Batch, Input, NodeContext, NodeDefinition, Output, Preview, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Preview, Text
 
 from ...environment import Pixels, require_debayered
 

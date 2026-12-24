@@ -8,8 +8,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, NamedTuple, Protocol, cast
 
-from ....node_sdk.fits import first_image
-from ....node_sdk.samples import sample_scale, working_divisor, working_scale
+from ....nodes.fits.images import first_image
+from ....nodes.fits.samples import sample_scale, working_divisor, working_scale
 from .stretch import ChannelStretch, Pixels
 
 

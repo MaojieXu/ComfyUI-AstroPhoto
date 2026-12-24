@@ -1,15 +1,14 @@
 """Database-backed Asset queries and metadata updates."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from pydantic import MISSING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ...core.error_catalog import ErrorCode
-from ...core.errors import AstroPhotoError, WriteUnconfirmedError
-from ...core.receipts import Committed
+from ...core.errors.catalog import ApplicationErrorCode
+from ...core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
+from ...core.receipts import CommittedWriteReceipt
 from ...database.models.assets import Asset, ManagedFile
 from ...database.repositories.assets import (
     asset_statistics,
@@ -23,6 +22,7 @@ from ...database.repositories.assets import (
 )
 from ...database.repositories.equipment.devices import get_devices_by_ids
 from ...database.session import ChangeScope, Database
+from ...domain.assets import master_role_allowed
 from ...domain.equipment import name_key
 from ...schemas.assets import (
     AssetDetail,
@@ -58,7 +58,7 @@ from .tokens import AssetTokens
 
 
 def _not_found() -> AstroPhotoError:
-    return AstroPhotoError(ErrorCode.RESOURCE_NOT_FOUND)
+    return AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
 
 
 def _asset(session: Session, selector: int | str) -> Asset:
@@ -73,7 +73,7 @@ def _asset(session: Session, selector: int | str) -> Asset:
         raise _not_found()
     if matches.total != 1:
         raise AstroPhotoError(
-            ErrorCode.INVALID_REQUEST,
+            ApplicationErrorCode.INVALID_REQUEST,
             details={
                 "reason": "ambiguous_name",
                 "candidates": [{"id": item.id, "media_type": item.media_type, "name": item.name} for item in matches.items],
@@ -112,7 +112,7 @@ class AssetService:
             if asset is None:
                 raise _not_found()
             if asset.row_version != query.expected_version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             after = self.tokens.scoped_key("files", AssetFilters(), query.after, (asset_id, query.expected_version))
             page = list_files(
                 session,
@@ -163,7 +163,7 @@ class AssetService:
             after = self.tokens.scoped_key("references", AssetFilters(), query.after, (asset.id, relation))
             page = list_references(session, asset.id, relation, after=after, limit=query.limit)
             if page is None:
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "relation_not_available"})
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "relation_not_available"})
             items = [AssetReference(relation=relation, id=row.id, name=row.name) for row in page.items]
             return ReferencePage(
                 asset_id=asset.id,
@@ -226,7 +226,8 @@ class AssetService:
                 ],
             )
 
-    def update(self, asset_id: int, data: AssetPatch) -> AssetDetail | Committed:
+    def update(self, asset_id: int, data: AssetPatch) -> AssetDetail | CommittedWriteReceipt:
+        """Apply a versioned asset edit and coordinate any managed path changes."""
         renamed: AssetRename | None = None
         try:
             with self.database.write() as tx:
@@ -234,10 +235,10 @@ class AssetService:
                 if asset is None:
                     raise _not_found()
                 if asset.row_version != data.expected_version:
-                    raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 tx.reference = {"resource_id": asset.id}
-                if data.role == "master" and asset.media_type != "image":
-                    raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "master_image_only"})
+                if data.role is not MISSING and not master_role_allowed(asset.media_type, data.role):
+                    raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "master_image_only"})
                 previous_equipment = (asset.camera_id, asset.primary_optics_id, asset.filter_id, asset.equipment_setup_id)
                 changed_fields = data.model_fields_set - {"expected_version", "equipment_basis", "historical"}
                 if data.name is not MISSING and data.name != asset.name:
@@ -251,7 +252,7 @@ class AssetService:
                         .limit(1)
                     )
                     if duplicate_id is not None:
-                        raise AstroPhotoError(ErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
+                        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
                     renamed = AssetRename.prepare(tx.session, self.database, self.managed_files, asset, data.name)
                     renamed.move(tx.session)
                     asset.name = data.name
@@ -276,13 +277,6 @@ class AssetService:
                     ):
                         value = getattr(capture, source)
                         if value is not MISSING:
-                            if source == "captured_at" and value is not None:
-                                value = (
-                                    datetime.fromisoformat(value.replace("Z", "+00:00"))
-                                    .astimezone(UTC)
-                                    .isoformat(timespec="microseconds")
-                                    .replace("+00:00", "Z")
-                                )
                             setattr(asset, target, value)
                 fields_changed = tx.session.is_modified(asset, include_collections=False)
                 equipment_changed = bool(changed_fields.intersection({"camera_id", "primary_optics_id", "filter_id", "equipment_setup_id"}))
@@ -309,17 +303,17 @@ class AssetService:
             raise
         if renamed is not None:
             renamed.committed()
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)
 
-    def set_frame_excluded(self, asset_id: int, file_id: int, data: FramePatch) -> FrameChange | Committed:
+    def set_frame_excluded(self, asset_id: int, file_id: int, data: FramePatch) -> FrameChange | CommittedWriteReceipt:
         with self.database.write() as tx:
             asset = get_asset(tx.session, asset_id)
             if asset is None:
                 raise _not_found()
             if asset.row_version != data.expected_version:
-                raise AstroPhotoError(ErrorCode.REVISION_CONFLICT)
+                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if asset.media_type != "sequence":
-                raise AstroPhotoError(ErrorCode.INVALID_REQUEST, details={"reason": "sequence_required"})
+                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_required"})
             file = get_file(tx.session, asset_id, file_id)
             if file is None:
                 raise _not_found()
@@ -353,4 +347,4 @@ class AssetService:
                 asset_id=asset_id, file_id=file_id, row_version=asset.row_version, excluded=file.excluded, excluded_count=count
             )
             tx.changed(ChangeScope.LIBRARY)
-        return Committed(result, tx.reference)
+        return CommittedWriteReceipt(result, tx.reference)

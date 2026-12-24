@@ -2,7 +2,7 @@ import asyncio
 from functools import partial
 
 from fastmcp import Client
-from tests.support.equipment import application
+from tests.support.application import application
 from tests.support.mcp import failure
 
 from astrophoto.database.models import Asset
@@ -18,6 +18,7 @@ async def invoke(client, operation, **arguments):
 
 def test_project_operations_are_retired(tmp_path):
     async def exercise():
+        """Verify that the agent catalog omits retired project operations."""
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
             assert {tool.name for tool in await client.list_tools()} == {
                 "usage_guide",
@@ -28,9 +29,7 @@ def test_project_operations_are_retired(tmp_path):
             result = await client.call_tool("list_tool_categories", {})
             assert "projects" not in {row["name"] for row in result.structured_content["categories"]}
             await failure(client, "call_tool", {"name": "project_list", "arguments": {}}, "UNKNOWN_TOOL")
-            await failure(
-                client, "call_tool", {"name": "asset_search", "arguments": {"project_id": 1}}, "INVALID_REQUEST"
-            )
+            await failure(client, "call_tool", {"name": "asset_search", "arguments": {"project_id": 1}}, "INVALID_REQUEST")
 
     asyncio.run(exercise())
 
