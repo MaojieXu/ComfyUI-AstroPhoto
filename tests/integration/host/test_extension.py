@@ -97,7 +97,7 @@ def test_unknown_root_keeps_runtime_available_without_logging(make_app, tmp_path
         install(host, web.RouteTableDef(), app)
         runner = web.AppRunner(host)
         await runner.setup()
-        assert app.storage.status == "unavailable"
+        assert app.storage.library_lifecycle_status == "unavailable"
         with app.operation() as admitted:
             assert admitted
         await runner.cleanup()

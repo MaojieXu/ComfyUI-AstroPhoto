@@ -107,7 +107,7 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
         [failure] = [row["attributes"] for row in rows if row["event_name"] == "mcp.tool_failed"]
         assert failure["request_id"] == request_id
         assert failure.get("trace_id") != trace_id
-        assert app.storage.status == "closed"
+        assert app.storage.library_lifecycle_status == "closed"
         with reserve(first):
             pass
 

@@ -25,7 +25,7 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
     try:
         canvas = cache.sync(CanvasSnapshot(canvas="Preview", nodes=[CacheNode(name="Test", id="1", type="Test")])).canvas_id
         with cache.results.begin(canvas, "1", "preview", (), 0, node_type="Test") as run:
-            fits.writeto(run.work.output("image", "frame.fits"), np.array([[0, 1], [1, 1 / 65535]], dtype=np.float32))
+            fits.writeto(run.work.allocate_output_file_path("image", "frame.fits"), np.array([[0, 1], [1, 1 / 65535]], dtype=np.float32))
         png, panels = observe(cache.results, [run.ref("image")], FullPreview(canvas_id=canvas, node_id=1, stretch="none"))
         entry = Entry(
             name="call_tool",
@@ -150,7 +150,7 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, rgb):
         cache.attach(1, str(index), root, "Test")
         with cache.begin(1, str(index), "preview", (), 0, node_type="Test") as run:
             values = pixels[::-1, :width].astype(np.float32) / 65535
-            fits.writeto(run.work.output("image", "image.fits"), np.moveaxis(values, -1, 0) if rgb else values)
+            fits.writeto(run.work.allocate_output_file_path("image", "image.fits"), np.moveaxis(values, -1, 0) if rgb else values)
             run.metadata["image"] = ResultInfo((width, 6), placement=placement)
         refs.append(run.ref("image"))
 

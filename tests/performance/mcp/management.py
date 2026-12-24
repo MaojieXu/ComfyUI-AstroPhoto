@@ -240,8 +240,8 @@ async def _exercise(
         {"asset_id": asset_id, "expected_version": remaining["row_version"], "limit": 50},
     )
     missing = remaining_files["items"][0]
-    relative = managed_files.asset_relative_key("sequence", remaining["name"], missing["stored_filename"])
-    managed_files.managed_path(relative).unlink()
+    relative = managed_files.build_asset_relative_key("sequence", remaining["name"], missing["stored_filename"])
+    managed_files.resolve_managed_file_path(relative).unlink()
     repair_preview = await _call(
         client,
         "asset_repair",
@@ -292,9 +292,9 @@ def run(context: ScenarioContext) -> None:
             client_manager = Client(app.listener.details().url)
             client = bridge.run(client_manager.__aenter__())
             try:
-                with app.storage.acquire() as binding:
-                    database = binding.services.media.database
-                    managed_files = binding.services.media.files
+                with app.storage.acquire_library_service_binding() as binding:
+                    database = binding.active_library_services.media.database
+                    managed_files = binding.active_library_services.media.files
                 trial = context.trial(
                     "mcp-management",
                     index,

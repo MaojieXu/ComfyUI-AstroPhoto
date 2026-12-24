@@ -20,7 +20,7 @@ from astrophoto.database.postgres.cluster import PostgresServerController
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
 from astrophoto.database.postgres.platform import resolve_local_app_data_directory
 from astrophoto.services.environment.service import _check_home
-from astrophoto.storage.library.postgres import PostgresRuntime, StorageLayout, validate_postgres
+from astrophoto.storage.library.postgres import LibraryPostgresManager, LibraryStorageLayout, validate_library_postgres_layout
 
 
 @pytest.fixture
@@ -52,8 +52,8 @@ def create_isolated_runtime(isolated_home_root, runtime_directory_name="isolated
     Returns:
         A PostgreSQL library runtime with user-scoped credentials isolated in the test root.
     """
-    return PostgresRuntime(
-        StorageLayout(isolated_home_root / runtime_directory_name),
+    return LibraryPostgresManager(
+        LibraryStorageLayout(isolated_home_root / runtime_directory_name),
         PostgresCredentialStore(isolated_home_root / "credentials"),
     )
 
@@ -65,8 +65,10 @@ def assert_private_credentials(postgres_database_runtime, postgres_credential_re
         postgres_database_runtime: Library runtime owning the credentials and log.
         postgres_credential_record: Credential values expected to remain private.
     """
-    protected_credential_bytes = next(postgres_database_runtime.store.credential_storage_directory.glob("*.dpapi")).read_bytes()
-    postgres_log_bytes = (postgres_database_runtime.layout.postgres_logs / "postgres.log").read_bytes()
+    protected_credential_bytes = next(
+        postgres_database_runtime.postgres_credential_store.credential_storage_directory.glob("*.dpapi")
+    ).read_bytes()
+    postgres_log_bytes = (postgres_database_runtime.library_storage_layout.postgres_logs_directory / "postgres.log").read_bytes()
     for database_password_text in (
         postgres_credential_record.database_administrator_password,
         postgres_credential_record.database_application_password,
@@ -79,16 +81,16 @@ def assert_private_credentials(postgres_database_runtime, postgres_credential_re
 def test_auth_and_reopen(isolated_home_root):
     """Authenticate both real roles and verify a clean reopen."""
     postgres_database_runtime = create_isolated_runtime(isolated_home_root)
-    postgres_database_runtime.open()
+    postgres_database_runtime.open_library_database()
     try:
-        library_instance_identity = validate_postgres(postgres_database_runtime.layout)
-        postgres_credential_record = postgres_database_runtime.store.load_postgres_credentials(
+        library_instance_identity = validate_library_postgres_layout(postgres_database_runtime.library_storage_layout)
+        postgres_credential_record = postgres_database_runtime.postgres_credential_store.load_postgres_credentials(
             library_instance_identity,
-            postgres_database_runtime.layout.postgres,
+            postgres_database_runtime.library_storage_layout.postgres_data_directory,
         )
-        postgres_server_controller = postgres_database_runtime.cluster
+        postgres_server_controller = postgres_database_runtime.postgres_server_controller
         assert postgres_server_controller.postgres_process_handle == postgres_server_controller.read_postgres_process_status()
-        assert (postgres_database_runtime.layout.postgres / "PG_VERSION").is_file()
+        assert (postgres_database_runtime.library_storage_layout.postgres_data_directory / "PG_VERSION").is_file()
         assert postgres_credential_record.database_administrator_password != postgres_credential_record.database_application_password
         assert_private_credentials(postgres_database_runtime, postgres_credential_record)
         with postgres_server_controller.connect_postgres_database(
@@ -121,17 +123,17 @@ def test_auth_and_reopen(isolated_home_root):
             postgres_credential_record.database_application_password,
         )
         with pytest.raises(Timeout):
-            create_isolated_runtime(isolated_home_root).open()
+            create_isolated_runtime(isolated_home_root).open_library_database()
         with pytest.raises(RuntimeError):
-            postgres_database_runtime.open()
+            postgres_database_runtime.open_library_database()
     finally:
-        postgres_database_runtime.close()
+        postgres_database_runtime.close_library_database()
     assert postgres_server_controller.read_postgres_process_status() is None
-    postgres_database_runtime.open()
+    postgres_database_runtime.open_library_database()
     try:
-        assert validate_postgres(postgres_database_runtime.layout) == library_instance_identity
+        assert validate_library_postgres_layout(postgres_database_runtime.library_storage_layout) == library_instance_identity
     finally:
-        postgres_database_runtime.close()
+        postgres_database_runtime.close_library_database()
 
 
 def verify_database_engine(postgres_listener_port, postgres_login_password):
@@ -154,51 +156,51 @@ def test_host_lifecycle_and_offline_checks(isolated_home_root):
     """Run normal host startup and shutdown, then verify offline checks."""
     postgres_database_runtime = create_isolated_runtime(isolated_home_root)
     host_runtime_application = Application(
-        RuntimeAppSettings(data_home=postgres_database_runtime.layout.root),
+        RuntimeAppSettings(data_home=postgres_database_runtime.library_storage_layout.library_root_path),
         trusted_local=True,
         services=lambda database_service_instance, library_storage_layout: database_service_instance,
     )
-    host_runtime_application.storage._postgres = postgres_database_runtime
+    host_runtime_application.storage._library_postgres_manager = postgres_database_runtime
 
     async def run_application_lifecycle():
         """Exercise normal application shutdown with business storage active."""
         await host_runtime_application.start()
         try:
-            postgres_server_controller = postgres_database_runtime.cluster
+            postgres_server_controller = postgres_database_runtime.postgres_server_controller
             await host_runtime_application.start()
             assert postgres_server_controller.read_postgres_process_status() == postgres_server_controller.postgres_process_handle
-            assert host_runtime_application.storage.status == "ready"
+            assert host_runtime_application.storage.library_lifecycle_status == "ready"
         finally:
             await host_runtime_application.close()
         assert postgres_server_controller.read_postgres_process_status() is None
 
     asyncio.run(run_application_lifecycle())
-    _check_home(isolated_home_root / "current", postgres_database_runtime.layout.root)
-    assert not (postgres_database_runtime.layout.postgres / "postmaster.pid").exists()
-    postgres_version_path = postgres_database_runtime.layout.postgres / "PG_VERSION"
+    _check_home(isolated_home_root / "current", postgres_database_runtime.library_storage_layout.library_root_path)
+    assert not (postgres_database_runtime.library_storage_layout.postgres_data_directory / "postmaster.pid").exists()
+    postgres_version_path = postgres_database_runtime.library_storage_layout.postgres_data_directory / "PG_VERSION"
     postgres_version_path.write_text("17", encoding="ascii")
     with pytest.raises(ValueError, match="version"):
-        postgres_database_runtime.open()
+        postgres_database_runtime.open_library_database()
     assert postgres_version_path.read_text() == "17"
     postgres_version_path.write_text("18", encoding="ascii")
-    credential_record_path = next(postgres_database_runtime.store.credential_storage_directory.glob("*.dpapi"))
+    credential_record_path = next(postgres_database_runtime.postgres_credential_store.credential_storage_directory.glob("*.dpapi"))
     credential_record_path.write_bytes(b"corrupt")
     with pytest.raises(OSError):
-        postgres_database_runtime.open()
+        postgres_database_runtime.open_library_database()
     credential_record_path.unlink()
     with pytest.raises(FileNotFoundError):
-        postgres_database_runtime.open()
-    assert not (postgres_database_runtime.layout.postgres / "postmaster.pid").exists()
+        postgres_database_runtime.open_library_database()
+    assert not (postgres_database_runtime.library_storage_layout.postgres_data_directory / "postmaster.pid").exists()
 
 
 def test_port_collision_and_isolation(isolated_home_root, monkeypatch):
     """Force a port collision, then verify both servers remain isolated."""
     first_database_runtime = create_isolated_runtime(isolated_home_root, "first")
     second_database_runtime = create_isolated_runtime(isolated_home_root, "second")
-    first_database_runtime.open()
+    first_database_runtime.open_library_database()
     try:
         original_port_selector = postgres_cluster_module._select_postgres_listener_port
-        available_listener_ports = [first_database_runtime.cluster.postgres_process_handle.postgres_listener_port]
+        available_listener_ports = [first_database_runtime.postgres_server_controller.postgres_process_handle.postgres_listener_port]
 
         def select_candidate_port(postgres_listener_host):
             """Force one real bind conflict before asking Windows again.
@@ -213,30 +215,35 @@ def test_port_collision_and_isolation(isolated_home_root, monkeypatch):
             "_select_postgres_listener_port",
             select_candidate_port,
         )
-        second_database_runtime.open()
+        second_database_runtime.open_library_database()
         try:
             assert not available_listener_ports
             assert (
-                second_database_runtime.cluster.postgres_process_handle.postgres_listener_port
-                != first_database_runtime.cluster.postgres_process_handle.postgres_listener_port
+                second_database_runtime.postgres_server_controller.postgres_process_handle.postgres_listener_port
+                != first_database_runtime.postgres_server_controller.postgres_process_handle.postgres_listener_port
             )
             assert (
-                second_database_runtime.cluster.postgres_process_handle.postgres_process_identifier
-                != first_database_runtime.cluster.postgres_process_handle.postgres_process_identifier
+                second_database_runtime.postgres_server_controller.postgres_process_handle.postgres_process_identifier
+                != first_database_runtime.postgres_server_controller.postgres_process_handle.postgres_process_identifier
             )
-            assert validate_postgres(first_database_runtime.layout) != validate_postgres(second_database_runtime.layout)
+            assert validate_library_postgres_layout(first_database_runtime.library_storage_layout) != validate_library_postgres_layout(
+                second_database_runtime.library_storage_layout
+            )
         finally:
-            second_database_runtime.close()
-        assert first_database_runtime.cluster.read_postgres_process_status() == first_database_runtime.cluster.postgres_process_handle
+            second_database_runtime.close_library_database()
+        assert (
+            first_database_runtime.postgres_server_controller.read_postgres_process_status()
+            == first_database_runtime.postgres_server_controller.postgres_process_handle
+        )
     finally:
-        first_database_runtime.close()
+        first_database_runtime.close_library_database()
 
 
 def test_orphan_recovery_and_foreign_identity(isolated_home_root):
     """Recover only a proven orphan and reject mismatched process identity."""
     postgres_database_runtime = create_isolated_runtime(isolated_home_root)
-    postgres_database_runtime.open()
-    orphan_server_controller = postgres_database_runtime.cluster
+    postgres_database_runtime.open_library_database()
+    orphan_server_controller = postgres_database_runtime.postgres_server_controller
     started_process_handle = orphan_server_controller.postgres_process_handle
     try:
         orphan_server_controller.postgres_process_handle = replace(
@@ -244,11 +251,11 @@ def test_orphan_recovery_and_foreign_identity(isolated_home_root):
             process_creation_time=started_process_handle.process_creation_time + 1,
         )
         with pytest.raises(RuntimeError, match="ownership"):
-            postgres_database_runtime.close()
+            postgres_database_runtime.close_library_database()
         with pytest.raises(Timeout):
-            create_isolated_runtime(isolated_home_root).open()
+            create_isolated_runtime(isolated_home_root).open_library_database()
         orphan_server_controller.postgres_process_handle = started_process_handle
-        launch_marker_path = postgres_database_runtime.layout.postgres.parent / "launch"
+        launch_marker_path = postgres_database_runtime.library_storage_layout.postgres_data_directory.parent / "launch"
         launch_marker_path.write_text(uuid4().hex, encoding="ascii")
         try:
             with pytest.raises(ValueError, match="Unrecognized"):
@@ -257,25 +264,25 @@ def test_orphan_recovery_and_foreign_identity(isolated_home_root):
             launch_marker_path.write_text(started_process_handle.postgres_launch_token, encoding="ascii")
         assert orphan_server_controller.read_postgres_process_status() == started_process_handle
         # Simulate loss of the host lock without stopping its actual postmaster.
-        postgres_database_runtime._lock.release()
+        postgres_database_runtime._library_root_lock.release()
         recovered_database_runtime = create_isolated_runtime(isolated_home_root)
-        recovered_database_runtime.open()
+        recovered_database_runtime.open_library_database()
         try:
             assert (
-                recovered_database_runtime.cluster.postgres_process_handle.postgres_launch_token
+                recovered_database_runtime.postgres_server_controller.postgres_process_handle.postgres_launch_token
                 != started_process_handle.postgres_launch_token
             )
             assert (
-                recovered_database_runtime.cluster.read_postgres_process_status()
-                == recovered_database_runtime.cluster.postgres_process_handle
+                recovered_database_runtime.postgres_server_controller.read_postgres_process_status()
+                == recovered_database_runtime.postgres_server_controller.postgres_process_handle
             )
         finally:
-            recovered_database_runtime.close()
+            recovered_database_runtime.close_library_database()
     finally:
         if orphan_server_controller.read_postgres_process_status() == started_process_handle:
             orphan_server_controller.postgres_process_handle = started_process_handle
             orphan_server_controller.stop_postgres_server()
-        postgres_database_runtime._lock.release()
+        postgres_database_runtime._library_root_lock.release()
 
 
 def test_failure_does_not_publish_or_replace(isolated_home_root, monkeypatch):
@@ -298,23 +305,23 @@ def test_failure_does_not_publish_or_replace(isolated_home_root, monkeypatch):
         run_failing_bootstrap,
     )
     with pytest.raises(RuntimeError, match="bootstrap failed"):
-        postgres_database_runtime.open()
-    assert not postgres_database_runtime.layout.database.exists()
+        postgres_database_runtime.open_library_database()
+    assert not postgres_database_runtime.library_storage_layout.database_directory_path.exists()
     assert not list(isolated_home_root.rglob("postmaster.pid"))
-    existing_sentinel_path = postgres_database_runtime.layout.root / "keep"
+    existing_sentinel_path = postgres_database_runtime.library_storage_layout.library_root_path / "keep"
     existing_sentinel_path.write_bytes(b"existing")
     with pytest.raises(FileNotFoundError):
-        postgres_database_runtime.open()
+        postgres_database_runtime.open_library_database()
     assert existing_sentinel_path.read_bytes() == b"existing"
     assert not list(isolated_home_root.glob(".ap-init-*"))
-    assert not list(postgres_database_runtime.store.credential_storage_directory.glob("*.dpapi"))
+    assert not list(postgres_database_runtime.postgres_credential_store.credential_storage_directory.glob("*.dpapi"))
 
 
 def test_late_stop_completion(isolated_home_root, monkeypatch):
     """Verify shutdown stays unconfirmed until the original process actually exits."""
     postgres_database_runtime = create_isolated_runtime(isolated_home_root)
-    postgres_database_runtime.open()
-    postgres_server_controller = postgres_database_runtime.cluster
+    postgres_database_runtime.open_library_database()
+    postgres_server_controller = postgres_database_runtime.postgres_server_controller
     real_command_runner = postgres_cluster_module.run_postgres_command
     recorded_stop_commands = []
 
@@ -337,9 +344,9 @@ def test_late_stop_completion(isolated_home_root, monkeypatch):
                 run_delayed_stop,
             )
             with pytest.raises(RuntimeError, match="unconfirmed"):
-                postgres_database_runtime.close()
+                postgres_database_runtime.close_library_database()
             with pytest.raises(Timeout):
-                create_isolated_runtime(isolated_home_root).open()
+                create_isolated_runtime(isolated_home_root).open_library_database()
         assert (
             real_command_runner(
                 recorded_stop_commands[0],
@@ -349,8 +356,8 @@ def test_late_stop_completion(isolated_home_root, monkeypatch):
         )
         assert postgres_server_controller.read_postgres_process_status() is None
     finally:
-        postgres_database_runtime.close()
-    assert postgres_database_runtime.cluster is None
+        postgres_database_runtime.close_library_database()
+    assert postgres_database_runtime.postgres_server_controller is None
 
 
 def test_interrupted_stage_recovery(isolated_home_root, monkeypatch):
@@ -376,30 +383,39 @@ def test_interrupted_stage_recovery(isolated_home_root, monkeypatch):
             "initialize_postgres_database",
             run_interrupted_bootstrap,
         )
-        temporary_patch_context.setattr(postgres_database_runtime, "close", lambda: None)
+        temporary_patch_context.setattr(postgres_database_runtime, "close_library_database", lambda: None)
         with pytest.raises(InterruptedError):
-            postgres_database_runtime.open()
-    postgres_database_runtime._lock.release()
+            postgres_database_runtime.open_library_database()
+    postgres_database_runtime._library_root_lock.release()
     orphan_server_controller = launched_server_controllers[0]
     replacement_database_runtime = create_isolated_runtime(isolated_home_root)
     try:
         assert orphan_server_controller.read_postgres_process_status() == orphan_server_controller.postgres_process_handle
-        pending_instance_identifier = postgres_database_runtime.store.read_interrupted_instance(postgres_database_runtime.layout.root)
+        pending_instance_identifier = postgres_database_runtime.postgres_credential_store.read_interrupted_instance(
+            postgres_database_runtime.library_storage_layout.library_root_path
+        )
         assert pending_instance_identifier
-        replacement_library_identity, _ = replacement_database_runtime.open()
+        replacement_library_identity, _ = replacement_database_runtime.open_library_database()
         assert (
             replacement_library_identity != pending_instance_identifier
             and not orphan_server_controller.postgres_data_directory.parent.exists()
         )
-        assert not (postgres_database_runtime.store.credential_storage_directory / f"{pending_instance_identifier}.dpapi").exists()
+        assert not (
+            postgres_database_runtime.postgres_credential_store.credential_storage_directory / f"{pending_instance_identifier}.dpapi"
+        ).exists()
         assert orphan_server_controller.read_postgres_process_status() is None
         assert (
-            replacement_database_runtime.cluster.read_postgres_process_status()
-            == replacement_database_runtime.cluster.postgres_process_handle
+            replacement_database_runtime.postgres_server_controller.read_postgres_process_status()
+            == replacement_database_runtime.postgres_server_controller.postgres_process_handle
         )
-        assert postgres_database_runtime.store.read_interrupted_instance(postgres_database_runtime.layout.root) is None
+        assert (
+            postgres_database_runtime.postgres_credential_store.read_interrupted_instance(
+                postgres_database_runtime.library_storage_layout.library_root_path
+            )
+            is None
+        )
     finally:
-        replacement_database_runtime.close()
+        replacement_database_runtime.close_library_database()
         orphan_server_controller.stop_postgres_server()
 
 
@@ -410,40 +426,42 @@ def test_staging_recovery_preserves_unowned_data(isolated_home_root, damage_scen
 
     postgres_database_runtime = create_isolated_runtime(isolated_home_root)
     staging_instance_key = uuid4()
-    staging_storage_layout = StorageLayout(
-        postgres_database_runtime.layout.root,
+    staging_storage_layout = LibraryStorageLayout(
+        postgres_database_runtime.library_storage_layout.library_root_path,
         staging_instance_key,
     )
-    staging_storage_layout.postgres.mkdir(parents=True)
-    staging_storage_layout.postgres_logs.mkdir()
-    postgres_database_runtime.store.create_postgres_credentials(
+    staging_storage_layout.postgres_data_directory.mkdir(parents=True)
+    staging_storage_layout.postgres_logs_directory.mkdir()
+    postgres_database_runtime.postgres_credential_store.create_postgres_credentials(
         str(staging_instance_key),
-        staging_storage_layout.postgres,
+        staging_storage_layout.postgres_data_directory,
     )
-    postgres_database_runtime.store.write_pending_record(
-        postgres_database_runtime.layout.root,
+    postgres_database_runtime.postgres_credential_store.write_pending_record(
+        postgres_database_runtime.library_storage_layout.library_root_path,
         str(staging_instance_key),
     )
     outside_storage_root = isolated_home_root / "outside"
     outside_storage_root.mkdir()
-    junction_link_path = staging_storage_layout.postgres / "redirect"
+    junction_link_path = staging_storage_layout.postgres_data_directory / "redirect"
     if damage_scenario_kind == "parent":
-        saved_database_directory = staging_storage_layout.database.rename(isolated_home_root / "original")
-        staging_storage_layout.database.mkdir()
-        (saved_database_directory / "postgres").rename(staging_storage_layout.postgres)
-        staging_storage_layout.postgres_logs.mkdir()
+        saved_database_directory = staging_storage_layout.database_directory_path.rename(isolated_home_root / "original")
+        staging_storage_layout.database_directory_path.mkdir()
+        (saved_database_directory / "postgres").rename(staging_storage_layout.postgres_data_directory)
+        staging_storage_layout.postgres_logs_directory.mkdir()
     elif damage_scenario_kind == "junction":
         _winapi.CreateJunction(str(outside_storage_root), str(junction_link_path))
     else:
-        (staging_storage_layout.database / "foreign").touch()
+        (staging_storage_layout.database_directory_path / "foreign").touch()
     outside_sentinel_path = outside_storage_root / "keep"
     outside_sentinel_path.write_bytes(b"keep")
     try:
-        with pytest.raises(ValueError, match="binding mismatch|Unexpected link|Unexpected staging contents"):
-            postgres_database_runtime.open()
-        assert staging_storage_layout.postgres.is_dir() and outside_sentinel_path.read_bytes() == b"keep"
-        assert postgres_database_runtime.store.read_interrupted_instance(postgres_database_runtime.layout.root) == str(staging_instance_key)
-        assert not postgres_database_runtime.layout.database.exists()
+        with pytest.raises(ValueError, match="binding mismatch|Links and reparse points|Unexpected staging contents"):
+            postgres_database_runtime.open_library_database()
+        assert staging_storage_layout.postgres_data_directory.is_dir() and outside_sentinel_path.read_bytes() == b"keep"
+        assert postgres_database_runtime.postgres_credential_store.read_interrupted_instance(
+            postgres_database_runtime.library_storage_layout.library_root_path
+        ) == str(staging_instance_key)
+        assert not postgres_database_runtime.library_storage_layout.database_directory_path.exists()
     finally:
         if junction_link_path.is_junction():
             junction_link_path.rmdir()

@@ -134,7 +134,7 @@ conversion_memory_bytes 默认 2 GiB，按任务数和 conversion_buffer_factor�
 - 偏好通过本机浏览器 GET/PATCH `/astrophoto/v1/settings/environment` 读取和保存。写请求携带 expected_revision 和 changes，省略保留、null 恢复，版本冲突先重读。发现磁盘已被其他实例或人工改动时停止写入，重启加载最新文件。POST 同路径下的 `/open-folder` 仅打开当前实例，禁止客户端传路径。统计使用所在卷容量和登记文件字节总和，不递归扫描。
 - 转换并发、内存预算和单张解码上限仅调整图像导入。预检保存不可变快照，参数变化后未提交的图像重新检查，已排队及执行中的任务继续沿用原值。视频帧保持内部上限。素材悬停开关、延迟、最大边长、缓存额度在保存后更新。缓存按尺寸失效、按容量驱逐。
 - 可编辑选项来自 [Preferences](../../src/astrophoto/core/config/preferences.py)。GET 的只读 `diagnostics` 显示当前 PostgreSQL 运行库版本、读取可用性、pg_database_size 返回的库大小、素材目录和依赖检查结果。目录切换生效前仍显示当前库。未打开的库不报告用量。配置服务不暴露任意文件管理、清理或 MCP 写入入口。
-- PostgreSQL 由 [StorageRuntime](../../src/astrophoto/storage/library/runtime.py) 统一启停。仅绑定本机回环，凭据经 DPAPI 加密存入当前用户 `%LOCALAPPDATA%/AstroPhoto/credentials/`。启动口令使用标准输入管道。身份或凭据损坏时拒绝重建。Zarr 仍仅检查依赖，未接管素材存储。
+- PostgreSQL 由 [LibraryStorageLifecycleManager](../../src/astrophoto/storage/library/runtime.py) 统一启停。仅绑定本机回环，凭据经 DPAPI 加密存入当前用户 `%LOCALAPPDATA%/AstroPhoto/credentials/`。启动口令使用标准输入管道。身份或凭据损坏时拒绝重建。Zarr 仍仅检查依赖，未接管素材存储。
 
 ## 新增和修改
 

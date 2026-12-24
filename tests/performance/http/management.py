@@ -412,8 +412,8 @@ async def _exercise(
         expected={200},
     )
     missing = remaining_files["items"][0]
-    relative = managed_files.asset_relative_key("sequence", remaining["name"], missing["stored_filename"])
-    managed_files.managed_path(relative).unlink()
+    relative = managed_files.build_asset_relative_key("sequence", remaining["name"], missing["stored_filename"])
+    managed_files.resolve_managed_file_path(relative).unlink()
     _s, repair_preview, _b = await _request(
         client,
         headers,
@@ -463,9 +463,9 @@ def run(context: ScenarioContext) -> None:
             client, headers = bridge.run(client_manager.__aenter__())
             headers = {**headers, "Sec-Fetch-Site": "same-origin"}
             try:
-                with app.storage.acquire() as binding:
-                    database = binding.services.media.database
-                    managed_files = binding.services.media.files
+                with app.storage.acquire_library_service_binding() as binding:
+                    database = binding.active_library_services.media.database
+                    managed_files = binding.active_library_services.media.files
                 trial = context.trial(
                     "http-management",
                     index,

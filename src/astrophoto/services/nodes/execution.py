@@ -11,7 +11,7 @@ from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.files import load_node_file_members
 from ...nodes import Input, NodeContext, Output, Parameter, Rect, RectSelector, RegionsSelector, Registration
 from ...nodes.declarations.ports import resolve_display_range
-from ...storage.media.reading import inspect
+from ...storage.media.reading import read_managed_file_identity
 from ..media.runtime import MediaRuntime
 from ..software import Program
 from .preview.frames import WorkingFrame, convert_fits, inspect_input, needs_conversion, open_image
@@ -41,15 +41,15 @@ def resolve_members(media: MediaRuntime, refs: set[AssetMember]) -> dict[AssetMe
             if asset.asset_media_type == "video" or row.is_file_excluded:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             pending[ref] = (
-                media.files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename),
+                media.files.build_asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename),
                 row.managed_file_registered_fingerprint,
             )
     paths = {}
     for ref, (key, expected) in pending.items():
         try:
-            if inspect(media.files, key).as_json() != expected:
+            if read_managed_file_identity(media.files, key).encode_file_identity() != expected:
                 raise ValueError("Changed member")
-            paths[ref] = media.files.managed_path(key)
+            paths[ref] = media.files.resolve_managed_file_path(key)
         except (OSError, ValueError) as error:
             raise AstroPhotoError(ApplicationErrorCode.ASSET_FILE_UNAVAILABLE) from error
     return paths
@@ -203,7 +203,7 @@ def execute_node(
             for number, member in enumerate(conversions):
                 checkpoint()
                 frame = frames_by_ref[member]
-                target = run.work.root / f"member.{number}.fits"
+                target = run.work.stage_directory_path / f"member.{number}.fits"
                 convert_fits(frame.path, target)
                 frames_by_ref[member] = frame._replace(path=target)
             prepared = {field: tuple(frames_by_ref[ref] for ref in refs) for field, refs in sources.items()}
@@ -236,7 +236,7 @@ def execute_node(
                         if port.kind == "sequence"
                         else [f"{port.id}.{index}" if batch else port.id]
                     )
-                    outputs[port] = tuple(run.work.output(name, name + ".fits") for name in names)
+                    outputs[port] = tuple(run.work.allocate_output_file_path(name, name + ".fits") for name in names)
                 context = NodeContext(
                     values,
                     outputs,
@@ -265,7 +265,7 @@ def execute_node(
                             region_report=tuple(context.region_report) if single_frame and path == first_path else (),
                             sampling_size=context.sampling_size if single_frame and path == first_path else None,
                         )
-        return Publication(kind, tuple(run.ref(name) for name in run.work.ports))
+        return Publication(kind, tuple(run.ref(name) for name in run.work.port_relative_file_keys))
 
 
 def _geometry_parameters(

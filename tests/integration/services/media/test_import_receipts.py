@@ -297,7 +297,7 @@ def test_reselection_replaces_changed_source_only_after_bound_preview(make_media
     assert receipt.created_count == 1
     asset = runtime.assets.get(receipt.created[0].asset_id)
     assert asset.name == "B" and asset.notes == "keep this"
-    assert (runtime.files.asset_directory("image", "B") / "B.fit").read_bytes() == b"replacement"
+    assert (runtime.files.resolve_asset_directory("image", "B") / "B.fit").read_bytes() == b"replacement"
     assert retry("confirmed", replacement).status == "completed"
     assert not runner.jobs
 

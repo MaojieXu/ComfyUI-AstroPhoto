@@ -17,7 +17,7 @@ from ....database.repositories.assets import get_asset_record
 from ....domain.assets import AssetMediaType
 from ....schemas.assets import CaptureFieldsInput, CaptureFieldsOutput
 from ....schemas.media import HostDirectorySource, HostPathsSource, ImportDefaults, ImportPrefillSource, MediaImportInput
-from ....storage.media import FileIdentity, ManagedMediaFiles
+from ....storage.media import ManagedMediaPaths, MediaFileIdentity
 from ....storage.media import reading as media_reading
 from ..decoding import MediaFacts, ProbeResult
 from ..imports.models import _Entry, _Source
@@ -33,7 +33,7 @@ _FITS_SUFFIX = ".fits"
 def external_path(runtime: MediaRuntime, value: str | Path) -> Path:
     try:
         path = resolve_checked_path(Path(value))
-        if path.is_relative_to(runtime.files.layout.root):
+        if path.is_relative_to(runtime.files.library_storage_root):
             raise ValueError("Managed source")
         return path
     except (ValueError, OSError) as exc:
@@ -141,24 +141,24 @@ def _library_checks(runtime: MediaRuntime, entries: tuple[_Entry, ...]) -> dict[
         row = rows.get(entry.source_file_id)
         if row is None or row.media_asset_id != entry.source_asset_id or row.asset_row_version != entry.source_row_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-        relative = runtime.files.asset_relative_key(row.asset_media_type, row.media_asset_name, row.managed_file_stored_filename)
+        relative = runtime.files.build_asset_relative_key(row.asset_media_type, row.media_asset_name, row.managed_file_stored_filename)
         checks[entry.item_index] = (relative, row.managed_file_registered_fingerprint)
     return checks
 
 
 def _verify_library_source(runtime: MediaRuntime, entry: _Entry, checks: dict[int, tuple[str, dict]]) -> None:
     relative, expected = checks[entry.item_index]
-    current = media_reading.inspect(runtime.files, relative)
-    if current != entry.fingerprint or current.as_json() != expected:
+    current = media_reading.read_managed_file_identity(runtime.files, relative)
+    if current != entry.fingerprint or current.encode_file_identity() != expected:
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
 
 
-def _library_source(files: ManagedMediaFiles, asset: MediaAssetRecord, media_file: ManagedFileRecord) -> _Source:
-    path = files.asset_directory(asset.asset_media_type, asset.media_asset_name) / media_file.managed_file_stored_filename
-    current = media_reading.inspect(
-        files, files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, media_file.managed_file_stored_filename)
+def _library_source(files: ManagedMediaPaths, asset: MediaAssetRecord, media_file: ManagedFileRecord) -> _Source:
+    path = files.resolve_asset_directory(asset.asset_media_type, asset.media_asset_name) / media_file.managed_file_stored_filename
+    current = media_reading.read_managed_file_identity(
+        files, files.build_asset_relative_key(asset.asset_media_type, asset.media_asset_name, media_file.managed_file_stored_filename)
     )
-    if current.as_json() != media_file.managed_file_registered_fingerprint:
+    if current.encode_file_identity() != media_file.managed_file_registered_fingerprint:
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
     source_summary: dict[str, object] = {
         "asset_id": asset.media_asset_id,
@@ -220,7 +220,7 @@ def _library_source(files: ManagedMediaFiles, asset: MediaAssetRecord, media_fil
             facts.bit_depth,
             "unknown",
             facts.media_properties,
-            current.size_bytes,
+            current.media_size_bytes,
             (),
             (),
             facts,
@@ -228,9 +228,9 @@ def _library_source(files: ManagedMediaFiles, asset: MediaAssetRecord, media_fil
     )
 
 
-def _source_identity_key(source: _Source, fingerprint: FileIdentity | None) -> tuple[object, ...]:
+def _source_identity_key(source: _Source, fingerprint: MediaFileIdentity | None) -> tuple[object, ...]:
     if fingerprint is not None:
-        return "file", fingerprint.device, fingerprint.inode
+        return "file", fingerprint.storage_device_id, fingerprint.storage_file_number
     if source.upload_id is not None:
         return "upload", source.upload_id
     return "path", str(source.path.absolute()).casefold()

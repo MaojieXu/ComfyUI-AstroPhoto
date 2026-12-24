@@ -5,7 +5,7 @@ from importlib import import_module, metadata
 
 from ...database.postgres.platform import resolve_postgres_tools
 from ...schemas.environment import DependencyCheck, StorageDiagnostics
-from ...storage.library.layout import StorageLayout
+from ...storage.library.layout import LibraryStorageLayout
 
 _PACKAGES = {
     "embedded-postgres": "18.6.3",
@@ -16,12 +16,12 @@ _PACKAGES = {
 }
 
 
-def disk_capacity(layout: StorageLayout | None) -> dict[str, int]:
+def disk_capacity(layout: LibraryStorageLayout | None) -> dict[str, int]:
     """Read total and free bytes when the media volume is available."""
     if layout is None:
         return {}
     try:
-        usage = shutil.disk_usage(layout.root)
+        usage = shutil.disk_usage(layout.library_root_path)
     except OSError:
         return {}
     return {"total": usage.total, "free": usage.free}
@@ -48,7 +48,7 @@ def _check(name: str, expected: str | None) -> DependencyCheck:
     return DependencyCheck(name=name, version=version, status="ready")
 
 
-def inspect_storage(layout: StorageLayout | None, *, server=None) -> StorageDiagnostics:
+def inspect_storage(layout: LibraryStorageLayout | None, *, server=None) -> StorageDiagnostics:
     """Keep active library health independent of the staged backend dependencies."""
     return StorageDiagnostics(
         database="PostgreSQL",
@@ -57,6 +57,6 @@ def inspect_storage(layout: StorageLayout | None, *, server=None) -> StorageDiag
         available=server is not None,
         version=server[0] if server else None,
         database_bytes=server[1] if server else None,
-        media_path=str(layout.root / "storage") if layout else None,
+        media_path=str(layout.library_root_path / "storage") if layout else None,
         dependencies=[_check(name, expected) for name, expected in _PACKAGES.items()],
     )

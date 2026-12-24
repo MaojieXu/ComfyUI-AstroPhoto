@@ -37,7 +37,10 @@ def test_project_operations_are_retired(tmp_path):
 def test_master_reclassification_moves_groups_without_changing_inventory(tmp_path):
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            with app.storage.acquire() as binding, binding.services.assets.database.open_write_transaction() as tx:
+            with (
+                app.storage.acquire_library_service_binding() as binding,
+                binding.active_library_services.assets.database.open_write_transaction() as tx,
+            ):
                 master = MediaAssetRecord(
                     media_asset_name="Master",
                     asset_name_key="master",

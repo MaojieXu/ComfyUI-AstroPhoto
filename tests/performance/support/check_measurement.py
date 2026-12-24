@@ -144,7 +144,7 @@ def test_profiled_descriptors_keep_the_calling_class() -> None:
 
 def _restore_and_repeat() -> None:
     original_fsync = os.fsync
-    original_read = DatabaseTransactionManager.read
+    original_read = DatabaseTransactionManager.open_read_session
     first = Profiler()
     second = Profiler()
     with first.active(sql=False, futures=False):
@@ -153,7 +153,7 @@ def _restore_and_repeat() -> None:
     with second.active(sql=False, futures=False):
         assert os.fsync is not original_fsync
     assert os.fsync is original_fsync
-    assert DatabaseTransactionManager.read is original_read
+    assert DatabaseTransactionManager.open_read_session is original_read
 
     failing = Profiler()
     try:

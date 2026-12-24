@@ -10,7 +10,7 @@ from ...services.media.decoding.matrix import load_matrix
 from ...services.nodes.execution import Publication
 from ...services.nodes.resources import matrix_source
 from ...services.nodes.results import ImageTrial, ResultInfo
-from ...storage.media.reading import open_source
+from ...storage.media.reading import open_verified_source
 from .views import receipt
 
 
@@ -41,7 +41,7 @@ def execute_image(app, services, entry, canvas, node, trial, kwargs: dict[str, A
         if definition.resource == "matrix":
             signature = source_signature(services.media, kwargs["source"])
             source = signature[-1]
-            with open_source(source.path, source.identity) as stream:
+            with open_verified_source(source.path, source.identity) as stream:
                 raw = load_matrix(stream)
             if source_signature(services.media, kwargs["source"]) != signature:
                 raise RuntimeError("Source changed")

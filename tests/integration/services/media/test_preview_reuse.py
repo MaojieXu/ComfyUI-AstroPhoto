@@ -7,7 +7,7 @@ from astrophoto.schemas.media import MediaImportInput
 from astrophoto.services.media import decoding
 from astrophoto.services.media.imports.preview import preview, revoke_plan
 from astrophoto.services.media.imports.uploads import release_uploads
-from astrophoto.storage.media.uploads import upload_path
+from astrophoto.storage.media.uploads import resolve_upload_path
 
 
 def test_selection_reuses_original_indices_and_requires_confirmation_after_reprobe(make_media, tmp_path, monkeypatch):
@@ -54,7 +54,7 @@ def test_library_reuses_registered_fields_but_checks_physical_identity(make_medi
     source = {"kind": "images", "items": [{"asset_id": aid, "expected_version": version}]}
     plan = preview(runtime, MediaImportInput(media_type="sequence", source=source))
     assert plan.allowed and plan.items[0].action == "copy" and plan.items[0].source_bit_depth == 16
-    (runtime.files.asset_directory("image", "Source") / "source.fit").write_bytes(b"replaced")
+    (runtime.files.resolve_asset_directory("image", "Source") / "source.fit").write_bytes(b"replaced")
     with pytest.raises(AstroPhotoError) as exc:
         preview(runtime, MediaImportInput(media_type="sequence", source={"kind": "plan", "preview_id": plan.preview_id, "indices": [0]}))
     assert exc.value.details["reason"] == "managed_file_changed"
@@ -65,7 +65,7 @@ def test_replaced_upload_is_neither_admitted_nor_removed(make_media, fits_probe)
     data = uploaded(runtime, 1)
     plan = preview(runtime, data)
     uid = data.source.items[0].upload_id
-    path = upload_path(runtime.files, uid)
+    path = resolve_upload_path(runtime.files, uid)
     path.write_bytes(b"changed")
     with pytest.raises(AstroPhotoError):
         preview(runtime, data)

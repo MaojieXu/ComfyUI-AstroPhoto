@@ -1,4 +1,4 @@
-"""Stage, restore or purge registered assets and individual files."""
+"""Stage, restore or purge registered assets and individual media files."""
 
 from __future__ import annotations
 
@@ -8,226 +8,345 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core.filesystem.operations import rename_without_replacement, retry_file_operation
-from ...core.filesystem.paths import resolve_checked_path, validate_storage_filename
 from ...domain.assets import AssetMediaType
-from .directories import rename_directory_verified
+from .directories import remove_verified_stage_directory, rename_directory_verified
 from .identity import (
-    DirectoryIdentity,
-    FileIdentity,
-    FileManifest,
-    assert_directory_identity,
-    assert_identity,
-    directory_identity,
-    file_identity,
+    MediaDirectoryIdentity,
+    MediaFileIdentity,
+    MediaManifestSnapshot,
+    assert_file_identity,
+    delete_owned_file,
     list_directory_entries,
     move_owned_file,
-    regular_file,
-    unlink_owned_file,
-    verify_manifest,
+    read_media_directory_identity,
+    read_media_file_identity,
+    read_regular_file_stat,
+    verify_directory_manifest,
 )
-from .paths import ManagedMediaFiles, check_directory, key_parts, validate_operation_id
+from .paths import ManagedMediaPaths, validate_media_directory, validate_operation_id
 
 
 @dataclass(frozen=True, slots=True)
-class StagedDeletion:
-    original_key: str
-    staged_key: str
-    identity: FileIdentity
+class StagedFileDeletionRecord:
+    """Record one verified managed media file moved into deletion staging."""
+
+    original_relative_key: str
+    deletion_stage_key: str
+    expected_file_identity: MediaFileIdentity
 
 
 @dataclass(frozen=True, slots=True)
-class StagedAssetRemoval:
-    original_key: str
-    staged_key: str
-    media_type: AssetMediaType
-    asset_name: str
-    entries: FileManifest
-    directory_identity: DirectoryIdentity
+class StagedAssetRemovalRecord:
+    """Record one verified Asset directory moved into removal staging."""
+
+    original_asset_key: str
+    removal_stage_key: str
+    asset_media_type: AssetMediaType
+    media_asset_name: str
+    expected_file_entries: MediaManifestSnapshot
+    removal_directory_identity: MediaDirectoryIdentity
 
 
 def stage_asset_removal(
-    paths: ManagedMediaFiles,
-    media_type: AssetMediaType,
-    asset_name: str,
-    operation_id: int,
-    expected_entries: Mapping[str, FileIdentity],
+    managed_media_files: ManagedMediaPaths,
+    asset_media_type: AssetMediaType,
+    media_asset_name: str,
+    media_operation_id: int,
+    expected_file_entry_map: Mapping[str, MediaFileIdentity],
     *,
-    staged_key: str | None = None,
-    expected_directory_identity: DirectoryIdentity | None = None,
-) -> StagedAssetRemoval:
-    validate_operation_id(operation_id)
-    original = paths.asset_directory(media_type, asset_name)
-    identity = directory_identity(original)
-    if expected_directory_identity is not None and identity != expected_directory_identity:
+    requested_stage_key: str | None = None,
+    expected_directory_identity: MediaDirectoryIdentity | None = None,
+) -> StagedAssetRemovalRecord:
+    """Move one verified Asset directory into operation-owned removal staging.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        asset_media_type: Media type of the Asset directory to remove.
+        media_asset_name: Registered directory name for the target Asset.
+        media_operation_id: Positive identifier owning the removal operation.
+        expected_file_entry_map: Exact filename-to-identity manifest for the directory.
+        requested_stage_key: Optional preallocated removal stage key.
+        expected_directory_identity: Optional identity required before moving the directory.
+
+    Returns:
+        Record identifying the staged Asset removal for later restore or purge.
+    """
+    original_asset_path = managed_media_files.resolve_asset_directory(asset_media_type, media_asset_name)
+    observed_directory_identity = read_media_directory_identity(original_asset_path)
+    if expected_directory_identity is not None and observed_directory_identity != expected_directory_identity:
         raise ValueError("Asset directory identity changed before removal")
-    stage_key = staged_key or paths.new_asset_removal_stage_key(operation_id)
-    parts = key_parts(stage_key)
-    if int(parts[3]) != operation_id or not parts[4].startswith("remove-asset-"):
+    if requested_stage_key is not None:
+        validate_operation_id(media_operation_id)
+    resolved_stage_key = requested_stage_key or managed_media_files.allocate_removal_stage_key(media_operation_id)
+    staged_asset_path = managed_media_files.resolve_asset_stage_path(resolved_stage_key)
+    if staged_asset_path.parent.name != str(media_operation_id) or not staged_asset_path.name.startswith("remove-asset-"):
         raise ValueError("Asset removal stage belongs to another operation")
-    staged = paths.asset_stage_path(stage_key)
-    paths.ensure_directory(staged.parent)
-    rename_directory_verified(original, staged, identity, expected_entries)
-    return StagedAssetRemoval(
-        paths.relative_key(original),
-        stage_key,
-        media_type,
-        asset_name,
-        tuple(sorted(expected_entries.items())),
-        identity,
+    managed_media_files.ensure_media_directory(staged_asset_path.parent)
+    rename_directory_verified(
+        original_asset_path,
+        staged_asset_path,
+        observed_directory_identity,
+        expected_file_entry_map,
+    )
+    return StagedAssetRemovalRecord(
+        managed_media_files.build_storage_relative_key(original_asset_path),
+        resolved_stage_key,
+        asset_media_type,
+        media_asset_name,
+        tuple(sorted(expected_file_entry_map.items())),
+        observed_directory_identity,
     )
 
 
 def recover_asset_removal(
-    paths: ManagedMediaFiles,
-    staged_key: str,
-    media_type: AssetMediaType,
-    asset_name: str,
-    expected_entries: Mapping[str, FileIdentity],
+    managed_media_files: ManagedMediaPaths,
+    staged_asset_key: str,
+    asset_media_type: AssetMediaType,
+    media_asset_name: str,
+    expected_file_entry_map: Mapping[str, MediaFileIdentity],
     *,
-    restore: bool,
+    should_restore_directory: bool,
 ) -> int:
-    """Restore or purge only a persisted removal stage with the exact recorded manifest."""
-    staged = paths.asset_stage_path(staged_key)
-    identity = directory_identity(staged)
-    if not restore:
-        remaining = dict(list_directory_entries(staged))
-        if any(expected_entries.get(name) != value for name, value in remaining.items()):
-            raise ValueError("Asset cleanup manifest changed")
-        expected_entries = remaining
-    original = paths.asset_directory(media_type, asset_name)
-    if restore:
-        if original.exists():
-            check_directory(original)
-            raise FileExistsError(original.name)
-        paths.ensure_directory(original.parent)
-        rename_directory_verified(staged, original, identity, expected_entries)
+    """Restore a complete Asset directory or clean up its verified remaining subset.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_asset_key: Persisted operation-owned Asset directory stage key.
+        asset_media_type: Media type of the target Asset directory.
+        media_asset_name: Registered directory name for the target Asset.
+        expected_file_entry_map: Recorded filename-to-identity manifest for the stage.
+        should_restore_directory: Whether to restore the complete directory instead of cleaning it.
+
+    Returns:
+        Zero after a complete restore, or the byte count removed during cleanup.
+    """
+    staged_asset_path = managed_media_files.resolve_asset_stage_path(staged_asset_key)
+    if should_restore_directory:
+        observed_directory_identity = read_media_directory_identity(staged_asset_path)
+        _restore_staged_asset_directory(
+            managed_media_files,
+            staged_asset_path,
+            asset_media_type,
+            media_asset_name,
+            expected_file_entry_map,
+            observed_directory_identity,
+        )
         return 0
 
-    total = 0
-    for name, expected in expected_entries.items():
-        path = resolve_checked_path(staged / validate_storage_filename(name))
-        total += expected.size_bytes
-        unlink_owned_file(path, expected)
-    staged.rmdir()
-    paths.remove_empty_operation_directories(staged.parent)
-    return total
+    remaining_file_entry_map = dict(list_directory_entries(staged_asset_path))
+    if not remaining_file_entry_map.keys() <= expected_file_entry_map.keys() or any(
+        remaining_file_entry_map[stored_media_filename] != expected_file_entry_map[stored_media_filename]
+        for stored_media_filename in remaining_file_entry_map
+    ):
+        raise ValueError("Asset cleanup manifest changed")
+    return remove_verified_stage_directory(managed_media_files, staged_asset_path, remaining_file_entry_map)
 
 
-def asset_directory_stage_exists(paths: ManagedMediaFiles, staged_key: str) -> bool:
-    """Check a persisted operation-owned Asset directory stage without following links."""
-    staged = paths.asset_stage_path(staged_key)
+def has_asset_directory_stage(managed_media_files: ManagedMediaPaths, staged_asset_key: str) -> bool:
+    """Check a persisted operation-owned Asset directory stage without following links.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_asset_key: Persisted operation-owned Asset directory stage key.
+
+    Returns:
+        True when the stage exists as a verified Asset directory.
+    """
+    staged_asset_path = managed_media_files.resolve_asset_stage_path(staged_asset_key)
     try:
-        staged.lstat()
+        staged_asset_path.lstat()
     except FileNotFoundError:
         return False
     try:
-        directory_identity(staged)
+        read_media_directory_identity(staged_asset_path)
     except FileNotFoundError:
         return False
     return True
 
 
-def restore_asset_removal(paths: ManagedMediaFiles, removal: StagedAssetRemoval) -> None:
-    staged = paths.asset_stage_path(removal.staged_key)
-    original = paths.asset_directory(removal.media_type, removal.asset_name)
-    if original.exists():
-        check_directory(original)
-        raise FileExistsError(original.name)
-    paths.ensure_directory(original.parent)
-    rename_directory_verified(staged, original, removal.directory_identity, dict(removal.entries))
+def restore_asset_removal(
+    managed_media_files: ManagedMediaPaths,
+    asset_removal_record: StagedAssetRemovalRecord,
+) -> None:
+    """Restore one complete staged Asset directory without replacing another.
 
-
-def purge_asset_removal(paths: ManagedMediaFiles, removal: StagedAssetRemoval) -> int:
-    staged = paths.asset_stage_path(removal.staged_key)
-    assert_directory_identity(staged, removal.directory_identity)
-    verify_manifest(staged, dict(removal.entries))
-    total = 0
-    for name, identity in removal.entries:
-        path = resolve_checked_path(staged / validate_storage_filename(name))
-        total += identity.size_bytes
-        unlink_owned_file(path, identity)
-    staged.rmdir()
-    paths.remove_empty_operation_directories(staged.parent)
-    return total
-
-
-def stage_delete(
-    paths: ManagedMediaFiles,
-    relative_key: str,
-    operation_id: int,
-    expected_identity: FileIdentity,
-    *,
-    staged_key: str | None = None,
-) -> StagedDeletion:
-    """Move one confirmed managed file into this operation's private staging area."""
-    validate_operation_id(operation_id)
-    original = paths.managed_path(relative_key)
-    stage_key = (
-        staged_key or (Path("runtime") / "staging" / "operations" / str(operation_id) / f"delete-{uuid.uuid4().hex}.part").as_posix()
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        asset_removal_record: Recorded staged Asset removal to restore.
+    """
+    staged_asset_path = managed_media_files.resolve_asset_stage_path(asset_removal_record.removal_stage_key)
+    _restore_staged_asset_directory(
+        managed_media_files,
+        staged_asset_path,
+        asset_removal_record.asset_media_type,
+        asset_removal_record.media_asset_name,
+        dict(asset_removal_record.expected_file_entries),
+        asset_removal_record.removal_directory_identity,
     )
-    parts = key_parts(stage_key)
-    if int(parts[3]) != operation_id or not parts[4].endswith(".part"):
-        raise ValueError("File deletion stage belongs to another operation")
-    staged = paths.staging_path(stage_key)
-    paths.ensure_directory(staged.parent)
-
-    def move_confirmed_file() -> None:
-        # A sharing violation gives another process time to replace the original.
-        if file_identity(original, single_link=True) != expected_identity:
-            raise ValueError("Managed file identity changed before delete")
-        rename_without_replacement(original, staged)
-
-    retry_file_operation(move_confirmed_file)
-    assert_identity(staged, expected_identity)
-    return StagedDeletion(relative_key, stage_key, expected_identity)
 
 
-def recover_file_deletion(
-    paths: ManagedMediaFiles,
-    staged_key: str,
-    relative_key: str,
-    expected_identity: FileIdentity,
-    *,
-    restore: bool,
+def remove_staged_asset(
+    managed_media_files: ManagedMediaPaths,
+    asset_removal_record: StagedAssetRemovalRecord,
 ) -> int:
-    """Restore or purge only a persisted deletion stage with the recorded file identity."""
-    staged = paths.staging_path(staged_key)
-    original = paths.managed_path(relative_key)
-    if restore:
-        if original.exists():
-            regular_file(original, single_link=True)
-            raise FileExistsError(original.name)
-        paths.ensure_directory(original.parent)
-        move_owned_file(staged, original, expected_identity)
-        return 0
-    unlink_owned_file(staged, expected_identity)
-    paths.remove_empty_asset_directories(original.parent)
-    return expected_identity.size_bytes
+    """Remove one complete staged Asset directory after exact manifest verification.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        asset_removal_record: Recorded staged Asset removal to purge.
+
+    Returns:
+        Total byte count released from the staged directory.
+    """
+    staged_asset_path = managed_media_files.resolve_asset_stage_path(asset_removal_record.removal_stage_key)
+    expected_file_entry_map = dict(asset_removal_record.expected_file_entries)
+    verify_directory_manifest(
+        staged_asset_path,
+        expected_file_entry_map,
+        expected_directory_identity=asset_removal_record.removal_directory_identity,
+    )
+    return remove_verified_stage_directory(managed_media_files, staged_asset_path, expected_file_entry_map)
 
 
-def staged_file_exists(paths: ManagedMediaFiles, staged_key: str) -> bool:
-    """Check a persisted operation-owned file stage without following links."""
-    staged = paths.staging_path(staged_key)
+def stage_file_deletion(
+    managed_media_files: ManagedMediaPaths,
+    original_relative_key: str,
+    media_operation_id: int,
+    expected_file_identity: MediaFileIdentity,
+    *,
+    requested_stage_key: str | None = None,
+) -> StagedFileDeletionRecord:
+    """Move one confirmed managed file into the operation's private staging area.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        original_relative_key: Root-relative key of the managed file to delete.
+        media_operation_id: Positive identifier owning the deletion operation.
+        expected_file_identity: File identity that must still match before deletion.
+        requested_stage_key: Optional preallocated file deletion stage key.
+
+    Returns:
+        Record identifying the staged file deletion for later restore or purge.
+    """
+    validate_operation_id(media_operation_id)
+    original_file_path = managed_media_files.resolve_managed_file_path(original_relative_key)
+    deletion_stage_key = (
+        requested_stage_key
+        or (Path("runtime") / "staging" / "operations" / str(media_operation_id) / f"delete-{uuid.uuid4().hex}.part").as_posix()
+    )
+    staged_file_path = managed_media_files.resolve_operation_stage_path(deletion_stage_key)
+    if staged_file_path.parent.name != str(media_operation_id) or not staged_file_path.name.endswith(".part"):
+        raise ValueError("File deletion stage belongs to another operation")
+    managed_media_files.ensure_media_directory(staged_file_path.parent)
+
+    def move_confirmed_media_file() -> None:
+        """Move the original file only while its expected identity still matches."""
+        # A sharing violation gives another process time to replace the original.
+        if read_media_file_identity(original_file_path, is_single_link_required=True) != expected_file_identity:
+            raise ValueError("Managed file identity changed before delete")
+        rename_without_replacement(original_file_path, staged_file_path)
+
+    retry_file_operation(move_confirmed_media_file)
+    assert_file_identity(staged_file_path, expected_file_identity)
+    return StagedFileDeletionRecord(
+        original_relative_key,
+        deletion_stage_key,
+        expected_file_identity,
+    )
+
+
+def restore_staged_file(
+    managed_media_files: ManagedMediaPaths,
+    staged_file_key: str,
+    original_relative_key: str,
+    expected_file_identity: MediaFileIdentity,
+) -> None:
+    """Restore one staged managed file without replacing an existing file.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_file_key: Operation-owned file stage key to restore.
+        original_relative_key: Root-relative key for the original managed file.
+        expected_file_identity: File identity required for the staged file.
+    """
+    staged_file_path = managed_media_files.resolve_operation_stage_path(staged_file_key)
+    original_file_path = managed_media_files.resolve_managed_file_path(original_relative_key)
+    if original_file_path.exists():
+        read_regular_file_stat(original_file_path, is_single_link_required=True)
+        raise FileExistsError(original_file_path.name)
+    managed_media_files.ensure_media_directory(original_file_path.parent)
+    move_owned_file(staged_file_path, original_file_path, expected_file_identity)
+
+
+def remove_staged_file(
+    managed_media_files: ManagedMediaPaths,
+    staged_file_key: str,
+    original_relative_key: str,
+    expected_file_identity: MediaFileIdentity,
+) -> int:
+    """Remove one verified staged managed file and its empty parent directories.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_file_key: Operation-owned file stage key to purge.
+        original_relative_key: Root-relative key of the deleted managed file.
+        expected_file_identity: File identity required before unlinking the stage.
+
+    Returns:
+        Byte count removed from the operation stage.
+    """
+    staged_file_path = managed_media_files.resolve_operation_stage_path(staged_file_key)
+    removed_media_bytes = expected_file_identity.media_size_bytes
+    delete_owned_file(staged_file_path, expected_file_identity)
+    original_file_path = managed_media_files.resolve_managed_file_path(original_relative_key)
+    managed_media_files.remove_empty_parent_directories(original_file_path.parent, is_operation_stage=False)
+    return removed_media_bytes
+
+
+def has_staged_file(managed_media_files: ManagedMediaPaths, staged_file_key: str) -> bool:
+    """Check a persisted operation-owned file stage without following links.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_file_key: Operation-owned staging file key to inspect.
+
+    Returns:
+        True when the stage exists as an owned regular file.
+    """
+    staged_file_path = managed_media_files.resolve_operation_stage_path(staged_file_key)
     try:
-        file_identity(staged, single_link=True)
+        read_media_file_identity(staged_file_path, is_single_link_required=True)
     except FileNotFoundError:
         return False
     return True
 
 
-def restore_delete(paths: ManagedMediaFiles, deletion: StagedDeletion) -> None:
-    staged = paths.staging_path(deletion.staged_key)
-    original = paths.managed_path(deletion.original_key)
-    if original.exists():
-        regular_file(original, single_link=True)
-        raise FileExistsError(original.name)
-    paths.ensure_directory(original.parent)
-    move_owned_file(staged, original, deletion.identity)
+def _restore_staged_asset_directory(
+    managed_media_files: ManagedMediaPaths,
+    staged_asset_path: Path,
+    asset_media_type: AssetMediaType,
+    media_asset_name: str,
+    expected_file_entry_map: Mapping[str, MediaFileIdentity],
+    expected_directory_identity: MediaDirectoryIdentity,
+) -> None:
+    """Restore a complete staged Asset directory to its original managed location.
 
-
-def purge_delete(paths: ManagedMediaFiles, deletion: StagedDeletion) -> int:
-    staged = paths.staging_path(deletion.staged_key)
-    size = deletion.identity.size_bytes
-    unlink_owned_file(staged, deletion.identity)
-    paths.remove_empty_asset_directories(paths.managed_path(deletion.original_key).parent)
-    return size
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_asset_path: Verified operation-owned directory to restore.
+        asset_media_type: Media type of the target Asset directory.
+        media_asset_name: Registered directory name for the target Asset.
+        expected_file_entry_map: Exact filename-to-identity manifest for the directory.
+        expected_directory_identity: Directory identity required throughout the move.
+    """
+    original_asset_path = managed_media_files.resolve_asset_directory(asset_media_type, media_asset_name)
+    if original_asset_path.exists():
+        validate_media_directory(original_asset_path)
+        raise FileExistsError(original_asset_path.name)
+    managed_media_files.ensure_media_directory(original_asset_path.parent)
+    rename_directory_verified(
+        staged_asset_path,
+        original_asset_path,
+        expected_directory_identity,
+        expected_file_entry_map,
+    )

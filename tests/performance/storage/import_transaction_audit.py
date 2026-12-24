@@ -1,635 +1,817 @@
-"""Offline audit of FITS import write transactions from an existing timeline CSV."""
+"""Audit offline PostgreSQL transaction coverage in Profiler trace documents."""
 
 from __future__ import annotations
 
 import argparse
-import csv
-import re
+import json
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
-DEFAULT_INPUT = Path(".artifact/performance/image-importEpoch01")
-_CONTEXT_NAME = re.compile(r"^(?P<stem>.+)_context_(?P<side>enter|exit)$")
-_REQUIRED_COLUMNS = {
-    "epoch",
-    "flow",
-    "id",
-    "parent_id",
-    "start_ms",
-    "end_ms",
-    "type",
-    "stage",
-    "module",
-    "name",
-    "location",
-    "pid",
-    "tid",
-    "lane",
-}
-_SQL_TXN_NAMES = {"BEGIN", "BEGIN_IMMEDIATE", "COMMIT", "ROLLBACK"}
+DEFAULT_TRACE_DOCUMENT_PATH = Path(".artifact/performance/reports")
+_GENERIC_TRANSACTION_SPAN_NAME = "db.transaction"
+_READ_TRANSACTION_SPAN_NAME = "db.transaction.read"
+_WRITE_TRANSACTION_SPAN_NAME = "db.transaction.write"
+_TRANSACTION_SPAN_NAMES = frozenset({_GENERIC_TRANSACTION_SPAN_NAME, _READ_TRANSACTION_SPAN_NAME, _WRITE_TRANSACTION_SPAN_NAME})
+_SQL_STATEMENT_SPAN_NAME = "db.sql"
+_POSTGRES_WRITER_LOCK_FINGERPRINT = "SELECT pg_advisory_xact_lock(?)"
+_SQL_MUTATION_OPERATIONS = frozenset({"DELETE", "INSERT", "MERGE", "UPDATE"})
+_MICROSECONDS_TO_NS = Decimal(1_000)
 
 
 @dataclass(frozen=True, slots=True)
-class Event:
-    epoch: str
-    flow: str
-    id: str
-    parent_id: str
-    start_ns: int
-    end_ns: int
-    type: str
-    stage: str
-    module: str
-    name: str
-    location: str
-    pid: str
-    tid: str
-    lane: str
+class TraceAuditEvent:
+    """Represent one completed Profiler span used by the offline audit."""
+
+    event_span_id: str
+    numeric_span_id: int
+    parent_span_id: int | None
+    trace_event_name: str
+    trace_event_category: str
+    runtime_process_id: int
+    runtime_thread_id: int
+    runtime_task_name: str
+    event_start_time_ns: int
+    event_end_time_ns: int
+    sql_operation_name: str
+    sql_statement_fingerprint: str
+    transaction_role_name: str
+    event_failure_message: str | None
 
     @property
-    def duration_ns(self) -> int:
-        return self.end_ns - self.start_ns
+    def event_duration_ns(self) -> int:
+        """Return the measured span duration in nanoseconds."""
+        return self.event_end_time_ns - self.event_start_time_ns
 
     @property
-    def stream(self) -> tuple[str, str, str]:
-        return (self.pid, self.tid, self.lane)
+    def runtime_execution_stream(self) -> tuple[int, int, str]:
+        """Return the process, thread and logical task owning this span."""
+        return (self.runtime_process_id, self.runtime_thread_id, self.runtime_task_name)
 
 
 @dataclass(frozen=True, slots=True)
-class ContextPair:
-    stem: str
-    enter: Event
-    exit: Event
+class TraceDocumentRecord:
+    """Hold completed span events and collector warnings from one trace file."""
+
+    trace_span_events: tuple[TraceAuditEvent, ...]
+    collector_warning_messages: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class Gap:
-    start_ns: int
-    end_ns: int
-    relation: str
-    container_kind: str
-    container_id: str
+class TransactionGapRecord:
+    """Describe one uncovered range and its evidence-relative position."""
+
+    gap_start_time_ns: int
+    gap_end_time_ns: int
+    gap_relation_name: str
+    gap_container_kind: str
+    gap_container_identifier: str
 
     @property
-    def duration_ns(self) -> int:
-        return self.end_ns - self.start_ns
+    def gap_duration_ns(self) -> int:
+        """Return the uncovered duration in nanoseconds."""
+        return self.gap_end_time_ns - self.gap_start_time_ns
 
 
 @dataclass(frozen=True, slots=True)
-class Residual:
-    event: Event
-    residual_ns: int
-    intervals: tuple[tuple[int, int], ...]
+class SpanResidualRecord:
+    """Describe time inside a coarse span not covered by its direct children."""
+
+    coarse_span_event: TraceAuditEvent
+    span_residual_ns: int
+    residual_span_ranges: tuple[tuple[int, int], ...]
 
 
 @dataclass(frozen=True, slots=True)
-class TransactionAudit:
-    stem: str
-    kind: str
-    enter: Event
-    exit: Event
-    inside: tuple[Event, ...]
-    terminal: tuple[Event, ...]
-    sql_intervals: tuple[tuple[int, int], ...]
-    coverage: tuple[tuple[int, int], ...]
-    gaps: tuple[Gap, ...]
-    residuals: tuple[Residual, ...]
-    raw_terminal_ns: int
-    covered_ns: int
-    uncovered_ns: int
+class TransactionCoverageResult:
+    """Report measured coverage and unresolved ranges for one transaction span."""
+
+    transaction_kind_name: str
+    transaction_root_event: TraceAuditEvent
+    contained_span_events: tuple[TraceAuditEvent, ...]
+    terminal_span_events: tuple[TraceAuditEvent, ...]
+    sql_execution_ranges: tuple[tuple[int, int], ...]
+    measured_coverage_ranges: tuple[tuple[int, int], ...]
+    unmeasured_gap_records: tuple[TransactionGapRecord, ...]
+    coarse_span_residuals: tuple[SpanResidualRecord, ...]
+    raw_terminal_duration_ns: int
+    measured_coverage_ns: int
+    unmeasured_duration_ns: int
+    is_writer_lock_observed: bool
 
     @property
-    def window_ns(self) -> int:
-        return self.exit.end_ns - self.enter.start_ns
+    def transaction_window_ns(self) -> int:
+        """Return the total transaction span duration in nanoseconds."""
+        return self.transaction_root_event.event_end_time_ns - self.transaction_root_event.event_start_time_ns
 
     @property
-    def stream(self) -> tuple[str, str, str]:
-        return self.enter.stream
+    def transaction_execution_stream(self) -> tuple[int, int, str]:
+        """Return the runtime execution stream owning this transaction."""
+        return self.transaction_root_event.runtime_execution_stream
 
 
 @dataclass(frozen=True, slots=True)
-class UnpairedCandidate:
-    event: Event
-    begins: tuple[Event, ...]
+class TraceAuditResult:
+    """Group audited transaction spans and trace collection warnings."""
+
+    audited_transaction_results: tuple[TransactionCoverageResult, ...]
+    trace_audit_warnings: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class AuditReport:
-    transactions: tuple[TransactionAudit, ...]
-    warnings: tuple[str, ...]
-    unpaired: tuple[UnpairedCandidate, ...]
+def _parse_trace_timestamp_ns(serialized_timestamp_value: Any) -> int:
+    """Convert a Profiler microsecond timestamp into exact nanoseconds.
+
+    Args:
+        serialized_timestamp_value: JSON number carrying a microsecond value.
+
+    Returns:
+        The exact timestamp or duration represented in nanoseconds.
+
+    Raises:
+        ValueError: The value is not numeric or has sub-nanosecond precision.
+    """
+    if isinstance(serialized_timestamp_value, bool) or not isinstance(serialized_timestamp_value, (int, float, Decimal)):
+        raise ValueError(f"trace timestamp is not numeric: {serialized_timestamp_value!r}")
+    converted_nanosecond_value = Decimal(str(serialized_timestamp_value)) * _MICROSECONDS_TO_NS
+    if not converted_nanosecond_value.is_finite() or converted_nanosecond_value != converted_nanosecond_value.to_integral_value():
+        raise ValueError(f"trace timestamp has sub-nanosecond precision: {serialized_timestamp_value!r}")
+    return int(converted_nanosecond_value)
 
 
-SESSION_SOURCE_AUDIT: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (
-        "Write call sites on the observed FITS image import path",
-        (
-            "commit.py:68 Database.write() - accept/queue write; represented by accept_context_enter/exit",
-            "publish.py:337 Database.write() - preparing marker; represented by preparing_context_enter/exit",
-            "publish.py:396 Database.write() - publishing marker; represented by publishing_context_enter/exit",
-            "publish.py:438 Database.write() - register batch; represented by register_context_enter/exit",
-            "commit.py:297 Database.write() - _finish_operation called from commit.py:266; CSV has no paired enter/exit for it",
-        ),
-    ),
-    (
-        "Write branches not taken by this successful image epoch",
-        (
-            "commit.py:157 queue-unavailable blocked write",
-            "publish.py:186 and publish.py:227 _publish_unit writes for sequence/append paths",
-            "commit.py:274 _fail_unit write",
-        ),
-    ),
-    (
-        "Missing session.py boundaries that still need probes",
-        (
-            "write entry before first SQL: session factory and connection setup are not separately spanned; BEGIN_immediate is the first measured boundary when present",
-            "write entry: verify_identity is visible only as SELECT_storage_identity; its _check_structure failure branch is untested here",
-            "write body: execute_write/yield has no wrapper span; only selected business calls inside it are measured",
-            "flush_database: session.flush() wrapper is not measured; only emitted SQL at session.py:143 is visible",
-            "commit_database: _commit()/session.commit() has no span, and commit duration/success is hidden in context_exit tail",
-            "_commit failure branches: PendingRollbackError, driver.in_transaction, driver.rollback and WriteUnconfirmedError need failure-injection probes",
-            "successful _session cleanup: session.close() is not measured separately and is hidden in context_exit tail",
-            "_session exception branches: session.rollback(), session.close() and cleanup diagnostics need failure-path probes",
-            "_publish_changes: on_change callbacks occur after session close with no dedicated event; their time is only inside context_exit residual",
-        ),
-    ),
-)
+def _parse_trace_event(raw_trace_event: dict[str, Any]) -> TraceAuditEvent:
+    """Parse one completed span from the public Profiler Chrome Trace format.
+
+    Args:
+        raw_trace_event: Decoded ``traceEvents`` object with ``ph == "X"``.
+
+    Returns:
+        The validated span event used by transaction audit calculations.
+
+    Raises:
+        ValueError: Required collector fields are missing or inconsistent.
+    """
+    trace_event_attributes = raw_trace_event.get("args", {})
+    if not isinstance(trace_event_attributes, dict):
+        raise ValueError("trace event args must be a JSON object")
+    trace_event_name = raw_trace_event.get("name")
+    trace_event_category = raw_trace_event.get("cat")
+    runtime_process_id = raw_trace_event.get("pid")
+    runtime_thread_id = raw_trace_event.get("tid")
+    if not isinstance(trace_event_name, str) or not trace_event_name:
+        raise ValueError("trace event name must be a non-empty string")
+    if not isinstance(trace_event_category, str) or not trace_event_category:
+        raise ValueError("trace event category must be a non-empty string")
+    if isinstance(runtime_process_id, bool) or not isinstance(runtime_process_id, int):
+        raise ValueError("trace event pid must be an integer")
+    if isinstance(runtime_thread_id, bool) or not isinstance(runtime_thread_id, int):
+        raise ValueError("trace event tid must be an integer")
+
+    event_start_time_ns = _parse_trace_timestamp_ns(raw_trace_event.get("ts"))
+    event_duration_ns = _parse_trace_timestamp_ns(raw_trace_event.get("dur"))
+    if event_duration_ns < 0:
+        raise ValueError("trace event duration must not be negative")
+
+    event_span_id = trace_event_attributes.get("event_id")
+    numeric_span_id = trace_event_attributes.get("span_id")
+    parent_span_id = trace_event_attributes.get("parent_id")
+    if not isinstance(event_span_id, str) or not event_span_id:
+        raise ValueError("trace event args.event_id must be a non-empty string")
+    if isinstance(numeric_span_id, bool) or not isinstance(numeric_span_id, int) or numeric_span_id < 1:
+        raise ValueError("trace event args.span_id must be a positive integer")
+    if parent_span_id is not None and (isinstance(parent_span_id, bool) or not isinstance(parent_span_id, int) or parent_span_id < 1):
+        raise ValueError("trace event args.parent_id must be a positive integer or null")
+
+    argument_thread_id = trace_event_attributes.get("thread_id")
+    if argument_thread_id is not None and (isinstance(argument_thread_id, bool) or not isinstance(argument_thread_id, int)):
+        raise ValueError("trace event args.thread_id must be an integer")
+    if argument_thread_id is not None and argument_thread_id != runtime_thread_id:
+        raise ValueError("trace event args.thread_id disagrees with tid")
+    runtime_task_name = trace_event_attributes.get("task_name")
+    if runtime_task_name is None:
+        runtime_task_name = ""
+    if not isinstance(runtime_task_name, str):
+        raise ValueError("trace event args.task_name must be a string or null")
+
+    sql_operation_value = trace_event_attributes.get("sql_operation")
+    sql_fingerprint_value = trace_event_attributes.get("fingerprint")
+    transaction_role_value = trace_event_attributes.get("transaction_role")
+    if sql_operation_value is None:
+        sql_operation_value = ""
+    if sql_fingerprint_value is None:
+        sql_fingerprint_value = ""
+    if transaction_role_value is None:
+        transaction_role_value = ""
+    if not isinstance(sql_operation_value, str) or not isinstance(sql_fingerprint_value, str):
+        raise ValueError("trace event SQL operation and fingerprint must be strings")
+    if not isinstance(transaction_role_value, str):
+        raise ValueError("trace event transaction_role must be a string")
+    event_failure_message = trace_event_attributes.get("error")
+    if event_failure_message is not None and not isinstance(event_failure_message, str):
+        raise ValueError("trace event args.error must be a string")
+    return TraceAuditEvent(
+        event_span_id=event_span_id,
+        numeric_span_id=numeric_span_id,
+        parent_span_id=parent_span_id,
+        trace_event_name=trace_event_name,
+        trace_event_category=trace_event_category,
+        runtime_process_id=runtime_process_id,
+        runtime_thread_id=runtime_thread_id,
+        runtime_task_name=runtime_task_name,
+        event_start_time_ns=event_start_time_ns,
+        event_end_time_ns=event_start_time_ns + event_duration_ns,
+        sql_operation_name=sql_operation_value.strip().upper(),
+        sql_statement_fingerprint=sql_fingerprint_value.strip(),
+        transaction_role_name=transaction_role_value.strip().lower(),
+        event_failure_message=event_failure_message,
+    )
 
 
-def _parse_ms_ns(value: str) -> int:
-    ns = Decimal(value.strip()) * Decimal(1_000_000)
-    if ns != ns.to_integral_value():
-        raise ValueError(f"timestamp has sub-nanosecond precision: {value!r}")
-    return int(ns)
+def load_trace_document(trace_document_path: Path) -> TraceDocumentRecord:
+    """Load completed Profiler spans and collector warnings from a trace document.
+
+    Args:
+        trace_document_path: Path to a public Profiler trace JSON file.
+
+    Returns:
+        Parsed span events in collector order plus completeness warnings.
+
+    Raises:
+        ValueError: The document shape or an included event is invalid.
+    """
+    with trace_document_path.open("r", encoding="utf-8") as trace_document_stream:
+        trace_document_payload = json.load(trace_document_stream, parse_float=Decimal)
+    if not isinstance(trace_document_payload, dict):
+        raise ValueError("trace document must contain a JSON object")
+    raw_trace_events = trace_document_payload.get("traceEvents")
+    if not isinstance(raw_trace_events, list):
+        raise ValueError("trace document must contain a traceEvents list")
+    raw_collector_metadata = trace_document_payload.get("metadata", {})
+    if not isinstance(raw_collector_metadata, dict):
+        raise ValueError("trace document metadata must be a JSON object")
+
+    parsed_trace_events: list[TraceAuditEvent] = []
+    observed_event_ids: set[str] = set()
+    observed_span_ids: set[int] = set()
+    for raw_trace_event in raw_trace_events:
+        if not isinstance(raw_trace_event, dict):
+            raise ValueError("each trace event must be a JSON object")
+        trace_event_phase = raw_trace_event.get("ph")
+        if trace_event_phase in {"i", "I"}:
+            continue
+        if trace_event_phase != "X":
+            raise ValueError(f"unsupported trace event phase: {trace_event_phase!r}")
+        parsed_trace_event = _parse_trace_event(raw_trace_event)
+        if parsed_trace_event.event_span_id in observed_event_ids or parsed_trace_event.numeric_span_id in observed_span_ids:
+            raise ValueError(f"duplicate trace span identity: {parsed_trace_event.event_span_id!r}")
+        observed_event_ids.add(parsed_trace_event.event_span_id)
+        observed_span_ids.add(parsed_trace_event.numeric_span_id)
+        parsed_trace_events.append(parsed_trace_event)
+
+    collector_warning_messages: list[str] = []
+    if raw_collector_metadata.get("truncated") is True:
+        collector_warning_messages.append("trace collector reported truncated events")
+    dropped_event_count = raw_collector_metadata.get("dropped_events", 0)
+    if isinstance(dropped_event_count, int) and dropped_event_count > 0:
+        collector_warning_messages.append(f"trace collector dropped {dropped_event_count} events")
+    incomplete_span_count = raw_collector_metadata.get("incomplete_spans", 0)
+    if isinstance(incomplete_span_count, int) and incomplete_span_count > 0:
+        collector_warning_messages.append(f"trace collector omitted {incomplete_span_count} incomplete spans")
+    return TraceDocumentRecord(tuple(parsed_trace_events), tuple(collector_warning_messages))
 
 
-def load_timeline(path: Path) -> list[Event]:
-    with path.open("r", encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream)
-        if reader.fieldnames is None or not _REQUIRED_COLUMNS.issubset(reader.fieldnames):
-            missing = sorted(_REQUIRED_COLUMNS.difference(reader.fieldnames or ()))
-            raise ValueError(f"timeline.csv is missing columns: {missing}")
-        events: list[Event] = []
-        ids: set[str] = set()
-        for row in reader:
-            event_id = row["id"].strip()
-            if not event_id or event_id in ids:
-                raise ValueError(f"invalid or duplicate event id: {event_id!r}")
-            ids.add(event_id)
-            start_ns = _parse_ms_ns(row["start_ms"])
-            end_ns = _parse_ms_ns(row["end_ms"])
-            if end_ns < start_ns:
-                raise ValueError(f"event {event_id} ends before it starts")
-            events.append(
-                Event(
-                    epoch=row["epoch"].strip(),
-                    flow=row["flow"].strip(),
-                    id=event_id,
-                    parent_id=row["parent_id"].strip(),
-                    start_ns=start_ns,
-                    end_ns=end_ns,
-                    type=row["type"].strip(),
-                    stage=row["stage"].strip(),
-                    module=row["module"].strip(),
-                    name=row["name"].strip(),
-                    location=row["location"].strip(),
-                    pid=row["pid"].strip(),
-                    tid=row["tid"].strip(),
-                    lane=row["lane"].strip(),
-                )
-            )
-    return events
+def merge_coverage_ranges(measurement_span_ranges: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Merge overlapping or touching measured ranges without double counting.
 
+    Args:
+        measurement_span_ranges: Start and end timestamps expressed in nanoseconds.
 
-def merge_intervals(intervals: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
-    ordered = sorted((start, end) for start, end in intervals if end > start)
-    if not ordered:
+    Returns:
+        Disjoint ranges ordered by start time.
+    """
+    ordered_span_ranges = sorted(
+        (span_start_ns, span_end_ns) for span_start_ns, span_end_ns in measurement_span_ranges if span_end_ns > span_start_ns
+    )
+    if not ordered_span_ranges:
         return []
-    merged: list[list[int]] = [[ordered[0][0], ordered[0][1]]]
-    for start, end in ordered[1:]:
-        if start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
+    merged_span_ranges: list[list[int]] = [[ordered_span_ranges[0][0], ordered_span_ranges[0][1]]]
+    for span_start_ns, span_end_ns in ordered_span_ranges[1:]:
+        current_span_range = merged_span_ranges[-1]
+        if span_start_ns <= current_span_range[1]:
+            current_span_range[1] = max(current_span_range[1], span_end_ns)
         else:
-            merged.append([start, end])
-    return [(start, end) for start, end in merged]
+            merged_span_ranges.append([span_start_ns, span_end_ns])
+    return [(range_start_ns, range_end_ns) for range_start_ns, range_end_ns in merged_span_ranges]
 
 
-def subtract_intervals(window: tuple[int, int], covered: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Return the gaps left in a nanosecond window after merging overlapping measurements."""
-    window_start, window_end = window
-    if window_end < window_start:
-        raise ValueError("window ends before it starts")
-    clipped = ((max(window_start, start), min(window_end, end)) for start, end in covered if end > window_start and start < window_end)
-    gaps: list[tuple[int, int]] = []
-    cursor = window_start
-    for start, end in merge_intervals(clipped):
-        if start > cursor:
-            gaps.append((cursor, start))
-        cursor = max(cursor, end)
-    if cursor < window_end:
-        gaps.append((cursor, window_end))
-    return gaps
+def compute_uncovered_ranges(
+    transaction_window_ns: tuple[int, int],
+    covered_span_ranges: Iterable[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Subtract clipped covered ranges from a transaction window.
+
+    Args:
+        transaction_window_ns: Inclusive transaction start and exclusive end in nanoseconds.
+        covered_span_ranges: Candidate measured ranges to subtract once.
+
+    Returns:
+        Disjoint uncovered ranges containing no measured terminal span.
+
+    Raises:
+        ValueError: The transaction window ends before it starts.
+    """
+    window_start_ns, window_end_ns = transaction_window_ns
+    if window_end_ns < window_start_ns:
+        raise ValueError("transaction window ends before it starts")
+    clipped_span_ranges = (
+        (max(window_start_ns, span_start_ns), min(window_end_ns, span_end_ns))
+        for span_start_ns, span_end_ns in covered_span_ranges
+        if span_end_ns > window_start_ns and span_start_ns < window_end_ns
+    )
+    uncovered_span_ranges: list[tuple[int, int]] = []
+    coverage_cursor_ns = window_start_ns
+    for span_start_ns, span_end_ns in merge_coverage_ranges(clipped_span_ranges):
+        if span_start_ns > coverage_cursor_ns:
+            uncovered_span_ranges.append((coverage_cursor_ns, span_start_ns))
+        coverage_cursor_ns = max(coverage_cursor_ns, span_end_ns)
+    if coverage_cursor_ns < window_end_ns:
+        uncovered_span_ranges.append((coverage_cursor_ns, window_end_ns))
+    return uncovered_span_ranges
 
 
-def _interval_total(intervals: Iterable[tuple[int, int]]) -> int:
-    return sum(end - start for start, end in intervals)
+def _is_sql_statement_event(trace_audit_event: TraceAuditEvent) -> bool:
+    """Return whether a collected span represents SQL statement execution."""
+    return trace_audit_event.trace_event_name == _SQL_STATEMENT_SPAN_NAME or bool(trace_audit_event.sql_operation_name)
 
 
-def _is_context_boundary(event: Event) -> bool:
-    return _CONTEXT_NAME.match(event.name) is not None
+def _group_events_by_parent(contained_span_events: tuple[TraceAuditEvent, ...]) -> dict[int, list[TraceAuditEvent]]:
+    """Attach spans to explicit parents or the narrowest missing-parent container.
 
+    Args:
+        contained_span_events: Same-stream spans fully contained by one transaction.
 
-def _is_sql_leaf(event: Event) -> bool:
-    if event.type in {"DB_READ", "DB_WRITE"}:
-        return True
-    return event.type == "DB_TRANSACTION" and event.name.upper() in _SQL_TXN_NAMES
-
-
-def _infer_children(inside: tuple[Event, ...]) -> dict[str, list[Event]]:
-    """Group events by parent, inferring the narrowest enclosing span only for missing parent IDs."""
-    by_id = {event.id: event for event in inside}
-    children: dict[str, list[Event]] = {event.id: [] for event in inside}
-    for event in inside:
-        parent = by_id.get(event.parent_id) if event.parent_id else None
-        if parent is None and not event.parent_id:
-            containers = [
-                candidate
-                for candidate in inside
-                if candidate.id != event.id
-                and candidate.start_ns <= event.start_ns
-                and candidate.end_ns >= event.end_ns
-                and (candidate.duration_ns > event.duration_ns or (candidate.duration_ns == event.duration_ns and candidate.id < event.id))
+    Returns:
+        Direct child span events keyed by numeric parent span identifier.
+    """
+    span_events_by_identifier = {
+        contained_span_event.numeric_span_id: contained_span_event for contained_span_event in contained_span_events
+    }
+    child_span_events_by_parent: dict[int, list[TraceAuditEvent]] = {
+        contained_span_event.numeric_span_id: [] for contained_span_event in contained_span_events
+    }
+    for contained_span_event in contained_span_events:
+        parent_span_event = (
+            span_events_by_identifier.get(contained_span_event.parent_span_id) if contained_span_event.parent_span_id is not None else None
+        )
+        if parent_span_event is None and contained_span_event.parent_span_id is None:
+            enclosing_span_events = [
+                candidate_span_event
+                for candidate_span_event in contained_span_events
+                if candidate_span_event.numeric_span_id != contained_span_event.numeric_span_id
+                and candidate_span_event.event_start_time_ns <= contained_span_event.event_start_time_ns
+                and candidate_span_event.event_end_time_ns >= contained_span_event.event_end_time_ns
+                and (
+                    candidate_span_event.event_duration_ns > contained_span_event.event_duration_ns
+                    or (
+                        candidate_span_event.event_duration_ns == contained_span_event.event_duration_ns
+                        and candidate_span_event.numeric_span_id < contained_span_event.numeric_span_id
+                    )
+                )
             ]
-            if containers:
-                parent = min(containers, key=lambda item: (item.duration_ns, item.id))
-        if parent is not None:
-            children[parent.id].append(event)
-    return children
+            if enclosing_span_events:
+                parent_span_event = min(
+                    enclosing_span_events,
+                    key=lambda candidate_span_event: (
+                        candidate_span_event.event_duration_ns,
+                        candidate_span_event.numeric_span_id,
+                    ),
+                )
+        if parent_span_event is not None:
+            child_span_events_by_parent[parent_span_event.numeric_span_id].append(contained_span_event)
+    return child_span_events_by_parent
 
 
-def _gap_relation(gap: tuple[int, int], sql_intervals: list[tuple[int, int]]) -> str:
-    """Locate an uncovered interval relative to measured SQL execution."""
-    if not sql_intervals:
-        return "no-sql-measured"
-    start, end = gap
-    if end <= sql_intervals[0][0]:
-        return "before-first-sql"
-    if start >= sql_intervals[-1][1]:
-        return "tail-after-last-sql"
-    return "between-sql"
+def _classify_transaction_kind(
+    transaction_root_event: TraceAuditEvent,
+    contained_span_events: Iterable[TraceAuditEvent],
+) -> str:
+    """Classify a transaction from collector and PostgreSQL write evidence.
+
+    Args:
+        transaction_root_event: The public ``db.transaction*`` root span.
+        contained_span_events: Spans measured within that root on its execution stream.
+
+    Returns:
+        ``write``, ``read``, or ``unknown`` when evidence is absent or conflicting.
+    """
+    write_evidence_names: set[str] = set()
+    read_evidence_names: set[str] = set()
+    if transaction_root_event.trace_event_name == _WRITE_TRANSACTION_SPAN_NAME:
+        write_evidence_names.add("collector-span")
+    elif transaction_root_event.trace_event_name == _READ_TRANSACTION_SPAN_NAME:
+        read_evidence_names.add("collector-span")
+    for contained_span_event in contained_span_events:
+        if contained_span_event.transaction_role_name == "write":
+            write_evidence_names.add("transaction-role")
+        elif contained_span_event.transaction_role_name == "read":
+            read_evidence_names.add("transaction-role")
+        if _is_sql_statement_event(contained_span_event):
+            if contained_span_event.sql_statement_fingerprint == _POSTGRES_WRITER_LOCK_FINGERPRINT:
+                write_evidence_names.add("postgres-writer-lock")
+            elif contained_span_event.sql_operation_name in _SQL_MUTATION_OPERATIONS:
+                write_evidence_names.add("sql-mutation")
+    if write_evidence_names and read_evidence_names:
+        return "unknown"
+    if write_evidence_names:
+        return "write"
+    if read_evidence_names:
+        return "read"
+    return "unknown"
 
 
-def _gap_container(
-    gap: tuple[int, int],
-    enter: Event,
-    exit: Event,
-    inside: tuple[Event, ...],
-) -> tuple[str, str]:
-    """Locate a gap in the transaction boundaries or the surrounding measured spans."""
-    start, end = gap
-    if enter.start_ns <= start and end <= enter.end_ns:
-        return ("entry", enter.id)
-    if exit.start_ns <= start and end <= exit.end_ns:
-        return ("exit", exit.id)
-    spans = [event for event in inside if not _is_context_boundary(event)]
-    full = [event for event in spans if event.duration_ns > 0 and event.start_ns <= start and end <= event.end_ns]
-    if full:
-        container = min(full, key=lambda item: (item.duration_ns, item.id))
-        return (f"inside:{container.name}", container.id)
-    midpoint = (start + end) // 2
-    partial = [event for event in spans if event.duration_ns > 0 and event.start_ns <= midpoint <= event.end_ns]
-    if partial:
-        container = min(partial, key=lambda item: (item.duration_ns, item.id))
-        return (f"crosses:{container.name}", container.id)
-    return ("body/top-level", "")
-
-
-def audit_transaction(
-    enter: Event,
-    exit: Event,
-    events: Iterable[Event],
+def inspect_transaction_coverage(
+    transaction_root_event: TraceAuditEvent,
+    trace_span_events: Iterable[TraceAuditEvent],
     *,
-    stem: str = "",
-    kind: str | None = None,
-) -> TransactionAudit:
-    """Measure same-stream event coverage and unattributed time within a paired transaction."""
-    if exit.end_ns < enter.start_ns:
-        raise ValueError(f"transaction {enter.id}..{exit.id} has a negative window")
-    all_events = list(events)
-    window_start = enter.start_ns
-    window_end = exit.end_ns
-    stream = enter.stream
-    inside = tuple(
-        event
-        for event in all_events
-        if event.id not in {enter.id, exit.id}
-        and event.epoch == enter.epoch
-        and event.flow == enter.flow
-        and event.stream == stream
-        and window_start <= event.start_ns
-        and event.end_ns <= window_end
+    transaction_kind_name: str | None = None,
+) -> TransactionCoverageResult:
+    """Measure terminal coverage and unresolved time within one transaction span.
+
+    Args:
+        transaction_root_event: Public transaction span whose range is audited.
+        trace_span_events: All completed spans in the trace document.
+        transaction_kind_name: Optional explicit transaction kind override.
+
+    Returns:
+        Coverage, gaps, SQL relations, and coarse-span residuals for the span.
+
+    Raises:
+        ValueError: The transaction root span has a negative window.
+    """
+    transaction_window_start_ns = transaction_root_event.event_start_time_ns
+    transaction_window_end_ns = transaction_root_event.event_end_time_ns
+    if transaction_window_end_ns < transaction_window_start_ns:
+        raise ValueError("transaction span has a negative window")
+    all_span_events = tuple(trace_span_events)
+    transaction_execution_stream = transaction_root_event.runtime_execution_stream
+    contained_span_events = tuple(
+        contained_span_event
+        for contained_span_event in all_span_events
+        if contained_span_event.event_span_id != transaction_root_event.event_span_id
+        and contained_span_event.runtime_execution_stream == transaction_execution_stream
+        and transaction_window_start_ns <= contained_span_event.event_start_time_ns
+        and contained_span_event.event_end_time_ns <= transaction_window_end_ns
     )
-    children = _infer_children(inside)
-    terminal = tuple(
-        event for event in inside if not children[event.id] and not _is_context_boundary(event) and event.type != "UNATTRIBUTED"
+    child_span_events_by_parent = _group_events_by_parent(contained_span_events)
+    terminal_span_events = tuple(
+        contained_span_event
+        for contained_span_event in contained_span_events
+        if not child_span_events_by_parent[contained_span_event.numeric_span_id]
     )
-    raw_terminal_ns = sum(event.duration_ns for event in terminal)
-    coverage = tuple(merge_intervals((event.start_ns, event.end_ns) for event in terminal))
-    sql_intervals = merge_intervals((event.start_ns, event.end_ns) for event in terminal if _is_sql_leaf(event))
-    covered_ns = _interval_total(coverage)
-    gap_tuples = subtract_intervals((window_start, window_end), coverage)
-    gaps = tuple(
-        Gap(
-            start_ns=start,
-            end_ns=end,
-            relation=_gap_relation((start, end), sql_intervals),
-            container_kind=_gap_container((start, end), enter, exit, inside)[0],
-            container_id=_gap_container((start, end), enter, exit, inside)[1],
+    raw_terminal_duration_ns = sum(terminal_span_event.event_duration_ns for terminal_span_event in terminal_span_events)
+    measured_coverage_ranges = tuple(
+        merge_coverage_ranges(
+            (terminal_span_event.event_start_time_ns, terminal_span_event.event_end_time_ns) for terminal_span_event in terminal_span_events
         )
-        for start, end in gap_tuples
     )
-    residuals: list[Residual] = []
-    for event in inside:
-        if _is_context_boundary(event):
-            continue
-        if not children[event.id] and event.type != "UNATTRIBUTED":
-            continue
-        child_coverage = merge_intervals((child.start_ns, child.end_ns) for child in children[event.id])
-        residual_intervals = subtract_intervals((event.start_ns, event.end_ns), child_coverage)
-        residual_ns = _interval_total(residual_intervals)
-        if residual_ns:
-            residuals.append(Residual(event, residual_ns, tuple(residual_intervals)))
-    if kind is None:
-        names = {event.name for event in inside}
-        if "BEGIN_immediate" in names:
-            kind = "write"
-        elif "BEGIN" in names:
-            kind = "read"
+    sql_execution_ranges = tuple(
+        merge_coverage_ranges(
+            (terminal_span_event.event_start_time_ns, terminal_span_event.event_end_time_ns)
+            for terminal_span_event in terminal_span_events
+            if _is_sql_statement_event(terminal_span_event)
+        )
+    )
+    uncovered_span_ranges = compute_uncovered_ranges(
+        (transaction_window_start_ns, transaction_window_end_ns),
+        measured_coverage_ranges,
+    )
+
+    unmeasured_gap_records: list[TransactionGapRecord] = []
+    for gap_start_ns, gap_end_ns in uncovered_span_ranges:
+        if not sql_execution_ranges:
+            gap_relation_name = "no-sql-measured"
+        elif gap_end_ns <= sql_execution_ranges[0][0]:
+            gap_relation_name = "before-first-sql"
+        elif gap_start_ns >= sql_execution_ranges[-1][1]:
+            gap_relation_name = "tail-after-last-sql"
         else:
-            kind = "unknown"
-    return TransactionAudit(
-        stem=stem,
-        kind=kind,
-        enter=enter,
-        exit=exit,
-        inside=inside,
-        terminal=terminal,
-        sql_intervals=tuple(sql_intervals),
-        coverage=coverage,
-        gaps=gaps,
-        residuals=tuple(sorted(residuals, key=lambda item: item.event.start_ns)),
-        raw_terminal_ns=raw_terminal_ns,
-        covered_ns=covered_ns,
-        uncovered_ns=_interval_total(gap_tuples),
+            gap_relation_name = "between-sql"
+        enclosing_span_events = [
+            contained_span_event
+            for contained_span_event in contained_span_events
+            if contained_span_event.event_duration_ns > 0
+            and contained_span_event.event_start_time_ns <= gap_start_ns
+            and gap_end_ns <= contained_span_event.event_end_time_ns
+        ]
+        if enclosing_span_events:
+            container_span_event = min(
+                enclosing_span_events,
+                key=lambda candidate_span_event: (candidate_span_event.event_duration_ns, candidate_span_event.numeric_span_id),
+            )
+            gap_container_kind = f"inside:{container_span_event.trace_event_name}"
+            gap_container_identifier = container_span_event.event_span_id
+        else:
+            gap_midpoint_ns = (gap_start_ns + gap_end_ns) // 2
+            crossing_span_events = [
+                contained_span_event
+                for contained_span_event in contained_span_events
+                if contained_span_event.event_duration_ns > 0
+                and contained_span_event.event_start_time_ns <= gap_midpoint_ns <= contained_span_event.event_end_time_ns
+            ]
+            if crossing_span_events:
+                container_span_event = min(
+                    crossing_span_events,
+                    key=lambda candidate_span_event: (candidate_span_event.event_duration_ns, candidate_span_event.numeric_span_id),
+                )
+                gap_container_kind = f"crosses:{container_span_event.trace_event_name}"
+                gap_container_identifier = container_span_event.event_span_id
+            else:
+                gap_container_kind = "top-level"
+                gap_container_identifier = transaction_root_event.event_span_id
+        unmeasured_gap_records.append(
+            TransactionGapRecord(
+                gap_start_ns,
+                gap_end_ns,
+                gap_relation_name,
+                gap_container_kind,
+                gap_container_identifier,
+            )
+        )
+
+    coarse_span_residuals: list[SpanResidualRecord] = []
+    for contained_span_event in contained_span_events:
+        child_span_events = child_span_events_by_parent[contained_span_event.numeric_span_id]
+        if not child_span_events:
+            continue
+        child_coverage_ranges = merge_coverage_ranges(
+            (child_span_event.event_start_time_ns, child_span_event.event_end_time_ns) for child_span_event in child_span_events
+        )
+        residual_span_ranges = compute_uncovered_ranges(
+            (contained_span_event.event_start_time_ns, contained_span_event.event_end_time_ns),
+            child_coverage_ranges,
+        )
+        span_residual_ns = sum(range_end_ns - range_start_ns for range_start_ns, range_end_ns in residual_span_ranges)
+        if span_residual_ns:
+            coarse_span_residuals.append(SpanResidualRecord(contained_span_event, span_residual_ns, tuple(residual_span_ranges)))
+
+    resolved_transaction_kind = (
+        transaction_kind_name
+        if transaction_kind_name is not None
+        else _classify_transaction_kind(transaction_root_event, contained_span_events)
+    )
+    is_writer_lock_observed = any(
+        contained_span_event.sql_statement_fingerprint == _POSTGRES_WRITER_LOCK_FINGERPRINT
+        and _is_sql_statement_event(contained_span_event)
+        for contained_span_event in contained_span_events
+    )
+    return TransactionCoverageResult(
+        transaction_kind_name=resolved_transaction_kind,
+        transaction_root_event=transaction_root_event,
+        contained_span_events=contained_span_events,
+        terminal_span_events=terminal_span_events,
+        sql_execution_ranges=sql_execution_ranges,
+        measured_coverage_ranges=measured_coverage_ranges,
+        unmeasured_gap_records=tuple(unmeasured_gap_records),
+        coarse_span_residuals=tuple(
+            sorted(coarse_span_residuals, key=lambda span_residual_record: span_residual_record.coarse_span_event.event_start_time_ns)
+        ),
+        raw_terminal_duration_ns=raw_terminal_duration_ns,
+        measured_coverage_ns=sum(range_end_ns - range_start_ns for range_start_ns, range_end_ns in measured_coverage_ranges),
+        unmeasured_duration_ns=sum(range_end_ns - range_start_ns for range_start_ns, range_end_ns in uncovered_span_ranges),
+        is_writer_lock_observed=is_writer_lock_observed,
     )
 
 
-def pair_contexts(events: Iterable[Event]) -> tuple[list[ContextPair], list[str]]:
-    groups: dict[
-        tuple[str, str, tuple[str, str, str], str, str, str, str],
-        list[tuple[str, Event]],
-    ] = defaultdict(list)
-    for event in events:
-        match = _CONTEXT_NAME.match(event.name)
-        if match is None:
-            continue
-        stem = match.group("stem")
-        side = match.group("side")
-        key = (
-            event.epoch,
-            event.flow,
-            event.stream,
-            event.stage,
-            event.module,
-            event.location,
-            stem,
+def evaluate_trace_events(
+    trace_span_events: Iterable[TraceAuditEvent],
+    collector_warning_messages: Iterable[str] = (),
+) -> TraceAuditResult:
+    """Audit every public transaction span in a completed trace event collection.
+
+    Args:
+        trace_span_events: Completed span events loaded from a Profiler trace.
+        collector_warning_messages: Completeness warnings reported by the collector.
+
+    Returns:
+        Ordered transaction audit results and propagated collector warnings.
+    """
+    trace_event_list = tuple(trace_span_events)
+    transaction_span_events = tuple(
+        sorted(
+            (trace_audit_event for trace_audit_event in trace_event_list if trace_audit_event.trace_event_name in _TRANSACTION_SPAN_NAMES),
+            key=lambda trace_audit_event: (trace_audit_event.event_start_time_ns, trace_audit_event.event_span_id),
         )
-        groups[key].append((side, event))
-    pairs: list[ContextPair] = []
-    warnings: list[str] = []
-    for key, items in groups.items():
-        items.sort(key=lambda item: (item[1].start_ns, 0 if item[0] == "enter" else 1, item[1].id))
-        stack: list[Event] = []
-        stem = key[-1]
-        for side, event in items:
-            if side == "enter":
-                stack.append(event)
-                continue
-            if not stack:
-                warnings.append(f"unmatched context exit {event.id} ({stem}) at {event.location}")
-                continue
-            enter = stack.pop()
-            if event.start_ns < enter.start_ns:
-                warnings.append(f"context exit {event.id} precedes enter {enter.id} ({stem})")
-                continue
-            pairs.append(ContextPair(stem=stem, enter=enter, exit=event))
-        for enter in stack:
-            warnings.append(f"unmatched context enter {enter.id} ({stem}) at {enter.location}")
-    pairs.sort(key=lambda pair: (pair.enter.start_ns, pair.enter.id))
-    return pairs, warnings
-
-
-def _find_unpaired_candidates(events: list[Event], transactions: list[TransactionAudit]) -> list[UnpairedCandidate]:
-    """Identify transaction events that may fall outside paired read and write contexts."""
-    boundary_ids = {event.id for audit in transactions for event in (audit.enter, audit.exit)}
-    candidates: list[UnpairedCandidate] = []
-    for event in events:
-        if (
-            event.type != "DB_TRANSACTION"
-            or event.id in boundary_ids
-            or event.name.upper() in {"BEGIN", "BEGIN_IMMEDIATE"}
-            or _is_context_boundary(event)
-        ):
-            continue
-        if any(
-            audit.kind in {"write", "read"}
-            and audit.enter.epoch == event.epoch
-            and audit.enter.flow == event.flow
-            and audit.stream == event.stream
-            and audit.enter.start_ns <= event.start_ns
-            and event.end_ns <= audit.exit.end_ns
-            for audit in transactions
-        ):
-            continue
-        begins = tuple(
-            child
-            for child in events
-            if child.id != event.id
-            and child.type == "DB_TRANSACTION"
-            and child.name in {"BEGIN", "BEGIN_immediate"}
-            and child.epoch == event.epoch
-            and child.flow == event.flow
-            and child.stream == event.stream
-            and event.start_ns <= child.start_ns
-            and child.end_ns <= event.end_ns
-        )
-        if begins:
-            candidates.append(UnpairedCandidate(event, begins))
-    return candidates
-
-
-def analyze_events(events: Iterable[Event]) -> AuditReport:
-    """Audit paired contexts and report unresolved events and pairing warnings separately."""
-    event_list = list(events)
-    pairs, warnings = pair_contexts(event_list)
-    transactions = [audit_transaction(pair.enter, pair.exit, event_list, stem=pair.stem) for pair in pairs]
-    return AuditReport(
-        transactions=tuple(transactions),
-        warnings=tuple(warnings),
-        unpaired=tuple(_find_unpaired_candidates(event_list, transactions)),
+    )
+    return TraceAuditResult(
+        audited_transaction_results=tuple(
+            inspect_transaction_coverage(transaction_span_event, trace_event_list) for transaction_span_event in transaction_span_events
+        ),
+        trace_audit_warnings=tuple(collector_warning_messages),
     )
 
 
-def _ms(ns: int) -> str:
-    return f"{ns / 1_000_000:.6f}"
+def format_transaction_audit(transaction_audit_result: TraceAuditResult, trace_source_path: Path) -> str:
+    """Render an offline transaction coverage report from public Profiler spans.
 
+    Args:
+        transaction_audit_result: Audited transaction results and warnings.
+        trace_source_path: Trace document path printed as report provenance.
 
-def _format_time_range(start_ns: int, end_ns: int) -> str:
-    return f"{_ms(start_ns)} .. {_ms(end_ns)} ms"
-
-
-def _relation_totals(audit: TransactionAudit) -> dict[str, int]:
-    totals: dict[str, int] = defaultdict(int)
-    for gap in audit.gaps:
-        totals[gap.relation] += gap.duration_ns
-    return dict(totals)
-
-
-def format_report(report: AuditReport, source: Path) -> str:
-    """Render the offline transaction report with durations in milliseconds."""
-    writes = [item for item in report.transactions if item.kind == "write"]
-    reads = [item for item in report.transactions if item.kind == "read"]
-    unknown = [item for item in report.transactions if item.kind == "unknown"]
-    lines = [
-        "FITS import write-transaction audit (offline, CSV-only)",
-        f"source: {source}",
-        (f"context pairs: write={len(writes)}, read={len(reads)}, unknown={len(unknown)}, warnings={len(report.warnings)}"),
-        "method: reconstruct each window from same-stream *_context_enter/*_context_exit pairs.",
-        "method: subtract only the union of same-stream terminal measured intervals; nested/overlapping intervals are merged once.",
-        "method: gaps are attribution-unknown intervals and are never labeled lock waits or filled with invented subitems.",
-        'method: "terminal" means no contained measured event in this CSV, not proof of complete source-leaf coverage.',
+    Returns:
+        A plain-text report with measured coverage, gaps, and residuals.
+    """
+    write_transaction_results = [
+        transaction_audit_item
+        for transaction_audit_item in transaction_audit_result.audited_transaction_results
+        if transaction_audit_item.transaction_kind_name == "write"
+    ]
+    read_transaction_results = [
+        transaction_audit_item
+        for transaction_audit_item in transaction_audit_result.audited_transaction_results
+        if transaction_audit_item.transaction_kind_name == "read"
+    ]
+    unknown_transaction_results = [
+        transaction_audit_item
+        for transaction_audit_item in transaction_audit_result.audited_transaction_results
+        if transaction_audit_item.transaction_kind_name == "unknown"
+    ]
+    transaction_report_lines = [
+        "PostgreSQL transaction audit (offline Profiler trace)",
+        f"source: {trace_source_path}",
+        (
+            f"transactions: write={len(write_transaction_results)}, read={len(read_transaction_results)}, "
+            f"unknown={len(unknown_transaction_results)}, warnings={len(transaction_audit_result.trace_audit_warnings)}"
+        ),
+        "method: audit public db.transaction spans on one process, thread and task stream.",
+        "method: subtract only the union of terminal contained spans within the transaction root.",
+        "method: classify from collector spans, SQL transaction roles, PostgreSQL writer lock and DML.",
+        "method: ambiguous or conflicting evidence remains unknown; gaps never imply a cause.",
         "",
     ]
-    if not writes:
-        lines.append("No paired write transactions were found.")
-    for index, audit in enumerate(writes, 1):
-        relations = _relation_totals(audit)
-        lines.extend(
+    if not write_transaction_results:
+        transaction_report_lines.append("No write transaction spans were found.")
+    for transaction_report_position, audited_transaction_result in enumerate(write_transaction_results, start=1):
+        root_trace_event = audited_transaction_result.transaction_root_event
+        root_failure_suffix = f" | error={root_trace_event.event_failure_message}" if root_trace_event.event_failure_message else ""
+        relation_totals_by_name: dict[str, int] = defaultdict(int)
+        for unmeasured_gap_record in audited_transaction_result.unmeasured_gap_records:
+            relation_totals_by_name[unmeasured_gap_record.gap_relation_name] += unmeasured_gap_record.gap_duration_ns
+        gap_relation_summary = ", ".join(
+            f"{gap_relation_name}={relation_totals_by_name[gap_relation_name] / 1_000_000:.6f} ms"
+            for gap_relation_name in (
+                "before-first-sql",
+                "between-sql",
+                "tail-after-last-sql",
+                "no-sql-measured",
+            )
+            if gap_relation_name in relation_totals_by_name
+        )
+        transaction_report_lines.extend(
             [
-                (f"WRITE {index}/{len(writes)}: {audit.stem} [epoch {audit.enter.epoch} / {audit.enter.flow}]"),
-                (f"  stream: pid={audit.enter.pid} tid={audit.enter.tid} lane={audit.enter.lane}"),
-                f"  source: {audit.enter.location}",
-                f"  ids: enter={audit.enter.id} exit={audit.exit.id}",
-                (f"  window: {_format_time_range(audit.enter.start_ns, audit.exit.end_ns)} ({_ms(audit.window_ns)} ms)"),
-                (f"  boundary spans: entry={_ms(audit.enter.duration_ns)} ms, exit={_ms(audit.exit.duration_ns)} ms"),
-                (
-                    f"  terminal coverage: {_ms(audit.covered_ns)} ms "
-                    f"({len(audit.terminal)} events; raw sum={_ms(audit.raw_terminal_ns)} ms, "
-                    f"merged once={_ms(audit.covered_ns)} ms)"
-                ),
-                (f"  unmeasured gaps: {_ms(audit.uncovered_ns)} ms ({len(audit.gaps)} intervals)"),
-                (
-                    "  gap relation totals: "
-                    + ", ".join(
-                        f"{name}={_ms(relations.get(name, 0))} ms"
-                        for name in (
-                            "before-first-sql",
-                            "between-sql",
-                            "tail-after-last-sql",
-                            "no-sql-measured",
-                        )
-                        if name in relations
-                    )
-                ),
-                "  unmeasured intervals:",
+                f"WRITE {transaction_report_position}/{len(write_transaction_results)}: "
+                f"{root_trace_event.trace_event_name} [{root_trace_event.event_span_id}]{root_failure_suffix}",
+                f"  stream: pid={root_trace_event.runtime_process_id} tid={root_trace_event.runtime_thread_id} "
+                f"task={root_trace_event.runtime_task_name or '<none>'}",
+                f"  PostgreSQL writer-lock marker: {'observed' if audited_transaction_result.is_writer_lock_observed else 'missing'}",
+                f"  window: {root_trace_event.event_start_time_ns / 1_000_000:.6f} .. "
+                f"{root_trace_event.event_end_time_ns / 1_000_000:.6f} ms "
+                f"({audited_transaction_result.transaction_window_ns / 1_000_000:.6f} ms)",
+                f"  terminal coverage: {audited_transaction_result.measured_coverage_ns / 1_000_000:.6f} ms "
+                f"({len(audited_transaction_result.terminal_span_events)} spans; "
+                f"raw sum={audited_transaction_result.raw_terminal_duration_ns / 1_000_000:.6f} ms)",
+                f"  unmeasured gaps: {audited_transaction_result.unmeasured_duration_ns / 1_000_000:.6f} ms "
+                f"({len(audited_transaction_result.unmeasured_gap_records)} ranges)",
+                f"  gap relation totals: {gap_relation_summary}",
+                "  unmeasured ranges:",
             ]
         )
-        if not audit.gaps:
-            lines.append("    (none)")
-        for gap in audit.gaps:
-            container = gap.container_kind
-            if gap.container_id:
-                container = f"{container} ({gap.container_id})"
-            lines.append(
-                f"    - {_format_time_range(gap.start_ns, gap.end_ns)} = "
-                f"{_ms(gap.duration_ns)} ms | relation={gap.relation} | "
-                f"container={container} | cause=unknown"
+        for unmeasured_gap_record in audited_transaction_result.unmeasured_gap_records:
+            gap_container_label = unmeasured_gap_record.gap_container_kind
+            if unmeasured_gap_record.gap_container_identifier:
+                gap_container_label = f"{gap_container_label} ({unmeasured_gap_record.gap_container_identifier})"
+            transaction_report_lines.append(
+                f"    - {unmeasured_gap_record.gap_start_time_ns / 1_000_000:.6f} .. "
+                f"{unmeasured_gap_record.gap_end_time_ns / 1_000_000:.6f} ms = "
+                f"{unmeasured_gap_record.gap_duration_ns / 1_000_000:.6f} ms | "
+                f"relation={unmeasured_gap_record.gap_relation_name} | container={gap_container_label} | cause=unknown"
             )
-        lines.append("  terminal measured events:")
-        if not audit.terminal:
-            lines.append("    (none)")
-        for event in sorted(audit.terminal, key=lambda item: (item.start_ns, item.end_ns, item.id)):
-            sql_mark = "sql" if _is_sql_leaf(event) else "non-sql"
-            lines.append(
-                f"    - {event.id} {event.type} {event.name} | "
-                f"{_format_time_range(event.start_ns, event.end_ns)} = "
-                f"{_ms(event.duration_ns)} ms | {sql_mark} | {event.location}"
+        if not audited_transaction_result.unmeasured_gap_records:
+            transaction_report_lines.append("    (none)")
+        transaction_report_lines.append("  terminal measured spans:")
+        for terminal_span_event in sorted(
+            audited_transaction_result.terminal_span_events,
+            key=lambda trace_audit_event: (
+                trace_audit_event.event_start_time_ns,
+                trace_audit_event.event_end_time_ns,
+                trace_audit_event.event_span_id,
+            ),
+        ):
+            terminal_evidence_label = "sql" if _is_sql_statement_event(terminal_span_event) else "non-sql"
+            trace_event_details = ""
+            if terminal_span_event.sql_operation_name:
+                trace_event_details = f" | operation={terminal_span_event.sql_operation_name}"
+            if terminal_span_event.sql_statement_fingerprint:
+                trace_event_details += f" | fingerprint={terminal_span_event.sql_statement_fingerprint}"
+            if terminal_span_event.transaction_role_name:
+                trace_event_details += f" | role={terminal_span_event.transaction_role_name}"
+            if terminal_span_event.event_failure_message:
+                trace_event_details += f" | error={terminal_span_event.event_failure_message}"
+            transaction_report_lines.append(
+                f"    - {terminal_span_event.event_span_id} {terminal_span_event.trace_event_name} | "
+                f"{terminal_span_event.event_start_time_ns / 1_000_000:.6f} .. "
+                f"{terminal_span_event.event_end_time_ns / 1_000_000:.6f} ms = "
+                f"{terminal_span_event.event_duration_ns / 1_000_000:.6f} ms | "
+                f"{terminal_evidence_label}{trace_event_details}"
             )
-        lines.append("  coarse spans with unsplit residual:")
-        if not audit.residuals:
-            lines.append("    (none)")
-        for residual in audit.residuals:
-            event = residual.event
-            residual_ranges = ", ".join(_format_time_range(start, end) for start, end in residual.intervals)
-            lines.append(
-                f"    - {event.id} {event.type} {event.name} | "
-                f"total={_ms(event.duration_ns)} ms residual={_ms(residual.residual_ns)} ms "
-                f"| {residual_ranges} | {event.location}"
+        if not audited_transaction_result.terminal_span_events:
+            transaction_report_lines.append("    (none)")
+        transaction_report_lines.append("  coarse spans with unsplit residual:")
+        for span_residual_record in audited_transaction_result.coarse_span_residuals:
+            coarse_span_event = span_residual_record.coarse_span_event
+            residual_ranges_text = ", ".join(
+                f"{range_start_ns / 1_000_000:.6f} .. {range_end_ns / 1_000_000:.6f} ms"
+                for range_start_ns, range_end_ns in span_residual_record.residual_span_ranges
             )
-        lines.append("")
+            transaction_report_lines.append(
+                f"    - {coarse_span_event.event_span_id} {coarse_span_event.trace_event_name} | "
+                f"total={coarse_span_event.event_duration_ns / 1_000_000:.6f} ms "
+                f"residual={span_residual_record.span_residual_ns / 1_000_000:.6f} ms | {residual_ranges_text}"
+            )
+        if not audited_transaction_result.coarse_span_residuals:
+            transaction_report_lines.append("    (none)")
+        transaction_report_lines.append("")
 
-    lines.append("UNPAIRED DB_TRANSACTION SPANS (not treated as single transactions)")
-    if not report.unpaired:
-        lines.append("  (none)")
-    for candidate in report.unpaired:
-        event = candidate.event
-        begins = ", ".join(
-            f"{item.id}:{item.name}@{_ms(item.start_ns)}ms" for item in sorted(candidate.begins, key=lambda item: item.start_ns)
+    if read_transaction_results or unknown_transaction_results:
+        transaction_report_lines.extend(["", "NON-WRITE TRANSACTION SPANS (excluded from write audit)"])
+        for audited_transaction_result in (*read_transaction_results, *unknown_transaction_results):
+            root_trace_event = audited_transaction_result.transaction_root_event
+            transaction_report_lines.append(
+                f"  - {root_trace_event.event_span_id} {root_trace_event.trace_event_name} | "
+                f"kind={audited_transaction_result.transaction_kind_name} | "
+                f"{root_trace_event.event_start_time_ns / 1_000_000:.6f} .. "
+                f"{root_trace_event.event_end_time_ns / 1_000_000:.6f} ms"
+            )
+    if transaction_audit_result.trace_audit_warnings:
+        transaction_report_lines.extend(["", "WARNINGS"])
+        transaction_report_lines.extend(
+            f"  - {trace_audit_warning}" for trace_audit_warning in transaction_audit_result.trace_audit_warnings
         )
-        lines.append(
-            f"  - {event.id} {event.name} | "
-            f"{_format_time_range(event.start_ns, event.end_ns)} = "
-            f"{_ms(event.duration_ns)} ms | {event.location}"
-        )
-        lines.append(f"    contains begin boundaries: {begins}; no paired enter/exit exists, so it cannot be audited as one transaction")
-    lines.extend(["", "SESSION.PY SOURCE AUDIT (source-derived; not measured by this script)"])
-    for heading, notes in SESSION_SOURCE_AUDIT:
-        lines.append(f"  {heading}:")
-        lines.extend(f"    - {note}" for note in notes)
-    if reads or unknown:
-        lines.extend(["", "NON-WRITE CONTEXT PAIRS (excluded from write audit)"])
-        for audit in reads + unknown:
-            lines.append(f"  - {audit.stem} kind={audit.kind} enter={audit.enter.id} exit={audit.exit.id} {audit.enter.location}")
-    if report.warnings:
-        lines.extend(["", "WARNINGS"])
-        lines.extend(f"  - {warning}" for warning in report.warnings)
-    return "\n".join(lines)
+    return "\n".join(transaction_report_lines)
 
 
-def resolve_timeline(path: Path) -> Path:
-    return path / "timeline.csv" if path.is_dir() else path
+def resolve_trace_document(input_document_path: Path) -> Path:
+    """Resolve an explicit trace file or the sole trace file in one directory.
+
+    Args:
+        input_document_path: Trace JSON file or directory searched for ``*.trace.json``.
+
+    Returns:
+        The resolved trace document path.
+
+    Raises:
+        FileNotFoundError: A directory contains no ``*.trace.json`` document.
+        ValueError: A directory contains multiple candidate trace documents.
+    """
+    if not input_document_path.is_dir():
+        return input_document_path
+    trace_document_paths = tuple(sorted(input_document_path.glob("*.trace.json")))
+    if len(trace_document_paths) == 1:
+        return trace_document_paths[0]
+    if not trace_document_paths:
+        raise FileNotFoundError(f"No *.trace.json document found in {input_document_path}")
+    raise ValueError(f"Multiple *.trace.json documents found in {input_document_path}; pass one explicitly")
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Print a transaction audit from an epoch directory or a timeline CSV file."""
-    parser = argparse.ArgumentParser(
-        description=("Read an existing FITS import timeline.csv and audit write-transaction coverage without touching live data.")
+def run_audit_command(command_argument_values: list[str] | None = None) -> int:
+    """Run the offline transaction audit from the command line.
+
+    Args:
+        command_argument_values: Optional CLI arguments without the program name.
+
+    Returns:
+        Zero after printing the report.
+    """
+    trace_argument_parser = argparse.ArgumentParser(
+        description="Read an existing Profiler trace JSON and audit PostgreSQL write-transaction coverage offline."
     )
-    parser.add_argument(
-        "path",
+    trace_argument_parser.add_argument(
+        "trace_document",
         nargs="?",
-        default=str(DEFAULT_INPUT),
-        help="epoch directory or timeline.csv (default: %(default)s)",
+        default=str(DEFAULT_TRACE_DOCUMENT_PATH),
+        help="Profiler trace JSON file or directory containing one (default: %(default)s)",
     )
-    args = parser.parse_args(argv)
-    timeline = resolve_timeline(Path(args.path))
-    events = load_timeline(timeline)
-    print(format_report(analyze_events(events), timeline))
+    parsed_command_arguments = trace_argument_parser.parse_args(command_argument_values)
+    resolved_trace_document_path = resolve_trace_document(Path(parsed_command_arguments.trace_document))
+    loaded_trace_document = load_trace_document(resolved_trace_document_path)
+    transaction_audit_result = evaluate_trace_events(
+        loaded_trace_document.trace_span_events,
+        loaded_trace_document.collector_warning_messages,
+    )
+    print(format_transaction_audit(transaction_audit_result, resolved_trace_document_path))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_audit_command())

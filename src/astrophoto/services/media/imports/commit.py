@@ -36,7 +36,7 @@ from ..runtime import MediaRuntime
 def _image_stage_keys(runtime: MediaRuntime, operation_id: int, plan: _Plan) -> dict[int, str]:
     if plan.request.media_type != "image" or plan.append_target_id is not None:
         return {}
-    return {entry.unit_index: runtime.files.new_asset_stage_key(operation_id, entry.unit_index) for entry in plan.entries}
+    return {entry.unit_index: runtime.files.allocate_asset_stage_key(operation_id, entry.unit_index) for entry in plan.entries}
 
 
 def commit(
@@ -179,7 +179,7 @@ def commit(
 
 def _run_import(runtime: MediaRuntime, operation_id: int, plan: _Plan, control: OperationControl, stage_keys: dict[int, str]) -> None:
     with runtime.runner.acquire_storage() as binding:
-        if binding.instance_id != runtime.database.library_instance_id:
+        if binding.library_instance_identifier != runtime.database.library_instance_id:
             return
         # A cancellation can commit before the runner registers this job.
         with runtime.database.open_read_session() as session:

@@ -11,8 +11,8 @@ from ...core.config.preferences import RuntimePreferenceFile, RuntimePreferenceS
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.queries import read_registered_size_bytes
 from ...schemas.environment import EnvironmentDetails, EnvironmentPatch, EnvironmentResult
-from ...storage.library.layout import StorageLayout, can_initialize
-from ...storage.library.postgres import validate_postgres
+from ...storage.library.layout import LibraryStorageLayout, can_initialize_library
+from ...storage.library.postgres import validate_library_postgres_layout
 from ..media.runtime import MediaRuntime
 from .diagnostics import disk_capacity, inspect_storage
 
@@ -23,10 +23,10 @@ def _check_home(current: Path, target: Path) -> None:
         return
     if current in target.parents or target in current.parents:
         raise ValueError("Nested data directory")
-    layout = StorageLayout(target)
-    layout.check_volume()
-    if not can_initialize(layout):
-        validate_postgres(layout)
+    layout = LibraryStorageLayout(target)
+    layout.validate_library_storage_volume()
+    if not can_initialize_library(layout):
+        validate_library_postgres_layout(layout)
     parent = next((p for p in target.parents if p.exists()), None)
     if not parent or not parent.is_dir():
         raise ValueError("Invalid parent directory")
@@ -80,7 +80,7 @@ class Environment:
         """Read the current library independently of any pending data folder change."""
         storage: dict[str, int | bool | None] = {
             "can_open": media is not None and hasattr(os, "startfile"),
-            **disk_capacity(media.files.layout if media else None),
+            **disk_capacity(media.files.library_storage_layout if media else None),
         }
         server = None
         if media:
@@ -92,7 +92,7 @@ class Environment:
                     ).one()
             except (SQLAlchemyError, AstroPhotoError):
                 storage["registered"] = None
-        diagnostics = inspect_storage(media.files.layout if media else None, server=server)
+        diagnostics = inspect_storage(media.files.library_storage_layout if media else None, server=server)
         return EnvironmentDetails(
             **dict(self.snapshot()), storage=storage, diagnostics=diagnostics, preference_schema=self.manager.build_preferences_schema()
         )

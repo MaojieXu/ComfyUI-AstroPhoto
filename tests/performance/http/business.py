@@ -99,8 +99,8 @@ def run_equipment(context: ScenarioContext) -> None:
         bridge = AsyncBridge()
         manager, app, client_manager, client, headers = _open_http(root, bridge, ("equipment",))
         try:
-            with app.storage.acquire() as binding:
-                service = binding.services.equipment
+            with app.storage.acquire_library_service_binding() as binding:
+                service = binding.active_library_services.equipment
                 seed_equipment(service.database, rows)
                 scenarios = build_scenarios(service, 50)
                 database = service.database
@@ -199,13 +199,13 @@ def run_library(context: ScenarioContext) -> None:
         )
         headers = {**headers, "Sec-Fetch-Site": "same-origin"}
         try:
-            with app.storage.acquire() as binding:
+            with app.storage.acquire_library_service_binding() as binding:
                 state = create_asset_library_fixture(
-                    binding.services.media.database,
-                    binding.services.media.files.layout.root,
+                    binding.active_library_services.media.database,
+                    binding.active_library_services.media.files.library_storage_root,
                     rows,
                 )
-                database = binding.services.media.database
+                database = binding.active_library_services.media.database
             assets: AssetService = state["assets"]
             first = state["first_asset"]
             sequence = state["first_sequence"]
@@ -349,9 +349,9 @@ def run_media_import(context: ScenarioContext) -> None:
                     )
                     headers = {**headers, "Sec-Fetch-Site": "same-origin"}
                     try:
-                        with app.storage.acquire() as binding:
-                            database = binding.services.media.database
-                            storage_root = binding.services.media.files.layout.root
+                        with app.storage.acquire_library_service_binding() as binding:
+                            database = binding.active_library_services.media.database
+                            storage_root = binding.active_library_services.media.files.library_storage_root
                         trial = context.trial(
                             label,
                             index,

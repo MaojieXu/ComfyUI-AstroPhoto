@@ -24,10 +24,10 @@ def application(root, *, trusted=True):
 
 def storage_routes():
     def read(ctx, call):
-        return ctx.storage.services.get()
+        return ctx.storage.active_library_services.get()
 
     def write(ctx, call):
-        return ctx.storage.services.set("updated", 1)
+        return ctx.storage.active_library_services.set("updated", 1)
 
     return [
         JsonRoute(
@@ -75,12 +75,12 @@ def test_live_status_and_degraded_storage(tmp_path):
                 "status": "ready",
                 "capabilities": {},
                 "mcp": {"status": "stopped"},
-                "storage": {"status": "ready", "instance_id": app.storage.instance_id},
+                "storage": {"status": "ready", "instance_id": app.storage.library_instance_identifier},
             }
             assert (await client.get(BASE + "/mcp", headers=LOCAL)).status == 404
             assert (await client.post(BASE + "/mcp/retry", headers=LOCAL, json={})).status == 404
             await check(await client.get(BASE + "/status", headers=LOCAL, json={}), 422, "INVALID_REQUEST")
-        with FileLock(app.storage.layout.lock, timeout=0):
+        with FileLock(app.storage.library_storage_layout.library_lock_path, timeout=0):
             unavailable = application(tmp_path)
             async with opened(unavailable, *storage_routes()) as client:
                 status = await check(await client.get(BASE + "/status", headers=LOCAL), 200)
@@ -115,7 +115,7 @@ def test_permissions_precede_identity_and_body(tmp_path):
                     response = await client.patch(BASE + "/record", headers=headers, data="invalid")
                     result = await check(response, 403, "UNAUTHORIZED_STORAGE_OPERATION")
                     assert RUNTIME_HEADER not in response.headers
-                    for secret in (str(tmp_path), app.runtime.runtime_id, app.storage.instance_id, "Traceback"):
+                    for secret in (str(tmp_path), app.runtime.runtime_id, app.storage.library_instance_identifier, "Traceback"):
                         assert secret not in str(result)
                 await check(await client.get(BASE + "/status"), 403, "UNAUTHORIZED_STORAGE_OPERATION")
 
@@ -126,11 +126,11 @@ def test_real_read_write_headers_and_two_databases(tmp_path):
     async def exercise():
         original = application(tmp_path / "a")
         async with opened(original):
-            old = {**LOCAL, RUNTIME_HEADER: original.runtime.runtime_id, INSTANCE_HEADER: original.storage.instance_id}
+            old = {**LOCAL, RUNTIME_HEADER: original.runtime.runtime_id, INSTANCE_HEADER: original.storage.library_instance_identifier}
         for name in ("a", "b"):
             app = application(tmp_path / name)
             async with opened(app, *storage_routes()) as client:
-                current = {**LOCAL, RUNTIME_HEADER: app.runtime.runtime_id, INSTANCE_HEADER: app.storage.instance_id}
+                current = {**LOCAL, RUNTIME_HEADER: app.runtime.runtime_id, INSTANCE_HEADER: app.storage.library_instance_identifier}
                 for method in ("GET", "PATCH"):
 
                     async def reject(headers, status, method=method):
@@ -151,8 +151,8 @@ def test_real_read_write_headers_and_two_databases(tmp_path):
         for name, expected in (("a", "before"), ("b", "updated")):
             app = application(tmp_path / name)
             async with opened(app):
-                with app.storage.acquire() as binding:
-                    assert binding.services.get().value == expected
+                with app.storage.acquire_library_service_binding() as binding:
+                    assert binding.active_library_services.get().value == expected
 
     asyncio.run(exercise())
 
@@ -223,7 +223,7 @@ def test_starting_and_closed_snapshots_and_idle_listener(tmp_path, monkeypatch):
         app = application(tmp_path)
         await app.start()
         state = "opening"
-        monkeypatch.setattr(app.storage, "snapshot", lambda: (state, None, None))
+        monkeypatch.setattr(app.storage, "read_library_storage_snapshot", lambda: (state, None, None))
 
         def summary():
             return McpStatus(status="starting" if state == "opening" else "running")

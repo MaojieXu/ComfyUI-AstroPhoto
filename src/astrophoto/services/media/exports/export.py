@@ -25,7 +25,7 @@ from ....database.repositories.media_operations import (
 )
 from ....domain.operations import OperationCallerScope, OperationStatus
 from ....schemas.media import AcceptedOperation, ExportDestination, ExportDestinationInput, ExportInput
-from ....storage.media import FileIdentity
+from ....storage.media import MediaFileIdentity
 from ....storage.media import identity as media_identity
 from ....storage.media import reading as media_reading
 from ...assets.occupancy import asset_has_active_operations
@@ -56,7 +56,7 @@ def export_destination(
     directory = resolve_checked_path(Path(data.directory))
     if not directory.is_dir():
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_directory_unavailable"})
-    root = resolve_checked_path(runtime.files.layout.root)
+    root = resolve_checked_path(runtime.files.library_storage_root)
     try:
         directory.relative_to(root)
     except ValueError:
@@ -146,7 +146,11 @@ def export_asset(
         )
         if (
             asset_has_active_operations(tx.database_write_session, asset_id)
-            or [(fid, position, name, FileIdentity(**fingerprint)) for fid, position, name, fingerprint in current_rows] != expected_rows
+            or [
+                (fid, position, name, MediaFileIdentity.decode_file_identity(fingerprint))
+                for fid, position, name, fingerprint in current_rows
+            ]
+            != expected_rows
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_files_changed"})
         if existing is not None:
@@ -182,8 +186,8 @@ def export_asset(
                             "media_type": media_type,
                             "expected_version": asset_version,
                             "stored_filename": stored_filename,
-                            "relative_key": runtime.files.asset_relative_key(media_type, asset_name, stored_filename),
-                            "file_identity": identity.as_json(),
+                            "relative_key": runtime.files.build_asset_relative_key(media_type, asset_name, stored_filename),
+                            "file_identity": identity.encode_file_identity(),
                         },
                     )
                     for index, (file_id, _position, stored_filename, identity) in enumerate(expected_rows)
@@ -229,7 +233,7 @@ def _get_export_target(runtime: MediaRuntime, token: str, caller_scope: Operatio
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_directory_unavailable"}) from exc
     if (info.st_dev, info.st_ino) != (target.device, target.inode) or not directory.is_dir() or not os.access(directory, os.W_OK):
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_destination_changed"})
-    root = resolve_checked_path(runtime.files.layout.root)
+    root = resolve_checked_path(runtime.files.library_storage_root)
     try:
         directory.relative_to(root)
     except ValueError:
@@ -249,12 +253,12 @@ def _run_export(
     verified_bytes = 0
     published = False
     export_directory: Path | None = None
-    staged_files: dict[str, FileIdentity] = {}
+    staged_files: dict[str, MediaFileIdentity] = {}
     stage_identity = None
     output_name = asset_name
     try:
         with runtime.runner.acquire_storage() as binding:
-            if binding.instance_id != runtime.database.library_instance_id:
+            if binding.library_instance_identifier != runtime.database.library_instance_id:
                 raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
             with runtime._plans_lock:
                 target = runtime._export_jobs.get(operation_id)
@@ -306,7 +310,7 @@ def _run_export(
                 export_directory.mkdir()
             except FileExistsError:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "export_name_conflict"}) from None
-            stage_identity = media_identity.directory_identity(export_directory)
+            stage_identity = media_identity.read_media_directory_identity(export_directory)
             for item_index, _file_id, intent in expected_rows:
                 if control.stopping:
                     raise _OperationCancelled
@@ -314,15 +318,15 @@ def _run_export(
                 if int(intent.get("expected_version", -1)) != expected_version:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 _update_item(runtime, operation_id, item_index, stage="copying")
-                identity = FileIdentity(**intent["file_identity"])
-                copied_file = media_reading.copy_out(
+                identity = MediaFileIdentity.decode_file_identity(intent["file_identity"])
+                copied_file = media_reading.copy_managed_file(
                     runtime.files,
                     str(intent["relative_key"]),
                     export_directory,
                     str(intent["stored_filename"]),
                     identity,
                 )
-                staged_files[copied_file.filename] = copied_file.identity
+                staged_files[copied_file.export_file_name] = copied_file.exported_file_identity
                 with runtime.database.open_write_transaction() as tx:
                     operation = get_media_operation(tx.database_write_session, operation_id)
                     if operation is None:
@@ -333,22 +337,22 @@ def _run_export(
                         item_index,
                         stage="committed",
                         result={
-                            "output_name": copied_file.filename,
-                            "size_bytes": copied_file.size_bytes,
-                            "output_identity": copied_file.identity.as_json(),
+                            "output_name": copied_file.export_file_name,
+                            "size_bytes": copied_file.media_size_bytes,
+                            "output_identity": copied_file.exported_file_identity.encode_file_identity(),
                         },
                     )
                     receipt = {
                         **(operation.media_operation_receipt or {}),
                         "copied_count": copied + 1,
-                        "verified_bytes": verified_bytes + copied_file.size_bytes,
+                        "verified_bytes": verified_bytes + copied_file.media_size_bytes,
                     }
                     update_media_operation(tx.database_write_session, operation_id, {"processed": copied + 1, "receipt": receipt})
                 copied += 1
-                verified_bytes += copied_file.size_bytes
+                verified_bytes += copied_file.media_size_bytes
             _assert_export_target(runtime, target)
             media_identity.assert_directory_identity(export_directory, stage_identity)
-            media_identity.verify_manifest(export_directory, staged_files)
+            media_identity.verify_directory_manifest(export_directory, staged_files)
             if control.stopping:
                 raise _OperationCancelled
             rename_without_replacement(export_directory, final_directory)
@@ -427,10 +431,10 @@ def _run_export(
         if export_directory is not None and stage_identity is not None:
             try:
                 media_identity.assert_directory_identity(export_directory, stage_identity)
-                media_identity.verify_manifest(export_directory, staged_files)
+                media_identity.verify_directory_manifest(export_directory, staged_files)
                 for name, identity in staged_files.items():
                     path = export_directory / name
-                    media_identity.assert_identity(path, identity)
+                    media_identity.assert_file_identity(path, identity)
                     path.unlink()
                 export_directory.rmdir()
             except (OSError, ValueError):

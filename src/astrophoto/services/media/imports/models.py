@@ -11,7 +11,7 @@ from ....domain.assets import AssetOrigin
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
 from ....schemas.media import ImportDefaults, ImportPlanItem, ImportPrefillSource, MediaImportInput
-from ....storage.media import FileIdentity
+from ....storage.media import MediaFileIdentity
 from .. import decoding
 
 
@@ -25,7 +25,7 @@ class _Source:
     source_row_version: int | None = None
     source_summary: dict[str, object] | None = None
     source_index: int | None = None
-    fingerprint: FileIdentity | None = None
+    fingerprint: MediaFileIdentity | None = None
     probe: decoding.ProbeResult | None = None
     path_admitted: bool = False
 
@@ -38,7 +38,7 @@ class _Entry:
     path: Path
     name: str
     upload_id: str | None
-    fingerprint: FileIdentity | None
+    fingerprint: MediaFileIdentity | None
     probe: decoding.ProbeResult
     asset_name: str | None
     stored_filename: str | None
@@ -67,7 +67,7 @@ class _Plan:
     append_target_id: int | None = None
     append_target_version: int | None = None
     append_before_count: int | None = None
-    append_manifest: tuple[tuple[str, FileIdentity], ...] = ()
+    append_manifest: tuple[tuple[str, MediaFileIdentity], ...] = ()
     initial_values: ImportDefaults | None = None
     prefill_sources: tuple[ImportPrefillSource, ...] = ()
     consumed_operation_id: int | None = None

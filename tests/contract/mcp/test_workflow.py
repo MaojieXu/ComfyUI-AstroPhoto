@@ -56,11 +56,11 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
     async def exercise():
         """Check which selection reaches the workflow bridge."""
         async with application(tmp_path) as app:
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 asset_id, first, second, version, _ = create_two_frame_sequence(media.database, media)
                 image_id, image_file, _ = create_asset_file(media.database, media.files, name="Single")
-                instance_id = binding.instance_id
+                instance_id = binding.library_instance_identifier
             sent = []
 
             def send(_event, msg, sid):

@@ -12,7 +12,7 @@
 
 [Application](../../src/astrophoto/app.py) 将运行身份绑定到 [build_services](../../src/astrophoto/services/__init__.py)。存储验证根和库身份后，构造本次绑定使用的 DatabaseTransactionManager 和服务集合。各服务共享当前库，设备与素材各自绑定签名上下文。测试显式传入的工厂替换默认工厂。
 
-- HTTP 在请求绑定内使用 `ctx.storage.services`。MCP 在实际执行时通过 `app.storage.acquire()` 借用一次服务。构造目录时不借库。
+- HTTP 在请求绑定内使用 `ctx.storage.active_library_services`。MCP 在实际执行时通过 `app.storage.acquire_library_service_binding()` 借用一次服务。构造目录时不借库。
 - 每次操作独立打开 Session。服务不保存请求、会话或上一次操作的 ORM 对象。将阻塞调用交给已有工作线程，持有租约直到实际工作结束。关闭顺序见[应用与宿主](runtime.md#取消与关闭)。
 
 ## 3. 分层边界

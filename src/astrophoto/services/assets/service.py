@@ -49,7 +49,7 @@ from ...schemas.assets import (
     SourcePage,
     SourceQuery,
 )
-from ...storage.media import ManagedMediaFiles
+from ...storage.media import ManagedMediaPaths
 from ...storage.media import reading as media_reading
 from .equipment import apply_equipment_change
 from .projections import _detail, _statistics_values, _summary
@@ -89,7 +89,7 @@ def _asset(session: Session, selector: int | str) -> MediaAssetRecord:
 class AssetService:
     database: DatabaseTransactionManager
     tokens: AssetTokens
-    managed_files: ManagedMediaFiles
+    managed_files: ManagedMediaPaths
 
     def list(self, query: AssetQuery) -> AssetPage:
         after = self.tokens.list_key(query)
@@ -150,7 +150,7 @@ class AssetService:
                         stored_filename=row.managed_file_stored_filename,
                         file_format=row.managed_file_format,
                         size_bytes=row.managed_file_size_bytes,
-                        read_state=media_reading.presence(
+                        read_state=media_reading.inspect_file_presence(
                             self.managed_files, asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename
                         ),
                         media_properties=FileMediaProperties(

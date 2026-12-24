@@ -341,7 +341,7 @@ def test_http_camera_images_and_mcp_sequence_share_cross_protocol_contract(tmp_p
                 **LOCAL,
                 "Sec-Fetch-Site": "same-origin",
                 RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.instance_id or "unavailable",
+                INSTANCE: app.storage.library_instance_identifier or "unavailable",
             }
             async with (
                 client_for(*build_routes(app), runtime=app.runtime) as http,

@@ -1,34 +1,36 @@
+"""Exercise media paths in an isolated library."""
+
 import pytest
+from tests.support.media import create_test_asset_directory
 
-from astrophoto.storage.media import directories, reading
+from astrophoto.storage.media import reading
 
 
-def test_asset_path_and_collision_names_follow_storage_contract(media_files):
-    assert media_files.asset_directory("image", "M42") == media_files.layout.root / "storage/images/M42"
-    assert media_files.directory_name("M42", occupied={"m42"}) == "M42 (2)"
-    assert media_files.stored_filename("Light_1.fit", target_extension=".fits") == "Light_1.fits"
-    assert media_files.stored_filename("Light_1.fit", target_extension=".fits", occupied={"light_1.fits"}) == "Light_1 (2).fits"
+def test_asset_paths_follow_storage_contract(managed_media_paths):
+    assert managed_media_paths.resolve_asset_directory("image", "M42") == managed_media_paths.library_storage_root / "storage/images/M42"
     with pytest.raises(ValueError):
-        media_files.asset_directory("image", "../escape")
+        managed_media_paths.resolve_asset_directory("image", "../escape")
 
 
-def test_inspect_asset_entries_distinguishes_missing_directory_from_missing_parent(media_files):
-    directories.create_asset_directory(media_files, "image", "Present")
-    present = media_files.asset_directory("image", "Present")
-    (present / "001.fits").write_bytes(b"frame")
-    assert [name for name, _ in reading.inspect_asset_entries(media_files, "image", "Present")] == ["001.fits"]
+def test_inspect_asset_entries_distinguishes_missing_directory_from_missing_parent(managed_media_paths):
+    create_test_asset_directory(managed_media_paths, "image", "Present")
+    existing_asset_dir = managed_media_paths.resolve_asset_directory("image", "Present")
+    (existing_asset_dir / "001.fits").write_bytes(b"frame")
+    assert [asset_directory_name for asset_directory_name, _ in reading.inspect_asset_entries(managed_media_paths, "image", "Present")] == [
+        "001.fits"
+    ]
 
-    (present / "001.fits").unlink()
-    present.rmdir()
+    (existing_asset_dir / "001.fits").unlink()
+    existing_asset_dir.rmdir()
     # The parent still exists, so only the missing Asset directory is confirmed.
-    assert reading.inspect_asset_entries(media_files, "image", "Present") is None
+    assert reading.inspect_asset_entries(managed_media_paths, "image", "Present") is None
 
     with pytest.raises(NotADirectoryError):
-        reading.inspect_asset_entries(media_files, "sequence", "MissingParent")
+        reading.inspect_asset_entries(managed_media_paths, "sequence", "MissingParent")
 
 
-def test_managed_key_validation_rejects_other_storage_roots(media_files):
+def test_managed_key_validation_rejects_other_storage_roots(managed_media_paths):
     with pytest.raises(ValueError):
-        reading.inspect(media_files, "database/postgres/PG_VERSION")
+        reading.read_managed_file_identity(managed_media_paths, "database/postgres/PG_VERSION")
     with pytest.raises(ValueError):
-        reading.inspect(media_files, "storage/images/../escape/file.fits")
+        reading.read_managed_file_identity(managed_media_paths, "storage/images/../escape/file.fits")

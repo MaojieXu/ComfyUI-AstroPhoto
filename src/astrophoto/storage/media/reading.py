@@ -8,69 +8,112 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 
 from ...core.filesystem.paths import resolve_checked_path, validate_storage_filename
 from ...domain.assets import AssetMediaType
 from .identity import (
-    CHUNK_SIZE,
-    FileIdentity,
+    MEDIA_COPY_CHUNK_BYTES,
+    MediaFileIdentity,
     assert_path_matches,
-    file_identity,
-    identity_from_stat,
+    build_file_identity,
+    delete_owned_file,
     list_directory_entries,
     move_owned_file,
-    regular_file,
-    remove_partial,
-    unlink_owned_file,
+    read_media_file_identity,
+    read_regular_file_stat,
+    remove_partial_file,
     verify_open_identity,
-    written_identity,
+    verify_written_file,
 )
-from .paths import ManagedMediaFiles, check_directory, within
+from .paths import ManagedMediaPaths, validate_media_directory
 
 
 @dataclass(frozen=True, slots=True)
 class CopiedOutFile:
-    filename: str
-    size_bytes: int
-    identity: FileIdentity
+    """Report the published export name, length and identity."""
+
+    export_file_name: str
+    media_size_bytes: int
+    exported_file_identity: MediaFileIdentity
 
 
-def source_fingerprint(source: Path) -> FileIdentity:
-    """Read cheap identity metadata only. This does not authorize the external path."""
-    return file_identity(resolve_checked_path(source), single_link=False)
+def read_source_fingerprint(source_file_path: Path) -> MediaFileIdentity:
+    """Read cheap identity metadata only. This does not authorize the external path.
+
+    Args:
+        source_file_path: Authorized input to read or move.
+    """
+    return read_media_file_identity(resolve_checked_path(source_file_path), is_single_link_required=False)
 
 
-def fingerprint_authorized_source(source: Path, *, single_link: bool = False) -> FileIdentity:
-    """Read identity metadata after the caller validated source path ancestry."""
-    return file_identity(source, single_link=single_link)
+def read_authorized_source_identity(source_file_path: Path, *, is_single_link_required: bool = False) -> MediaFileIdentity:
+    """Read identity metadata after the caller validated source path ancestry.
+
+    Args:
+        source_file_path: Authorized input to read or move.
+        is_single_link_required: Whether the file must have exactly one link.
+    """
+    return read_media_file_identity(source_file_path, is_single_link_required=is_single_link_required)
 
 
 @contextmanager
-def open_source(source: Path, expected: FileIdentity) -> Iterator[BinaryIO]:
-    """Open a caller-authorized source and reject replacement or metadata changes."""
-    with _open_verified(resolve_checked_path(source), expected, single_link=False) as stream:
-        yield stream
+def open_verified_source(source_file_path: Path, expected_file_identity: MediaFileIdentity) -> Iterator[BinaryIO]:
+    """Open a caller-authorized source and reject replacement or metadata changes.
+
+    Args:
+        source_file_path: Authorized input to read or move.
+        expected_file_identity: Recorded identity to compare with the current entry.
+    """
+    with _open_verified_stream(
+        resolve_checked_path(source_file_path), expected_file_identity, is_single_link_required=False
+    ) as media_file_stream:
+        yield media_file_stream
 
 
 @contextmanager
-def _open_verified(path: Path, expected: FileIdentity, *, single_link: bool) -> Iterator[BinaryIO]:
-    if file_identity(path, single_link=single_link) != expected:
+def _open_verified_stream(
+    media_file_path: Path, expected_file_identity: MediaFileIdentity, *, is_single_link_required: bool
+) -> Iterator[BinaryIO]:
+    """Compare path and handle identity before and after a successful read.
+
+    Args:
+        media_file_path: Path to inspect without following links.
+        expected_file_identity: Recorded identity to compare with the current entry.
+        is_single_link_required: Whether the file must have exactly one link.
+    """
+    if read_media_file_identity(media_file_path, is_single_link_required=is_single_link_required) != expected_file_identity:
         raise ValueError("Source fingerprint changed")
-    with path.open("rb") as stream:
-        if identity_from_stat(os.fstat(stream.fileno())) != expected:
+    with media_file_path.open("rb") as media_file_stream:
+        if build_file_identity(os.fstat(media_file_stream.fileno())) != expected_file_identity:
             raise ValueError("Source changed during open")
-        yield stream
+        yield media_file_stream
         if (
-            identity_from_stat(os.fstat(stream.fileno())) != expected
-            or file_identity(resolve_checked_path(path), single_link=single_link) != expected
+            build_file_identity(os.fstat(media_file_stream.fileno())) != expected_file_identity
+            or read_media_file_identity(resolve_checked_path(media_file_path), is_single_link_required=is_single_link_required)
+            != expected_file_identity
         ):
             raise ValueError("Source changed during read")
 
 
-def presence(paths: ManagedMediaFiles, media_type: AssetMediaType, name: str, filename: str):
+def inspect_file_presence(
+    managed_media_paths: ManagedMediaPaths, asset_media_type: AssetMediaType, asset_directory_name: str, asset_file_name: str
+) -> Literal["missing", "unavailable", "unchecked"]:
+    """Classify availability without certifying that the file contents match the record.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        asset_media_type: Category that determines the managed parent.
+        asset_directory_name: Exact spelling of the registered asset directory.
+        asset_file_name: Registered name of one member.
+    """
     try:
-        regular_file(paths.managed_path(paths.asset_relative_key(media_type, name, filename)), single_link=True)
+        read_regular_file_stat(
+            managed_media_paths.resolve_managed_file_path(
+                managed_media_paths.build_asset_relative_key(asset_media_type, asset_directory_name, asset_file_name)
+            ),
+            is_single_link_required=True,
+        )
     except FileNotFoundError:
         return "missing"
     except (OSError, ValueError):
@@ -78,109 +121,153 @@ def presence(paths: ManagedMediaFiles, media_type: AssetMediaType, name: str, fi
     return "unchecked"
 
 
-def inspect(paths: ManagedMediaFiles, relative_key: str) -> FileIdentity:
-    return file_identity(paths.managed_path(relative_key), single_link=True)
+def read_managed_file_identity(managed_media_paths: ManagedMediaPaths, storage_relative_key: str) -> MediaFileIdentity:
+    """Inspect a registered media file without reading pixels.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        storage_relative_key: Slash-separated path relative to the library.
+    """
+    return read_media_file_identity(managed_media_paths.resolve_managed_file_path(storage_relative_key), is_single_link_required=True)
 
 
-def list_asset_entries(paths: ManagedMediaFiles, media_type: AssetMediaType, name: str) -> list[tuple[str, FileIdentity]]:
-    """List immediate regular files only, rejecting links and unregistered directories."""
-    directory = paths.asset_directory(media_type, name)
-    return list_directory_entries(directory)
+def list_asset_entries(
+    managed_media_paths: ManagedMediaPaths, asset_media_type: AssetMediaType, asset_directory_name: str
+) -> list[tuple[str, MediaFileIdentity]]:
+    """List immediate regular files only, rejecting links and all subdirectories.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        asset_media_type: Category that determines the managed parent.
+        asset_directory_name: Exact spelling of the registered asset directory.
+    """
+    media_directory_path = managed_media_paths.resolve_asset_directory(asset_media_type, asset_directory_name)
+    return list_directory_entries(media_directory_path)
 
 
-def inspect_asset_entries(paths: ManagedMediaFiles, media_type: AssetMediaType, name: str) -> list[tuple[str, FileIdentity]] | None:
-    """Return immediate entries, or None when a safe parent contains no Asset directory."""
-    directory = paths.asset_directory(media_type, name)
-    check_directory(directory.parent)
-    resolve_checked_path(directory)
+def inspect_asset_entries(
+    managed_media_paths: ManagedMediaPaths, asset_media_type: AssetMediaType, asset_directory_name: str
+) -> list[tuple[str, MediaFileIdentity]] | None:
+    """Return immediate entries, or None when a safe parent contains no Asset directory.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        asset_media_type: Category that determines the managed parent.
+        asset_directory_name: Exact spelling of the registered asset directory.
+    """
+    media_directory_path = managed_media_paths.resolve_asset_directory(asset_media_type, asset_directory_name)
+    validate_media_directory(media_directory_path.parent)
+    resolve_checked_path(media_directory_path)
     try:
-        directory.lstat()
+        media_directory_path.lstat()
     except FileNotFoundError:
         return None
-    return list_directory_entries(directory)
+    return list_directory_entries(media_directory_path)
 
 
 @contextmanager
-def open_read(paths: ManagedMediaFiles, relative_key: str) -> Iterator[BinaryIO]:
-    path = paths.managed_path(relative_key)
-    before = regular_file(path, single_link=True)
-    with path.open("rb") as stream:
-        verify_open_identity(before, os.fstat(stream.fileno()))
-        assert_path_matches(path, before)
-        yield stream
+def open_managed_file(managed_media_paths: ManagedMediaPaths, storage_relative_key: str) -> Iterator[BinaryIO]:
+    """Yield a read handle after checking that its path and identity still agree.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        storage_relative_key: Slash-separated path relative to the library.
+    """
+    media_file_path = managed_media_paths.resolve_managed_file_path(storage_relative_key)
+    initial_file_stat = read_regular_file_stat(media_file_path, is_single_link_required=True)
+    with media_file_path.open("rb") as media_file_stream:
+        verify_open_identity(initial_file_stat, os.fstat(media_file_stream.fileno()))
+        assert_path_matches(media_file_path, initial_file_stat)
+        yield media_file_stream
 
 
-def copy_out(
-    paths: ManagedMediaFiles,
-    relative_key: str,
-    destination_directory: Path,
-    output_name: str,
-    expected_identity: FileIdentity,
+def copy_managed_file(
+    managed_media_paths: ManagedMediaPaths,
+    storage_relative_key: str,
+    export_destination_dir: Path,
+    export_file_name: str,
+    expected_file_identity: MediaFileIdentity,
 ) -> CopiedOutFile:
-    """Copy an entire managed file to a runtime-authorized existing directory."""
-    source = paths.managed_path(relative_key)
-    destination_directory = resolve_checked_path(destination_directory)
-    check_directory(destination_directory)
-    if within(destination_directory, paths.root):
+    """Copy an entire managed file to a runtime-authorized existing directory.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        storage_relative_key: Slash-separated path relative to the library.
+        export_destination_dir: Existing authorized directory outside the library.
+        export_file_name: File name to create without replacing existing content.
+        expected_file_identity: Recorded identity to compare with the current entry.
+    """
+    source_file_path = managed_media_paths.resolve_managed_file_path(storage_relative_key)
+    export_destination_dir = validate_media_directory(export_destination_dir)
+    if export_destination_dir.is_relative_to(managed_media_paths.library_storage_root):
         raise ValueError("Export destination must be outside managed storage")
-    target = resolve_checked_path(destination_directory / validate_storage_filename(output_name))
-    if target.exists():
-        regular_file(target, single_link=True)
-        raise FileExistsError(target.name)
+    destination_file_path = resolve_checked_path(export_destination_dir / validate_storage_filename(export_file_name))
+    if destination_file_path.exists():
+        read_regular_file_stat(destination_file_path, is_single_link_required=True)
+        raise FileExistsError(destination_file_path.name)
 
-    temporary = target.with_name(f".ap-export-{uuid.uuid4().hex}.tmp")
-    written = 0
-    opened = None
+    temporary_file_path = destination_file_path.with_name(f".ap-export-{uuid.uuid4().hex}.tmp")
+    copied_file_bytes = 0
+    opened_file_stat = None
     try:
-        with _open_verified(source, expected_identity, single_link=True) as input_stream, temporary.open("xb") as output_stream:
-            opened = os.fstat(output_stream.fileno())
-            while chunk := input_stream.read(CHUNK_SIZE):
-                written += len(chunk)
-                if written > expected_identity.size_bytes:
+        with (
+            _open_verified_stream(source_file_path, expected_file_identity, is_single_link_required=True) as source_input_stream,
+            temporary_file_path.open("xb") as export_output_stream,
+        ):
+            opened_file_stat = os.fstat(export_output_stream.fileno())
+            while source_chunk_bytes := source_input_stream.read(MEDIA_COPY_CHUNK_BYTES):
+                copied_file_bytes += len(source_chunk_bytes)
+                if copied_file_bytes > expected_file_identity.media_size_bytes:
                     raise ValueError("Managed file grew during export")
-                if output_stream.write(chunk) != len(chunk):
+                if export_output_stream.write(source_chunk_bytes) != len(source_chunk_bytes):
                     raise OSError("Incomplete export write")
-            if written != expected_identity.size_bytes:
+            if copied_file_bytes != expected_file_identity.media_size_bytes:
                 raise ValueError("Incomplete export copy")
-            output_stream.flush()
-            os.fsync(output_stream.fileno())
-    except BaseException as exc:
-        if opened is not None:
+            export_output_stream.flush()
+            os.fsync(export_output_stream.fileno())
+    except BaseException as operation_failure_error:
+        if opened_file_stat is not None:
             try:
-                remove_partial(temporary, opened)
-            except (OSError, ValueError) as cleanup_error:
-                exc.add_note(f"Export cleanup failed: {type(cleanup_error).__name__}")
+                remove_partial_file(temporary_file_path, opened_file_stat)
+            except (OSError, ValueError) as partial_cleanup_error:
+                operation_failure_error.add_note(f"Export cleanup failed: {type(partial_cleanup_error).__name__}")
         raise
 
-    identity = written_identity(temporary, opened, written)
+    media_file_identity = verify_written_file(temporary_file_path, opened_file_stat, copied_file_bytes)
     try:
-        move_owned_file(temporary, target, identity)
-    except BaseException as exc:
+        move_owned_file(temporary_file_path, destination_file_path, media_file_identity)
+    except BaseException as operation_failure_error:
         try:
-            unlink_owned_file(temporary, identity, missing_ok=True)
-        except (OSError, ValueError) as cleanup_error:
-            exc.add_note(f"Export cleanup failed: {type(cleanup_error).__name__}")
+            delete_owned_file(temporary_file_path, media_file_identity, is_absence_allowed=True)
+        except (OSError, ValueError) as partial_cleanup_error:
+            operation_failure_error.add_note(f"Export cleanup failed: {type(partial_cleanup_error).__name__}")
         raise
-    return CopiedOutFile(target.name, written, identity)
+    return CopiedOutFile(destination_file_path.name, copied_file_bytes, media_file_identity)
 
 
 def verify_export_directory(
-    paths: ManagedMediaFiles,
-    destination_directory: Path,
-    asset_name: str,
-    expected_entries: Mapping[str, FileIdentity],
+    managed_media_paths: ManagedMediaPaths,
+    export_destination_dir: Path,
+    export_asset_name: str,
+    expected_files_by_name: Mapping[str, MediaFileIdentity],
 ) -> int | None:
-    """Verify one previously exported Asset directory without changing it."""
-    destination_directory = resolve_checked_path(destination_directory)
-    check_directory(destination_directory)
-    if within(destination_directory, paths.root):
+    """Verify one previously exported Asset directory without changing it.
+
+    Args:
+        managed_media_paths: Checked paths for the active library.
+        export_destination_dir: Existing authorized directory outside the library.
+        export_asset_name: Asset subdirectory whose full manifest must match.
+        expected_files_by_name: Registered identities indexed by exact filename.
+    """
+    export_destination_dir = validate_media_directory(export_destination_dir)
+    if export_destination_dir.is_relative_to(managed_media_paths.library_storage_root):
         raise ValueError("Export destination must be outside managed storage")
-    exported = resolve_checked_path(destination_directory / validate_storage_filename(asset_name))
+    exported_asset_dir = resolve_checked_path(export_destination_dir / validate_storage_filename(export_asset_name))
     try:
-        exported.lstat()
+        exported_asset_dir.lstat()
     except FileNotFoundError:
         return None
-    actual = dict(list_directory_entries(exported))
-    if actual != expected_entries:
+    exported_files_by_name = dict(list_directory_entries(exported_asset_dir))
+    if exported_files_by_name != expected_files_by_name:
         return None
-    return sum(item.size_bytes for item in actual.values())
+    return sum(media_directory_item.media_size_bytes for media_directory_item in exported_files_by_name.values())

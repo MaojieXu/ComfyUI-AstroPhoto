@@ -20,7 +20,7 @@ from astrophoto.core.logging import configure_runtime_logging
 from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.runtime import Runtime
 from astrophoto.schemas.common import InputModel, OutputModel, QueryModel
-from astrophoto.storage.library.runtime import StorageBinding
+from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
 class PublicResult(OutputModel):
@@ -297,7 +297,7 @@ def test_partial_stream_failure_closes_transport_without_second_response(tmp_pat
     @contextmanager
     def lease():
         try:
-            yield StorageBinding("instance", object())
+            yield LibraryServiceBinding("instance", object())
         finally:
             released.append(True)
 

@@ -1,108 +1,163 @@
+"""Exercise media staging in an isolated library."""
+
 import pytest
 
 from astrophoto.storage.media import deletions, publication, staging
 
 
-def test_discard_staged_removes_only_the_original_verified_candidate(media_files, tmp_path):
-    source = tmp_path / "input.fit"
-    source.write_bytes(b"candidate")
-    stage_key = media_files.new_operation_stage_key(22, 0)
-    staged = staging.stage_copy(media_files, source, stage_key=stage_key, max_bytes=100)
-    staging.discard_staged(media_files, staged)
-    assert not (media_files.layout.root / stage_key).exists()
+def test_discard_staged_removes_only_the_original_verified_candidate(managed_media_paths, tmp_path):
+    source_file_path = tmp_path / "input.fit"
+    source_file_path.write_bytes(b"candidate")
+    operation_stage_key = managed_media_paths.allocate_operation_stage_key(22, 0)
+    staged_media_file = staging.stage_source_copy(
+        managed_media_paths, source_file_path, operation_stage_key=operation_stage_key, stage_budget_bytes=100
+    )
+    staging.remove_staged_file(managed_media_paths, staged_media_file)
+    assert not (managed_media_paths.library_storage_root / operation_stage_key).exists()
 
-    replacement = staging.stage_copy(media_files, source, stage_key=media_files.new_operation_stage_key(22, 1), max_bytes=100)
-    staged_path = media_files.layout.root / replacement.relative_key
-    source.write_bytes(b"different")
-    source.replace(staged_path)
+    replacement_stage_file = staging.stage_source_copy(
+        managed_media_paths,
+        source_file_path,
+        operation_stage_key=managed_media_paths.allocate_operation_stage_key(22, 1),
+        stage_budget_bytes=100,
+    )
+    staged_file_path = managed_media_paths.library_storage_root / replacement_stage_file.storage_relative_key
+    source_file_path.write_bytes(b"different")
+    source_file_path.replace(staged_file_path)
     with pytest.raises(ValueError, match="identity changed"):
-        staging.discard_staged(media_files, replacement)
-    assert staged_path.read_bytes() == b"different"
+        staging.remove_staged_file(managed_media_paths, replacement_stage_file)
+    assert staged_file_path.read_bytes() == b"different"
 
 
-def test_stage_copy_enforces_budget_and_cleans_its_partial_file(media_files, tmp_path):
-    source = tmp_path / "large.fit"
-    source.write_bytes(b"more-than-budget")
-    stage_key = media_files.new_operation_stage_key(3, 0)
+def test_stage_copy_enforces_budget_and_cleans_its_partial_file(managed_media_paths, tmp_path):
+    source_file_path = tmp_path / "large.fit"
+    source_file_path.write_bytes(b"more-than-budget")
+    operation_stage_key = managed_media_paths.allocate_operation_stage_key(3, 0)
     with pytest.raises(ValueError, match="byte budget"):
-        staging.stage_copy(media_files, source, stage_key=stage_key, max_bytes=3)
-    assert not (media_files.layout.root / stage_key).exists()
+        staging.stage_source_copy(managed_media_paths, source_file_path, operation_stage_key=operation_stage_key, stage_budget_bytes=3)
+    assert not (managed_media_paths.library_storage_root / operation_stage_key).exists()
 
 
-def test_interrupted_import_stages_can_be_discarded_by_verified_identity(media_files, tmp_path):
-    source = tmp_path / "frame.fit"
-    source.write_bytes(b"frame-data")
-    operation_file_key = media_files.new_operation_stage_key(61, 0)
-    staged_file = staging.stage_copy(media_files, source, stage_key=operation_file_key, max_bytes=100)
-    staging.discard_staged(media_files, staged_file)
-    assert not deletions.staged_file_exists(media_files, operation_file_key)
-
-    asset_stage_key = media_files.new_asset_stage_key(62, 0)
-    asset_stage = publication.create_asset_stage(media_files, 62, 0, "sequence", "Ha", stage_key=asset_stage_key)
-    asset_stage_path = media_files.layout.root / asset_stage_key
-    asset_file_stage = staging.stage_copy(
-        media_files,
-        source,
-        stage_key=media_files.new_operation_stage_key(62, 0),
-        max_bytes=100,
+def test_interrupted_import_stages_can_be_discarded_by_verified_identity(managed_media_paths, tmp_path):
+    source_file_path = tmp_path / "frame.fit"
+    source_file_path.write_bytes(b"frame-data")
+    operation_file_key = managed_media_paths.allocate_operation_stage_key(61, 0)
+    staged_media_file = staging.stage_source_copy(
+        managed_media_paths, source_file_path, operation_stage_key=operation_file_key, stage_budget_bytes=100
     )
-    asset_stage = publication.add_staged_file(media_files, asset_stage, asset_file_stage, "frame.fits")
-    identity = dict(asset_stage.entries)["frame.fits"]
+    staging.remove_staged_file(managed_media_paths, staged_media_file)
+    assert not deletions.has_staged_file(managed_media_paths, operation_file_key)
+
+    asset_stage_key = managed_media_paths.allocate_asset_stage_key(62, 0)
+    asset_directory_stage = publication.create_asset_stage(
+        managed_media_paths, 62, 0, "sequence", "Ha", requested_stage_key=asset_stage_key
+    )
+    asset_stage_dir = managed_media_paths.library_storage_root / asset_stage_key
+    asset_file_stage = staging.stage_source_copy(
+        managed_media_paths,
+        source_file_path,
+        operation_stage_key=managed_media_paths.allocate_operation_stage_key(62, 0),
+        stage_budget_bytes=100,
+    )
+    asset_directory_stage = publication.add_staged_file(managed_media_paths, asset_directory_stage, asset_file_stage, "frame.fits")
+    media_file_identity = dict(asset_directory_stage.staged_file_entries)["frame.fits"]
     assert (
-        publication.discard_interrupted_asset_stage(
-            media_files,
+        publication.remove_interrupted_asset_stage(
+            managed_media_paths,
             asset_stage_key,
-            {"frame.fits": identity},
-            directory_identity=asset_stage.directory_identity,
+            {"frame.fits": media_file_identity},
+            expected_directory_identity=asset_directory_stage.stage_directory_identity,
         )
-        == identity.size_bytes
+        == media_file_identity.media_size_bytes
     )
-    assert not asset_stage_path.exists()
-    assert not deletions.staged_file_exists(media_files, asset_file_stage.relative_key)
-    assert not deletions.asset_directory_stage_exists(media_files, asset_stage_key)
+    assert not asset_stage_dir.exists()
+    assert not deletions.has_staged_file(managed_media_paths, asset_file_stage.storage_relative_key)
+    assert not deletions.has_asset_directory_stage(managed_media_paths, asset_stage_key)
 
 
-def test_converter_stage_writer_enforces_output_budget(media_files):
-    key = media_files.new_operation_stage_key(14, 0)
-    staged = staging.write_stage(media_files, key, lambda output: output.write(b"fits-output"), max_bytes=20)
-    assert staged.size_bytes == len(b"fits-output")
-    assert (media_files.layout.root / key).read_bytes() == b"fits-output"
+def test_converter_stage_writer_enforces_output_budget(managed_media_paths):
+    storage_relative_key = managed_media_paths.allocate_operation_stage_key(14, 0)
+    staged_media_file = staging.write_staged_file(
+        managed_media_paths,
+        storage_relative_key,
+        lambda stage_output_stream: stage_output_stream.write(b"fits-output"),
+        stage_budget_bytes=20,
+    )
+    assert staged_media_file.media_size_bytes == len(b"fits-output")
+    assert (managed_media_paths.library_storage_root / storage_relative_key).read_bytes() == b"fits-output"
 
-    other = media_files.new_operation_stage_key(14, 1)
+    overflow_stage_key = managed_media_paths.allocate_operation_stage_key(14, 1)
 
-    def too_large(output):
-        output.write(b"over")
-        output.write(b"budget")
+    def write_oversized_payload(stage_output_stream):
+        """Exceed the stage budget with a second write.
+
+        Args:
+            stage_output_stream: Bounded stage writer under test.
+        """
+        stage_output_stream.write(b"over")
+        stage_output_stream.write(b"budget")
 
     with pytest.raises(ValueError, match="budget"):
-        staging.write_stage(media_files, other, too_large, max_bytes=5)
-    assert not (media_files.layout.root / other).exists()
+        staging.write_staged_file(managed_media_paths, overflow_stage_key, write_oversized_payload, stage_budget_bytes=5)
+    assert not (managed_media_paths.library_storage_root / overflow_stage_key).exists()
 
 
-def test_staging_rejects_truncated_output_and_removes_partial(media_files):
-    key = media_files.new_operation_stage_key(14, 0)
+def test_staging_rejects_truncated_output_and_removes_partial(managed_media_paths):
+    storage_relative_key = managed_media_paths.allocate_operation_stage_key(14, 0)
 
-    def truncated(output):
-        output.write(b"payload")
-        output.truncate(3)
+    def write_truncated_payload(stage_output_stream):
+        """Truncate after writing to simulate a converter losing output.
+
+        Args:
+            stage_output_stream: Bounded stage writer under test.
+        """
+        stage_output_stream.write(b"payload")
+        stage_output_stream.truncate(3)
 
     with pytest.raises(OSError, match="Stage length"):
-        staging.write_stage(media_files, key, truncated, max_bytes=20)
-    assert not (media_files.layout.root / key).exists()
+        staging.write_staged_file(managed_media_paths, storage_relative_key, write_truncated_payload, stage_budget_bytes=20)
+    assert not (managed_media_paths.library_storage_root / storage_relative_key).exists()
 
 
-def test_stage_copy_preserves_replacement_after_failed_write(media_files):
-    key = media_files.new_operation_stage_key(14, 0)
-    path = media_files.layout.root / key
+def test_stage_copy_preserves_replacement_after_failed_write(managed_media_paths):
+    storage_relative_key = managed_media_paths.allocate_operation_stage_key(14, 0)
+    media_file_path = managed_media_paths.library_storage_root / storage_relative_key
 
-    def fail(output):
-        output.write(b"payload")
-        output.close()
-        other = path.with_suffix(".other")
-        other.write_bytes(b"replacement")
-        other.replace(path)
+    def write_failing_output(stage_output_stream):
+        """Replace the partial file before surfacing a converter failure.
+
+        Args:
+            stage_output_stream: Bounded stage writer under test.
+        """
+        stage_output_stream.write(b"payload")
+        stage_output_stream.close()
+        replacement_file_path = media_file_path.with_suffix(".other")
+        replacement_file_path.write_bytes(b"replacement")
+        replacement_file_path.replace(media_file_path)
         raise OSError("Conversion failed")
 
     with pytest.raises(OSError, match="Conversion failed"):
-        staging.write_stage(media_files, key, fail, max_bytes=20)
-    assert path.read_bytes() == b"replacement"
+        staging.write_staged_file(managed_media_paths, storage_relative_key, write_failing_output, stage_budget_bytes=20)
+    assert media_file_path.read_bytes() == b"replacement"
+
+
+def test_stage_writer_rewrites_header_without_growing_payload(managed_media_paths):
+    operation_stage_key = managed_media_paths.allocate_operation_stage_key(17, 0)
+
+    def write_video_header(stage_output_stream):
+        """Backfill a frame count at the start of a full stage.
+
+        Args:
+            stage_output_stream: Exclusive output limited to eight bytes.
+        """
+        stage_output_stream.write(b"0000data")
+        stage_output_stream.seek(0)
+        stage_output_stream.write(b"0001")
+        assert stage_output_stream.seek(0, 2) == 8
+        with pytest.raises(ValueError, match="budget"):
+            stage_output_stream.seek(9)
+
+    staged_media_file = staging.write_staged_file(managed_media_paths, operation_stage_key, write_video_header, stage_budget_bytes=8)
+
+    assert staged_media_file.media_size_bytes == 8
+    assert (managed_media_paths.library_storage_root / operation_stage_key).read_bytes() == b"0001data"

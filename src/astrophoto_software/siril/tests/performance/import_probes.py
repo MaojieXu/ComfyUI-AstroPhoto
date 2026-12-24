@@ -44,7 +44,7 @@ async def chunks(stream):
 
 def worker(writer, chunk):
     with span("upload.stream.dispatch.worker", "FILE_WRITE", "expanded", "src/astrophoto/storage/media/uploads.py:98"):
-        writer.write(chunk)
+        writer.write_upload_chunk(chunk)
 
 
 def flush(work):
@@ -118,7 +118,7 @@ def install(plugin, work):
     if "upload.stream" in expanded:
         wrap(
             route,
-            "await run_blocking_work(partial(writer.write",
+            "await run_blocking_work(partial(writer.write_upload_chunk",
             "upload.stream.dispatch",
             "SCHEDULING",
             metrics=", transfer_bytes=len(chunk)",
@@ -130,12 +130,12 @@ def install(plugin, work):
             wrap(publish, prefix, "background.batch." + key, kind, index=index)
 
         batch("staging_parent =", "root")
-        batch("runtime.files.ensure_directory(staging_parent)", "mkdir")
+        batch("runtime.files.ensure_media_directory(staging_parent)", "mkdir")
         batch("stage = media_publication.create_asset_stage", "create")
         batch("with runtime.database.open_write_transaction()", "preparing", "DB_TRANSACTION", 2)
         batch("stage_members(", "stage", "FILE_WRITE", 1)
         batch("with runtime.database.open_write_transaction()", "publishing", "DB_TRANSACTION", 3)
-        batch("runtime.files.ensure_directory(publish_parent)", "directory")
+        batch("runtime.files.ensure_media_directory(publish_parent)", "directory")
         batch("unit.published = media_publication.publish_asset_stage", "publish")
         batch("register(isolate=False)", "register", "DB_TRANSACTION")
         if "background.batch.preparing" in expanded:
@@ -152,10 +152,10 @@ def install(plugin, work):
             batch("update_media_operation(", "register.progress", "DB_WRITE", -1)
         if "background.batch.mkdir" in expanded:
             for prefix, key, kind in [
-                ("path = validate_storage_path(path)", "validate", "VALIDATION"),
-                ("resolve_checked_path(current)", "root", "FILE_METADATA"),
-                ("current.mkdir()", "create", "FILE_MANAGEMENT"),
-                ("check_directory(current)", "check", "FILE_METADATA"),
+                ("media_directory_path = validate_storage_path(media_directory_path)", "validate", "VALIDATION"),
+                ("resolve_checked_path(current_directory_path)", "root", "FILE_METADATA"),
+                ("current_directory_path.mkdir()", "create", "FILE_MANAGEMENT"),
+                ("validate_media_directory(current_directory_path)", "check", "FILE_METADATA"),
             ]:
                 wrap(
                     "storage/media/paths.py", prefix, "background.batch.mkdir." + key, kind, "external" if key == "create" else "expandable"
@@ -163,14 +163,19 @@ def install(plugin, work):
     upload = "storage/media/uploads.py"
     if "upload.stream.dispatch" in expanded:
         wrap(
-            upload, "if self._stream.write(chunk)", "upload.stream.dispatch.worker.write", "FILE_WRITE", "external", ", io_bytes=len(chunk)"
+            upload,
+            "if self._upload_file_stream.write(upload_chunk_bytes)",
+            "upload.stream.dispatch.worker.write",
+            "FILE_WRITE",
+            "external",
+            ", io_bytes=len(upload_chunk_bytes)",
         )
     if "upload.finish" in expanded:
         for key, prefix, kind in [
-            ("flush", "self._stream.flush()", "FILE_WRITE"),
-            ("sync", "os.fsync(self._stream", "FILE_SYNC"),
-            ("close", "self._stream.close()", "FILE_MANAGEMENT"),
-            ("identity", "identity = written_identity", "FILE_METADATA"),
+            ("flush", "self._upload_file_stream.flush()", "FILE_WRITE"),
+            ("sync", "os.fsync(self._upload_file_stream", "FILE_SYNC"),
+            ("close", "self._upload_file_stream.close()", "FILE_MANAGEMENT"),
+            ("identity", "upload_file_identity = verify_written_file", "FILE_METADATA"),
         ]:
             wrap(upload, prefix, "upload.finish." + key, kind, "expandable" if key == "identity" else "external", index=0)
     if "background.batch.stage" in expanded:
@@ -178,15 +183,15 @@ def install(plugin, work):
         staging = "storage/media/staging.py"
         matrix = "services/media/decoding/matrix.py"
         fits = "services/media/decoding/fits.py"
-        wrap(staging, "assert_directory_identity(target.parent", stage + "identity", "FILE_METADATA", index=0)
+        wrap(staging, "assert_directory_identity(stage_file_path.parent", stage + "identity", "FILE_METADATA", index=0)
         wrap(fits, "pixels = hdus[0].data", stage + "pixels", "FILE_READ", "external")
         wrap(fits, "raw = _native_pixels(", stage + "native", "DATA_CONVERT")
         wrap(fits, "return pixels.byteswap(", stage + "native.swap", "DATA_CONVERT", "external")
         wrap(matrix, "hwc = raw", stage + "layout", "DATA_LAYOUT", "atomic")
         wrap(matrix, "matrix = np.ascontiguousarray", stage + "bhwc", "DATA_LAYOUT", "external")
         wrap(matrix, "_write_npy(output", stage + "save", "SERIALIZATION", "expanded")
-        wrap(staging, "written = self._stream.write", stage + "save.write", "FILE_WRITE", "external", ", io_bytes=len(value)")
-        wrap(staging, "os.fsync(stream", stage + "sync", "FILE_SYNC", "external")
+        wrap(staging, "written_chunk_bytes = super().write", stage + "save.write", "FILE_WRITE", "external", ", io_bytes=chunk_size_bytes")
+        wrap(staging, "os.fsync(bounded_stage_stream", stage + "sync", "FILE_SYNC", "external")
     if "background.complete" in expanded:
         wrap(commit, "with runtime.database.open_write_transaction()", "background.complete.transaction", "DB_TRANSACTION", index=-1)
         wrap(commit, "_release_operation_uploads(runtime", "background.complete.release", "FILE_MANAGEMENT", index=-1)
@@ -228,7 +233,7 @@ def install(plugin, work):
             output = output.replace(call, "_perf_chunks(" + call + ")") + "from import_probes import chunks as _perf_chunks\n"
         if file.name == "media.py" and "upload.stream.dispatch" in expanded:
             output = (
-                output.replace("partial(writer.write, chunk)", "partial(_perf_worker, writer, chunk)")
+                output.replace("partial(writer.write_upload_chunk, chunk)", "partial(_perf_worker, writer, chunk)")
                 + "from import_probes import worker as _perf_worker\n"
             )
         compile(output, str(file), "exec")

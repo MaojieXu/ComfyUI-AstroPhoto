@@ -17,7 +17,7 @@
 
 ## 按模块运行
 
-从仓库根运行。数据库模块声明 DATABASE_BENCHMARK_SCENARIOS，其他模块声明 SCENARIOS。先列出 ID、规模及模式，再选择单项。省略 `--scenario` 会执行该模块的所有场景，包括可能需要额外授权的浏览器或宿主。
+从仓库根运行。数据库和存储分别声明 DATABASE_BENCHMARK_SCENARIOS 和 STORAGE_BENCHMARK_SCENARIOS，其他模块声明 SCENARIOS。先列出 ID、规模及模式，再选择单项。省略 `--scenario` 会执行该模块的所有场景，包括可能需要额外授权的浏览器或宿主。
 
 ```powershell
 uv run --no-sync python -m pytest tests/performance/check_entrypoints.py tests/performance/support/check_measurement.py tests/unit/storage/test_import_transaction_audit.py -q
@@ -26,10 +26,10 @@ uv run --no-sync python -m tests.performance run database.business --scenario da
 uv run --no-sync python -m tests.performance compare $baselineJson $candidateJson
 ```
 
-独立入口包括 [MCP Token](mcp/README.md#token-基准)、[视频阶段与内存](storage/ser_import.py)及[事务离线审计](storage/import_transaction_audit.py)。视频需可用的 FFmpeg，以下命令使用新输出文件。
+独立入口包括 [MCP Token](mcp/README.md#token-基准)、[视频阶段与内存](storage/ser_import.py)及[事务离线审计](storage/import_transaction_audit.py)。审计读取已有的 Profiler `*.trace.json`，按 PostgreSQL 写事务跨度核对覆盖情况。输入目录只能含一份跟踪文件。视频需可用的 FFmpeg，以下命令使用新输出文件。
 
 ```powershell
-uv run --no-sync python -m tests.performance.storage.import_transaction_audit $timelineCsv
+uv run --no-sync python -m tests.performance.storage.import_transaction_audit $traceJson
 uv run --no-sync python -m tests.performance.storage.ser_import --cases small --output .artifact/performance/video.json
 uv run --no-sync python -m tests.performance.storage.ser_report .artifact/performance/video.json
 ```

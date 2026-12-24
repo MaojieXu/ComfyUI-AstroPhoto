@@ -13,7 +13,7 @@ from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.assets import preview
 from astrophoto.services.media.preview import render_preview
-from astrophoto.storage.media.reading import inspect
+from astrophoto.storage.media.reading import read_managed_file_identity
 
 
 @pytest.mark.parametrize(("channels", "expected_channels"), [(1, 1), (2, 1), (3, 3), (4, 3)])
@@ -76,20 +76,25 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
 
     async def exercise():
         async with application(tmp_path) as app, client_for(*build_routes(app), runtime=app.runtime) as http:
-            with app.storage.acquire() as binding:
-                service = binding.services.preview
+            with app.storage.acquire_library_service_binding() as binding:
+                service = binding.active_library_services.preview
                 db, files = service.database, service.files
                 aid, fid, version = create_asset_file(db, files)
-                path = files.asset_directory("image", "Source") / "source.fit"
+                path = files.resolve_asset_directory("image", "Source") / "source.fit"
                 fits.writeto(path, np.arange(4096, dtype=np.uint16).reshape(64, 64), overwrite=True)
-                identity = inspect(files, files.asset_relative_key("image", "Source", "source.fit"))
+                identity = read_managed_file_identity(files, files.build_asset_relative_key("image", "Source", "source.fit"))
                 with db.open_write_transaction() as tx:
                     row = tx.database_write_session.get(ManagedFileRecord, fid)
-                    row.managed_file_registered_fingerprint = identity.as_json()
-                    row.managed_file_size_bytes = identity.size_bytes
+                    row.managed_file_registered_fingerprint = identity.encode_file_identity()
+                    row.managed_file_size_bytes = identity.media_size_bytes
                 with path.open("rb") as stream:
                     expected = render_preview(stream, RuntimePreviewSettings())
-                headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+                headers = {
+                    **LOCAL,
+                    "Sec-Fetch-Site": "same-origin",
+                    RUNTIME: app.runtime.runtime_id,
+                    INSTANCE: app.storage.library_instance_identifier,
+                }
                 base = f"{BASE}/assets/{aid}/preview"
                 url = base + f"?expected_version={version}"
 
@@ -105,7 +110,7 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
 
                 first, second = await asyncio.gather(read(), read())
                 assert first == second == expected.data and len(calls) == 1
-                assert inspect(files, files.asset_relative_key("image", "Source", "source.fit")) == identity
+                assert read_managed_file_identity(files, files.build_asset_relative_key("image", "Source", "source.fit")) == identity
                 for suffix, code in [
                     ("", 422),
                     ("?expected_version=2", 409),
@@ -125,19 +130,24 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
 def test_asset_preview_http_returns_interleaved_rgb(tmp_path):
     async def exercise():
         async with application(tmp_path) as app, client_for(*build_routes(app), runtime=app.runtime) as http:
-            with app.storage.acquire() as binding:
-                service = binding.services.preview
+            with app.storage.acquire_library_service_binding() as binding:
+                service = binding.active_library_services.preview
                 db, files = service.database, service.files
                 aid, fid, version = create_asset_file(db, files, name="Color")
-                path = files.asset_directory("image", "Color") / "source.fit"
+                path = files.resolve_asset_directory("image", "Color") / "source.fit"
                 rgb = np.stack([np.full((2, 3), level, dtype=np.uint16) for level in (10, 100, 200)])
                 fits.writeto(path, rgb, overwrite=True)
-                identity = inspect(files, files.asset_relative_key("image", "Color", "source.fit"))
+                identity = read_managed_file_identity(files, files.build_asset_relative_key("image", "Color", "source.fit"))
                 with db.open_write_transaction() as tx:
                     row = tx.database_write_session.get(ManagedFileRecord, fid)
-                    row.managed_file_registered_fingerprint = identity.as_json()
-                    row.managed_file_size_bytes = identity.size_bytes
-                headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+                    row.managed_file_registered_fingerprint = identity.encode_file_identity()
+                    row.managed_file_size_bytes = identity.media_size_bytes
+                headers = {
+                    **LOCAL,
+                    "Sec-Fetch-Site": "same-origin",
+                    RUNTIME: app.runtime.runtime_id,
+                    INSTANCE: app.storage.library_instance_identifier,
+                }
                 async with http.get(f"{BASE}/assets/{aid}/preview?expected_version={version}", headers=headers) as res:
                     assert res.status == 200, await res.text()
                     assert res.content_type == "application/octet-stream"

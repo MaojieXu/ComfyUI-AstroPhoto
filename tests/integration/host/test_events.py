@@ -28,10 +28,10 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
 
     async def exercise():
         await app.start()
-        with app.storage.acquire() as binding:
+        with app.storage.acquire_library_service_binding() as binding:
             with pytest.raises(RuntimeError, match="rollback"):
-                binding.services.set("aborted", 1, before_commit=rollback)
-            assert binding.services.get() == Record(value="before", row_version=1)
+                binding.active_library_services.set("aborted", 1, before_commit=rollback)
+            assert binding.active_library_services.get() == Record(value="before", row_version=1)
         assert not events
         entered, release = Event(), Event()
 
@@ -40,8 +40,8 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
             assert release.wait(5)
 
         def write():
-            with app.storage.acquire() as current:
-                return current.services.set("committed", 1, before_commit=pause)
+            with app.storage.acquire_library_service_binding() as current:
+                return current.active_library_services.set("committed", 1, before_commit=pause)
 
         writer = asyncio.create_task(asyncio.to_thread(write))
         try:
@@ -56,13 +56,17 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
         reopened = Application(settings, trusted_local=True, services=Probe, publish_change=send)
         await reopened.start()
         try:
-            with reopened.storage.acquire() as current:
-                assert current.services.get() == committed == Record(value="committed", row_version=2)
-                current.services.set("fresh", 2)
+            with reopened.storage.acquire_library_service_binding() as current:
+                assert current.active_library_services.get() == committed == Record(value="committed", row_version=2)
+                current.active_library_services.set("fresh", 2)
                 assert events == [
                     (
                         "astrophoto.resources.changed",
-                        {"runtime_id": reopened.runtime.runtime_id, "instance_id": current.instance_id, "scope": "equipment"},
+                        {
+                            "runtime_id": reopened.runtime.runtime_id,
+                            "instance_id": current.library_instance_identifier,
+                            "scope": "equipment",
+                        },
                     )
                 ]
         finally:

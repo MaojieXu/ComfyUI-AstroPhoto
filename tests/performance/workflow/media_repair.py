@@ -72,8 +72,8 @@ def run(context: ScenarioContext) -> None:
                     phases: dict[str, int | float] = {}
                     if label == "asset-rename":
                         new_name = f"Renamed {index} {source.stem}"
-                        old_directory = media.runtime.files.asset_directory("image", media.runtime.assets.get(asset_id).name)
-                        new_directory = media.runtime.files.asset_directory("image", new_name)
+                        old_directory = media.runtime.files.resolve_asset_directory("image", media.runtime.assets.get(asset_id).name)
+                        new_directory = media.runtime.files.resolve_asset_directory("image", new_name)
 
                         def operation(*, asset_id=asset_id, media=media, new_name=new_name, trial=trial, version=version):
                             """Run the media repair operation with the current case's inputs."""
@@ -108,8 +108,8 @@ def run(context: ScenarioContext) -> None:
                             metrics=phases,
                         )
                     else:
-                        managed_path = media.runtime.files.managed_path(
-                            media.runtime.files.asset_relative_key(
+                        managed_path = media.runtime.files.resolve_managed_file_path(
+                            media.runtime.files.build_asset_relative_key(
                                 "image",
                                 media.runtime.assets.get(asset_id).name,
                                 stored_filename,

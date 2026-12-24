@@ -1,4 +1,4 @@
-"""Publish verified files and whole asset directories without overwriting existing entries."""
+"""Publish verified media files and complete asset directories without replacement."""
 
 from __future__ import annotations
 
@@ -7,230 +7,291 @@ from dataclasses import dataclass
 
 from ...core.filesystem.paths import resolve_checked_path, validate_storage_filename
 from ...domain.assets import AssetMediaType
-from .directories import rename_directory_verified
+from .directories import remove_verified_stage_directory, rename_directory_verified
 from .identity import (
-    DirectoryIdentity,
-    FileIdentity,
-    FileManifest,
+    MediaDirectoryIdentity,
+    MediaFileIdentity,
+    MediaManifestSnapshot,
     assert_directory_identity,
-    directory_identity,
     list_directory_entries,
     move_owned_file,
-    regular_file,
-    unlink_owned_file,
-    verify_manifest,
+    read_media_directory_identity,
+    read_regular_file_stat,
+    verify_directory_manifest,
 )
-from .paths import ManagedMediaFiles, check_directory, key_parts, validate_index, validate_operation_id
-from .staging import StagedFile
+from .paths import ManagedMediaPaths, validate_media_directory, validate_operation_id, validate_operation_item_index
+from .staging import StagedMediaFile
 
 
 @dataclass(frozen=True, slots=True)
-class PublishedFile:
-    relative_key: str
-    stored_filename: str
-    size_bytes: int
-    fingerprint: dict[str, int]
+class PublishedMediaFile:
+    """Record one managed media file published from an operation stage."""
+
+    published_relative_key: str
+    stored_media_filename: str
+    published_size_bytes: int
+    published_file_fingerprint: dict[str, int]
 
 
 @dataclass(frozen=True, slots=True)
-class AssetDirectoryStage:
-    stage_key: str
-    media_type: AssetMediaType
-    asset_name: str
-    entries: FileManifest
-    directory_identity: DirectoryIdentity
+class StagedAssetDirectoryRecord:
+    """Describe an unpublished asset directory owned by one operation."""
+
+    directory_stage_key: str
+    asset_media_type: AssetMediaType
+    media_asset_name: str
+    staged_file_entries: MediaManifestSnapshot
+    stage_directory_identity: MediaDirectoryIdentity
 
 
 @dataclass(frozen=True, slots=True)
-class PublishedAssetDirectory:
-    relative_key: str
-    stage_key: str
-    media_type: AssetMediaType
-    asset_name: str
-    entries: FileManifest
-    directory_identity: DirectoryIdentity
+class PublishedAssetDirectoryRecord:
+    """Record one managed asset directory published as a verified unit."""
+
+    published_relative_key: str
+    source_stage_key: str
+    asset_media_type: AssetMediaType
+    media_asset_name: str
+    published_file_entries: MediaManifestSnapshot
+    published_directory_identity: MediaDirectoryIdentity
 
 
-def publish(
-    paths: ManagedMediaFiles,
-    staged: StagedFile,
+def publish_staged_file(
+    managed_media_files: ManagedMediaPaths,
+    staged_media_file: StagedMediaFile,
     *,
-    media_type: AssetMediaType,
-    asset_name: str,
-    stored_filename: str,
-    create_asset_directory: bool = False,
-) -> PublishedFile:
-    """Atomically publish a verified stage file without replacing an existing asset."""
-    source = paths.staging_path(staged.relative_key)
-    destination = paths.asset_directory(media_type, asset_name) / validate_storage_filename(stored_filename)
-    if create_asset_directory:
-        paths.ensure_directory(destination.parent)
+    asset_media_type: AssetMediaType,
+    media_asset_name: str,
+    stored_media_filename: str,
+    should_create_asset_directory: bool = False,
+) -> PublishedMediaFile:
+    """Publish one verified stage file atomically without replacing existing files.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_media_file: Operation-owned file stage to publish.
+        asset_media_type: Media type of the target asset directory.
+        media_asset_name: Registered target asset directory name.
+        stored_media_filename: Validated filename in the target asset directory.
+        should_create_asset_directory: Whether to create the missing asset directory.
+
+    Returns:
+        Record identifying the published managed file.
+    """
+    stage_source_path = managed_media_files.resolve_operation_stage_path(staged_media_file.storage_relative_key)
+    asset_destination_directory = managed_media_files.resolve_asset_directory(asset_media_type, media_asset_name)
+    asset_destination_path = asset_destination_directory / validate_storage_filename(stored_media_filename)
+    if should_create_asset_directory:
+        managed_media_files.ensure_media_directory(asset_destination_directory)
     else:
-        check_directory(destination.parent)
-    if destination.exists():
-        regular_file(destination, single_link=True)
-        raise FileExistsError(destination.name)
-    final_identity = FileIdentity(**staged.fingerprint)
-    if final_identity.size_bytes != staged.size_bytes:
+        validate_media_directory(asset_destination_directory)
+    if asset_destination_path.exists():
+        read_regular_file_stat(asset_destination_path, is_single_link_required=True)
+        raise FileExistsError(asset_destination_path.name)
+    final_file_identity = MediaFileIdentity.decode_file_identity(staged_media_file.staged_file_fingerprint)
+    if final_file_identity.media_size_bytes != staged_media_file.media_size_bytes:
         raise ValueError("Staged size changed before publication")
-    move_owned_file(source, destination, final_identity)
-    return PublishedFile(
-        paths.relative_key(destination),
-        destination.name,
-        final_identity.size_bytes,
-        final_identity.as_json(),
+    move_owned_file(stage_source_path, asset_destination_path, final_file_identity)
+    return PublishedMediaFile(
+        managed_media_files.build_storage_relative_key(asset_destination_path),
+        asset_destination_path.name,
+        final_file_identity.media_size_bytes,
+        final_file_identity.encode_file_identity(),
     )
 
 
 def create_asset_stage(
-    paths: ManagedMediaFiles,
-    operation_id: int,
-    unit_index: int,
-    media_type: AssetMediaType,
-    asset_name: str,
+    managed_media_files: ManagedMediaPaths,
+    media_operation_id: int,
+    asset_unit_index: int,
+    asset_media_type: AssetMediaType,
+    media_asset_name: str,
     *,
-    stage_key: str | None = None,
-    parent_ready: bool = False,
-) -> AssetDirectoryStage:
-    validate_operation_id(operation_id)
-    validate_index(unit_index)
-    validate_storage_filename(asset_name)
-    if not parent_ready:
-        paths.ensure_directory(paths.root_path("runtime", "staging", "operations", str(operation_id)))
-    stage_key = stage_key or paths.new_asset_stage_key(operation_id, unit_index)
-    parts = key_parts(stage_key)
-    if (
-        len(parts) != 5
-        or parts[:3] != ("runtime", "staging", "operations")
-        or parts[3] != str(operation_id)
-        or not parts[4].startswith(f"asset-{unit_index}-")
+    requested_stage_key: str | None = None,
+    is_parent_ready: bool = False,
+) -> StagedAssetDirectoryRecord:
+    """Create one exclusive operation-owned directory for an Asset unit.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        media_operation_id: Positive identifier owning the operation stage.
+        asset_unit_index: Non-negative unit index within the operation.
+        asset_media_type: Media type of the Asset being staged.
+        media_asset_name: Validated Asset directory name.
+        requested_stage_key: Optional preallocated operation stage key.
+        is_parent_ready: Whether the operation staging parent already exists.
+
+    Returns:
+        Empty staged Asset directory with its persisted identity.
+    """
+    validate_storage_filename(media_asset_name)
+    if requested_stage_key is not None:
+        validate_operation_id(media_operation_id)
+        validate_operation_item_index(asset_unit_index)
+    resolved_stage_key = requested_stage_key or managed_media_files.allocate_asset_stage_key(media_operation_id, asset_unit_index)
+    staged_directory_path = managed_media_files.resolve_asset_stage_path(resolved_stage_key)
+    if staged_directory_path.parent.name != str(media_operation_id) or not staged_directory_path.name.startswith(
+        f"asset-{asset_unit_index}-"
     ):
         raise ValueError("Asset stage belongs to another operation item")
-    directory = paths.asset_stage_path(stage_key)
-    directory.mkdir()
-    identity = directory_identity(directory)
-    return AssetDirectoryStage(stage_key, media_type, asset_name, (), identity)
+    if not is_parent_ready:
+        managed_media_files.ensure_media_directory(staged_directory_path.parent)
+    staged_directory_path.mkdir()
+    created_directory_identity = read_media_directory_identity(staged_directory_path)
+    return StagedAssetDirectoryRecord(
+        resolved_stage_key,
+        asset_media_type,
+        media_asset_name,
+        (),
+        created_directory_identity,
+    )
 
 
 def add_staged_file(
-    paths: ManagedMediaFiles,
-    stage: AssetDirectoryStage,
-    staged: StagedFile,
-    stored_filename: str,
-) -> AssetDirectoryStage:
-    directory = paths.asset_stage_path(stage.stage_key)
-    assert_directory_identity(directory, stage.directory_identity)
+    managed_media_files: ManagedMediaPaths,
+    asset_directory_stage: StagedAssetDirectoryRecord,
+    staged_media_file: StagedMediaFile,
+    stored_media_filename: str,
+) -> StagedAssetDirectoryRecord:
+    """Add one verified stage file to an unpublished Asset directory.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        asset_directory_stage: Operation-owned staged Asset directory receiving the file.
+        staged_media_file: Verified operation stage file to move into the directory.
+        stored_media_filename: Validated filename within the staged directory.
+
+    Returns:
+        Updated staged Asset directory manifest.
+    """
+    staged_directory_path = managed_media_files.resolve_asset_stage_path(asset_directory_stage.directory_stage_key)
+    assert_directory_identity(staged_directory_path, asset_directory_stage.stage_directory_identity)
     # The complete directory manifest is checked before atomic publication.
-    source = paths.staging_path(staged.relative_key)
-    identity = FileIdentity(**staged.fingerprint)
-    target = resolve_checked_path(directory / validate_storage_filename(stored_filename))
-    if target.exists():
-        regular_file(target, single_link=True)
-        raise FileExistsError(target.name)
-    entries = dict(stage.entries)
-    if any(name.casefold() == target.name.casefold() for name in entries):
-        raise FileExistsError(target.name)
-    move_owned_file(source, target, identity)
-    entries[target.name] = identity
-    return AssetDirectoryStage(
-        stage.stage_key, stage.media_type, stage.asset_name, tuple(sorted(entries.items())), stage.directory_identity
+    stage_source_path = managed_media_files.resolve_operation_stage_path(staged_media_file.storage_relative_key)
+    moved_file_identity = MediaFileIdentity.decode_file_identity(staged_media_file.staged_file_fingerprint)
+    staged_entry_path = resolve_checked_path(staged_directory_path / validate_storage_filename(stored_media_filename))
+    if staged_entry_path.exists():
+        read_regular_file_stat(staged_entry_path, is_single_link_required=True)
+        raise FileExistsError(staged_entry_path.name)
+    current_file_entries = dict(asset_directory_stage.staged_file_entries)
+    if any(existing_media_filename.casefold() == staged_entry_path.name.casefold() for existing_media_filename in current_file_entries):
+        raise FileExistsError(staged_entry_path.name)
+    move_owned_file(stage_source_path, staged_entry_path, moved_file_identity)
+    current_file_entries[staged_entry_path.name] = moved_file_identity
+    return StagedAssetDirectoryRecord(
+        asset_directory_stage.directory_stage_key,
+        asset_directory_stage.asset_media_type,
+        asset_directory_stage.media_asset_name,
+        tuple(sorted(current_file_entries.items())),
+        asset_directory_stage.stage_directory_identity,
     )
-
-
-def verify_asset_stage(
-    paths: ManagedMediaFiles,
-    stage: AssetDirectoryStage,
-    expected_entries: Mapping[str, FileIdentity],
-) -> AssetDirectoryStage:
-    directory = paths.asset_stage_path(stage.stage_key)
-    verify_manifest(directory, expected_entries, expected_identity=stage.directory_identity)
-    manifest = tuple(sorted(expected_entries.items()))
-    if dict(stage.entries) != dict(manifest):
-        raise ValueError("Asset stage manifest changed")
-    return AssetDirectoryStage(stage.stage_key, stage.media_type, stage.asset_name, manifest, stage.directory_identity)
 
 
 def publish_asset_stage(
-    paths: ManagedMediaFiles,
-    stage: AssetDirectoryStage,
-    expected_entries: Mapping[str, FileIdentity],
+    managed_media_files: ManagedMediaPaths,
+    asset_directory_stage: StagedAssetDirectoryRecord,
+    expected_file_entry_map: Mapping[str, MediaFileIdentity],
     *,
-    parent_ready: bool = False,
-) -> PublishedAssetDirectory:
-    source = paths.asset_stage_path(stage.stage_key)
-    if dict(stage.entries) != expected_entries:
+    is_parent_ready: bool = False,
+) -> PublishedAssetDirectoryRecord:
+    """Publish one complete verified Asset directory without overwriting another.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        asset_directory_stage: Complete operation-owned staged Asset directory.
+        expected_file_entry_map: Expected filename-to-identity manifest for the directory.
+        is_parent_ready: Whether the Asset parent directory already exists.
+
+    Returns:
+        Record identifying the published managed Asset directory.
+    """
+    stage_source_path = managed_media_files.resolve_asset_stage_path(asset_directory_stage.directory_stage_key)
+    if dict(asset_directory_stage.staged_file_entries) != expected_file_entry_map:
         raise ValueError("Asset stage manifest changed")
-    destination = paths.asset_directory(stage.media_type, stage.asset_name)
-    if not parent_ready:
-        paths.ensure_directory(destination.parent)
-    if destination.exists():
-        check_directory(destination)
-        raise FileExistsError(destination.name)
-    rename_directory_verified(source, destination, stage.directory_identity, expected_entries)
-    return PublishedAssetDirectory(
-        paths.relative_key(destination),
-        stage.stage_key,
-        stage.media_type,
-        stage.asset_name,
-        stage.entries,
-        stage.directory_identity,
+    asset_destination_path = managed_media_files.resolve_asset_directory(
+        asset_directory_stage.asset_media_type,
+        asset_directory_stage.media_asset_name,
+    )
+    if not is_parent_ready:
+        managed_media_files.ensure_media_directory(asset_destination_path.parent)
+    if asset_destination_path.exists():
+        validate_media_directory(asset_destination_path)
+        raise FileExistsError(asset_destination_path.name)
+    rename_directory_verified(
+        stage_source_path,
+        asset_destination_path,
+        asset_directory_stage.stage_directory_identity,
+        expected_file_entry_map,
+    )
+    return PublishedAssetDirectoryRecord(
+        managed_media_files.build_storage_relative_key(asset_destination_path),
+        asset_directory_stage.directory_stage_key,
+        asset_directory_stage.asset_media_type,
+        asset_directory_stage.media_asset_name,
+        asset_directory_stage.staged_file_entries,
+        asset_directory_stage.stage_directory_identity,
     )
 
 
-def discard_asset_stage(
-    paths: ManagedMediaFiles,
-    stage: AssetDirectoryStage,
-    expected_entries: Mapping[str, FileIdentity],
+def remove_asset_stage(
+    managed_media_files: ManagedMediaPaths,
+    asset_directory_stage: StagedAssetDirectoryRecord,
+    expected_file_entry_map: Mapping[str, MediaFileIdentity],
 ) -> int:
-    """Remove an unpublished operation-owned directory only after exact manifest verification."""
-    directory = paths.asset_stage_path(stage.stage_key)
-    verify_manifest(directory, expected_entries, expected_identity=stage.directory_identity)
-    total = 0
-    for name, identity in expected_entries.items():
-        path = resolve_checked_path(directory / validate_storage_filename(name))
-        total += identity.size_bytes
-        unlink_owned_file(path, identity)
-    directory.rmdir()
-    paths.remove_empty_operation_directories(directory.parent)
-    return total
+    """Remove one complete unpublished Asset directory after exact verification.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        asset_directory_stage: Operation-owned staged Asset directory to remove.
+        expected_file_entry_map: Exact filename-to-identity manifest for the directory.
+
+    Returns:
+        Total byte count released from the staged directory.
+    """
+    staged_directory_path = managed_media_files.resolve_asset_stage_path(asset_directory_stage.directory_stage_key)
+    verify_directory_manifest(
+        staged_directory_path,
+        expected_file_entry_map,
+        expected_directory_identity=asset_directory_stage.stage_directory_identity,
+    )
+    return remove_verified_stage_directory(managed_media_files, staged_directory_path, expected_file_entry_map)
 
 
-def discard_interrupted_asset_stage(
-    paths: ManagedMediaFiles,
-    stage_key: str,
-    expected_entries: Mapping[str, FileIdentity],
+def remove_interrupted_asset_stage(
+    managed_media_files: ManagedMediaPaths,
+    staged_asset_key: str,
+    expected_file_entry_map: Mapping[str, MediaFileIdentity],
     *,
-    directory_identity: DirectoryIdentity | None,
+    expected_directory_identity: MediaDirectoryIdentity | None,
 ) -> int:
-    """Remove only planned, identity-verified files in an unpublished operation stage."""
-    directory = paths.asset_stage_path(stage_key)
-    if directory_identity is None:
-        check_directory(directory)
-        actual = list_directory_entries(directory)
-        if actual:
+    """Remove only planned, identity-verified files from an interrupted Asset stage.
+
+    Args:
+        managed_media_files: Managed media paths for the verified storage root.
+        staged_asset_key: Persisted operation-owned Asset directory stage key.
+        expected_file_entry_map: Planned filename-to-identity manifest for the stage.
+        expected_directory_identity: Persisted stage identity, or None when not recorded.
+
+    Returns:
+        Total byte count released from the staged directory.
+    """
+    staged_directory_path = managed_media_files.resolve_asset_stage_path(staged_asset_key)
+    if expected_directory_identity is None:
+        observed_directory_entries = list_directory_entries(staged_directory_path)
+        if observed_directory_entries:
             raise ValueError("Unidentified Asset stage is not empty")
-        directory.rmdir()
-        paths.remove_empty_operation_directories(directory.parent)
+        staged_directory_path.rmdir()
+        managed_media_files.remove_empty_parent_directories(staged_directory_path.parent, is_operation_stage=True)
         return 0
-    assert_directory_identity(directory, directory_identity)
-    actual = dict(list_directory_entries(directory))
-    if not actual.keys() <= expected_entries.keys() or any(actual[name] != expected_entries[name] for name in actual):
+    observed_file_entries = dict(
+        list_directory_entries(
+            staged_directory_path,
+            expected_directory_identity=expected_directory_identity,
+        )
+    )
+    if not observed_file_entries.keys() <= expected_file_entry_map.keys() or any(
+        observed_file_entries[stored_media_filename] != expected_file_entry_map[stored_media_filename]
+        for stored_media_filename in observed_file_entries
+    ):
         raise ValueError("Unpublished Asset stage contains an unknown file")
-    total = 0
-    for name, identity in actual.items():
-        path = resolve_checked_path(directory / validate_storage_filename(name))
-        total += identity.size_bytes
-        unlink_owned_file(path, identity)
-    directory.rmdir()
-    paths.remove_empty_operation_directories(directory.parent)
-    return total
-
-
-def restore_published_asset(paths: ManagedMediaFiles, published: PublishedAssetDirectory) -> None:
-    source = paths.asset_directory(published.media_type, published.asset_name)
-    destination = paths.asset_stage_path(published.stage_key)
-    if destination.exists():
-        check_directory(destination)
-        raise FileExistsError(destination.name)
-    paths.ensure_directory(destination.parent)
-    rename_directory_verified(source, destination, published.directory_identity, dict(published.entries))
+    return remove_verified_stage_directory(managed_media_files, staged_directory_path, observed_file_entries)

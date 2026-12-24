@@ -56,7 +56,7 @@ def _prepared_assets(root: Path, sources: list[Path]):
                 .order_by(ManagedFileRecord.managed_file_position)
                 .limit(1)
             )
-            relative = media.runtime.files.asset_relative_key(
+            relative = media.runtime.files.build_asset_relative_key(
                 "image",
                 detail.name,
                 session.scalar(
@@ -71,7 +71,7 @@ def _prepared_assets(root: Path, sources: list[Path]):
                     "asset_id": detail.id,
                     "version": detail.row_version,
                     "file_id": int(file_id),
-                    "path": media.runtime.files.managed_path(relative),
+                    "path": media.runtime.files.resolve_managed_file_path(relative),
                 }
             )
     return media, assets

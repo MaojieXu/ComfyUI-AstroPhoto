@@ -1,175 +1,494 @@
-"""Unit tests for the offline import write-transaction auditor."""
+"""Unit tests for the offline Profiler transaction audit."""
 
 from __future__ import annotations
 
+import io
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 
-from tests.performance.storage.import_transaction_audit import Event, analyze_events, audit_transaction
+from tests.performance.storage.import_transaction_audit import (
+    TraceAuditEvent,
+    evaluate_trace_events,
+    inspect_transaction_coverage,
+    load_trace_document,
+    run_audit_command,
+)
 
 
-def event(
-    event_id: str,
-    name: str,
-    start: int,
-    end: int,
+def build_trace_event(
+    trace_event_id: str,
+    trace_event_name: str,
+    start_time_ns: int,
+    end_time_ns: int,
     *,
-    type: str = "DB_READ",
-    tid: str = "1",
-    parent_id: str = "",
-    location: str = "src/test.py:1",
-) -> Event:
-    """Build one event on a chosen thread of a single simulated process."""
-    return Event(
-        epoch="001",
-        flow="fits_to_visible_row",
-        id=event_id,
-        parent_id=parent_id,
-        start_ns=start,
-        end_ns=end,
-        type=type,
-        stage="publish",
-        module="test",
-        name=name,
-        location=location,
-        pid="10",
-        tid=tid,
-        lane="sync",
+    trace_event_category: str = "db",
+    numeric_span_id: int | None = None,
+    parent_span_id: int | None = None,
+    runtime_process_id: int = 10,
+    runtime_thread_id: int = 1,
+    runtime_task_name: str = "",
+    sql_operation_name: str = "",
+    sql_statement_fingerprint: str = "",
+    transaction_role_name: str = "",
+    event_failure_message: str | None = None,
+) -> TraceAuditEvent:
+    """Build one trace span event with defaults for isolated audit tests.
+
+    Args:
+        trace_event_id: Stable string identifier stored in trace args.
+        trace_event_name: Public Profiler span name.
+        start_time_ns: Inclusive event start timestamp in nanoseconds.
+        end_time_ns: Exclusive event end timestamp in nanoseconds.
+        trace_event_category: Profiler span category.
+        numeric_span_id: Optional numeric span identity used for parenting.
+        parent_span_id: Optional numeric parent span identity.
+        runtime_process_id: Process identity recorded by the collector.
+        runtime_thread_id: Thread identity recorded by the collector.
+        runtime_task_name: Optional logical task identity within the thread.
+        sql_operation_name: SQL action collected for a database span.
+        sql_statement_fingerprint: Normalized SQL fingerprint without bound values.
+        transaction_role_name: Public collector transaction role for SQL spans.
+        event_failure_message: Collected error text when the span failed.
+
+    Returns:
+        A span event ready for offline transaction audit tests.
+    """
+    resolved_span_id = int(trace_event_id.removeprefix("S")) if numeric_span_id is None else numeric_span_id
+    return TraceAuditEvent(
+        event_span_id=trace_event_id,
+        numeric_span_id=resolved_span_id,
+        parent_span_id=parent_span_id,
+        trace_event_name=trace_event_name,
+        trace_event_category=trace_event_category,
+        runtime_process_id=runtime_process_id,
+        runtime_thread_id=runtime_thread_id,
+        runtime_task_name=runtime_task_name,
+        event_start_time_ns=start_time_ns,
+        event_end_time_ns=end_time_ns,
+        sql_operation_name=sql_operation_name,
+        sql_statement_fingerprint=sql_statement_fingerprint,
+        transaction_role_name=transaction_role_name,
+        event_failure_message=event_failure_message,
     )
 
 
-class ImportTransactionAuditTests(unittest.TestCase):
-    """Check transaction coverage and prevent double counting concurrent spans."""
+class ImportTransactionAuditRunner(unittest.TestCase):
+    """Check transaction coverage, classification, parsing, and offline output."""
 
-    def test_empty_children_produces_full_unmeasured_window(self) -> None:
-        enter = event("E1", "accept_context_enter", 0, 5, type="DB_TRANSACTION")
-        exit_ = event("E2", "accept_context_exit", 10, 15, type="DB_TRANSACTION")
-        audit = audit_transaction(enter, exit_, [enter, exit_], kind="write")
+    def test_empty_transaction_reports_full_unmeasured_window(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction.write", 0, 15)
 
-        self.assertEqual(audit.coverage, ())
-        self.assertEqual([(gap.start_ns, gap.end_ns) for gap in audit.gaps], [(0, 15)])
-        self.assertEqual(audit.gaps[0].relation, "no-sql-measured")
-        self.assertEqual(audit.covered_ns, 0)
-        self.assertEqual(audit.uncovered_ns, 15)
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [transaction_root_event],
+        )
 
-    def test_foreign_thread_event_is_not_subtracted(self) -> None:
-        enter = event("E1", "write_context_enter", 0, 2, type="DB_TRANSACTION")
-        exit_ = event("E2", "write_context_exit", 12, 15, type="DB_TRANSACTION")
-        own = event("E3", "own_sql", 5, 7, tid="1")
-        foreign = event("E4", "foreign_sql", 3, 10, tid="2")
-        audit = audit_transaction(enter, exit_, [enter, exit_, own, foreign], kind="write")
-
-        self.assertEqual(audit.coverage, ((5, 7),))
+        self.assertEqual(transaction_audit_result.measured_coverage_ranges, ())
         self.assertEqual(
-            [(gap.start_ns, gap.end_ns) for gap in audit.gaps],
+            [
+                (unmeasured_gap_record.gap_start_time_ns, unmeasured_gap_record.gap_end_time_ns)
+                for unmeasured_gap_record in transaction_audit_result.unmeasured_gap_records
+            ],
+            [(0, 15)],
+        )
+        self.assertEqual(
+            transaction_audit_result.unmeasured_gap_records[0].gap_relation_name,
+            "no-sql-measured",
+        )
+        self.assertEqual(
+            transaction_audit_result.unmeasured_gap_records[0].gap_container_kind,
+            "top-level",
+        )
+        self.assertEqual(transaction_audit_result.measured_coverage_ns, 0)
+        self.assertEqual(transaction_audit_result.unmeasured_duration_ns, 15)
+
+    def test_foreign_thread_event_preserves_own_coverage(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction.write", 0, 15)
+        own_thread_event = build_trace_event(
+            "S2",
+            "db.sql",
+            5,
+            7,
+            sql_operation_name="SELECT",
+        )
+        foreign_thread_event = build_trace_event(
+            "S3",
+            "db.sql",
+            3,
+            10,
+            runtime_thread_id=2,
+            sql_operation_name="SELECT",
+        )
+
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [
+                transaction_root_event,
+                own_thread_event,
+                foreign_thread_event,
+            ],
+        )
+
+        self.assertEqual(transaction_audit_result.measured_coverage_ranges, ((5, 7),))
+        self.assertEqual(
+            [
+                (unmeasured_gap_record.gap_start_time_ns, unmeasured_gap_record.gap_end_time_ns)
+                for unmeasured_gap_record in transaction_audit_result.unmeasured_gap_records
+            ],
             [(0, 5), (7, 15)],
         )
-        self.assertEqual(audit.covered_ns, 2)
-        self.assertEqual(audit.uncovered_ns, 13)
+        self.assertEqual(transaction_audit_result.measured_coverage_ns, 2)
+        self.assertEqual(transaction_audit_result.unmeasured_duration_ns, 13)
 
-    def test_overlapping_children_are_unioned_once(self) -> None:
-        enter = event("E1", "write_context_enter", 0, 1, type="DB_TRANSACTION")
-        exit_ = event("E2", "write_context_exit", 99, 100, type="DB_TRANSACTION")
-        first = event("E3", "sql_a", 10, 40)
-        second = event("E4", "sql_b", 30, 60, type="DB_WRITE")
-        third = event("E5", "sql_c", 20, 50)
-        audit = audit_transaction(enter, exit_, [enter, exit_, first, second, third], kind="write")
+    def test_overlapping_terminal_spans_merge_once(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction.write", 0, 100)
+        first_span_event = build_trace_event("S2", "db.sql", 10, 40)
+        second_span_event = build_trace_event("S3", "db.sql", 30, 60)
+        third_span_event = build_trace_event("S4", "db.sql", 20, 50)
 
-        self.assertEqual(audit.coverage, ((10, 60),))
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [
+                transaction_root_event,
+                first_span_event,
+                second_span_event,
+                third_span_event,
+            ],
+        )
+
+        self.assertEqual(transaction_audit_result.measured_coverage_ranges, ((10, 60),))
         self.assertEqual(
-            [(gap.start_ns, gap.end_ns) for gap in audit.gaps],
+            [
+                (unmeasured_gap_record.gap_start_time_ns, unmeasured_gap_record.gap_end_time_ns)
+                for unmeasured_gap_record in transaction_audit_result.unmeasured_gap_records
+            ],
             [(0, 10), (60, 100)],
         )
-        self.assertEqual(audit.raw_terminal_ns, 90)
-        self.assertEqual(audit.covered_ns, 50)
-        self.assertEqual(audit.uncovered_ns, 50)
+        self.assertEqual(transaction_audit_result.raw_terminal_duration_ns, 90)
+        self.assertEqual(transaction_audit_result.measured_coverage_ns, 50)
+        self.assertEqual(transaction_audit_result.unmeasured_duration_ns, 50)
 
-    def test_nested_parent_is_not_subtracted_again(self) -> None:
-        enter = event("E1", "write_context_enter", 0, 2, type="DB_TRANSACTION")
-        exit_ = event("E2", "write_context_exit", 90, 100, type="DB_TRANSACTION")
-        parent = event("E3", "mark_phase", 5, 80, type="DB_WRITE", location="src/publish.py:397")
-        child = event(
-            "E4",
-            "SELECT_rows",
+    def test_nested_parent_span_keeps_residual(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction.write", 0, 100)
+        coarse_span_event = build_trace_event("S2", "db.orm_flush", 5, 80)
+        child_span_event = build_trace_event(
+            "S3",
+            "db.sql",
             20,
             60,
-            parent_id="E3",
-            location="src/repository.py:10",
+            parent_span_id=2,
         )
-        audit = audit_transaction(enter, exit_, [enter, exit_, parent, child], kind="write")
 
-        self.assertEqual(audit.coverage, ((20, 60),))
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [
+                transaction_root_event,
+                coarse_span_event,
+                child_span_event,
+            ],
+        )
+
+        self.assertEqual(transaction_audit_result.measured_coverage_ranges, ((20, 60),))
         self.assertEqual(
-            [(gap.start_ns, gap.end_ns) for gap in audit.gaps],
+            [
+                (unmeasured_gap_record.gap_start_time_ns, unmeasured_gap_record.gap_end_time_ns)
+                for unmeasured_gap_record in transaction_audit_result.unmeasured_gap_records
+            ],
             [(0, 20), (60, 100)],
         )
-        self.assertEqual(len(audit.residuals), 1)
-        self.assertEqual(audit.residuals[0].event.id, "E3")
-        self.assertEqual(audit.residuals[0].residual_ns, 35)
-        self.assertEqual(audit.residuals[0].intervals, ((5, 20), (60, 80)))
+        self.assertEqual(len(transaction_audit_result.coarse_span_residuals), 1)
+        span_residual_record = transaction_audit_result.coarse_span_residuals[0]
+        self.assertEqual(span_residual_record.coarse_span_event.event_span_id, "S2")
+        self.assertEqual(span_residual_record.span_residual_ns, 35)
+        self.assertEqual(span_residual_record.residual_span_ranges, ((5, 20), (60, 80)))
 
-    def test_gap_relations_and_boundary_containers(self) -> None:
-        enter = event("E1", "write_context_enter", 0, 20, type="DB_TRANSACTION")
-        exit_ = event("E2", "write_context_exit", 60, 100, type="DB_TRANSACTION")
-        first = event("E3", "BEGIN_immediate", 20, 30, type="DB_TRANSACTION")
-        second = event("E4", "UPDATE_rows", 50, 60, type="DB_WRITE")
-        audit = audit_transaction(enter, exit_, [enter, exit_, first, second], kind="write")
+    def test_gap_relation_and_container_use_nested_spans(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction.write", 0, 100)
+        coarse_span_event = build_trace_event("S2", "db.orm_flush", 15, 70)
+        first_sql_event = build_trace_event("S3", "db.sql", 20, 30)
+        second_sql_event = build_trace_event("S4", "db.sql", 50, 60)
+
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [
+                transaction_root_event,
+                coarse_span_event,
+                first_sql_event,
+                second_sql_event,
+            ],
+        )
 
         self.assertEqual(
             [
                 (
-                    gap.start_ns,
-                    gap.end_ns,
-                    gap.relation,
-                    gap.container_kind,
-                    gap.container_id,
+                    unmeasured_gap_record.gap_start_time_ns,
+                    unmeasured_gap_record.gap_end_time_ns,
+                    unmeasured_gap_record.gap_relation_name,
+                    unmeasured_gap_record.gap_container_kind,
+                    unmeasured_gap_record.gap_container_identifier,
                 )
-                for gap in audit.gaps
+                for unmeasured_gap_record in transaction_audit_result.unmeasured_gap_records
             ],
             [
-                (0, 20, "before-first-sql", "entry", "E1"),
-                (30, 50, "between-sql", "body/top-level", ""),
-                (60, 100, "tail-after-last-sql", "exit", "E2"),
+                (0, 20, "before-first-sql", "top-level", "S1"),
+                (30, 50, "between-sql", "inside:db.orm_flush", "S2"),
+                (60, 100, "tail-after-last-sql", "top-level", "S1"),
             ],
         )
 
-    def test_pairing_separates_write_and_read_contexts(self) -> None:
-        write_enter = event("W1", "accept_context_enter", 0, 1, type="DB_TRANSACTION")
-        write_begin = event(
-            "W2",
-            "BEGIN_immediate",
-            1,
-            2,
-            type="DB_TRANSACTION",
-            parent_id="W1",
+    def test_postgres_writer_lock_and_read_span_classify_kinds(self) -> None:
+        write_root_event = build_trace_event("S1", "db.transaction", 0, 30)
+        writer_lock_event = build_trace_event(
+            "S2",
+            "db.sql",
+            5,
+            10,
+            sql_operation_name="SELECT",
+            sql_statement_fingerprint="SELECT pg_advisory_xact_lock(?)",
         )
-        write_exit = event("W3", "accept_context_exit", 8, 10, type="DB_TRANSACTION")
-        read_enter = event("R1", "job_read_context_enter", 11, 12, type="DB_TRANSACTION")
-        read_begin = event(
-            "R2",
-            "BEGIN",
-            12,
-            13,
-            type="DB_TRANSACTION",
-            parent_id="R1",
+        read_root_event = build_trace_event("S3", "db.transaction.read", 40, 70)
+        read_sql_event = build_trace_event(
+            "S4",
+            "db.sql",
+            45,
+            50,
+            sql_operation_name="SELECT",
+            sql_statement_fingerprint="SELECT 1",
+            transaction_role_name="read",
         )
-        read_exit = event("R3", "job_read_context_exit", 14, 15, type="DB_TRANSACTION")
-        report = analyze_events(
+
+        trace_audit_result = evaluate_trace_events(
             [
-                write_enter,
-                write_begin,
-                write_exit,
-                read_enter,
-                read_begin,
-                read_exit,
+                write_root_event,
+                writer_lock_event,
+                read_root_event,
+                read_sql_event,
             ]
         )
 
-        self.assertEqual(len(report.transactions), 2)
-        self.assertEqual(report.transactions[0].stem, "accept")
-        self.assertEqual(report.transactions[0].kind, "write")
-        self.assertEqual(report.transactions[1].stem, "job_read")
-        self.assertEqual(report.transactions[1].kind, "read")
-        self.assertEqual(report.warnings, ())
+        self.assertEqual(
+            [transaction_audit_item.transaction_kind_name for transaction_audit_item in trace_audit_result.audited_transaction_results],
+            ["write", "read"],
+        )
+        self.assertTrue(trace_audit_result.audited_transaction_results[0].is_writer_lock_observed)
+
+    def test_sql_mutation_without_role_classifies_write(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction", 0, 30)
+        sql_mutation_event = build_trace_event(
+            "S2",
+            "db.sql",
+            5,
+            10,
+            sql_operation_name="INSERT",
+        )
+
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [transaction_root_event, sql_mutation_event],
+        )
+
+        self.assertEqual(transaction_audit_result.transaction_kind_name, "write")
+        self.assertFalse(transaction_audit_result.is_writer_lock_observed)
+
+    def test_legacy_begin_names_keep_unknown_kind(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction", 0, 50)
+        legacy_begin_event = build_trace_event(
+            "S2",
+            "db.sql",
+            5,
+            10,
+            sql_operation_name="BEGIN_IMMEDIATE",
+            sql_statement_fingerprint="BEGIN IMMEDIATE",
+        )
+        trace_select_event = build_trace_event(
+            "S3",
+            "db.sql",
+            15,
+            20,
+            sql_operation_name="SELECT",
+            sql_statement_fingerprint="SELECT 1",
+        )
+        trace_commit_event = build_trace_event(
+            "S4",
+            "db.sql",
+            25,
+            30,
+            sql_operation_name="COMMIT",
+            sql_statement_fingerprint="COMMIT",
+        )
+
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [
+                transaction_root_event,
+                legacy_begin_event,
+                trace_select_event,
+                trace_commit_event,
+            ],
+        )
+
+        self.assertEqual(transaction_audit_result.transaction_kind_name, "unknown")
+        self.assertFalse(transaction_audit_result.is_writer_lock_observed)
+
+    def test_conflicting_role_signals_keep_unknown_kind(self) -> None:
+        transaction_root_event = build_trace_event("S1", "db.transaction.write", 0, 30)
+        read_sql_event = build_trace_event(
+            "S2",
+            "db.sql",
+            5,
+            10,
+            sql_operation_name="SELECT",
+            sql_statement_fingerprint="SELECT pg_advisory_xact_lock(?)",
+            transaction_role_name="read",
+        )
+
+        transaction_audit_result = inspect_transaction_coverage(
+            transaction_root_event,
+            [transaction_root_event, read_sql_event],
+        )
+
+        self.assertEqual(transaction_audit_result.transaction_kind_name, "unknown")
+        self.assertTrue(transaction_audit_result.is_writer_lock_observed)
+
+    def test_load_trace_document_reads_profiler_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_trace_directory:
+            trace_document_path = Path(temporary_trace_directory) / "storage.trace.json"
+            trace_document_payload = {
+                "traceEvents": [
+                    {
+                        "name": "db.transaction.write",
+                        "cat": "db",
+                        "ph": "X",
+                        "ts": 1.001,
+                        "dur": 2.5,
+                        "pid": 10,
+                        "tid": 3,
+                        "args": {
+                            "event_id": "s1",
+                            "span_id": 1,
+                            "parent_id": None,
+                            "thread_id": 3,
+                            "task_name": None,
+                            "transaction_role": "write",
+                        },
+                    },
+                    {"name": "marker", "cat": "python", "ph": "i", "ts": 0, "pid": 10, "tid": 3},
+                ],
+                "metadata": {
+                    "truncated": True,
+                    "dropped_events": 2,
+                    "incomplete_spans": 1,
+                },
+            }
+            trace_document_path.write_text(
+                json.dumps(trace_document_payload),
+                encoding="utf8",
+            )
+
+            trace_document_record = load_trace_document(trace_document_path)
+
+        self.assertEqual(len(trace_document_record.trace_span_events), 1)
+        parsed_trace_event = trace_document_record.trace_span_events[0]
+        self.assertEqual(parsed_trace_event.event_start_time_ns, 1_001)
+        self.assertEqual(parsed_trace_event.event_end_time_ns, 3_501)
+        self.assertEqual(parsed_trace_event.runtime_task_name, "")
+        self.assertEqual(parsed_trace_event.transaction_role_name, "write")
+        self.assertEqual(len(trace_document_record.collector_warning_messages), 3)
+
+    def test_trace_document_rejects_subnanosecond_timestamp(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_trace_directory:
+            trace_document_path = Path(temporary_trace_directory) / "invalid.trace.json"
+            trace_document_path.write_text(
+                json.dumps(
+                    {
+                        "traceEvents": [
+                            {
+                                "name": "db.transaction.write",
+                                "cat": "db",
+                                "ph": "X",
+                                "ts": 0.0001,
+                                "dur": 1,
+                                "pid": 10,
+                                "tid": 3,
+                                "args": {
+                                    "event_id": "s1",
+                                    "span_id": 1,
+                                    "parent_id": None,
+                                },
+                            }
+                        ],
+                        "metadata": {},
+                    }
+                ),
+                encoding="utf8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "sub-nanosecond"):
+                load_trace_document(trace_document_path)
+
+    def test_offline_command_prints_write_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_trace_directory:
+            trace_document_path = Path(temporary_trace_directory) / "storage.trace.json"
+            trace_document_path.write_text(
+                json.dumps(
+                    {
+                        "traceEvents": [
+                            {
+                                "name": "db.transaction.write",
+                                "cat": "db",
+                                "ph": "X",
+                                "ts": 0,
+                                "dur": 20,
+                                "pid": 10,
+                                "tid": 3,
+                                "args": {
+                                    "event_id": "s1",
+                                    "span_id": 1,
+                                    "parent_id": None,
+                                    "thread_id": 3,
+                                    "task_name": None,
+                                    "transaction_role": "write",
+                                    "error": "WriteUnconfirmedError",
+                                },
+                            },
+                            {
+                                "name": "db.sql",
+                                "cat": "db",
+                                "ph": "X",
+                                "ts": 5,
+                                "dur": 10,
+                                "pid": 10,
+                                "tid": 3,
+                                "args": {
+                                    "event_id": "s2",
+                                    "span_id": 2,
+                                    "parent_id": 1,
+                                    "thread_id": 3,
+                                    "task_name": None,
+                                    "sql_operation": "SELECT",
+                                    "fingerprint": "SELECT pg_advisory_xact_lock(?)",
+                                    "transaction_role": "write",
+                                },
+                            },
+                        ],
+                        "metadata": {},
+                    }
+                ),
+                encoding="utf8",
+            )
+            rendered_audit_output = io.StringIO()
+            with redirect_stdout(rendered_audit_output):
+                command_exit_code = run_audit_command([str(trace_document_path)])
+
+        audit_report_text = rendered_audit_output.getvalue()
+        self.assertEqual(command_exit_code, 0)
+        self.assertIn("WRITE 1/1: db.transaction.write", audit_report_text)
+        self.assertIn("PostgreSQL writer-lock marker: observed", audit_report_text)
+        self.assertIn("error=WriteUnconfirmedError", audit_report_text)
+        self.assertIn("cause=unknown", audit_report_text)
 
 
 if __name__ == "__main__":

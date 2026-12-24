@@ -18,7 +18,7 @@ from ...database.repositories.media_operations import (
 )
 from ...domain.operations import MediaOperationKind, OperationCallerScope, OperationPhase, OperationStatus
 from ...schemas.media import CancelReceipt
-from ...storage.media import FileIdentity
+from ...storage.media import MediaFileIdentity
 from .runtime import MediaRuntime
 
 
@@ -157,12 +157,12 @@ def _request_digest(values: dict[str, object]) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _fingerprint_json(value: FileIdentity | None) -> dict[str, int] | None:
-    return value.as_json() if value is not None else None
+def _fingerprint_json(value: MediaFileIdentity | None) -> dict[str, int] | None:
+    return value.encode_file_identity() if value is not None else None
 
 
-def _file_identity(value: dict[str, int]) -> FileIdentity:
-    return FileIdentity(**value)
+def _file_identity(value: dict[str, int]) -> MediaFileIdentity:
+    return MediaFileIdentity.decode_file_identity(value)
 
 
 def _queue_blocked(operation: MediaOperationRecord) -> bool:

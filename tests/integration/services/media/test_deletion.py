@@ -43,7 +43,7 @@ def test_asset_delete_stages_managed_files_then_removes_database_asset(make_medi
 def test_asset_delete_preserves_original_file_returned_after_acceptance(make_media, isolated_transaction_manager, tmp_path):
     service, runner = make_media()
     asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    target = service.files.asset_directory("image", "Source") / "source.fit"
+    target = service.files.resolve_asset_directory("image", "Source") / "source.fit"
     original = target.rename(tmp_path / "moved.fit")
     impact = deletion_impact(service, asset_id)
     assert impact.allowed and impact.missing_file_ids == [file_id]
@@ -73,16 +73,16 @@ def test_delete_preserves_identical_replacement_after_acceptance(make_media, iso
     target = second_path.with_name("source.fit")
     original = target.rename(tmp_path / "original.fit")
     copy2(original, target)
-    replacement = media_reading.source_fingerprint(target)
-    assert replacement.inode != original.stat().st_ino
-    assert replacement.modified_ns == original.stat().st_mtime_ns
+    replacement = media_reading.read_source_fingerprint(target)
+    assert replacement.storage_file_number != original.stat().st_ino
+    assert replacement.media_modified_ns == original.stat().st_mtime_ns
 
     runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
 
     detail = operation_detail(service, accepted.operation_id)
     assert detail.status == "failed"
     assert detail.error.reason_code == ("frame_delete_snapshot_changed" if frame else "asset_delete_blocked")
-    assert media_reading.source_fingerprint(target) == replacement
+    assert media_reading.read_source_fingerprint(target) == replacement
     with isolated_transaction_manager.open_read_session() as session:
         assert session.get(ManagedFileRecord, file_id).media_asset_id == asset_id
 

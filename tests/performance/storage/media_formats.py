@@ -6,6 +6,7 @@ import tempfile
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import av
@@ -20,7 +21,9 @@ from tests.performance.support.scenario import Scenario, ScenarioContext
 
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
-from astrophoto.services.media.decoding.ser import HEADER as SER_HEADER
+from astrophoto.services.media.decoding.ser import HEADER as SER_FILE_HEADER
+
+from .import_profile import assert_import_plan_total
 
 _REQUIRED_STAGE_NODES = frozenset(
     {
@@ -57,69 +60,157 @@ _FORMAT_STAGE_NODES = {
 
 
 @dataclass(frozen=True, slots=True)
-class FormatSample:
-    label: str
-    media_type: str
-    path: Path
-    expected: np.ndarray | None
-    product: str
+class MediaFormatSampleRecord:
+    """Describe one generated media sample and its expected decoded product."""
+
+    format_display_label: str
+    import_media_type: str
+    sample_source_path: Path
+    expected_pixel_values: np.ndarray | None
+    expected_product_kind: str
 
 
-def _write_samples(root: Path, width: int, height: int, frames: int, seed: int) -> tuple[list[FormatSample], list[FormatSample]]:
-    rng = np.random.default_rng(seed)
-    mono = rng.integers(0, 60_000, (height, width), dtype=np.uint16)
-    mono8 = rng.integers(0, 256, (height, width), dtype=np.uint8)
-    mono_i16 = rng.integers(-30_000, 30_000, (height, width), dtype=np.int16)
-    mono_f32 = (rng.random((height, width), dtype=np.float32) * 2000.0 - 1000.0).astype(np.float32)
-    rgb = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
-    samples: list[FormatSample] = []
-    rejected: list[FormatSample] = []
+def _write_media_format_samples(
+    sample_root_path: Path,
+    image_width_pixels: int,
+    image_height_pixels: int,
+    sample_frame_count: int,
+    random_seed_value: int,
+) -> tuple[list[MediaFormatSampleRecord], list[MediaFormatSampleRecord]]:
+    """Generate valid and malformed media samples with their expected products.
 
-    def add(label: str, media_type: str, path: Path, expected: np.ndarray | None, product: str) -> None:
-        samples.append(FormatSample(label, media_type, path, expected, product))
+    Args:
+        sample_root_path: Temporary directory receiving generated media files.
+        image_width_pixels: Source image width in pixels.
+        image_height_pixels: Source image height in pixels.
+        sample_frame_count: Number of frames encoded in SER and MP4 samples.
+        random_seed_value: Seed controlling deterministic generated pixel values.
 
-    path = root / "mono.fits"
-    fits.writeto(path, mono, header=fits.Header({"OBJECT": "remove"}))
-    add("fits-uint16", "image", path, mono, "fits")
+    Returns:
+        Valid media sample records and malformed sample records expected to be rejected.
+    """
+    pixel_random_generator = np.random.default_rng(random_seed_value)
+    mono_uint16_pixels = pixel_random_generator.integers(
+        0,
+        60_000,
+        (image_height_pixels, image_width_pixels),
+        dtype=np.uint16,
+    )
+    mono_uint8_pixels = pixel_random_generator.integers(
+        0,
+        256,
+        (image_height_pixels, image_width_pixels),
+        dtype=np.uint8,
+    )
+    mono_int16_pixels = pixel_random_generator.integers(
+        -30_000,
+        30_000,
+        (image_height_pixels, image_width_pixels),
+        dtype=np.int16,
+    )
+    mono_float32_pixels = (
+        pixel_random_generator.random(
+            (image_height_pixels, image_width_pixels),
+            dtype=np.float32,
+        )
+        * 2000.0
+        - 1000.0
+    ).astype(np.float32)
+    rgb_uint8_pixels = pixel_random_generator.integers(
+        0,
+        256,
+        (image_height_pixels, image_width_pixels, 3),
+        dtype=np.uint8,
+    )
+    valid_format_samples: list[MediaFormatSampleRecord] = []
+    rejected_format_samples: list[MediaFormatSampleRecord] = []
 
-    path = root / "mono-int16.fits"
-    fits.writeto(path, mono_i16, header=fits.Header({"OBJECT": "remove"}))
-    add("fits-int16", "image", path, mono_i16, "fits")
+    def append_format_sample(
+        format_display_label: str,
+        import_media_type: str,
+        sample_source_path: Path,
+        expected_pixel_values: np.ndarray | None,
+        expected_product_kind: str,
+    ) -> None:
+        """Append one generated media sample record to the valid sample list.
 
-    path = root / "mono-float32.fits"
-    fits.writeto(path, mono_f32, header=fits.Header({"OBJECT": "remove"}))
-    add("fits-float32", "image", path, mono_f32, "fits")
+        Args:
+            format_display_label: Benchmark format label identifying the sample.
+            import_media_type: Imported media type for the sample.
+            sample_source_path: Path to the generated source file.
+            expected_pixel_values: Expected decoded pixel array, or None for video samples.
+            expected_product_kind: Expected published product kind, fits or ser.
+        """
+        valid_format_samples.append(
+            MediaFormatSampleRecord(
+                format_display_label=format_display_label,
+                import_media_type=import_media_type,
+                sample_source_path=sample_source_path,
+                expected_pixel_values=expected_pixel_values,
+                expected_product_kind=expected_product_kind,
+            )
+        )
 
-    path = root / "mono-extra-hdu.fits"
-    fits.HDUList([fits.PrimaryHDU(mono), fits.ImageHDU(mono[:16, :16])]).writeto(path)
-    add("fits-extra-hdu", "image", path, mono, "fits")
+    sample_source_path = sample_root_path / "mono.fits"
+    fits.writeto(
+        sample_source_path,
+        mono_uint16_pixels,
+        header=fits.Header({"OBJECT": "remove"}),
+    )
+    append_format_sample("fits-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
 
-    path = root / "mono.tiff"
-    tifffile.imwrite(path, mono)
-    add("tiff-uint16", "image", path, mono, "fits")
+    sample_source_path = sample_root_path / "mono-int16.fits"
+    fits.writeto(
+        sample_source_path,
+        mono_int16_pixels,
+        header=fits.Header({"OBJECT": "remove"}),
+    )
+    append_format_sample("fits-int16", "image", sample_source_path, mono_int16_pixels, "fits")
 
-    path = root / "color.tiff"
-    tifffile.imwrite(path, rgb)
-    add("tiff-rgb8", "image", path, np.moveaxis(rgb, -1, 0), "fits")
+    sample_source_path = sample_root_path / "mono-float32.fits"
+    fits.writeto(
+        sample_source_path,
+        mono_float32_pixels,
+        header=fits.Header({"OBJECT": "remove"}),
+    )
+    append_format_sample("fits-float32", "image", sample_source_path, mono_float32_pixels, "fits")
 
-    path = root / "mono16.png"
-    Image.fromarray(mono).save(path)
-    add("png-uint16", "image", path, mono, "fits")
+    sample_source_path = sample_root_path / "mono-extra-hdu.fits"
+    fits.HDUList([fits.PrimaryHDU(mono_uint16_pixels), fits.ImageHDU(mono_uint16_pixels[:16, :16])]).writeto(sample_source_path)
+    append_format_sample("fits-extra-hdu", "image", sample_source_path, mono_uint16_pixels, "fits")
 
-    path = root / "mono8.png"
-    Image.fromarray(mono8, mode="L").save(path)
-    add("png-uint8", "image", path, mono8, "fits")
+    sample_source_path = sample_root_path / "mono.tiff"
+    tifffile.imwrite(sample_source_path, mono_uint16_pixels)
+    append_format_sample("tiff-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
 
-    path = root / "color.jpg"
-    Image.fromarray(rgb, mode="RGB").save(path, quality=95)
-    with Image.open(path) as image:
-        decoded = np.moveaxis(np.asarray(image.convert("RGB")), -1, 0)
-    add("jpeg-rgb8", "image", path, decoded, "fits")
+    sample_source_path = sample_root_path / "color.tiff"
+    tifffile.imwrite(sample_source_path, rgb_uint8_pixels)
+    append_format_sample(
+        "tiff-rgb8",
+        "image",
+        sample_source_path,
+        np.moveaxis(rgb_uint8_pixels, -1, 0),
+        "fits",
+    )
 
-    path = root / "mosaic.dng"
+    sample_source_path = sample_root_path / "mono16.png"
+    Image.fromarray(mono_uint16_pixels).save(sample_source_path)
+    append_format_sample("png-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
+
+    sample_source_path = sample_root_path / "mono8.png"
+    Image.fromarray(mono_uint8_pixels, mode="L").save(sample_source_path)
+    append_format_sample("png-uint8", "image", sample_source_path, mono_uint8_pixels, "fits")
+
+    sample_source_path = sample_root_path / "color.jpg"
+    Image.fromarray(rgb_uint8_pixels, mode="RGB").save(sample_source_path, quality=95)
+    with Image.open(sample_source_path) as decoded_sample_image:
+        decoded_rgb_pixels = np.moveaxis(np.asarray(decoded_sample_image.convert("RGB")), -1, 0)
+    append_format_sample("jpeg-rgb8", "image", sample_source_path, decoded_rgb_pixels, "fits")
+
+    sample_source_path = sample_root_path / "mosaic.dng"
     tifffile.imwrite(
-        path,
-        mono,
+        sample_source_path,
+        mono_uint16_pixels,
         photometric=32803,
         metadata=None,
         extratags=[
@@ -129,293 +220,536 @@ def _write_samples(root: Path, width: int, height: int, frames: int, seed: int) 
             (33421, "H", 2, (2, 2), False),
             (33422, "B", 4, (0, 1, 1, 2), False),
             (50717, "I", 1, 16383, False),
-            (50721, "2i", 9, tuple(x for value in (1, 0, 0, 0, 1, 0, 0, 0, 1) for x in (value, 1)), False),
+            (
+                50721,
+                "2i",
+                9,
+                tuple(
+                    matrix_sample_value
+                    for matrix_cell_value in (1, 0, 0, 0, 1, 0, 0, 0, 1)
+                    for matrix_sample_value in (matrix_cell_value, 1)
+                ),
+                False,
+            ),
             (50778, "H", 1, 21, False),
         ],
     )
-    with rawpy.imread(str(path)) as raw:
-        assert np.array_equal(raw.raw_image_visible, mono)
-    add("dng-uint16", "image", path, mono, "fits")
+    with rawpy.imread(str(sample_source_path)) as raw_image_reader:
+        assert np.array_equal(raw_image_reader.raw_image_visible, mono_uint16_pixels)
+    append_format_sample("dng-uint16", "image", sample_source_path, mono_uint16_pixels, "fits")
 
-    ser_w, ser_h = width // 4, height // 4
-    path = root / "mono.ser"
-    with path.open("xb") as stream:
-        stream.write(SER_HEADER.pack(b"LUCAM-RECORDER", 0, 0, 0, ser_w, ser_h, 16, frames, b"", 0, 0))
-        for index in range(frames):
-            frame = mono[:ser_h, :ser_w].copy()
-            frame[0, 0] = index
-            stream.write(frame.tobytes())
-    add("ser-uint16", "video", path, None, "ser")
-
-    path = root / "mono-timestamps.ser"
-    timestamps = np.array([10_000_000 + index * 10_000_000 for index in range(frames)], dtype="<u8")
-    with path.open("xb") as stream:
-        stream.write(
-            SER_HEADER.pack(
+    ser_image_width_pixels, ser_image_height_pixels = image_width_pixels // 4, image_height_pixels // 4
+    sample_source_path = sample_root_path / "mono.ser"
+    with sample_source_path.open("xb") as ser_output_stream:
+        ser_output_stream.write(
+            SER_FILE_HEADER.pack(
                 b"LUCAM-RECORDER",
                 0,
                 0,
                 0,
-                ser_w,
-                ser_h,
+                ser_image_width_pixels,
+                ser_image_height_pixels,
                 16,
-                frames,
+                sample_frame_count,
                 b"",
                 0,
-                int(timestamps[0]),
+                0,
             )
         )
-        for index in range(frames):
-            frame = mono[:ser_h, :ser_w].copy()
-            frame[0, 0] = index
-            stream.write(frame.tobytes())
-        stream.write(timestamps.tobytes())
-    add("ser-timestamped", "video", path, None, "ser")
+        for sample_frame_index in range(sample_frame_count):
+            source_ser_frame = mono_uint16_pixels[
+                :ser_image_height_pixels,
+                :ser_image_width_pixels,
+            ].copy()
+            source_ser_frame[0, 0] = sample_frame_index
+            ser_output_stream.write(source_ser_frame.tobytes())
+    append_format_sample("ser-uint16", "video", sample_source_path, None, "ser")
 
-    path = root / "rgb.mp4"
-    with av.open(str(path), "w") as container:
-        track = container.add_stream("libx264rgb", rate=24)
-        track.width = ser_w
-        track.height = ser_h
-        track.pix_fmt = "rgb24"
-        track.options = {"crf": "0", "preset": "ultrafast"}
-        for index in range(frames):
-            frame_pixels = rgb[:ser_h, :ser_w].copy()
-            frame_pixels[0, 0, 0] = index % 256
-            for packet in track.encode(av.VideoFrame.from_ndarray(frame_pixels, format="rgb24")):
-                container.mux(packet)
-        for packet in track.encode():
-            container.mux(packet)
-    add("mp4-rgb8", "video", path, None, "ser")
+    sample_source_path = sample_root_path / "mono-timestamps.ser"
+    frame_timestamp_ns_values = np.array(
+        [10_000_000 + frame_timestamp_index * 10_000_000 for frame_timestamp_index in range(sample_frame_count)],
+        dtype="<u8",
+    )
+    with sample_source_path.open("xb") as ser_output_stream:
+        ser_output_stream.write(
+            SER_FILE_HEADER.pack(
+                b"LUCAM-RECORDER",
+                0,
+                0,
+                0,
+                ser_image_width_pixels,
+                ser_image_height_pixels,
+                16,
+                sample_frame_count,
+                b"",
+                0,
+                int(frame_timestamp_ns_values[0]),
+            )
+        )
+        for sample_frame_index in range(sample_frame_count):
+            source_ser_frame = mono_uint16_pixels[
+                :ser_image_height_pixels,
+                :ser_image_width_pixels,
+            ].copy()
+            source_ser_frame[0, 0] = sample_frame_index
+            ser_output_stream.write(source_ser_frame.tobytes())
+        ser_output_stream.write(frame_timestamp_ns_values.tobytes())
+    append_format_sample("ser-timestamped", "video", sample_source_path, None, "ser")
 
-    valid = root / "mono.fits"
-    truncated_fits = root / "truncated.fits"
-    raw = valid.read_bytes()
-    truncated_fits.write_bytes(raw[: len(raw) // 2])
-    rejected.append(FormatSample("reject-truncated-fits", "image", truncated_fits, None, "blocked"))
+    sample_source_path = sample_root_path / "rgb.mp4"
+    with av.open(str(sample_source_path), "w") as encoded_video_container:
+        encoded_video_stream = encoded_video_container.add_stream("libx264rgb", rate=24)
+        encoded_video_stream.width = ser_image_width_pixels
+        encoded_video_stream.height = ser_image_height_pixels
+        encoded_video_stream.pix_fmt = "rgb24"
+        encoded_video_stream.options = {"crf": "0", "preset": "ultrafast"}
+        for sample_frame_index in range(sample_frame_count):
+            encoded_frame_pixels = rgb_uint8_pixels[
+                :ser_image_height_pixels,
+                :ser_image_width_pixels,
+            ].copy()
+            encoded_frame_pixels[0, 0, 0] = sample_frame_index % 256
+            for encoded_video_packet in encoded_video_stream.encode(av.VideoFrame.from_ndarray(encoded_frame_pixels, format="rgb24")):
+                encoded_video_container.mux(encoded_video_packet)
+        for encoded_video_packet in encoded_video_stream.encode():
+            encoded_video_container.mux(encoded_video_packet)
+    append_format_sample("mp4-rgb8", "video", sample_source_path, None, "ser")
 
-    truncated_ser = root / "truncated.ser"
-    ser_bytes = (root / "mono.ser").read_bytes()
-    truncated_ser.write_bytes(ser_bytes[:-2])
-    rejected.append(FormatSample("reject-truncated-ser", "video", truncated_ser, None, "blocked"))
-    return samples, rejected
+    valid_fits_source_path = sample_root_path / "mono.fits"
+    truncated_fits_source_path = sample_root_path / "truncated.fits"
+    valid_fits_file_bytes = valid_fits_source_path.read_bytes()
+    truncated_fits_source_path.write_bytes(valid_fits_file_bytes[: len(valid_fits_file_bytes) // 2])
+    rejected_format_samples.append(
+        MediaFormatSampleRecord(
+            format_display_label="reject-truncated-fits",
+            import_media_type="image",
+            sample_source_path=truncated_fits_source_path,
+            expected_pixel_values=None,
+            expected_product_kind="blocked",
+        )
+    )
+
+    truncated_ser_source_path = sample_root_path / "truncated.ser"
+    valid_ser_file_bytes = (sample_root_path / "mono.ser").read_bytes()
+    truncated_ser_source_path.write_bytes(valid_ser_file_bytes[:-2])
+    rejected_format_samples.append(
+        MediaFormatSampleRecord(
+            format_display_label="reject-truncated-ser",
+            import_media_type="video",
+            sample_source_path=truncated_ser_source_path,
+            expected_pixel_values=None,
+            expected_product_kind="blocked",
+        )
+    )
+    return valid_format_samples, rejected_format_samples
 
 
-def _product_file(media: IsolatedMedia) -> tuple[str, Path, int]:
-    with media.database.open_read_session() as session:
-        asset_name, media_type, stored_filename, size_bytes = session.execute(
+def _read_published_product_file(isolated_benchmark_media: IsolatedMedia) -> tuple[str, Path, int]:
+    """Read the single published product file metadata and resolve its path.
+
+    Args:
+        isolated_benchmark_media: Isolated benchmark media fixture owning runtime and database.
+
+    Returns:
+        Published asset name, resolved managed file path and recorded byte size.
+    """
+    with isolated_benchmark_media.database.open_read_session() as database_read_session:
+        (
+            media_asset_name,
+            import_media_type,
+            managed_file_stored_name,
+            managed_file_size_bytes,
+        ) = database_read_session.execute(
             select(
                 MediaAssetRecord.media_asset_name,
                 MediaAssetRecord.asset_media_type,
                 ManagedFileRecord.managed_file_stored_filename,
                 ManagedFileRecord.managed_file_size_bytes,
-            ).join(ManagedFileRecord, ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id)
+            ).join(
+                ManagedFileRecord,
+                ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id,
+            )
         ).one()
-        relative = media.runtime.files.asset_relative_key(media_type, asset_name, stored_filename)
-        return asset_name, media.runtime.files.managed_path(relative), int(size_bytes)
+        managed_relative_key = isolated_benchmark_media.runtime.files.build_asset_relative_key(
+            import_media_type,
+            media_asset_name,
+            managed_file_stored_name,
+        )
+        return (
+            media_asset_name,
+            isolated_benchmark_media.runtime.files.resolve_managed_file_path(managed_relative_key),
+            int(managed_file_size_bytes),
+        )
 
 
-def _verify_fits(media: IsolatedMedia, expected: np.ndarray) -> None:
-    _name, path, size_bytes = _product_file(media)
-    with fits.open(path, memmap=False) as hdus:
-        assert len(hdus) == 1, len(hdus)
-        assert "OBJECT" not in hdus[0].header
-        result = hdus[0].data
-        assert result.dtype.name == expected.dtype.name, (result.dtype, expected.dtype)
-        assert result.shape == expected.shape, (result.shape, expected.shape)
-        assert np.array_equal(result, expected)
-    assert size_bytes == path.stat().st_size
+def _verify_published_fits_file(
+    isolated_benchmark_media: IsolatedMedia,
+    expected_pixel_values: np.ndarray,
+) -> None:
+    """Verify a published FITS file's header removal, dtype, shape and pixels.
+
+    Args:
+        isolated_benchmark_media: Isolated benchmark media fixture owning storage and database.
+        expected_pixel_values: Expected decoded pixel array for the imported sample.
+    """
+    _, published_product_path, managed_file_size_bytes = _read_published_product_file(isolated_benchmark_media)
+    with fits.open(published_product_path, memmap=False) as published_fits_hdu_list:
+        assert len(published_fits_hdu_list) == 1, len(published_fits_hdu_list)
+        assert "OBJECT" not in published_fits_hdu_list[0].header
+        published_pixel_data = published_fits_hdu_list[0].data
+        assert published_pixel_data.dtype.name == expected_pixel_values.dtype.name, (
+            published_pixel_data.dtype,
+            expected_pixel_values.dtype,
+        )
+        assert published_pixel_data.shape == expected_pixel_values.shape, (
+            published_pixel_data.shape,
+            expected_pixel_values.shape,
+        )
+        assert np.array_equal(published_pixel_data, expected_pixel_values)
+    assert managed_file_size_bytes == published_product_path.stat().st_size
 
 
-def _verify_video(media: IsolatedMedia, sample: FormatSample) -> None:
-    _name, path, size_bytes = _product_file(media)
-    assert path.suffix == ".ser"
-    if sample.label.startswith("ser-"):
-        assert path.read_bytes() == sample.path.read_bytes()
+def _verify_published_video_file(
+    isolated_benchmark_media: IsolatedMedia,
+    format_sample_record: MediaFormatSampleRecord,
+) -> None:
+    """Verify a published SER product against its regenerated source content.
+
+    Args:
+        isolated_benchmark_media: Isolated benchmark media fixture owning storage and database.
+        format_sample_record: Generated source sample record matching the imported video.
+    """
+    _, published_product_path, managed_file_size_bytes = _read_published_product_file(isolated_benchmark_media)
+    assert published_product_path.suffix == ".ser"
+    if format_sample_record.format_display_label.startswith("ser-"):
+        assert published_product_path.read_bytes() == format_sample_record.sample_source_path.read_bytes()
     else:
-        with sample.path.open("rb") as source, path.open("rb") as output:
-            header = SER_HEADER.unpack(output.read(SER_HEADER.size))
-            container = av.open(source)
+        with (
+            format_sample_record.sample_source_path.open("rb") as source_video_stream,
+            published_product_path.open("rb") as published_video_stream,
+        ):
+            ser_file_header_fields = SER_FILE_HEADER.unpack(published_video_stream.read(SER_FILE_HEADER.size))
+            decoded_video_container = av.open(source_video_stream)
             try:
-                video = container.streams.video[0]
-                expected_count = int(header[7])
-                assert header[0] == b"LUCAM-RECORDER" and header[2] in (100, 101)
-                assert header[6] == 8
-                count = 0
-                for frame in container.decode(video):
-                    pixels = np.ascontiguousarray(frame.to_ndarray(format="rgb24"))
-                    assert output.read(pixels.nbytes) == pixels.tobytes(), count
-                    count += 1
-                assert count == expected_count
-                assert not output.read(1)
+                decoded_video_stream = decoded_video_container.streams.video[0]
+                expected_frame_count = int(ser_file_header_fields[7])
+                assert ser_file_header_fields[0] == b"LUCAM-RECORDER" and ser_file_header_fields[2] in (100, 101)
+                assert ser_file_header_fields[6] == 8
+                decoded_frame_count = 0
+                for decoded_video_frame in decoded_video_container.decode(decoded_video_stream):
+                    decoded_frame_pixels = np.ascontiguousarray(decoded_video_frame.to_ndarray(format="rgb24"))
+                    assert published_video_stream.read(decoded_frame_pixels.nbytes) == decoded_frame_pixels.tobytes(), decoded_frame_count
+                    decoded_frame_count += 1
+                assert decoded_frame_count == expected_frame_count
+                assert not published_video_stream.read(1)
             finally:
-                container.close()
-    assert size_bytes == path.stat().st_size
+                decoded_video_container.close()
+    assert managed_file_size_bytes == published_product_path.stat().st_size
 
 
-def _require_allowed(plan) -> None:
-    if not plan.allowed or plan.total != 1:
-        raise AssertionError(plan.blockers)
+def _validate_format_stage_profile(
+    benchmark_scenario_context: ScenarioContext,
+    format_sample_record: MediaFormatSampleRecord,
+) -> None:
+    """Validate that a profile row contains every required stage node for the sample.
+
+    Args:
+        benchmark_scenario_context: Scenario context holding recorded profile rows.
+        format_sample_record: Media sample record identifying expected format stages.
+    """
+    if benchmark_scenario_context.mode != "profile":
+        return
+    profile_result_row = benchmark_scenario_context.rows[-1]
+    if profile_result_row.get("warmup"):
+        return
+    profiler_summary_record = profile_result_row.get("profile")
+    assert isinstance(profiler_summary_record, dict), f"{format_sample_record.format_display_label}: missing Profile output"
+    function_metric_records = profiler_summary_record.get("functions")
+    assert isinstance(function_metric_records, dict), f"{format_sample_record.format_display_label}: missing function timings"
+    required_profile_nodes = _REQUIRED_STAGE_NODES.union(_FORMAT_STAGE_NODES[format_sample_record.format_display_label])
+    missing_profile_nodes = sorted(required_profile_nodes.difference(function_metric_records))
+    assert not missing_profile_nodes, f"{format_sample_record.format_display_label}: missing stage nodes {missing_profile_nodes}"
 
 
-def _execute_import(context: ScenarioContext, sample: FormatSample, artifact_root: Path) -> None:
-    for index in range(context.warmup + context.runs):
-        warmup = index < context.warmup
-        with tempfile.TemporaryDirectory(prefix="format-bench-", dir=artifact_root) as temporary:
-            media = create_media(Path(temporary))
-            trial = context.trial(
-                sample.label,
-                index,
-                warmup=warmup,
+def _run_format_import(
+    benchmark_scenario_context: ScenarioContext,
+    format_sample_record: MediaFormatSampleRecord,
+    benchmark_artifact_root: Path,
+) -> None:
+    """Run one warmed or formal benchmark trial for a valid media format sample.
+
+    Args:
+        benchmark_scenario_context: Scenario context providing scale, seed and trial measurement.
+        format_sample_record: Valid generated media sample and its expected product.
+        benchmark_artifact_root: Artifact directory hosting the per-trial temporary directory.
+    """
+    for trial_round_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
+        is_warmup_round = trial_round_index < benchmark_scenario_context.warmup
+        with tempfile.TemporaryDirectory(
+            prefix="format-bench-",
+            dir=benchmark_artifact_root,
+        ) as trial_temporary_directory:
+            isolated_benchmark_media = create_media(Path(trial_temporary_directory))
+            benchmark_measurement_trial = benchmark_scenario_context.trial(
+                format_sample_record.format_display_label,
+                trial_round_index,
+                warmup=is_warmup_round,
                 load={
-                    "media_type": sample.media_type,
-                    "input_bytes": sample.path.stat().st_size,
-                    "product": sample.product,
+                    "media_type": format_sample_record.import_media_type,
+                    "input_bytes": format_sample_record.sample_source_path.stat().st_size,
+                    "product": format_sample_record.expected_product_kind,
                 },
-                database=media.database,
+                database=isolated_benchmark_media.database,
             )
-            phases: dict[str, float | int] = {"input_bytes": sample.path.stat().st_size}
+            measured_phase_metrics: dict[str, float | int] = {"input_bytes": format_sample_record.sample_source_path.stat().st_size}
             try:
-                request = MediaImportInput(
-                    media_type=sample.media_type,
-                    source=HostPathsSource(kind="host_paths", paths=[str(sample.path)]),
+                import_media_request = MediaImportInput(
+                    media_type=format_sample_record.import_media_type,
+                    source=HostPathsSource(
+                        kind="host_paths",
+                        paths=[str(format_sample_record.sample_source_path)],
+                    ),
                 )
 
-                def operation(*, index=index, media=media, phases=phases, request=request, trial=trial):
-                    """Run the import for this input format."""
-                    profiler = trial.profiler
-                    scope = profiler.span("scenario.total", category="scenario") if profiler is not None else nullcontext()
-                    with scope:
-                        _plan, receipt, _operation_id = import_inline(
-                            media,
-                            request,
-                            f"format-{sample.label}-{index}",
-                            phases,
-                            validate_plan=_require_allowed,
+                def run_format_import_round(
+                    *,
+                    trial_round_index: int = trial_round_index,
+                    isolated_benchmark_media=isolated_benchmark_media,
+                    measured_phase_metrics: dict[str, float | int] = measured_phase_metrics,
+                    import_media_request: MediaImportInput = import_media_request,
+                    benchmark_measurement_trial=benchmark_measurement_trial,
+                ):
+                    """Run one timed format import operation and fetch its product path.
+
+                    Args:
+                        trial_round_index: Zero-based round index used in the idempotency key.
+                        isolated_benchmark_media: Isolated media runtime fixture for this round.
+                        measured_phase_metrics: Mutable phase metrics updated with output bytes.
+                        import_media_request: Prepared import request for this media sample.
+                        benchmark_measurement_trial: Trial context providing the optional profiler.
+
+                    Returns:
+                        The completed import receipt returned by the inline import helper.
+                    """
+                    measurement_span_profiler = benchmark_measurement_trial.profiler
+                    scenario_span_scope = (
+                        measurement_span_profiler.span("scenario.total", category="scenario")
+                        if measurement_span_profiler is not None
+                        else nullcontext()
+                    )
+                    with scenario_span_scope:
+                        _, import_completion_receipt, _ = import_inline(
+                            isolated_benchmark_media,
+                            import_media_request,
+                            f"format-{format_sample_record.format_display_label}-{trial_round_index}",
+                            measured_phase_metrics,
+                            validate_plan=partial(assert_import_plan_total, expected_plan_total=1),
                         )
-                    _name, product, _size_bytes = _product_file(media)
-                    phases["output_bytes"] = product.stat().st_size
-                    return receipt
+                    _, published_product_path, _ = _read_published_product_file(isolated_benchmark_media)
+                    measured_phase_metrics["output_bytes"] = published_product_path.stat().st_size
+                    return import_completion_receipt
 
-                def validate(receipt, *, media=media) -> None:
-                    """Check the published result for the selected media format."""
-                    assert receipt.status == "completed" and receipt.created_count == 1
-                    assert receipt.failed_count == 0 and receipt.remaining_count == 0
-                    if sample.product == "fits":
-                        assert sample.expected is not None
-                        _verify_fits(media, sample.expected)
+                def validate_format_import_receipt(
+                    import_completion_receipt,
+                    *,
+                    isolated_benchmark_media=isolated_benchmark_media,
+                ) -> None:
+                    """Validate a completed media format import receipt and its product.
+
+                    Args:
+                        import_completion_receipt: Receipt returned by the timed import operation.
+                        isolated_benchmark_media: Isolated media fixture owning the published product.
+                    """
+                    assert import_completion_receipt.status == "completed" and import_completion_receipt.created_count == 1
+                    assert import_completion_receipt.failed_count == 0 and import_completion_receipt.remaining_count == 0
+                    if format_sample_record.expected_product_kind == "fits":
+                        assert format_sample_record.expected_pixel_values is not None
+                        _verify_published_fits_file(
+                            isolated_benchmark_media,
+                            format_sample_record.expected_pixel_values,
+                        )
                     else:
-                        _verify_video(media, sample)
+                        _verify_published_video_file(
+                            isolated_benchmark_media,
+                            format_sample_record,
+                        )
 
-                trial.measure(
-                    operation,
-                    validate=validate,
-                    check=f"{sample.label}: decoded product matches source content",
-                    metrics=phases,
+                benchmark_measurement_trial.measure(
+                    run_format_import_round,
+                    validate=validate_format_import_receipt,
+                    check=f"{format_sample_record.format_display_label}: decoded product matches source content",
+                    metrics=measured_phase_metrics,
                 )
             finally:
-                media.close()
+                isolated_benchmark_media.close()
 
 
-def _execute_rejection(context: ScenarioContext, sample: FormatSample, artifact_root: Path) -> None:
-    for index in range(context.warmup + context.runs):
-        warmup = index < context.warmup
-        with tempfile.TemporaryDirectory(prefix="reject-bench-", dir=artifact_root) as temporary:
-            media = create_media(Path(temporary))
-            trial = context.trial(
-                sample.label,
-                index,
-                warmup=warmup,
-                load={"media_type": sample.media_type, "input_bytes": sample.path.stat().st_size, "expected": "blocked"},
-                database=media.database,
+def _run_rejected_format_import(
+    benchmark_scenario_context: ScenarioContext,
+    format_sample_record: MediaFormatSampleRecord,
+    benchmark_artifact_root: Path,
+) -> None:
+    """Run benchmark trials that verify malformed samples are blocked at preview.
+
+    Args:
+        benchmark_scenario_context: Scenario context providing scale, seed and trial measurement.
+        format_sample_record: Malformed generated sample record expected to be rejected.
+        benchmark_artifact_root: Artifact directory hosting the per-trial temporary directory.
+    """
+    for trial_round_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
+        is_warmup_round = trial_round_index < benchmark_scenario_context.warmup
+        with tempfile.TemporaryDirectory(
+            prefix="reject-bench-",
+            dir=benchmark_artifact_root,
+        ) as trial_temporary_directory:
+            isolated_benchmark_media = create_media(Path(trial_temporary_directory))
+            benchmark_measurement_trial = benchmark_scenario_context.trial(
+                format_sample_record.format_display_label,
+                trial_round_index,
+                warmup=is_warmup_round,
+                load={
+                    "media_type": format_sample_record.import_media_type,
+                    "input_bytes": format_sample_record.sample_source_path.stat().st_size,
+                    "expected": "blocked",
+                },
+                database=isolated_benchmark_media.database,
             )
-            phases: dict[str, float] = {}
+            measured_phase_metrics: dict[str, float] = {}
             try:
-                request = MediaImportInput(
-                    media_type=sample.media_type,
-                    source=HostPathsSource(kind="host_paths", paths=[str(sample.path)]),
+                import_media_request = MediaImportInput(
+                    media_type=format_sample_record.import_media_type,
+                    source=HostPathsSource(
+                        kind="host_paths",
+                        paths=[str(format_sample_record.sample_source_path)],
+                    ),
                 )
 
-                def operation(*, media=media, phases=phases, request=request):
-                    """Submit an unsupported input and capture its failure."""
+                def run_rejected_format_import(
+                    *,
+                    isolated_benchmark_media=isolated_benchmark_media,
+                    measured_phase_metrics: dict[str, float] = measured_phase_metrics,
+                    import_media_request: MediaImportInput = import_media_request,
+                ):
+                    """Submit a malformed sample to preview and return the blocked plan.
+
+                    Args:
+                        isolated_benchmark_media: Isolated media runtime fixture for this round.
+                        measured_phase_metrics: Mutable metrics receiving preview timing and blocked flag.
+                        import_media_request: Prepared import request for the malformed sample.
+
+                    Returns:
+                        The blocked preview plan produced by the import preview service.
+                    """
                     from astrophoto.services.media.imports.preview import preview
 
-                    started = time.perf_counter()
-                    plan = preview(media.runtime, request)
-                    phases["preview_ms"] = (time.perf_counter() - started) * 1000
-                    phases["blocked"] = 1
-                    return plan
+                    preview_start_seconds = time.perf_counter()
+                    import_preview_plan = preview(
+                        isolated_benchmark_media.runtime,
+                        import_media_request,
+                    )
+                    measured_phase_metrics["preview_ms"] = (time.perf_counter() - preview_start_seconds) * 1000
+                    measured_phase_metrics["blocked"] = 1
+                    return import_preview_plan
 
-                def validate(plan) -> None:
-                    assert not plan.allowed and plan.blockers, plan
-                    assert plan.state == "blocked"
+                def validate_rejected_import_plan(import_preview_plan) -> None:
+                    """Assert that a malformed sample's preview plan is blocked.
 
-                trial.measure(
-                    operation,
-                    validate=validate,
-                    check=f"{sample.label}: malformed payload is rejected during preview",
-                    metrics=phases,
+                    Args:
+                        import_preview_plan: Preview plan returned for the malformed sample.
+                    """
+                    assert not import_preview_plan.allowed and import_preview_plan.blockers, import_preview_plan
+                    assert import_preview_plan.state == "blocked"
+
+                benchmark_measurement_trial.measure(
+                    run_rejected_format_import,
+                    validate=validate_rejected_import_plan,
+                    check=f"{format_sample_record.format_display_label}: malformed payload is rejected during preview",
+                    metrics=measured_phase_metrics,
                 )
             finally:
-                media.close()
+                isolated_benchmark_media.close()
 
 
-def run(context: ScenarioContext) -> None:
-    params = context.scale_parameters
-    artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
-    artifact_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="format-dataset-", dir=artifact_root) as temporary:
-        samples, rejected = _write_samples(
-            Path(temporary),
-            int(params["width"]),
-            int(params["height"]),
-            int(params["frames"]),
-            context.seed,
+def run_media_format_benchmark(benchmark_scenario_context: ScenarioContext) -> None:
+    """Run the production media format coverage benchmark across all formats.
+
+    Args:
+        benchmark_scenario_context: Scenario context providing scale, seed and mode.
+    """
+    benchmark_scale_parameters: dict[str, object] = benchmark_scenario_context.scale_parameters
+    benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
+    benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="format-dataset-",
+        dir=benchmark_artifact_root,
+    ) as dataset_temporary_directory:
+        valid_format_samples, rejected_format_samples = _write_media_format_samples(
+            Path(dataset_temporary_directory),
+            int(benchmark_scale_parameters["width"]),
+            int(benchmark_scale_parameters["height"]),
+            int(benchmark_scale_parameters["frames"]),
+            benchmark_scenario_context.seed,
         )
-        valid = samples
-        if context.mode == "trace":
-            valid = [sample for sample in samples if sample.label == "mp4-rgb8"]
-            rejected = []
-        for sample in valid:
-            _execute_import(context, sample, artifact_root)
-        if context.mode != "trace":
-            for sample in rejected:
-                _execute_rejection(context, sample, artifact_root)
+        selected_valid_samples = valid_format_samples
+        if benchmark_scenario_context.mode == "trace":
+            selected_valid_samples = [
+                format_sample_record
+                for format_sample_record in valid_format_samples
+                if format_sample_record.format_display_label == "mp4-rgb8"
+            ]
+            rejected_format_samples = []
+        for selected_format_sample in selected_valid_samples:
+            _run_format_import(
+                benchmark_scenario_context,
+                selected_format_sample,
+                benchmark_artifact_root,
+            )
+        if benchmark_scenario_context.mode != "trace":
+            for rejected_format_sample in rejected_format_samples:
+                _run_rejected_format_import(
+                    benchmark_scenario_context,
+                    rejected_format_sample,
+                    benchmark_artifact_root,
+                )
 
 
-def _require_stage_profile(context: ScenarioContext, sample: FormatSample) -> None:
-    if context.mode != "profile":
-        return
-    row = context.rows[-1]
-    if row.get("warmup"):
-        return
-    profile = row.get("profile")
-    assert isinstance(profile, dict), f"{sample.label}: missing Profile output"
-    functions = profile.get("functions")
-    assert isinstance(functions, dict), f"{sample.label}: missing function timings"
-    required = _REQUIRED_STAGE_NODES.union(_FORMAT_STAGE_NODES[sample.label])
-    missing = sorted(required.difference(functions))
-    assert not missing, f"{sample.label}: missing stage nodes {missing}"
+def run_image_stages(benchmark_scenario_context: ScenarioContext) -> None:
+    """Run image-only format imports and validate stage profile coverage.
 
-
-def run_image_stages(context: ScenarioContext) -> None:
-    params = context.scale_parameters
-    artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
-    artifact_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="image-stage-dataset-", dir=artifact_root) as temporary:
-        samples, _rejected = _write_samples(
-            Path(temporary),
-            int(params["width"]),
-            int(params["height"]),
-            int(params["frames"]),
-            context.seed,
+    Args:
+        benchmark_scenario_context: Scenario context providing scale, seed and mode.
+    """
+    benchmark_scale_parameters: dict[str, object] = benchmark_scenario_context.scale_parameters
+    benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
+    benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="image-stage-dataset-",
+        dir=benchmark_artifact_root,
+    ) as dataset_temporary_directory:
+        valid_format_samples, _ = _write_media_format_samples(
+            Path(dataset_temporary_directory),
+            int(benchmark_scale_parameters["width"]),
+            int(benchmark_scale_parameters["height"]),
+            int(benchmark_scale_parameters["frames"]),
+            benchmark_scenario_context.seed,
         )
-        for sample in (item for item in samples if item.media_type == "image"):
-            _execute_import(context, sample, artifact_root)
-            _require_stage_profile(context, sample)
+        for selected_format_sample in (
+            candidate_format_sample
+            for candidate_format_sample in valid_format_samples
+            if candidate_format_sample.import_media_type == "image"
+        ):
+            _run_format_import(
+                benchmark_scenario_context,
+                selected_format_sample,
+                benchmark_artifact_root,
+            )
+            _validate_format_stage_profile(
+                benchmark_scenario_context,
+                selected_format_sample,
+            )
 
 
-SCENARIOS = (
+STORAGE_BENCHMARK_SCENARIOS = (
     Scenario(
         id="storage.media_formats",
         layer="storage",
@@ -424,7 +758,7 @@ SCENARIOS = (
         description="FITS, TIFF, PNG, JPEG, DNG, SER and MP4 with precision, RGB, extra-HDU, timestamp and truncation cases.",
         owner="tests/performance/storage",
         entry="tests/performance/storage/media_formats.py",
-        runner=run,
+        runner=run_media_format_benchmark,
         scales={
             "smoke": {"width": 256, "height": 256, "frames": 3},
             "standard": {"width": 1024, "height": 768, "frames": 24},

@@ -56,13 +56,13 @@ def resolve_files(runtime: MediaRuntime, asset_id: int, file_id: int | None = No
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     for item, expected in rows:
         try:
-            key = runtime.files.asset_relative_key(kind, name, item.filename)
-            if media_reading.inspect(runtime.files, key).as_json() != expected:
+            key = runtime.files.build_asset_relative_key(kind, name, item.filename)
+            if media_reading.read_managed_file_identity(runtime.files, key).encode_file_identity() != expected:
                 raise AstroPhotoError(ApplicationErrorCode.ASSET_FILE_UNAVAILABLE, details={"reason": "changed", "file_id": item.file_id})
         except (OSError, ValueError) as exc:
             reason = "missing" if isinstance(exc, FileNotFoundError) else "unavailable"
             raise AstroPhotoError(ApplicationErrorCode.ASSET_FILE_UNAVAILABLE, details={"reason": reason, "file_id": item.file_id}) from exc
-    directory = runtime.files.asset_directory(kind, name)
+    directory = runtime.files.resolve_asset_directory(kind, name)
     with runtime.database.open_read_session() as session:
         current = get_asset_record(session, asset_id)
         if current is None or current.asset_row_version != version:
@@ -79,7 +79,7 @@ def open_folder(runtime: MediaRuntime, asset_id: int) -> OpenFolderResult:
     entries = media_reading.inspect_asset_entries(runtime.files, media_type, name)
     if entries is None:
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "asset_directory_missing"})
-    directory = runtime.files.asset_directory(media_type, name)
+    directory = runtime.files.resolve_asset_directory(media_type, name)
     open_directory(directory)
     return OpenFolderResult(asset_id=asset_id, opened=True)
 

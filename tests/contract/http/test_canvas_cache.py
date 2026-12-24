@@ -21,7 +21,7 @@ async def http_app(root):
     await app.start()
     try:
         async with client_for(*build_routes(app), runtime=app.runtime) as http:
-            yield http, {**LOCAL, RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+            yield http, {**LOCAL, RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.library_instance_identifier}
     finally:
         await app.close()
 
@@ -101,7 +101,7 @@ def test_startup_and_shutdown_only_clear_owned_cache(tmp_path):
         async with application(tmp_path):
             (root / "active").mkdir()
             async with application(tmp_path) as blocked:
-                assert blocked.storage.status != "ready"
+                assert blocked.storage.library_lifecycle_status != "ready"
             assert (root / "active").is_dir()
         assert not root.exists()
         leftover = root / "old" / "Load #1"
@@ -111,7 +111,7 @@ def test_startup_and_shutdown_only_clear_owned_cache(tmp_path):
         keep.parent.mkdir(exist_ok=True)
         keep.touch()
         async with application(tmp_path) as app:
-            assert app.storage.status == "ready"
+            assert app.storage.library_lifecycle_status == "ready"
             assert not list(root.iterdir())
             (root / "working").touch()
         assert keep.exists() and not root.exists()

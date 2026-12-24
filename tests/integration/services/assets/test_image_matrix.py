@@ -8,7 +8,7 @@ from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.services.media.decoding.matrix import load_matrix, matrix_probe, write_matrix
 from astrophoto.services.media.decoding.probing import probe
 from astrophoto.services.media.preview import render_matrix_preview
-from astrophoto.storage.media.staging import _BudgetedWriter
+from astrophoto.storage.media.staging import _StageBudgetWriter
 
 
 def test_matrix_budget_and_short_write(tmp_path):
@@ -16,7 +16,7 @@ def test_matrix_budget_and_short_write(tmp_path):
     fits.writeto(path, np.arange(48, dtype=np.float32).reshape(6, 8))
     plan = matrix_probe(probe(path, "image"), single=True)
     with pytest.raises(ValueError, match="byte budget"):
-        write_matrix(path, plan, _BudgetedWriter(BytesIO(), plan.estimated_output_bytes - 1))
+        write_matrix(path, plan, _StageBudgetWriter(BytesIO(), plan.estimated_output_bytes - 1))
 
     class ShortWriter(BytesIO):
         def write(self, value):
@@ -25,8 +25,8 @@ def test_matrix_budget_and_short_write(tmp_path):
                 return super().write(value[:-1])
             return super().write(value)
 
-    with pytest.raises(OSError, match="Incomplete stage write"):
-        write_matrix(path, plan, _BudgetedWriter(ShortWriter(), plan.estimated_output_bytes))
+    with pytest.raises(OSError, match="Incomplete matrix write"):
+        write_matrix(path, plan, ShortWriter())
 
 
 def test_private_primary_swaps_once_without_a_second_image(tmp_path, monkeypatch):

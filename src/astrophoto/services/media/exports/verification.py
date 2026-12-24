@@ -7,7 +7,7 @@ from ....core.errors.exceptions import AstroPhotoError
 from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import AcceptedOperation, ExportVerifyInput
-from ....storage.media import FileIdentity
+from ....storage.media import MediaFileIdentity
 from ....storage.media import reading as media_reading
 from ..exports.export import _assert_export_target, _get_export_target
 from ..operations import _all_items, _finish_management_operation
@@ -78,7 +78,7 @@ def _run_export_verification(
 ) -> None:
     try:
         with runtime.runner.acquire_storage() as binding:
-            if binding.instance_id != runtime.database.library_instance_id:
+            if binding.library_instance_identifier != runtime.database.library_instance_id:
                 _finish_management_operation(
                     runtime,
                     operation_id,
@@ -111,7 +111,7 @@ def _run_export_verification(
                     target = runtime._export_jobs.get(operation_id)
             if target is None or target.caller_scope != caller_scope:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            expected_entries: dict[str, FileIdentity] = {}
+            expected_entries: dict[str, MediaFileIdentity] = {}
             for item in items:
                 # Publication renames the staged directory. Only the copied files' identities survive that move.
                 output = item.result or {}
@@ -125,7 +125,7 @@ def _run_export_verification(
                     or output.get("size_bytes") != identity.get("size_bytes")
                 ):
                     break
-                expected_entries[name] = FileIdentity(**identity)
+                expected_entries[name] = MediaFileIdentity.decode_file_identity(identity)
             if (
                 not isinstance(asset_name, str)
                 or not expected_count

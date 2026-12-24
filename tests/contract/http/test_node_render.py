@@ -26,7 +26,7 @@ def _publish(results: NodeResults, canvas: int, kind: Kind, data: NDArray[np.flo
     """Publish a renderable fixture to the node result store."""
     info = ResultInfo() if info is None else info
     with results.begin(canvas, "1", kind, (), 0, node_type="Registered") as run:
-        _write_fits(run.work.output("image.2", "result.fits"), data)
+        _write_fits(run.work.allocate_output_file_path("image.2", "result.fits"), data)
         run.metadata["image.2"] = info
     return run.ref("image.2")
 
@@ -50,7 +50,7 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
             source = _publish(
                 cache.results, canvas, "preview", data, ResultInfo(original_size=(1200, 600), placement=(3, 5, 1200, 600), frame_count=3)
             )
-            instance = app.storage.instance_id
+            instance = app.storage.library_instance_identifier
             assert instance is not None
             headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: instance}
             payload = {"source": asdict(source), "baseline": asdict(baseline), "mode": "normal", "linked": True}

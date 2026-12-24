@@ -1,8 +1,13 @@
 """Exclusive wall time and sampled RSS for the single-threaded Asset coordinator."""
 
+from __future__ import annotations
+
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from contextlib import ExitStack, contextmanager
 from threading import Event, Thread
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import psutil
@@ -11,101 +16,174 @@ from astrophoto.services.media.decoding import video
 from astrophoto.services.media.imports import prepare
 from astrophoto.storage.media import reading, staging
 
-from .import_profile import Profile
+from .import_profile import ImportBenchmarkProfile
 
 
-class VideoProfile(Profile):
+class VideoImportProfile(ImportBenchmarkProfile):
+    """Sample exclusive wall time, RSS peaks and phase timings for one SER import."""
+
     def __init__(self):
+        """Initialize video-specific sampling counters and process state."""
         super().__init__()
-        self.path = []
-        self.rss = Counter()
-        self.samples = Counter()
-        self.process = psutil.Process()
+        self.profiled_span_names = []
+        self.sampled_rss_peaks = Counter()
+        self.sampled_phase_counts = Counter()
+        self.profiled_process_handle = psutil.Process()
+        self.process_rss_baseline_bytes = self.profiled_process_handle.memory_info().rss
 
     @contextmanager
-    def span(self, name):
-        self.path.append(name)
+    def measure_span_duration(self, span_metric_name: str) -> Iterator[None]:
+        """Track the active span name stack around the parent span timer.
+
+        Args:
+            span_metric_name: Metric key identifying the measured span.
+        """
+        self.profiled_span_names.append(span_metric_name)
         try:
-            with super().span(name):
+            with super().measure_span_duration(span_metric_name):
                 yield
         finally:
-            self.path.pop()
+            self.profiled_span_names.pop()
 
-    def iterate(self, items, name):
-        iterator = iter(items)
+    def measure_iterated_items(
+        self,
+        iterated_source_items: Iterable[Any],
+        probe_metric_name: str,
+    ) -> Iterator[Any]:
+        """Yield items while recording one span for each iterator advance.
+
+        Args:
+            iterated_source_items: Source items consumed lazily.
+            probe_metric_name: Metric key recorded around each item advance.
+
+        Yields:
+            Each item produced by the source iterator.
+        """
+        source_item_iterator = iter(iterated_source_items)
         while True:
-            with self.span(name):
-                item = next(iterator, None)
-            if item is None:
+            with self.measure_span_duration(probe_metric_name):
+                iterated_source_item = next(source_item_iterator, None)
+            if iterated_source_item is None:
                 return
-            yield item
-            del item
+            yield iterated_source_item
+            del iterated_source_item
 
     @contextmanager
-    def active(self):
-        original_frames = video._frames
-        original_ser = video.iter_ser_frames
-        original_open = reading.open_source
+    def activate_import_probes(self) -> Iterator[None]:
+        """Activate import, video decoding and staging probes for one benchmark pass."""
+        original_video_frames = video._frames
+        original_ser_frame_iterator = video.iter_ser_frames
+        original_source_open_function = reading.open_verified_source
 
-        measure_frame_iteration = self.iterate
+        def measure_video_frames(source_video_container: Any, *positional_frame_arguments: Any) -> Iterator[Any]:
+            """Wrap the video frame iterator with per-frame format timing.
 
-        class Decoder:
-            def __init__(self, container):
-                self.source_video_container = container
+            Args:
+                source_video_container: Container passed to the original frame iterator.
+                *positional_frame_arguments: Additional arguments forwarded to the frame iterator.
 
-            def decode(self, track):
-                return measure_frame_iteration(self.source_video_container.decode(track), "decode")
+            Returns:
+                An iterator yielding frames with measured format conversion spans.
+            """
 
-        def frames(container, *args):
-            return self.iterate(original_frames(Decoder(container), *args), "frame_format")
+            def decode_video_track(encoded_video_track: Any) -> Iterator[Any]:
+                """Time individual frames from the original PyAV decoder.
 
-        def ser(*args):
-            return self.iterate(original_ser(*args), "ser_read")
+                Args:
+                    encoded_video_track: Track requested by the production iterator.
+                """
+                return self.measure_iterated_items(source_video_container.decode(encoded_video_track), "decode")
+
+            return self.measure_iterated_items(
+                original_video_frames(
+                    SimpleNamespace(decode=decode_video_track),
+                    *positional_frame_arguments,
+                ),
+                "frame_format",
+            )
+
+        def measure_ser_frames(*source_ser_arguments: Any) -> Iterator[Any]:
+            """Wrap the SER frame iterator with per-frame read timing.
+
+            Args:
+                *source_ser_arguments: Positional arguments forwarded to the SER iterator.
+
+            Returns:
+                An iterator yielding SER frames with measured read spans.
+            """
+            return self.measure_iterated_items(
+                original_ser_frame_iterator(*source_ser_arguments),
+                "ser_read",
+            )
 
         @contextmanager
-        def opened(*args, **kwargs):
-            with original_open(*args, **kwargs) as src:
-                with self.span("source"):
-                    yield src
+        def measure_source_context(
+            *positional_open_arguments: Any,
+            **keyword_open_arguments: Any,
+        ) -> Iterator[Any]:
+            """Measure the source context manager and its active read scope.
 
-        with ExitStack() as stack:
-            stack.enter_context(super().active())
-            for obj, key, name in [
+            Args:
+                *positional_open_arguments: Positional arguments forwarded to the source opener.
+                **keyword_open_arguments: Keyword arguments forwarded to the source opener.
+
+            Yields:
+                The opened source object while the source span is active.
+            """
+            with original_source_open_function(*positional_open_arguments, **keyword_open_arguments) as opened_source_handle:
+                with self.measure_span_duration("source"):
+                    yield opened_source_handle
+
+        with ExitStack() as patch_exit_stack:
+            patch_exit_stack.enter_context(super().activate_import_probes())
+            for probe_owner_scope, target_attribute_name, probe_metric_name in (
                 (prepare, "convert_to_ser", "convert"),
-                (staging._BudgetedWriter, "write", "write"),
+                (staging._StageBudgetWriter, "write", "write"),
                 (video, "write_ser", "ser_writer"),
-            ]:
-                stack.enter_context(patch.object(obj, key, self.wrap(getattr(obj, key), name)))
-            stack.enter_context(patch.object(video, "_frames", frames))
-            stack.enter_context(patch.object(video, "iter_ser_frames", ser))
-            stack.enter_context(patch.object(reading, "open_source", opened))
+            ):
+                original_probe_callable = getattr(probe_owner_scope, target_attribute_name)
+                wrapped_probe_callable = self.wrap_callable_metric(original_probe_callable, probe_metric_name)
+                patch_exit_stack.enter_context(patch.object(probe_owner_scope, target_attribute_name, wrapped_probe_callable))
+            patch_exit_stack.enter_context(patch.object(video, "_frames", measure_video_frames))
+            patch_exit_stack.enter_context(patch.object(video, "iter_ser_frames", measure_ser_frames))
+            patch_exit_stack.enter_context(patch.object(reading, "open_verified_source", measure_source_context))
             yield
 
     @contextmanager
-    def sample(self):
-        stop = Event()
+    def record_process_memory_samples(self) -> Iterator[None]:
+        """Sample process RSS in a background thread while the measured scope runs."""
+        sampler_stop_event = Event()
 
-        def observe():
-            while not stop.wait(0.002):
-                phase = self.path[-1] if self.path else "between"
-                rss = self.process.memory_info().rss
-                self.rss[phase] = max(rss, self.rss[phase])
-                self.samples[phase] += 1
+        def record_memory_observation() -> None:
+            """Record peak RSS and sample counts for the currently active span phase."""
+            while not sampler_stop_event.wait(0.002):
+                active_span_name = self.profiled_span_names[-1] if self.profiled_span_names else "between"
+                current_rss_bytes = self.profiled_process_handle.memory_info().rss
+                self.sampled_rss_peaks[active_span_name] = max(
+                    current_rss_bytes,
+                    self.sampled_rss_peaks[active_span_name],
+                )
+                self.sampled_phase_counts[active_span_name] += 1
 
-        thread = Thread(target=observe, daemon=True)
-        self.baseline = self.process.memory_info().rss
-        thread.start()
+        memory_sampler_thread = Thread(target=record_memory_observation, daemon=True)
+        self.process_rss_baseline_bytes = self.profiled_process_handle.memory_info().rss
+        memory_sampler_thread.start()
         try:
             yield
         finally:
-            stop.set()
-            thread.join()
+            sampler_stop_event.set()
+            memory_sampler_thread.join()
 
-    def metrics(self):
-        return dict(
-            **self.record(),
-            rss=dict(self.rss),
-            samples=dict(self.samples),
-            rss_start=self.baseline,
-            peak=max(self.rss.values(), default=self.baseline),
-        )
+    def collect_profile_metrics(self) -> dict[str, object]:
+        """Return timing, byte and sampled RSS metrics using the report field names.
+
+        Returns:
+            Mapping of measured counters, timing values and sampled RSS peaks.
+        """
+        return {
+            **self.build_profile_record(),
+            "rss": dict(self.sampled_rss_peaks),
+            "samples": dict(self.sampled_phase_counts),
+            "rss_start": self.process_rss_baseline_bytes,
+            "peak": max(self.sampled_rss_peaks.values(), default=self.process_rss_baseline_bytes),
+        }

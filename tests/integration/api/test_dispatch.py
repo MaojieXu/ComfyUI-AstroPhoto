@@ -21,7 +21,7 @@ from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
 from astrophoto.runtime import Runtime
 from astrophoto.schemas.common import InputModel
-from astrophoto.storage.library.runtime import StorageBinding
+from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
 class Value(InputModel):
@@ -60,7 +60,7 @@ def test_file_error_mapping_preserves_lease_and_never_retries(errno_value, winer
     @contextmanager
     def lease():
         try:
-            yield StorageBinding("instance", object())
+            yield LibraryServiceBinding("instance", object())
         finally:
             events.append("released")
 
@@ -150,13 +150,13 @@ def test_http_write_is_not_replayed_after_committed_receipt_fails(application_da
     changes = []
 
     def save(ctx, call):
-        with ctx.storage.services.open_write_transaction() as tx:
+        with ctx.storage.active_library_services.open_write_transaction() as tx:
             tx.database_write_session.execute(text("INSERT INTO samples(value) VALUES (:v)"), {"v": call.body.value})
             tx.register_change_scope(DatabaseChangeScope.LIBRARY)
         return CommittedWriteReceipt({"count": "invalid"}, {"record_id": call.body.value})
 
     async def exercise(db):
-        runtime = Runtime("runtime", True, lambda: nullcontext(StorageBinding("instance", db)))
+        runtime = Runtime("runtime", True, lambda: nullcontext(LibraryServiceBinding("instance", db)))
         route = JsonRoute(
             method="POST",
             path="/samples",

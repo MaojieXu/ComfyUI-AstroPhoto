@@ -48,7 +48,7 @@ class NodeRunner:
         total = sum(image.nbytes for _, image, _ in ports)
         with self.results.begin(self.scope, "1", "output", (), total, node_type="FixtureSource") as run:
             for port, image, count in ports:
-                path = run.work.output(port, port + ".fits")
+                path = run.work.allocate_output_file_path(port, port + ".fits")
                 header = fits.Header(
                     {
                         "ROWORDER": (orders or {}).get(port, "TOP-DOWN"),

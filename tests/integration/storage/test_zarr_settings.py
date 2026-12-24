@@ -1,44 +1,98 @@
-"""Round-trip the proposed matrix defaults in an isolated local store."""
+"""Verify Zarr array preparation with grayscale and RGB, non-default settings, missing chunks and exact pixels."""
 
 import numpy as np
 import pytest
 import zarr
+from zarr.codecs import ZstdCodec
 
-from astrophoto.core.config.system import RUNTIME_DEFAULT_ZARR_SETTINGS
-from astrophoto.storage.matrices import build_zarr_options
+from astrophoto.core.config.system import RUNTIME_DEFAULT_ZARR_SETTINGS, RuntimeZarrSettings
+from astrophoto.storage.matrices import build_zarr_array_options
 
 
-@pytest.mark.parametrize("dtype", [np.uint16, np.float32])
-def test_zarr_storage_settings(tmp_path, dtype):
-    path = tmp_path / "sample.zarr"
-    pixels = np.zeros((2, 513, 515, 1), dtype=dtype)
-    pixels[1, 511, 511:513, 0] = (0, 65535) if dtype == np.uint16 else (-0.125, 1.5)
-    previous = zarr.config.get("async.concurrency")
-    with zarr.config.set({"async.concurrency": RUNTIME_DEFAULT_ZARR_SETTINGS.concurrency}):
-        array = zarr.create_array(
-            store=path, shape=pixels.shape, dtype=dtype, **build_zarr_options(RUNTIME_DEFAULT_ZARR_SETTINGS, pixels.shape)
+@pytest.mark.parametrize("matrix_pixel_dtype", [np.uint16, np.float32])
+def test_zarr_rgb_non_default_settings_preserve_exact_pixels(tmp_path, matrix_pixel_dtype):
+    runtime_zarr_settings = RuntimeZarrSettings(tile=16, zstd_level=7, concurrency=2)
+    matrix_array_shape = (2, 37, 41, 3)
+    zarr_store_path = tmp_path / "rgb-matrix.zarr"
+    expected_chunk_shape = (1, 16, 16, 3)
+    zarr_array_options = build_zarr_array_options(runtime_zarr_settings, matrix_array_shape)
+    linear_pixel_values = np.arange(np.prod(matrix_array_shape), dtype=np.int64)
+    if matrix_pixel_dtype is np.uint16:
+        expected_pixel_values = ((linear_pixel_values * 257) % 65536).astype(np.uint16).reshape(matrix_array_shape)
+    else:
+        expected_pixel_values = (((linear_pixel_values % 4096).astype(np.float32) - 127.5) / 32.0).reshape(matrix_array_shape)
+
+    assert zarr_array_options["zarr_format"] == 3
+    assert zarr_array_options["chunks"] == expected_chunk_shape
+    assert zarr_array_options["compressors"] == [ZstdCodec(level=7)]
+    assert zarr_array_options["config"] == {"write_empty_chunks": True, "read_missing_chunks": False}
+    previous_async_concurrency = zarr.config.get("async.concurrency")
+    with zarr.config.set({"async.concurrency": runtime_zarr_settings.concurrency}):
+        created_zarr_array = zarr.create_array(
+            store=zarr_store_path,
+            shape=matrix_array_shape,
+            dtype=matrix_pixel_dtype,
+            **zarr_array_options,
         )
-        array[:] = pixels
-        assert array.nchunks_initialized == array.nchunks == 8
-        opened = zarr.open_array(store=path, mode="r", config={"read_missing_chunks": False})
-        assert opened.dtype == pixels.dtype
-        np.testing.assert_array_equal(opened[:], pixels)
-        np.testing.assert_array_equal(opened[1:2, 510:, 510:], pixels[1:2, 510:, 510:])
-        stored = opened.nbytes_stored()
-        assert 0 < stored < pixels.nbytes
-    assert zarr.config.get("async.concurrency") == previous
+        created_zarr_array[:] = expected_pixel_values
+        assert created_zarr_array.chunks == expected_chunk_shape
+        assert created_zarr_array.nchunks_initialized == created_zarr_array.nchunks == 18
+        opened_zarr_array = zarr.open_array(store=zarr_store_path, mode="r", config={"read_missing_chunks": False})
+        assert opened_zarr_array.dtype == expected_pixel_values.dtype
+        loaded_pixel_values = opened_zarr_array[:]
+        assert loaded_pixel_values.tobytes() == expected_pixel_values.tobytes()
+        assert opened_zarr_array.compressors == (ZstdCodec(level=7),)
+        assert opened_zarr_array.nbytes_stored() > 0
+    assert zarr.config.get("async.concurrency") == previous_async_concurrency
 
 
-@pytest.mark.parametrize("dtype", [np.uint16, np.float32])
-def test_zarr_missing_zero_chunk_cannot_silently_return_fill_values(tmp_path, dtype):
-    path = tmp_path / "missing.zarr"
-    pixels = np.zeros((1, 8, 12, 1), dtype=dtype)
-    array = zarr.create_array(
-        store=path, shape=pixels.shape, dtype=dtype, **build_zarr_options(RUNTIME_DEFAULT_ZARR_SETTINGS, pixels.shape)
-    )
-    array[:] = pixels
-    (path / "c/0/0/0/0").unlink()
+@pytest.mark.parametrize("matrix_pixel_dtype", [np.uint16, np.float32])
+def test_zarr_rgb_missing_zero_chunk_raises_not_found(tmp_path, matrix_pixel_dtype):
+    runtime_zarr_settings = RuntimeZarrSettings(tile=16, zstd_level=7, concurrency=2)
+    matrix_array_shape = (2, 18, 18, 3)
+    zarr_store_path = tmp_path / "rgb-missing.zarr"
+    zero_pixel_values = np.zeros(matrix_array_shape, dtype=matrix_pixel_dtype)
+    if matrix_pixel_dtype is np.uint16:
+        zero_pixel_values[1, 17, 17, :] = 65535
+    else:
+        zero_pixel_values[1, 17, 17, :] = -0.125
+    with zarr.config.set({"async.concurrency": runtime_zarr_settings.concurrency}):
+        created_zarr_array = zarr.create_array(
+            store=zarr_store_path,
+            shape=matrix_array_shape,
+            dtype=matrix_pixel_dtype,
+            **build_zarr_array_options(runtime_zarr_settings, matrix_array_shape),
+        )
+        created_zarr_array[:] = zero_pixel_values
+        assert created_zarr_array.nchunks_initialized == created_zarr_array.nchunks == 8
+    missing_chunk_path = zarr_store_path / "c" / "0" / "0" / "0" / "0"
+    missing_chunk_path.unlink()
 
-    opened = zarr.open_array(store=path, mode="r", config={"read_missing_chunks": False})
+    opened_zarr_array = zarr.open_array(store=zarr_store_path, mode="r", config={"read_missing_chunks": False})
     with pytest.raises(zarr.errors.ChunkNotFoundError):
-        opened[:]
+        opened_zarr_array[0:1, 0:16, 0:16, :]
+    np.testing.assert_array_equal(
+        opened_zarr_array[1:2, 16:18, 16:18, :],
+        zero_pixel_values[1:2, 16:18, 16:18, :],
+    )
+
+
+@pytest.mark.parametrize("matrix_pixel_dtype", [np.uint16, np.float32])
+def test_zarr_default_grayscale_tiles_preserve_boundary_values(tmp_path, matrix_pixel_dtype):
+    zarr_store_path = tmp_path / "mono.zarr"
+    expected_pixel_values = np.zeros((2, 513, 515, 1), dtype=matrix_pixel_dtype)
+    expected_pixel_values[1, 511, 511:513, 0] = (0, 65535) if matrix_pixel_dtype is np.uint16 else (-0.125, 1.5)
+    zarr_array_options = build_zarr_array_options(RUNTIME_DEFAULT_ZARR_SETTINGS, expected_pixel_values.shape)
+
+    created_zarr_array = zarr.create_array(
+        store=zarr_store_path, shape=expected_pixel_values.shape, dtype=matrix_pixel_dtype, **zarr_array_options
+    )
+    created_zarr_array[:] = expected_pixel_values
+    opened_zarr_array = zarr.open_array(store=zarr_store_path, mode="r", config={"read_missing_chunks": False})
+
+    assert opened_zarr_array.dtype == expected_pixel_values.dtype
+    assert zarr_array_options["overwrite"] is False
+    assert opened_zarr_array.nchunks_initialized == opened_zarr_array.nchunks == 8
+    assert 0 < opened_zarr_array.nbytes_stored() < expected_pixel_values.nbytes
+    np.testing.assert_array_equal(opened_zarr_array[:], expected_pixel_values)
+    np.testing.assert_array_equal(opened_zarr_array[1:2, 510:, 510:], expected_pixel_values[1:2, 510:, 510:])

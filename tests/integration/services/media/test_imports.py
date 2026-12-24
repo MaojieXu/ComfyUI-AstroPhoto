@@ -115,10 +115,12 @@ def test_sequence_import_preserves_one_asset_with_ordered_file_identities(make_m
     assert [position for position, _, _, _ in row_data] == [0, 1]
     assert [original for _, original, _, _ in row_data] == ["Light_1.fit", "Light_2.fit"]
     for path, (_, _, stored_filename, expected_identity) in zip((first, second), row_data, strict=True):
-        stored = service.files.asset_directory("sequence", "Ordered Lights") / stored_filename
+        stored = service.files.resolve_asset_directory("sequence", "Ordered Lights") / stored_filename
         assert stored.read_bytes() == path.read_bytes()
         assert (
-            media_reading.inspect(service.files, service.files.asset_relative_key("sequence", "Ordered Lights", stored_filename)).as_json()
+            media_reading.read_managed_file_identity(
+                service.files, service.files.build_asset_relative_key("sequence", "Ordered Lights", stored_filename)
+            ).encode_file_identity()
             == expected_identity
         )
 
@@ -147,7 +149,7 @@ def test_video_ser_import_registers_one_standardized_file(make_media, tmp_path):
     assert receipt.created_count == 1
     assert receipt.created[0].media_type == detail.media_type == "video"
     assert receipt.created[0].file_count == detail.file_count == 1
-    stored = (service.files.asset_directory("video", "Raw Capture") / "capture.ser").read_bytes()
+    stored = (service.files.resolve_asset_directory("video", "Raw Capture") / "capture.ser").read_bytes()
     assert stored[178:] == bytes(range(12)) and stored[18:22] == bytes(4)
     assert b"observer" not in stored and source.read_bytes() == header + bytes(range(12))
 
@@ -214,7 +216,7 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media,
         assert plan.allowed
         op = commit(service, plan.preview_id, name).operation_id
         if name == "Replaced":
-            (service.files.asset_directory("image", "Image3") / "file3.fit").write_bytes(b"wrong pixels")
+            (service.files.resolve_asset_directory("image", "Image3") / "file3.fit").write_bytes(b"wrong pixels")
         with patch.object(isolated_transaction_manager, "open_read_session", wraps=isolated_transaction_manager.open_read_session) as reads:
             runner.jobs[op](OperationControl(Event(), Event()))
         result = import_receipt(service, op)
@@ -224,7 +226,7 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(make_media,
             assert result.created[0].file_count == 5
         else:
             assert result.status == "failed"
-            assert not service.files.asset_directory("sequence", name).exists()
+            assert not service.files.resolve_asset_directory("sequence", name).exists()
 
 
 def test_sequence_append_adds_files_to_existing_asset_once(make_media, isolated_transaction_manager, tmp_path, fits_probe):
@@ -313,16 +315,16 @@ def test_append_rollback_keeps_replaced_file(make_media, isolated_transaction_ma
             append_to=AppendTarget(asset_id=asset_id, expected_version=version),
         ),
     )
-    publish = media_publication.publish
-    replaced = service.files.asset_directory("sequence", "Source") / "a.fit"
+    publish = media_publication.publish_staged_file
+    replaced = service.files.resolve_asset_directory("sequence", "Source") / "a.fit"
 
     def racing_publish(*args, **kwargs):
-        if kwargs["stored_filename"] == "b.fit":
+        if kwargs["stored_media_filename"] == "b.fit":
             replaced.write_bytes(b"externally replaced")
             raise OSError("second publication failed")
         return publish(*args, **kwargs)
 
-    monkeypatch.setattr(media_publication, "publish", racing_publish)
+    monkeypatch.setattr(media_publication, "publish_staged_file", racing_publish)
     accepted = commit(service, plan.preview_id, "append-replacement")
     runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
     assert replaced.read_bytes() == b"externally replaced"

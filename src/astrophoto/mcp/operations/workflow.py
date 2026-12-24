@@ -26,8 +26,8 @@ def operations(app: "Application[Services]") -> list[Operation[Any]]:
         return app.runtime.trusted_local and not app.stopping
 
     def add_asset_node(data: w.AddAsset) -> w.Result:
-        with app.storage.acquire() as binding:
-            source = asset_node_source(cast("Services", binding.services).media, data.asset_id, data.file_id)
+        with app.storage.acquire_library_service_binding() as binding:
+            source = asset_node_source(cast("Services", binding.active_library_services).media, data.asset_id, data.file_id)
             added = bridge.call(
                 "add_node",
                 w.Add(

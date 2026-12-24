@@ -17,7 +17,9 @@ def recover_startup(runtime: MediaRuntime) -> None:
     """Recover root-owned file stages and require new authorization for external paths."""
     now = datetime.now(UTC)
     recover_asset_renames(runtime.database, runtime.files)
-    media_uploads.cleanup_expired_uploads(runtime.files, older_than=now - timedelta(seconds=runtime.settings.preview_ttl_seconds))
+    media_uploads.remove_expired_uploads(
+        runtime.files, expiration_cutoff_time=now - timedelta(seconds=runtime.settings.preview_ttl_seconds)
+    )
     with runtime._plans_lock:
         runtime._plans.clear()
         runtime._uploads.clear()

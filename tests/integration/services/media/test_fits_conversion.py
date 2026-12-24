@@ -78,7 +78,7 @@ def test_camera_raw_import(filename, make_media):
     receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
     assert receipt.status == "completed", receipt
     asset = media.assets.get(receipt.created[0].asset_id)
-    output = media.files.asset_directory("image", asset.name) / source.with_suffix(".fits").name
+    output = media.files.resolve_asset_directory("image", asset.name) / source.with_suffix(".fits").name
     np.testing.assert_array_equal(fits.getdata(output), expected)
 
 
@@ -91,7 +91,7 @@ def test_synthetic_dng(tmp_path, make_media):
     media, runner = make_media()
     receipt = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
     assert receipt.status == "completed", receipt
-    result = media.files.asset_directory("image", media.assets.get(receipt.created[0].asset_id).name) / "sensor.fits"
+    result = media.files.resolve_asset_directory("image", media.assets.get(receipt.created[0].asset_id).name) / "sensor.fits"
     np.testing.assert_array_equal(fits.getdata(result), pixels)
 
 
@@ -113,7 +113,7 @@ def test_fits_nonstandard_scaling_and_blank_keep_raw_samples(tmp_path, make_medi
         assert (stored.managed_file_format, stored.managed_file_bit_depth, stored.managed_file_sample_type) == ("fits", 16, "int16")
         stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.asset_directory("image", asset.name) / stored_filename
+    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
         assert np.array_equal(hdus[0].data, pixels)
         assert not {"BSCALE", "BZERO", "BLANK"} & set(hdus[0].header)
@@ -136,7 +136,7 @@ def test_tiff_float16_is_stored_as_float32(tmp_path, make_media):
         assert (stored.managed_file_format, stored.managed_file_bit_depth, stored.managed_file_sample_type) == ("fits", 32, "float32")
         stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.asset_directory("image", asset.name) / stored_filename
+    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
         actual = hdus[0].data
         assert actual.dtype.name == "float32"
@@ -160,7 +160,7 @@ def test_tiff_palette_is_stored_as_uint16_rgb(tmp_path, make_media):
         assert (stored.image_channel_count, stored.managed_file_bit_depth, stored.managed_file_sample_type) == (3, 16, "uint16")
         stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.asset_directory("image", asset.name) / stored_filename
+    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
         np.testing.assert_array_equal(hdus[0].data, colormap[:, indices])
 
@@ -183,7 +183,7 @@ def test_16_bit_rgb_png_is_stored_as_uint16(tmp_path, make_media):
         assert (stored.image_channel_count, stored.managed_file_bit_depth, stored.managed_file_sample_type) == (3, 16, "uint16")
         stored_filename = stored.managed_file_stored_filename
     asset = media.assets.get(receipt.created[0].asset_id)
-    result = media.files.asset_directory("image", asset.name) / stored_filename
+    result = media.files.resolve_asset_directory("image", asset.name) / stored_filename
     with fits.open(result) as hdus:
         np.testing.assert_array_equal(hdus[0].data, np.moveaxis(pixels, -1, 0))
 
@@ -323,7 +323,7 @@ def test_out_of_order_append_and_copy(tmp_path, make_media, monkeypatch):
             for f in db.scalars(select(ManagedFileRecord).order_by(ManagedFileRecord.managed_file_position))
         ]
     assert len(members) == 4
-    directory = media.files.asset_directory("sequence", item.name)
+    directory = media.files.resolve_asset_directory("sequence", item.name)
     for i, (_, filename) in enumerate(members):
         assert np.all(fits.getdata(directory / filename) == i)
     updated = media.assets.get(item.id)
@@ -363,7 +363,7 @@ def test_interruption(tmp_path, make_media, monkeypatch, cancel, kind, expected)
     receipt = submit(media, runner, MediaImportInput(media_type=kind, source=paths(*files)), control=control)
     assert receipt.status == expected
     assert receipt.created_count == (3 if kind == "image" else 0)
-    assert len(list(media.files.root.rglob("*.fits"))) == receipt.created_count
+    assert len(list(media.files.library_storage_root.rglob("*.fits"))) == receipt.created_count
 
 
 @pytest.mark.parametrize("dtype", ["uint8", "int8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"])
@@ -376,7 +376,7 @@ def test_clean_fits_copy_preserves_exact_bytes_and_uses_fits_suffix(make_media, 
     monkeypatch.setattr(decoding, "convert_to_fits", lambda *args, **kwargs: pytest.fail("Clean FITS was encoded"))
     result = submit(media, runner, MediaImportInput(media_type="image", source=paths(path)))
     assert result.status == "completed"
-    product = media.files.asset_directory("image", "clean") / "clean.fits"
+    product = media.files.resolve_asset_directory("image", "clean") / "clean.fits"
     assert product.read_bytes() == path.read_bytes() and not product.samefile(path)
     with media.database.open_read_session() as session:
         assert session.scalar(select(ManagedFileRecord)).managed_file_conversion["conversion_method"] == "copy"
@@ -403,7 +403,7 @@ def test_clean_fits_replacement_is_rejected_without_publishing(make_media, tmp_p
     other.replace(path)
     runner.jobs[op](OperationControl(Event(), Event()))
     assert import_receipt(media, op).failed_count == 1
-    assert not list(media.files.root.rglob("*.fits"))
+    assert not list(media.files.library_storage_root.rglob("*.fits"))
 
 
 def test_reselect_clean_fits_keeps_normalized_filename(make_media, tmp_path):
@@ -432,4 +432,4 @@ def test_custom_structural_comment_requires_reencoding(make_media, tmp_path):
     assert not decoding.probe(source, "image").can_copy_fits
     result = submit(media, runner, MediaImportInput(media_type="image", source=paths(source)))
     assert result.created_count == 1
-    assert b"personal metadata" not in (media.files.asset_directory("image", "private") / "private.fits").read_bytes()
+    assert b"personal metadata" not in (media.files.resolve_asset_directory("image", "private") / "private.fits").read_bytes()

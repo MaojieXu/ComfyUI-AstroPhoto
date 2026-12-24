@@ -110,8 +110,8 @@ def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
 
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            with app.storage.acquire() as binding:
-                database = binding.services.media.database
+            with app.storage.acquire_library_service_binding() as binding:
+                database = binding.active_library_services.media.database
                 with database.open_write_transaction() as tx:
                     ids = {}
                     for kind in ("import", "export", "delete"):

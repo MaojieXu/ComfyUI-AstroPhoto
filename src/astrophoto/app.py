@@ -20,8 +20,8 @@ from .services.media.runner import AssetOperationRunner
 from .services.nodes.cache import CanvasCache
 from .services.software import Software
 from .services.workflow import WorkflowBridge
-from .storage.library.layout import StorageLayout
-from .storage.library.runtime import StorageRuntime
+from .storage.library.layout import LibraryStorageLayout
+from .storage.library.runtime import LibraryStorageLifecycleManager
 
 
 class Application[T]:
@@ -33,7 +33,7 @@ class Application[T]:
         *,
         trusted_local: bool,
         image_demo: bool = False,
-        services: Callable[[DatabaseTransactionManager, StorageLayout], T] | None = None,
+        services: Callable[[DatabaseTransactionManager, LibraryStorageLayout], T] | None = None,
         listener: Listener | None = None,
         environment: Environment | None = None,
         publish_change: Callable[[str, str, DatabaseChangeScope], None] | None = None,
@@ -50,7 +50,7 @@ class Application[T]:
         self.production_services = services is None
         runtime_id = str(uuid4())
         self.media_operations = AssetOperationRunner(settings.effective_media_settings)
-        self.storage = StorageRuntime(
+        self.storage = LibraryStorageLifecycleManager(
             settings.data_home,
             services
             if services is not None
@@ -62,14 +62,14 @@ class Application[T]:
                 cache_settings=settings.runtime_system_settings.cache,
                 image_demo=self.image_demo,
             ),
-            postgres_settings=settings.runtime_system_settings.postgres,
-            on_change=partial(publish_change, runtime_id) if publish_change else None,
+            postgres_runtime_settings=settings.runtime_system_settings.postgres,
+            library_change_listener=partial(publish_change, runtime_id) if publish_change else None,
         )
         self.media_operations.bind_storage(self.storage)
         self.runtime = Runtime(
             runtime_id,
             trusted_local,
-            storage_request=self.storage.request,
+            storage_request=self.storage.request_library_service_binding,
             operation=self.operation,
             logging=settings.runtime_system_settings.logging,
         )
@@ -113,7 +113,7 @@ class Application[T]:
                 self._started = True
                 # stop_accepting can run while the storage worker is opening.
                 if self.stopping:
-                    self.storage.stop_accepting()
+                    self.storage.stop_accepting_library_requests()
                 elif self.listener:
                     self.listener.start()
             except BaseException:
@@ -124,15 +124,15 @@ class Application[T]:
 
     def _open(self) -> None:
         """Open only the selected storage lifetime on the worker thread."""
-        self.storage.open()
-        if self.storage.status != "ready":
+        self.storage.open_library_storage()
+        if self.storage.library_lifecycle_status != "ready":
             return
         if self.environment:
             self.environment.manager.ensure_runtime_document_files()
         if self.production_services:
-            with self.storage.acquire() as binding:
+            with self.storage.acquire_library_service_binding() as binding:
                 # Only the production branch uses build_services as its factory.
-                services = cast(Services, binding.services)
+                services = cast(Services, binding.active_library_services)
                 recover_startup(services.media)
                 services.cache.start(self.node_types)
                 self._cache = services.cache
@@ -166,7 +166,7 @@ class Application[T]:
         if self.listener:
             self.listener.stop_accepting()
         if self._started:
-            self.storage.stop_accepting()
+            self.storage.stop_accepting_library_requests()
 
     async def close(self) -> None:
         async with self._lifecycle:
@@ -183,7 +183,7 @@ class Application[T]:
                     await self.listener.close()
                 await self._idle.wait()
                 await self.media_operations.drain()
-                await self.storage.drain()
+                await self.storage.wait_for_active_library_leases()
                 break
             except asyncio.CancelledError:
                 cancelled = True
@@ -206,13 +206,13 @@ class Application[T]:
             self._cache = None
         stage = "close_database"
         try:
-            self.storage.close_database()
+            self.storage.close_library_database_engines()
             if self._log is not None:
                 stage = "close_session"
                 self._log.close()
                 self._log = None
             stage = "release_root"
-            self.storage.release_lock()
+            self.storage.release_library_root_lock()
         except Exception as exc:
             write_fallback_message(f"stage={stage} runtime_id={self.runtime.runtime_id} exception={type(exc).__name__}")
             raise

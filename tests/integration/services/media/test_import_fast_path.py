@@ -43,7 +43,8 @@ def test_import_without_content_digest_and_durable_manifest(make_media, tmp_path
             items = list(db.scalars(select(MediaOperationItemRecord)))
             assert len(items) == len(expected) == 5
             assert all(
-                i.operation_item_receipt == {"fingerprint": expected[i.media_operation_item_intent["stored_filename"]].as_json()}
+                i.operation_item_receipt
+                == {"fingerprint": expected[i.media_operation_item_intent["stored_filename"]].encode_file_identity()}
                 for i in items
             )
             assert all(
@@ -68,8 +69,11 @@ def test_import_without_content_digest_and_durable_manifest(make_media, tmp_path
     assert import_receipt(media, op).status == "completed"
     with media.database.open_read_session() as db:
         for i, file in enumerate(db.scalars(select(ManagedFileRecord).order_by(ManagedFileRecord.managed_file_position))):
-            path = media.files.asset_directory("sequence", "sky") / file.managed_file_stored_filename
-            assert file.managed_file_registered_fingerprint == identity.file_identity(path, single_link=True).as_json()
+            path = media.files.resolve_asset_directory("sequence", "sky") / file.managed_file_stored_filename
+            assert (
+                file.managed_file_registered_fingerprint
+                == identity.read_media_file_identity(path, is_single_link_required=True).encode_file_identity()
+            )
             assert (
                 file.managed_file_conversion["source_size_bytes"] == (tmp_path / "sky" / file.managed_file_original_filename).stat().st_size
             )
@@ -89,13 +93,13 @@ def test_independent_image_batch_checks_each_read_once_and_batches_commits(make_
     plan = preview(media, request)
     operation_id = commit(media, plan.preview_id, "batched-images").operation_id
     admitted = []
-    fingerprint = reading.source_fingerprint
+    fingerprint = reading.read_source_fingerprint
 
     def record_read(path):
         admitted.append(path)
         return fingerprint(path)
 
-    monkeypatch.setattr(reading, "source_fingerprint", record_read)
+    monkeypatch.setattr(reading, "read_source_fingerprint", record_read)
     with patch.object(media.database, "open_write_transaction", wraps=media.database.open_write_transaction) as writes:
         runner.jobs[operation_id](OperationControl(Event(), Event()))
     result = import_receipt(media, operation_id)
@@ -115,19 +119,19 @@ def test_sequence_rejects_inaccessible_second_parent(make_media, tmp_path, monke
     request = MediaImportInput(media_type="sequence", source=HostPathsSource(kind="host_paths", paths=list(map(str, paths))))
     plan = preview(media, request)
     op = commit(media, plan.preview_id, "mixed-parents").operation_id
-    check = reading.source_fingerprint
+    check = reading.read_source_fingerprint
 
     def deny_second(path):
         if path.parent == paths[1].parent:
             raise PermissionError("Second parent inaccessible")
         return check(path)
 
-    monkeypatch.setattr(reading, "source_fingerprint", deny_second)
+    monkeypatch.setattr(reading, "read_source_fingerprint", deny_second)
     runner.jobs[op](OperationControl(Event(), Event()))
     result = import_receipt(media, op)
     assert result.status == "failed" and result.failed_count == 1
     assert result.remaining_count == result.created_count == 0
-    assert not list(media.files.root.rglob("*.fits"))
+    assert not list(media.files.library_storage_root.rglob("*.fits"))
 
 
 @pytest.mark.parametrize("failure", ["stage_identity", "publish_parent"])
@@ -135,7 +139,7 @@ def test_batch_preparation_failure_discards_all_owned_stages(make_media, tmp_pat
     from astrophoto.services.media.imports import publish
 
     media, op, run = schedule(make_media, tmp_path, "image", 2)
-    staging_root = media.files.root_path("runtime", "staging", "operations", str(op))
+    staging_root = media.files.resolve_library_path("runtime", "staging", "operations", str(op))
     observed = []
     if failure == "stage_identity":
         set_item = publish._set_item
@@ -148,8 +152,8 @@ def test_batch_preparation_failure_discards_all_owned_stages(make_media, tmp_pat
 
         monkeypatch.setattr(publish, "_set_item", fail_identity)
     else:
-        parent = media.files.asset_directory("image", "p0").parent
-        ensure = type(media.files).ensure_directory
+        parent = media.files.resolve_asset_directory("image", "p0").parent
+        ensure = type(media.files).ensure_media_directory
 
         def deny_parent(files, path):
             if path == parent:
@@ -157,7 +161,7 @@ def test_batch_preparation_failure_discards_all_owned_stages(make_media, tmp_pat
                 raise PermissionError("Cannot prepare destination")
             ensure(files, path)
 
-        monkeypatch.setattr(type(media.files), "ensure_directory", deny_parent)
+        monkeypatch.setattr(type(media.files), "ensure_media_directory", deny_parent)
     run(OperationControl(Event(), Event()))
     result = import_receipt(media, op)
     assert observed == [2]
@@ -182,7 +186,7 @@ def test_source_replaced_after_preview_is_rejected_before_conversion(make_media,
         run(OperationControl(Event(), Event()))
         convert.assert_not_called()
     assert import_receipt(media, op).status == "failed"
-    assert not media.files.asset_directory("sequence", "sky").exists()
+    assert not media.files.resolve_asset_directory("sequence", "sky").exists()
 
 
 @pytest.mark.parametrize("after_move", [False, True])
@@ -203,7 +207,7 @@ def test_replacement_blocks_registration_and_remains_in_place(make_media, tmp_pa
         original = publication.publish_asset_stage
 
         def swap(paths, stage, expected):
-            replacement.replace(paths.asset_stage_path(stage.stage_key) / "p0.fits")
+            replacement.replace(paths.resolve_asset_stage_path(stage.directory_stage_key) / "p0.fits")
             return original(paths, stage, expected)
 
         monkeypatch.setattr(publication, "publish_asset_stage", swap)
@@ -212,9 +216,9 @@ def test_replacement_blocks_registration_and_remains_in_place(make_media, tmp_pa
     assert result.status == "failed" and result.cleanup_pending
     with media.database.open_read_session() as db:
         assert db.scalar(select(ManagedFileRecord)) is None
-    directory = media.files.asset_directory("sequence", "sky")
+    directory = media.files.resolve_asset_directory("sequence", "sky")
     assert directory.exists() is after_move
-    retained = directory / "p0.fits" if after_move else next(media.files.root.rglob("p0.fits"))
+    retained = directory / "p0.fits" if after_move else next(media.files.library_storage_root.rglob("p0.fits"))
     assert retained.read_bytes() == b"belongs to user"
 
 
@@ -245,7 +249,7 @@ def test_recovery_of_committed_members_without_final_receipt(make_media, tmp_pat
     _recover_import_operation(media, op)
     result = import_receipt(media, op)
     assert result.status == "completed" and result.created_count == 2
-    assert len(list(media.files.root.rglob("*.fits"))) == 2
+    assert len(list(media.files.library_storage_root.rglob("*.fits"))) == 2
 
 
 def test_interruption_after_directory_rename_reconciles_from_checkpoints(make_media, tmp_path, monkeypatch):
@@ -260,7 +264,7 @@ def test_interruption_after_directory_rename_reconciles_from_checkpoints(make_me
     with pytest.raises(KeyboardInterrupt):
         run(OperationControl(Event(), Event()))
     _recover_import_operation(media, op)
-    assert not media.files.asset_directory("sequence", "sky").exists()
+    assert not media.files.resolve_asset_directory("sequence", "sky").exists()
     assert import_receipt(media, op).created_count == 0
 
 
@@ -275,7 +279,7 @@ def test_truncated_image_is_discarded_before_publication(make_media, tmp_path, m
     run(OperationControl(Event(), Event()))
     result = import_receipt(media, op)
     assert result.status == "failed" and not result.cleanup_pending
-    assert not list(media.files.root.rglob("*.fits"))
+    assert not list(media.files.library_storage_root.rglob("*.fits"))
 
 
 def test_write_failure_drains_siblings_and_discards_only_owned_files(make_media, tmp_path, monkeypatch):
@@ -291,5 +295,5 @@ def test_write_failure_drains_siblings_and_discards_only_owned_files(make_media,
     run(OperationControl(Event(), Event()))
     result = import_receipt(media, op)
     assert result.status == "failed" and not result.cleanup_pending
-    assert not list(media.files.root.rglob("*.fits"))
+    assert not list(media.files.library_storage_root.rglob("*.fits"))
     assert len(list((tmp_path / "sky").glob("*.fit"))) == 5

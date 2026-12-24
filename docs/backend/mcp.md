@@ -204,7 +204,7 @@ Operation(
 )
 ```
 
-- `parameters` 与 `output` 复用共享 InputModel 和 OutputModel。字段直接放在 arguments 内。无参用 Empty。执行函数只做适配，需要存储时在函数内通过 `with app.storage.acquire() as binding` 调用 `binding.services`。业务事务和回读依据见[功能接入流程](development.md)。
+- `parameters` 与 `output` 复用共享 InputModel 和 OutputModel。字段直接放在 arguments 内。无参用 Empty。执行函数只做适配，需要存储时在函数内通过 `with app.storage.acquire_library_service_binding() as binding` 调用 `binding.active_library_services`。业务事务和回读依据见[功能接入流程](development.md)。
 - `visible` 决定是否披露。全部操作不可见时不返回分类。未找到或不可见返回 UNKNOWN_TOOL。仍可见但 `allowed` 为假时拒绝调用。read_only 仅向客户端提示，不能代替授权或 Service 对最新业务状态的检查。
 
 ### 测试归属

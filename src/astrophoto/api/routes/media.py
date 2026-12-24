@@ -74,13 +74,13 @@ def import_routes() -> list[JsonRoute | NativeRoute]:
         try:
             async for chunk in request.content.iter_chunked(1024 * 1024):
                 if chunk:
-                    await run_blocking_work(partial(writer.write, chunk), worker_event_source="http")
+                    await run_blocking_work(partial(writer.write_upload_chunk, chunk), worker_event_source="http")
             receipt = await run_blocking_work(
                 partial(finish_upload, services.media, writer, caller_scope=scope), worker_event_source="http"
             )
         except BaseException:
             try:
-                await run_blocking_work(writer.abort, worker_event_source="http")
+                await run_blocking_work(writer.cancel_upload_write, worker_event_source="http")
             except Exception:
                 pass
             raise

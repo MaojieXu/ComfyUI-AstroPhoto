@@ -51,7 +51,7 @@ def environment_routes(environment: Environment) -> list[JsonRoute]:
         JsonRoute(
             method="POST",
             path=path + "/open-folder",
-            action=lambda ctx, call: open_directory(require_services(ctx).media.files.layout.root),
+            action=lambda ctx, call: open_directory(require_services(ctx).media.files.library_storage_root),
             policy=AccessPolicy.LIBRARY,
             target=BrowserTarget.STORAGE,
             scope=Scope.STORAGE,

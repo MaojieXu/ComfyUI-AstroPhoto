@@ -12,8 +12,8 @@ from astrophoto.core.config.system import RUNTIME_DEFAULT_DATABASE_SETTINGS, Run
 from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
 from astrophoto.database.connection.engine import PostgresConnectionSettings
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.library.postgres import PostgresRuntime
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.library.postgres import LibraryPostgresManager
 
 
 class BenchmarkDatabaseManager(DatabaseTransactionManager):
@@ -35,8 +35,8 @@ class BenchmarkDatabaseManager(DatabaseTransactionManager):
         self.benchmark_root_path = resolved_parent_path / f"astrophoto-bench-{uuid4().hex}"
         self.benchmark_root_path.mkdir()
         self.benchmark_root_stat = self.benchmark_root_path.lstat()
-        self.postgres_runtime_server = PostgresRuntime(
-            StorageLayout(self.benchmark_root_path / "library"),
+        self.postgres_runtime_server = LibraryPostgresManager(
+            LibraryStorageLayout(self.benchmark_root_path / "library"),
             PostgresCredentialStore(self.benchmark_root_path / "keys"),
         )
         self._database_runtime_settings = database_runtime_settings
@@ -45,7 +45,7 @@ class BenchmarkDatabaseManager(DatabaseTransactionManager):
         try:
             self._connect_database_engines()
         except BaseException:
-            self.postgres_runtime_server.close()
+            self.postgres_runtime_server.close_library_database()
             self._remove_benchmark_directory()
             raise
 
@@ -58,7 +58,7 @@ class BenchmarkDatabaseManager(DatabaseTransactionManager):
 
     def _connect_database_engines(self) -> None:
         """Open the same library on a fresh local port."""
-        library_identity_value, database_connection_settings = self.postgres_runtime_server.open()
+        library_identity_value, database_connection_settings = self.postgres_runtime_server.open_library_database()
         try:
             super().__init__(
                 database_connection_settings,
@@ -67,14 +67,14 @@ class BenchmarkDatabaseManager(DatabaseTransactionManager):
                 database_change_listener=self._database_change_listener,
             )
         except BaseException:
-            self.postgres_runtime_server.close()
+            self.postgres_runtime_server.close_library_database()
             raise
         self._database_connection_settings = database_connection_settings
 
     def close_database_server(self) -> None:
         """Close pools and server while retaining the benchmark for a reopen measurement."""
         super().close_database_engines()
-        self.postgres_runtime_server.close()
+        self.postgres_runtime_server.close_library_database()
         self._database_connection_settings = None
 
     def open_database_cluster(self):

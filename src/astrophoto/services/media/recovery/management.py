@@ -5,7 +5,7 @@ from __future__ import annotations
 from ....database.repositories.assets import get_asset_file, get_asset_record
 from ....database.repositories.media_operations import get_media_operation, list_media_operation_items
 from ....domain.operations import MediaOperationKind
-from ....storage.media import FileIdentity, StagedFile
+from ....storage.media import MediaFileIdentity, StagedMediaFile
 from ....storage.media import deletions as media_deletions
 from ....storage.media import reading as media_reading
 from ....storage.media import staging as media_staging
@@ -64,11 +64,11 @@ def _recover_asset_delete(
         None,
     )
     released_bytes = 0
-    if stage_key is not None and media_deletions.asset_directory_stage_exists(runtime.files, stage_key):
+    if stage_key is not None and media_deletions.has_asset_directory_stage(runtime.files, stage_key):
         if not isinstance(asset_name, str) or media_type not in ("image", "sequence", "video"):
             raise ValueError("Persisted asset removal has no safe target")
         expected_entries = {
-            str(item.intent["stored_filename"]): FileIdentity(**item.intent["file_identity"])
+            str(item.intent["stored_filename"]): MediaFileIdentity.decode_file_identity(item.intent["file_identity"])
             for item in items
             if item.file_id is not None
             and item.intent
@@ -82,7 +82,7 @@ def _recover_asset_delete(
             media_type,
             asset_name,
             expected_entries,
-            restore=asset is not None,
+            should_restore_directory=asset is not None,
         )
     if asset is not None:
         _finish_management_operation(
@@ -124,7 +124,7 @@ def _recover_frame_delete(
     relative_key = intent.get("relative_key")
     identity_data = intent.get("file_identity")
     released_bytes = 0
-    staged = isinstance(stage_key, str) and media_deletions.staged_file_exists(runtime.files, stage_key)
+    staged = isinstance(stage_key, str) and media_deletions.has_staged_file(runtime.files, stage_key)
     row_exists = False
     if asset is not None and item.file_id is not None:
         with runtime.database.open_read_session() as session:
@@ -136,13 +136,16 @@ def _recover_frame_delete(
     if staged:
         if not isinstance(relative_key, str) or not isinstance(identity_data, dict):
             raise ValueError("Persisted frame deletion has no safe file identity")
-        released_bytes = media_deletions.recover_file_deletion(
-            runtime.files,
-            str(stage_key),
-            relative_key,
-            FileIdentity(**identity_data),
-            restore=row_exists,
-        )
+        deleted_file_identity = MediaFileIdentity.decode_file_identity(identity_data)
+        if row_exists:
+            media_deletions.restore_staged_file(runtime.files, str(stage_key), relative_key, deleted_file_identity)
+        else:
+            released_bytes = media_deletions.remove_staged_file(
+                runtime.files,
+                str(stage_key),
+                relative_key,
+                deleted_file_identity,
+            )
     if row_exists:
         _finish_management_operation(
             runtime,
@@ -173,11 +176,11 @@ def _recover_file_repair(
     if not isinstance(relative_key, str):
         raise ValueError("Persisted repair has no relative target")
     staged = intent.get("staged_fingerprint")
-    candidate = FileIdentity(**staged) if isinstance(staged, dict) else None
+    candidate = MediaFileIdentity.decode_file_identity(staged) if isinstance(staged, dict) else None
     if intent.get("published_fingerprint", staged) != staged:
         raise ValueError("Repair publication differs from staged identity")
     try:
-        identity = media_reading.inspect(runtime.files, relative_key)
+        identity = media_reading.read_managed_file_identity(runtime.files, relative_key)
     except FileNotFoundError:
         identity = None
 
@@ -190,7 +193,7 @@ def _recover_file_repair(
                 or identity != candidate
                 or row is None
                 or row.managed_file_registered_fingerprint != staged
-                or row.managed_file_size_bytes != candidate.size_bytes
+                or row.managed_file_size_bytes != candidate.media_size_bytes
                 or asset.row_version != receipt.get("row_version")
             ):
                 raise ValueError("Repair row and operation receipt disagree")
@@ -201,21 +204,27 @@ def _recover_file_repair(
     if isinstance(cleanup_key, str):
         if candidate is None:
             raise ValueError("Repair rollback has no persisted identity")
-        if media_deletions.staged_file_exists(runtime.files, cleanup_key):
-            media_deletions.recover_file_deletion(runtime.files, cleanup_key, relative_key, candidate, restore=False)
+        if media_deletions.has_staged_file(runtime.files, cleanup_key):
+            media_deletions.remove_staged_file(runtime.files, cleanup_key, relative_key, candidate)
         elif identity == candidate:
-            deletion = media_deletions.stage_delete(runtime.files, relative_key, operation_id, candidate, staged_key=cleanup_key)
-            media_deletions.purge_delete(runtime.files, deletion)
+            deletion = media_deletions.stage_file_deletion(
+                runtime.files, relative_key, operation_id, candidate, requested_stage_key=cleanup_key
+            )
+            media_deletions.remove_staged_file(
+                runtime.files, deletion.deletion_stage_key, deletion.original_relative_key, deletion.expected_file_identity
+            )
     elif identity is not None and identity == candidate:
         result = _commit_repair(runtime, operation_id, asset.id, item.file_id, identity)
         _finish_management_operation(runtime, operation_id, status="completed", result=result)
         return
 
     stage_key = intent.get("stage_key")
-    if isinstance(stage_key, str) and media_deletions.staged_file_exists(runtime.files, stage_key):
+    if isinstance(stage_key, str) and media_deletions.has_staged_file(runtime.files, stage_key):
         if candidate is None:
             raise ValueError("Repair stage identity was not persisted")
-        media_staging.discard_staged(runtime.files, StagedFile(stage_key, candidate.size_bytes, candidate.as_json()))
+        media_staging.remove_staged_file(
+            runtime.files, StagedMediaFile(stage_key, candidate.media_size_bytes, candidate.encode_file_identity())
+        )
     _finish_management_operation(
         runtime,
         operation_id,

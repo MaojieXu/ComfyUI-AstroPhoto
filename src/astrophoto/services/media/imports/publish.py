@@ -18,7 +18,7 @@ from ....domain.assets import AssetMediaType
 from ....domain.equipment import name_key
 from ....domain.operations import OperationPhase
 from ....schemas.assets import AssetPatch
-from ....storage.media import AssetDirectoryStage, FileIdentity, PublishedAssetDirectory
+from ....storage.media import MediaFileIdentity, PublishedAssetDirectoryRecord, StagedAssetDirectoryRecord
 from ....storage.media import deletions as media_deletions
 from ....storage.media import publication as media_publication
 from ...assets.equipment import apply_equipment_change
@@ -36,10 +36,10 @@ from .prepare import TakeConversion
 @dataclass(slots=True)
 class _ImageUnit:
     members: list[_Entry]
-    stage: AssetDirectoryStage
-    expected_entries: dict[str, FileIdentity] = field(default_factory=dict)
+    stage: StagedAssetDirectoryRecord
+    expected_entries: dict[str, MediaFileIdentity] = field(default_factory=dict)
     converted_by_index: dict[int, tuple[MediaFacts, dict[str, object]]] = field(default_factory=dict)
-    published: PublishedAssetDirectory | None = None
+    published: PublishedAssetDirectoryRecord | None = None
 
 
 def _register_asset(
@@ -48,7 +48,7 @@ def _register_asset(
     operation_id: int,
     plan: _Plan,
     entries: list[_Entry],
-    expected_entries: dict[str, FileIdentity],
+    expected_entries: dict[str, MediaFileIdentity],
     converted_by_index: dict[int, tuple[MediaFacts, dict[str, object]]],
 ) -> dict[str, object]:
     first = entries[0]
@@ -128,14 +128,14 @@ def _register_asset(
                 managed_file_stored_filename=filename,
                 stored_name_key=filename.casefold(),
                 managed_file_format=facts.file_format,
-                managed_file_size_bytes=identity.size_bytes,
+                managed_file_size_bytes=identity.media_size_bytes,
                 image_width_pixels=facts.width,
                 image_height_pixels=facts.height,
                 image_channel_count=facts.channels,
                 managed_file_pixel_representation=facts.pixel_representation,
                 managed_file_bit_depth=facts.bit_depth,
                 managed_file_sample_type=facts.sample_type,
-                managed_file_registered_fingerprint=identity.as_json(),
+                managed_file_registered_fingerprint=identity.encode_file_identity(),
                 managed_file_media_properties=facts.media_properties,
                 managed_file_conversion=conversion,
             )
@@ -144,7 +144,7 @@ def _register_asset(
     append_asset_sources(session, asset.media_asset_id, provenance)
     for position, entry in enumerate(entries):
         filename = entry.stored_filename or entry.name
-        relative_key = runtime.files.asset_relative_key(plan.request.media_type, first.asset_name, filename)
+        relative_key = runtime.files.build_asset_relative_key(plan.request.media_type, first.asset_name, filename)
         update_media_operation_item(
             session,
             operation_id,
@@ -175,7 +175,7 @@ def _publish_unit(
         raise ValueError("Import plan has no Asset name")
     if plan.append_target_id is not None:
         return _append_unit(runtime, operation_id, plan, entries, control, take)
-    asset_stage_key = runtime.files.new_asset_stage_key(operation_id, first.unit_index)
+    asset_stage_key = runtime.files.allocate_asset_stage_key(operation_id, first.unit_index)
     with runtime.database.open_write_transaction() as tx:
         update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "preparing"})
         _set_item(
@@ -191,15 +191,15 @@ def _publish_unit(
         first.unit_index,
         plan.request.media_type,
         first.asset_name,
-        stage_key=asset_stage_key,
+        requested_stage_key=asset_stage_key,
     )
     directory_identity = {
-        "device": asset_stage.directory_identity.device,
-        "inode": asset_stage.directory_identity.inode,
+        "device": asset_stage.stage_directory_identity.storage_device_id,
+        "inode": asset_stage.stage_directory_identity.storage_file_number,
     }
-    published_asset: PublishedAssetDirectory | None = None
+    published_asset: PublishedAssetDirectoryRecord | None = None
     converted_by_index: dict[int, tuple[MediaFacts, dict[str, object]]] = {}
-    expected_entries: dict[str, FileIdentity] = {}
+    expected_entries: dict[str, MediaFileIdentity] = {}
     try:
         _update_item(runtime, operation_id, first.item_index, stage="preparing", intent={"asset_stage_identity": directory_identity})
         stage_members(
@@ -213,7 +213,7 @@ def _publish_unit(
             expected_entries,
             converted_by_index,
         )
-        asset_stage = replace(asset_stage, entries=tuple(expected_entries.items()))
+        asset_stage = replace(asset_stage, staged_file_entries=tuple(expected_entries.items()))
         if control.stopping:
             raise _OperationCancelled
         published_asset = media_publication.publish_asset_stage(runtime.files, asset_stage, expected_entries)
@@ -286,8 +286,8 @@ def _publish_image_batch(
         if first.asset_name is None:
             raise ValueError("Import plan has no Asset name")
         planned.append((stage_keys[first.unit_index], first))
-    staging_parent = runtime.files.root_path("runtime", "staging", "operations", str(operation_id))
-    runtime.files.ensure_directory(staging_parent)
+    staging_parent = runtime.files.resolve_library_path("runtime", "staging", "operations", str(operation_id))
+    runtime.files.ensure_media_directory(staging_parent)
     units: list[_ImageUnit] = []
     for stage_key, first in planned:
         try:
@@ -297,8 +297,8 @@ def _publish_image_batch(
                 first.unit_index,
                 plan.request.media_type,
                 first.asset_name or "",
-                stage_key=stage_key,
-                parent_ready=True,
+                requested_stage_key=stage_key,
+                is_parent_ready=True,
             )
         except Exception as exc:
             failures[first.unit_index] = (exc, "preparing")
@@ -316,7 +316,7 @@ def _publish_image_batch(
                 item.members[0].item_index,
                 item.stage,
                 item.published,
-                item.stage.asset_name,
+                item.stage.media_asset_name,
                 plan.request.media_type,
                 item.expected_entries,
             )
@@ -338,8 +338,8 @@ def _publish_image_batch(
                     stage="preparing",
                     intent={
                         "asset_stage_identity": {
-                            "device": unit.stage.directory_identity.device,
-                            "inode": unit.stage.directory_identity.inode,
+                            "device": unit.stage.stage_directory_identity.storage_device_id,
+                            "inode": unit.stage.stage_directory_identity.storage_file_number,
                         }
                     },
                 )
@@ -368,7 +368,7 @@ def _publish_image_batch(
                 unit.converted_by_index,
                 persist_progress=False,
             )
-            unit.stage = replace(unit.stage, entries=tuple(unit.expected_entries.items()))
+            unit.stage = replace(unit.stage, staged_file_entries=tuple(unit.expected_entries.items()))
         except _OperationCancelled:
             rollback(pending + units[position:])
             raise
@@ -396,10 +396,10 @@ def _publish_image_batch(
                     operation_id,
                     first.item_index,
                     stage="publishing",
-                    result={"fingerprint": unit.expected_entries[filename].as_json()},
+                    result={"fingerprint": unit.expected_entries[filename].encode_file_identity()},
                 )
-        publish_parent = runtime.files.asset_parent(plan.request.media_type)
-        runtime.files.ensure_directory(publish_parent)
+        publish_parent = runtime.files.resolve_asset_parent(plan.request.media_type)
+        runtime.files.ensure_media_directory(publish_parent)
     except BaseException as exc:
         if isinstance(exc, AstroPhotoError) and exc.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_state(runtime, operation_id, status="unconfirmed", phase="committing")
@@ -416,7 +416,7 @@ def _publish_image_batch(
                 runtime.files,
                 unit.stage,
                 unit.expected_entries,
-                parent_ready=True,
+                is_parent_ready=True,
             )
         except Exception as exc:
             rollback([unit])
@@ -495,15 +495,15 @@ def _rollback_asset_directory(
     runtime: MediaRuntime,
     operation_id: int,
     item_index: int,
-    stage: AssetDirectoryStage,
-    published: PublishedAssetDirectory | None,
+    stage: StagedAssetDirectoryRecord,
+    published: PublishedAssetDirectoryRecord | None,
     asset_name: str,
     media_type: AssetMediaType,
-    expected_entries: dict[str, FileIdentity],
+    expected_entries: dict[str, MediaFileIdentity],
 ) -> bool:
     try:
         if published is not None:
-            cleanup_key = runtime.files.new_asset_removal_stage_key(operation_id)
+            cleanup_key = runtime.files.allocate_removal_stage_key(operation_id)
             _update_item(runtime, operation_id, item_index, stage="recovering", intent={"cleanup_stage_key": cleanup_key})
             removal = media_deletions.stage_asset_removal(
                 runtime.files,
@@ -511,12 +511,12 @@ def _rollback_asset_directory(
                 asset_name,
                 operation_id,
                 expected_entries,
-                staged_key=cleanup_key,
-                expected_directory_identity=published.directory_identity,
+                requested_stage_key=cleanup_key,
+                expected_directory_identity=published.published_directory_identity,
             )
-            media_deletions.purge_asset_removal(runtime.files, removal)
+            media_deletions.remove_staged_asset(runtime.files, removal)
         else:
-            media_publication.discard_asset_stage(runtime.files, stage, expected_entries)
+            media_publication.remove_asset_stage(runtime.files, stage, expected_entries)
         return False
     except Exception:
         return True

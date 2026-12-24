@@ -34,9 +34,9 @@ def test_scoped_selection():
 
 def test_video_instrumentation():
     """Enter and release all production hooks without invoking a decoder."""
-    from tests.performance.storage.ser_import import VideoProfile
+    from tests.performance.storage.ser_import import VideoImportProfile
 
-    with VideoProfile().active():
+    with VideoImportProfile().activate_import_probes():
         pass
 
 

@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, select
 from tests.support.logging import read_session_snapshot
+from tests.support.media import create_test_asset_directory
 
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
@@ -28,7 +29,6 @@ from astrophoto.schemas.assets import (
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
 from astrophoto.schemas.equipment_setup import SetupCreate
 from astrophoto.services.assets.rename import AssetRename, recover_asset_renames
-from astrophoto.storage.media import directories as media_directories
 from astrophoto.storage.media import reading as media_reading
 
 
@@ -204,14 +204,14 @@ def test_capture_update_preserves_schema_utc_normalization(asset_service, asset_
 @pytest.fixture
 def rename_asset(asset_factory, services, isolated_transaction_manager):
     asset_id = asset_factory(name="Before")
-    directory = media_directories.create_asset_directory(services.files, "image", "Before")
+    directory = create_test_asset_directory(services.files, "image", "Before")
     file_path = directory / "frame-1.fits"
     file_path.write_bytes(b"verified frame")
-    identity = media_reading.inspect(services.files, "storage/images/Before/frame-1.fits")
+    identity = media_reading.read_managed_file_identity(services.files, "storage/images/Before/frame-1.fits")
     with isolated_transaction_manager.open_write_transaction() as tx:
         file = tx.database_write_session.scalar(select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == asset_id))
-        file.managed_file_size_bytes = identity.size_bytes
-        file.managed_file_registered_fingerprint = identity.as_json()
+        file.managed_file_size_bytes = identity.media_size_bytes
+        file.managed_file_registered_fingerprint = identity.encode_file_identity()
     return asset_id
 
 
@@ -224,28 +224,28 @@ def test_name_change_renames_verified_managed_directory_and_rolls_back_database_
     result = asset_service.update(asset_id, AssetPatch(expected_version=1, name="After"))
     assert isinstance(result, CommittedWriteReceipt)
     assert result.confirmed_write_result.name == "After" and result.confirmed_write_result.row_version == 2
-    assert not services.files.asset_directory("image", "Before").exists()
-    assert (services.files.asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
+    assert not services.files.resolve_asset_directory("image", "Before").exists()
+    assert (services.files.resolve_asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
     assert committed_change_scopes == [DatabaseChangeScope.LIBRARY]
 
     asset_factory(name="Taken")
     with pytest.raises(AstroPhotoError):
         asset_service.update(asset_id, AssetPatch(expected_version=2, name="Taken"))
     assert asset_service.get(asset_id).name == "After"
-    assert (services.files.asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
-    assert not services.files.asset_directory("image", "Taken").exists()
+    assert (services.files.resolve_asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
+    assert not services.files.resolve_asset_directory("image", "Taken").exists()
 
     cased = asset_service.update(asset_id, AssetPatch(expected_version=2, name="after"))
     assert isinstance(cased, CommittedWriteReceipt)
     assert cased.confirmed_write_result.name == "after" and cased.confirmed_write_result.row_version == 3
-    assert [path.name for path in services.files.asset_directory("image", "after").parent.iterdir()] == ["after"]
+    assert [path.name for path in services.files.resolve_asset_directory("image", "after").parent.iterdir()] == ["after"]
 
 
 @pytest.mark.parametrize("stage", ["prepared", "case_sibling", "case_target", "moved", "committed"])
 def test_rename_recovery_follows_database_and_exact_directory_spelling(
     stage, rename_asset, isolated_transaction_manager, asset_files, asset_service, committed_change_scopes, monkeypatch
 ):
-    original = asset_files.asset_directory("image", "Before")
+    original = asset_files.resolve_asset_directory("image", "Before")
     target = "before" if stage.startswith("case") else "After"
     committed_change_scopes.clear()
     if stage == "committed":
@@ -259,8 +259,8 @@ def test_rename_recovery_follows_database_and_exact_directory_spelling(
                 original.rename(original.with_name(record.intent.temporary_name))
             elif stage != "prepared":
                 record.move(tx.database_write_session)
-    marker = asset_files.layout.root / "runtime" / "staging" / "renames" / f"{rename_asset}.json"
-    assert marker.exists() and str(asset_files.layout.root) not in marker.read_text()
+    marker = asset_files.library_storage_root / "runtime" / "staging" / "renames" / f"{rename_asset}.json"
+    assert marker.exists() and str(asset_files.library_storage_root) not in marker.read_text()
     recover_asset_renames(isolated_transaction_manager, asset_files)
     assert not marker.exists()
     expected = target if stage == "committed" else "Before"
@@ -273,7 +273,7 @@ def test_rename_recovery_follows_database_and_exact_directory_spelling(
 
 @pytest.mark.parametrize("conflict", ["old_occupied", "directory_replaced", "file_replaced", "other_instance", "version"])
 def test_rename_recovery_preserves_conflicting_entries(conflict, rename_asset, isolated_transaction_manager, asset_files, asset_service):
-    original = asset_files.asset_directory("image", "Before")
+    original = asset_files.resolve_asset_directory("image", "Before")
     target = original.with_name("After")
     with isolated_transaction_manager.open_write_transaction() as tx:
         asset = tx.database_write_session.get(MediaAssetRecord, rename_asset)
@@ -343,9 +343,9 @@ def test_rename_commit_failure_checks_database_before_rollback(
         asset_service.update(rename_asset, AssetPatch(expected_version=1, name="After"))
     current = asset_service.get(rename_asset)
     assert (current.name, current.row_version) == (("After", 2) if committed else ("Before", 1))
-    directory = asset_files.asset_directory("image", current.name)
+    directory = asset_files.resolve_asset_directory("image", current.name)
     assert [entry.name for entry in directory.parent.iterdir()] == [current.name]
-    assert not list((asset_files.layout.root / "runtime" / "staging" / "renames").iterdir())
+    assert not list((asset_files.library_storage_root / "runtime" / "staging" / "renames").iterdir())
 
 
 @pytest.mark.parametrize("link", ["target", "item", "source", "cleanup", "completed", "unconfirmed", "export", "blocked"])
@@ -386,8 +386,8 @@ def test_rename_uses_outstanding_operations_only(link, rename_asset, isolated_tr
         with pytest.raises(AstroPhotoError) as error:
             asset_service.update(rename_asset, patch)
         assert error.value.code is ApplicationErrorCode.REVISION_CONFLICT and error.value.details == {"reason": "in_use"}
-        assert asset_files.asset_directory("image", "Before").is_dir()
-        assert not asset_files.asset_directory("image", "After").exists()
+        assert asset_files.resolve_asset_directory("image", "Before").is_dir()
+        assert not asset_files.resolve_asset_directory("image", "After").exists()
 
 
 def test_setup_snapshot_reads_and_reverse_usage_include_real_members(

@@ -12,7 +12,7 @@ from ....core.errors.exceptions import AstroPhotoError
 from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....domain.operations import OperationCallerScope
 from ....schemas.media import AcceptedOperation, RetryImportInput
-from ....storage.media.reading import source_fingerprint
+from ....storage.media.reading import read_source_fingerprint
 from ..imports.commit import _image_stage_keys, _run_import
 from ..imports.models import _Entry, _Plan, _with_consumed
 from ..imports.preview import _get_plan, check_settings
@@ -43,7 +43,7 @@ def _retry_source_plan(runtime: MediaRuntime, preview_id: str | None) -> _Plan:
 
 def _check_current_source(entry: _Entry) -> None:
     try:
-        current = source_fingerprint(entry.path)
+        current = read_source_fingerprint(entry.path)
     except (OSError, ValueError) as exc:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"}) from exc
     if current != entry.fingerprint:
@@ -91,7 +91,7 @@ def _admit_retry(runtime: MediaRuntime, operation_id: int, data: RetryImportInpu
     # These sources were pinned only for the original scheduled job. Re-running
     # the node obtains fresh references rather than queuing paths from an old canvas.
     if not data.preview_id and any(
-        plan.origin == "workflow" and any(entry.path.is_relative_to(runtime.files.layout.root / "cache") for entry in plan.entries)
+        plan.origin == "workflow" and any(entry.path.is_relative_to(runtime.files.library_storage_root / "cache") for entry in plan.entries)
         for plan in plans.values()
     ):
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "retry_source_reselection_required"})

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from typing import BinaryIO
 
 from ....core.config.system import RuntimeMediaSettings
-from ....storage.media import DirectoryIdentity, reading, staging
+from ....storage.media import MediaDirectoryIdentity, reading, staging
 from ....storage.media.identity import verify_source_after_read
 from .. import decoding
 from ..decoding.video import convert_to_ser
@@ -23,7 +23,7 @@ type TakeConversion = Callable[[_Entry], Converted]
 def _convert(settings: RuntimeMediaSettings, entry: _Entry, control: OperationControl) -> Converted:
     if control.stopping:
         raise _OperationCancelled
-    fingerprint = reading.source_fingerprint(entry.path)
+    fingerprint = reading.read_source_fingerprint(entry.path)
     if fingerprint != entry.fingerprint:
         raise ValueError("Source changed after preview")
     result = decoding.convert_to_fits(entry.path, facts=entry.probe.facts, max_decoded_bytes=settings.max_decoded_bytes)
@@ -92,7 +92,7 @@ def prepare_file(
     take: TakeConversion,
     control: OperationControl,
     *,
-    stage_identity: DirectoryIdentity | None = None,
+    stage_identity: MediaDirectoryIdentity | None = None,
 ):
     expected = entry.fingerprint
     if expected is None:
@@ -107,19 +107,19 @@ def prepare_file(
             nonlocal facts
             if control.stopping:
                 raise _OperationCancelled
-            if reading.source_fingerprint(entry.path) != expected:
+            if reading.read_source_fingerprint(entry.path) != expected:
                 raise ValueError("Source changed after preview")
             facts = write_matrix(entry.path, entry.probe, output)
             verify_source_after_read(entry.path, expected)
             if control.stopping:
                 raise _OperationCancelled
 
-        staged = staging.write_stage(
+        staged = staging.write_staged_file(
             runtime.files,
             stage_key,
             write_image,
-            max_bytes=entry.probe.estimated_output_bytes,
-            stage_identity=stage_identity,
+            stage_budget_bytes=entry.probe.estimated_output_bytes,
+            stage_directory_identity=stage_identity,
         )
         conversion = {"source_format": "fits", "conversion_method": "to_npy"}
     elif entry.probe.action == "to_fits":
@@ -127,7 +127,7 @@ def prepare_file(
         if control.stopping:
             raise _OperationCancelled
 
-        staged = staging.write_image_payload(runtime.files, stage_key, payload, stage_identity=stage_identity)
+        staged = staging.write_image_payload(runtime.files, stage_key, payload, stage_directory_identity=stage_identity)
         facts = converted.facts
         conversion = dict(converted.conversion)
     elif entry.probe.action == "to_ser":
@@ -138,39 +138,39 @@ def prepare_file(
 
         def write_video(output: BinaryIO):
             nonlocal converted
-            with reading.open_source(entry.path, expected) as source:
-                converted = convert_to_ser(source, output, size=expected.size_bytes, probe=entry.probe, check=check)
+            with reading.open_verified_source(entry.path, expected) as source:
+                converted = convert_to_ser(source, output, size=expected.media_size_bytes, probe=entry.probe, check=check)
 
-        staged = staging.write_stage(
+        staged = staging.write_staged_file(
             runtime.files,
             stage_key,
             write_video,
-            max_bytes=shutil.disk_usage(runtime.files.layout.root).free,
-            stage_identity=stage_identity,
+            stage_budget_bytes=shutil.disk_usage(runtime.files.library_storage_root).free,
+            stage_directory_identity=stage_identity,
         )
         facts = converted.facts
         conversion = dict(converted.conversion)
     elif entry.probe.action == "copy":
-        staged = staging.stage_copy(
+        staged = staging.stage_source_copy(
             runtime.files,
             entry.path,
-            stage_key=stage_key,
-            max_bytes=expected.size_bytes if entry.probe.can_copy_fits else runtime.settings.max_upload_bytes,
-            expected_source=expected,
-            stage_identity=stage_identity,
+            operation_stage_key=stage_key,
+            stage_budget_bytes=expected.media_size_bytes if entry.probe.can_copy_fits else runtime.settings.max_upload_bytes,
+            expected_source_identity=expected,
+            stage_directory_identity=stage_identity,
         )
         facts = entry.probe.facts
         conversion = {"source_format": entry.probe.source_format, "conversion_method": "copy"}
     else:
         raise ValueError("Cannot publish a blocked source")
     try:
-        expected_size = expected.size_bytes if entry.probe.action == "copy" else facts.size_bytes
-        if staged.size_bytes != expected_size:
+        expected_size = expected.media_size_bytes if entry.probe.action == "copy" else facts.size_bytes
+        if staged.media_size_bytes != expected_size:
             raise ValueError("Unexpected staged file size")
-        if entry.probe.action == "to_ser" and reading.source_fingerprint(entry.path) != expected:
+        if entry.probe.action == "to_ser" and reading.read_source_fingerprint(entry.path) != expected:
             raise ValueError("Source changed during import")
     except Exception:
-        staging.discard_staged(runtime.files, staged)
+        staging.remove_staged_file(runtime.files, staged)
         raise
-    conversion["source_size_bytes"] = expected.size_bytes
+    conversion["source_size_bytes"] = expected.media_size_bytes
     return staged, facts, conversion

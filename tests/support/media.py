@@ -10,15 +10,29 @@ from astrophoto.schemas.media import MediaImportInput, UploadSource, UploadSourc
 from astrophoto.services.media.imports.uploads import begin_upload, finish_upload
 from astrophoto.services.media.operations import _update_state
 from astrophoto.services.media.receipts import operation_detail
-from astrophoto.storage.media import directories as media_directories
+from astrophoto.storage.media import ManagedMediaPaths
 from astrophoto.storage.media import reading as media_reading
+
+
+def create_test_asset_directory(managed_media_paths: ManagedMediaPaths, asset_media_type: str, asset_directory_name: str):
+    """Create one empty asset directory for a test that bypasses the importer.
+
+    Args:
+        managed_media_paths: Paths bound to the temporary library.
+        asset_media_type: Category used for the managed parent.
+        asset_directory_name: Unique fixture name, never an existing directory.
+    """
+    test_asset_dir = managed_media_paths.resolve_asset_directory(asset_media_type, asset_directory_name)
+    managed_media_paths.ensure_media_directory(test_asset_dir.parent)
+    test_asset_dir.mkdir()
+    return test_asset_dir
 
 
 def create_asset_file(database, files, *, media_type="image", name="Source", filename="source.fit"):
     """Seed a managed file and matching database records in an isolated library."""
-    directory = media_directories.create_asset_directory(files, media_type, name)
+    directory = create_test_asset_directory(files, media_type, name)
     (directory / filename).write_bytes(b"FITS-CONTENT")
-    identity = media_reading.inspect(files, files.asset_relative_key(media_type, name, filename))
+    identity = media_reading.read_managed_file_identity(files, files.build_asset_relative_key(media_type, name, filename))
     with database.open_write_transaction() as tx:
         asset = MediaAssetRecord(
             asset_media_type=media_type,
@@ -41,14 +55,14 @@ def create_asset_file(database, files, *, media_type="image", name="Source", fil
                 managed_file_stored_filename=filename,
                 stored_name_key=filename.casefold(),
                 managed_file_format="fits",
-                managed_file_size_bytes=identity.size_bytes,
+                managed_file_size_bytes=identity.media_size_bytes,
                 image_width_pixels=2,
                 image_height_pixels=2,
                 image_channel_count=1,
                 managed_file_pixel_representation="mono",
                 managed_file_bit_depth=16,
                 managed_file_sample_type="int16",
-                managed_file_registered_fingerprint=identity.as_json(),
+                managed_file_registered_fingerprint=identity.encode_file_identity(),
                 managed_file_media_properties={"hdu_count": 1},
                 managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
             )
@@ -65,10 +79,12 @@ def create_asset_file(database, files, *, media_type="image", name="Source", fil
 def create_two_frame_sequence(database, service):
     """Seed an ordered pair of frames for sequence operations."""
     asset_id, first_file_id, version = create_asset_file(database, service.files, media_type="sequence")
-    directory = service.files.asset_directory("sequence", "Source")
+    directory = service.files.resolve_asset_directory("sequence", "Source")
     second_path = directory / "second.fit"
     second_path.write_bytes(b"SECOND-FRAME")
-    identity = media_reading.inspect(service.files, service.files.asset_relative_key("sequence", "Source", second_path.name))
+    identity = media_reading.read_managed_file_identity(
+        service.files, service.files.build_asset_relative_key("sequence", "Source", second_path.name)
+    )
     with database.open_write_transaction() as tx:
         tx.database_write_session.add(
             ManagedFileRecord(
@@ -78,14 +94,14 @@ def create_two_frame_sequence(database, service):
                 managed_file_stored_filename=second_path.name,
                 stored_name_key=second_path.name.casefold(),
                 managed_file_format="fits",
-                managed_file_size_bytes=identity.size_bytes,
+                managed_file_size_bytes=identity.media_size_bytes,
                 image_width_pixels=2,
                 image_height_pixels=2,
                 image_channel_count=1,
                 managed_file_pixel_representation="mono",
                 managed_file_bit_depth=16,
                 managed_file_sample_type="int16",
-                managed_file_registered_fingerprint=identity.as_json(),
+                managed_file_registered_fingerprint=identity.encode_file_identity(),
                 managed_file_media_properties={"hdu_count": 1},
                 managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
             )
@@ -113,7 +129,7 @@ def uploaded(service, count):
     for index in range(count):
         uid = str(uuid4())
         writer = begin_upload(service, uid)
-        writer.write(b"FITS-CONTENT")
+        writer.write_upload_chunk(b"FITS-CONTENT")
         finish_upload(service, writer)
         items.append(UploadSourceItem(upload_id=uid, name=f"Light_{index}.fit"))
     return MediaImportInput(media_type="image", source=UploadSource(kind="uploads", items=items))

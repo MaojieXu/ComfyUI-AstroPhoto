@@ -83,8 +83,8 @@ def run_equipment(context: ScenarioContext) -> None:
         bridge = AsyncBridge()
         manager, app, url, client_manager, client = _open_mcp(root, bridge)
         try:
-            with app.storage.acquire() as binding:
-                service = binding.services.equipment
+            with app.storage.acquire_library_service_binding() as binding:
+                service = binding.active_library_services.equipment
                 seed_equipment(service.database, rows)
                 scenarios = build_scenarios(service, 50)
                 database = service.database
@@ -240,13 +240,13 @@ def run_library(context: ScenarioContext) -> None:
         bridge = AsyncBridge()
         manager, app, _url, client_manager, client = _open_mcp(root, bridge)
         try:
-            with app.storage.acquire() as binding:
+            with app.storage.acquire_library_service_binding() as binding:
                 state = create_asset_library_fixture(
-                    binding.services.media.database,
-                    binding.services.media.files.layout.root,
+                    binding.active_library_services.media.database,
+                    binding.active_library_services.media.files.library_storage_root,
                     rows,
                 )
-                database = binding.services.media.database
+                database = binding.active_library_services.media.database
             assets = state["assets"]
             first = state["first_asset"]
             sequence = state["first_sequence"]

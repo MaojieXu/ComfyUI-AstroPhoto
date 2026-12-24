@@ -10,7 +10,7 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
 from astrophoto.schemas.common import InputModel, OutputModel
-from astrophoto.storage.library.layout import StorageLayout
+from astrophoto.storage.library.layout import LibraryStorageLayout
 
 
 class ProbeUpdate(InputModel):
@@ -24,10 +24,10 @@ class Record(OutputModel):
 
 
 class Probe:
-    def __init__(self, database: DatabaseTransactionManager, layout: StorageLayout):
+    def __init__(self, database: DatabaseTransactionManager, layout: LibraryStorageLayout):
         """Install the isolated probe table outside the business schema."""
         self.database = database
-        with open_postgres_connection(layout.root, is_administrator_login=True, is_write_enabled=True) as conn:
+        with open_postgres_connection(layout.library_root_path, is_administrator_login=True, is_write_enabled=True) as conn:
             conn.execute("CREATE SCHEMA IF NOT EXISTS harness")
             conn.execute("CREATE TABLE IF NOT EXISTS harness.probe (id INTEGER PRIMARY KEY, value TEXT, row_version INTEGER)")
             conn.execute("GRANT USAGE ON SCHEMA harness TO astrophoto")

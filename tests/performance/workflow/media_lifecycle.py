@@ -45,8 +45,8 @@ from astrophoto.services.media.operations import cancel
 from astrophoto.services.media.receipts import export_receipt, import_receipt, operation_detail
 from astrophoto.services.media.recovery.startup import recover_startup
 from astrophoto.services.media.runner import OperationControl
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.media import ManagedMediaFiles, publication
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.media import ManagedMediaPaths, publication
 
 
 def _scope(trial):
@@ -133,8 +133,8 @@ def _run_formal(
     manager = application(run_root, settings=settings)
     app = bridge.run(manager.__aenter__())
     try:
-        with app.storage.acquire() as binding:
-            media = binding.services.media
+        with app.storage.acquire_library_service_binding() as binding:
+            media = binding.active_library_services.media
             trial = context.trial(
                 label,
                 trial_index,
@@ -179,7 +179,7 @@ def _run_formal(
                 else:
                     assert receipt.status == "completed" and receipt.failed_count == 0
                     assert receipt.created_count == 1 and receipt.created[0].file_count == len(paths)
-                product_count = len(list(media.files.layout.root.rglob("*.fits")))
+                product_count = len(list(media.files.library_storage_root.rglob("*.fits")))
                 if receipt.status == "completed":
                     assert product_count == len(paths)
                 else:
@@ -492,7 +492,7 @@ def _run_inline_variant(
                         if trial.profiler is not None:
                             trial.profiler.attach_engine(reopened._database_read_engine)
                             trial.profiler.attach_engine(reopened._database_write_engine)
-                        files = ManagedMediaFiles(StorageLayout(media.storage_root))
+                        files = ManagedMediaPaths(LibraryStorageLayout(media.storage_root))
                         runtime = MediaRuntime(
                             database=reopened,
                             assets=AssetService(reopened, AssetTokens("bench", "bench"), files),
@@ -540,7 +540,7 @@ def _run_inline_variant(
                 plan = preview(media.runtime, append_request)
                 assert plan.allowed, plan.blockers
                 accepted = commit(media.runtime, plan.preview_id, f"recovery-{trial_index}")
-                original_publish = publication.publish
+                original_publish = publication.publish_staged_file
 
                 def interrupted(*args, **kwargs):
                     original_publish(*args, **kwargs)
@@ -549,14 +549,14 @@ def _run_inline_variant(
                 def operation():
                     """Run the measured media operation inside its assigned phase."""
                     with _scope(trial):
-                        with patch.object(publication, "publish", interrupted):
+                        with patch.object(publication, "publish_staged_file", interrupted):
                             media.runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
                         unconfirmed = import_receipt(media.runtime, accepted.operation_id)
                         assert unconfirmed.status == "unconfirmed", unconfirmed
                         media.database.close_database_server()
                         reopened = media.database.open_database_cluster()
                         try:
-                            files = ManagedMediaFiles(StorageLayout(media.storage_root))
+                            files = ManagedMediaPaths(LibraryStorageLayout(media.storage_root))
                             runtime = MediaRuntime(
                                 database=reopened,
                                 assets=AssetService(reopened, AssetTokens("bench", "bench"), files),
@@ -579,7 +579,7 @@ def _run_inline_variant(
                     detail, asset, files = outcome
                     assert not detail.cleanup_pending
                     assert asset.file_count == 1
-                    assert len(list(files.layout.root.rglob("*.fits"))) == 1
+                    assert len(list(files.library_storage_root.rglob("*.fits"))) == 1
 
                 trial.measure(
                     operation,

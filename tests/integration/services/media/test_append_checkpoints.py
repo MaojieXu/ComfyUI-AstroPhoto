@@ -66,34 +66,34 @@ def test_registration_failure_after_flush_rolls_back_all_batches(queued_append):
     assert not operation_detail(service, op).cleanup_pending
     detail = service.assets.get(asset_id)
     assert detail.file_count == 1 and detail.row_version == version
-    assert {path.name for path in service.files.asset_directory("sequence", "Source").iterdir()} == {"source.fit"}
+    assert {path.name for path in service.files.resolve_asset_directory("sequence", "Source").iterdir()} == {"source.fit"}
 
 
 @pytest.mark.parametrize("failure", ["ordinary", "interruption", "replacement"])
 def test_failure_after_rename_before_publication_checkpoint(queued_append, isolated_transaction_manager, failure):
     service, job, op, asset_id, version = queued_append
-    directory = service.files.asset_directory("sequence", "Source")
-    publish = publication.publish
+    directory = service.files.resolve_asset_directory("sequence", "Source")
+    publish = publication.publish_staged_file
 
     def interrupt(*args, **kwargs):
         published = publish(*args, **kwargs)
-        if published.stored_filename == "extra2.fit":
+        if published.stored_media_filename == "extra2.fit":
             if failure == "ordinary":
                 raise OSError("lost publication return")
             raise AstroPhotoError(ApplicationErrorCode.WRITE_UNCONFIRMED)
         return published
 
-    with patch.object(publication, "publish", interrupt):
+    with patch.object(publication, "publish_staged_file", interrupt):
         job(OperationControl(Event(), Event()))
     expected = {"source.fit"}
     if failure != "ordinary":
         with isolated_transaction_manager.open_read_session() as session:
             item = session.get(MediaOperationItemRecord, (op, 2))
             assert item.media_operation_item_stage == "staged"
-            assert item.operation_item_receipt["relative_key"] == service.files.asset_relative_key("sequence", "Source", "extra2.fit")
+            assert item.operation_item_receipt["relative_key"] == service.files.build_asset_relative_key("sequence", "Source", "extra2.fit")
             assert (
                 item.operation_item_receipt["fingerprint"]
-                == reading.inspect(service.files, item.operation_item_receipt["relative_key"]).as_json()
+                == reading.read_managed_file_identity(service.files, item.operation_item_receipt["relative_key"]).encode_file_identity()
             )
         if failure == "replacement":
             replacement = directory / "extra0.fit"
@@ -123,4 +123,4 @@ def test_recovery_preserves_stage_without_checkpointed_identity(queued_append):
         job(OperationControl(Event(), Event()))
     recover_startup(service)
     assert operation_detail(service, op).cleanup_pending
-    assert service.files.staging_path(staged[0].relative_key).read_bytes() == b"FITS-CONTENT"
+    assert service.files.resolve_operation_stage_path(staged[0].storage_relative_key).read_bytes() == b"FITS-CONTENT"

@@ -10,7 +10,7 @@ from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ...database.repositories.assets import list_asset_references
 from ...domain.assets import AssetMediaType
 from ...schemas.assets import AssetReference
-from ...storage.media import FileIdentity
+from ...storage.media import MediaFileIdentity
 from ...storage.media import reading as media_reading
 from ..assets.occupancy import asset_has_active_operations
 from .runtime import MediaRuntime
@@ -21,7 +21,7 @@ class _AssetFileState:
     file_id: int
     position: int
     stored_filename: str
-    expected: FileIdentity | None
+    expected: MediaFileIdentity | None
     size_bytes: int
     excluded: bool
 
@@ -36,7 +36,7 @@ class _AssetDeletionState:
     estimated_bytes: int
     directory_present: bool
     files: tuple[_AssetFileState, ...]
-    actual_entries: tuple[tuple[str, FileIdentity], ...]
+    actual_entries: tuple[tuple[str, MediaFileIdentity], ...]
     missing_file_ids: tuple[int, ...]
     changed_file_ids: tuple[int, ...]
     unregistered_names: tuple[str, ...]
@@ -56,11 +56,11 @@ def _asset_deletion_state(
         )
     )
     files: list[_AssetFileState] = []
-    expected: dict[str, FileIdentity] = {}
+    expected: dict[str, MediaFileIdentity] = {}
     blockers: list[str] = []
     for row in rows:
         try:
-            identity = FileIdentity(**row.managed_file_registered_fingerprint)
+            identity = MediaFileIdentity.decode_file_identity(row.managed_file_registered_fingerprint)
         except (TypeError, ValueError, KeyError):
             identity = None
             blockers.append("registered_file_identity_invalid")
@@ -78,7 +78,7 @@ def _asset_deletion_state(
             expected[row.managed_file_stored_filename] = identity
     directory_present = False
     directory_available = False
-    actual: dict[str, FileIdentity] = {}
+    actual: dict[str, MediaFileIdentity] = {}
     try:
         entries = media_reading.inspect_asset_entries(runtime.files, asset.asset_media_type, asset.media_asset_name)
         directory_available = True
@@ -134,7 +134,7 @@ def _asset_deletion_scope(state: _AssetDeletionState) -> tuple[object, ...]:
             item.file_id,
             item.position,
             item.stored_filename,
-            item.expected.as_json() if item.expected else None,
+            item.expected.encode_file_identity() if item.expected else None,
             item.size_bytes,
             item.excluded,
         )

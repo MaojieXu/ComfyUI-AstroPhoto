@@ -2,6 +2,8 @@
 
 import json
 import os
+import shutil
+import stat
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -29,6 +31,32 @@ def retry_file_operation[T](file_retry_callback: Callable[[], T]) -> T:
                 raise
             time.sleep(retry_delay_seconds)
     return file_retry_callback()
+
+
+def remove_directory_tree_without_links(directory_tree_root: Path) -> None:
+    """Remove a local directory tree only when no entry is a link or reparse point.
+
+    Args:
+        directory_tree_root: Existing directory tree owned by the caller and checked before removal.
+    """
+
+    def report_directory_scan_failure(directory_scan_error: OSError) -> None:
+        """Stop cleanup if a directory cannot be inspected.
+
+        Args:
+            directory_scan_error: Filesystem failure reported by the directory walker.
+        """
+        raise directory_scan_error
+
+    for walked_directory_path, child_directory_names, child_file_names in os.walk(
+        directory_tree_root, onerror=report_directory_scan_failure
+    ):
+        for storage_entry_name in (*child_directory_names, *child_file_names):
+            storage_entry_path = Path(walked_directory_path) / storage_entry_name
+            storage_entry_stat = storage_entry_path.lstat()
+            if stat.S_ISLNK(storage_entry_stat.st_mode) or local_filesystem_driver.is_reparse_point(storage_entry_stat):
+                raise ValueError("Links and reparse points are unsupported")
+    shutil.rmtree(directory_tree_root)
 
 
 def write_atomic_bytes(destination_file_path: Path, encoded_file_bytes: bytes, *, should_replace_destination: bool = True) -> None:

@@ -62,8 +62,8 @@ def test_environment_restart_and_restore(tmp_path):
             app = Application(env.manager.get_runtime_settings(), trusted_local=True, environment=env)
             await app.start()
             try:
-                assert app.storage.status == "ready"
-                ids.append(app.storage.instance_id)
+                assert app.storage.library_lifecycle_status == "ready"
+                ids.append(app.storage.library_instance_identifier)
                 if i < 2:
                     values = {"data_home": str(other), "mcp_port": 9000} if not i else {"data_home": None, "mcp_port": None}
                     result = env.save(EnvironmentPatch(expected_revision=i, changes=values))
@@ -89,7 +89,7 @@ def test_environment_busy_library_can_be_replaced(tmp_path):
         app = Application(active.manager.get_runtime_settings(), trusted_local=True, environment=active)
         await app.start()
         try:
-            assert app.storage.status == "unavailable"
+            assert app.storage.library_lifecycle_status == "unavailable"
             assert not active.details(None).storage["can_open"]
             active.save(EnvironmentPatch(expected_revision=1, changes={"data_home": None}))
         finally:
@@ -169,8 +169,8 @@ def test_environment_details_reports_disk_capacity_and_database_transaction(tmp_
         """Read the environment at the service boundary and capture transaction access."""
         await app.start()
         try:
-            with app.storage.acquire() as binding:
-                details = env.details(binding.services.media)
+            with app.storage.acquire_library_service_binding() as binding:
+                details = env.details(binding.active_library_services.media)
         finally:
             await app.close()
         return details

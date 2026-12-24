@@ -189,7 +189,7 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
         settings = RuntimeAppSettings(data_home=tmp_path)
         app = Application(settings, trusted_local=True, services=Probe)
         await app.start()
-        identity = app.storage.instance_id
+        identity = app.storage.library_instance_identifier
         tool = await server.create_server(probe_catalog(app)).get_tool("call_tool")
         task = asyncio.create_task(tool.run({"name": "probe_get"}))
         try:
@@ -197,11 +197,11 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
             task.cancel()
             closing = asyncio.create_task(app.close())
             async with asyncio.timeout(3):
-                while app.storage.instance_id is not None:
+                while app.storage.library_instance_identifier is not None:
                     await asyncio.sleep(0)
             assert not task.done() and not closing.done() and not finished.is_set()
             with pytest.raises(Timeout):
-                FileLock(app.storage.layout.lock, timeout=0).acquire()
+                FileLock(app.storage.library_storage_layout.library_lock_path, timeout=0).acquire()
         finally:
             release.set()
         with pytest.raises(asyncio.CancelledError):
@@ -214,7 +214,7 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
         reopened = Application(settings, trusted_local=True)
         await reopened.start()
         try:
-            assert reopened.storage.instance_id == identity
+            assert reopened.storage.library_instance_identifier == identity
         finally:
             await reopened.close()
 

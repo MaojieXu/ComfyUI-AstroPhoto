@@ -13,7 +13,7 @@ from ....database.repositories.media_operations import (
 )
 from ....domain.equipment import name_key
 from ....domain.operations import OperationStatus
-from ....storage.media import DirectoryIdentity, FileIdentity, StagedFile
+from ....storage.media import MediaDirectoryIdentity, MediaFileIdentity, StagedMediaFile
 from ....storage.media import deletions as media_deletions
 from ....storage.media import publication as media_publication
 from ....storage.media import reading as media_reading
@@ -115,11 +115,11 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
     if not isinstance(asset_name, str) or media_type not in ("image", "sequence", "video"):
         raise ValueError("Interrupted import unit has no safe Asset target")
 
-    expected_entries: dict[str, FileIdentity] = {}
+    expected_entries: dict[str, MediaFileIdentity] = {}
     raw_manifest = intent.get("expected_entries")
     if isinstance(raw_manifest, dict):
         expected_entries = {
-            str(name): FileIdentity(**identity)
+            str(name): MediaFileIdentity.decode_file_identity(identity)
             for name, identity in raw_manifest.items()
             if isinstance(name, str) and isinstance(identity, dict)
         }
@@ -130,24 +130,26 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
             name = item_intent.get("stored_filename")
             fingerprint = result.get("fingerprint")
             if isinstance(name, str) and isinstance(fingerprint, dict):
-                expected_entries[name] = FileIdentity(**fingerprint)
+                expected_entries[name] = MediaFileIdentity.decode_file_identity(fingerprint)
 
     stage_key = intent.get("asset_stage_key")
     directory_identity_data = intent.get("asset_stage_identity")
-    directory_identity = DirectoryIdentity(**directory_identity_data) if isinstance(directory_identity_data, dict) else None
-    if isinstance(stage_key, str) and media_deletions.asset_directory_stage_exists(runtime.files, stage_key):
-        media_publication.discard_interrupted_asset_stage(
+    directory_identity = (
+        MediaDirectoryIdentity.decode_directory_identity(directory_identity_data) if isinstance(directory_identity_data, dict) else None
+    )
+    if isinstance(stage_key, str) and media_deletions.has_asset_directory_stage(runtime.files, stage_key):
+        media_publication.remove_interrupted_asset_stage(
             runtime.files,
             stage_key,
             expected_entries,
-            directory_identity=directory_identity,
+            expected_directory_identity=directory_identity,
         )
 
     cleanup_stage_key = next(
         (str(item.intent["cleanup_stage_key"]) for item in items if item.intent and item.intent.get("cleanup_stage_key")),
         None,
     )
-    if cleanup_stage_key is not None and media_deletions.asset_directory_stage_exists(runtime.files, cleanup_stage_key):
+    if cleanup_stage_key is not None and media_deletions.has_asset_directory_stage(runtime.files, cleanup_stage_key):
         if len(expected_entries) != len(items):
             raise ValueError("Import cleanup stage has no complete manifest")
         media_deletions.recover_asset_removal(
@@ -156,7 +158,7 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
             media_type,
             asset_name,
             expected_entries,
-            restore=False,
+            should_restore_directory=False,
         )
 
     # A published directory may exist even when the worker crashed before it
@@ -180,7 +182,7 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
             )
         if existing:
             raise ValueError("Uncommitted import directory now belongs to a registered Asset")
-        cleanup_stage_key = cleanup_stage_key or runtime.files.new_asset_removal_stage_key(operation_id)
+        cleanup_stage_key = cleanup_stage_key or runtime.files.allocate_removal_stage_key(operation_id)
         _update_item(
             runtime,
             operation_id,
@@ -188,14 +190,14 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
             stage="recovering",
             intent={"cleanup_stage_key": cleanup_stage_key},
         )
-        if media_deletions.asset_directory_stage_exists(runtime.files, cleanup_stage_key):
+        if media_deletions.has_asset_directory_stage(runtime.files, cleanup_stage_key):
             media_deletions.recover_asset_removal(
                 runtime.files,
                 cleanup_stage_key,
                 media_type,
                 asset_name,
                 expected_entries,
-                restore=False,
+                should_restore_directory=False,
             )
         else:
             media_deletions.stage_asset_removal(
@@ -204,7 +206,7 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
                 asset_name,
                 operation_id,
                 expected_entries,
-                staged_key=cleanup_stage_key,
+                requested_stage_key=cleanup_stage_key,
                 expected_directory_identity=directory_identity,
             )
             media_deletions.recover_asset_removal(
@@ -213,7 +215,7 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
                 media_type,
                 asset_name,
                 expected_entries,
-                restore=False,
+                should_restore_directory=False,
             )
 
     for item in items:
@@ -223,12 +225,14 @@ def _recover_import_unit(runtime: MediaRuntime, operation_id: int, items: list[_
 def _discard_import_stage_file(runtime: MediaRuntime, item: _OperationItemSnapshot) -> None:
     intent = item.intent or {}
     stage_key = intent.get("stage_key")
-    if not isinstance(stage_key, str) or not media_deletions.staged_file_exists(runtime.files, stage_key):
+    if not isinstance(stage_key, str) or not media_deletions.has_staged_file(runtime.files, stage_key):
         return
     fingerprint = (item.result or {}).get("fingerprint")
     if isinstance(fingerprint, dict):
-        identity = FileIdentity(**fingerprint)
-        media_staging.discard_staged(runtime.files, StagedFile(stage_key, identity.size_bytes, identity.as_json()))
+        identity = MediaFileIdentity.decode_file_identity(fingerprint)
+        media_staging.remove_staged_file(
+            runtime.files, StagedMediaFile(stage_key, identity.media_size_bytes, identity.encode_file_identity())
+        )
     else:
         raise ValueError("Interrupted upload has no persisted file identity")
 
@@ -254,11 +258,13 @@ def _recover_append_files(runtime: MediaRuntime, operation_id: int, registered: 
                 or not isinstance(name, str)
                 or not isinstance(filename, str)
                 or filename.casefold() in registered
-                or target != runtime.files.asset_relative_key("sequence", name, filename)
+                or target != runtime.files.build_asset_relative_key("sequence", name, filename)
             ):
                 raise ValueError("Append target is unknown or already registered")
-            identity = FileIdentity(**fingerprint)
-            discard_append_file(runtime, operation_id, StagedFile(stage_key, identity.size_bytes, identity.as_json()), target)
+            identity = MediaFileIdentity.decode_file_identity(fingerprint)
+            discard_append_file(
+                runtime, operation_id, StagedMediaFile(stage_key, identity.media_size_bytes, identity.encode_file_identity()), target
+            )
         except (OSError, ValueError, TypeError) as exc:
             # A replacement protects that file, but does not invalidate other frames' evidence.
             conflict = conflict or exc
@@ -266,13 +272,17 @@ def _recover_append_files(runtime: MediaRuntime, operation_id: int, registered: 
         raise conflict
 
 
-def discard_append_file(runtime: MediaRuntime, operation_id: int, staged: StagedFile, target: str) -> None:
+def discard_append_file(runtime: MediaRuntime, operation_id: int, staged: StagedMediaFile, target: str) -> None:
     """Reuse the recorded stage name so rollback itself is restartable without another checkpoint."""
-    if not media_deletions.staged_file_exists(runtime.files, staged.relative_key):
+    if not media_deletions.has_staged_file(runtime.files, staged.storage_relative_key):
         try:
-            media_deletions.stage_delete(
-                runtime.files, target, operation_id, FileIdentity(**staged.fingerprint), staged_key=staged.relative_key
+            media_deletions.stage_file_deletion(
+                runtime.files,
+                target,
+                operation_id,
+                MediaFileIdentity.decode_file_identity(staged.staged_file_fingerprint),
+                requested_stage_key=staged.storage_relative_key,
             )
         except FileNotFoundError:
             return
-    media_staging.discard_staged(runtime.files, staged)
+    media_staging.remove_staged_file(runtime.files, staged)

@@ -11,7 +11,7 @@ from pathlib import Path
 HOST = set(
     """
 upload preview _inspect_source inspect_fits matrix_probe commit _publish_image_batch prepare_file read_pixels write_matrix
-write_stage _register_asset create_asset_stage publish_asset_stage register write finish _summary _file_count_rows
+write_staged_file write_upload_chunk finish_upload_file _register_asset create_asset_stage publish_asset_stage register write finish _summary _file_count_rows
 matrix_source load_matrix execute_image publish receipt fingerprint_inputs _render render_pixels statistics render_panel
 observe _observe encode_png post_prompt task_done put _start run _close _run_command begin_upload finish_upload
 _resolve _lease _execute resolve _parse call_tool _call _call_tool _process source_signature image_ref _apply_curve
@@ -64,15 +64,24 @@ def trace(work: Path, worker=False):
             file = code.co_filename
             if file not in sources:
                 sources[file] = Path(file).read_text(encoding="utf8").splitlines()
-            codes[code] = [Path(file).name, code.co_qualname, code.co_firstlineno]
+            codes[code] = [
+                Path(file).name,
+                {
+                    "write_staged_file": "write_stage",
+                    "BoundedUploadWriter.write_upload_chunk": "UploadWriter.write",
+                    "BoundedUploadWriter.finish_upload_file": "UploadWriter.finish",
+                    "_StageBudgetWriter.write": "_BudgetedWriter.write",
+                }.get(code.co_qualname, code.co_qualname),
+                code.co_firstlineno,
+            ]
         extra = None
         if code.co_name == "_execute_command":
             args = frame.f_locals
             command = args.get("command", args.get("cmd", args.get("command_type")))
             extra = getattr(command, "name", None)
-        elif code.co_name == "write":
+        elif code.co_name in ("write", "write_upload_chunk"):
             args = frame.f_locals
-            data = args.get("chunk", args.get("value"))
+            data = args.get("upload_chunk_bytes", args.get("output_chunk_bytes", args.get("chunk", args.get("value"))))
             if isinstance(data, (bytes, bytearray, memoryview)):
                 extra = len(data)
         elif code.co_name == "execute_image":

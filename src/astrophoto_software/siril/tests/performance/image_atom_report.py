@@ -19,7 +19,7 @@ from tests.support.postgres import open_postgres_connection as inspect_library
 ROOT = Path(__file__).resolve().parents[5]
 
 BASE = ROOT / ".artifact/performance"
-ORIGINAL = Path(r"C:\Users\Administrator\Desktop\测试数据\NGC 7000\NA Nebula DSW - Hdrz57x600.fit")
+ORIGINAL = Path(r"C:\Users\Administrator\Desktop\娴嬭瘯鏁版嵁\NGC 7000\NA Nebula DSW - Hdrz57x600.fit")
 rows = []
 sql = []
 source_lines = []
@@ -204,7 +204,7 @@ def collect(label, original):
         assert sum(x[6] for x in buckets["_BudgetedWriter.write"]) == registered[0].stat().st_size
         line(upload_fn, "async for chunk", "receive chunks")
         wait = line(upload_fn, "partial(writer.write", "await chunk writes")
-        write = line("UploadWriter.write", "_stream.write(chunk)", "upload stream writes")
+        write = line("UploadWriter.write", "_stream.write(upload_chunk_bytes)", "upload stream writes")
         add("write dispatch and checks", wait - write, kind="residual")
         line("UploadWriter.finish", "os.fsync", "upload fsync")
         line("read_pixels", "hdus[0].data", "FITS data")
@@ -212,7 +212,7 @@ def collect(label, original):
         line("write_matrix", "hwc =", "axis layout")
         line("write_matrix", "matrix = np.ascontiguousarray", "C layout")
         save_time = line("write_matrix", "_write_npy(", "NPY output")
-        data_time = line("_BudgetedWriter.write", "self._stream.write", "NPY stream writes")
+        data_time = line("_BudgetedWriter.write", "super().write", "NPY stream writes")
         add("NPY serialization and checks", save_time - data_time, kind="residual")
         line("write_stage", "os.fsync", "NPY fsync")
         line("_publish_image_batch", "runtime.database.open_write_transaction()", "operation transaction boundaries")

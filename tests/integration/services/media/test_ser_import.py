@@ -54,7 +54,7 @@ def test_import_separate_videos_and_export(make_media, isolated_transaction_mana
     runner.jobs.pop(export.operation_id)(OperationControl(Event(), Event()))
     assert export_receipt(svc, export.operation_id).status == "completed"
     (output,) = dest.rglob("*.ser")
-    assert output.read_bytes() == (svc.files.asset_directory("video", detail.name) / output.name).read_bytes()
+    assert output.read_bytes() == (svc.files.resolve_asset_directory("video", detail.name) / output.name).read_bytes()
     assert output.read_bytes()[178:] == b"".join(bytes([i]) * 1536 for i in range(4))
 
 
@@ -77,12 +77,12 @@ def test_interrupt_stream_and_retry(make_media, isolated_transaction_manager, tm
         if cancel:
             patch.setattr(video, "_frames", interrupt)
         else:
-            stage = staging.write_stage
-            patch.setattr(staging, "write_stage", lambda paths, key, writer, **kw: stage(paths, key, writer, max_bytes=179))
+            stage = staging.write_staged_file
+            patch.setattr(staging, "write_staged_file", lambda paths, key, writer, **kw: stage(paths, key, writer, stage_budget_bytes=179))
         runner.jobs.pop(op)(control)
     receipt = import_receipt(svc, op)
     assert receipt.status == ("cancelled" if cancel else "failed")
-    assert source.read_bytes() == original and not list(svc.files.root.rglob("*.ser"))
+    assert source.read_bytes() == original and not list(svc.files.library_storage_root.rglob("*.ser"))
     with isolated_transaction_manager.open_read_session() as db:
         assert db.scalar(select(MediaAssetRecord.media_asset_id)) is None
     if not cancel:

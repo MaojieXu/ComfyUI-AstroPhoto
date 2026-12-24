@@ -10,7 +10,7 @@ from astrophoto.api.router import BASE, JsonRoute, NativeRoute
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.runtime import Runtime
-from astrophoto.storage.library.runtime import StorageBinding
+from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 RUNTIME_HEADER = "X-AstroPhoto-Runtime-ID"
 INSTANCE_HEADER = "X-AstroPhoto-Instance-ID"
@@ -22,7 +22,7 @@ def test_caller_restrictions_narrow_domain_policies_before_storage_or_body():
 
     def lease():
         leases.append(True)
-        return nullcontext(StorageBinding("instance", object()))
+        return nullcontext(LibraryServiceBinding("instance", object()))
 
     def save(ctx, call):
         actions.append(ctx.caller.agent)
@@ -91,11 +91,11 @@ def test_runtime_and_storage_identity_are_independent_and_never_echoed_to_other_
     calls = []
 
     def read(ctx, call):
-        calls.append(ctx.storage.instance_id)
+        calls.append(ctx.storage.library_instance_identifier)
         return Count(count=1)
 
     async def native(request, ctx, reply):
-        calls.append(ctx.storage.instance_id)
+        calls.append(ctx.storage.library_instance_identifier)
         return web.Response()
 
     async def exercise():

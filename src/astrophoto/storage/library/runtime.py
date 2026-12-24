@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Lock
 
 from filelock import Timeout
-from psycopg import Error as PostgresError
+from psycopg import Error as psycopg_error_type
 from sqlalchemy.exc import SQLAlchemyError
 
 from ...core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS, RuntimePostgresSettings
@@ -18,143 +18,173 @@ from ...core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 from ...core.logging import write_fallback_message
 from ...database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
 from ...database.postgres.credentials import PostgresCredentialStore
-from .layout import StorageLayout
-from .postgres import PostgresRuntime
+from .layout import LibraryStorageLayout
+from .postgres import LibraryPostgresManager
 
 
 @dataclass(frozen=True, slots=True)
-class StorageBinding[T]:
-    """Keep the active library and its services together for one request."""
+class LibraryServiceBinding[T]:
+    """Keep the active library instance and its services together for one request."""
 
-    instance_id: str
-    services: T
+    library_instance_identifier: str
+    active_library_services: T
 
 
-class StorageRuntime[T]:
-    """One owner per root, with short-lived leases shared by service operations."""
+class LibraryStorageLifecycleManager[T]:
+    """Coordinate one library root's lifecycle, root lock and active service leases."""
 
     def __init__(
         self,
-        root: Path,
-        services: Callable[[DatabaseTransactionManager, StorageLayout], T],
+        library_root_path: Path,
+        library_services_factory: Callable[[DatabaseTransactionManager, LibraryStorageLayout], T],
         *,
-        postgres_settings: RuntimePostgresSettings = RUNTIME_DEFAULT_POSTGRES_SETTINGS,
-        on_change: Callable[[str, DatabaseChangeScope], None] | None = None,
+        postgres_runtime_settings: RuntimePostgresSettings = RUNTIME_DEFAULT_POSTGRES_SETTINGS,
+        library_change_listener: Callable[[str, DatabaseChangeScope], None] | None = None,
     ) -> None:
-        """Initialize the storage lease and PostgreSQL lifecycle state."""
-        self.layout = StorageLayout(root)
-        self._database_settings = postgres_settings
-        self.status = "closed"
-        self.reason: str | None = None
-        self._services = services
-        self._on_change = on_change
-        self._binding: StorageBinding[T] | None = None
-        self._postgres = PostgresRuntime(self.layout, PostgresCredentialStore(), postgres_settings)
-        self._db: DatabaseTransactionManager | None = None
-        self._guard = Lock()
-        self._drained: Future[None] | None = None
-        self._users = 0
+        """Initialize the library layout and PostgreSQL lifecycle state.
+
+        Args:
+            library_root_path: Local root directory owned by this storage lifecycle.
+            library_services_factory: Builds request services from the transaction manager and layout.
+            postgres_runtime_settings: Runtime settings used by the owned PostgreSQL process.
+            library_change_listener: Optional observer notified after an active library commits.
+        """
+        self.library_storage_layout = LibraryStorageLayout(library_root_path)
+        self._postgres_runtime_settings = postgres_runtime_settings
+        self.library_lifecycle_status = "closed"
+        self.library_unavailable_reason: str | None = None
+        self._library_services_factory = library_services_factory
+        self._library_change_listener = library_change_listener
+        self._active_service_binding: LibraryServiceBinding[T] | None = None
+        self._library_postgres_manager = LibraryPostgresManager(
+            self.library_storage_layout, PostgresCredentialStore(), postgres_runtime_settings
+        )
+        self._database_transaction_manager: DatabaseTransactionManager | None = None
+        self._runtime_state_lock = Lock()
+        self._drain_completion_future: Future[None] | None = None
+        self._active_lease_count = 0
 
     @property
-    def instance_id(self) -> str | None:
-        return self.snapshot()[1]
+    def library_instance_identifier(self) -> str | None:
+        """Return the active library identifier or None when unavailable."""
+        return self.read_library_storage_snapshot()[1]
 
-    def snapshot(self) -> tuple[str, str | None, str | None]:
-        """Read storage status and identity together under the runtime lock."""
-        with self._guard:
-            return self.status, self._binding.instance_id if self._binding else None, self.reason
-
-    def open(self) -> None:
-        """Acquire the shared root lock before creating any business bindings."""
-        if self.status != "closed":
-            raise RuntimeError("Storage already initialized")
-        self.reason = None
-        self.status = "opening"
-        try:
-            identity, endpoint = self._postgres.open()
-
-            def notify(scope: DatabaseChangeScope) -> None:
-                # A draining transaction may commit after its binding was withdrawn.
-                """Notify observers only while the committing library is still active."""
-                if self._on_change is not None and self.instance_id == identity:
-                    self._on_change(identity, scope)
-
-            self._db = DatabaseTransactionManager(
-                endpoint,
-                library_instance_id=identity,
-                database_runtime_settings=self._database_settings,
-                database_change_listener=notify if self._on_change else None,
+    def read_library_storage_snapshot(self) -> tuple[str, str | None, str | None]:
+        """Read lifecycle status, active identity and failure reason under the state lock."""
+        with self._runtime_state_lock:
+            return (
+                self.library_lifecycle_status,
+                self._active_service_binding.library_instance_identifier if self._active_service_binding else None,
+                self.library_unavailable_reason,
             )
-            binding = StorageBinding(identity, self._services(self._db, self.layout))
+
+    def open_library_storage(self) -> None:
+        """Acquire the shared root lock before creating any business service bindings."""
+        if self.library_lifecycle_status != "closed":
+            raise RuntimeError("Storage already initialized")
+        self.library_unavailable_reason = None
+        self.library_lifecycle_status = "opening"
+        try:
+            library_instance_identifier, postgres_connection_settings = self._library_postgres_manager.open_library_database()
+
+            def notify_library_change(database_change_scope: DatabaseChangeScope) -> None:
+                """Notify observers only while the committing library is still active.
+
+                Args:
+                    database_change_scope: Database change scope committed by the active library.
+                """
+                # A draining transaction may commit after its binding was withdrawn.
+                if self._library_change_listener is not None and self.library_instance_identifier == library_instance_identifier:
+                    self._library_change_listener(library_instance_identifier, database_change_scope)
+
+            database_change_listener = notify_library_change if self._library_change_listener else None
+            self._database_transaction_manager = DatabaseTransactionManager(
+                postgres_connection_settings,
+                library_instance_id=library_instance_identifier,
+                database_runtime_settings=self._postgres_runtime_settings,
+                database_change_listener=database_change_listener,
+            )
+            active_service_binding = LibraryServiceBinding(
+                library_instance_identifier,
+                self._library_services_factory(self._database_transaction_manager, self.library_storage_layout),
+            )
         except Timeout:
-            self.reason = "storage_in_use"
-        except AstroPhotoError as exc:
-            self.reason = exc.code.value
-        except (OSError, ValueError, SQLAlchemyError, PostgresError, RuntimeError) as exc:
-            self.reason = type(exc).__name__
+            self.library_unavailable_reason = "storage_in_use"
+        except AstroPhotoError as storage_operation_error:
+            self.library_unavailable_reason = storage_operation_error.code.value
+        except (OSError, ValueError, SQLAlchemyError, psycopg_error_type, RuntimeError) as storage_runtime_error:
+            self.library_unavailable_reason = type(storage_runtime_error).__name__
         except BaseException:
-            self.release_lock()
+            self.release_library_root_lock()
             raise
         else:
-            with self._guard:
-                self._binding = binding
-                self.status = "ready"
+            with self._runtime_state_lock:
+                self._active_service_binding = active_service_binding
+                self.library_lifecycle_status = "ready"
             return
-        self.release_lock()
-        self.status = "unavailable"
-        write_fallback_message(f"stage=open_storage reason={self.reason}")
+        self.release_library_root_lock()
+        self.library_lifecycle_status = "unavailable"
+        write_fallback_message(f"stage=open_storage reason={self.library_unavailable_reason}")
 
     @contextmanager
-    def request(self) -> Iterator[StorageBinding[T] | None]:
-        """Lease the active binding or yield None if the library is unavailable."""
-        with self._guard:
-            binding = self._binding
-            if binding is not None:
-                self._users += 1
+    def request_library_service_binding(self) -> Iterator[LibraryServiceBinding[T] | None]:
+        """Lease the active binding or yield None when the library is unavailable.
+
+        Yields:
+            The active service binding while admitted, or None when unavailable.
+        """
+        with self._runtime_state_lock:
+            active_service_binding = self._active_service_binding
+            if active_service_binding is not None:
+                self._active_lease_count += 1
         try:
-            yield binding
+            yield active_service_binding
         finally:
-            if binding is not None:
-                with self._guard:
-                    self._users -= 1
-                    if not self._users and self._drained is not None:
-                        self._drained.set_result(None)
-                        self._drained = None
+            if active_service_binding is not None:
+                with self._runtime_state_lock:
+                    self._active_lease_count -= 1
+                    if not self._active_lease_count and self._drain_completion_future is not None:
+                        self._drain_completion_future.set_result(None)
+                        self._drain_completion_future = None
 
     @contextmanager
-    def acquire(self) -> Iterator[StorageBinding[T]]:
-        """Require an available binding for the duration of a request."""
-        with self.request() as binding:
-            if binding is None:
+    def acquire_library_service_binding(self) -> Iterator[LibraryServiceBinding[T]]:
+        """Require an available service binding for the duration of one request.
+
+        Yields:
+            The active service binding admitted for this request.
+        """
+        with self.request_library_service_binding() as active_service_binding:
+            if active_service_binding is None:
                 raise AstroPhotoError(
                     ApplicationErrorCode.STORAGE_NOT_OPEN, diagnostic=OperationFailureEvidence("acquire_storage", "not_ready")
                 )
-            yield binding
+            yield active_service_binding
 
-    def stop_accepting(self) -> None:
+    def stop_accepting_library_requests(self) -> None:
         """Prevent new requests from joining the closing library."""
-        with self._guard:
-            self.status = "closing"
-            self._binding = None
-            if self._users and self._drained is None:
-                self._drained = Future()
+        with self._runtime_state_lock:
+            self.library_lifecycle_status = "closing"
+            self._active_service_binding = None
+            if self._active_lease_count and self._drain_completion_future is None:
+                self._drain_completion_future = Future()
 
-    async def drain(self) -> None:
-        """Wait for outstanding requests to leave the binding."""
+    async def wait_for_active_library_leases(self) -> None:
+        """Wait for every admitted request lease to leave the closing binding."""
         # A lease may need the last executor thread to finish its work.
-        with self._guard:
-            pending = self._drained
-        if pending is not None:
-            await asyncio.shield(asyncio.wrap_future(pending))
+        with self._runtime_state_lock:
+            pending_drain_future = self._drain_completion_future
+        if pending_drain_future is not None:
+            await asyncio.shield(asyncio.wrap_future(pending_drain_future))
 
-    def close_database(self) -> None:
+    def close_library_database_engines(self) -> None:
         """Close the database before the library lock is released."""
-        if self._db is not None:
-            self._db.close_database_engines()
-            self._db = None
+        if self._database_transaction_manager is not None:
+            self._database_transaction_manager.close_database_engines()
+            self._database_transaction_manager = None
 
-    def release_lock(self) -> None:
+    def release_library_root_lock(self) -> None:
         """Close database connections before stopping the owned server and releasing the root."""
-        self.close_database()
-        self._postgres.close()
-        self.status = "closed"
+        self.close_library_database_engines()
+        self._library_postgres_manager.close_library_database()
+        self.library_lifecycle_status = "closed"

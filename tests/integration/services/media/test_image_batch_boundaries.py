@@ -52,7 +52,7 @@ def test_stage_redirect_during_conversion_never_writes_outside(make_media, tmp_p
 
     def redirect(*args, **kwargs):
         result = convert(*args, **kwargs)
-        directory = next(media.files.root_path("runtime", "staging", "operations", str(op)).iterdir())
+        directory = next(media.files.resolve_library_path("runtime", "staging", "operations", str(op)).iterdir())
         directory.rename(tmp_path / "original")
         _winapi.CreateJunction(str(outside), str(directory))
         links.append(directory)
@@ -117,7 +117,7 @@ def test_cancel_preserves_previous_batch_only(make_media, tmp_path, monkeypatch,
     assert receipt.status == "cancelled" and not receipt.cleanup_pending
     assert receipt.remaining == receipt.retryable_units == [2, 3]
     assert registered(media) == ["a", "b"]
-    assert sorted(path.name for path in media.files.root.rglob("*.fits")) == ["a.fits", "b.fits"]
+    assert sorted(path.name for path in media.files.library_storage_root.rglob("*.fits")) == ["a.fits", "b.fits"]
 
 
 def test_cancel_preserves_previous_conversion_error(make_media, tmp_path, monkeypatch):
@@ -163,7 +163,7 @@ def test_unique_conflict_rolls_back_only_one_image(make_media, tmp_path, monkeyp
     original = publication.publish_asset_stage
 
     def record_publish(*args, **kwargs):
-        calls.append(args[1].asset_name)
+        calls.append(args[1].media_asset_name)
         return original(*args, **kwargs)
 
     monkeypatch.setattr(publication, "publish_asset_stage", record_publish)
@@ -173,7 +173,7 @@ def test_unique_conflict_rolls_back_only_one_image(make_media, tmp_path, monkeyp
     assert receipt.status == "partial" and receipt.retryable_units == [1]
     assert calls == ["a", "b"]
     assert not receipt.cleanup_pending and registered(media) == ["a"]
-    assert not media.files.asset_directory("image", "b").exists()
+    assert not media.files.resolve_asset_directory("image", "b").exists()
 
 
 @pytest.mark.parametrize("bad", ["a", "b"])
@@ -181,7 +181,7 @@ def test_target_redirect_is_local_to_one_image(make_media, tmp_path, bad):
     media, runner, op = schedule_images(make_media, tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
-    target = media.files.asset_directory("image", bad)
+    target = media.files.resolve_asset_directory("image", bad)
     target.parent.mkdir(exist_ok=True, parents=True)
     _winapi.CreateJunction(str(outside), str(target))
     try:
@@ -200,7 +200,7 @@ def test_recovered_batch_can_reselect_and_retry_each_uncommitted_image(make_medi
 
     def interrupt(files, stage, *args, **kwargs):
         result = original(files, stage, *args, **kwargs)
-        if stage.asset_name == "c":
+        if stage.media_asset_name == "c":
             raise KeyboardInterrupt
         return result
 
@@ -246,11 +246,11 @@ def test_cancel_with_unrecorded_cleanup_is_recovered_on_startup(make_media, tmp_
         with pytest.raises(publish._BatchRecoveryRequired):
             runner.jobs[op](control)
     assert import_receipt(media, op).status == "running"
-    assert media.files.asset_directory("image", "a").exists()
+    assert media.files.resolve_asset_directory("image", "a").exists()
     recover_startup(media)
     receipt = import_receipt(media, op)
     assert not receipt.cleanup_pending and receipt.retryable_units == [0, 1]
-    assert not list(media.files.root.rglob("*.fits")) and not registered(media)
+    assert not list(media.files.library_storage_root.rglob("*.fits")) and not registered(media)
 
 
 def test_stage_intents_are_durable_before_any_directory_is_created(make_media, tmp_path, monkeypatch):
@@ -259,11 +259,11 @@ def test_stage_intents_are_durable_before_any_directory_is_created(make_media, t
         items = list(session.scalars(select(MediaOperationItemRecord)))
         keys = {item.media_operation_item_intent["asset_stage_key"] for item in items}
         assert len(keys) == 2 and all(item.media_operation_item_stage == "queued" for item in items)
-    assert all(not media.files.asset_stage_path(key).exists() for key in keys)
+    assert all(not media.files.resolve_asset_stage_path(key).exists() for key in keys)
     create = publication.create_asset_stage
 
     def check(*args, **kwargs):
-        keys.remove(kwargs["stage_key"])
+        keys.remove(kwargs["requested_stage_key"])
         return create(*args, **kwargs)
 
     monkeypatch.setattr(publication, "create_asset_stage", check)
@@ -284,7 +284,7 @@ def test_parent_redirect_between_check_and_open_is_rejected(make_media, tmp_path
     plan = preview(media, request)
     assert plan.items[0].action == ("copy" if copy else "to_fits")
     op = commit.commit(media, plan.preview_id, "redirect").operation_id
-    module, name = (staging, "regular_file") if copy else (prepare.reading, "source_fingerprint")
+    module, name = (staging, "read_regular_file_stat") if copy else (prepare.reading, "read_source_fingerprint")
     original = getattr(module, name)
 
     def redirect(path, *args, **kwargs):
@@ -298,7 +298,7 @@ def test_parent_redirect_between_check_and_open_is_rejected(make_media, tmp_path
     try:
         runner.jobs[op](OperationControl(Event(), Event()))
         assert moved.exists() and import_receipt(media, op).failed_count == 1
-        assert not registered(media) and not list(media.files.root.rglob("*.fits"))
+        assert not registered(media) and not list(media.files.library_storage_root.rglob("*.fits"))
     finally:
         if folder.is_junction():
             folder.rmdir()

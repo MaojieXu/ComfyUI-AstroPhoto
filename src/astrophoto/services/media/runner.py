@@ -8,7 +8,7 @@ from threading import BoundedSemaphore, Event, Lock
 
 from ...core.config.system import RuntimeMediaSettings
 from ...core.logging import get_module_logger
-from ...storage.library.runtime import StorageRuntime
+from ...storage.library.runtime import LibraryStorageLifecycleManager
 
 
 @dataclass(slots=True)
@@ -46,9 +46,9 @@ class AssetOperationRunner:
         self._accepting = True
         self._jobs: dict[int, tuple[Future[object], OperationControl]] = {}
         self._logger = get_module_logger("astrophoto.session")
-        self._storage: StorageRuntime[object] | None = None
+        self._storage: LibraryStorageLifecycleManager[object] | None = None
 
-    def bind_storage(self, storage: StorageRuntime[object]) -> None:
+    def bind_storage(self, storage: LibraryStorageLifecycleManager[object]) -> None:
         with self._guard:
             if self._storage is not None and self._storage is not storage:
                 raise RuntimeError("Operation runner already belongs to a storage runtime")
@@ -58,7 +58,7 @@ class AssetOperationRunner:
         storage = self._storage
         if storage is None:
             raise RuntimeError("Operation runner is not bound to storage")
-        return storage.acquire()
+        return storage.acquire_library_service_binding()
 
     def submit[T](self, operation_id: int, work: OperationWork[T]) -> Future[T]:
         if not self._slots.acquire(blocking=False):

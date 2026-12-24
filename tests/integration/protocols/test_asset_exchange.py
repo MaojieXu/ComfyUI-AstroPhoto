@@ -194,7 +194,7 @@ def test_http_imported_asset_is_queryable_and_readable_through_mcp(tmp_path):
                 **LOCAL,
                 "Sec-Fetch-Site": "same-origin",
                 RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.instance_id or "unavailable",
+                INSTANCE: app.storage.library_instance_identifier or "unavailable",
             }
             async with (
                 client_for(*build_routes(app), runtime=app.runtime) as http,

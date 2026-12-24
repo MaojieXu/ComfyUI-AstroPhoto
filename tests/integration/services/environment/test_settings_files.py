@@ -12,7 +12,7 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError, StartupConfigurationError
 from astrophoto.schemas.environment import EnvironmentPatch
 from astrophoto.services.environment.service import Environment
-from astrophoto.storage.matrices import build_zarr_options
+from astrophoto.storage.matrices import build_zarr_array_options
 
 pytestmark = pytest.mark.usefixtures("isolated_settings_home")
 
@@ -50,13 +50,13 @@ minimum_free_bytes = 1234
         app = Application(env.manager.get_runtime_settings(), trusted_local=True, environment=env)
         await app.start()
         try:
-            assert app.storage.status == "ready"
+            assert app.storage.library_lifecycle_status == "ready"
             assert app.settings.runtime_system_settings.cache.minimum_free_bytes == 1234
             assert app.settings.runtime_system_settings.logging.retained_sessions == 6
-            assert build_zarr_options(app.settings.runtime_system_settings.zarr, (1, 90, 150, 3))["chunks"] == (1, 64, 64, 3)
+            assert build_zarr_array_options(app.settings.runtime_system_settings.zarr, (1, 90, 150, 3))["chunks"] == (1, 64, 64, 3)
             assert env.snapshot().effective.hover_enabled is False
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 assert media.settings.max_workers == 2
                 assert media.settings.conversion_workers == 3
                 with media.database.open_read_session() as session:
@@ -67,7 +67,7 @@ minimum_free_bytes = 1234
                     EnvironmentPatch(expected_revision=env.manager.current_saved_environment.revision, changes={"hover_delay_ms": 300})
                 )
             assert app.settings.runtime_preference_document.preview.hover_delay_ms == 300
-            return app.storage.instance_id
+            return app.storage.library_instance_identifier
         finally:
             await app.close()
 
@@ -138,14 +138,14 @@ def test_interrupted_publication_preserves_settings(tmp_path, monkeypatch, publi
     """Retry unpublished work or reopen the committed database without touching TOML."""
     from astrophoto.database.postgres.credentials import PostgresCredentialStore
     from astrophoto.storage.library import postgres
-    from astrophoto.storage.library.layout import StorageLayout
+    from astrophoto.storage.library.layout import LibraryStorageLayout
 
     root = tmp_path / ".astrophoto"
     root.mkdir()
     files = {"system.toml": b"[postgres]\npool_size = 2\n", "preferences.toml": b"# Custom\n"}
     for name, contents in files.items():
         (root / name).write_bytes(contents)
-    layout = StorageLayout(root)
+    layout = LibraryStorageLayout(root)
     store = PostgresCredentialStore(tmp_path / "credentials")
     publish = postgres.rename_without_replacement
 
@@ -158,16 +158,16 @@ def test_interrupted_publication_preserves_settings(tmp_path, monkeypatch, publi
     with monkeypatch.context() as patch:
         patch.setattr(postgres, "rename_without_replacement", interrupt)
         with pytest.raises(InterruptedError):
-            postgres.PostgresRuntime(layout, store).open()
+            postgres.LibraryPostgresManager(layout, store).open_library_database()
     pending = store.read_interrupted_instance(root)
-    assert pending and layout.identity.exists() == layout.postgres.exists() == published
-    reopened = postgres.PostgresRuntime(layout, store)
+    assert pending and layout.identity_document_path.exists() == layout.postgres_data_directory.exists() == published
+    reopened = postgres.LibraryPostgresManager(layout, store)
     try:
-        identity, _ = reopened.open()
+        identity, _ = reopened.open_library_database()
         assert (identity == pending) == published
         assert store.read_interrupted_instance(root) is None
         assert not list(tmp_path.glob(".ap-init-*"))
         for name, contents in files.items():
             assert (root / name).read_bytes() == contents
     finally:
-        reopened.close()
+        reopened.close_library_database()

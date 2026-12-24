@@ -41,8 +41,8 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
         app = resource_app(tmp_path, entries)
         await app.start()
         try:
-            with app.storage.acquire() as binding:
-                run, results, canvas, *_ = bind_canvas(app, binding.services.media, entries)
+            with app.storage.acquire_library_service_binding() as binding:
+                run, results, canvas, *_ = bind_canvas(app, binding.active_library_services.media, entries)
                 folder = run("TestFolderSource", source=str(source))
                 file = run("TestFileSource", source=str(standalone))
                 inputs = {"files": {"file0": file.refs[0], "file1": file.refs[0]}, "folders": {"folder0": folder.refs}}
@@ -67,7 +67,7 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
                     **LOCAL,
                     "Sec-Fetch-Site": "same-origin",
                     RUNTIME: app.runtime.runtime_id,
-                    INSTANCE: app.storage.instance_id,
+                    INSTANCE: app.storage.library_instance_identifier,
                 }
                 async with client_for(*build_routes(app, groups=("canvas_cache",)), runtime=app.runtime) as http:
                     members = await request(http, headers, "POST", "/nodes/members", json=asdict(selected.refs[0]))
@@ -113,7 +113,7 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
             await app.close()
 
         async with application(tmp_path / ".astrophoto") as reopened:
-            assert reopened.storage.status == "ready"
+            assert reopened.storage.library_lifecycle_status == "ready"
             assert first.exists() and reserve.exists() and standalone.exists()
 
     asyncio.run(exercise())
@@ -132,8 +132,8 @@ def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path
         app = resource_app(tmp_path, entries)
         await app.start()
         try:
-            with app.storage.acquire() as binding:
-                run, results, canvas, _, extras = bind_canvas(app, binding.services.media, entries, (multiplier, multiplier))
+            with app.storage.acquire_library_service_binding() as binding:
+                run, results, canvas, _, extras = bind_canvas(app, binding.active_library_services.media, entries, (multiplier, multiplier))
                 source = run("TestFileSource", True, source=str(frame))
                 trial = execute_node(multiplier, results, canvas, extras[0], {"image": source.refs[0], "factor": 1}, True)
                 chained = execute_node(multiplier, results, canvas, extras[1], {"image": trial.refs[0], "factor": 1}, True)

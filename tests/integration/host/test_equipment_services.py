@@ -20,11 +20,11 @@ def test_default_services_share_verified_binding_and_restart_invalidates_confirm
         first = make_app()
         await first.start()
         try:
-            with first.storage.acquire() as binding:
-                services = binding.services
+            with first.storage.acquire_library_service_binding() as binding:
+                services = binding.active_library_services
                 assert isinstance(services, Services)
                 devices, setups = services.equipment, services.equipment_setups
-                identity = binding.instance_id
+                identity = binding.library_instance_identifier
                 assert devices.database is setups.database
                 assert devices.tokens is setups.tokens
                 assert devices.tokens.runtime_id == first.runtime.runtime_id
@@ -48,13 +48,13 @@ def test_default_services_share_verified_binding_and_restart_invalidates_confirm
         second = make_app()
         await second.start()
         try:
-            with second.storage.acquire() as reopened:
-                assert reopened.instance_id == identity
+            with second.storage.acquire_library_service_binding() as reopened:
+                assert reopened.library_instance_identifier == identity
                 with pytest.raises(AstroPhotoError) as caught:
-                    reopened.services.equipment.delete(created.id, old_delete)
+                    reopened.active_library_services.equipment.delete(created.id, old_delete)
                 assert caught.value.details == {"reason": "confirmation_invalid"}
-                assert reopened.services.equipment.get(created.id) == created
-                assert reopened.services.equipment_setups.get(group.id) == group
+                assert reopened.active_library_services.equipment.get(created.id) == created
+                assert reopened.active_library_services.equipment_setups.get(group.id) == group
         finally:
             await second.close()
 
@@ -67,24 +67,29 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(make_app):
         await app.start()
         entered, release, exited = Event(), Event(), Event()
         closing = None
-        with app.storage.acquire() as initial:
-            engine = initial.services.equipment.database._database_write_engine
+        with app.storage.acquire_library_service_binding() as initial:
+            engine = initial.active_library_services.equipment.database._database_write_engine
 
         def pause(conn):
             entered.set()
             assert release.wait(5)
 
         def write():
-            with app.storage.acquire() as current:
+            with app.storage.acquire_library_service_binding() as current:
                 try:
-                    return current.services.equipment.create(EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera"))
+                    return current.active_library_services.equipment.create(
+                        EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera")
+                    )
                 finally:
                     exited.set()
 
         def read():
-            with app.storage.acquire() as reader:
-                assert reader.services is initial.services and reader.instance_id == initial.instance_id
-                return reader.services.equipment.list(EquipmentListInput())
+            with app.storage.acquire_library_service_binding() as reader:
+                assert (
+                    reader.active_library_services is initial.active_library_services
+                    and reader.library_instance_identifier == initial.library_instance_identifier
+                )
+                return reader.active_library_services.equipment.list(EquipmentListInput())
 
         event.listen(engine, "commit", pause)
         task = asyncio.create_task(run_blocking_work(write))
@@ -94,7 +99,7 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(make_app):
             closing = asyncio.create_task(app.close())
             await asyncio.sleep(0)
             assert app.stopping and not closing.done() and not exited.is_set()
-            with pytest.raises(AstroPhotoError) as denied, app.storage.acquire():
+            with pytest.raises(AstroPhotoError) as denied, app.storage.acquire_library_service_binding():
                 pytest.fail("Storage accepted a lease during shutdown")
             assert denied.value.code is ApplicationErrorCode.STORAGE_NOT_OPEN
         finally:
@@ -104,14 +109,14 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(make_app):
             finally:
                 event.remove(engine, "commit", pause)
                 await asyncio.wait_for(closing if closing is not None else app.close(), 5)
-        assert exited.is_set() and app.storage.status == "closed"
+        assert exited.is_set() and app.storage.library_lifecycle_status == "closed"
 
         reopened = make_app()
         await reopened.start()
         try:
-            with reopened.storage.acquire() as binding:
-                assert binding.instance_id == initial.instance_id
-                assert binding.services.equipment.get(receipt.confirmed_write_result.id) == receipt.confirmed_write_result
+            with reopened.storage.acquire_library_service_binding() as binding:
+                assert binding.library_instance_identifier == initial.library_instance_identifier
+                assert binding.active_library_services.equipment.get(receipt.confirmed_write_result.id) == receipt.confirmed_write_result
         finally:
             await reopened.close()
 

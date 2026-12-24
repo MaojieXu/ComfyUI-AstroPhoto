@@ -23,7 +23,12 @@ def test_replacement_is_scoped_to_a_failed_unit_then_a_missing_file(tmp_path, ag
         fits.writeto(source, pixels)
         fits.writeto(changed, pixels + 1)
         async with application(tmp_path / "data") as app:
-            headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+            headers = {
+                **LOCAL,
+                "Sec-Fetch-Site": "same-origin",
+                RUNTIME: app.runtime.runtime_id,
+                INSTANCE: app.storage.library_instance_identifier,
+            }
             async with client_for(*build_routes(app), runtime=app.runtime) as http, Client(create_server(build_catalog(app))) as mcp:
 
                 async def call(name, **args):
@@ -94,9 +99,9 @@ def test_replacement_is_scoped_to_a_failed_unit_then_a_missing_file(tmp_path, ag
                 files = await request(http, headers, "GET", base + f"/files?expected_version={version}")
                 member = files["items"][0]
                 fid = member["file_id"]
-                with app.storage.acquire() as binding:
+                with app.storage.acquire_library_service_binding() as binding:
                     path = (
-                        binding.services.media.files.asset_directory("image", replacement["items"][0]["asset_name"])
+                        binding.active_library_services.media.files.resolve_asset_directory("image", replacement["items"][0]["asset_name"])
                         / member["stored_filename"]
                     )
                 np.testing.assert_array_equal(fits.getdata(path), pixels + 1)

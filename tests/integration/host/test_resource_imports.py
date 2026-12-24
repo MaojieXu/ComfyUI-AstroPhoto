@@ -32,8 +32,8 @@ def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path
         app = resource_app(tmp_path, entries)
         await app.start()
         try:
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 run, *_ = bind_canvas(app, media, entries)
                 folder = run("TestFolderSource", source=str(source))
                 copied = run("TestExtractFiles", folder_path=folder.refs, selection='["A.fits"]')
@@ -110,8 +110,8 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
         release = Event()
         try:
             await app.start()
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 run, results, canvas, positions, _ = bind_canvas(app, media, entries)
                 first = run("TestFileSource", source=str(input_file))
                 folder = run("TestFolderSource", source=str(source))
@@ -182,16 +182,18 @@ def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path
                     remaining = frames[1].managed_file_stored_filename
                     master = tx.database_write_session.scalar(select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Master"))
                     assert master and master.media_asset_role == "master" and master.asset_frame_type == "dark"
-                assert [member.name for member in source_members(media, f"asset:{binding.instance_id}:{identity}", True)] == [remaining]
+                assert [
+                    member.name for member in source_members(media, f"asset:{binding.library_instance_identifier}:{identity}", True)
+                ] == [remaining]
         finally:
             release.set()
             await app.close()
 
         async with application(tmp_path / ".astrophoto") as reopened:
-            with reopened.storage.acquire() as binding:
-                selected = asset_node_source(binding.services.media, identity, None)
+            with reopened.storage.acquire_library_service_binding() as binding:
+                selected = asset_node_source(binding.active_library_services.media, identity, None)
                 assert (selected.node_type, selected.title) == ("AstroPhotoFolderSource", "Sequence")
-                members = source_members(binding.services.media, selected.source, True)
+                members = source_members(binding.active_library_services.media, selected.source, True)
                 assert [member.name for member in members] == [remaining]
                 np.testing.assert_array_equal(fits.getdata(members[0].ref.read_path()), np.full((8, 8), 11, dtype=np.int16))
 

@@ -19,7 +19,7 @@ from astrophoto.services.media.operations import cancel
 from astrophoto.services.media.receipts import export_receipt, import_receipt, operation_detail
 from astrophoto.services.media.repair import repair_file
 from astrophoto.services.media.runner import AssetOperationRunner
-from astrophoto.storage.library.runtime import StorageBinding
+from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
 @pytest.fixture
@@ -27,7 +27,9 @@ def media_queue(isolated_transaction_manager, asset_service, asset_files, monkey
     settings = RuntimeMediaSettings(max_workers=1, max_pending=0)
     runner = AssetOperationRunner(settings)
     monkeypatch.setattr(
-        runner, "acquire_storage", lambda: nullcontext(StorageBinding(isolated_transaction_manager.library_instance_id, asset_service))
+        runner,
+        "acquire_storage",
+        lambda: nullcontext(LibraryServiceBinding(isolated_transaction_manager.library_instance_id, asset_service)),
     )
     try:
         yield MediaRuntime(
@@ -53,7 +55,7 @@ def export_request(service, destination, version):
 def test_full_queue_replays_original_operation_once(isolated_transaction_manager, media_queue, tmp_path, monkeypatch, kind):
     service = media_queue
     asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    managed = service.files.asset_directory("image", "Source") / "source.fit"
+    managed = service.files.resolve_asset_directory("image", "Source") / "source.fit"
     destination = tmp_path / "exported"
     if kind == "export":
         data = export_request(service, destination, version)

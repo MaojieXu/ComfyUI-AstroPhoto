@@ -14,25 +14,30 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.database.models import MediaAssetRecord
 from astrophoto.database.postgres.cluster import PostgresServerController
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.library.postgres import validate_postgres
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.library.postgres import validate_library_postgres_layout
 
 
 @asynccontextmanager
 async def library(root):
     async with application(root) as app, client_for(*build_routes(app), runtime=app.runtime) as http:
-        headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+        headers = {
+            **LOCAL,
+            "Sec-Fetch-Site": "same-origin",
+            RUNTIME: app.runtime.runtime_id,
+            INSTANCE: app.storage.library_instance_identifier,
+        }
         yield app, partial(request, http, headers)
 
 
 @contextmanager
 def _legacy_database(root):
     """Connect as administrator without validating a deliberately invalid schema."""
-    layout = StorageLayout(root.resolve())
+    layout = LibraryStorageLayout(root.resolve())
     store = PostgresCredentialStore()
-    identity = validate_postgres(layout)
-    credentials = store.load_postgres_credentials(identity, layout.postgres)
-    cluster = PostgresServerController(layout.postgres, layout.postgres_logs, RUNTIME_DEFAULT_POSTGRES_SETTINGS)
+    identity = validate_library_postgres_layout(layout)
+    credentials = store.load_postgres_credentials(identity, layout.postgres_data_directory)
+    cluster = PostgresServerController(layout.postgres_data_directory, layout.postgres_logs_directory, RUNTIME_DEFAULT_POSTGRES_SETTINGS)
     cluster.start_postgres_server()
     try:
         with cluster.connect_postgres_database(
@@ -59,8 +64,8 @@ def test_calibration_group_totals_match_filtered_inventory_across_pages(tmp_path
                 ("light", "capture"),
                 ("dark", "capture"),
             ]
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 for index, (frame, role) in enumerate(frames):
                     key, _, _ = create_asset_file(media.database, media.files, name=f"Frame {index}")
                     with media.database.open_write_transaction() as tx:
@@ -103,8 +108,8 @@ def test_library_rejects_legacy_project_tables_without_modifying_asset_reference
     async def exercise():
         """Create legacy tables as administrator and verify rejection preserves their rows."""
         async with application(tmp_path) as app:
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 asset_id, _, _ = create_asset_file(media.database, media.files)
         with _legacy_database(tmp_path) as db:
             db.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY)")
@@ -117,7 +122,7 @@ def test_library_rejects_legacy_project_tables_without_modifying_asset_reference
             db.execute("INSERT INTO project_folders (id, project_id) VALUES (1, 1)")
             db.execute("INSERT INTO project_assets (folder_id, asset_id) VALUES (1, %s)", (asset_id,))
         async with application(tmp_path) as app:
-            assert app.storage.snapshot() == ("unavailable", None, ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH.value)
+            assert app.storage.read_library_storage_snapshot() == ("unavailable", None, ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH.value)
         with _legacy_database(tmp_path) as db:
             assert db.execute("SELECT media_asset_id FROM assets WHERE media_asset_id = %s", (asset_id,)).fetchone() == (asset_id,)
             assert db.execute("SELECT asset_id FROM project_assets").fetchone() == (asset_id,)

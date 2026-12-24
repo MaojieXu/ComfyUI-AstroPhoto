@@ -25,7 +25,7 @@ from ...database.repositories.media_operations import (
 from ...domain.assets import AssetMediaType
 from ...domain.operations import OperationCallerScope
 from ...schemas.assets import AssetDeletionImpact, DeleteInput, DeleteReceipt
-from ...storage.media import FileIdentity, StagedAssetRemoval
+from ...storage.media import MediaFileIdentity, StagedAssetRemovalRecord
 from ...storage.media import deletions as media_deletions
 from .manifest import _asset_deletion_scope, _asset_deletion_state
 from .operations import (
@@ -111,8 +111,8 @@ def delete(
             scope = (caller_scope, *_asset_deletion_scope(state))
             runtime.assets.tokens.verify_confirmation("asset_delete", scope, data.confirmation)
             directory_key = (
-                runtime.files.asset_directory(asset.asset_media_type, asset.media_asset_name)
-                .relative_to(runtime.files.layout.root)
+                runtime.files.resolve_asset_directory(asset.asset_media_type, asset.media_asset_name)
+                .relative_to(runtime.files.library_storage_root)
                 .as_posix()
             )
             actual = dict(state.actual_entries)
@@ -128,7 +128,7 @@ def delete(
                         "media_type": asset.asset_media_type,
                         "directory_key": directory_key,
                         "stored_filename": item.stored_filename,
-                        "file_identity": item.expected.as_json() if item.expected else None,
+                        "file_identity": item.expected.encode_file_identity() if item.expected else None,
                         "missing": item.file_id in state.missing_file_ids,
                     },
                 )
@@ -207,15 +207,15 @@ def _run_asset_delete(
     caller_scope: OperationCallerScope,
     _control: OperationControl,
 ) -> None:
-    staged: StagedAssetRemoval | None = None
+    staged: StagedAssetRemovalRecord | None = None
     stage_key: str | None = None
     asset_name: str | None = None
     media_type: AssetMediaType | None = None
-    expected_entries: dict[str, FileIdentity] = {}
+    expected_entries: dict[str, MediaFileIdentity] = {}
     database_committed = False
     try:
         with runtime.runner.acquire_storage() as binding:
-            if binding.instance_id != runtime.database.library_instance_id:
+            if binding.library_instance_identifier != runtime.database.library_instance_id:
                 raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
             with runtime.database.open_read_session() as session:
                 operation = get_media_operation(session, operation_id)
@@ -251,7 +251,7 @@ def _run_asset_delete(
             if media_type is None or asset_name is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
             if state.directory_present:
-                stage_key = stage_key or runtime.files.new_asset_removal_stage_key(operation_id)
+                stage_key = stage_key or runtime.files.allocate_removal_stage_key(operation_id)
                 _update_item(
                     runtime,
                     operation_id,
@@ -265,7 +265,7 @@ def _run_asset_delete(
                     asset_name,
                     operation_id,
                     expected_entries,
-                    staged_key=stage_key,
+                    requested_stage_key=stage_key,
                 )
                 _update_item(runtime, operation_id, first_item_index, stage="staged")
 
@@ -297,7 +297,8 @@ def _run_asset_delete(
                     )
                 )
                 current_recorded = {
-                    row.managed_file_stored_filename: FileIdentity(**row.managed_file_registered_fingerprint) for row in current_rows
+                    row.managed_file_stored_filename: MediaFileIdentity.decode_file_identity(row.managed_file_registered_fingerprint)
+                    for row in current_rows
                 }
                 if current_recorded != {item.stored_filename: item.expected for item in state.files if item.expected is not None}:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_records_changed"})
@@ -323,7 +324,7 @@ def _run_asset_delete(
             cleanup_pending = False
             if staged is not None:
                 try:
-                    released_bytes = media_deletions.purge_asset_removal(runtime.files, staged)
+                    released_bytes = media_deletions.remove_staged_asset(runtime.files, staged)
                 except Exception:
                     cleanup_pending = True
             _finish_management_operation(

@@ -18,7 +18,7 @@ from ...database.repositories.assets import get_asset_record
 from ...database.repositories.assets.files import load_node_file_members
 from ...nodes import Registration
 from ...schemas.media import HostPathsSource, MediaImportInput
-from ...storage.media.reading import fingerprint_authorized_source
+from ...storage.media.reading import read_authorized_source_identity
 from ..media.imports.commit import commit
 from ..media.imports.models import _Source
 from ..media.imports.preview import preview, revoke_plan
@@ -76,11 +76,11 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
     if not value.startswith("asset:"):
         path = external_path(media, value)
         if not folder and path.is_file():
-            return (Member(path.name, SourceFile(path, fingerprint_authorized_source(path))),)
+            return (Member(path.name, SourceFile(path, read_authorized_source_identity(path))),)
         if folder and path.is_dir():
             files = sorted(path.iterdir(), key=lambda item: (item.name.casefold(), item.name))
             return tuple(
-                Member(item.name, SourceFile(item, fingerprint_authorized_source(item)))
+                Member(item.name, SourceFile(item, read_authorized_source_identity(item)))
                 for item in files
                 if not item.is_symlink() and item.is_file()
             )
@@ -114,8 +114,10 @@ def source_members(media: MediaRuntime, value: str, folder: bool) -> tuple[Membe
             Member(
                 row.managed_file_stored_filename,
                 SourceFile(
-                    media.files.managed_path(
-                        media.files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename)
+                    media.files.resolve_managed_file_path(
+                        media.files.build_asset_relative_key(
+                            asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename
+                        )
                     ),
                     _file_identity(cast(dict[str, int], row.managed_file_registered_fingerprint)),
                     managed=True,
@@ -137,8 +139,10 @@ def matrix_source(media: MediaRuntime, value: str):
         row = session.scalars(select(ManagedFileRecord).where(ManagedFileRecord.media_asset_id == asset.media_asset_id)).one_or_none()
         if not row or row.managed_file_format != "npy" or row.is_file_excluded:
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
-        name = media.files.asset_relative_key("image", asset.media_asset_name, row.managed_file_stored_filename)
-        source = SourceFile(media.files.managed_path(name), _file_identity(row.managed_file_registered_fingerprint), managed=True)
+        name = media.files.build_asset_relative_key("image", asset.media_asset_name, row.managed_file_stored_filename)
+        source = SourceFile(
+            media.files.resolve_managed_file_path(name), _file_identity(row.managed_file_registered_fingerprint), managed=True
+        )
         return asset.asset_row_version, row.managed_file_id, source
 
 
@@ -213,7 +217,7 @@ def _copy_members(
         with results.begin(canvas, node, "output", members, total, node_type=entry.node.node_id) as run:
             for i, (item, (path, upstream)) in enumerate(zip(members, sources, strict=True)):
                 port = f"{output}.{i}"
-                target = run.work.output(port, item.name)
+                target = run.work.allocate_output_file_path(port, item.name)
                 with path.open("rb") as source, target.open("xb") as destination:
                     while block := source.read(1024 * 1024):
                         checkpoint()
@@ -222,7 +226,7 @@ def _copy_members(
                         destination.write(block)
                 origin = results.origin(item.ref) if isinstance(item.ref, NodeResult) else item.ref.path
                 run.metadata[port] = replace(upstream, frame_count=len(members), name=item.name, origin=origin)
-        return Publication("output", tuple(run.ref(port) for port in run.work.ports))
+        return Publication("output", tuple(run.ref(port) for port in run.work.port_relative_file_keys))
 
 
 def execute_resources(

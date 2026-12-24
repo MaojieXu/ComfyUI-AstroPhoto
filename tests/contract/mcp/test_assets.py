@@ -104,7 +104,10 @@ def test_search_default_limit_and_sort_across_pages(tmp_path):
 
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            with app.storage.acquire() as binding, binding.services.media.database.open_write_transaction() as tx:
+            with (
+                app.storage.acquire_library_service_binding() as binding,
+                binding.active_library_services.media.database.open_write_transaction() as tx,
+            ):
                 for i in range(11):
                     name = f"frame-{i:02}"
                     tx.database_write_session.add(
@@ -153,7 +156,10 @@ def test_equipment_names_use_one_read_and_reject_duplicates_before_lookup(tmp_pa
 
     async def exercise():
         async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            with app.storage.acquire() as binding, binding.services.assets.database.open_write_transaction() as tx:
+            with (
+                app.storage.acquire_library_service_binding() as binding,
+                binding.active_library_services.assets.database.open_write_transaction() as tx,
+            ):
                 for key, role in (("cam", "camera"), ("scope", "primary_optics"), ("ha", "filter"), ("o3", "filter")):
                     tx.database_write_session.add(
                         EquipmentProfileRecord(
@@ -177,8 +183,8 @@ def test_equipment_names_use_one_read_and_reject_duplicates_before_lookup(tmp_pa
                 await failure(client, "call_tool", {"name": name, "arguments": {"filters": ["Ha", "ha"]}}, "INVALID_REQUEST")
             assert not reads
             names = {"camera": "CAM", "primary_optics": "scope", "equipment_setup": "rig"}
-            with app.storage.acquire() as binding:
-                services = binding.services
+            with app.storage.acquire_library_service_binding() as binding:
+                services = binding.active_library_services
                 query = asset_operations.SearchArguments(**names, filters=["O3", "Ha"]).resolved(services, AssetQuery)
                 assert len(reads) == 1
                 assert query == AssetQuery(camera_id=1, primary_optics_id=2, equipment_setup_id=1, filter_id=[4, 3], limit=10)

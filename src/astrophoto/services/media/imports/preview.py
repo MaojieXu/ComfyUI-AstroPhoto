@@ -167,7 +167,7 @@ def preview(
     names = _asset_names(data, sources, append_name=append_target["asset_name"] if append_target else None)
     if append_target is None:
         occupied_names = _occupied_names(runtime, data.media_type)
-        occupied_names.update(runtime.files.directory_names(data.media_type))
+        occupied_names.update(runtime.files.list_asset_directory_names(data.media_type))
     folder_names: dict[int, str] = {}
     file_names: dict[int, set[str]] = {}
     entries: list[_Entry] = []
@@ -198,7 +198,7 @@ def preview(
             if append_target is not None:
                 unique_name = append_target["asset_name"]
             else:
-                unique_name = runtime.files.directory_name(asset_name, occupied=occupied_names)
+                unique_name = runtime.files.allocate_asset_directory_name(asset_name, occupied_storage_names=occupied_names)
                 occupied_names.add(unique_name.casefold())
             folder_names[unit_index] = unique_name
             file_names[unit_index] = {name.casefold() for name in append_target["manifest"]} if append_target is not None else set()
@@ -233,10 +233,10 @@ def preview(
         else:
             target_extension = {"to_fits": _FITS_SUFFIX, "to_ser": ".ser", "to_npy": ".npy"}.get(probe.action)
         try:
-            stored_filename = runtime.files.stored_filename(
+            stored_filename = runtime.files.allocate_stored_filename(
                 source.path.name if source.source_asset_id is not None else source.name,
-                target_extension=target_extension,
-                occupied=file_names[unit_index],
+                target_file_extension=target_extension,
+                occupied_storage_names=file_names[unit_index],
             )
             file_names[unit_index].add(stored_filename.casefold())
         except (OSError, ValueError):
@@ -297,7 +297,7 @@ def preview(
     if not entries:
         blockers.append("no_importable_media")
     try:
-        available = shutil.disk_usage(runtime.files.layout.root).free
+        available = shutil.disk_usage(runtime.files.library_storage_root).free
     except OSError:
         available = None
     if estimated and available is not None and estimated > available:
@@ -345,9 +345,9 @@ def _inspect_source(source: _Source, data: MediaImportInput):
         return source.fingerprint, source.probe
     try:
         fingerprint = (
-            media_reading.fingerprint_authorized_source(source.path)
+            media_reading.read_authorized_source_identity(source.path)
             if source.path_admitted
-            else media_reading.source_fingerprint(source.path)
+            else media_reading.read_source_fingerprint(source.path)
         )
         if source.upload_id and source.fingerprint != fingerprint:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "source_changed"})

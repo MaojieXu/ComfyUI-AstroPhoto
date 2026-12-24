@@ -6,16 +6,16 @@ from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.services.assets.service import AssetService
 from astrophoto.services.assets.tokens import AssetTokens
 from astrophoto.services.media import MediaRuntime, decoding
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.library.runtime import StorageBinding
-from astrophoto.storage.media import ManagedMediaFiles
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.library.runtime import LibraryServiceBinding
+from astrophoto.storage.media import ManagedMediaPaths
 
 
 @pytest.fixture
 def asset_files(tmp_path):
     root = tmp_path / ".astrophoto"
     root.mkdir()
-    return ManagedMediaFiles(StorageLayout(root))
+    return ManagedMediaPaths(LibraryStorageLayout(root))
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ class InlineRunner:
 
     @contextmanager
     def acquire_storage(self):
-        yield StorageBinding(self.database.library_instance_id, object())
+        yield LibraryServiceBinding(self.database.library_instance_id, object())
 
     def submit(self, operation_id, work):
         self.jobs[operation_id] = work

@@ -14,10 +14,10 @@ from ...core.filesystem.paths import resolve_checked_path
 from ...core.logging import write_fallback_message
 from ...nodes import Registration
 from ...nodes.context import RegionReport
-from ...storage.media import FileIdentity
-from ...storage.media.reading import fingerprint_authorized_source
-from ...storage.nodes.cache import remove
-from ...storage.nodes.results import NodeDisk, Work
+from ...storage.media import MediaFileIdentity
+from ...storage.media.reading import read_authorized_source_identity
+from ...storage.nodes.cache import remove_cache_tree
+from ...storage.nodes.results import NodeResultStageStore, NodeWorkingFileStore
 from .preview.frames import WorkingFrame, convert_fits, inspect_input
 
 Kind = Literal["output", "preview"]
@@ -41,12 +41,12 @@ class ImageTrial:
 @dataclass(frozen=True, slots=True)
 class SourceFile:
     path: Path
-    identity: FileIdentity
+    identity: MediaFileIdentity
     managed: bool = False
 
     def read_path(self) -> Path:
         path = resolve_checked_path(self.path)
-        if fingerprint_authorized_source(path, single_link=self.managed) != self.identity:
+        if read_authorized_source_identity(path, is_single_link_required=self.managed) != self.identity:
             raise ValueError("Node source changed. Refresh the source.")
         return path
 
@@ -66,7 +66,7 @@ class ResultInfo:
 
 @dataclass
 class Run:
-    work: Work
+    work: NodeResultStageStore
     canvas_id: int
     node_id: str
     generation: int
@@ -128,8 +128,8 @@ class _Node:
         return self.path / kind / str(version.generation)
 
     @property
-    def disk(self) -> NodeDisk:
-        return NodeDisk(self.path)
+    def disk(self) -> NodeWorkingFileStore:
+        return NodeWorkingFileStore(self.path)
 
 
 class NodeResults:
@@ -184,7 +184,7 @@ class NodeResults:
     def _drop(self, state: _Node, kind: Kind, version: _Version) -> None:
         try:
             if version.ports:
-                remove(state.directory(kind, version))
+                remove_cache_tree(state.path, state.directory(kind, version))
         except (OSError, ValueError) as error:
             write_fallback_message(f"stage=retire_result exception={type(error).__name__}")
         else:
@@ -208,7 +208,7 @@ class NodeResults:
         if entry.readers:
             return
         try:
-            state.disk.remove_working(version.generation, key)
+            state.disk.remove_working_file(version.generation, key)
         except (OSError, ValueError) as error:
             write_fallback_message(f"stage=retire_working exception={type(error).__name__}")
             return
@@ -276,23 +276,23 @@ class NodeResults:
                 raise RuntimeError("Node already running")
             self._capacity(state, expected_bytes)
             generation = next(self._numbers)
-            work = Work(resolve_checked_path(state.path / "temp" / str(generation)))
-            work.root.mkdir(parents=True)
+            work = NodeResultStageStore(state.path, resolve_checked_path(state.path / "temp" / str(generation)))
+            work.stage_directory_path.mkdir(parents=True)
             state.writers.add(kind)
             state.users += 1
             self._reserved += expected_bytes
         try:
             run = Run(work, canvas, node, generation, state.cancelled)
             yield run
-            size = work.size()
+            size = work.measure_staged_output_bytes()
             with self.lock:
                 if self.nodes.get((canvas, node)) is not state:
                     raise RuntimeError("Node removed during calculation")
                 self._reserved -= expected_bytes
                 expected_bytes = 0
                 self._capacity(state, size, staged=True)
-                item = _Version(generation, work.ports.copy(), size, inputs, run.metadata.copy())
-                work.publish(state.directory(kind, item))
+                item = _Version(generation, work.port_relative_file_keys.copy(), size, inputs, run.metadata.copy())
+                work.publish_staged_outputs(state.directory(kind, item))
                 old = state.current.get(kind)
                 state.current[kind] = item
                 if kind == "output":
@@ -307,7 +307,7 @@ class NodeResults:
                 self._reserved -= expected_bytes
                 state.writers.remove(kind)
                 try:
-                    work.clean()
+                    work.remove_staged_outputs()
                 except (ValueError, OSError) as error:
                     write_fallback_message(f"stage=clean_work exception={type(error).__name__}")
                 self._release(state)
@@ -575,7 +575,7 @@ class NodeResults:
         entry = source.version.working.get(key)
         if entry is None:
             return None
-        path = source.state.disk.working_path(source.version.generation, key)
+        path = source.state.disk.resolve_working_file_path(source.version.generation, key)
         if not entry.stale and path.is_file():
             entry.readers += 1
             return path, entry
@@ -608,7 +608,7 @@ class NodeResults:
                 cached = self._working_file(source)
                 if not cached:
                     self._capacity(source.state, estimate)
-                    stage = source.state.disk.working_stage(next(self._numbers))
+                    stage = source.state.disk.allocate_working_stage_path(next(self._numbers))
                     self._reserved += estimate
             if cached:
                 path, entry = cached
@@ -633,7 +633,7 @@ class NodeResults:
                         path, entry = cached
                     else:
                         self._capacity(source.state, size, staged=True)
-                        path = source.state.disk.publish_working(stage, source.version.generation, key)
+                        path = source.state.disk.publish_working_file(stage, source.version.generation, key)
                         entry = _Working(size, readers=1)
                         source.version.working[key] = entry
                         entry.stale = source.state.current.get(source.leaf_kind) is not source.version
@@ -642,7 +642,7 @@ class NodeResults:
             finally:
                 with self.lock:
                     self._reserved -= estimate
-                    source.state.disk.clean_stage(stage)
+                    source.state.disk.remove_working_stage(stage)
             yield frame._replace(path=path)
 
     def _invalidate_working_ref(self, ref: NodeResult) -> None:

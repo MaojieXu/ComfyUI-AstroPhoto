@@ -36,30 +36,30 @@ def test_startup_recovery_restores_an_uncommitted_asset_delete_stage(make_media,
         idempotency_key="interrupted-delete",
     )
     accepted = delete(service, asset_id, request)
-    stage_key = service.files.new_asset_removal_stage_key(accepted.operation_id)
+    stage_key = service.files.allocate_removal_stage_key(accepted.operation_id)
     _update_item(service, accepted.operation_id, 0, stage="staging", intent={"stage_key": stage_key})
     entries = dict(media_reading.list_asset_entries(service.files, "image", "Source"))
-    media_deletions.stage_asset_removal(service.files, "image", "Source", accepted.operation_id, entries, staged_key=stage_key)
+    media_deletions.stage_asset_removal(service.files, "image", "Source", accepted.operation_id, entries, requested_stage_key=stage_key)
     if unconfirmed:
         _update_item(service, accepted.operation_id, 0, stage="staged")
         mark_unconfirmed(service, accepted.operation_id)
 
     if conflict:
-        directory = service.files.asset_directory("image", "Source")
+        directory = service.files.resolve_asset_directory("image", "Source")
         directory.mkdir()
         replacement = directory / "source.fit"
         replacement.write_bytes(b"other content")
         recover_startup(service)
         blocked = operation_detail(service, accepted.operation_id)
         assert blocked.status == "blocked" and blocked.cleanup_pending
-        assert media_deletions.asset_directory_stage_exists(service.files, stage_key)
+        assert media_deletions.has_asset_directory_stage(service.files, stage_key)
         assert replacement.read_bytes() == b"other content"
         replacement.unlink()
         directory.rmdir()
 
     recover_startup(service)
 
-    assert not media_deletions.asset_directory_stage_exists(service.files, stage_key)
+    assert not media_deletions.has_asset_directory_stage(service.files, stage_key)
     assert media_reading.inspect_asset_entries(service.files, "image", "Source") == sorted(entries.items())
     assert operation_detail(service, accepted.operation_id).status == "blocked"
     assert not operation_detail(service, accepted.operation_id).cleanup_pending
@@ -73,21 +73,21 @@ def test_startup_recovery_restores_unconfirmed_frame_delete_without_cleanup_flag
     impact = frame_deletion_impact(service, asset_id, file_id)
     request = DeleteInput(expected_version=version, confirmation=impact.confirmation, idempotency_key="interrupted-frame-delete")
     accepted = delete_frame(service, asset_id, file_id, request)
-    relative_key = service.files.asset_relative_key("sequence", "Source", "source.fit")
-    identity = media_reading.inspect(service.files, relative_key)
-    stage_key = service.files.new_operation_stage_key(accepted.operation_id, 0)
+    relative_key = service.files.build_asset_relative_key("sequence", "Source", "source.fit")
+    identity = media_reading.read_managed_file_identity(service.files, relative_key)
+    stage_key = service.files.allocate_operation_stage_key(accepted.operation_id, 0)
     _update_item(service, accepted.operation_id, 0, stage="staging", intent={"stage_key": stage_key})
-    media_deletions.stage_delete(service.files, relative_key, accepted.operation_id, identity, staged_key=stage_key)
+    media_deletions.stage_file_deletion(service.files, relative_key, accepted.operation_id, identity, requested_stage_key=stage_key)
     _update_item(service, accepted.operation_id, 0, stage="staged")
     mark_unconfirmed(service, accepted.operation_id)
 
     if conflict:
-        replacement = service.files.managed_path(relative_key)
+        replacement = service.files.resolve_managed_file_path(relative_key)
         replacement.write_bytes(b"other frame")
         recover_startup(service)
         blocked = operation_detail(service, accepted.operation_id)
         assert blocked.status == "blocked" and blocked.cleanup_pending
-        assert media_deletions.staged_file_exists(service.files, stage_key)
+        assert media_deletions.has_staged_file(service.files, stage_key)
         assert replacement.read_bytes() == b"other frame"
         replacement.unlink()
 
@@ -95,8 +95,8 @@ def test_startup_recovery_restores_unconfirmed_frame_delete_without_cleanup_flag
 
     detail = operation_detail(service, accepted.operation_id)
     assert detail.status == "blocked" and not detail.cleanup_pending
-    assert media_reading.inspect(service.files, relative_key) == identity
-    assert not media_deletions.staged_file_exists(service.files, stage_key)
+    assert media_reading.read_managed_file_identity(service.files, relative_key) == identity
+    assert not media_deletions.has_staged_file(service.files, stage_key)
     assert second_path.read_bytes() == b"SECOND-FRAME"
     assert frame_deletion_impact(service, asset_id, file_id).allowed
     with isolated_transaction_manager.open_read_session() as session:
@@ -114,7 +114,7 @@ def test_startup_recovery_finishes_asset_delete_cleanup_after_database_commit(ma
         idempotency_key="cleanup-delete",
     )
     accepted = delete(service, asset_id, request)
-    purge = media_deletions.purge_asset_removal
+    purge = media_deletions.remove_staged_asset
     attempts = 0
 
     def fail_once(files, removal):
@@ -124,7 +124,7 @@ def test_startup_recovery_finishes_asset_delete_cleanup_after_database_commit(ma
             raise OSError("temporary cleanup failure")
         return purge(files, removal)
 
-    monkeypatch.setattr(media_deletions, "purge_asset_removal", fail_once)
+    monkeypatch.setattr(media_deletions, "remove_staged_asset", fail_once)
     runner.jobs[accepted.operation_id](OperationControl(Event(), Event()))
     assert delete(service, asset_id, request).cleanup_pending
 
@@ -142,7 +142,7 @@ def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(
 ):
     service, runner = make_media()
     asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    target = service.files.asset_directory("image", "Source") / "source.fit"
+    target = service.files.resolve_asset_directory("image", "Source") / "source.fit"
     target.unlink()
     backup = tmp_path / "repair-restart.fit"
     pixels = np.arange(4, dtype=np.int16).reshape(2, 2)
@@ -156,7 +156,7 @@ def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(
     accepted = repair_file(service, asset_id, file_id, request.model_copy(update={"confirmation": plan.confirmation}))
     with patch("astrophoto.services.media.repair._commit_repair", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
         runner.jobs.pop(accepted.operation_id)(OperationControl(Event(), Event()))
-    published = media_reading.inspect(service.files, service.files.relative_key(target))
+    published = media_reading.read_managed_file_identity(service.files, service.files.build_storage_relative_key(target))
     if unconfirmed:
         mark_unconfirmed(service, accepted.operation_id)
 
@@ -168,7 +168,7 @@ def test_startup_recovery_commits_a_published_repair_by_its_persisted_identity(
         row_version = asset.asset_row_version
         registered_fingerprint = dict(media_file.managed_file_registered_fingerprint)
     assert row_version == version + 1
-    assert registered_fingerprint == published.as_json()
+    assert registered_fingerprint == published.encode_file_identity()
     assert np.array_equal(fits.getdata(target), pixels)
     assert operation_detail(service, accepted.operation_id).status == "completed"
 
@@ -197,30 +197,32 @@ def test_startup_recovery_removes_an_uncommitted_published_sequence_append(make_
     runner.jobs.pop(accepted.operation_id)
     item = plan.items[0]
     stored_filename = item.stored_filename
-    stage_key = service.files.new_operation_stage_key(accepted.operation_id, item.source_index)
+    stage_key = service.files.allocate_operation_stage_key(accepted.operation_id, item.source_index)
     _update_item(service, accepted.operation_id, item.source_index, stage="staging", intent={"stage_key": stage_key})
-    staged = media_staging.stage_copy(service.files, source, stage_key=stage_key, max_bytes=service.settings.max_upload_bytes)
+    staged = media_staging.stage_source_copy(
+        service.files, source, operation_stage_key=stage_key, stage_budget_bytes=service.settings.max_upload_bytes
+    )
     _update_item(
         service,
         accepted.operation_id,
         item.source_index,
         stage="staged",
         intent={"stage_key": stage_key, "stored_filename": stored_filename},
-        result={"fingerprint": staged.fingerprint},
+        result={"fingerprint": staged.staged_file_fingerprint},
     )
-    published = media_publication.publish(
+    published = media_publication.publish_staged_file(
         service.files,
         staged,
-        media_type="sequence",
-        asset_name="Ha",
-        stored_filename=stored_filename,
+        asset_media_type="sequence",
+        media_asset_name="Ha",
+        stored_media_filename=stored_filename,
     )
     _update_item(
         service,
         accepted.operation_id,
         item.source_index,
         stage="published",
-        result={"relative_key": published.relative_key, "fingerprint": published.fingerprint},
+        result={"relative_key": published.published_relative_key, "fingerprint": published.published_file_fingerprint},
     )
 
     recover_startup(service)
@@ -256,7 +258,7 @@ def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
     accepted = commit(service, plan.preview_id, "interrupted-sequence")
     runner.jobs.pop(accepted.operation_id)
     first_item = plan.items[0]
-    stage_key = service.files.new_asset_stage_key(accepted.operation_id, first_item.unit_index)
+    stage_key = service.files.allocate_asset_stage_key(accepted.operation_id, first_item.unit_index)
     _update_item(
         service,
         accepted.operation_id,
@@ -270,9 +272,12 @@ def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
         first_item.unit_index,
         "sequence",
         "Recovered",
-        stage_key=stage_key,
+        requested_stage_key=stage_key,
     )
-    directory_identity = {"device": stage.directory_identity.device, "inode": stage.directory_identity.inode}
+    directory_identity = {
+        "device": stage.stage_directory_identity.storage_device_id,
+        "inode": stage.stage_directory_identity.storage_file_number,
+    }
     _update_item(
         service,
         accepted.operation_id,
@@ -281,7 +286,7 @@ def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
         intent={"asset_stage_identity": directory_identity},
     )
     for item, path in zip(plan.items, (first, second), strict=True):
-        file_stage_key = service.files.new_operation_stage_key(accepted.operation_id, item.source_index)
+        file_stage_key = service.files.allocate_operation_stage_key(accepted.operation_id, item.source_index)
         _update_item(
             service,
             accepted.operation_id,
@@ -289,24 +294,26 @@ def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
             stage="staging",
             intent={"asset_stage_key": stage_key, "asset_stage_identity": directory_identity, "stage_key": file_stage_key},
         )
-        staged = media_staging.stage_copy(service.files, path, stage_key=file_stage_key, max_bytes=service.settings.max_upload_bytes)
+        staged = media_staging.stage_source_copy(
+            service.files, path, operation_stage_key=file_stage_key, stage_budget_bytes=service.settings.max_upload_bytes
+        )
         _update_item(
             service,
             accepted.operation_id,
             item.source_index,
             stage="staging",
             intent={"stored_filename": item.stored_filename},
-            result={"fingerprint": staged.fingerprint},
+            result={"fingerprint": staged.staged_file_fingerprint},
         )
         stage = media_publication.add_staged_file(service.files, stage, staged, item.stored_filename)
         _update_item(service, accepted.operation_id, item.source_index, stage="staged")
-    expected_entries = dict(stage.entries)
+    expected_entries = dict(stage.staged_file_entries)
     _update_item(
         service,
         accepted.operation_id,
         first_item.source_index,
         stage="publishing",
-        intent={"expected_entries": {name: identity.as_json() for name, identity in expected_entries.items()}},
+        intent={"expected_entries": {name: identity.encode_file_identity() for name, identity in expected_entries.items()}},
     )
     published = media_publication.publish_asset_stage(service.files, stage, expected_entries)
     for item in plan.items:
@@ -315,8 +322,8 @@ def test_startup_recovery_removes_a_published_new_sequence_without_an_asset_row(
             accepted.operation_id,
             item.source_index,
             stage="published",
-            intent={"directory_key": published.relative_key, "asset_name": "Recovered"},
-            result={"directory_key": published.relative_key},
+            intent={"directory_key": published.published_relative_key, "asset_name": "Recovered"},
+            result={"directory_key": published.published_relative_key},
         )
 
     recover_startup(service)
@@ -335,10 +342,10 @@ def test_recovery_keeps_a_replacement_without_historical_identity(make_media, tm
     source.write_bytes(b"original")
     plan = preview(runtime, MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source)])))
     op = commit(runtime, plan.preview_id, "interrupted").operation_id
-    key = runtime.files.new_operation_stage_key(op, 0)
+    key = runtime.files.allocate_operation_stage_key(op, 0)
     _update_item(runtime, op, 0, stage="staging", intent={"stage_key": key})
-    media_staging.stage_copy(runtime.files, source, stage_key=key, max_bytes=100)
-    path = runtime.files.layout.root / key
+    media_staging.stage_source_copy(runtime.files, source, operation_stage_key=key, stage_budget_bytes=100)
+    path = runtime.files.library_storage_root / key
     path.unlink()
     path.write_bytes(b"replacement")
     recover_startup(runtime)

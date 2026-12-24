@@ -11,7 +11,7 @@ from ..router import JsonRoute
 
 def snapshot[T](app: Application[T], mcp: McpStatus, groups: tuple[str, ...] = ()) -> Status:
     """Publish one consistent preview revision alongside current storage health."""
-    state, identity, reason = app.storage.snapshot()
+    state, identity, reason = app.storage.read_library_storage_snapshot()
     storage = StorageStatus.model_validate(
         {
             "status": state,

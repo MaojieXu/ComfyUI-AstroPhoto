@@ -10,7 +10,7 @@ from astrophoto.api.registry import build_routes
 from astrophoto.api.router import BASE, Route, register_routes
 from astrophoto.runtime import Runtime
 from astrophoto.schemas.common import OutputModel
-from astrophoto.storage.library.runtime import StorageBinding
+from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
 class Count(OutputModel):
@@ -18,7 +18,7 @@ class Count(OutputModel):
 
 
 def client_for(*routes: Route, runtime: Runtime | None = None, client_max_size: int = 1024**2) -> TestClient:
-    runtime = runtime or Runtime("runtime", True, lambda: nullcontext(StorageBinding("instance", object())))
+    runtime = runtime or Runtime("runtime", True, lambda: nullcontext(LibraryServiceBinding("instance", object())))
     app = web.Application(client_max_size=client_max_size)
     table = web.RouteTableDef()
     register_routes(table, runtime, routes)
@@ -30,7 +30,7 @@ def client_for(*routes: Route, runtime: Runtime | None = None, client_max_size: 
 async def http_app(root, groups=None):
     """Bind the test application to the HTTP routes under test."""
     async with application(root) as app, client_for(*build_routes(app, groups=groups), runtime=app.runtime) as http:
-        headers = {**LOCAL, RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id or "unavailable"}
+        headers = {**LOCAL, RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.library_instance_identifier or "unavailable"}
         yield http, headers
 
 

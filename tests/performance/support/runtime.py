@@ -20,7 +20,7 @@ from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp.lifecycle import Listener
 from astrophoto.mcp.registry import build_catalog
 from astrophoto.services.workflow import WorkflowBridge
-from astrophoto.storage.library.runtime import StorageBinding
+from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
 def available_port() -> int:
@@ -77,7 +77,7 @@ def auth_headers(app: Application[Any]) -> dict[str, str]:
     return {
         "X-AstroPhoto-Local": "1",
         RUNTIME_HEADER: app.runtime.runtime_id,
-        INSTANCE_HEADER: app.storage.instance_id or "unavailable",
+        INSTANCE_HEADER: app.storage.library_instance_identifier or "unavailable",
     }
 
 
@@ -101,7 +101,7 @@ class InlineRunner:
 
     @contextmanager
     def acquire_storage(self):
-        yield StorageBinding(self.database.library_instance_id, object())
+        yield LibraryServiceBinding(self.database.library_instance_id, object())
 
     def submit(self, operation_id, work) -> None:
         self.jobs[operation_id] = work

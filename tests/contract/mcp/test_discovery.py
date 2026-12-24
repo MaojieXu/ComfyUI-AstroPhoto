@@ -80,7 +80,7 @@ def test_discovery_tracks_visibility_without_open_storage(tmp_path):
         catalog = Catalog({"probe": "Test record"}, operations(app, rights)[1:])
         await app.start()
         try:
-            assert app.storage.status == "unavailable"
+            assert app.storage.library_lifecycle_status == "unavailable"
             async with Client(server.create_server(catalog)) as client:
                 assert "probe" in (await client.call_tool("usage_guide", {})).content[0].text
                 payload = {"name": "probe_set", "arguments": {"value": "after", "expected_version": 1}}

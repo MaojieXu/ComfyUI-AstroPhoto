@@ -10,7 +10,7 @@ from pathlib import Path
 from ...core.config.system import RuntimeMediaSettings
 from ...database.connection.transactions import DatabaseTransactionManager
 from ...domain.operations import OperationCallerScope
-from ...storage.media import FileIdentity, ManagedMediaFiles
+from ...storage.media import ManagedMediaPaths, MediaFileIdentity
 from ..assets.service import AssetService
 from .imports.models import _Plan
 from .runner import AssetOperationRunner
@@ -33,7 +33,7 @@ class MediaRuntime:
         *,
         database: DatabaseTransactionManager,
         assets: AssetService,
-        files: ManagedMediaFiles,
+        files: ManagedMediaPaths,
         runner: AssetOperationRunner,
         settings: RuntimeMediaSettings,
         runtime_id: str,
@@ -47,10 +47,10 @@ class MediaRuntime:
         self.settings = settings
         self.runtime_id = runtime_id
         self._plans: dict[str, _Plan] = {}
-        self._uploads: dict[str, tuple[datetime, OperationCallerScope, FileIdentity]] = {}
+        self._uploads: dict[str, tuple[datetime, OperationCallerScope, MediaFileIdentity]] = {}
         self._export_targets: dict[str, _ExportTarget] = {}
         self._export_jobs: dict[int, _ExportTarget] = {}
-        self._repair_sources: dict[int, tuple[Path, FileIdentity]] = {}
+        self._repair_sources: dict[int, tuple[Path, MediaFileIdentity]] = {}
         self._plans_lock = threading.RLock()
 
     def apply_settings(self, settings: RuntimeMediaSettings) -> None:

@@ -31,7 +31,7 @@ from astrophoto.nodes.context import RegionReport
 from astrophoto.services.nodes.execution import execute_node
 from astrophoto.services.nodes.preview.frames import image_size
 from astrophoto.services.nodes.results import NodeResults, ResultInfo, SourceFile
-from astrophoto.storage.media.reading import source_fingerprint
+from astrophoto.storage.media.reading import read_source_fingerprint
 
 label = Text("Image", "图像")
 frames = Output.sequence("frames", label=label, members=3, display_range=(0.0, 10.0))
@@ -97,7 +97,7 @@ def test_unsigned_working_samples(sample, tmp_path, preview, dtype, value, expec
     write(path, np.full((8, 8), value, dtype=dtype))
     before = path.read_bytes()
     _, refs = results.publish_references(
-        1, "1", "output", {"image": SourceFile(path, source_fingerprint(path))}, {}, node_type=source.node.node_id
+        1, "1", "output", {"image": SourceFile(path, read_source_fingerprint(path))}, {}, node_type=source.node.node_id
     )
     seen = []
 

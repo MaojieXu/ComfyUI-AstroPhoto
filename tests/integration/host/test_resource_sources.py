@@ -32,8 +32,8 @@ def test_video_asset_resolves_as_a_single_file_node_source(tmp_path):
         app = resource_app(tmp_path, entries)
         await app.start()
         try:
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 plan = preview(
                     media,
                     MediaImportInput(media_type="video", source=HostPathsSource(kind="host_paths", paths=[str(source)])),
@@ -52,15 +52,15 @@ def test_video_asset_resolves_as_a_single_file_node_source(tmp_path):
                 receipt_output = receipt(entries["TestFileSource"], results, published, {"source": value})
                 assert receipt_output["ports"][0]["previewable"] is False
                 with results.acquire(published.refs[0]) as stored:
-                    assert stored == media.files.asset_directory("video", asset.name) / "capture.ser"
+                    assert stored == media.files.resolve_asset_directory("video", asset.name) / "capture.ser"
                     assert stored.read_bytes() == source.read_bytes()
                 stored.write_bytes(source.read_bytes() + b"x")
                 with pytest.raises(ValueError, match="Node source changed"):
                     with results.acquire(published.refs[0]):
                         pytest.fail("Used a modified managed file")
                 async with application(tmp_path / "second-library" / ".astrophoto") as second:
-                    with second.storage.acquire() as other:
-                        other_media = other.services.media
+                    with second.storage.acquire_library_service_binding() as other:
+                        other_media = other.active_library_services.media
                         other_plan = preview(
                             other_media,
                             MediaImportInput(media_type="video", source=HostPathsSource(kind="host_paths", paths=[str(source)])),
@@ -90,8 +90,8 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
         app = resource_app(tmp_path, entries)
         await app.start()
         try:
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 plan = preview(
                     media,
                     MediaImportInput(

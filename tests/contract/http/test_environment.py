@@ -11,7 +11,7 @@ from astrophoto.api.registry import build_routes
 from astrophoto.app import Application
 from astrophoto.database.models import ManagedFileRecord
 from astrophoto.services.environment.service import Environment
-from astrophoto.storage.media.reading import inspect
+from astrophoto.storage.media.reading import read_managed_file_identity
 
 PATH = "/settings/environment"
 
@@ -124,7 +124,14 @@ def test_environment_http_exposes_diagnostics_and_persists_preferences(tmp_path,
                 422,
                 json={"expected_revision": saved["revision"], "changes": {"preview_compute_factor": None}},
             )
-            await request(http, {**headers, INSTANCE: app.storage.instance_id}, "POST", PATH + "/open-folder", 422, json={"path": "other"})
+            await request(
+                http,
+                {**headers, INSTANCE: app.storage.library_instance_identifier},
+                "POST",
+                PATH + "/open-folder",
+                422,
+                json={"path": "other"},
+            )
 
     asyncio.run(exercise())
 
@@ -133,17 +140,17 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
     async def exercise():
         """Check saved preview limits against a real registered asset."""
         async with _environment_http(tmp_path, monkeypatch) as (_env, app, http, headers):
-            with app.storage.acquire() as binding:
-                service = binding.services
+            with app.storage.acquire_library_service_binding() as binding:
+                service = binding.active_library_services
                 db, files = service.media.database, service.media.files
                 aid, fid, version = create_asset_file(db, files)
-                file = files.asset_directory("image", "Source") / "source.fit"
+                file = files.resolve_asset_directory("image", "Source") / "source.fit"
                 fits.writeto(file, np.arange(1024**2, dtype=np.int32).reshape(1024, 1024), overwrite=True)
-                identity = inspect(files, files.asset_relative_key("image", "Source", "source.fit"))
+                identity = read_managed_file_identity(files, files.build_asset_relative_key("image", "Source", "source.fit"))
                 with db.open_write_transaction() as tx:
                     row = tx.database_write_session.get(ManagedFileRecord, fid)
-                    row.managed_file_registered_fingerprint = identity.as_json()
-                    row.managed_file_size_bytes = identity.size_bytes
+                    row.managed_file_registered_fingerprint = identity.encode_file_identity()
+                    row.managed_file_size_bytes = identity.media_size_bytes
 
                 async def size():
                     """Read the active preview size after changing settings."""

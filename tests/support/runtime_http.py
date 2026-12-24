@@ -34,6 +34,10 @@ async def opened(root, monkeypatch, send, *, isolated=False):
             while app.listener.summary().status == "starting":
                 await asyncio.sleep(0.01)
         assert app.listener.details().url == f"http://127.0.0.1:{port}/mcp"
-        headers = {"X-AstroPhoto-Local": "1", RUNTIME_HEADER: app.runtime.runtime_id, INSTANCE_HEADER: app.storage.instance_id}
+        headers = {
+            "X-AstroPhoto-Local": "1",
+            RUNTIME_HEADER: app.runtime.runtime_id,
+            INSTANCE_HEADER: app.storage.library_instance_identifier,
+        }
         async with Client(app.listener.details().url) as mcp:
             yield http, mcp, headers

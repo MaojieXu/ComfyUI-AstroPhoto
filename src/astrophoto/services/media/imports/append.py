@@ -12,7 +12,7 @@ from ....database.connection.transactions import DatabaseChangeScope
 from ....database.models.assets import ManagedFileRecord
 from ....database.repositories.assets import AssetSourceInput, append_asset_sources, get_asset_file, get_asset_record
 from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
-from ....storage.media import FileIdentity, PublishedFile, StagedFile
+from ....storage.media import MediaFileIdentity, PublishedMediaFile, StagedMediaFile
 from ....storage.media import publication as media_publication
 from ....storage.media import reading as media_reading
 from ..decoding import MediaFacts
@@ -39,14 +39,14 @@ def _append_unit(
     if first.asset_name is None:
         raise ValueError("Append plan has no target name")
     checkpoint = runtime.settings.import_checkpoint_files
-    staged_rows: list[tuple[_Entry, StagedFile, MediaFacts, dict[str, object]]] = []
-    published_rows: list[tuple[_Entry, PublishedFile, MediaFacts, dict[str, object]]] = []
+    staged_rows: list[tuple[_Entry, StagedMediaFile, MediaFacts, dict[str, object]]] = []
+    published_rows: list[tuple[_Entry, PublishedMediaFile, MediaFacts, dict[str, object]]] = []
     try:
         for batch in batched(entries, checkpoint):
             if control.stopping:
                 raise _OperationCancelled
             checks = _library_checks(runtime, batch)
-            keys = [runtime.files.new_operation_stage_key(operation_id, entry.item_index) for entry in batch]
+            keys = [runtime.files.allocate_operation_stage_key(operation_id, entry.item_index) for entry in batch]
             with runtime.database.open_write_transaction() as tx:
                 if batch[0] is first:
                     update_media_operation(tx.database_write_session, operation_id, {"status": "running", "phase": "preparing"})
@@ -69,13 +69,13 @@ def _append_unit(
             # A rename can finish before the next checkpoint. Persist both names and the identity first.
             with runtime.database.open_write_transaction() as tx:
                 for entry, staged, _, _ in staged_rows[-len(batch) :]:
-                    target = runtime.files.asset_relative_key("sequence", first.asset_name, entry.stored_filename or entry.name)
+                    target = runtime.files.build_asset_relative_key("sequence", first.asset_name, entry.stored_filename or entry.name)
                     _set_item(
                         tx.database_write_session,
                         operation_id,
                         entry.item_index,
                         stage="staged",
-                        result={"relative_key": target, "fingerprint": staged.fingerprint},
+                        result={"relative_key": target, "fingerprint": staged.staged_file_fingerprint},
                     )
                 if batch[-1] is entries[-1]:
                     update_media_operation(tx.database_write_session, operation_id, {"phase": "publishing"})
@@ -87,12 +87,12 @@ def _append_unit(
             for entry, staged, facts, conversion in staged_batch:
                 if control.stopping:
                     raise _OperationCancelled
-                published = media_publication.publish(
+                published = media_publication.publish_staged_file(
                     runtime.files,
                     staged,
-                    media_type="sequence",
-                    asset_name=first.asset_name,
-                    stored_filename=entry.stored_filename or entry.name,
+                    asset_media_type="sequence",
+                    media_asset_name=first.asset_name,
+                    stored_media_filename=entry.stored_filename or entry.name,
                 )
                 published_rows.append((entry, published, facts, conversion))
             with runtime.database.open_write_transaction() as tx:
@@ -102,7 +102,7 @@ def _append_unit(
                         operation_id,
                         entry.item_index,
                         stage="published",
-                        result={"relative_key": published.relative_key},
+                        result={"relative_key": published.published_relative_key},
                     )
                 if len(published_rows) == len(entries):
                     update_media_operation(tx.database_write_session, operation_id, {"phase": "committing"})
@@ -150,17 +150,17 @@ def _append_unit(
                         media_asset_id=asset.media_asset_id,
                         managed_file_position=position,
                         managed_file_original_filename=entry.name,
-                        managed_file_stored_filename=published.stored_filename,
-                        stored_name_key=published.stored_filename.casefold(),
+                        managed_file_stored_filename=published.stored_media_filename,
+                        stored_name_key=published.stored_media_filename.casefold(),
                         managed_file_format=facts.file_format,
-                        managed_file_size_bytes=published.size_bytes,
+                        managed_file_size_bytes=published.published_size_bytes,
                         image_width_pixels=facts.width,
                         image_height_pixels=facts.height,
                         image_channel_count=facts.channels,
                         managed_file_pixel_representation=facts.pixel_representation,
                         managed_file_bit_depth=facts.bit_depth,
                         managed_file_sample_type=facts.sample_type,
-                        managed_file_registered_fingerprint=published.fingerprint,
+                        managed_file_registered_fingerprint=published.published_file_fingerprint,
                         managed_file_media_properties=facts.media_properties,
                         managed_file_conversion=conversion,
                     )
@@ -187,9 +187,9 @@ def _append_unit(
                         "asset_id": asset.media_asset_id,
                         "stage": "committed",
                         "error": None,
-                        "result": {**append_result, "relative_key": published.relative_key}
+                        "result": {**append_result, "relative_key": published.published_relative_key}
                         if position == 0
-                        else {"relative_key": published.relative_key},
+                        else {"relative_key": published.published_relative_key},
                     },
                 )
             update_media_operation(
@@ -211,7 +211,7 @@ def _append_unit(
         cleanup_pending = False
         for entry, staged, _, _ in reversed(staged_rows):
             try:
-                target = runtime.files.asset_relative_key("sequence", first.asset_name, entry.stored_filename or entry.name)
+                target = runtime.files.build_asset_relative_key("sequence", first.asset_name, entry.stored_filename or entry.name)
                 discard_append_file(runtime, operation_id, staged, target)
             except Exception:
                 cleanup_pending = True
@@ -246,10 +246,15 @@ def _verify_append_target(runtime: MediaRuntime, plan: _Plan) -> None:
 def _verify_append_directory(
     runtime: MediaRuntime,
     plan: _Plan,
-    published: list[tuple[_Entry, PublishedFile, MediaFacts, dict[str, object]]],
+    published: list[tuple[_Entry, PublishedMediaFile, MediaFacts, dict[str, object]]],
 ) -> None:
     expected = dict(plan.append_manifest)
-    expected.update({item.stored_filename: FileIdentity(**item.fingerprint) for _entry, item, _facts, _conversion in published})
+    expected.update(
+        {
+            item.stored_media_filename: MediaFileIdentity.decode_file_identity(item.published_file_fingerprint)
+            for _entry, item, _facts, _conversion in published
+        }
+    )
     actual = dict(media_reading.list_asset_entries(runtime.files, "sequence", plan.entries[0].asset_name or ""))
     if actual != expected:
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})

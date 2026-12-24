@@ -93,8 +93,8 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
         app = _app(data_home)
         await app.start()
         try:
-            with app.storage.acquire() as binding:
-                media = binding.services.media
+            with app.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 cache = app.node_cache
                 node_ids = {"AstroPhotoFolderSource": "1", "AstroPhotoCollectFolder": "2"}
                 canvas = cache.sync(
@@ -141,8 +141,8 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
         reopened = _app(data_home)
         await reopened.start()
         try:
-            with reopened.storage.acquire() as binding:
-                media = binding.services.media
+            with reopened.storage.acquire_library_service_binding() as binding:
+                media = binding.active_library_services.media
                 selected = asset_node_source(media, asset_id, None)
                 assert (selected.node_type, selected.title) == ("AstroPhotoFolderSource", "Night")
                 members = source_members(media, selected.source, True)

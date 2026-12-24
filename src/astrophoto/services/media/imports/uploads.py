@@ -19,17 +19,17 @@ from .models import _Source
 
 
 def begin_upload(runtime: MediaRuntime, upload_id: str, *, caller_scope: OperationCallerScope = "workbench"):
-    return media_uploads.begin_upload(runtime.files, upload_id, max_bytes=runtime.settings.max_upload_bytes)
+    return media_uploads.create_upload_writer(runtime.files, upload_id, maximum_upload_bytes=runtime.settings.max_upload_bytes)
 
 
 def finish_upload(runtime: MediaRuntime, writer, *, caller_scope: OperationCallerScope = "workbench") -> UploadReceipt:
     # Demo uploads are process-local. Only the published matrix must survive a restart.
-    uploaded = writer.finish(durable=not runtime.image_demo)
+    uploaded = writer.finish_upload_file(is_durable_write=not runtime.image_demo)
     now = datetime.now(UTC)
     expires = now + timedelta(seconds=runtime.settings.preview_ttl_seconds)
     with runtime._plans_lock:
-        runtime._uploads[uploaded.upload_id] = (expires, caller_scope, _file_identity(uploaded.fingerprint))
-    return UploadReceipt(upload_id=uploaded.upload_id, size_bytes=uploaded.size_bytes, expires_at_utc=_utc(expires))
+        runtime._uploads[uploaded.browser_upload_id] = (expires, caller_scope, _file_identity(uploaded.uploaded_file_fingerprint))
+    return UploadReceipt(upload_id=uploaded.browser_upload_id, size_bytes=uploaded.uploaded_size_bytes, expires_at_utc=_utc(expires))
 
 
 def _upload_sources(runtime: MediaRuntime, source: UploadSource, caller_scope: OperationCallerScope) -> list[_Source]:
@@ -41,7 +41,7 @@ def _upload_sources(runtime: MediaRuntime, source: UploadSource, caller_scope: O
             record = runtime._uploads.get(item.upload_id)
             if record is None or record[1] != caller_scope or record[0] <= now:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"})
-            path = media_uploads.upload_path(runtime.files, item.upload_id)
+            path = media_uploads.resolve_upload_path(runtime.files, item.upload_id)
             sources.append(_Source(path, item.name, item.upload_id, fingerprint=record[2], path_admitted=True))
     return sources
 
@@ -88,7 +88,7 @@ def release_uploads(runtime: MediaRuntime, upload_ids: set[str], *, caller_scope
             return
         for uid in owned - _protected_uploads(runtime):
             try:
-                media_uploads.release_upload(runtime.files, uid, runtime._uploads[uid][2])
+                media_uploads.release_uploaded_file(runtime.files, uid, runtime._uploads[uid][2])
             except (AstroPhotoError, OSError, ValueError):
                 if caller_scope is not None:
                     raise

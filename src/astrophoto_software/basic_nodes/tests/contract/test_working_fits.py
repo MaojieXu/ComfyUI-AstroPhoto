@@ -8,7 +8,7 @@ from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.nodes import NodeContext, register
 from astrophoto.services.nodes.execution import execute_node
 from astrophoto.services.nodes.results import NodeResults, SourceFile
-from astrophoto.storage.media.reading import source_fingerprint
+from astrophoto.storage.media.reading import read_source_fingerprint
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.detail import gaussian_denoise
@@ -77,7 +77,7 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(tmp_path, mon
     pixels[2, 3] = 1
     path = tmp_path / "source.fits"
     fits.writeto(path, pixels, fits.Header({"ROWORDER": "TOP-DOWN"}))
-    identity = source_fingerprint(path)
+    identity = read_source_fingerprint(path)
     results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
     for node, kind in (("1", "source"), ("2", entry.node.node_id), ("3", entry.node.node_id)):
         root = tmp_path / node
@@ -102,4 +102,4 @@ def test_full_grid_gaussian_trials_and_formal_read_the_same_source(tmp_path, mon
     assert seen == [path, path, path]
     assert not list(tmp_path.rglob("working"))
     np.testing.assert_array_equal(fits.getdata(path), pixels)
-    assert source_fingerprint(path) == identity
+    assert read_source_fingerprint(path) == identity

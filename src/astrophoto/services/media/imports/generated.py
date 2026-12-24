@@ -7,7 +7,7 @@ from itertools import batched
 from ....core.config.system import RuntimeMediaSettings
 from ....core.filesystem.paths import validate_storage_filename
 from ....database.repositories.media_operations import update_media_operation
-from ....storage.media import AssetDirectoryStage, FileIdentity
+from ....storage.media import MediaFileIdentity, StagedAssetDirectoryRecord
 from ..decoding import MediaFacts
 from ..operations import _OperationCancelled, _set_item
 from ..runner import OperationControl
@@ -24,8 +24,8 @@ def stage_members(
     entries: list[_Entry],
     control: OperationControl,
     take: TakeConversion,
-    stage: AssetDirectoryStage,
-    manifest: dict[str, FileIdentity],
+    stage: StagedAssetDirectoryRecord,
+    manifest: dict[str, MediaFileIdentity],
     converted: dict[int, tuple[MediaFacts, dict[str, object]]],
     *,
     persist_progress: bool = True,
@@ -38,12 +38,12 @@ def stage_members(
         staged, facts, conversion = prepare_file(
             runtime,
             entry,
-            f"{stage.stage_key}/{filename}",
+            f"{stage.directory_stage_key}/{filename}",
             take,
             control,
-            stage_identity=stage.directory_identity,
+            stage_identity=stage.stage_directory_identity,
         )
-        return FileIdentity(**staged.fingerprint), facts, conversion
+        return MediaFileIdentity.decode_file_identity(staged.staged_file_fingerprint), facts, conversion
 
     first = entries[0].probe
     slots = conversion_slots(settings, entries) if first.action == "to_fits" or first.can_copy_fits else 1
@@ -83,5 +83,5 @@ def stage_members(
                         operation_id,
                         item.item_index,
                         stage="publishing" if final else "staged",
-                        result={"fingerprint": fingerprint.as_json()},
+                        result={"fingerprint": fingerprint.encode_file_identity()},
                     )

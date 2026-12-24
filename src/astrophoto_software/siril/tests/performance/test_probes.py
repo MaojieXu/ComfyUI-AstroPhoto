@@ -12,7 +12,7 @@ from astropy.io import fits
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.services.nodes.results import NodeResults, SourceFile
-from astrophoto.storage.media.reading import source_fingerprint
+from astrophoto.storage.media.reading import read_source_fingerprint
 from astrophoto_software.siril.tests.performance import comparison_hooks, report_latency, trace_host
 
 
@@ -189,7 +189,9 @@ def test_comparison_leases_full_input_and_records_size(tmp_path, monkeypatch):
     monkeypatch.setenv("SIRIL_COMPARISON", str(work))
     results = NodeResults(RuntimeCacheSettings(minimum_free_bytes=0))
     results.attach(1, "1", work, "source")
-    _, refs = results.publish_references(1, "1", "preview", {"image": SourceFile(path, source_fingerprint(path))}, {}, node_type="source")
+    _, refs = results.publish_references(
+        1, "1", "preview", {"image": SourceFile(path, read_source_fingerprint(path))}, {}, node_type="source"
+    )
     with comparison_hooks.cached_input(results, refs[0], formal=False) as frame:
         assert frame.path == path and frame.size == (32, 24)
     stage = json.loads((work / "stages.jsonl").read_text())

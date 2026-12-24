@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
+from tests.support.media import create_test_asset_directory
 
 from astrophoto.core.config import RuntimeDatabaseSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
@@ -16,9 +17,8 @@ from astrophoto.domain.equipment import name_key
 from astrophoto.schemas.assets import AssetPatch, AssetQuery
 from astrophoto.services.assets.service import AssetService
 from astrophoto.services.assets.tokens import AssetTokens
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.media import ManagedMediaFiles
-from astrophoto.storage.media import directories as media_directories
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.media import ManagedMediaPaths
 from astrophoto.storage.media import reading as media_reading
 
 
@@ -90,13 +90,13 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
     )
     storage_root = tmp_path / "concurrent-storage"
     storage_root.mkdir()
-    files = ManagedMediaFiles(StorageLayout(storage_root))
+    files = ManagedMediaPaths(LibraryStorageLayout(storage_root))
     service = AssetService(database, AssetTokens("phase2-concurrency", database.library_instance_id), files)
     try:
-        directory = media_directories.create_asset_directory(files, "image", "Concurrent")
+        directory = create_test_asset_directory(files, "image", "Concurrent")
         source = directory / "frame.fit"
         source.write_bytes(b"fits-frame")
-        identity = media_reading.inspect(files, files.asset_relative_key("image", "Concurrent", source.name))
+        identity = media_reading.read_managed_file_identity(files, files.build_asset_relative_key("image", "Concurrent", source.name))
         with database.open_write_transaction() as tx:
             asset = MediaAssetRecord(
                 asset_media_type="image",
@@ -118,9 +118,9 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
                     managed_file_stored_filename=source.name,
                     stored_name_key=source.name.casefold(),
                     managed_file_format="fits",
-                    managed_file_size_bytes=identity.size_bytes,
+                    managed_file_size_bytes=identity.media_size_bytes,
                     managed_file_pixel_representation="mono",
-                    managed_file_registered_fingerprint=identity.as_json(),
+                    managed_file_registered_fingerprint=identity.encode_file_identity(),
                     managed_file_media_properties={},
                     managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
                 )

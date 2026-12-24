@@ -72,7 +72,7 @@ def test_matrix_roundtrip_preserves_float32_range(roundtrip):
 输入组合多且能说明不变量时使用开发依赖 Hypothesis。先给独立预期和一个已知边界，再限制样本数、尺寸和数据类型。公共 CI 用 `derandomize=True`，固定依赖和测试版本。文件样本在每个例子内新建和关闭，避免复用被修改的夹具。保留最小失败输入为 `@example` 或独立回归，记录版本和复现命令。长时间随机探索另行安排。
 
 - [文件名](../../tests/unit/core/filesystem/test_paths.py)先证明合法名可用，再插入危险字符，防止全部拒绝也能过关。
-- [像素往返](../../tests/integration/storage/test_matrix_properties.py)先生成期望矩阵，构造 FITS 后按通道、形状、位深逐值比较，包含负值与高光。
+- [像素往返](../../tests/integration/storage/test_npy_matrix_properties.py)先生成期望矩阵，构造 FITS 后按通道、形状、位深逐值比较，包含负值与高光。
 
 ## 维护现有用例
 

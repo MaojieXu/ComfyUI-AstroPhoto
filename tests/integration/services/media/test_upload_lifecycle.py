@@ -28,7 +28,7 @@ def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(make_med
         assert len(syncs) == 1
     restarted, _ = make_media()
     restarted.image_demo = True
-    assert media_uploads.upload_path(restarted.files, data.source.items[0].upload_id).exists()
+    assert media_uploads.resolve_upload_path(restarted.files, data.source.items[0].upload_id).exists()
     with pytest.raises(AstroPhotoError) as error:
         preview(restarted, data)
     assert error.value.details["reason"] == "upload_expired_or_unavailable"
@@ -118,11 +118,11 @@ def test_startup_recovery_uses_the_ttl_expired_upload_cutoff(make_media, monkeyp
     service, _runner = make_media()
     observed = []
 
-    def cleanup_expired_uploads(_files, *, older_than):
-        observed.append(older_than)
+    def cleanup_expired_uploads(_files, *, expiration_cutoff_time):
+        observed.append(expiration_cutoff_time)
         return 0, 0
 
-    monkeypatch.setattr(media_uploads, "cleanup_expired_uploads", cleanup_expired_uploads)
+    monkeypatch.setattr(media_uploads, "remove_expired_uploads", cleanup_expired_uploads)
     recover_startup(service)
 
     assert observed

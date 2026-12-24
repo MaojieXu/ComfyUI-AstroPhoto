@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from ..core.config.system import RuntimeCacheSettings
 from ..database.connection.transactions import DatabaseTransactionManager
-from ..storage.library.layout import StorageLayout
-from ..storage.media import ManagedMediaFiles
+from ..storage.library.layout import LibraryStorageLayout
+from ..storage.media import ManagedMediaPaths
 from .assets import AssetService, AssetTokens
 from .assets.preview import AssetPreviewService
 from .environment.service import Environment
@@ -31,7 +31,7 @@ class Services:
 
 def build_services(
     database: DatabaseTransactionManager,
-    layout: StorageLayout,
+    layout: LibraryStorageLayout,
     *,
     runtime_id: str,
     operation_runner: AssetOperationRunner,
@@ -41,7 +41,7 @@ def build_services(
 ) -> Services:
     """Bind the opened library to the host budget and preview providers."""
     tokens = EquipmentTokens(runtime_id, database.library_instance_id)
-    files = ManagedMediaFiles(layout)
+    files = ManagedMediaPaths(layout)
     assets = AssetService(database, AssetTokens(runtime_id, database.library_instance_id), files)
 
     media = MediaRuntime(
@@ -65,5 +65,5 @@ def build_services(
             files,
             preferences=(lambda: environment.manager.current_saved_environment.preview.project_preview_settings()) if environment else None,
         ),
-        CanvasCache(layout.root, cache_settings),
+        CanvasCache(layout.library_root_path, cache_settings),
     )

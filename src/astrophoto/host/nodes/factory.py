@@ -112,8 +112,8 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
             if definition.resource == "matrix":
                 from .image import source_signature
 
-                with app.storage.acquire() as binding:
-                    params += source_signature(cast(Services, binding.services).media, kwargs["source"])
+                with app.storage.acquire_library_service_binding() as binding:
+                    params += source_signature(cast(Services, binding.active_library_services).media, kwargs["source"])
             if entry.bundle.external:
                 params += (app.software.program(entry.bundle),)
             if kwargs.get("astrophoto_readonly"):
@@ -134,8 +134,8 @@ def build_node(app: Application[object], entry: Registration) -> type[io.ComfyNo
 
             if not app.software.enabled(entry.bundle):
                 raise RuntimeError(f"Software disabled or unavailable: {entry.bundle.id}. Check Settings > Software.")
-            with app.storage.acquire() as binding:
-                services = cast(Services, binding.services)
+            with app.storage.acquire_library_service_binding() as binding:
+                services = cast(Services, binding.active_library_services)
                 media = services.media
                 results = services.cache.results
                 canvas, node = kwargs["astrophoto_canvas_id"], cls.hidden.unique_id.replace(":", ".")

@@ -13,4 +13,4 @@ def test_open_folder_uses_only_the_registered_asset_directory(make_media, isolat
     result = open_folder(service, asset_id)
 
     assert result.asset_id == asset_id and result.opened
-    assert opened == [str(service.files.asset_directory("image", "Source"))]
+    assert opened == [str(service.files.resolve_asset_directory("image", "Source"))]

@@ -15,9 +15,9 @@ from ...core.errors.exceptions import AstroPhotoError
 from ...database.connection.transactions import DatabaseTransactionManager
 from ...database.models import ManagedFileRecord
 from ...database.repositories.assets import get_asset_record
-from ...storage.media import ManagedMediaFiles
-from ...storage.media.identity import FileIdentity, assert_path_matches
-from ...storage.media.reading import open_read
+from ...storage.media import ManagedMediaPaths
+from ...storage.media.identity import MediaFileIdentity, assert_path_matches
+from ...storage.media.reading import open_managed_file
 from ..media.pixels import PixelFrame
 from ..media.preview import render_preview
 
@@ -26,7 +26,7 @@ class AssetPreviewService:
     def __init__(
         self,
         database: DatabaseTransactionManager,
-        files: ManagedMediaFiles,
+        files: ManagedMediaPaths,
         settings: RuntimePreviewSettings | None = None,
         *,
         preferences: Callable[[], RuntimePreviewSettings] | None = None,
@@ -35,7 +35,7 @@ class AssetPreviewService:
         self.database = database
         self.files = files
         self.settings = settings if settings is not None else RuntimePreviewSettings()
-        self._cache: OrderedDict[tuple[int, FileIdentity, str], PixelFrame] = OrderedDict()
+        self._cache: OrderedDict[tuple[int, MediaFileIdentity, str], PixelFrame] = OrderedDict()
         self._size = 0
         self._slot = asyncio.Lock()
 
@@ -54,20 +54,24 @@ class AssetPreviewService:
             row = session.scalar(query.order_by(ManagedFileRecord.managed_file_position).limit(1))
             if row is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            path = self.files.asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename)
-            return path, (row.managed_file_id, FileIdentity(**row.managed_file_registered_fingerprint), row.managed_file_format)
+            path = self.files.build_asset_relative_key(asset.asset_media_type, asset.media_asset_name, row.managed_file_stored_filename)
+            return path, (
+                row.managed_file_id,
+                MediaFileIdentity.decode_file_identity(row.managed_file_registered_fingerprint),
+                row.managed_file_format,
+            )
 
     def _read(self, asset_id: int, version: int, file_id: int | None) -> PixelFrame:
         relative, key = self._resolve(asset_id, version, file_id)
         fid, expected, file_format = key
         try:
-            with open_read(self.files, relative) as stream:
+            with open_managed_file(self.files, relative) as stream:
                 stat = os.fstat(stream.fileno())
                 if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != (
-                    expected.device,
-                    expected.inode,
-                    expected.size_bytes,
-                    expected.modified_ns,
+                    expected.storage_device_id,
+                    expected.storage_file_number,
+                    expected.media_size_bytes,
+                    expected.media_modified_ns,
                 ):
                     raise ValueError("Changed file")
                 if key in self._cache:
@@ -79,7 +83,7 @@ class AssetPreviewService:
                     frame = render_matrix_preview(stream, self.settings)
                 else:
                     frame = render_preview(stream, self.settings)
-            assert_path_matches(self.files.managed_path(relative), stat)
+            assert_path_matches(self.files.resolve_managed_file_path(relative), stat)
         except (ValueError, OSError, TypeError, OverflowError, EOFError) as exc:
             reason = "missing" if isinstance(exc, FileNotFoundError) else "unavailable"
             raise AstroPhotoError(ApplicationErrorCode.ASSET_FILE_UNAVAILABLE, details={"file_id": fid, "reason": reason}) from exc

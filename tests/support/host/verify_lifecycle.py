@@ -47,9 +47,9 @@ async def inspect_host(mode, root):
     from astrophoto.host.extension import _APPLICATION
 
     app = PromptServer.instance.app[_APPLICATION]
-    assert app.settings.data_home == root and app.storage.status == "ready"
+    assert app.settings.data_home == root and app.storage.library_lifecycle_status == "ready"
     assert not any(name.split(".", 1)[0] == "astrophoto_old" for name in sys.modules)
-    instance = app.storage.instance_id
+    instance = app.storage.library_instance_identifier
     if mode in WINDOW_MODES or mode in MANAGED_PORTS or mode == "listener":
         import folder_paths
         import nodes
@@ -69,8 +69,8 @@ async def inspect_host(mode, root):
         if mode not in PROBE_MODES and mode not in PAIR_PORTS:
             assert "tests.support.probe" not in sys.modules
         return {"runtime": app.runtime.runtime_id, "instance": instance, "loaded": [str(p) for p in loaded], "root": str(root)}
-    with app.storage.acquire() as binding:
-        before = await asyncio.to_thread(binding.services.get)
+    with app.storage.acquire_library_service_binding() as binding:
+        before = await asyncio.to_thread(binding.active_library_services.get)
     result = {"runtime": app.runtime.runtime_id, "instance": instance, "before": before.model_dump()}
     if mode == "controlled":
         entered, release = threading.Event(), threading.Event()
@@ -80,18 +80,18 @@ async def inspect_host(mode, root):
             assert release.wait(10)
 
         def write():
-            with app.storage.acquire() as current:
-                assert current.instance_id == instance
-                return current.services.set("controlled", before.row_version, before_commit=pause)
+            with app.storage.acquire_library_service_binding() as current:
+                assert current.library_instance_identifier == instance
+                return current.active_library_services.set("controlled", before.row_version, before_commit=pause)
 
         writing = asyncio.create_task(asyncio.to_thread(write))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
             closing = asyncio.create_task(app.close())
             await asyncio.sleep(0)
-            assert app.storage.status == "closing" and not closing.done()
+            assert app.storage.library_lifecycle_status == "closing" and not closing.done()
             try:
-                with app.storage.acquire():
+                with app.storage.acquire_library_service_binding():
                     raise AssertionError("Late lease accepted")
             except AstroPhotoError as exc:
                 assert exc.code == ApplicationErrorCode.STORAGE_NOT_OPEN
@@ -100,12 +100,12 @@ async def inspect_host(mode, root):
             release.set()
         result["commit"] = (await writing).model_dump()
         await closing
-        assert app.storage.status == "closed"
+        assert app.storage.library_lifecycle_status == "closed"
         with FileLock(root.with_name(".astrophoto.lock"), timeout=0):
             result["lock_reacquired_in_process"] = True
     elif mode == "native":
-        with app.storage.acquire() as current:
-            result["commit"] = (await asyncio.to_thread(current.services.set, "native", 2)).model_dump()
+        with app.storage.acquire_library_service_binding() as current:
+            result["commit"] = (await asyncio.to_thread(current.active_library_services.set, "native", 2)).model_dump()
     return result
 
 
@@ -309,7 +309,7 @@ def child(mode):
 
     from astrophoto.host.extension import _APPLICATION
 
-    evidence["after_main"] = PromptServer.instance.app[_APPLICATION].storage.status
+    evidence["after_main"] = PromptServer.instance.app[_APPLICATION].storage.library_lifecycle_status
     if mode in MANAGED_PORTS:
         assert evidence.get("exit_requested")
         evidence["listener_after_main"] = PromptServer.instance.app[_APPLICATION].listener.summary().status

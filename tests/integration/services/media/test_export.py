@@ -262,9 +262,9 @@ def test_export_verification_rejects_identical_replacement_and_never_reexports(m
     published = output / "source.fit"
     original = published.rename(tmp_path / "original.fit")
     copy2(original, published)
-    replacement = media_reading.source_fingerprint(published)
-    assert replacement.inode != original.stat().st_ino
-    assert replacement.modified_ns == original.stat().st_mtime_ns
+    replacement = media_reading.read_source_fingerprint(published)
+    assert replacement.storage_file_number != original.stat().st_ino
+    assert replacement.media_modified_ns == original.stat().st_mtime_ns
     mark_unconfirmed(service, accepted.operation_id)
     recover_startup(service)
     new_destination = export_destination(service, ExportDestinationInput(directory=str(destination_root)))
@@ -280,7 +280,7 @@ def test_export_verification_rejects_identical_replacement_and_never_reexports(m
     assert verification.kind == receipt.kind == "export"
     assert receipt.status == "unconfirmed"
     assert receipt.error.reason_code == "export_manifest_mismatch"
-    assert media_reading.source_fingerprint(published) == replacement
+    assert media_reading.read_source_fingerprint(published) == replacement
 
 
 def test_cancelled_export_never_publishes_final_directory(make_media, isolated_transaction_manager, tmp_path, monkeypatch):
@@ -293,7 +293,7 @@ def test_cancelled_export_never_publishes_final_directory(make_media, isolated_t
         service, asset_id, ExportInput(expected_version=version, destination=target.destination, idempotency_key="cancel-export")
     )
     event = Event()
-    original = media_reading.copy_out
+    original = media_reading.copy_managed_file
 
     def copy_and_cancel(*args):
         copied = original(*args)
@@ -301,7 +301,7 @@ def test_cancelled_export_never_publishes_final_directory(make_media, isolated_t
         event.set()
         return copied
 
-    monkeypatch.setattr(media_reading, "copy_out", copy_and_cancel)
+    monkeypatch.setattr(media_reading, "copy_managed_file", copy_and_cancel)
     runner.jobs[accepted.operation_id](OperationControl(event, Event()))
     assert export_receipt(service, accepted.operation_id).status == "cancelled"
     assert list(destination.iterdir()) == []
@@ -319,7 +319,7 @@ def test_external_cleanup_pending_does_not_own_source(make_media, isolated_trans
         runtime, asset_id, ExportInput(expected_version=version, destination=token.destination, idempotency_key="cancel")
     ).operation_id
     event = Event()
-    copy = media_reading.copy_out
+    copy = media_reading.copy_managed_file
 
     def stop(*args):
         result = copy(*args)
@@ -334,7 +334,7 @@ def test_external_cleanup_pending_does_not_own_source(make_media, isolated_trans
         return unlink(path, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(media_reading, "copy_out", stop)
+        patch.setattr(media_reading, "copy_managed_file", stop)
         patch.setattr(Path, "unlink", busy)
         runner.jobs[op](OperationControl(event, Event()))
     assert export_receipt(runtime, op).cleanup_pending
@@ -354,7 +354,7 @@ def test_export_admission_checks_identity_outside_write_transaction(
     asset_id, _, _, version, _ = create_two_frame_sequence(isolated_transaction_manager, runtime)
     destination = export_destination(runtime, ExportDestinationInput(directory=str(tmp_path)))
     reads = []
-    original = identity.file_identity
+    original = identity.read_media_file_identity
 
     def track(path, **kwargs):
         """Track the transaction state during identity verification."""
@@ -365,10 +365,10 @@ def test_export_admission_checks_identity_outside_write_transaction(
         finally:
             engine.dispose()
         result = original(path, **kwargs)
-        reads.append((result.size_bytes, blocked))
+        reads.append((result.media_size_bytes, blocked))
         return result
 
-    monkeypatch.setattr(identity, "file_identity", track)
+    monkeypatch.setattr(identity, "read_media_file_identity", track)
     export_asset(
         runtime, asset_id, ExportInput(expected_version=version, destination=destination.destination, idempotency_key="check-identity")
     )

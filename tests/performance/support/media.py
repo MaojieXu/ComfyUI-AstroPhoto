@@ -19,8 +19,8 @@ from astrophoto.services.media.imports.commit import commit
 from astrophoto.services.media.imports.preview import preview
 from astrophoto.services.media.receipts import import_receipt
 from astrophoto.services.media.runner import OperationControl
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.media import ManagedMediaFiles
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.media import ManagedMediaPaths
 
 from .runtime import InlineRunner
 
@@ -49,7 +49,7 @@ def create_media(
     database = BenchmarkDatabaseManager(database_change_listener=on_change)
     storage_root = root / ".astrophoto"
     storage_root.mkdir()
-    files = ManagedMediaFiles(StorageLayout(storage_root))
+    files = ManagedMediaPaths(LibraryStorageLayout(storage_root))
     settings = RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint)
     runner = InlineRunner(database, settings)
     runtime = MediaRuntime(

@@ -60,7 +60,12 @@ def test_asset_http_query_rejects_invalid_or_duplicate_wire_values(query):
 def test_invalid_queries_fail_before_resource_lookup(tmp_path):
     async def exercise():
         async with application(tmp_path) as app:
-            headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+            headers = {
+                **LOCAL,
+                "Sec-Fetch-Site": "same-origin",
+                RUNTIME: app.runtime.runtime_id,
+                INSTANCE: app.storage.library_instance_identifier,
+            }
             async with client_for(*build_routes(app), runtime=app.runtime) as http:
                 for path in (
                     "/assets/1/files?expected_version=2&after=cursor&start_position=4",
@@ -135,7 +140,7 @@ def test_copy_and_append_require_all_shared_routes(missing):
         workflow=None,
         listener=None,
         stopping=False,
-        storage=SimpleNamespace(snapshot=lambda: ("ready", "db", None)),
+        storage=SimpleNamespace(read_library_storage_snapshot=lambda: ("ready", "db", None)),
         runtime=SimpleNamespace(runtime_id="runtime"),
     )
     routes = build_routes(app, groups=[group for group in ("assets", "tasks", "asset_import") if group != missing])
@@ -173,7 +178,7 @@ def test_large_preview_can_be_revoked_only_on_the_bound_instance(tmp_path):
                 **LOCAL,
                 "Sec-Fetch-Site": "same-origin",
                 RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.instance_id,
+                INSTANCE: app.storage.library_instance_identifier,
             }
             routes = build_routes(app, groups=["asset_import"])
             async with client_for(*routes, runtime=app.runtime, client_max_size=8 * 1024**2) as http:
@@ -204,7 +209,12 @@ def test_real_upload_preserves_name_and_rechecks_selection(tmp_path):
         stream = io.BytesIO()
         fits.PrimaryHDU(np.arange(12, dtype=np.uint16).reshape(3, 4)).writeto(stream)
         async with application(tmp_path / "data") as app:
-            headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+            headers = {
+                **LOCAL,
+                "Sec-Fetch-Site": "same-origin",
+                RUNTIME: app.runtime.runtime_id,
+                INSTANCE: app.storage.library_instance_identifier,
+            }
             async with client_for(*build_routes(app), runtime=app.runtime) as http:
                 items = []
                 for name in ["correct.fit", "wrong.png"]:
@@ -252,7 +262,12 @@ def test_http_retry_lookup_keeps_original_operation_and_rejects_foreign_paths(tm
         fits.PrimaryHDU(np.arange(6, dtype=np.uint16).reshape(2, 3)).writeto(source)
         root = tmp_path / "data"
         async with application(root) as app:
-            headers = {**LOCAL, "Sec-Fetch-Site": "same-origin", RUNTIME: app.runtime.runtime_id, INSTANCE: app.storage.instance_id}
+            headers = {
+                **LOCAL,
+                "Sec-Fetch-Site": "same-origin",
+                RUNTIME: app.runtime.runtime_id,
+                INSTANCE: app.storage.library_instance_identifier,
+            }
             async with client_for(*build_routes(app), runtime=app.runtime) as http:
 
                 async def wait_for(op, terminal):

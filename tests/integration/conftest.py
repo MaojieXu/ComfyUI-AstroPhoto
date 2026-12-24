@@ -11,8 +11,8 @@ from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
 from astrophoto.database.connection.engine import PostgresConnectionSettings, create_database_engine
 from astrophoto.database.connection.schema import initialize_database_schema
 from astrophoto.database.postgres.credentials import PostgresCredentialStore
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.library.postgres import PostgresRuntime, validate_postgres
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.library.postgres import LibraryPostgresManager, validate_library_postgres_layout
 
 _APPLICATION_TABLE_PRIVILEGES = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"})
 
@@ -21,18 +21,19 @@ _APPLICATION_TABLE_PRIVILEGES = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE
 def isolated_postgres_server():
     """Share one isolated PostgreSQL server between integration tests."""
     with local_appdata_root() as isolated_work_directory:
-        isolated_postgres_runtime = PostgresRuntime(
-            StorageLayout(isolated_work_directory / "cluster"),
+        isolated_postgres_runtime = LibraryPostgresManager(
+            LibraryStorageLayout(isolated_work_directory / "cluster"),
             PostgresCredentialStore(isolated_work_directory / "keys"),
         )
         try:
-            isolated_postgres_runtime.open()
-            isolated_postgres_credentials = isolated_postgres_runtime.store.load_postgres_credentials(
-                validate_postgres(isolated_postgres_runtime.layout), isolated_postgres_runtime.layout.postgres
+            isolated_postgres_runtime.open_library_database()
+            isolated_postgres_credentials = isolated_postgres_runtime.postgres_credential_store.load_postgres_credentials(
+                validate_library_postgres_layout(isolated_postgres_runtime.library_storage_layout),
+                isolated_postgres_runtime.library_storage_layout.postgres_data_directory,
             )
-            yield isolated_postgres_runtime.cluster, isolated_postgres_credentials
+            yield isolated_postgres_runtime.postgres_server_controller, isolated_postgres_credentials
         finally:
-            isolated_postgres_runtime.close()
+            isolated_postgres_runtime.close_library_database()
 
 
 @pytest.fixture

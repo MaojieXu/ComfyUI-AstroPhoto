@@ -13,14 +13,14 @@ from astrophoto.schemas.common import Empty
 
 
 def _get(ctx: RequestContext, call: JsonInput) -> Record:
-    assert ctx.storage and isinstance(ctx.storage.services, Probe)
-    return ctx.storage.services.get()
+    assert ctx.storage and isinstance(ctx.storage.active_library_services, Probe)
+    return ctx.storage.active_library_services.get()
 
 
 def _set(ctx: RequestContext, call: JsonInput) -> Record:
-    assert ctx.storage and isinstance(ctx.storage.services, Probe)
+    assert ctx.storage and isinstance(ctx.storage.active_library_services, Probe)
     assert isinstance(call.body, ProbeUpdate)
-    return ctx.storage.services.set(call.body.value, call.body.expected_version)
+    return ctx.storage.active_library_services.set(call.body.value, call.body.expected_version)
 
 
 def probe_routes() -> list[JsonRoute]:
@@ -43,12 +43,12 @@ def probe_routes() -> list[JsonRoute]:
 
 def operations(app: Application[Probe], rights: dict[str, bool]):
     def read(_: Empty):
-        with app.storage.acquire() as binding:
-            return binding.services.get()
+        with app.storage.acquire_library_service_binding() as binding:
+            return binding.active_library_services.get()
 
     def write(change: ProbeUpdate):
-        with app.storage.acquire() as binding:
-            return binding.services.set(change.value, change.expected_version)
+        with app.storage.acquire_library_service_binding() as binding:
+            return binding.active_library_services.set(change.value, change.expected_version)
 
     return (
         Operation(

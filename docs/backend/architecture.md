@@ -29,7 +29,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 | 启动和关闭 | [app.py](../../src/astrophoto/app.py) | Application 管理准入、排空、日志、存储和可选 Listener。运行身份与数据库身份有不同生命周期 |
 | 取得运行上下文 | [runtime.py](../../src/astrophoto/runtime.py) | Runtime 是冻结的依赖视图，提供运行身份、部署可信性、操作和存储作用域入口及日志策略，不负责开库或关闭 |
 | 校验请求目标 | [api/dependencies.py](../../src/astrophoto/api/dependencies.py) | HTTP 绑定调用者和实际存储租约。MCP 直接使用应用提供的服务入口，不伪造浏览器请求 |
-| 持有数据库和服务 | [storage/library/runtime.py](../../src/astrophoto/storage/library/runtime.py) | StorageRuntime 在同一临界区取得绑定和使用权。StorageBinding 关联库身份与业务服务，禁止跨租约缓存 |
+| 持有数据库和服务 | [storage/library/runtime.py](../../src/astrophoto/storage/library/runtime.py) | LibraryStorageLifecycleManager 在同一临界区取得绑定和使用权。LibraryServiceBinding 关联库身份与业务服务，禁止跨租约缓存 |
 | 执行阻塞操作 | [core/concurrency.py](../../src/astrophoto/core/concurrency.py) | 已启动的线程持有资源时，应等它真正结束。仅等待协程取消不能证明线程已停止 |
 | 区分写入与响应失败 | [core/receipts.py](../../src/astrophoto/core/receipts.py) · [公开引用](../../src/astrophoto/core/errors/details.py) | HTTP 和 MCP 共享提交事实、字段白名单及回读标识，分别负责封装和调用权限 |
 | 发布宿主事件 | [host/events.py](../../src/astrophoto/host/events.py) | 数据变更携带运行身份、库身份和范围。MCP 活动只标识运行实例。事件提示重读，不能代替真实回执 |
@@ -39,7 +39,7 @@ ComfyUI → 节点入口 ────────────┘           └�
 - 启动时先确认数据根所有权和库身份，再初始化文件日志。文件日志不可用时可降级，日志失败不能重放业务操作。公共日志 API 从 `core.logging` 导入。
 - MCP 由 Listener 管理监听、重试和关闭。EmbeddedServer 管理嵌入式 HTTP 服务，ClientActivities 跟随监听会话。停止监听不关闭数据库。
 - 应用受控关闭先停止新操作，等待监听、请求与存储使用者排空，再按数据库、日志、根锁顺序释放。原生进程退出不保证执行受控清理，详见[运行时限制](runtime.md)。
-- [配置](config.md)提供部署设置和运行策略。[路径校验](../../src/astrophoto/core/filesystem/paths.py)负责通用 Windows 安全检查，StorageLayout 负责库、锁和身份路径，日志会话与 MCP Skill 各自管理专属文件。不要通过配置绕过路径检查。
+- [配置](config.md)提供部署设置和运行策略。[路径校验](../../src/astrophoto/core/filesystem/paths.py)负责通用 Windows 安全检查，LibraryStorageLayout 负责库、锁和身份路径，日志会话与 MCP Skill 各自管理专属文件。不要通过配置绕过路径检查。
 
 ## 目录与职责
 

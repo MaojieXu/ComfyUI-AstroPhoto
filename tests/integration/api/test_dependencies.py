@@ -18,7 +18,7 @@ from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.errors.exceptions import OperationFailureEvidence, WriteUnconfirmedError
 from astrophoto.core.logging import configure_runtime_logging
 from astrophoto.runtime import Runtime
-from astrophoto.storage.library.runtime import StorageBinding
+from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
 def test_unopened_storage_and_lease_release_on_service_error():
@@ -48,7 +48,7 @@ def test_unopened_storage_and_lease_release_on_service_error():
             assert (await (await client.get(BASE + "/runtime")).json())["count"] == 0
             assert (await (await client.get(BASE + "/optional")).json())["count"] == 1
             assert (await client.get(BASE + "/storage")).status == 503
-            storage = StorageBinding("first", object())
+            storage = LibraryServiceBinding("first", object())
             failed = await client.get(BASE + "/storage")
             assert failed.status == 500 and "internal path" not in await failed.text()
             assert not active
@@ -63,7 +63,7 @@ def test_cancelled_server_task_observes_late_write_failure_once(tmp_path):
     @contextmanager
     def lease():
         try:
-            yield StorageBinding("instance", object())
+            yield LibraryServiceBinding("instance", object())
         finally:
             events.append("released")
 
@@ -111,7 +111,7 @@ def test_cancelled_waiter_never_releases_an_active_worker(asynchronous):
     @contextmanager
     def lease():
         try:
-            yield StorageBinding("instance", object())
+            yield LibraryServiceBinding("instance", object())
         finally:
             early_release.append(not completed.is_set())
             exited.set()

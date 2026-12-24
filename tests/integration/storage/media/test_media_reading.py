@@ -1,81 +1,104 @@
+"""Exercise media reading in an isolated library."""
+
 import pytest
+from tests.support.media import create_test_asset_directory
 
-from astrophoto.storage.media import directories, reading
-from astrophoto.storage.media import identity as media_identity
+from astrophoto.storage.media import identity as media_file_identity_module
+from astrophoto.storage.media import reading
 
 
-def test_directory_scan_and_inspection_never_open_media(media_files, monkeypatch):
-    directory = directories.create_asset_directory(media_files, "image", "Ha")
-    path = directory / "frame.fits"
-    path.write_bytes(b"original")
-    info = path.stat()
+def test_directory_scan_and_inspection_never_open_media(managed_media_paths, monkeypatch):
+    media_directory_path = create_test_asset_directory(managed_media_paths, "image", "Ha")
+    media_file_path = media_directory_path / "frame.fits"
+    media_file_path.write_bytes(b"original")
+    media_file_stat = media_file_path.stat()
 
-    def reject_open(*args, **kwargs):
+    def assert_no_content_read(*open_positional_arguments, **open_keyword_arguments):
+        """Fail if metadata inspection opens a file."""
         pytest.fail("Unexpected content read")
 
-    monkeypatch.setattr(type(path), "open", reject_open)
-    expected = media_identity.FileIdentity(info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino)
-    assert reading.source_fingerprint(path) == expected
-    assert reading.inspect_asset_entries(media_files, "image", "Ha") == [(path.name, expected)]
-    assert reading.inspect(media_files, "storage/images/Ha/frame.fits") == expected
+    monkeypatch.setattr(type(media_file_path), "open", assert_no_content_read)
+    expected_file_identity = media_file_identity_module.MediaFileIdentity(
+        media_file_stat.st_size, media_file_stat.st_mtime_ns, media_file_stat.st_dev, media_file_stat.st_ino
+    )
+    assert reading.read_source_fingerprint(media_file_path) == expected_file_identity
+    assert reading.inspect_asset_entries(managed_media_paths, "image", "Ha") == [(media_file_path.name, expected_file_identity)]
+    assert reading.read_managed_file_identity(managed_media_paths, "storage/images/Ha/frame.fits") == expected_file_identity
 
 
 def test_source_fingerprint_rejects_replacement_during_preflight(tmp_path):
-    source = tmp_path / "authorized.fit"
-    source.write_bytes(b"original")
-    fingerprint = reading.source_fingerprint(source)
-    with reading.open_source(source, fingerprint) as stream:
-        assert stream.read() == b"original"
-    source.write_bytes(b"replacement-content")
+    source_file_path = tmp_path / "authorized.fit"
+    source_file_path.write_bytes(b"original")
+    source_file_identity = reading.read_source_fingerprint(source_file_path)
+    with reading.open_verified_source(source_file_path, source_file_identity) as media_file_stream:
+        assert media_file_stream.read() == b"original"
+    source_file_path.write_bytes(b"replacement-content")
     with pytest.raises(ValueError, match="fingerprint"):
-        with reading.open_source(source, fingerprint):
+        with reading.open_verified_source(source_file_path, source_file_identity):
             pass
 
 
-def test_copy_out_verifies_and_never_overwrites(media_files, tmp_path):
-    directories.create_asset_directory(media_files, "video", "Jupiter")
-    source = media_files.asset_directory("video", "Jupiter") / "Jupiter.ser"
-    source.write_bytes(b"video")
-    key = media_files.asset_relative_key("video", "Jupiter", "Jupiter.ser")
-    identity = reading.inspect(media_files, key)
-    destination = tmp_path / "export"
-    destination.mkdir()
+def test_copy_out_verifies_and_never_overwrites(managed_media_paths, tmp_path):
+    create_test_asset_directory(managed_media_paths, "video", "Jupiter")
+    source_file_path = managed_media_paths.resolve_asset_directory("video", "Jupiter") / "Jupiter.ser"
+    source_file_path.write_bytes(b"video")
+    storage_relative_key = managed_media_paths.build_asset_relative_key("video", "Jupiter", "Jupiter.ser")
+    media_file_identity = reading.read_managed_file_identity(managed_media_paths, storage_relative_key)
+    export_destination_dir = tmp_path / "export"
+    export_destination_dir.mkdir()
 
-    result = reading.copy_out(media_files, key, destination, "Jupiter.ser", identity)
-    assert result.filename == "Jupiter.ser"
-    assert result.size_bytes == identity.size_bytes
-    assert (destination / result.filename).read_bytes() == b"video"
+    export_copy_result = reading.copy_managed_file(
+        managed_media_paths, storage_relative_key, export_destination_dir, "Jupiter.ser", media_file_identity
+    )
+    assert export_copy_result.export_file_name == "Jupiter.ser"
+    assert export_copy_result.media_size_bytes == media_file_identity.media_size_bytes
+    assert (export_destination_dir / export_copy_result.export_file_name).read_bytes() == b"video"
     with pytest.raises(FileExistsError):
-        reading.copy_out(media_files, key, destination, "Jupiter.ser", identity)
+        reading.copy_managed_file(managed_media_paths, storage_relative_key, export_destination_dir, "Jupiter.ser", media_file_identity)
 
 
-def test_verify_export_directory_is_read_only_and_requires_the_exact_file_manifest(media_files, tmp_path):
-    directories.create_asset_directory(media_files, "video", "Jupiter")
-    source = media_files.asset_directory("video", "Jupiter") / "Jupiter.ser"
-    source.write_bytes(b"video")
-    identity = reading.inspect(media_files, media_files.asset_relative_key("video", "Jupiter", "Jupiter.ser"))
-    destination = tmp_path / "export-verification"
-    output = destination / "Jupiter"
-    output.mkdir(parents=True)
-    copied = reading.copy_out(media_files, "storage/videos/Jupiter/Jupiter.ser", output, "Jupiter.ser", identity)
-    assert reading.verify_export_directory(media_files, destination, "Jupiter", {"Jupiter.ser": identity}) is None
-    identity = copied.identity
+def test_verify_export_directory_is_read_only_and_requires_the_exact_file_manifest(managed_media_paths, tmp_path):
+    create_test_asset_directory(managed_media_paths, "video", "Jupiter")
+    source_file_path = managed_media_paths.resolve_asset_directory("video", "Jupiter") / "Jupiter.ser"
+    source_file_path.write_bytes(b"video")
+    media_file_identity = reading.read_managed_file_identity(
+        managed_media_paths, managed_media_paths.build_asset_relative_key("video", "Jupiter", "Jupiter.ser")
+    )
+    export_destination_dir = tmp_path / "export-verification"
+    exported_asset_dir = export_destination_dir / "Jupiter"
+    exported_asset_dir.mkdir(parents=True)
+    published_export_result = reading.copy_managed_file(
+        managed_media_paths, "storage/videos/Jupiter/Jupiter.ser", exported_asset_dir, "Jupiter.ser", media_file_identity
+    )
+    assert (
+        reading.verify_export_directory(managed_media_paths, export_destination_dir, "Jupiter", {"Jupiter.ser": media_file_identity})
+        is None
+    )
+    media_file_identity = published_export_result.exported_file_identity
 
-    assert reading.verify_export_directory(media_files, destination, "Jupiter", {"Jupiter.ser": identity}) == len(b"video")
-    replacement = destination / "replacement.ser"
-    replacement.write_bytes(b"video")
-    replacement.replace(output / "Jupiter.ser")
-    assert reading.verify_export_directory(media_files, destination, "Jupiter", {"Jupiter.ser": identity}) is None
-    identity = reading.source_fingerprint(output / "Jupiter.ser")
-    (output / "extra.txt").write_bytes(b"outside result")
-    assert reading.verify_export_directory(media_files, destination, "Jupiter", {"Jupiter.ser": identity}) is None
-    assert (output / "extra.txt").read_bytes() == b"outside result"
+    assert reading.verify_export_directory(
+        managed_media_paths, export_destination_dir, "Jupiter", {"Jupiter.ser": media_file_identity}
+    ) == len(b"video")
+    replacement_file_path = export_destination_dir / "replacement.ser"
+    replacement_file_path.write_bytes(b"video")
+    replacement_file_path.replace(exported_asset_dir / "Jupiter.ser")
+    assert (
+        reading.verify_export_directory(managed_media_paths, export_destination_dir, "Jupiter", {"Jupiter.ser": media_file_identity})
+        is None
+    )
+    media_file_identity = reading.read_source_fingerprint(exported_asset_dir / "Jupiter.ser")
+    (exported_asset_dir / "extra.txt").write_bytes(b"outside result")
+    assert (
+        reading.verify_export_directory(managed_media_paths, export_destination_dir, "Jupiter", {"Jupiter.ser": media_file_identity})
+        is None
+    )
+    assert (exported_asset_dir / "extra.txt").read_bytes() == b"outside result"
 
 
-def test_scan_rejects_hard_links(media_files, tmp_path):
-    directory = directories.create_asset_directory(media_files, "image", "Ha")
-    source = tmp_path / "other.fits"
-    source.write_bytes(b"original")
-    (directory / "frame.fits").hardlink_to(source)
+def test_scan_rejects_hard_links(managed_media_paths, tmp_path):
+    media_directory_path = create_test_asset_directory(managed_media_paths, "image", "Ha")
+    source_file_path = tmp_path / "other.fits"
+    source_file_path.write_bytes(b"original")
+    (media_directory_path / "frame.fits").hardlink_to(source_file_path)
     with pytest.raises(ValueError, match="owned regular file"):
-        reading.list_asset_entries(media_files, "image", "Ha")
+        reading.list_asset_entries(managed_media_paths, "image", "Ha")

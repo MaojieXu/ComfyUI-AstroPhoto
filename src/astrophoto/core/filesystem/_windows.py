@@ -1,9 +1,10 @@
-"""Windows path rules and file-handle capabilities.
+"""Windows path, volume and file-handle capabilities.
 
 Windows-only modules are imported inside the operations that need them so Core
 imports do not depend on native Windows extensions.
 """
 
+import ctypes
 import os
 import re
 import stat
@@ -17,6 +18,20 @@ _TRANSIENT_SHARING_CODES = (32, 33)
 def is_windows_platform() -> bool:
     """Return whether native Windows filesystem semantics are available."""
     return os.name == "nt"
+
+
+def is_local_storage_volume(local_storage_path: Path) -> bool:
+    """Accept removable, fixed and RAM drives according to Windows drive type.
+
+    Args:
+        local_storage_path: Absolute local path whose drive anchor is classified.
+
+    Raises:
+        NotImplementedError: If native Windows volume classification is unavailable.
+    """
+    if not is_windows_platform():
+        raise NotImplementedError("Storage volume classification requires Windows")
+    return ctypes.windll.kernel32.GetDriveTypeW(local_storage_path.anchor) in (2, 3, 6)
 
 
 def _is_reserved_name(storage_file_name: str) -> bool:

@@ -18,7 +18,7 @@ from ..mcp.discovery import Catalog
 from ..mcp.lifecycle import Listener
 from ..services.environment.service import Environment
 from ..services.workflow import WorkflowBridge
-from ..storage.library.layout import StorageLayout
+from ..storage.library.layout import LibraryStorageLayout
 from .events import publish_activity, publish_change, publish_software
 
 _APPLICATION = web.AppKey("astrophoto.application", Application)
@@ -72,7 +72,7 @@ def _is_image_demo(home: Path) -> bool:
 
 def load_extension(
     *,
-    services: Callable[[DatabaseTransactionManager, StorageLayout], object] | None = None,
+    services: Callable[[DatabaseTransactionManager, LibraryStorageLayout], object] | None = None,
     listener_factory: Callable[..., Listener] | None = Listener,
     routes: Sequence[Route] = (),
     catalog: Callable[[Application[object]], Catalog] = _production_catalog,

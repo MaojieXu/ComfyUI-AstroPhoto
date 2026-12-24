@@ -33,7 +33,7 @@ def _accept(service, asset_id, file_id, data):
 def test_repair_converts_different_source_and_preserves_file_identity(make_media, isolated_transaction_manager, tmp_path):
     service, runner = make_media()
     asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    managed_path = service.files.asset_directory("image", "Source") / "source.fit"
+    managed_path = service.files.resolve_asset_directory("image", "Source") / "source.fit"
     managed_path.unlink()
     backup = tmp_path / "different.tiff"
     pixels = np.arange(4, dtype=np.int16).reshape(2, 2)
@@ -66,7 +66,9 @@ def test_repair_converts_different_source_and_preserves_file_identity(make_media
     assert backup.read_bytes() == original
     assert (
         registered_fingerprint
-        == media_reading.inspect(service.files, service.files.asset_relative_key("image", "Source", "source.fit")).as_json()
+        == media_reading.read_managed_file_identity(
+            service.files, service.files.build_asset_relative_key("image", "Source", "source.fit")
+        ).encode_file_identity()
     )
     assert row_version == version + 1
     assert operation_detail(service, accepted.operation_id).status == "completed"
@@ -75,7 +77,7 @@ def test_repair_converts_different_source_and_preserves_file_identity(make_media
 def test_repair_recreates_a_missing_asset_directory(make_media, isolated_transaction_manager, tmp_path):
     service, runner = make_media()
     asset_id, file_id, version = create_asset_file(isolated_transaction_manager, service.files)
-    managed_directory = service.files.asset_directory("image", "Source")
+    managed_directory = service.files.resolve_asset_directory("image", "Source")
     (managed_directory / "source.fit").unlink()
     managed_directory.rmdir()
     backup = tmp_path / "backup-directory.fit"
@@ -104,7 +106,7 @@ def test_real_repair_intent_survives_worker_interruption(make_media, isolated_tr
 
     runtime, runner = make_media()
     asset_id, file_id, version = create_asset_file(isolated_transaction_manager, runtime.files)
-    path = runtime.files.asset_directory("image", "Source") / "source.fit"
+    path = runtime.files.resolve_asset_directory("image", "Source") / "source.fit"
     path.unlink()
     backup = tmp_path / "original.fit"
     fits.writeto(backup, np.arange(4, dtype=np.int16).reshape(2, 2))
@@ -119,7 +121,7 @@ def test_real_repair_intent_survives_worker_interruption(make_media, isolated_tr
         raise Interrupted
 
     if cut == "staged":
-        monkeypatch.setattr(repair.media_publication, "publish", stop)
+        monkeypatch.setattr(repair.media_publication, "publish_staged_file", stop)
     elif cut == "published":
         original = repair.update_media_operation
 
@@ -164,7 +166,7 @@ def test_real_repair_intent_survives_worker_interruption(make_media, isolated_tr
 def test_repair_rejects_layout_mismatch(make_media, isolated_transaction_manager, tmp_path, shape, dtype):
     runtime, runner = make_media()
     asset, file, version = create_asset_file(isolated_transaction_manager, runtime.files)
-    (runtime.files.asset_directory("image", "Source") / "source.fit").unlink()
+    (runtime.files.resolve_asset_directory("image", "Source") / "source.fit").unlink()
     source = tmp_path / "wrong.fits"
     fits.writeto(source, np.zeros(shape, dtype=dtype))
     with pytest.raises(AstroPhotoError) as exc:
@@ -176,7 +178,7 @@ def test_repair_rejects_layout_mismatch(make_media, isolated_transaction_manager
 def test_repair_requires_missing_target_and_confirmation_bound_to_caller_and_source(make_media, isolated_transaction_manager, tmp_path):
     runtime, runner = make_media()
     asset, file, version = create_asset_file(isolated_transaction_manager, runtime.files)
-    path = runtime.files.asset_directory("image", "Source") / "source.fit"
+    path = runtime.files.resolve_asset_directory("image", "Source") / "source.fit"
     source = tmp_path / "new.fits"
     fits.writeto(source, np.ones((2, 2), dtype=np.int16))
     data = _input(version, source)
@@ -200,7 +202,7 @@ def test_repair_requires_missing_target_and_confirmation_bound_to_caller_and_sou
 def test_repair_normalizes_ser_and_checks_frame_count(make_media, isolated_transaction_manager, tmp_path):
     runtime, runner = make_media()
     asset, file, version = create_asset_file(isolated_transaction_manager, runtime.files, media_type="video", filename="source.ser")
-    path = runtime.files.asset_directory("video", "Source") / "source.ser"
+    path = runtime.files.resolve_asset_directory("video", "Source") / "source.ser"
     path.unlink()
     with isolated_transaction_manager.open_write_transaction() as tx:
         row = tx.database_write_session.get(ManagedFileRecord, file)
@@ -245,7 +247,7 @@ def test_repair_preserves_sequence_position_and_exclusion(make_media, isolated_t
 def test_repair_does_not_accept_changed_source_or_overwrite_another_file(make_media, isolated_transaction_manager, tmp_path, change):
     runtime, runner = make_media()
     asset, file, version = create_asset_file(isolated_transaction_manager, runtime.files)
-    path = runtime.files.asset_directory("image", "Source") / "source.fit"
+    path = runtime.files.resolve_asset_directory("image", "Source") / "source.fit"
     path.unlink()
     source = tmp_path / "new.fit"
     fits.writeto(source, np.ones((2, 2), dtype=np.int16))

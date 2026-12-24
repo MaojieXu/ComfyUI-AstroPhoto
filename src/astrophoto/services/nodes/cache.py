@@ -14,7 +14,13 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.logging import write_fallback_message
 from ...schemas.common import InputModel, OutputModel
-from ...storage.nodes.cache import ensure, inventory, label, node_directories, remove
+from ...storage.nodes.cache import (
+    encode_cache_label,
+    ensure_cache_directory,
+    inspect_cache_inventory,
+    map_node_directories,
+    remove_cache_tree,
+)
 from .results import NodeResults
 
 Name = Annotated[str, Field(min_length=1)]
@@ -64,8 +70,8 @@ class CanvasCache:
 
     def start(self, node_types: frozenset[str]) -> None:
         try:
-            remove(self.root)
-            ensure(self.root)
+            remove_cache_tree(self.root, self.root)
+            ensure_cache_directory(self.root)
         except (OSError, ValueError) as exc:
             write_fallback_message(f"stage=initialize_canvas_cache exception={type(exc).__name__}")
             return
@@ -85,7 +91,7 @@ class CanvasCache:
                     self.results.drain(scope, {}, set())
                 self._canvases.clear()
             try:
-                remove(self.root)
+                remove_cache_tree(self.root, self.root)
             except (OSError, ValueError) as exc:
                 write_fallback_message(f"stage=clear_canvas_cache exception={type(exc).__name__}")
 
@@ -96,24 +102,24 @@ class CanvasCache:
     def read(self) -> CacheInventory:
         with self._lock:
             self._require_available()
-            return CacheInventory(canvases=inventory(self.root))
+            return CacheInventory(canvases=inspect_cache_inventory(self.root))
 
     def _discard(self, path: Path) -> None:
         scope = self._canvases.pop(path, None)
         if scope is not None:
             self.results.drain(scope, {}, set())
-        remove(path)
+        remove_cache_tree(self.root, path)
 
     def discard(self, canvas: str) -> None:
         with self._lock, self.results.lock:
             self._require_available()
-            self._discard(self.root / label(canvas))
+            self._discard(self.root / encode_cache_label(canvas))
 
     def sync(self, snapshot: CanvasSnapshot) -> CanvasScope:
         with self._lock, self.results.lock:
             self._require_available()
-            canvas = self.root / label(snapshot.canvas)
-            previous = self.root / label(snapshot.previous) if snapshot.previous else canvas
+            canvas = self.root / encode_cache_label(snapshot.canvas)
+            previous = self.root / encode_cache_label(snapshot.previous) if snapshot.previous else canvas
             if not previous.is_dir():
                 previous = canvas
             scope = self._canvases.get(previous)
@@ -133,13 +139,13 @@ class CanvasCache:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             if scope is None:
                 scope = next(self._ids)
-            targets = {node.id: canvas / f"{label(node.name)} #{node.id}" for node in nodes}
-            existing = node_directories(previous) if previous.is_dir() else {}
+            targets = {node.id: canvas / f"{encode_cache_label(node.name)} #{node.id}" for node in nodes}
+            existing = map_node_directories(previous) if previous.is_dir() else {}
             moving = {key for key, path in existing.items() if key in targets and str(path) != str(targets[key])}
             replaced = {node.id for node in nodes if (state := self.results.nodes.get((scope, node.id))) and state.node_type != node.type}
             self.results.drain(scope, {node.id: node.type for node in nodes}, moving)
             try:
-                ensure(canvas, previous)
+                ensure_cache_directory(canvas, previous)
                 self._canvases.pop(previous, None)
                 self._canvases[canvas] = scope
                 for node in nodes:
@@ -147,13 +153,13 @@ class CanvasCache:
                     old = existing.pop(node.id, None)
                     current = canvas / old.name if old else None
                     if current and node.id in replaced:
-                        remove(current)
+                        remove_cache_tree(self.root, current)
                         current = None
                     if current is None or current.name != target.name:
-                        ensure(target, current)
+                        ensure_cache_directory(target, current)
                     self.results.attach(scope, node.id, target, node.type)
                 for obsolete in existing.values():
-                    remove(canvas / obsolete.name)
+                    remove_cache_tree(self.root, canvas / obsolete.name)
             except FileExistsError as exc:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT) from exc
             return CanvasScope(canvas_id=scope)

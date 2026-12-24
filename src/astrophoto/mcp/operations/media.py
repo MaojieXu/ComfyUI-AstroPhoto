@@ -208,8 +208,8 @@ def media_operations(
 ) -> list[Operation]:
     def op[T: InputModel](name: str, description: str, parameters: type[T], output: type[OutputModel], action, *, read_only: bool):
         def execute(data: T) -> OutputModel | CommittedWriteReceipt:
-            with app.storage.acquire() as binding:
-                return action(binding.services, data)
+            with app.storage.acquire_library_service_binding() as binding:
+                return action(binding.active_library_services, data)
 
         permit = can_read if read_only else can_write
         return Operation(

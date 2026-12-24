@@ -22,7 +22,7 @@
 | 任务与回执 | operations.py、receipts.py、runner.py | 入队失败如实标记，执行前读持久取消意图。跨端可读与可操作分开，核账仅返回公开摘要 |
 | 重开与补偿 | recovery/startup.py、imports.py、management.py | 依据已提交记录和暂存身份恢复，包括未确认的删除、删帧及修复。改名使用 services/assets/rename.py 记录的意图，冲突保留现场 |
 
-文件系统操作由 [storage/media/](../../src/astrophoto/storage/media/) 负责。ManagedMediaFiles 持有路径边界，读写、暂存、发布和删除函数显式接收该实例。跨操作的真实占用见 [occupancy.py](../../src/astrophoto/services/assets/occupancy.py)，不能仅因同批其他单元可重试就冻结成功素材。
+文件系统操作由 [storage/media/](../../src/astrophoto/storage/media/) 负责。ManagedMediaPaths 持有路径边界，读写、暂存、发布和删除函数显式接收该实例。跨操作的真实占用见 [occupancy.py](../../src/astrophoto/services/assets/occupancy.py)，不能仅因同批其他单元可重试就冻结成功素材。
 
 ## 任务读取与提交
 

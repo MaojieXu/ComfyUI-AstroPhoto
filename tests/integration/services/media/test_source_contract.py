@@ -61,7 +61,7 @@ def test_library_plan_cannot_change_into_append_or_external_source(make_media, i
     runtime, runner = make_media()
     aid, _, version = create_asset_file(isolated_transaction_manager, runtime.files, name="Existing")
     target, _, v = create_asset_file(isolated_transaction_manager, runtime.files, media_type="sequence", name="Ha")
-    directory = runtime.files.asset_directory("image", "Existing")
+    directory = runtime.files.resolve_asset_directory("image", "Existing")
     for source in [
         {"kind": "host_paths", "paths": [str(directory / "source.fit")]},
         {"kind": "host_directory", "directory": str(directory)},

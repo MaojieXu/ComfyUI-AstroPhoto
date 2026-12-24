@@ -83,38 +83,46 @@ class _RawPyProxy:
 
 
 def _file_bytes(value: Any, span: Any) -> None:
-    size = getattr(value, "size_bytes", None)
-    if isinstance(size, int):
-        span.attributes["logical_bytes"] = size
+    if isinstance(value, publication.PublishedMediaFile):
+        observed_file_bytes = value.published_size_bytes
+    elif isinstance(value, uploads_module.UploadedMediaFile):
+        observed_file_bytes = value.uploaded_size_bytes
+    else:
+        observed_file_bytes = value.media_size_bytes
+    if isinstance(observed_file_bytes, int):
+        span.attributes["logical_bytes"] = observed_file_bytes
 
 
 def _identity_file_operations(profiler: Any, stack: ExitStack) -> None:
-    for name in (
-        "file_identity",
-        "regular_file",
-        "directory_identity",
-        "list_directory_entries",
-        "verify_manifest",
-        "move_owned_file",
-        "assert_identity",
-        "written_identity",
-        "unlink_owned_file",
-        "remove_partial",
+    for name, file_operation_callback in (
+        ("file_identity", identity.read_media_file_identity),
+        ("regular_file", identity.read_regular_file_stat),
+        ("directory_identity", identity.read_media_directory_identity),
+        ("list_directory_entries", identity.list_directory_entries),
+        ("verify_manifest", identity.verify_directory_manifest),
+        ("move_owned_file", identity.move_owned_file),
+        ("assert_identity", identity.assert_file_identity),
+        ("written_identity", identity.verify_written_file),
+        ("unlink_owned_file", identity.delete_owned_file),
+        ("remove_partial", identity.remove_partial_file),
     ):
         profiler.patch_callable(
             stack,
-            getattr(identity, name),
+            file_operation_callback,
             f"file.{name}",
             category="file",
         )
-    for name in ("rename_noreplace", "write_bytes_atomic"):
-        profiler.patch_callable(stack, getattr(core_files, name), f"file.{name}", category="file")
+    for name, file_operation_callback in (
+        ("rename_noreplace", core_files.rename_without_replacement),
+        ("write_bytes_atomic", core_files.write_atomic_bytes),
+    ):
+        profiler.patch_callable(stack, file_operation_callback, f"file.{name}", category="file")
     profiler.patch_callable(stack, core_paths.resolve_checked_path, "file.checked_path", category="file")
-    profiler.patch_callable(stack, paths.check_directory, "file.check_directory", category="file")
+    profiler.patch_callable(stack, paths.validate_media_directory, "file.check_directory", category="file")
     profiler.patch_attribute(
         stack,
-        paths.ManagedMediaFiles,
-        "ensure_directory",
+        paths.ManagedMediaPaths,
+        "ensure_media_directory",
         "file.ensure_directory",
         category="file",
     )
@@ -135,22 +143,15 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
         category="file",
         static_attributes={"stage": "final"},
     )
-    profiler.patch_callable(
-        stack,
-        directories.create_asset_directory,
-        "file.create_asset_directory",
-        category="file",
-        static_attributes={"stage": "final"},
-    )
-    for name, stage, after in (
-        ("write_stage", "staging", _file_bytes),
-        ("write_image_payload", "staging", _file_bytes),
-        ("stage_copy", "staging", _file_bytes),
-        ("discard_staged", "cleanup", None),
+    for name, file_operation_callback, stage, after in (
+        ("write_stage", staging.write_staged_file, "staging", _file_bytes),
+        ("write_image_payload", staging.write_image_payload, "staging", _file_bytes),
+        ("stage_copy", staging.stage_source_copy, "staging", _file_bytes),
+        ("discard_staged", staging.remove_staged_file, "cleanup", None),
     ):
         profiler.patch_callable(
             stack,
-            getattr(staging, name),
+            file_operation_callback,
             f"file.{name}",
             category="file",
             static_attributes={"stage": stage},
@@ -158,26 +159,25 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
         )
     profiler.patch_attribute(
         stack,
-        staging._BudgetedWriter,
+        staging._StageBudgetWriter,
         "write",
         "file.stream_write",
         category="file",
         static_attributes={"stage": "staging", "operation": "write"},
         attributes=lambda args, _kwargs: {"logical_bytes": len(args[1]) if len(args) > 1 else None},
     )
-    for name, stage, after, contextmanager in (
-        ("source_fingerprint", "source", None, False),
-        ("open_source", "source", None, True),
-        ("inspect", None, None, False),
-        ("list_asset_entries", None, None, False),
-        ("copy_out", "export", _file_bytes, False),
-        ("verify_export_directory", "export", None, False),
-        ("open_read", None, None, True),
+    for name, file_operation_callback, stage, after, contextmanager in (
+        ("source_fingerprint", reading.read_source_fingerprint, "source", None, False),
+        ("open_source", reading.open_verified_source, "source", None, True),
+        ("inspect", reading.read_managed_file_identity, None, None, False),
+        ("list_asset_entries", reading.list_asset_entries, None, None, False),
+        ("copy_out", reading.copy_managed_file, "export", _file_bytes, False),
+        ("verify_export_directory", reading.verify_export_directory, "export", None, False),
+        ("open_read", reading.open_managed_file, None, None, True),
     ):
-        original = getattr(reading, name)
         profiler.patch_callable(
             stack,
-            original,
+            file_operation_callback,
             f"file.{name}",
             category="file",
             contextmanager=contextmanager,
@@ -186,64 +186,63 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
         )
     profiler.patch_callable(
         stack,
-        reading.fingerprint_authorized_source,
+        reading.read_authorized_source_identity,
         "file.source_fingerprint",
         category="file",
         static_attributes={"stage": "source"},
     )
-    for name, stage, after in (
-        ("create_asset_stage", "staging", None),
-        ("add_staged_file", "final", None),
-        ("verify_asset_stage", "final", None),
-        ("publish_asset_stage", "final", None),
-        ("publish", "final", None),
-        ("discard_asset_stage", "cleanup", None),
+    for name, file_operation_callback, stage, after in (
+        ("create_asset_stage", publication.create_asset_stage, "staging", None),
+        ("add_staged_file", publication.add_staged_file, "final", None),
+        ("publish_asset_stage", publication.publish_asset_stage, "final", None),
+        ("publish", publication.publish_staged_file, "final", _file_bytes),
+        ("discard_asset_stage", publication.remove_asset_stage, "cleanup", None),
     ):
         profiler.patch_callable(
             stack,
-            getattr(publication, name),
+            file_operation_callback,
             f"file.{name}",
             category="file",
             static_attributes={"stage": stage},
             after=after,
         )
-    for name, stage in (
-        ("stage_asset_removal", "cleanup"),
-        ("purge_asset_removal", "cleanup"),
-        ("restore_asset_removal", "cleanup"),
+    for name, file_operation_callback, stage in (
+        ("stage_asset_removal", storage_deletions.stage_asset_removal, "cleanup"),
+        ("purge_asset_removal", storage_deletions.remove_staged_asset, "cleanup"),
+        ("restore_asset_removal", storage_deletions.restore_asset_removal, "cleanup"),
     ):
         profiler.patch_callable(
             stack,
-            getattr(storage_deletions, name),
+            file_operation_callback,
             f"file.{name}",
             category="file",
             static_attributes={"stage": stage},
         )
     profiler.patch_callable(
         stack,
-        uploads_module.begin_upload,
+        uploads_module.create_upload_writer,
         "file.begin_upload",
         category="file",
         static_attributes={"stage": "upload"},
     )
     profiler.patch_callable(
         stack,
-        uploads_module.release_upload,
+        uploads_module.release_uploaded_file,
         "file.release_upload",
         category="file",
         static_attributes={"stage": "cleanup"},
     )
     profiler.patch_callable(
         stack,
-        uploads_module.cleanup_expired_uploads,
+        uploads_module.remove_expired_uploads,
         "file.cleanup_expired_uploads",
         category="file",
         static_attributes={"stage": "cleanup"},
     )
     profiler.patch_attribute(
         stack,
-        uploads_module.UploadWriter,
-        "write",
+        uploads_module.BoundedUploadWriter,
+        "write_upload_chunk",
         "file.upload.write",
         category="file",
         static_attributes={"stage": "upload", "operation": "write"},
@@ -251,8 +250,8 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
     )
     profiler.patch_attribute(
         stack,
-        uploads_module.UploadWriter,
-        "finish",
+        uploads_module.BoundedUploadWriter,
+        "finish_upload_file",
         "file.upload.finish",
         category="file",
         static_attributes={"stage": "upload"},
@@ -260,8 +259,8 @@ def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
     )
     profiler.patch_attribute(
         stack,
-        uploads_module.UploadWriter,
-        "abort",
+        uploads_module.BoundedUploadWriter,
+        "cancel_upload_write",
         "file.upload.abort",
         category="file",
         static_attributes={"stage": "cleanup"},
@@ -361,6 +360,7 @@ def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
     profiler.patch_callable(stack, media_repair._run_repair, "workflow.repair.execute", category="workflow")
     profiler.patch_callable(stack, receipts.import_receipt, "workflow.import.receipt", category="workflow")
     profiler.patch_callable(stack, decoding.convert_to_fits, "media.convert_to_fits", category="media")
+    profiler.patch_callable(stack, fits_codec._native_pixels, "media.native_pixels", category="media")
     profiler.patch_callable(stack, decoding.fits.read_pixels, "media.read_pixels", category="media")
     profiler.patch_callable(stack, decoding.probe, "media.probe", category="media")
     profiler.patch_callable(stack, raster_codec.read_raster, "media.read_raster", category="media")

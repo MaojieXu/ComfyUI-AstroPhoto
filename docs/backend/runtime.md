@@ -12,8 +12,8 @@
 
 ## 服务与操作作用域
 
-- Application 持有运行配置、会话日志、StorageRuntime 和可选监听器。[Runtime](../../src/astrophoto/runtime.py) 是应用提供的依赖视图，HTTP 请求上下文仅在绑定期间存在。应用准入由启动、停止状态控制，与日志文件是否可写无关。已确认根归属后，若会话文件无法创建，应用保留可向 stderr 输出脱敏事件的日志会话直至关闭。
-- 存储打开后以 DatabaseTransactionManager 显式构造服务。StorageBinding 将该库的 instance_id 和服务一起发布。HTTP 在 bind 内获取，MCP 操作从同一存储取得使用权。服务决定[事务范围](database.md#事务和通知)，返回脱离会话的结果。
+- Application 持有运行配置、会话日志、LibraryStorageLifecycleManager 和可选监听器。[Runtime](../../src/astrophoto/runtime.py) 是应用提供的依赖视图，HTTP 请求上下文仅在绑定期间存在。应用准入由启动、停止状态控制，与日志文件是否可写无关。已确认根归属后，若会话文件无法创建，应用保留可向 stderr 输出脱敏事件的日志会话直至关闭。
+- 存储打开后以 DatabaseTransactionManager 显式构造服务。LibraryServiceBinding 将该库的 library_instance_identifier 和服务一起发布。HTTP 在 bind 内获取，MCP 操作从同一存储取得使用权。服务决定[事务范围](database.md#事务和通知)，返回脱离会话的结果。
 - [状态与连接详情](http.md)属于运行时操作，不占数据库租约。长连接只在实际业务操作期间取得所需资源。每个同步操作在使用数据库的线程内打开并关闭 Session。
 
 ## 取消与关闭

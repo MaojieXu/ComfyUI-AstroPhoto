@@ -8,7 +8,7 @@ from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.services.nodes.cache import CacheNode, CanvasCache, CanvasSnapshot
 from astrophoto.services.nodes.preview.frames import WorkingFrame
 from astrophoto.services.nodes.results import ResultInfo, SourceFile
-from astrophoto.storage.media.reading import source_fingerprint
+from astrophoto.storage.media.reading import read_source_fingerprint
 
 
 def snapshot(canvas="M31", title="Stretch", previous=None, node_type="Test"):
@@ -29,8 +29,8 @@ def cache(tmp_path, monkeypatch):
 
 def publish(cache, value=b"one", kind="output", canvas=1):
     with cache.results.begin(canvas, "1", kind, value, len(value), node_type="Test") as run:
-        run.work.output("image", "images/file.fits").write_bytes(value)
-        (run.work.root / "scratch").touch()
+        run.work.allocate_output_file_path("image", "images/file.fits").write_bytes(value)
+        (run.work.stage_directory_path / "scratch").touch()
     return run.ref("image")
 
 
@@ -107,15 +107,15 @@ def test_private_run_and_multifile_failure(cache):
     first = publish(cache)
     with pytest.raises(ValueError, match="Missing"):
         with cache.results.begin(1, "1", "output", b"bad", 5, node_type="Test") as run:
-            run.work.output("image", "image.fits").write_bytes(b"bad")
-            run.work.output("table", "stars.csv")
+            run.work.allocate_output_file_path("image", "image.fits").write_bytes(b"bad")
+            run.work.allocate_output_file_path("table", "stars.csv")
     assert not (path / "temp").exists()
     assert not list(path.rglob("scratch"))
     with cache.results.acquire(first) as old:
         assert old.read_bytes() == b"one"
         with cache.results.begin(1, "1", "output", b"two", 6, node_type="Test") as run:
-            run.work.output("image", "image.fits").write_bytes(b"two")
-            run.work.output("table", "stars.csv").write_bytes(b"csv")
+            run.work.allocate_output_file_path("image", "image.fits").write_bytes(b"two")
+            run.work.allocate_output_file_path("table", "stars.csv").write_bytes(b"csv")
         assert old.exists()
         with cache.results.acquire(run.ref("table")) as table:
             assert table.read_bytes() == b"csv"
@@ -178,7 +178,7 @@ def test_preview_isolation_and_budget(cache):
     assert cache.results.used == 3
     with pytest.raises(OSError, match="Insufficient"):
         with cache.results.begin(1, "1", "output", "big", 1, node_type="Test") as run:
-            run.work.output("image", "data").write_bytes(b"1234567890")
+            run.work.allocate_output_file_path("image", "data").write_bytes(b"1234567890")
     assert cache.results.used == 3
 
 
@@ -187,7 +187,7 @@ def test_delete_while_writing(cache):
     with ThreadPoolExecutor(max_workers=1) as worker:
         with pytest.raises(RuntimeError, match="removed"):
             with results.begin(1, "1", "output", None, 1, node_type="Test") as run:
-                run.work.output("image", "file").touch()
+                run.work.allocate_output_file_path("image", "file").touch()
                 closed = worker.submit(cache.discard, "M31")
                 assert run.cancelled.wait(timeout=2)
                 assert not closed.done()
@@ -201,7 +201,7 @@ def test_free_space_and_path_boundary(cache, monkeypatch):
         publish(cache)
     with pytest.raises(ValueError):
         with cache.results.begin(1, "1", "output", None, 1, node_type="Test") as run:
-            run.work.output("image", "../outside")
+            run.work.allocate_output_file_path("image", "../outside")
     assert not list(cache.root.rglob("temp"))
 
 
@@ -215,8 +215,8 @@ def test_working_cache_reuses_by_source_version_and_port(cache, monkeypatch):
 
     monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", convert)
     with cache.results.begin(1, "1", "output", "multi", 11, node_type="Test") as run:
-        run.work.output("image", "image.fits").write_bytes(b"source")
-        run.work.output("table", "table.fits").write_bytes(b"table")
+        run.work.allocate_output_file_path("image", "image.fits").write_bytes(b"source")
+        run.work.allocate_output_file_path("table", "table.fits").write_bytes(b"table")
     image, table = run.ref("image"), run.ref("table")
     used = cache.results.used
     with cache.results.acquire_working(image, formal=False) as (path, _, _):
@@ -263,7 +263,7 @@ def test_working_cache_checks_source_identity_and_reference_chain(cache, monkeyp
     )
     source_path = cache.root.parent / "source.fits"
     source_path.write_bytes(b"original")
-    source_file = SourceFile(source_path, source_fingerprint(source_path))
+    source_file = SourceFile(source_path, read_source_fingerprint(source_path))
     kind, refs = cache.results.publish_references(1, "1", "output", {"image": source_file}, {"image": ResultInfo()}, node_type="Test")
     assert kind == "output"
     wrapper_kind, wrapper_refs = cache.results.publish_references(
@@ -351,7 +351,7 @@ def test_working_budget_evicts_idle_entries_and_rejects_overflow(cache, monkeypa
     cache.results.settings = RuntimeCacheSettings(cache_limit_bytes=11, minimum_free_bytes=0)
     with cache.results.begin(1, "1", "output", "multi", 6, node_type="Test") as run:
         for port in ("a", "b"):
-            run.work.output(port, port + ".fits").write_bytes(b"one")
+            run.work.allocate_output_file_path(port, port + ".fits").write_bytes(b"one")
     ref = run.ref("a")
     monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda source, destination: destination.write_bytes(b"12345"))
     with cache.results.acquire_working(ref, formal=False) as (path, _, _):
@@ -467,16 +467,16 @@ def test_concurrent_staging_survives_early_cleanup(cache, monkeypatch):
 
 
 def test_stage_cleanup_failure_releases_reader(cache, monkeypatch):
-    from astrophoto.storage.nodes.results import NodeDisk
+    from astrophoto.storage.nodes.results import NodeWorkingFileStore
 
     ref = publish(cache)
-    clean = NodeDisk.clean_stage
+    clean = NodeWorkingFileStore.remove_working_stage
 
-    def fail(path):
-        clean(path)
+    def fail(node_working_store, path):
+        clean(node_working_store, path)
         raise PermissionError("busy stage")
 
-    monkeypatch.setattr(NodeDisk, "clean_stage", staticmethod(fail))
+    monkeypatch.setattr(NodeWorkingFileStore, "remove_working_stage", fail)
     monkeypatch.setattr("astrophoto.services.nodes.results.convert_fits", lambda src, dest: dest.write_bytes(b"ready"))
     with pytest.raises(PermissionError, match="busy stage"), cache.results.acquire_working(ref):
         pytest.fail()

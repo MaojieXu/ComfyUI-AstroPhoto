@@ -22,7 +22,7 @@ from ...database.repositories.media_operations import (
 )
 from ...domain.operations import OperationCallerScope
 from ...schemas.media import AcceptedOperation, RepairInput, RepairPreview
-from ...storage.media import FileIdentity, PublishedFile, StagedFile
+from ...storage.media import MediaFileIdentity, PublishedMediaFile, StagedMediaFile
 from ...storage.media import deletions as media_deletions
 from ...storage.media import publication as media_publication
 from ...storage.media import reading as media_reading
@@ -101,9 +101,9 @@ def repair_file(
     source = resolve_checked_path(Path(data.source.paths[0]))
     if not source.is_file():
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_unavailable"})
-    if source.is_relative_to(resolve_checked_path(runtime.files.layout.root)):
+    if source.is_relative_to(resolve_checked_path(runtime.files.library_storage_root)):
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_inside_storage"})
-    source_fingerprint = media_reading.source_fingerprint(source)
+    source_fingerprint = media_reading.read_source_fingerprint(source)
     digest = _request_digest(
         {
             "asset_id": asset_id,
@@ -148,7 +148,7 @@ def repair_file(
     if not probe.supported or probe.facts is None or probe.internal_format != file_format:
         raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_incompatible"})
     _validate_layout(expected, probe.facts, video=media_type == "video", preview=True)
-    if media_reading.source_fingerprint(source) != source_fingerprint:
+    if media_reading.read_source_fingerprint(source) != source_fingerprint:
         raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_source_changed"})
     if data.confirmation is None:
         return RepairPreview(
@@ -204,7 +204,9 @@ def repair_file(
                             "asset_name": asset_name,
                             "media_type": media_type,
                             "stored_filename": row.managed_file_stored_filename,
-                            "relative_key": runtime.files.asset_relative_key(media_type, asset_name, row.managed_file_stored_filename),
+                            "relative_key": runtime.files.build_asset_relative_key(
+                                media_type, asset_name, row.managed_file_stored_filename
+                            ),
                             "expected_version": data.expected_version,
                             "layout": expected,
                             "impact": _impact(state),
@@ -240,14 +242,14 @@ def _run_repair(
     probe: decoding.ProbeResult,
     control: OperationControl,
 ) -> None:
-    published: PublishedFile | None = None
-    staged: StagedFile | None = None
+    published: PublishedMediaFile | None = None
+    staged: StagedMediaFile | None = None
     stage_key: str | None = None
     database_committed = False
     source = runtime._repair_sources.get(operation_id)
     try:
         with runtime.runner.acquire_storage() as binding:
-            if binding.instance_id != runtime.database.library_instance_id:
+            if binding.library_instance_identifier != runtime.database.library_instance_id:
                 raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
             if source is None:
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_reselection_required"})
@@ -277,7 +279,7 @@ def _run_repair(
                     str(item.media_operation_item_intent["stage_key"]) if item.media_operation_item_intent.get("stage_key") else None
                 )
 
-            stage_key = stage_key or runtime.files.new_operation_stage_key(operation_id, 0)
+            stage_key = stage_key or runtime.files.allocate_operation_stage_key(operation_id, 0)
             _update_item(runtime, operation_id, 0, stage="staging", intent={"stage_key": stage_key})
             entry = _Entry(0, 0, 0, source_path, source_path.name, None, source_fingerprint, probe, asset_name, stored_filename)
             with conversion_window(runtime, (entry,), control) as take:
@@ -294,22 +296,22 @@ def _run_repair(
                             "media_properties": facts.media_properties,
                             "conversion": conversion,
                             "pixel_representation": facts.pixel_representation,
-                            "staged_fingerprint": staged.fingerprint,
+                            "staged_fingerprint": staged.staged_file_fingerprint,
                         },
                         "result": {
-                            "size_bytes": staged.size_bytes,
-                            "staged_fingerprint": staged.fingerprint,
+                            "size_bytes": staged.media_size_bytes,
+                            "staged_fingerprint": staged.staged_file_fingerprint,
                         },
                     },
                 )
                 update_media_operation(tx.database_write_session, operation_id, {"phase": "publishing"})
-            published = media_publication.publish(
+            published = media_publication.publish_staged_file(
                 runtime.files,
                 staged,
-                media_type=media_type,
-                asset_name=asset_name,
-                stored_filename=stored_filename,
-                create_asset_directory=True,
+                asset_media_type=media_type,
+                media_asset_name=asset_name,
+                stored_media_filename=stored_filename,
+                should_create_asset_directory=True,
             )
             with runtime.database.open_write_transaction() as tx:
                 _set_item(
@@ -317,10 +319,15 @@ def _run_repair(
                     operation_id,
                     0,
                     stage="published",
-                    intent={"relative_key": published.relative_key, "published_fingerprint": published.fingerprint},
+                    intent={
+                        "relative_key": published.published_relative_key,
+                        "published_fingerprint": published.published_file_fingerprint,
+                    },
                 )
                 update_media_operation(tx.database_write_session, operation_id, {"phase": "committing"})
-            receipt = _commit_repair(runtime, operation_id, asset_id, file_id, FileIdentity(**published.fingerprint))
+            receipt = _commit_repair(
+                runtime, operation_id, asset_id, file_id, MediaFileIdentity.decode_file_identity(published.published_file_fingerprint)
+            )
             database_committed = True
             _finish_management_operation(runtime, operation_id, status="completed", result=receipt)
     except Exception as exc:
@@ -334,7 +341,7 @@ def _run_repair(
             if published is not None:
                 _rollback_published_repair(runtime, operation_id, published)
             elif staged is not None:
-                media_staging.discard_staged(runtime.files, staged)
+                media_staging.remove_staged_file(runtime.files, staged)
         except Exception:
             _mark_cleanup_pending(runtime, operation_id)
         code, reason = "repair_failed", type(exc).__name__
@@ -354,7 +361,7 @@ def _run_repair(
         runtime._repair_sources.pop(operation_id, None)
 
 
-def _commit_repair(runtime: MediaRuntime, operation_id: int, asset_id: int, file_id: int, identity: FileIdentity) -> dict[str, object]:
+def _commit_repair(runtime: MediaRuntime, operation_id: int, asset_id: int, file_id: int, identity: MediaFileIdentity) -> dict[str, object]:
     with runtime.database.open_write_transaction() as tx:
         operation = get_media_operation(tx.database_write_session, operation_id)
         asset = get_asset_record(tx.database_write_session, asset_id)
@@ -375,13 +382,13 @@ def _commit_repair(runtime: MediaRuntime, operation_id: int, asset_id: int, file
             asset.asset_row_version != intent["expected_version"]
             or asset.media_asset_name != intent["asset_name"]
             or row.managed_file_stored_filename != intent["stored_filename"]
-            or identity.as_json() != intent["staged_fingerprint"]
+            or identity.encode_file_identity() != intent["staged_fingerprint"]
             or item.media_operation_item_stage not in ("staged", "published")
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         # Verify the entire directory against the proposed registration in this transaction.
-        row.managed_file_registered_fingerprint = identity.as_json()
-        row.managed_file_size_bytes = identity.size_bytes
+        row.managed_file_registered_fingerprint = identity.encode_file_identity()
+        row.managed_file_size_bytes = identity.media_size_bytes
         row.managed_file_media_properties = intent["media_properties"]
         row.managed_file_conversion = intent["conversion"]
         row.managed_file_pixel_representation = intent["pixel_representation"]
@@ -409,8 +416,8 @@ def _commit_repair(runtime: MediaRuntime, operation_id: int, asset_id: int, file
     return receipt
 
 
-def _rollback_published_repair(runtime: MediaRuntime, operation_id: int, published: PublishedFile) -> None:
-    identity = FileIdentity(**published.fingerprint)
+def _rollback_published_repair(runtime: MediaRuntime, operation_id: int, published: PublishedMediaFile) -> None:
+    identity = MediaFileIdentity.decode_file_identity(published.published_file_fingerprint)
     with runtime.database.open_read_session() as session:
         page = list_media_operation_items(session, operation_id, maximum_item_count=2)
         item = page.page_item_records[0] if page.page_item_records else None
@@ -418,16 +425,18 @@ def _rollback_published_repair(runtime: MediaRuntime, operation_id: int, publish
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         cleanup_key = (item.media_operation_item_intent or {}).get("cleanup_stage_key")
     if not isinstance(cleanup_key, str):
-        cleanup_key = runtime.files.new_operation_stage_key(operation_id, 0)
+        cleanup_key = runtime.files.allocate_operation_stage_key(operation_id, 0)
     _update_item(runtime, operation_id, 0, stage="recovering", intent={"cleanup_stage_key": cleanup_key})
-    if media_deletions.staged_file_exists(runtime.files, cleanup_key):
-        media_deletions.recover_file_deletion(runtime.files, cleanup_key, published.relative_key, identity, restore=False)
+    if media_deletions.has_staged_file(runtime.files, cleanup_key):
+        media_deletions.remove_staged_file(runtime.files, cleanup_key, published.published_relative_key, identity)
         return
-    deletion = media_deletions.stage_delete(
+    deletion = media_deletions.stage_file_deletion(
         runtime.files,
-        published.relative_key,
+        published.published_relative_key,
         operation_id,
         identity,
-        staged_key=cleanup_key,
+        requested_stage_key=cleanup_key,
     )
-    media_deletions.purge_delete(runtime.files, deletion)
+    media_deletions.remove_staged_file(
+        runtime.files, deletion.deletion_stage_key, deletion.original_relative_key, deletion.expected_file_identity
+    )

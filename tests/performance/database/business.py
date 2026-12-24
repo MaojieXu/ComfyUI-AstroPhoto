@@ -42,8 +42,8 @@ from astrophoto.services.assets import AssetService, AssetTokens
 from astrophoto.services.equipment.devices import EquipmentService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokens
-from astrophoto.storage.library.layout import StorageLayout
-from astrophoto.storage.media import ManagedMediaFiles
+from astrophoto.storage.library.layout import LibraryStorageLayout
+from astrophoto.storage.media import ManagedMediaPaths
 
 
 def _open_scenario_profiler_span(benchmark_trial_context):
@@ -195,7 +195,9 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                         created_database_manager = BenchmarkDatabaseManager()
                         benchmark_databases_by_slot["db"] = created_database_manager
                         reported_library_identities_by_slot["initial"] = created_database_manager.library_instance_id
-                        database_version_path = created_database_manager.postgres_runtime_server.layout.postgres / "PG_VERSION"
+                        database_version_path = (
+                            created_database_manager.postgres_runtime_server.library_storage_layout.postgres_data_directory / "PG_VERSION"
+                        )
                         cluster_create_finished_at = time.perf_counter()
                         measured_phase_timings["create_ms"] = (cluster_create_finished_at - create_started_at) * 1000
                         if benchmark_trial_context.profiler is not None:
@@ -824,7 +826,7 @@ def create_asset_library_fixture(
         Service results and row identifiers consumed by the library benchmark.
     """
     storage_library_root.mkdir(parents=True, exist_ok=True)
-    managed_media_files = ManagedMediaFiles(StorageLayout(storage_library_root))
+    managed_media_files = ManagedMediaPaths(LibraryStorageLayout(storage_library_root))
     asset_access_tokens = AssetTokens("bench", "bench")
     asset_library_service = AssetService(
         database_transaction_manager,
@@ -1019,7 +1021,7 @@ def create_asset_library_fixture(
         )
         source_file_id = first_sequence_file_records[0].managed_file_id
     first_sequence_record = asset_library_service.get(first_sequence_asset_id)
-    first_sequence_directory_path = managed_media_files.asset_directory(
+    first_sequence_directory_path = managed_media_files.resolve_asset_directory(
         "sequence",
         first_sequence_record.name,
     )
