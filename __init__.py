@@ -19,10 +19,10 @@ class AstroPhotoExtension(ComfyExtension):
 
     async def on_load(self) -> None:
         """Load the application before registering its enabled node catalog."""
-        from astrophoto.host.extension import load_extension
-        from astrophoto.host.nodes.registry import load_nodes
+        from astrophoto.host.extension import load_host_extension
+        from astrophoto.host.nodes.registry import load_host_node_types
 
-        self._registered_node_types = load_nodes(load_extension())
+        self._registered_node_types = load_host_node_types(load_host_extension())
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
         """Return a separate list for the host's registration pass."""

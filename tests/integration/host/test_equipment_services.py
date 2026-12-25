@@ -15,116 +15,161 @@ from astrophoto.schemas.equipment_setup import SetupCreate, SetupListInput
 from astrophoto.services import LibraryServiceRegistry
 
 
-def test_default_services_share_verified_binding_and_restart_invalidates_confirmation(make_app):
-    async def exercise():
-        first = make_app()
-        await first.start()
+def test_default_services_share_verified_binding_and_restart_invalidates_confirmation(
+    host_application_factory,
+):
+    async def run_shared_binding_scenario():
+        """Verify shared service binding identity and restart confirmation invalidation."""
+        first_application_instance = host_application_factory()
+        await first_application_instance.start_application_lifecycle()
         try:
-            with first.storage.acquire_library_service_binding() as binding:
-                services = binding.active_library_services
-                assert isinstance(services, LibraryServiceRegistry)
-                devices, setups = services.equipment_device_service, services.equipment_setup_service
-                identity = binding.library_instance_identifier
-                assert devices.database_transaction_manager is setups.database_transaction_manager
-                assert devices.equipment_token_codec is setups.equipment_token_codec
-                assert devices.equipment_token_codec.runtime_instance_identifier == first.runtime.runtime_id
+            with first_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                active_library_services = library_service_binding.active_library_services
+                assert isinstance(active_library_services, LibraryServiceRegistry)
+                equipment_device_service = active_library_services.equipment_device_service
+                equipment_setup_service = active_library_services.equipment_setup_service
+                library_instance_identifier = library_service_binding.library_instance_identifier
+                assert equipment_device_service.database_transaction_manager is equipment_setup_service.database_transaction_manager
+                assert equipment_device_service.equipment_token_codec is equipment_setup_service.equipment_token_codec
                 assert (
-                    devices.database_transaction_manager.library_instance_id
-                    == devices.equipment_token_codec.library_instance_identifier
-                    == identity
+                    equipment_device_service.equipment_token_codec.runtime_instance_identifier
+                    == first_application_instance.application_runtime_context.application_runtime_identifier
                 )
-                page = devices.list_equipment_profiles(EquipmentListInput())
-                groups = setups.list_setup_profiles(SetupListInput())
-                assert page.items == groups.items == []
-                assert page.next_cursor is groups.next_cursor is None
-                created = devices.create_equipment_profile(
+                assert (
+                    equipment_device_service.database_transaction_manager.library_instance_id
+                    == equipment_device_service.equipment_token_codec.library_instance_identifier
+                    == library_instance_identifier
+                )
+                equipment_page_result = equipment_device_service.list_equipment_profiles(EquipmentListInput())
+                setup_page_result = equipment_setup_service.list_setup_profiles(SetupListInput())
+                assert equipment_page_result.items == setup_page_result.items == []
+                assert equipment_page_result.next_cursor is setup_page_result.next_cursor is None
+                created_equipment_record = equipment_device_service.create_equipment_profile(
                     EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera")
                 ).confirmed_write_result
-                impact = devices.read_equipment_deletion_impact(created.id)
-                old_delete = DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation)
-                other = devices.create_equipment_profile(
+                deletion_impact_record = equipment_device_service.read_equipment_deletion_impact(created_equipment_record.id)
+                earlier_delete_request = DeleteInput(
+                    expected_version=deletion_impact_record.row_version,
+                    confirmation=deletion_impact_record.confirmation,
+                )
+                other_equipment_record = equipment_device_service.create_equipment_profile(
                     EquipmentCreate(name="Backup", product_name="ASI2600", equipment_type="camera")
                 ).confirmed_write_result
-                group = setups.create_setup_profile(SetupCreate(name="Night", camera_id=other.id)).confirmed_write_result
+                created_setup_record = equipment_setup_service.create_setup_profile(
+                    SetupCreate(name="Night", camera_id=other_equipment_record.id)
+                ).confirmed_write_result
         finally:
-            await first.close()
+            await first_application_instance.close_application_lifecycle()
 
-        second = make_app()
-        await second.start()
+        second_application_instance = host_application_factory()
+        await second_application_instance.start_application_lifecycle()
         try:
-            with second.storage.acquire_library_service_binding() as reopened:
-                assert reopened.library_instance_identifier == identity
-                with pytest.raises(AstroPhotoError) as caught:
-                    reopened.active_library_services.equipment_device_service.delete_equipment_profile(created.id, old_delete)
-                assert caught.value.details == {"reason": "confirmation_invalid"}
-                assert reopened.active_library_services.equipment_device_service.get_equipment_profile(created.id) == created
-                assert reopened.active_library_services.equipment_setup_service.get_setup_profile(group.id) == group
+            with second_application_instance.library_storage_manager.acquire_library_service_binding() as reopened_service_binding:
+                assert reopened_service_binding.library_instance_identifier == library_instance_identifier
+                with pytest.raises(AstroPhotoError) as raised_resource_error:
+                    reopened_service_binding.active_library_services.equipment_device_service.delete_equipment_profile(
+                        created_equipment_record.id,
+                        earlier_delete_request,
+                    )
+                assert raised_resource_error.value.details == {"reason": "confirmation_invalid"}
+                assert (
+                    reopened_service_binding.active_library_services.equipment_device_service.get_equipment_profile(
+                        created_equipment_record.id
+                    )
+                    == created_equipment_record
+                )
+                assert (
+                    reopened_service_binding.active_library_services.equipment_setup_service.get_setup_profile(created_setup_record.id)
+                    == created_setup_record
+                )
         finally:
-            await second.close()
+            await second_application_instance.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(run_shared_binding_scenario())
 
 
-def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(make_app):
-    async def exercise():
-        app = make_app()
-        await app.start()
-        entered, release, exited = Event(), Event(), Event()
-        closing = None
-        with app.storage.acquire_library_service_binding() as initial:
-            engine = initial.active_library_services.equipment_device_service.database_transaction_manager._database_write_engine
+def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(host_application_factory):
+    async def run_writer_shutdown_scenario():
+        """Verify application shutdown waits for one equipment commit before reopening."""
+        host_application_instance = host_application_factory()
+        await host_application_instance.start_application_lifecycle()
+        write_entered_event = Event()
+        write_release_event = Event()
+        write_exited_event = Event()
+        application_closing_task = None
+        with host_application_instance.library_storage_manager.acquire_library_service_binding() as initial_service_binding:
+            write_database_engine = (
+                initial_service_binding.active_library_services.equipment_device_service.database_transaction_manager._database_write_engine
+            )
 
-        def pause(conn):
-            entered.set()
-            assert release.wait(5)
+        def wait_before_commit(database_transaction_connection):
+            """Pause one equipment commit until the test releases the writer.
 
-        def write():
-            with app.storage.acquire_library_service_binding() as current:
+            Args:
+                database_transaction_connection: SQLAlchemy connection being committed.
+            """
+            write_entered_event.set()
+            assert write_release_event.wait(5)
+
+        def commit_equipment_profile():
+            """Create one equipment profile through a fresh storage binding."""
+            with host_application_instance.library_storage_manager.acquire_library_service_binding() as current_service_binding:
                 try:
-                    return current.active_library_services.equipment_device_service.create_equipment_profile(
+                    return current_service_binding.active_library_services.equipment_device_service.create_equipment_profile(
                         EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera")
                     )
                 finally:
-                    exited.set()
+                    write_exited_event.set()
 
-        def read():
-            with app.storage.acquire_library_service_binding() as reader:
+        def read_equipment_profiles():
+            """List equipment through a reader binding during the active write."""
+            with host_application_instance.library_storage_manager.acquire_library_service_binding() as reader_service_binding:
                 assert (
-                    reader.active_library_services is initial.active_library_services
-                    and reader.library_instance_identifier == initial.library_instance_identifier
+                    reader_service_binding.active_library_services is initial_service_binding.active_library_services
+                    and reader_service_binding.library_instance_identifier == initial_service_binding.library_instance_identifier
                 )
-                return reader.active_library_services.equipment_device_service.list_equipment_profiles(EquipmentListInput())
+                return reader_service_binding.active_library_services.equipment_device_service.list_equipment_profiles(EquipmentListInput())
 
-        event.listen(engine, "commit", pause)
-        task = asyncio.create_task(run_blocking_work(write))
+        event.listen(write_database_engine, "commit", wait_before_commit)
+        background_write_task = asyncio.create_task(run_blocking_work(commit_equipment_profile))
         try:
-            assert await asyncio.to_thread(entered.wait, 3)
-            assert (await asyncio.wait_for(run_blocking_work(read), 3)).total == 0
-            closing = asyncio.create_task(app.close())
+            assert await asyncio.to_thread(write_entered_event.wait, 3)
+            assert (await asyncio.wait_for(run_blocking_work(read_equipment_profiles), 3)).total == 0
+            application_closing_task = asyncio.create_task(host_application_instance.close_application_lifecycle())
             await asyncio.sleep(0)
-            assert app.stopping and not closing.done() and not exited.is_set()
-            with pytest.raises(AstroPhotoError) as denied, app.storage.acquire_library_service_binding():
+            assert host_application_instance.is_stopping_requests and not application_closing_task.done() and not write_exited_event.is_set()
+            with (
+                pytest.raises(AstroPhotoError) as raised_storage_error,
+                host_application_instance.library_storage_manager.acquire_library_service_binding(),
+            ):
                 pytest.fail("Storage accepted a lease during shutdown")
-            assert denied.value.code is ApplicationErrorCode.STORAGE_NOT_OPEN
+            assert raised_storage_error.value.code is ApplicationErrorCode.STORAGE_NOT_OPEN
         finally:
-            release.set()
+            write_release_event.set()
             try:
-                receipt = await asyncio.wait_for(task, 5)
+                confirmed_equipment_result = await asyncio.wait_for(background_write_task, 5)
             finally:
-                event.remove(engine, "commit", pause)
-                await asyncio.wait_for(closing if closing is not None else app.close(), 5)
-        assert exited.is_set() and app.storage.library_lifecycle_status == "closed"
+                event.remove(write_database_engine, "commit", wait_before_commit)
+                await asyncio.wait_for(
+                    application_closing_task
+                    if application_closing_task is not None
+                    else host_application_instance.close_application_lifecycle(),
+                    5,
+                )
+        assert write_exited_event.is_set() and host_application_instance.library_storage_manager.library_lifecycle_status == "closed"
 
-        reopened = make_app()
-        await reopened.start()
+        reopened_application_instance = host_application_factory()
+        await reopened_application_instance.start_application_lifecycle()
         try:
-            with reopened.storage.acquire_library_service_binding() as binding:
-                assert binding.library_instance_identifier == initial.library_instance_identifier
+            with reopened_application_instance.library_storage_manager.acquire_library_service_binding() as reopened_service_binding:
+                assert reopened_service_binding.library_instance_identifier == initial_service_binding.library_instance_identifier
                 assert (
-                    binding.active_library_services.equipment_device_service.get_equipment_profile(receipt.confirmed_write_result.id)
-                    == receipt.confirmed_write_result
+                    reopened_service_binding.active_library_services.equipment_device_service.get_equipment_profile(
+                        confirmed_equipment_result.confirmed_write_result.id
+                    )
+                    == confirmed_equipment_result.confirmed_write_result
                 )
         finally:
-            await reopened.close()
+            await reopened_application_instance.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(run_writer_shutdown_scenario())

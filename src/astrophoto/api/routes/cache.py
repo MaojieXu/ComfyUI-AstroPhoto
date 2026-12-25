@@ -3,45 +3,61 @@
 from typing import cast
 
 from ...services.nodes.cache import CanvasCacheSnapshotRecord, CanvasDisplayNameRecord, CanvasResultCacheInventoryRecord, CanvasResultScope
-from ..dependencies import require_services
-from ..middleware.security import AccessPolicy, BrowserTarget
-from ..router import JsonRoute
+from ..dependencies import RequestStorageScope, resolve_library_services
+from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
+from ..router import JsonHttpRouteDefinition
 
 
-def routes() -> list[JsonRoute]:
+def build_cache_routes() -> list[JsonHttpRouteDefinition]:
+    """Build HTTP route definitions for browser canvas cache operations."""
     return [
-        JsonRoute(
-            method="GET",
-            path="/cache",
-            policy=AccessPolicy.DIRECT,
-            target=BrowserTarget.STORAGE,
-            body_limit=0,
-            action=lambda ctx, data: require_services(ctx).canvas_result_cache.read_cache_inventory(),
-            response_model=CanvasResultCacheInventoryRecord,
+        JsonHttpRouteDefinition(
+            http_method_name="GET",
+            route_path_template="/cache",
+            request_access_policy=RequestAccessPolicy.DIRECT,
+            browser_target_kind=BrowserTargetKind.STORAGE,
+            storage_request_scope=RequestStorageScope.STORAGE,
+            maximum_body_byte_count=0,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).canvas_result_cache.read_cache_inventory(),
+            response_output_model=CanvasResultCacheInventoryRecord,
         ),
-        JsonRoute(
-            method="POST",
-            path="/cache/close",
-            policy=AccessPolicy.DIRECT,
-            target=BrowserTarget.STORAGE,
-            body_model=CanvasDisplayNameRecord,
-            body_required=True,
-            action=lambda ctx, data: require_services(ctx).canvas_result_cache.remove_canvas_cache(
-                cast(CanvasDisplayNameRecord, data.body).canvas_display_name
+        JsonHttpRouteDefinition(
+            http_method_name="POST",
+            route_path_template="/cache/close",
+            request_access_policy=RequestAccessPolicy.DIRECT,
+            browser_target_kind=BrowserTargetKind.STORAGE,
+            storage_request_scope=RequestStorageScope.STORAGE,
+            body_input_model=CanvasDisplayNameRecord,
+            is_body_required=True,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).canvas_result_cache.remove_canvas_cache(
+                cast(
+                    CanvasDisplayNameRecord,
+                    validated_http_input.validated_body_input,
+                ).canvas_display_name
             ),
-            status=204,
-            response_model=None,
+            success_status_code=204,
+            response_output_model=None,
         ),
-        JsonRoute(
-            method="POST",
-            path="/cache/sync",
-            policy=AccessPolicy.DIRECT,
-            target=BrowserTarget.STORAGE,
-            body_model=CanvasCacheSnapshotRecord,
-            body_required=True,
-            action=lambda ctx, data: require_services(ctx).canvas_result_cache.sync_canvas_cache(
-                cast(CanvasCacheSnapshotRecord, data.body)
+        JsonHttpRouteDefinition(
+            http_method_name="POST",
+            route_path_template="/cache/sync",
+            request_access_policy=RequestAccessPolicy.DIRECT,
+            browser_target_kind=BrowserTargetKind.STORAGE,
+            storage_request_scope=RequestStorageScope.STORAGE,
+            body_input_model=CanvasCacheSnapshotRecord,
+            is_body_required=True,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).canvas_result_cache.sync_canvas_cache(
+                cast(
+                    CanvasCacheSnapshotRecord,
+                    validated_http_input.validated_body_input,
+                )
             ),
-            response_model=CanvasResultScope,
+            response_output_model=CanvasResultScope,
         ),
     ]

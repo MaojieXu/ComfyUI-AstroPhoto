@@ -1,0 +1,23 @@
+{
+  "title": "Clip",
+  "description": "Limit pixel values between an inclusive minimum and maximum.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "minimum": {
+      "label": "Minimum",
+      "summary": "Lower bound; smaller values become this value.",
+      "description": "Lower bound; smaller values become this value."
+    },
+    "maximum": {
+      "label": "Maximum",
+      "summary": "Upper bound; larger values become this value.",
+      "description": "Upper bound; larger values become this value."
+    }
+  },
+  "category": "Channels & Math"
+}

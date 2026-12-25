@@ -1,0 +1,18 @@
+{
+  "title": "Gaussian Denoise",
+  "description": "Smooth spatial detail with a Gaussian filter.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "sigma": {
+      "label": "Sigma",
+      "summary": "Gaussian smoothing radius in full-resolution pixels.",
+      "description": "Gaussian smoothing radius in full-resolution pixels."
+    }
+  },
+  "category": "Detail"
+}

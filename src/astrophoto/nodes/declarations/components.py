@@ -17,7 +17,13 @@ class Preview:
     linear_display: bool
 
     def __init__(self, *sources: Input[Any] | Output, default: Input[Any] | Output | None = None, linear_display: bool = False) -> None:
-        """Select a default preview source from the supplied ports."""
+        """Select a default preview source from the supplied ports.
+
+        Args:
+            sources: Previewable input and output ports in display order.
+            default: Initial preview port, or the first source when omitted.
+            linear_display: Whether the viewer should avoid nonlinear display stretching.
+        """
         if not sources or len(set(sources)) != len(sources) or (default is not None and default not in sources):
             raise ValueError("Invalid preview sources")
         object.__setattr__(self, "sources", sources)

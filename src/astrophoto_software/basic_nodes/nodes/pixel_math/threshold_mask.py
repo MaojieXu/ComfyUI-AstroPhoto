@@ -11,26 +11,26 @@ from astrophoto.nodes import (
     Output,
     Parameter,
     Preview,
-    Text,
     Toggle,
+    load_i18n,
 )
 
 from ...environment import Pixels
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"), display_range=(0.0, 1.0))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
 THRESHOLD = Parameter.float(
     "threshold",
-    label=Text("Threshold", "阈值"),
+    localized_help_record=node_locale_catalog.parameters.threshold,
     default=0.5,
     step=0.01,
-    description=Text("Select pixels strictly greater than this value.", "选择严格大于该值的像素。"),
 )
 INVERT = Parameter.boolean(
     "invert",
-    label=Text("Invert", "反转"),
+    localized_help_record=node_locale_catalog.parameters.invert,
     default=False,
-    description=Text("Swap selected and unselected finite pixels.", "交换有限像素的选中与未选中状态。"),
 )
 
 
@@ -55,12 +55,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoThresholdMask",
-    title=Text("Threshold Mask", "阈值掩膜"),
-    category=Text("Channels & Math", "通道与运算"),
-    description=Text(
-        "Create a binary mask for monochrome pixels above a threshold while preserving NaN.",
-        "为高于阈值的单色像素创建二值掩膜，并保留 NaN。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(THRESHOLD, INVERT),

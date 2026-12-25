@@ -7,94 +7,154 @@ from contextlib import ExitStack
 from typing import Any
 from unittest.mock import patch
 
-from astrophoto.core.filesystem import operations as core_files
-from astrophoto.core.filesystem import paths as core_paths
+from astrophoto.core.filesystem import operations as measurement_core_files
+from astrophoto.core.filesystem import paths as measurement_core_paths
 from astrophoto.database.connection import schema as database_catalog_schema
 from astrophoto.database.connection import transactions as database_transaction_module
-from astrophoto.services.assets import preview as asset_preview
-from astrophoto.services.assets import service as asset_service
+from astrophoto.services.assets import preview as measurement_asset_preview
+from astrophoto.services.assets import service as measurement_asset_service
 from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.media import decoding, receipts
-from astrophoto.services.media import operations as media_operations
-from astrophoto.services.media import preview as media_preview
-from astrophoto.services.media import repair as media_repair
-from astrophoto.services.media.decoding import fits as fits_codec
-from astrophoto.services.media.decoding import raster as raster_codec
-from astrophoto.services.media.decoding import video as video_codec
-from astrophoto.services.media.exports import export as media_export
-from astrophoto.services.media.imports import append as import_append
-from astrophoto.services.media.imports import commit as import_commit
-from astrophoto.services.media.imports import generated as import_generated
-from astrophoto.services.media.imports import prepare as import_prepare
-from astrophoto.services.media.imports import preview as import_preview
-from astrophoto.services.media.imports import publish as import_publish
-from astrophoto.services.media.imports import retry as import_retry
-from astrophoto.storage.media import deletions as storage_deletions
+from astrophoto.services.media import operations as measurement_media_operations
+from astrophoto.services.media import preview as measurement_media_preview
+from astrophoto.services.media import repair as measurement_media_repair
+from astrophoto.services.media.decoding import fits as measurement_fits_codec
+from astrophoto.services.media.decoding import raster as measurement_raster_codec
+from astrophoto.services.media.decoding import video as measurement_video_codec
+from astrophoto.services.media.exports import export as measurement_media_export
+from astrophoto.services.media.imports import append as measurement_import_append
+from astrophoto.services.media.imports import commit as measurement_import_commit
+from astrophoto.services.media.imports import generated as measurement_import_generated
+from astrophoto.services.media.imports import prepare_isolated_host_fixture as measurement_import_prepare
+from astrophoto.services.media.imports import preview as measurement_import_preview
+from astrophoto.services.media.imports import publish as measurement_import_publish
+from astrophoto.services.media.imports import retry as measurement_import_retry
+from astrophoto.storage.media import deletions as measurement_storage_deletions
 from astrophoto.storage.media import directories, identity, paths, publication, reading, staging
-from astrophoto.storage.media import uploads as uploads_module
+from astrophoto.storage.media import uploads as measurement_uploads_module
 
 
-class _ProfiledDescriptor:
-    def __init__(self, original: Any, profiler: Any, name: str) -> None:
-        self._original = original
-        self._profiler = profiler
-        self._name = name
+class ProfiledDescriptorAdapter:
+    """Represent one profiled descriptor adapter.
+    """
+    def __init__(self, declared_init_original: Any, benchmark_profiler_instance: Any, descriptive_name_text: str) -> None:
+        """Initialize the fixture instance.
 
-    def __get__(self, instance: Any, owner: Any = None) -> Any:
-        if instance is None:
+        Args:
+            declared_init_original: Value supplied as declared init original.
+            benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+            descriptive_name_text: Value supplied as descriptive name text.
+        """
+        self._descriptor_original_callable = declared_init_original
+        self._active_profile_recorder = benchmark_profiler_instance
+        self._attribute_descriptor_name = descriptive_name_text
+
+    def __get__(self, declared_instance_record: Any, resource_owner_record: Any = None) -> Any:
+        """Get.
+
+        Args:
+            declared_instance_record: Value supplied as declared instance record.
+            resource_owner_record: Value supplied as resource owner record.
+        """
+        if declared_instance_record is None:
             return self
-        with self._profiler.span(self._name, category="media"):
-            return self._original.__get__(instance, owner)
+        with self._active_profile_recorder.span(self._attribute_descriptor_name, declared_span_category="media"):
+            return self._descriptor_original_callable.__get__(declared_instance_record, resource_owner_record)
 
-    def __set__(self, instance: Any, value: Any) -> None:
-        setter = getattr(self._original, "__set__", None)
-        if setter is None:
-            raise AttributeError(f"Attribute {self._name} is read-only")
-        setter(instance, value)
+    def __set__(self, declared_instance_record: Any, recorded_measurement_value: Any) -> None:
+        """Set.
 
-    def __delete__(self, instance: Any) -> None:
-        deleter = getattr(self._original, "__delete__", None)
-        if deleter is None:
-            raise AttributeError(f"Attribute {self._name} cannot be deleted")
-        deleter(instance)
+        Args:
+            declared_instance_record: Value supplied as declared instance record.
+            recorded_measurement_value: Value supplied as recorded measurement value.
+        """
+        setter_record_value = getattr(self._descriptor_original_callable, "__set__", None)
+        if setter_record_value is None:
+            raise AttributeError(f"Attribute {self._attribute_descriptor_name} is read-only")
+        setter_record_value(declared_instance_record, recorded_measurement_value)
+
+    def __delete__(self, declared_instance_record: Any) -> None:
+        """Delete.
+
+        Args:
+            declared_instance_record: Value supplied as declared instance record.
+        """
+        deleter_record_value = getattr(self._descriptor_original_callable, "__delete__", None)
+        if deleter_record_value is None:
+            raise AttributeError(f"Attribute {self._attribute_descriptor_name} cannot be deleted")
+        deleter_record_value(declared_instance_record)
 
 
-class _RawPyProxy:
-    def __init__(self, raw: Any, profiler: Any) -> None:
-        self._raw = raw
-        self._profiler = profiler
+class RawPyImageAdapter:
+    """Represent one raw py image adapter.
+    """
+    def __init__(self, declared_init_raw: Any, benchmark_profiler_instance: Any) -> None:
+        """Initialize the fixture instance.
 
-    def __enter__(self) -> _RawPyProxy:
+        Args:
+            declared_init_raw: Value supplied as declared init raw.
+            benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+        """
+        self._raw_py_handle = declared_init_raw
+        self._active_profile_recorder = benchmark_profiler_instance
+
+    def __enter__(self) -> RawPyImageAdapter:
         """Record the decoder's context entry and retain the proxied decoder."""
-        self._raw.__enter__()
+        self._raw_py_handle.__enter__()
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> Any:
-        return self._raw.__exit__(exc_type, exc, traceback)
+    def __exit__(self, exit_exception_type: Any, handled_exception_value: Any, declared_exit_traceback: Any) -> Any:
+        """Exit.
+
+        Args:
+            exit_exception_type: Value supplied as exit exception type.
+            handled_exception_value: Value supplied as handled exception value.
+            declared_exit_traceback: Value supplied as declared exit traceback.
+        """
+        return self._raw_py_handle.__exit__(exit_exception_type, handled_exception_value, declared_exit_traceback)
 
     @property
     def raw_image_visible(self) -> Any:
-        with self._profiler.span("media.raw_image_visible", category="media"):
-            return self._raw.raw_image_visible
+        """Raw image visible.
+        """
+        with self._active_profile_recorder.span("media.raw_image_visible", declared_span_category="media"):
+            return self._raw_py_handle.raw_image_visible
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._raw, name)
+    def __getattr__(self, descriptive_name_text: str) -> Any:
+        """Getattr.
+
+        Args:
+            descriptive_name_text: Value supplied as descriptive name text.
+        """
+        return getattr(self._raw_py_handle, descriptive_name_text)
 
 
-def _file_bytes(value: Any, span: Any) -> None:
-    if isinstance(value, publication.PublishedMediaFile):
-        observed_file_bytes = value.published_size_bytes
-    elif isinstance(value, uploads_module.UploadedMediaFile):
-        observed_file_bytes = value.uploaded_size_bytes
+def measure_file_byte_count(recorded_measurement_value: Any, recorded_profile_span: Any) -> None:
+    """Measure file byte count.
+
+    Args:
+        recorded_measurement_value: Value supplied as recorded measurement value.
+        recorded_profile_span: Value supplied as recorded profile span.
+    """
+    if isinstance(recorded_measurement_value, publication.PublishedMediaFile):
+        observed_file_bytes = recorded_measurement_value.published_size_bytes
+    elif isinstance(recorded_measurement_value, measurement_uploads_module.UploadedMediaFile):
+        observed_file_bytes = recorded_measurement_value.uploaded_size_bytes
     else:
-        observed_file_bytes = value.media_size_bytes
+        observed_file_bytes = recorded_measurement_value.media_size_bytes
     if isinstance(observed_file_bytes, int):
-        span.attributes["logical_bytes"] = observed_file_bytes
+        recorded_profile_span.attributes["logical_bytes"] = observed_file_bytes
 
 
-def _identity_file_operations(profiler: Any, stack: ExitStack) -> None:
-    for name, file_operation_callback in (
+def collect_identity_file_operations(benchmark_profiler_instance: Any, file_operations_stack: ExitStack) -> None:
+    """Collect identity file operations.
+
+    Args:
+        benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+        file_operations_stack: Value supplied as file operations stack.
+    """
+    for descriptive_name_text, file_operation_callback in (
         ("file_identity", identity.read_media_file_identity),
         ("regular_file", identity.read_regular_file_stat),
         ("directory_identity", identity.read_media_directory_identity),
@@ -106,344 +166,387 @@ def _identity_file_operations(profiler: Any, stack: ExitStack) -> None:
         ("unlink_owned_file", identity.delete_owned_file),
         ("remove_partial", identity.remove_partial_file),
     ):
-        profiler.patch_callable(
-            stack,
+        benchmark_profiler_instance.patch_callable(
+            file_operations_stack,
             file_operation_callback,
-            f"file.{name}",
-            category="file",
+            f"file.{descriptive_name_text}",
+            patch_callable_category="file",
         )
-    for name, file_operation_callback in (
-        ("rename_noreplace", core_files.rename_without_replacement),
-        ("write_bytes_atomic", core_files.write_atomic_bytes),
-    ):
-        profiler.patch_callable(stack, file_operation_callback, f"file.{name}", category="file")
-    profiler.patch_callable(stack, core_paths.resolve_checked_path, "file.checked_path", category="file")
-    profiler.patch_callable(stack, paths.validate_media_directory, "file.check_directory", category="file")
-    profiler.patch_attribute(
-        stack,
+    for descriptive_name_text, file_operation_callback in (("write_bytes_atomic", measurement_core_files.write_atomic_bytes),):
+        benchmark_profiler_instance.patch_callable(file_operations_stack, file_operation_callback, f"file.{descriptive_name_text}", patch_callable_category="file")
+    benchmark_profiler_instance.patch_callable(file_operations_stack, measurement_core_paths.resolve_checked_path, "file.checked_path", patch_callable_category="file")
+    benchmark_profiler_instance.patch_callable(file_operations_stack, paths.validate_media_directory, "file.check_directory", patch_callable_category="file")
+    benchmark_profiler_instance.patch_attribute(
+        file_operations_stack,
         paths.ManagedMediaPaths,
         "ensure_media_directory",
         "file.ensure_directory",
-        category="file",
+        patch_attribute_category="file",
     )
 
 
-def _storage_file_operations(profiler: Any, stack: ExitStack) -> None:
-    profiler.patch_callable(
-        stack,
+def collect_storage_file_operations(benchmark_profiler_instance: Any, file_operations_stack: ExitStack) -> None:
+    """Collect storage file operations.
+
+    Args:
+        benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+        file_operations_stack: Value supplied as file operations stack.
+    """
+    benchmark_profiler_instance.patch_callable(
+        file_operations_stack,
         directories.rename_directory_verified,
         "file.rename_directory_verified",
-        category="file",
-        static_attributes={"stage": "final"},
+        patch_callable_category="file",
+        patch_callable_static_attributes={"stage": "final"},
     )
-    profiler.patch_callable(
-        stack,
+    benchmark_profiler_instance.patch_callable(
+        file_operations_stack,
         directories.rename_asset_directory,
         "file.rename_asset_directory",
-        category="file",
-        static_attributes={"stage": "final"},
+        patch_callable_category="file",
+        patch_callable_static_attributes={"stage": "final"},
     )
-    for name, file_operation_callback, stage, after in (
-        ("write_stage", staging.write_staged_file, "staging", _file_bytes),
-        ("write_image_payload", staging.write_image_payload, "staging", _file_bytes),
-        ("stage_copy", staging.stage_source_copy, "staging", _file_bytes),
+    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_operations_after in (
+        ("write_stage", staging.write_staged_file, "staging", measure_file_byte_count),
+        ("write_image_payload", staging.write_image_payload, "staging", measure_file_byte_count),
+        ("stage_copy", staging.stage_source_copy, "staging", measure_file_byte_count),
         ("discard_staged", staging.remove_staged_file, "cleanup", None),
     ):
-        profiler.patch_callable(
-            stack,
+        benchmark_profiler_instance.patch_callable(
+            file_operations_stack,
             file_operation_callback,
-            f"file.{name}",
-            category="file",
-            static_attributes={"stage": stage},
-            after=after,
+            f"file.{descriptive_name_text}",
+            patch_callable_category="file",
+            patch_callable_static_attributes={"stage": workflow_stage_name},
+            patch_callable_after_callback=file_operations_after,
         )
-    profiler.patch_attribute(
-        stack,
+    benchmark_profiler_instance.patch_attribute(
+        file_operations_stack,
         staging._StageBudgetWriter,
         "write",
         "file.stream_write",
-        category="file",
-        static_attributes={"stage": "staging", "operation": "write"},
-        attributes=lambda args, _kwargs: {"logical_bytes": len(args[1]) if len(args) > 1 else None},
+        patch_attribute_category="file",
+        patch_attribute_static_attributes={"stage": "staging", "operation": "write"},
+        patch_attribute_attributes_callback=lambda parsed_argument_values, file_operations_kwargs: {"logical_bytes": len(parsed_argument_values[1]) if len(parsed_argument_values) > 1 else None},
     )
-    for name, file_operation_callback, stage, after, contextmanager in (
+    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_operations_after, file_operations_contextmanager in (
         ("source_fingerprint", reading.read_source_fingerprint, "source", None, False),
         ("open_source", reading.open_verified_source, "source", None, True),
         ("inspect", reading.read_managed_file_identity, None, None, False),
         ("list_asset_entries", reading.list_asset_entries, None, None, False),
-        ("copy_out", reading.copy_managed_file, "export", _file_bytes, False),
+        ("copy_out", reading.copy_managed_file, "export", measure_file_byte_count, False),
         ("verify_export_directory", reading.verify_export_directory, "export", None, False),
         ("open_read", reading.open_managed_file, None, None, True),
     ):
-        profiler.patch_callable(
-            stack,
+        benchmark_profiler_instance.patch_callable(
+            file_operations_stack,
             file_operation_callback,
-            f"file.{name}",
-            category="file",
-            contextmanager=contextmanager,
-            static_attributes={"stage": stage} if stage else None,
-            after=after,
+            f"file.{descriptive_name_text}",
+            patch_callable_category="file",
+            is_patch_callable_contextmanager=file_operations_contextmanager,
+            patch_callable_static_attributes={"stage": workflow_stage_name} if workflow_stage_name else None,
+            patch_callable_after_callback=file_operations_after,
         )
-    profiler.patch_callable(
-        stack,
+    benchmark_profiler_instance.patch_callable(
+        file_operations_stack,
         reading.read_authorized_source_identity,
         "file.source_fingerprint",
-        category="file",
-        static_attributes={"stage": "source"},
+        patch_callable_category="file",
+        patch_callable_static_attributes={"stage": "source"},
     )
-    for name, file_operation_callback, stage, after in (
+    for descriptive_name_text, file_operation_callback, workflow_stage_name, file_operations_after in (
         ("create_asset_stage", publication.create_asset_stage, "staging", None),
         ("add_staged_file", publication.add_staged_file, "final", None),
         ("publish_asset_stage", publication.publish_asset_stage, "final", None),
-        ("publish", publication.publish_staged_file, "final", _file_bytes),
+        ("publish", publication.publish_staged_file, "final", measure_file_byte_count),
         ("discard_asset_stage", publication.remove_asset_stage, "cleanup", None),
     ):
-        profiler.patch_callable(
-            stack,
+        benchmark_profiler_instance.patch_callable(
+            file_operations_stack,
             file_operation_callback,
-            f"file.{name}",
-            category="file",
-            static_attributes={"stage": stage},
-            after=after,
+            f"file.{descriptive_name_text}",
+            patch_callable_category="file",
+            patch_callable_static_attributes={"stage": workflow_stage_name},
+            patch_callable_after_callback=file_operations_after,
         )
-    for name, file_operation_callback, stage in (
-        ("stage_asset_removal", storage_deletions.stage_asset_removal, "cleanup"),
-        ("purge_asset_removal", storage_deletions.remove_staged_asset, "cleanup"),
-        ("restore_asset_removal", storage_deletions.restore_asset_removal, "cleanup"),
+    for descriptive_name_text, file_operation_callback, workflow_stage_name in (
+        ("stage_asset_removal", measurement_storage_deletions.stage_asset_removal, "cleanup"),
+        ("purge_asset_removal", measurement_storage_deletions.remove_staged_asset, "cleanup"),
+        ("restore_asset_removal", measurement_storage_deletions.restore_asset_removal, "cleanup"),
     ):
-        profiler.patch_callable(
-            stack,
+        benchmark_profiler_instance.patch_callable(
+            file_operations_stack,
             file_operation_callback,
-            f"file.{name}",
-            category="file",
-            static_attributes={"stage": stage},
+            f"file.{descriptive_name_text}",
+            patch_callable_category="file",
+            patch_callable_static_attributes={"stage": workflow_stage_name},
         )
-    profiler.patch_callable(
-        stack,
-        uploads_module.create_upload_writer,
+    benchmark_profiler_instance.patch_callable(
+        file_operations_stack,
+        measurement_uploads_module.create_upload_writer,
         "file.begin_upload",
-        category="file",
-        static_attributes={"stage": "upload"},
+        patch_callable_category="file",
+        patch_callable_static_attributes={"stage": "upload"},
     )
-    profiler.patch_callable(
-        stack,
-        uploads_module.release_uploaded_file,
+    benchmark_profiler_instance.patch_callable(
+        file_operations_stack,
+        measurement_uploads_module.release_uploaded_file,
         "file.release_upload",
-        category="file",
-        static_attributes={"stage": "cleanup"},
+        patch_callable_category="file",
+        patch_callable_static_attributes={"stage": "cleanup"},
     )
-    profiler.patch_callable(
-        stack,
-        uploads_module.remove_expired_uploads,
+    benchmark_profiler_instance.patch_callable(
+        file_operations_stack,
+        measurement_uploads_module.remove_expired_uploads,
         "file.cleanup_expired_uploads",
-        category="file",
-        static_attributes={"stage": "cleanup"},
+        patch_callable_category="file",
+        patch_callable_static_attributes={"stage": "cleanup"},
     )
-    profiler.patch_attribute(
-        stack,
-        uploads_module.BoundedUploadWriter,
+    benchmark_profiler_instance.patch_attribute(
+        file_operations_stack,
+        measurement_uploads_module.BoundedUploadWriter,
         "write_upload_chunk",
         "file.upload.write",
-        category="file",
-        static_attributes={"stage": "upload", "operation": "write"},
-        attributes=lambda args, _kwargs: {"logical_bytes": len(args[1]) if len(args) > 1 else None},
+        patch_attribute_category="file",
+        patch_attribute_static_attributes={"stage": "upload", "operation": "write"},
+        patch_attribute_attributes_callback=lambda parsed_argument_values, file_operations_kwargs: {"logical_bytes": len(parsed_argument_values[1]) if len(parsed_argument_values) > 1 else None},
     )
-    profiler.patch_attribute(
-        stack,
-        uploads_module.BoundedUploadWriter,
+    benchmark_profiler_instance.patch_attribute(
+        file_operations_stack,
+        measurement_uploads_module.BoundedUploadWriter,
         "finish_upload_file",
         "file.upload.finish",
-        category="file",
-        static_attributes={"stage": "upload"},
-        after=_file_bytes,
+        patch_attribute_category="file",
+        patch_attribute_static_attributes={"stage": "upload"},
+        patch_attribute_after_callback=measure_file_byte_count,
     )
-    profiler.patch_attribute(
-        stack,
-        uploads_module.BoundedUploadWriter,
+    benchmark_profiler_instance.patch_attribute(
+        file_operations_stack,
+        measurement_uploads_module.BoundedUploadWriter,
         "cancel_upload_write",
         "file.upload.abort",
-        category="file",
-        static_attributes={"stage": "cleanup"},
+        patch_attribute_category="file",
+        patch_attribute_static_attributes={"stage": "cleanup"},
     )
 
 
-def _decoder_boundaries(profiler: Any, stack: ExitStack) -> None:
-    """Instrument the media decoders for the duration of this measurement."""
+def collect_decoder_boundaries(benchmark_profiler_instance: Any, decoder_boundaries_stack: ExitStack) -> None:
+    """Instrument the media decoders for the duration of this measurement.
+
+    Args:
+        benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+        decoder_boundaries_stack: Value supplied as decoder boundaries stack.
+    """
     import rawpy
     import tifffile
-    from astropy.io import fits as astropy_fits
+    from astropy.io import fits as measurement_astropy_fits
     from PIL import Image
 
-    profiler.patch_attribute(stack, Image, "open", "media.pillow_open", category="media")
-    profiler.patch_attribute(stack, Image.Image, "load", "media.pillow_load", category="media")
-    profiler.patch_attribute(stack, Image.Image, "tobytes", "media.pillow_tobytes", category="media")
-    profiler.patch_attribute(stack, Image.Image, "convert", "media.pillow_convert", category="media")
-    profiler.patch_attribute(stack, tifffile.TiffPage, "asarray", "media.tifffile_asarray", category="media")
-    open_raw = profiler.wrap(rawpy.imread, "media.rawpy_open", category="media")
-    stack.enter_context(patch.object(rawpy, "imread", lambda *args, **kwargs: _RawPyProxy(open_raw(*args, **kwargs), profiler)))
-    for target in (astropy_fits.PrimaryHDU, astropy_fits.ImageHDU):
-        stack.enter_context(patch.object(target, "data", _ProfiledDescriptor(target.data, profiler, "media.astropy_hdu_data")))
+    benchmark_profiler_instance.patch_attribute(decoder_boundaries_stack, Image, "open", "media.pillow_open", patch_attribute_category="media")
+    benchmark_profiler_instance.patch_attribute(decoder_boundaries_stack, Image.Image, "load", "media.pillow_load", patch_attribute_category="media")
+    benchmark_profiler_instance.patch_attribute(decoder_boundaries_stack, Image.Image, "tobytes", "media.pillow_tobytes", patch_attribute_category="media")
+    benchmark_profiler_instance.patch_attribute(decoder_boundaries_stack, Image.Image, "convert", "media.pillow_convert", patch_attribute_category="media")
+    benchmark_profiler_instance.patch_attribute(decoder_boundaries_stack, tifffile.TiffPage, "asarray", "media.tifffile_asarray", patch_attribute_category="media")
+    decoder_boundaries_open_raw = benchmark_profiler_instance.wrap(rawpy.imread, "media.rawpy_open", declared_wrap_category="media")
+    decoder_boundaries_stack.enter_context(patch.object(rawpy, "imread", lambda *parsed_argument_values, **decoder_boundaries_kwargs: RawPyImageAdapter(decoder_boundaries_open_raw(*parsed_argument_values, **decoder_boundaries_kwargs), benchmark_profiler_instance)))
+    for destination_target_path in (measurement_astropy_fits.PrimaryHDU, measurement_astropy_fits.ImageHDU):
+        decoder_boundaries_stack.enter_context(patch.object(destination_target_path, "data", ProfiledDescriptorAdapter(destination_target_path.data, benchmark_profiler_instance, "media.astropy_hdu_data")))
     try:
         import imagecodecs
     except ImportError:
         return
-    for name in ("png_decode", "apng_decode"):
-        if hasattr(imagecodecs, name):
-            profiler.patch_attribute(stack, imagecodecs, name, f"media.imagecodecs_{name}", category="media")
+    for descriptive_name_text in ("png_decode", "apng_decode"):
+        if hasattr(imagecodecs, descriptive_name_text):
+            benchmark_profiler_instance.patch_attribute(decoder_boundaries_stack, imagecodecs, descriptive_name_text, f"media.imagecodecs_{descriptive_name_text}", patch_attribute_category="media")
 
 
-def _media_and_workflow(profiler: Any, stack: ExitStack) -> None:
-    profiler.patch_attribute(
-        stack,
+def collect_media_workflow_probes(benchmark_profiler_instance: Any, media_workflow_stack: ExitStack) -> None:
+    """Collect media workflow probes.
+
+    Args:
+        benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+        media_workflow_stack: Value supplied as media workflow stack.
+    """
+    benchmark_profiler_instance.patch_attribute(
+        media_workflow_stack,
         database_transaction_module.DatabaseTransactionManager,
         "open_read_session",
         "db.transaction.read",
-        category="db",
-        contextmanager=True,
+        patch_attribute_category="db",
+        is_patch_attribute_contextmanager=True,
     )
-    profiler.patch_attribute(
-        stack,
+    benchmark_profiler_instance.patch_attribute(
+        media_workflow_stack,
         database_transaction_module.DatabaseTransactionManager,
         "open_write_transaction",
         "db.transaction.write",
-        category="db",
-        contextmanager=True,
+        patch_attribute_category="db",
+        is_patch_attribute_contextmanager=True,
     )
-    profiler.patch_attribute(
-        stack, database_transaction_module.DatabaseTransactionManager, "_publish_committed_changes", "db.publish_changes", category="db"
+    benchmark_profiler_instance.patch_attribute(
+        media_workflow_stack, database_transaction_module.DatabaseTransactionManager, "_publish_committed_changes", "db.publish_changes", patch_attribute_category="db"
     )
-    profiler.patch_attribute(stack, database_transaction_module, "_commit_write_transaction", "db.commit", category="db")
-    profiler.patch_attribute(stack, database_transaction_module, "verify_database_identity", "db.identity_verify", category="db")
-    profiler.patch_callable(
-        stack,
+    benchmark_profiler_instance.patch_attribute(media_workflow_stack, database_transaction_module, "_commit_write_transaction", "db.commit", patch_attribute_category="db")
+    benchmark_profiler_instance.patch_attribute(media_workflow_stack, database_transaction_module, "verify_database_identity", "db.identity_verify", patch_attribute_category="db")
+    benchmark_profiler_instance.patch_callable(
+        media_workflow_stack,
         database_catalog_schema.verify_database_identity,
         "db.identity_verify",
-        category="db",
+        patch_callable_category="db",
     )
-    profiler.patch_callable(
-        stack,
-        import_preview.build_import_preview,
+    benchmark_profiler_instance.patch_callable(
+        media_workflow_stack,
+        measurement_import_preview.build_import_preview,
         "workflow.import.preview",
-        category="workflow",
-        after=lambda value, span: span.attributes.update(
+        patch_callable_category="workflow",
+        patch_callable_after_callback=lambda recorded_measurement_value, recorded_profile_span: recorded_profile_span.attributes.update(
             {
-                "allowed": getattr(value, "allowed", None),
-                "items": getattr(value, "total", None),
-                "planned_assets": getattr(value, "planned_asset_count", None),
+                "allowed": getattr(recorded_measurement_value, "allowed", None),
+                "items": getattr(recorded_measurement_value, "total", None),
+                "planned_assets": getattr(recorded_measurement_value, "planned_asset_count", None),
             }
         ),
     )
-    profiler.patch_callable(stack, import_commit.commit_import_plan, "workflow.import.commit", category="workflow")
-    profiler.patch_callable(stack, import_commit._run_import, "workflow.import.execute", category="workflow")
-    profiler.patch_callable(stack, import_generated.stage_members, "workflow.import.stage_members", category="workflow")
-    profiler.patch_callable(stack, import_publish._publish_unit, "workflow.import.publish_unit", category="workflow")
-    profiler.patch_callable(
-        stack,
-        import_publish._publish_image_batch,
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_commit.commit_import_plan, "workflow.import.commit", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_commit._run_import_operation, "workflow.import.execute", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_generated.stage_import_members, "workflow.import.stage_members", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_publish._publish_import_unit, "workflow.import.publish_unit", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(
+        media_workflow_stack,
+        measurement_import_publish._publish_image_batch,
         "workflow.import.publish_image_batch",
-        category="workflow",
+        patch_callable_category="workflow",
     )
-    profiler.patch_callable(stack, import_prepare.prepare_import_file, "workflow.import.prepare_file", category="workflow")
-    profiler.patch_callable(stack, import_prepare._convert, "media.convert", category="media")
-    profiler.patch_callable(
-        stack,
-        import_prepare.open_conversion_window,
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_prepare.prepare_import_file, "workflow.import.prepare_file", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_prepare._convert_import_source, "media.convert", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(
+        media_workflow_stack,
+        measurement_import_prepare.open_conversion_window,
         "workflow.import.conversion_window",
-        category="workflow",
-        contextmanager=True,
+        patch_callable_category="workflow",
+        is_patch_callable_contextmanager=True,
     )
-    profiler.patch_callable(stack, import_append._append_unit, "workflow.import.append_unit", category="workflow")
-    profiler.patch_callable(stack, import_retry.retry_import_operation, "workflow.import.retry", category="workflow")
-    profiler.patch_callable(stack, media_operations.cancel_media_operation, "workflow.operation.cancel", category="workflow")
-    profiler.patch_callable(stack, media_export.schedule_asset_export, "workflow.export", category="workflow")
-    profiler.patch_callable(stack, media_repair.restore_managed_media_file, "workflow.repair", category="workflow")
-    profiler.patch_callable(stack, media_repair._run_repair_operation, "workflow.repair.execute", category="workflow")
-    profiler.patch_callable(stack, receipts.read_import_receipt, "workflow.import.receipt", category="workflow")
-    profiler.patch_callable(stack, decoding.convert_to_fits, "media.convert_to_fits", category="media")
-    profiler.patch_callable(stack, fits_codec._build_native_pixels, "media.native_pixels", category="media")
-    profiler.patch_callable(stack, decoding.fits.read_pixels, "media.read_pixels", category="media")
-    profiler.patch_callable(stack, decoding.probe_media_input, "media.probe", category="media")
-    profiler.patch_callable(stack, raster_codec.read_raster_pixels, "media.read_raster", category="media")
-    profiler.patch_callable(stack, video_codec.convert_to_ser, "media.convert_to_ser", category="media")
-    profiler.patch_callable(stack, video_codec._decode_video_frames, "media.video_frames", category="media")
-    profiler.patch_callable(stack, video_codec.stream_ser_frame_views, "media.ser_frames", category="media")
-    profiler.patch_callable(stack, video_codec.write_ser_stream, "media.write_ser", category="media")
-    profiler.patch_callable(stack, media_preview.render_asset_preview, "media.render_preview", category="media")
-    profiler.patch_attribute(
-        stack,
-        fits_codec.np,
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_append._append_sequence_unit, "workflow.import.append_unit", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_import_retry.retry_import_operation, "workflow.import.retry", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_media_operations.cancel_media_operation, "workflow.operation.cancel", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_media_export.schedule_asset_export, "workflow.export", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_media_repair.restore_managed_media_file, "workflow.repair", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_media_repair._run_repair_operation, "workflow.repair.execute", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, receipts.read_import_receipt, "workflow.import.receipt", patch_callable_category="workflow")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, decoding.convert_to_fits, "media.convert_to_fits", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_fits_codec._build_native_pixels, "media.native_pixels", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, decoding.fits.read_media_pixels, "media.read_pixels", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, decoding.probe_media_input, "media.probe", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_raster_codec.read_raster_pixels, "media.read_raster", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_video_codec.convert_to_ser, "media.convert_to_ser", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_video_codec._decode_video_frames, "media.video_frames", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_video_codec.stream_ser_frame_views, "media.ser_frames", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_video_codec.write_ser_stream, "media.write_ser", patch_callable_category="media")
+    benchmark_profiler_instance.patch_callable(media_workflow_stack, measurement_media_preview.render_asset_preview, "media.render_preview", patch_callable_category="media")
+    benchmark_profiler_instance.patch_attribute(
+        media_workflow_stack,
+        measurement_fits_codec.np,
         "ascontiguousarray",
         "media.ascontiguousarray",
-        category="media",
+        patch_attribute_category="media",
     )
-    _decoder_boundaries(profiler, stack)
+    collect_decoder_boundaries(benchmark_profiler_instance, media_workflow_stack)
     try:
         import fitsio
-        import fitsio.hdu.image as fitsio_image
+        import fitsio.hdu.image as measurement_fitsio_image
     except ImportError:
         return
-    profiler.patch_attribute(stack, fitsio.FITS, "create_image_hdu", "media.fits_create_hdu", category="media")
-    profiler.patch_attribute(stack, fitsio.FITS, "read_raw", "media.fits_read_raw", category="media")
-    profiler.patch_attribute(stack, fitsio_image.ImageHDU, "delete_keys", "media.fits_delete_comments", category="media")
-    profiler.patch_attribute(
-        stack,
-        fitsio_image.ImageHDU,
+    benchmark_profiler_instance.patch_attribute(media_workflow_stack, fitsio.FITS, "create_image_hdu", "media.fits_create_hdu", patch_attribute_category="media")
+    benchmark_profiler_instance.patch_attribute(media_workflow_stack, fitsio.FITS, "read_raw", "media.fits_read_raw", patch_attribute_category="media")
+    benchmark_profiler_instance.patch_attribute(media_workflow_stack, measurement_fitsio_image.ImageHDU, "delete_keys", "media.fits_delete_comments", patch_attribute_category="media")
+    benchmark_profiler_instance.patch_attribute(
+        media_workflow_stack,
+        measurement_fitsio_image.ImageHDU,
         "write",
         "media.fits_write_hdu",
-        category="media",
+        patch_attribute_category="media",
     )
-    profiler.patch_attribute(stack, fitsio.FITS, "write", "media.fits_encode", category="media")
+    benchmark_profiler_instance.patch_attribute(media_workflow_stack, fitsio.FITS, "write", "media.fits_encode", patch_attribute_category="media")
 
 
-def _entrypoints(profiler: Any, stack: ExitStack) -> None:
-    from astrophoto.api import request as api_request
-    from astrophoto.api import response as api_response
-    from astrophoto.api.middleware import security as api_security
-    from astrophoto.mcp import discovery as mcp_discovery
+def collect_entrypoint_probes(benchmark_profiler_instance: Any, declared_entrypoints_stack: ExitStack) -> None:
+    """Collect entrypoint probes.
+
+    Args:
+        benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+        declared_entrypoints_stack: Value supplied as declared entrypoints stack.
+    """
+    from astrophoto.api import request as measurement_api_request
+    from astrophoto.api import response as measurement_api_response
+    from astrophoto.api.middleware import security as measurement_api_security
+    from astrophoto.mcp import discovery as measurement_mcp_discovery
     from astrophoto.mcp import entrypoints
-    from astrophoto.services.media.recovery import startup as recovery_startup
+    from astrophoto.services.media.recovery import startup as measurement_recovery_startup
 
-    profiler.patch_callable(stack, api_security.authorize, "http.authorize", category="http")
-    profiler.patch_callable(stack, api_request.read_json_body, "http.body", category="http")
-    profiler.patch_attribute(stack, api_request.RequestData, "parse", "http.parse", category="http")
-    profiler.patch_callable(stack, api_response.encode_result, "http.encode", category="http")
-    profiler.patch_attribute(stack, entrypoints.Entry, "run", "mcp.entry.run", category="mcp")
-    for name in ("available", "describe", "call"):
-        profiler.patch_attribute(
-            stack,
-            mcp_discovery.Catalog,
-            name,
-            f"mcp.catalog.{name}",
-            category="mcp",
+    benchmark_profiler_instance.patch_callable(
+        declared_entrypoints_stack,
+        measurement_api_security.check_http_request_access,
+        "http.authorize",
+        patch_callable_category="http",
+    )
+    benchmark_profiler_instance.patch_callable(declared_entrypoints_stack, measurement_api_request.read_json_body, "http.body", patch_callable_category="http")
+    benchmark_profiler_instance.patch_attribute(
+        declared_entrypoints_stack,
+        measurement_api_request.HttpRequestData,
+        "parse_request_input",
+        "http.parse",
+        patch_attribute_category="http",
+    )
+    benchmark_profiler_instance.patch_callable(
+        declared_entrypoints_stack,
+        measurement_api_response.encode_json_result,
+        "http.encode",
+        patch_callable_category="http",
+    )
+    benchmark_profiler_instance.patch_attribute(declared_entrypoints_stack, entrypoints.PublicToolEntry, "run", "mcp.entry.run", patch_attribute_category="mcp")
+    for descriptive_name_text in ("list_available_categories", "describe_category_operations", "invoke_declared_operation"):
+        benchmark_profiler_instance.patch_attribute(
+            declared_entrypoints_stack,
+            measurement_mcp_discovery.PublicOperationCatalog,
+            descriptive_name_text,
+            f"mcp.catalog.{descriptive_name_text}",
+            patch_attribute_category="mcp",
         )
-    profiler.patch_callable(
-        stack,
-        recovery_startup.recover_startup_operations,
+    benchmark_profiler_instance.patch_callable(
+        declared_entrypoints_stack,
+        measurement_recovery_startup.recover_startup_operations,
         "workflow.recovery.startup",
-        category="workflow",
+        patch_callable_category="workflow",
     )
 
 
-def instrument_astrophoto(profiler: Any, stack: ExitStack, *, include_services: bool) -> None:
-    _identity_file_operations(profiler, stack)
-    _storage_file_operations(profiler, stack)
-    _media_and_workflow(profiler, stack)
-    _entrypoints(profiler, stack)
-    if include_services:
-        for class_ in (
+def instrument_astrophoto(benchmark_profiler_instance: Any, instrument_astrophoto_stack: ExitStack, *, is_instrument_astrophoto_include_services: bool) -> None:
+    """Instrument astrophoto.
+
+    Args:
+        benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+        instrument_astrophoto_stack: Value supplied as instrument astrophoto stack.
+        is_instrument_astrophoto_include_services: Whether instrument astrophoto include services.
+    """
+    collect_identity_file_operations(benchmark_profiler_instance, instrument_astrophoto_stack)
+    collect_storage_file_operations(benchmark_profiler_instance, instrument_astrophoto_stack)
+    collect_media_workflow_probes(benchmark_profiler_instance, instrument_astrophoto_stack)
+    collect_entrypoint_probes(benchmark_profiler_instance, instrument_astrophoto_stack)
+    if is_instrument_astrophoto_include_services:
+        for instrument_astrophoto_class in (
             EquipmentProfileService,
             EquipmentSetupService,
-            asset_service.AssetLibraryService,
-            asset_preview.AssetPreviewService,
+            measurement_asset_service.AssetLibraryService,
+            measurement_asset_preview.AssetPreviewService,
         ):
-            module_name = class_.__module__.split("astrophoto.")[-1]
-            for name, _member in inspect.getmembers(class_, inspect.isfunction):
-                if name.startswith("_"):
+            instrument_astrophoto_module_name = instrument_astrophoto_class.__module__.split("astrophoto.")[-1]
+            for descriptive_name_text, instrument_astrophoto_member in inspect.getmembers(instrument_astrophoto_class, inspect.isfunction):
+                if descriptive_name_text.startswith("_"):
                     continue
-                profiler.patch_attribute(
-                    stack,
-                    class_,
-                    name,
-                    f"service.{module_name.rsplit('.', 1)[-1]}.{name}",
-                    category="service",
+                benchmark_profiler_instance.patch_attribute(
+                    instrument_astrophoto_stack,
+                    instrument_astrophoto_class,
+                    descriptive_name_text,
+                    f"service.{instrument_astrophoto_module_name.rsplit('.', 1)[-1]}.{descriptive_name_text}",
+                    patch_attribute_category="service",
                 )

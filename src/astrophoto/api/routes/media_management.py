@@ -10,7 +10,7 @@ from ...schemas.assets import (
     FrameDeletionImpact,
     OpenFolderResult,
 )
-from ...schemas.common import Empty, IdPath
+from ...schemas.schema_models import Empty, IdPath
 from ...schemas.media import (
     AcceptedOperation,
     CancelReceipt,
@@ -30,148 +30,200 @@ from ...services.media.frame_deletion import delete_managed_frame, read_frame_de
 from ...services.media.operations import cancel_media_operation
 from ...services.media.receipts import read_export_receipt
 from ...services.media.repair import restore_managed_media_file
-from ..dependencies import Scope, require_services
-from ..middleware.security import AccessPolicy, BrowserTarget
-from ..router import JsonRoute
-from .assets import AssetFilePath
+from ..dependencies import RequestStorageScope, resolve_library_services
+from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
+from ..router import JsonHttpRouteDefinition
+from .assets import AssetFilePathInput
 
-media_route = partial(JsonRoute, policy=AccessPolicy.LIBRARY, target=BrowserTarget.STORAGE, scope=Scope.STORAGE)
+media_route_factory = partial(
+    JsonHttpRouteDefinition,
+    request_access_policy=RequestAccessPolicy.LIBRARY,
+    browser_target_kind=BrowserTargetKind.STORAGE,
+    storage_request_scope=RequestStorageScope.STORAGE,
+)
 
 
-def open_folder_routes() -> list[JsonRoute]:
-    base = "/assets/{id}"
+def build_open_folder_routes() -> list[JsonHttpRouteDefinition]:
+    """Build the HTTP route opening the registered Asset folder."""
+    asset_collection_path = "/assets/{id}"
     return [
-        media_route(
-            method="POST",
-            path=base + "/open-folder",
-            path_model=IdPath,
-            body_model=Empty,
-            body_required=True,
-            response_model=OpenFolderResult,
-            action=lambda ctx, data: open_asset_folder(require_services(ctx).library_media_runtime, data.path.id),
-        )
-    ]
-
-
-def frame_delete_routes() -> list[JsonRoute]:
-    base = "/assets/{id}/files/{file_id}"
-    return [
-        media_route(
-            method="GET",
-            path=base + "/deletion-impact",
-            body_limit=0,
-            path_model=AssetFilePath,
-            response_model=FrameDeletionImpact,
-            action=lambda ctx, data: read_frame_deletion_impact(
-                require_services(ctx).library_media_runtime, data.path.id, data.path.file_id
-            ),
-        ),
-        media_route(
-            method="DELETE",
-            path=base,
-            path_model=AssetFilePath,
-            body_model=DeleteInput,
-            body_required=True,
-            response_model=FrameDeleteReceipt,
-            action=lambda ctx, data: delete_managed_frame(
-                require_services(ctx).library_media_runtime, data.path.id, data.path.file_id, data.body
-            ),
-        ),
-    ]
-
-
-def asset_delete_routes() -> list[JsonRoute]:
-    base = "/assets/{id}"
-    return [
-        media_route(
-            method="GET",
-            path=base + "/deletion-impact",
-            body_limit=0,
-            path_model=IdPath,
-            response_model=AssetDeletionImpact,
-            action=lambda ctx, data: read_asset_deletion_impact(require_services(ctx).library_media_runtime, data.path.id),
-        ),
-        media_route(
-            method="DELETE",
-            path=base,
-            path_model=IdPath,
-            body_model=DeleteInput,
-            body_required=True,
-            response_model=DeleteReceipt,
-            action=lambda ctx, data: delete_managed_asset(require_services(ctx).library_media_runtime, data.path.id, data.body),
-        ),
-    ]
-
-
-def repair_routes() -> list[JsonRoute]:
-    return [
-        media_route(
-            method="POST",
-            path="/assets/{id}/files/{file_id}/repairs",
-            path_model=AssetFilePath,
-            body_model=RepairInput,
-            body_required=True,
-            response_model=RepairPreview | AcceptedOperation,
-            status=lambda result: 202 if "operation_id" in result else 200,
-            action=lambda ctx, data: restore_managed_media_file(
-                require_services(ctx).library_media_runtime, data.path.id, data.path.file_id, data.body
+        media_route_factory(
+            http_method_name="POST",
+            route_path_template=asset_collection_path + "/open-folder",
+            path_input_model=IdPath,
+            body_input_model=Empty,
+            is_body_required=True,
+            response_output_model=OpenFolderResult,
+            route_action_callback=lambda http_request_context, validated_http_input: open_asset_folder(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
             ),
         )
     ]
 
 
-def export_routes() -> list[JsonRoute]:
+def build_frame_delete_routes() -> list[JsonHttpRouteDefinition]:
+    """Build HTTP routes inspecting and deleting one managed Asset frame."""
+    asset_frame_path = "/assets/{id}/files/{file_id}"
     return [
-        media_route(
-            method="POST",
-            path="/asset-export-destinations",
-            body_model=ExportDestinationInput,
-            body_required=True,
-            response_model=ExportDestination,
-            action=lambda ctx, data: create_export_destination(require_services(ctx).library_media_runtime, data.body),
+        media_route_factory(
+            http_method_name="GET",
+            route_path_template=asset_frame_path + "/deletion-impact",
+            maximum_body_byte_count=0,
+            path_input_model=AssetFilePathInput,
+            response_output_model=FrameDeletionImpact,
+            route_action_callback=lambda http_request_context, validated_http_input: read_frame_deletion_impact(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.file_id,
+            ),
         ),
-        media_route(
-            method="POST",
-            path="/assets/{id}/exports",
-            path_model=IdPath,
-            body_model=ExportInput,
-            body_required=True,
-            response_model=AcceptedOperation,
-            status=202,
-            action=lambda ctx, data: schedule_asset_export(require_services(ctx).library_media_runtime, data.path.id, data.body),
-        ),
-        media_route(
-            method="GET",
-            path="/asset-exports/{id}",
-            path_model=IdPath,
-            body_limit=0,
-            response_model=ExportReceipt,
-            action=lambda ctx, data: read_export_receipt(require_services(ctx).library_media_runtime, data.path.id),
-        ),
-        media_route(
-            method="POST",
-            path="/asset-exports/{id}/verify",
-            path_model=IdPath,
-            body_model=ExportVerifyInput,
-            body_required=True,
-            response_model=AcceptedOperation,
-            status=202,
-            action=lambda ctx, data: verify_export_operation(require_services(ctx).library_media_runtime, data.path.id, data.body),
-        ),
-        media_route(
-            method="POST",
-            path="/asset-exports/{id}/cancel",
-            path_model=IdPath,
-            body_model=Empty,
-            body_required=True,
-            response_model=CancelReceipt,
-            status=202,
-            action=lambda ctx, data: cancel_media_operation(
-                require_services(ctx).library_media_runtime, data.path.id, operation_caller_scope="workbench", media_operation_kind="export"
+        media_route_factory(
+            http_method_name="DELETE",
+            route_path_template=asset_frame_path,
+            path_input_model=AssetFilePathInput,
+            body_input_model=DeleteInput,
+            is_body_required=True,
+            response_output_model=FrameDeleteReceipt,
+            route_action_callback=lambda http_request_context, validated_http_input: delete_managed_frame(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.file_id,
+                validated_http_input.validated_body_input,
             ),
         ),
     ]
 
 
-def routes() -> list[JsonRoute]:
-    return [*open_folder_routes(), *frame_delete_routes(), *asset_delete_routes(), *repair_routes(), *export_routes()]
+def build_asset_delete_routes() -> list[JsonHttpRouteDefinition]:
+    """Build HTTP routes inspecting and deleting one registered Asset."""
+    asset_collection_path = "/assets/{id}"
+    return [
+        media_route_factory(
+            http_method_name="GET",
+            route_path_template=asset_collection_path + "/deletion-impact",
+            maximum_body_byte_count=0,
+            path_input_model=IdPath,
+            response_output_model=AssetDeletionImpact,
+            route_action_callback=lambda http_request_context, validated_http_input: read_asset_deletion_impact(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+            ),
+        ),
+        media_route_factory(
+            http_method_name="DELETE",
+            route_path_template=asset_collection_path,
+            path_input_model=IdPath,
+            body_input_model=DeleteInput,
+            is_body_required=True,
+            response_output_model=DeleteReceipt,
+            route_action_callback=lambda http_request_context, validated_http_input: delete_managed_asset(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_body_input,
+            ),
+        ),
+    ]
+
+
+def build_repair_routes() -> list[JsonHttpRouteDefinition]:
+    """Build the HTTP route restoring one missing managed Asset file."""
+    return [
+        media_route_factory(
+            http_method_name="POST",
+            route_path_template="/assets/{id}/files/{file_id}/repairs",
+            path_input_model=AssetFilePathInput,
+            body_input_model=RepairInput,
+            is_body_required=True,
+            response_output_model=RepairPreview | AcceptedOperation,
+            success_status_code=lambda route_result_mapping: 202 if "operation_id" in route_result_mapping else 200,
+            route_action_callback=lambda http_request_context, validated_http_input: restore_managed_media_file(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.file_id,
+                validated_http_input.validated_body_input,
+            ),
+        )
+    ]
+
+
+def build_export_routes() -> list[JsonHttpRouteDefinition]:
+    """Build HTTP routes creating, scheduling, verifying, and reading exports."""
+    return [
+        media_route_factory(
+            http_method_name="POST",
+            route_path_template="/asset-export-destinations",
+            body_input_model=ExportDestinationInput,
+            is_body_required=True,
+            response_output_model=ExportDestination,
+            route_action_callback=lambda http_request_context, validated_http_input: create_export_destination(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_body_input,
+            ),
+        ),
+        media_route_factory(
+            http_method_name="POST",
+            route_path_template="/assets/{id}/exports",
+            path_input_model=IdPath,
+            body_input_model=ExportInput,
+            is_body_required=True,
+            response_output_model=AcceptedOperation,
+            success_status_code=202,
+            route_action_callback=lambda http_request_context, validated_http_input: schedule_asset_export(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_body_input,
+            ),
+        ),
+        media_route_factory(
+            http_method_name="GET",
+            route_path_template="/asset-exports/{id}",
+            path_input_model=IdPath,
+            maximum_body_byte_count=0,
+            response_output_model=ExportReceipt,
+            route_action_callback=lambda http_request_context, validated_http_input: read_export_receipt(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+            ),
+        ),
+        media_route_factory(
+            http_method_name="POST",
+            route_path_template="/asset-exports/{id}/verify",
+            path_input_model=IdPath,
+            body_input_model=ExportVerifyInput,
+            is_body_required=True,
+            response_output_model=AcceptedOperation,
+            success_status_code=202,
+            route_action_callback=lambda http_request_context, validated_http_input: verify_export_operation(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_body_input,
+            ),
+        ),
+        media_route_factory(
+            http_method_name="POST",
+            route_path_template="/asset-exports/{id}/cancel",
+            path_input_model=IdPath,
+            body_input_model=Empty,
+            is_body_required=True,
+            response_output_model=CancelReceipt,
+            success_status_code=202,
+            route_action_callback=lambda http_request_context, validated_http_input: cancel_media_operation(
+                resolve_library_services(http_request_context).library_media_runtime,
+                validated_http_input.validated_path_input.id,
+                operation_caller_scope="workbench",
+                media_operation_kind="export",
+            ),
+        ),
+    ]
+
+
+def build_media_management_routes() -> list[JsonHttpRouteDefinition]:
+    """Build every local Asset management HTTP route."""
+    return [
+        *build_open_folder_routes(),
+        *build_frame_delete_routes(),
+        *build_asset_delete_routes(),
+        *build_repair_routes(),
+        *build_export_routes(),
+    ]

@@ -5,14 +5,14 @@ from typing import Literal
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from ....domain.equipment import EquipmentType
+from ....domain.equipment import EquipmentTypeKind
 from ...models import EquipmentSetupRecord
 from ...models.assets import MediaAssetRecord
 from ..equipment.setups import load_setup_members
 from ..pagination import RepositoryPageResult
 from .projections import EquipmentBasisSnapshot
 
-type EquipmentUsageKind = EquipmentType | Literal["equipment_setup"]
+type EquipmentUsageKind = EquipmentTypeKind | Literal["equipment_setup"]
 
 
 def load_equipment_basis(

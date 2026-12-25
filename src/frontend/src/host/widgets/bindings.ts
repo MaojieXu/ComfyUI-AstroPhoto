@@ -46,11 +46,12 @@ export function nodeDefinition(input: Inputs | undefined): Definition | undefine
       || !Array.isArray(regions.defaultSize) || regions.defaultSize.length !== 2 || !regions.defaultSize.every(Number.isInteger)
       || !isRecord(regions.overrides) || !Object.values(regions.overrides).every(id => typeof id === 'string')
       || !Array.isArray(regions.indicators) || !regions.indicators.every(id => typeof id === 'string'))) return
-    const { group, optionLabels, segmented } = item
+    const { group, optionLabels, segmented, help } = item
     if (group !== undefined && (!isRecord(group) || typeof group.en !== 'string' || typeof group.zh !== 'string')) return
     if (segmented !== undefined && typeof segmented !== 'boolean') return
     if (optionLabels !== undefined && (!Array.isArray(optionLabels) || !optionLabels.every(label =>
       isRecord(label) && typeof label.value === 'string' && typeof label.en === 'string' && typeof label.zh === 'string'))) return
+    if (help !== undefined && !isParameterHelp(help)) return
     controls.push({
       group: group as Control['group'], optionLabels, segmented,
       regions: regions as Control['regions'],
@@ -65,6 +66,7 @@ export function nodeDefinition(input: Inputs | undefined): Definition | undefine
       cropOutput: typeof item.cropOutput === 'string' ? item.cropOutput : undefined,
       advanced: item.advanced === true ? true : undefined,
       visibleWhen: condition,
+      help: help as Control['help'],
     })
   }
   const dynamic = layout.dynamicInputs
@@ -73,6 +75,18 @@ export function nodeDefinition(input: Inputs | undefined): Definition | undefine
     optionalInputs: layout.inputs.filter((name: string) => Object.hasOwn(input?.optional ?? {}, name)),
     managedSoftware: layout.managedSoftware === true,
     batch: typeof layout.batch === 'string' ? layout.batch : undefined }
+}
+
+function isLocalizedHelpText(candidateHelp: unknown): candidateHelp is { en: string; zh: string } {
+  return isRecord(candidateHelp) && typeof candidateHelp.en === 'string' && typeof candidateHelp.zh === 'string'
+}
+
+function isParameterHelp(candidateHelp: unknown): candidateHelp is NonNullable<Control['help']> {
+  return isRecord(candidateHelp)
+    && (candidateHelp.summary === undefined || isLocalizedHelpText(candidateHelp.summary))
+    && (candidateHelp.description === undefined || isLocalizedHelpText(candidateHelp.description))
+    && (candidateHelp.tips === undefined
+      || (Array.isArray(candidateHelp.tips) && candidateHelp.tips.every(isLocalizedHelpText)))
 }
 
 export function bindNodeWidgets(node: Pick<LGraphNode, 'comfyClass' | 'type' | 'widgets'>,

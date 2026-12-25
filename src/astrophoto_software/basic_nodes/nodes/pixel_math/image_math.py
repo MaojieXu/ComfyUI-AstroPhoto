@@ -2,20 +2,21 @@
 
 import numpy as np
 
-from astrophoto.nodes import Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, Text
+from astrophoto.nodes import Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, load_i18n
 
 from ...environment import Pixels
 
-LEFT = Input.image("left", label=Text("Left", "左图"))
-RIGHT = Input.image("right", label=Text("Right", "右图"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+LEFT = Input.image("left", label=node_locale_catalog.inputs.left)
+RIGHT = Input.image("right", label=node_locale_catalog.inputs.right)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 OPERATIONS = ("add", "subtract", "multiply", "divide")
 OPERATION = Parameter.choice(
     "operation",
-    label=Text("Operation", "运算"),
+    localized_help_record=node_locale_catalog.parameters.operation,
     default="add",
     options=OPERATIONS,
-    description=Text("Arithmetic operation applied to the two images.", "对两张图像执行的算术运算。"),
 )
 
 
@@ -62,21 +63,14 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoImageMath",
-    title=Text("Image Math", "图像运算"),
-    category=Text("Channels & Math", "通道与运算"),
-    description=Text(
-        "Apply addition, subtraction, multiplication, or division to two images.",
-        "对两张图像执行加、减、乘或除运算。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(LEFT, RIGHT),
     outputs=(RESULT,),
     parameters=(OPERATION,),
     components=(
-        Select(
-            OPERATION,
-            labels=(Text("Add", "加"), Text("Subtract", "减"), Text("Multiply", "乘"), Text("Divide", "除")),
-            segmented=True,
-        ),
+        Select(OPERATION, segmented=True),
         Preview(LEFT, RIGHT, RESULT, default=RESULT),
     ),
     backend=execute,

@@ -15,8 +15,8 @@ from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.equipment.queries import EquipmentPageCursor
-from ...domain.equipment import name_key
-from ...schemas.common import ResourceId
+from ...domain.equipment import normalize_search_name_key
+from ...schemas.schema_models import ResourceId
 from ...schemas.equipment import EquipmentListInput
 from ...schemas.equipment_common import EquipmentUsageInput, ListInput, PageInput
 
@@ -55,8 +55,8 @@ def _build_list_scope(equipment_list_query: ListInput) -> tuple[str, ...]:
     return (
         list_resource_kind,
         filter_equipment_type,
-        name_key(equipment_list_query.q),
-        "" if equipment_list_query.exact_name is MISSING else name_key(equipment_list_query.exact_name),
+        normalize_search_name_key(equipment_list_query.q),
+        "" if equipment_list_query.exact_name is MISSING else normalize_search_name_key(equipment_list_query.exact_name),
         equipment_list_query.status,
         equipment_list_query.sort,
         equipment_list_query.direction,

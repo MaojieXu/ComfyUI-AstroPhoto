@@ -1,0 +1,23 @@
+{
+  "title": "限幅",
+  "description": "将像素值限制在包含端点的上下限之间。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "minimum": {
+      "label": "最小值",
+      "summary": "下限；更小的值变为该值。",
+      "description": "下限；更小的值变为该值。"
+    },
+    "maximum": {
+      "label": "最大值",
+      "summary": "上限；更大的值变为该值。",
+      "description": "上限；更大的值变为该值。"
+    }
+  },
+  "category": "通道与运算"
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Pixel Binning",
+  "description": "Average or sum square pixel blocks with Siril; image width and height must be divisible by the coefficient.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "coefficient": {
+      "label": "Coefficient",
+      "summary": "Integer factor applied along both axes; each block contains the factor squared pixels.",
+      "description": "Integer factor applied along both axes; each block contains the factor squared pixels."
+    },
+    "sum": {
+      "label": "Sum Pixels",
+      "summary": "Sum pixels in each block instead of averaging them.",
+      "description": "Sum pixels in each block instead of averaging them."
+    }
+  },
+  "category": "Geometry"
+}

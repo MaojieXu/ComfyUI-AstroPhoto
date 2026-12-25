@@ -1,0 +1,28 @@
+{
+  "title": "RGB 增益",
+  "description": "分别按增益缩放红、绿、蓝通道。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "red_gain": {
+      "label": "红增益",
+      "summary": "缩放红色通道，不截断。",
+      "description": "缩放红色通道，不截断。"
+    },
+    "green_gain": {
+      "label": "绿增益",
+      "summary": "缩放绿色通道，不截断。",
+      "description": "缩放绿色通道，不截断。"
+    },
+    "blue_gain": {
+      "label": "蓝增益",
+      "summary": "缩放蓝色通道，不截断。",
+      "description": "缩放蓝色通道，不截断。"
+    }
+  },
+  "category": "色彩校正"
+}

@@ -1,0 +1,25 @@
+{
+  "title": "图像运算",
+  "description": "对两张图像执行加、减、乘或除运算。",
+  "inputs": {
+    "left": "左图",
+    "right": "右图"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "operation": {
+      "label": "运算",
+      "summary": "对两张图像执行的算术运算。",
+      "description": "对两张图像执行的算术运算。",
+      "options": {
+        "add": "加",
+        "subtract": "减",
+        "multiply": "乘",
+        "divide": "除"
+      }
+    }
+  },
+  "category": "通道与运算"
+}

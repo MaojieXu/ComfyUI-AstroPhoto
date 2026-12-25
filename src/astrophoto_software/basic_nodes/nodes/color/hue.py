@@ -1,21 +1,22 @@
 """Rotate HSV hue of an RGB image."""
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, load_i18n
 
 from ...environment import Pixels, require_debayered
 from .hsv import adjust_hsv
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 HUE = Parameter.float(
     "hue",
-    label=Text("Hue", "色相"),
+    localized_help_record=node_locale_catalog.parameters.hue,
     default=0.0,
     min=-180.0,
     max=180.0,
     step=1.0,
-    description=Text("Rotate hue in degrees around the HSV color wheel.", "以度为单位沿 HSV 色轮旋转色相。"),
 )
 
 
@@ -32,9 +33,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoHue",
-    title=Text("Hue", "色相"),
-    category=Text("Color Adjustment", "调色"),
-    description=Text("Rotate HSV hue of an RGB image.", "旋转 RGB 图像的 HSV 色相。"),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(HUE,),

@@ -6,7 +6,7 @@ import tomllib
 import pytest
 from sqlalchemy import text
 
-from astrophoto.app import Application
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import load_runtime_settings
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.environment import EnvironmentPatch
@@ -46,21 +46,21 @@ minimum_free_bytes = 1234
     async def run_configured_startup():
         """Reopen once after publishing the initial schema beside the TOML files."""
         environment_settings_service = EnvironmentSettingsService(8188)
-        configured_host_application = Application(
+        configured_host_application = AstroPhotoApplication(
             environment_settings_service.runtime_settings_manager.get_runtime_settings(),
-            trusted_local=True,
-            environment=environment_settings_service,
+            is_trusted_local_host=True,
+            environment_settings_service=environment_settings_service,
         )
-        await configured_host_application.start()
+        await configured_host_application.start_application_lifecycle()
         try:
-            assert configured_host_application.storage.library_lifecycle_status == "ready"
-            assert configured_host_application.settings.runtime_system_settings.cache.minimum_free_bytes == 1234
-            assert configured_host_application.settings.runtime_system_settings.logging.retained_sessions == 6
-            assert build_zarr_array_options(configured_host_application.settings.runtime_system_settings.zarr, (1, 90, 150, 3))[
+            assert configured_host_application.library_storage_manager.library_lifecycle_status == "ready"
+            assert configured_host_application.effective_runtime_settings.runtime_system_settings.cache.minimum_free_bytes == 1234
+            assert configured_host_application.effective_runtime_settings.runtime_system_settings.logging.retained_sessions == 6
+            assert build_zarr_array_options(configured_host_application.effective_runtime_settings.runtime_system_settings.zarr, (1, 90, 150, 3))[
                 "chunks"
             ] == (1, 64, 64, 3)
             assert environment_settings_service.build_environment_snapshot().effective.hover_enabled is False
-            with configured_host_application.storage.acquire_library_service_binding() as active_library_binding:
+            with configured_host_application.library_storage_manager.acquire_library_service_binding() as active_library_binding:
                 library_media_runtime = active_library_binding.active_library_services.library_media_runtime
                 assert library_media_runtime.media_runtime_settings.max_workers == 2
                 assert library_media_runtime.media_runtime_settings.conversion_workers == 3
@@ -74,10 +74,10 @@ minimum_free_bytes = 1234
                         changes={"hover_delay_ms": 300},
                     )
                 )
-            assert configured_host_application.settings.runtime_preference_document.preview.hover_delay_ms == 300
-            return configured_host_application.storage.library_instance_identifier
+            assert configured_host_application.effective_runtime_settings.runtime_preference_document.preview.hover_delay_ms == 300
+            return configured_host_application.library_storage_manager.library_instance_identifier
         finally:
-            await configured_host_application.close()
+            await configured_host_application.close_application_lifecycle()
 
     first_library_id = asyncio.run(run_configured_startup())
     assert first_library_id and asyncio.run(run_configured_startup()) == first_library_id

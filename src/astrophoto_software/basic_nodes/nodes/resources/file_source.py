@@ -1,16 +1,27 @@
 """Declare the resource node that resolves a library file."""
 
-from astrophoto.nodes import NodeDefinition, Output, Parameter, Preview, Text
+from astrophoto.nodes import NodeDefinition, Output, Parameter, Preview, load_i18n
 
-imported_file = Output.image("file_path", label=Text("Source · File path", "来源 · 文件路径"))
+node_locale_catalog = load_i18n(__file__)
+
+imported_file = Output.image("file_path", label=node_locale_catalog.outputs.file_path)
 
 NODE = NodeDefinition(
     "AstroPhotoFileSource",
-    Text("Import File", "导入文件"),
+    node_locale_catalog.title,
     (imported_file,),
     None,
-    Text("Read a local file, library image or video.", "读取本地文件、素材库单图或视频。"),
-    parameters=(Parameter("source", Text("File", "文件"), "", resource="file-source"),),
+    node_locale_catalog.description,
+    parameters=(
+        Parameter(
+            "source",
+            node_locale_catalog.parameters.source.label,
+            "",
+            resource="file-source",
+            summary=node_locale_catalog.parameters.source.summary,
+            description=node_locale_catalog.parameters.source.description,
+        ),
+    ),
     components=(Preview(imported_file),),
     resource="file",
 )

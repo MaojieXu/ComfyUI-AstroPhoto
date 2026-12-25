@@ -2,18 +2,29 @@
 
 from pathlib import Path
 
-from astrophoto.nodes import Input, NodeDefinition, Parameter, Preview, Text
+from astrophoto.nodes import Input, NodeDefinition, Parameter, Preview, load_i18n
 
-folder_source = Input[tuple[Path, ...]]("source", "folder", Text("Folder", "输入目录"))
+node_locale_catalog = load_i18n(__file__)
+
+folder_source = Input[tuple[Path, ...]]("source", "folder", node_locale_catalog.inputs.source)
 
 NODE = NodeDefinition(
     "AstroPhotoCollectFolder",
-    Text("Collect Folder", "目录入库"),
+    node_locale_catalog.title,
     (),
     None,
-    Text("Import the connected folder as a sequence.", "将输入目录作为一个序列导入素材库。"),
+    node_locale_catalog.description,
     inputs=(folder_source,),
-    parameters=(Parameter("catalog", Text("Import settings", "入库设置"), "", resource="folder-catalog"),),
+    parameters=(
+        Parameter(
+            "catalog",
+            node_locale_catalog.parameters.catalog.label,
+            "",
+            resource="folder-catalog",
+            summary=node_locale_catalog.parameters.catalog.summary,
+            description=node_locale_catalog.parameters.catalog.description,
+        ),
+    ),
     components=(Preview(folder_source),),
     resource="collect_folder",
     terminal=True,

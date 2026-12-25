@@ -1,0 +1,18 @@
+{
+  "title": "Gaussian Blur",
+  "description": "Apply a Gaussian blur using a standard deviation measured in full-resolution pixels.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "sigma": {
+      "label": "Sigma",
+      "summary": "Gaussian blur standard deviation in full-resolution pixels.",
+      "description": "Gaussian blur standard deviation in full-resolution pixels."
+    }
+  },
+  "category": "Detail"
+}

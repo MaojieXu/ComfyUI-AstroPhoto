@@ -1,0 +1,23 @@
+{
+  "title": "中值滤波",
+  "description": "用空间邻域的中值替换每个像素。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "size": {
+      "label": "窗口大小",
+      "summary": "空间滤波窗口的奇数尺寸。",
+      "description": "空间滤波窗口的奇数尺寸。",
+      "options": {
+        "3": "3",
+        "5": "5",
+        "7": "7"
+      }
+    }
+  },
+  "category": "细节处理"
+}

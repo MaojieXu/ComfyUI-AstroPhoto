@@ -10,11 +10,11 @@ from threading import Event
 
 import pytest
 from filelock import FileLock
-from tests.support.http import client_for
+from tests.support.http import create_route_test_client
 
-from astrophoto.api.registry import build_routes
-from astrophoto.api.router import BASE
-from astrophoto.app import Application
+from astrophoto.api.registry import build_http_routes
+from astrophoto.api.router import HTTP_API_BASE_PATH
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.logging import get_module_logger
@@ -30,10 +30,10 @@ def build_test_application(library_root_path: Path):
     Args:
         library_root_path: Temporary library root used by this integration test.
     """
-    return Application(
+    return AstroPhotoApplication(
         RuntimeAppSettings(data_home=library_root_path),
-        trusted_local=True,
-        services=lambda database_transaction_manager, library_storage_layout: database_transaction_manager,
+        is_trusted_local_host=True,
+        library_services_factory=lambda database_transaction_manager, library_storage_layout: database_transaction_manager,
     )
 
 
@@ -84,11 +84,11 @@ def test_denied_stage_creation_releases_lock(tmp_path, monkeypatch):
     with monkeypatch.context() as directory_patch_context:
         directory_patch_context.setattr(Path, "mkdir", create_rejected_staging_directory)
         failed_storage_application = build_test_application(library_root_path)
-        failed_storage_application.storage.open_library_storage()
-        assert failed_storage_application.storage.library_unavailable_reason == "PermissionError"
+        failed_storage_application.library_storage_manager.open_library_storage()
+        assert failed_storage_application.library_storage_manager.library_unavailable_reason == "PermissionError"
         assert observed_directory_modes == [0o777] and not list(library_root_path.iterdir())
         with FileLock(LibraryStorageLayout(library_root_path).library_lock_path, timeout=0):
-            assert failed_storage_application.storage.library_lifecycle_status == "unavailable"
+            assert failed_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
 
 
 @pytest.mark.parametrize("existing_root_directory", [True, False])
@@ -103,30 +103,30 @@ def test_exclusive_open_and_reopen(tmp_path, existing_root_directory):
         """Check exclusive ownership followed by a clean reopen."""
         initial_storage_application = build_test_application(library_root_path)
         contending_storage_application = build_test_application(library_root_path)
-        await initial_storage_application.start()
+        await initial_storage_application.start_application_lifecycle()
         try:
-            library_instance_identifier = initial_storage_application.storage.library_instance_identifier
+            library_instance_identifier = initial_storage_application.library_storage_manager.library_instance_identifier
             assert library_instance_identifier and json.loads(library_storage_layout.identity_document_path.read_bytes()) == {
                 "instance_id": library_instance_identifier
             }
             assert not (library_root_path / "config").exists()
             with (
-                initial_storage_application.storage.acquire_library_service_binding() as active_service_binding,
+                initial_storage_application.library_storage_manager.acquire_library_service_binding() as active_service_binding,
                 active_service_binding.active_library_services.open_read_session() as active_database_session,
             ):
                 assert active_database_session.get(LibraryIdentityRecord, 1).library_instance_id == library_instance_identifier
             original_identity_bytes = library_storage_layout.identity_document_path.read_bytes()
-            await contending_storage_application.start()
-            assert contending_storage_application.storage.library_unavailable_reason == "storage_in_use"
-            await contending_storage_application.close()
+            await contending_storage_application.start_application_lifecycle()
+            assert contending_storage_application.library_storage_manager.library_unavailable_reason == "storage_in_use"
+            await contending_storage_application.close_application_lifecycle()
             assert original_identity_bytes == library_storage_layout.identity_document_path.read_bytes()
         finally:
-            await initial_storage_application.close()
+            await initial_storage_application.close_application_lifecycle()
         reopened_storage_application = build_test_application(library_root_path)
-        await reopened_storage_application.start()
-        assert reopened_storage_application.storage.library_instance_identifier == library_instance_identifier
-        assert reopened_storage_application.runtime.runtime_id != initial_storage_application.runtime.runtime_id
-        await reopened_storage_application.close()
+        await reopened_storage_application.start_application_lifecycle()
+        assert reopened_storage_application.library_storage_manager.library_instance_identifier == library_instance_identifier
+        assert reopened_storage_application.application_runtime_context.application_runtime_identifier != initial_storage_application.application_runtime_context.application_runtime_identifier
+        await reopened_storage_application.close_application_lifecycle()
 
     asyncio.run(verify_library_reopen())
 
@@ -137,20 +137,20 @@ def test_database_from_another_root_is_not_adopted(tmp_path):
         left_storage_application = build_test_application(tmp_path / "left")
         right_storage_application = build_test_application(tmp_path / "right")
         for started_storage_application in (left_storage_application, right_storage_application):
-            await started_storage_application.start()
-            assert started_storage_application.storage.library_lifecycle_status == "ready"
-            await started_storage_application.close()
-        library_storage_layout = left_storage_application.storage.library_storage_layout
+            await started_storage_application.start_application_lifecycle()
+            assert started_storage_application.library_storage_manager.library_lifecycle_status == "ready"
+            await started_storage_application.close_application_lifecycle()
+        library_storage_layout = left_storage_application.library_storage_manager.library_storage_layout
         library_storage_layout.identity_document_path.write_bytes(
-            right_storage_application.storage.library_storage_layout.identity_document_path.read_bytes()
+            right_storage_application.library_storage_manager.library_storage_layout.identity_document_path.read_bytes()
         )
         original_identity_bytes = library_storage_layout.identity_document_path.read_bytes()
         failed_storage_application = build_test_application(library_storage_layout.library_root_path)
-        await failed_storage_application.start()
-        assert failed_storage_application.storage.library_lifecycle_status == "unavailable"
-        assert not failed_storage_application.storage.library_instance_identifier
+        await failed_storage_application.start_application_lifecycle()
+        assert failed_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
+        assert not failed_storage_application.library_storage_manager.library_instance_identifier
         assert original_identity_bytes == library_storage_layout.identity_document_path.read_bytes()
-        await failed_storage_application.close()
+        await failed_storage_application.close_application_lifecycle()
 
     asyncio.run(verify_foreign_database_rejected())
 
@@ -178,14 +178,14 @@ def test_failed_publication_never_overwrites(tmp_path, monkeypatch, publication_
     async def verify_failed_publication_preserves_target():
         """Keep a competing database intact and expose no partial publication."""
         failed_storage_application = build_test_application(library_root_path)
-        await failed_storage_application.start()
-        assert failed_storage_application.storage.library_lifecycle_status == "unavailable"
+        await failed_storage_application.start_application_lifecycle()
+        assert failed_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
         assert not (library_root_path / "logs").exists()
         if publication_failure_mode == "competing":
             assert (library_root_path / "database/original").read_bytes() == b"keep"
         else:
             assert not (library_root_path / "database").exists()
-        await failed_storage_application.close()
+        await failed_storage_application.close_application_lifecycle()
 
     asyncio.run(verify_failed_publication_preserves_target())
 
@@ -202,12 +202,12 @@ def test_lease_drains_before_release_even_when_close_cancelled(tmp_path):
     async def verify_cancelled_close_waits_for_lease_drain():
         """Keep shutdown pending until an admitted lease exits and surfaces cancellation."""
         active_storage_application = build_test_application(tmp_path)
-        await active_storage_application.start()
+        await active_storage_application.start_application_lifecycle()
         lease_entered_event, lease_release_event = Event(), Event()
 
         def acquire_and_hold_library_lease():
             """Hold one admitted lease until the test releases it."""
-            with active_storage_application.storage.acquire_library_service_binding() as active_service_binding:
+            with active_storage_application.library_storage_manager.acquire_library_service_binding() as active_service_binding:
                 lease_entered_event.set()
                 assert lease_release_event.wait(5)
                 with active_service_binding.active_library_services.open_read_session() as active_database_session:
@@ -215,16 +215,16 @@ def test_lease_drains_before_release_even_when_close_cancelled(tmp_path):
 
         lease_worker_task = asyncio.create_task(asyncio.to_thread(acquire_and_hold_library_lease))
         assert await asyncio.to_thread(lease_entered_event.wait, 3)
-        storage_close_task = asyncio.create_task(active_storage_application.close())
+        storage_close_task = asyncio.create_task(active_storage_application.close_application_lifecycle())
         try:
             await asyncio.sleep(0)
             with pytest.raises(AstroPhotoError):
-                with active_storage_application.storage.acquire_library_service_binding():
+                with active_storage_application.library_storage_manager.acquire_library_service_binding():
                     pytest.fail("Acquired during shutdown")
             contending_storage_application = build_test_application(tmp_path)
-            await contending_storage_application.start()
-            assert contending_storage_application.storage.library_unavailable_reason == "storage_in_use"
-            await contending_storage_application.close()
+            await contending_storage_application.start_application_lifecycle()
+            assert contending_storage_application.library_storage_manager.library_unavailable_reason == "storage_in_use"
+            await contending_storage_application.close_application_lifecycle()
             storage_close_task.cancel()
             assert not (await asyncio.wait({storage_close_task}, timeout=0.05))[0]
         finally:
@@ -232,11 +232,11 @@ def test_lease_drains_before_release_even_when_close_cancelled(tmp_path):
         await lease_worker_task
         with pytest.raises(asyncio.CancelledError):
             await storage_close_task
-        await active_storage_application.close()
+        await active_storage_application.close_application_lifecycle()
         reopened_storage_application = build_test_application(tmp_path)
-        await reopened_storage_application.start()
-        assert reopened_storage_application.storage.library_lifecycle_status == "ready"
-        await reopened_storage_application.close()
+        await reopened_storage_application.start_application_lifecycle()
+        assert reopened_storage_application.library_storage_manager.library_lifecycle_status == "ready"
+        await reopened_storage_application.close_application_lifecycle()
 
     asyncio.run(verify_cancelled_close_waits_for_lease_drain())
 
@@ -245,8 +245,8 @@ def test_two_library_leases_wait_for_both_releases_before_close(tmp_path):
     async def verify_two_lease_drain():
         """Keep storage close pending until both admitted library leases exit."""
         active_storage_application = build_test_application(tmp_path)
-        await active_storage_application.start()
-        active_library_storage = active_storage_application.storage
+        await active_storage_application.start_application_lifecycle()
+        active_library_storage = active_storage_application.library_storage_manager
         first_lease_stack = ExitStack()
         second_lease_stack = ExitStack()
         lease_drain_task = None
@@ -269,7 +269,7 @@ def test_two_library_leases_wait_for_both_releases_before_close(tmp_path):
             if lease_drain_task is not None and not lease_drain_task.done():
                 lease_drain_task.cancel()
                 await asyncio.gather(lease_drain_task, return_exceptions=True)
-            await active_storage_application.close()
+            await active_storage_application.close_application_lifecycle()
 
     asyncio.run(verify_two_lease_drain())
 
@@ -278,25 +278,25 @@ def test_log_failure_preserves_valid_database(tmp_path, capsys):
     async def verify_log_failure_preserves_database():
         """Degrade file logging without losing database readiness or leaking private errors."""
         first_storage_application = build_test_application(tmp_path)
-        await first_storage_application.start()
-        library_instance_identifier = first_storage_application.storage.library_instance_identifier
-        await first_storage_application.close()
+        await first_storage_application.start_application_lifecycle()
+        library_instance_identifier = first_storage_application.library_storage_manager.library_instance_identifier
+        await first_storage_application.close_application_lifecycle()
         runtime_log_directory_path = tmp_path / "logs"
         runtime_log_directory_path.rename(tmp_path / "saved")
         runtime_log_directory_path.touch()
         degraded_storage_application = build_test_application(tmp_path)
-        await degraded_storage_application.start()
+        await degraded_storage_application.start_application_lifecycle()
         assert (
-            library_instance_identifier and degraded_storage_application.storage.library_instance_identifier == library_instance_identifier
+            library_instance_identifier and degraded_storage_application.library_storage_manager.library_instance_identifier == library_instance_identifier
         )
-        with degraded_storage_application.operation() as storage_operation_admitted:
+        with degraded_storage_application.request_application_operation() as storage_operation_admitted:
             assert storage_operation_admitted
         degraded_storage_logger = get_module_logger("test.degraded")
         degraded_storage_logger.error("test.disk_unavailable", error=OSError("private-message"))
         fallback_log_output = capsys.readouterr().err
-        assert "test.disk_unavailable" in fallback_log_output and degraded_storage_application.runtime.runtime_id in fallback_log_output
+        assert "test.disk_unavailable" in fallback_log_output and degraded_storage_application.application_runtime_context.application_runtime_identifier in fallback_log_output
         assert "private-message" not in fallback_log_output
-        await degraded_storage_application.close()
+        await degraded_storage_application.close_application_lifecycle()
         degraded_storage_logger.error("test.after_close")
         assert "test.after_close" not in capsys.readouterr().err
         assert runtime_log_directory_path.read_bytes() == b""
@@ -308,8 +308,8 @@ def test_foreign_lock_file_is_preserved(tmp_path):
     library_storage_layout = LibraryStorageLayout(tmp_path / "data")
     library_storage_layout.library_lock_path.write_bytes(b"foreign")
     blocked_storage_application = build_test_application(library_storage_layout.library_root_path)
-    asyncio.run(blocked_storage_application.start())
-    assert blocked_storage_application.storage.library_lifecycle_status == "unavailable"
+    asyncio.run(blocked_storage_application.start_application_lifecycle())
+    assert blocked_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
     assert library_storage_layout.library_lock_path.read_bytes() == b"foreign"
     assert not library_storage_layout.library_root_path.exists()
 
@@ -325,8 +325,8 @@ def test_junction_cannot_redirect_open(tmp_path, layout_path_attribute):
     _winapi.CreateJunction(str(outside_directory_path), str(junction_link_path))
     try:
         blocked_storage_application = build_test_application(library_storage_layout.library_root_path)
-        asyncio.run(blocked_storage_application.start())
-        assert blocked_storage_application.storage.library_lifecycle_status == "unavailable"
+        asyncio.run(blocked_storage_application.start_application_lifecycle())
+        assert blocked_storage_application.library_storage_manager.library_lifecycle_status == "unavailable"
         assert not list(outside_directory_path.iterdir())
     finally:
         junction_link_path.rmdir()
@@ -336,17 +336,17 @@ def test_cancelled_shutdown_waits_for_admitted_operation(tmp_path):
     async def verify_cancelled_shutdown_drain():
         """Keep cancellation pending until an admitted application operation exits."""
         active_storage_application = build_test_application(tmp_path)
-        await active_storage_application.start()
-        with active_storage_application.operation() as storage_operation_admitted:
+        await active_storage_application.start_application_lifecycle()
+        with active_storage_application.request_application_operation() as storage_operation_admitted:
             assert storage_operation_admitted
-            storage_close_task = asyncio.create_task(active_storage_application.close())
+            storage_close_task = asyncio.create_task(active_storage_application.close_application_lifecycle())
             await asyncio.sleep(0)
             storage_close_task.cancel()
             await asyncio.sleep(0)
             assert not storage_close_task.done()
         with pytest.raises(asyncio.CancelledError):
             await storage_close_task
-        assert active_storage_application.storage.library_lifecycle_status == "closed"
+        assert active_storage_application.library_storage_manager.library_lifecycle_status == "closed"
 
     asyncio.run(verify_cancelled_shutdown_drain())
 
@@ -355,24 +355,27 @@ def test_invalid_version_degrades_storage_without_repair(tmp_path):
     async def verify_invalid_version_degradation():
         """Reject an unsupported library version without modifying it."""
         initial_storage_application = build_test_application(tmp_path)
-        await initial_storage_application.start()
-        postgres_version_path = initial_storage_application.storage.library_storage_layout.postgres_data_directory / "PG_VERSION"
-        await initial_storage_application.close()
+        await initial_storage_application.start_application_lifecycle()
+        postgres_version_path = initial_storage_application.library_storage_manager.library_storage_layout.postgres_data_directory / "PG_VERSION"
+        await initial_storage_application.close_application_lifecycle()
         postgres_version_path.write_bytes(b"invalid")
         degraded_storage_application = build_test_application(tmp_path)
-        await degraded_storage_application.start()
+        await degraded_storage_application.start_application_lifecycle()
         try:
-            async with client_for(
-                *build_routes(degraded_storage_application),
-                runtime=degraded_storage_application.runtime,
+            async with create_route_test_client(
+                *build_http_routes(degraded_storage_application),
+                application_runtime_context=degraded_storage_application.application_runtime_context,
             ) as storage_http_client:
-                status_http_response = await storage_http_client.get(BASE + "/status", headers={"X-AstroPhoto-Local": "1"})
+                status_http_response = await storage_http_client.get(
+                    HTTP_API_BASE_PATH + "/status",
+                    headers={"X-AstroPhoto-Local": "1"},
+                )
                 assert status_http_response.status == 200
                 status_response_payload = await status_http_response.json()
                 assert status_response_payload["status"] == "degraded" and status_response_payload["storage"]["status"] == "unavailable"
-            with FileLock(degraded_storage_application.storage.library_storage_layout.library_lock_path, timeout=0):
+            with FileLock(degraded_storage_application.library_storage_manager.library_storage_layout.library_lock_path, timeout=0):
                 assert postgres_version_path.read_bytes() == b"invalid"
         finally:
-            await degraded_storage_application.close()
+            await degraded_storage_application.close_application_lifecycle()
 
     asyncio.run(verify_invalid_version_degradation())

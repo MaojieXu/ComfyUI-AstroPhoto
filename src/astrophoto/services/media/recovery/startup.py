@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from ....database.repositories.media_operations import get_media_operation, list_recovery_operations, update_media_operation
-from ....domain.operations import MediaOperationKind, OperationStatus
+from ....domain.operations import MediaOperationKind, OperationStatusKind
 from ....storage.media import uploads as media_upload_storage
 from ...assets.rename import recover_asset_renames
 from ..recovery.imports import _recover_import_operation
@@ -77,7 +77,7 @@ def stop_interrupted_external_operation(
         media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
         if media_operation_record is None or media_operation_record.media_operation_status not in ("queued", "running"):
             return
-        operation_status_value: OperationStatus = "unconfirmed" if media_operation_kind == "export" else "blocked"
+        operation_status_value: OperationStatusKind = "unconfirmed" if media_operation_kind == "export" else "blocked"
         update_media_operation(
             database_write_transaction.database_write_session,
             media_operation_id,

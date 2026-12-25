@@ -416,8 +416,8 @@ def _run_matrix_import_trial(
             benchmark_measurement_trial = benchmark_scenario_context.trial(
                 variant_display_label,
                 trial_round_index,
-                warmup=is_warmup_round,
-                load={
+                is_declared_trial_warmup=is_warmup_round,
+                declared_trial_load={
                     "format": image_format_label,
                     "media_type": import_media_type,
                     "count": total_frame_count,
@@ -427,7 +427,7 @@ def _run_matrix_import_trial(
                     "checkpoint": checkpoint_window_count,
                     "input_bytes": input_payload_bytes,
                 },
-                database=isolated_benchmark_media.database,
+                declared_trial_database=isolated_benchmark_media.database,
             )
             measured_phase_metrics = {
                 "input_bytes": input_payload_bytes,
@@ -445,7 +445,7 @@ def _run_matrix_import_trial(
                 """Run one matrix import operation under the trial profiler."""
                 measurement_span_profiler = benchmark_measurement_trial.profiler
                 scenario_span_scope = (
-                    measurement_span_profiler.span("scenario.total", category="scenario")
+                    measurement_span_profiler.span("scenario.total", declared_span_category="scenario")
                     if measurement_span_profiler is not None
                     else nullcontext()
                 )
@@ -497,9 +497,9 @@ def _run_matrix_import_trial(
 
             benchmark_measurement_trial.measure(
                 run_matrix_import_round,
-                validate=validate_matrix_import_result,
-                check=f"{variant_display_label}: {total_frame_count} outputs match pixels, type, order and registration",
-                metrics=measured_phase_metrics,
+                validate_record_value_callback=validate_matrix_import_result,
+                declared_check_record=f"{variant_display_label}: {total_frame_count} outputs match pixels, type, order and registration",
+                collected_metric_records=measured_phase_metrics,
             )
             _validate_stage_profile(
                 benchmark_scenario_context,

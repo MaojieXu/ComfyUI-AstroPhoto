@@ -325,6 +325,25 @@ def _validate_output(path: Path) -> None:
         raise RuntimeError("Siril output must be 32-bit float FITS")
 
 
+def select_primary_image_hdu(fits_hdu_sequence: Any) -> Any:
+    """Select the first supported non-empty FITS image HDU.
+
+    Args:
+        fits_hdu_sequence: Opened FITS HDU sequence to inspect.
+
+    Returns:
+        First mono or RGB image HDU.
+    """
+    for opened_image_hdu in fits_hdu_sequence:
+        if isinstance(opened_image_hdu, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)):
+            opened_image_shape = opened_image_hdu.shape
+            if (len(opened_image_shape) == 2 or len(opened_image_shape) == 3 and opened_image_shape[0] == 3) and min(
+                opened_image_shape
+            ) > 0:
+                return opened_image_hdu
+    raise ValueError("Expected a mono or RGB FITS image HDU")
+
+
 def _publish_no_overwrite(result: Path, target: Path) -> None:
     """Publish a completed result without replacing an existing file."""
     if target.exists() or target.is_symlink():
@@ -364,6 +383,23 @@ class SirilDriver:
     def __init__(self, path: Path) -> None:
         """Bind subsequent operations to the selected executable."""
         self.path = path
+
+    def inspect_image_shape(self, source_filesystem_path: Path) -> tuple[int, ...]:
+        """Read one working FITS image shape without scaling stored samples.
+
+        Args:
+            source_filesystem_path: Local working image file to inspect.
+
+        Returns:
+            Shape of the first supported FITS image HDU.
+        """
+        with fits.open(
+            source_filesystem_path,
+            mode="readonly",
+            memmap=True,
+            do_not_scale_image_data=True,
+        ) as opened_fits_hdus:
+            return tuple(select_primary_image_hdu(opened_fits_hdus).shape)
 
     def run_image(
         self,

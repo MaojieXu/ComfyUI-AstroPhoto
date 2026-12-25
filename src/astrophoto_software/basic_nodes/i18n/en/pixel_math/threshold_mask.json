@@ -1,0 +1,23 @@
+{
+  "title": "Threshold Mask",
+  "description": "Create a binary mask for monochrome pixels above a threshold while preserving NaN.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "threshold": {
+      "label": "Threshold",
+      "summary": "Select pixels strictly greater than this value.",
+      "description": "Select pixels strictly greater than this value."
+    },
+    "invert": {
+      "label": "Invert",
+      "summary": "Swap selected and unselected finite pixels.",
+      "description": "Swap selected and unselected finite pixels."
+    }
+  },
+  "category": "Channels & Math"
+}

@@ -1,0 +1,12 @@
+{
+  "title": "Negative",
+  "description": "Rewrite the image pixels as a negative rather than switching the display mode; the formula for 32-bit images is 1 - value.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {},
+  "category": "Color"
+}

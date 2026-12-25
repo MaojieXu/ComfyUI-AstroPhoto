@@ -13,7 +13,7 @@ from ...core.config.system import RuntimeCacheSettings
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.logging import write_fallback_message
-from ...schemas.common import InputModel, OutputModel
+from ...schemas.schema_models import InputModel, OutputModel
 from ...storage.nodes.cache import (
     encode_cache_label,
     ensure_cache_directory,

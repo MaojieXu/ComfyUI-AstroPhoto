@@ -21,7 +21,7 @@ from ....database.repositories.media_operations import (
     update_media_operation,
     update_media_operation_item,
 )
-from ....domain.operations import OperationCallerScope, OperationPhase, OperationStatus
+from ....domain.operations import OperationCallerScope, OperationPhaseKind, OperationStatusKind
 from ....schemas.media import AcceptedOperation
 from ..imports.models import _ImportEntrySnapshot, _ImportPlanSnapshot, _mark_plan_consumed
 from ..imports.prepare import open_conversion_window
@@ -297,7 +297,7 @@ def _run_import_operation(
                         )
                         return
                     # Keep known item failures even if cancellation interrupts the batch.
-                    unit_failures_by_index: dict[int, tuple[Exception, OperationPhase]] = {}
+                    unit_failures_by_index: dict[int, tuple[Exception, OperationPhaseKind]] = {}
                     is_operation_cancelled = False
                     try:
                         created_asset_count += _publish_image_batch(
@@ -378,7 +378,7 @@ def _run_import_operation(
                             media_runtime_service, media_operation_id, media_operation_status="cancelled", media_operation_phase="finished"
                         )
                         return
-        media_operation_status: OperationStatus = "completed" if not failed_unit_count else "partial" if created_asset_count else "failed"
+        media_operation_status: OperationStatusKind = "completed" if not failed_unit_count else "partial" if created_asset_count else "failed"
         _finish_import_operation(
             media_runtime_service, media_operation_id, media_operation_status=media_operation_status, media_operation_phase="finished"
         )
@@ -390,7 +390,7 @@ def _record_import_unit_failure(
     import_entry_snapshots: list[_ImportEntrySnapshot],
     raised_operation_error: BaseException,
     *,
-    media_operation_phase: OperationPhase | None = None,
+    media_operation_phase: OperationPhaseKind | None = None,
 ) -> None:
     """Persist retryable failure details for every member of an import unit.
 
@@ -433,8 +433,8 @@ def _finish_import_operation(
     media_runtime_service: MediaLibraryService,
     media_operation_id: int,
     *,
-    media_operation_status: OperationStatus,
-    media_operation_phase: OperationPhase,
+    media_operation_status: OperationStatusKind,
+    media_operation_phase: OperationPhaseKind,
 ) -> None:
     """Finalize an operation receipt and release consumed plans and completed uploads.
 

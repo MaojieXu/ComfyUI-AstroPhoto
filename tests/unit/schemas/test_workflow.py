@@ -7,36 +7,71 @@ from astrophoto.schemas.workflow import Batch, Change, Connect, Node, Update
 
 
 def test_native_zero_is_valid_for_graph_nodes_but_not_canvas_ids():
-    args = {"canvas_id": 1, "node_id": 0}
-    assert Node.model_validate(args).node_id == 0
-    assert Change.model_validate(args).node_id == 0
+    node_validation_arguments = {"canvas_id": 1, "node_id": 0}
+    assert Node.model_validate(node_validation_arguments).node_id == 0
+    assert Change.model_validate(node_validation_arguments).node_id == 0
     assert Connect(canvas_id=1, source_node_id=0, target_node_id=2, source_slot=0, target_slot=0).source_node_id == 0
-    operations = [
+    ordered_batch_operations = [
         {"op": "update_node", "node_id": 0},
         {"op": "connect", "from": [0, 0], "to": ["second", 0]},
         {"op": "delete_node", "node_id": 0},
     ]
-    batch = Batch.model_validate({"canvas_id": 1, "operations": operations})
-    assert batch.model_dump(mode="json", by_alias=True, exclude_unset=True)["operations"] == operations
-    graph = {"version": 0.4, "nodes": [{"id": 0, "type": "Demo", "pos": [1, 2]}], "links": []}
-    assert Update.model_validate({"canvas_id": 1, "workflow": graph}).model_dump(exclude_unset=True)["workflow"] == graph
+    batch_request_model = Batch.model_validate(
+        {"canvas_id": 1, "operations": ordered_batch_operations}
+    )
+    assert batch_request_model.model_dump(
+        mode="json",
+        by_alias=True,
+        exclude_unset=True,
+    )["operations"] == ordered_batch_operations
+    workflow_graph_payload = {
+        "version": 0.4,
+        "nodes": [{"id": 0, "type": "Demo", "pos": [1, 2]}],
+        "links": [],
+    }
+    assert Update.model_validate(
+        {"canvas_id": 1, "workflow": workflow_graph_payload}
+    ).model_dump(exclude_unset=True)["workflow"] == workflow_graph_payload
     with pytest.raises(ValidationError):
         Node(canvas_id=0, node_id=0)
-    for bad in (-1, 2**53, True):
+    for invalid_identifier_value in (-1, 2**53, True):
         with pytest.raises(ValidationError):
-            Node.model_validate({"canvas_id": 1, "node_id": bad})
+            Node.model_validate(
+                {"canvas_id": 1, "node_id": invalid_identifier_value}
+            )
         with pytest.raises(ValidationError):
-            Update.model_validate({"canvas_id": 1, "workflow": {**graph, "nodes": [{"id": bad, "type": "Demo"}]}})
+            Update.model_validate(
+                {
+                    "canvas_id": 1,
+                    "workflow": {
+                        **workflow_graph_payload,
+                        "nodes": [{"id": invalid_identifier_value, "type": "Demo"}],
+                    },
+                }
+            )
 
 
 def test_json_roundtrip_preserves_extensions_and_batch_alias():
-    graph = {"version": 0.4, "nodes": [], "links": [], "extra": {"custom": [True, None]}}
-    update = Update.model_validate({"canvas_id": 7, "workflow": graph})
-    assert update.model_dump(exclude_unset=True)["workflow"] == graph
-    operations = [{"op": "connect", "from": ["first", 0], "to": [2, 1]}]
-    batch = Batch.model_validate({"canvas_id": 7, "operations": operations})
-    assert batch.model_dump(mode="json", by_alias=True)["operations"] == operations
+    workflow_graph_payload = {
+        "version": 0.4,
+        "nodes": [],
+        "links": [],
+        "extra": {"custom": [True, None]},
+    }
+    validated_update_request = Update.model_validate(
+        {"canvas_id": 7, "workflow": workflow_graph_payload}
+    )
+    assert validated_update_request.model_dump(exclude_unset=True)["workflow"] == workflow_graph_payload
+    ordered_batch_operations = [
+        {"op": "connect", "from": ["first", 0], "to": [2, 1]}
+    ]
+    batch_request_model = Batch.model_validate(
+        {"canvas_id": 7, "operations": ordered_batch_operations}
+    )
+    assert batch_request_model.model_dump(mode="json", by_alias=True)["operations"] == ordered_batch_operations
     with pytest.raises(ValidationError):
-        Update.model_validate({"canvas_id": 7, "workflow": graph, "name": "second"})
+        Update.model_validate(
+            {"canvas_id": 7, "workflow": workflow_graph_payload, "name": "second"}
+        )
     with pytest.raises(ValidationError):
         Update.model_validate({"canvas_id": 7, "name": "../other"})

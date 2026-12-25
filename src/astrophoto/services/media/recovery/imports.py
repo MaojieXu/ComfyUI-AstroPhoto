@@ -10,8 +10,8 @@ from ....database.repositories.media_operations import (
     update_media_operation,
     update_media_operation_item,
 )
-from ....domain.equipment import name_key
-from ....domain.operations import OperationStatus
+from ....domain.equipment import normalize_search_name_key
+from ....domain.operations import OperationStatusKind
 from ....storage.media import MediaDirectoryIdentity, MediaFileIdentity, StagedMediaFile
 from ....storage.media import deletions as media_deletion_storage
 from ....storage.media import publication as media_publication_storage
@@ -57,7 +57,7 @@ def _recover_import_operation(media_runtime_service: MediaLibraryService, media_
     recovered_item_indices: list[int] = []
     if bool(operation_receipt_record.get("append")):
         if is_append_committed:
-            operation_status_value: OperationStatus = "completed"
+            operation_status_value: OperationStatusKind = "completed"
         else:
             _recover_append_files(media_runtime_service, media_operation_id, registered_storage_names, operation_item_records)
             operation_status_value = "blocked"
@@ -214,7 +214,7 @@ def _recover_import_unit(
                 database_access_session.scalars(
                     select(MediaAssetRecord).where(
                         MediaAssetRecord.asset_media_type == asset_media_type,
-                        MediaAssetRecord.asset_name_key == name_key(media_asset_name),
+                        MediaAssetRecord.asset_name_key == normalize_search_name_key(media_asset_name),
                     )
                 )
             )

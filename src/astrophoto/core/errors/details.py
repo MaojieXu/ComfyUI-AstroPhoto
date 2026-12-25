@@ -11,6 +11,7 @@ from .exceptions import AstroPhotoError, OperationFailureEvidence
 
 _PUBLIC_TOKEN_PATTERN = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 _DIAGNOSTIC_LABEL_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_MAX_PUBLIC_SESSION_CANDIDATE_COUNT = 10
 
 
 def build_validation_failure(
@@ -37,7 +38,10 @@ def build_validation_failure(
         if (
             isinstance(related_field_names, tuple)
             and len(related_field_names) == 2
-            and all(isinstance(k, str) and k in validation_input_model.model_fields for k in related_field_names)
+            and all(
+                isinstance(related_field_name, str) and related_field_name in validation_input_model.model_fields
+                for related_field_name in related_field_names
+            )
         ):
             public_error_details["related_fields"] = related_field_names
     return AstroPhotoError(
@@ -65,8 +69,8 @@ def filter_public_token(diagnostic_field_value: object) -> str | None:
     )
 
 
-def _project_public_reference(public_error_details: Mapping[str, object]) -> dict[str, object]:
-    """Project a reference onto its safe public fields.
+def _project_write_lookup_reference(public_error_details: Mapping[str, object]) -> dict[str, object]:
+    """Expose only identifiers that let a caller reconcile an unconfirmed write.
 
     Args:
         public_error_details: Candidate details containing reference identifiers to filter.
@@ -93,28 +97,28 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
         public_field_names: Field names approved by the public request contract.
     """
     public_error_details = application_input_error.details or {}
-    validation_reason_code = public_error_details.get("reason")
-    if application_input_error.code == ApplicationErrorCode.ASSET_FILE_UNAVAILABLE and validation_reason_code in (
+    error_detail_reason = public_error_details.get("reason")
+    if application_input_error.code == ApplicationErrorCode.ASSET_FILE_UNAVAILABLE and error_detail_reason in (
         "missing",
         "unavailable",
         "changed",
     ):
         unavailable_file_id = public_error_details.get("file_id")
         if type(unavailable_file_id) is int and unavailable_file_id > 0:
-            return {"reason": validation_reason_code, "file_id": unavailable_file_id}
+            return {"reason": error_detail_reason, "file_id": unavailable_file_id}
     if (
         application_input_error.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
-        and isinstance(validation_reason_code, str)
-        and validation_reason_code in _EQUIPMENT_CONFLICT_REASONS
+        and isinstance(error_detail_reason, str)
+        and error_detail_reason in _EQUIPMENT_CONFLICT_REASONS
     ):
-        return {"reason": validation_reason_code}
-    if application_input_error.code == ApplicationErrorCode.REVISION_CONFLICT and validation_reason_code in (
+        return {"reason": error_detail_reason}
+    if application_input_error.code == ApplicationErrorCode.REVISION_CONFLICT and error_detail_reason in (
         "save_as_required",
         "import_settings_changed",
     ):
-        return {"reason": validation_reason_code}
+        return {"reason": error_detail_reason}
     if application_input_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
-        return _project_public_reference(public_error_details)
+        return _project_write_lookup_reference(public_error_details)
     validation_field_errors = public_error_details.get("fields")
     if application_input_error.code.public_error_category == ApplicationErrorCategory.VALIDATION and isinstance(
         validation_field_errors, Mapping
@@ -130,17 +134,17 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
             return {"fields": validation_errors_by_field}
     if application_input_error.code == ApplicationErrorCode.INVALID_REQUEST:
         filtered_public_details: dict[str, object] = {}
-        if validation_reason_code == "ambiguous_session" and isinstance(
+        if error_detail_reason == "ambiguous_session" and isinstance(
             observing_session_candidates := public_error_details.get("candidates"), list
         ):
             # Only session selector labels belong in a response. Never pass through raw records.
-            filtered_public_details["reason"] = validation_reason_code
+            filtered_public_details["reason"] = error_detail_reason
             filtered_public_details["candidates"] = [
                 {
                     error_field_name: observing_session_record.get(error_field_name)
                     for error_field_name in ("id", "observing_date", "location")
                 }
-                for observing_session_record in observing_session_candidates[:10]
+                for observing_session_record in observing_session_candidates[:_MAX_PUBLIC_SESSION_CANDIDATE_COUNT]
                 if isinstance(observing_session_record, Mapping)
             ]
         for error_field_name in ("location", "validation_type"):
@@ -152,7 +156,10 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
         if (
             isinstance(related_field_names, tuple)
             and len(related_field_names) == 2
-            and all(isinstance(k, str) and k in public_field_names for k in related_field_names)
+            and all(
+                isinstance(related_field_name, str) and related_field_name in public_field_names
+                for related_field_name in related_field_names
+            )
         ):
             filtered_public_details["related_fields"] = list(related_field_names)
         return filtered_public_details
@@ -183,8 +190,8 @@ def build_public_error(
     if operation_failure_evidence := application_input_error.diagnostic:
         if failure_stage_label := filter_diagnostic_label(operation_failure_evidence.stage):
             public_error_response["stage"] = failure_stage_label
-        if validation_reason_code := filter_diagnostic_label(operation_failure_evidence.reason_code):
-            public_error_response["reason_code"] = validation_reason_code
+        if diagnostic_reason_code := filter_diagnostic_label(operation_failure_evidence.reason_code):
+            public_error_response["reason_code"] = diagnostic_reason_code
         if (
             application_input_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED
             and operation_failure_evidence.reason_code == "receipt_invalid"

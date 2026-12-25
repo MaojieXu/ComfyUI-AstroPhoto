@@ -1,0 +1,23 @@
+{
+  "title": "Unsharp Mask",
+  "description": "Sharpen spatial detail with an unsharp mask.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "radius": {
+      "label": "Radius",
+      "summary": "Gaussian blur radius in full-resolution pixels.",
+      "description": "Gaussian blur radius in full-resolution pixels."
+    },
+    "amount": {
+      "label": "Amount",
+      "summary": "Scale the detail added back to the input image.",
+      "description": "Scale the detail added back to the input image."
+    }
+  },
+  "category": "Detail"
+}

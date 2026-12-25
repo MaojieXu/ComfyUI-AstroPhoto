@@ -7,10 +7,11 @@ import pytest
 from astropy.io import fits
 from tests.support.temp_roots import local_appdata_root
 
-from astrophoto.app import Application
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
-from astrophoto.host.nodes.views import view_schema
+from astrophoto.host.nodes.localization import build_node_locale_entry
+from astrophoto.host.nodes.views import build_view_schema
 from astrophoto.nodes import register
 from astrophoto.services import LibraryServiceRegistry
 from astrophoto.services.media.receipts import read_import_receipt
@@ -45,10 +46,20 @@ def test_core_resource_registration_contract():
         )
         == expected
     )
-    assert view_schema(entries[2])["dynamicInputs"] == ["files", "folders"]
-    assert view_schema(entries[4])["controls"] == [{"id": "selection", "kind": "members", "relativeTo": "folder_path"}]
-    assert view_schema(entries[4])["viewers"][0]["compareInputs"] is False
-    assert [entry.locale()["display_name"] for entry in entries] == [
+    assert build_view_schema(entries[2])["dynamicInputs"] == ["files", "folders"]
+    selection_control_record = build_view_schema(entries[4])["controls"][0]
+    assert {
+        control_field_name: control_field_value
+        for control_field_name, control_field_value in selection_control_record.items()
+        if control_field_name != "help"
+    } == {
+        "id": "selection",
+        "kind": "members",
+        "relativeTo": "folder_path",
+    }
+    assert selection_control_record["help"]["summary"] == {"en": "Select files", "zh": "选择文件"}
+    assert build_view_schema(entries[4])["viewers"][0]["compareInputs"] is False
+    assert [build_node_locale_entry(entry)["display_name"] for entry in entries] == [
         "导入文件",
         "导入文件夹",
         "汇集文件",
@@ -62,12 +73,12 @@ def test_core_resource_registration_contract():
 
 def _app(data_home):
     """Build an isolated application for the real resource declarations."""
-    app = Application[LibraryServiceRegistry](
+    app = AstroPhotoApplication[LibraryServiceRegistry](
         RuntimeAppSettings(
             data_home=data_home,
             runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0)),
         ),
-        trusted_local=True,
+        is_trusted_local_host=True,
     )
     app.node_types = frozenset(entry.node.node_id for entry in entries)
     return app
@@ -91,7 +102,7 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
     async def exercise():
         """Import source files and verify the sequence after reopening the library."""
         app = _app(data_home)
-        await app.start()
+        await app.start_application_lifecycle()
         try:
             with app.storage.acquire_library_service_binding() as binding:
                 media = binding.active_library_services.library_media_runtime
@@ -139,10 +150,10 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
                     pytest.fail("Core folder import did not complete")
                 asset_id = outcome.created[0].asset_id
         finally:
-            await app.close()
+            await app.close_application_lifecycle()
 
         reopened = _app(data_home)
-        await reopened.start()
+        await reopened.start_application_lifecycle()
         try:
             with reopened.storage.acquire_library_service_binding() as binding:
                 media = binding.active_library_services.library_media_runtime
@@ -152,6 +163,6 @@ def test_core_resources_import_folder_sequence_and_reopen(isolated_root):
                 assert [member.member_display_filename for member in members] == ["A.fits", "B.fits"]
                 assert [int(fits.getdata(member.node_result_reference.read_verified_source_path())[0, 0]) for member in members] == [11, 29]
         finally:
-            await reopened.close()
+            await reopened.close_application_lifecycle()
 
     asyncio.run(exercise())

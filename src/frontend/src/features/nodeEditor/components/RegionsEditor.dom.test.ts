@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import type {
   Field, Picture, RegionReport, Size, ViewerActions, ViewState,
 } from '@/contracts/nodeEditor'
+import { createFrontendI18n } from '@/i18n'
 import NodeView from '../NodeView.vue'
 import { autoGrid, REGION_SIDE, type Region } from '../model/regions'
 import ParameterControl from './ParameterControl.vue'
@@ -87,6 +88,7 @@ function setup(options: {
   const regionField = field(options.value)
   const wrapper = mount(RegionsEditor, {
     attachTo: document.body,
+    global: { plugins: [createFrontendI18n('en')] },
     props: {
       field: regionField,
       picture: picture(options.size),
@@ -623,7 +625,7 @@ describe('NodeView region bindings', () => {
     }
     const wrapper = mount(NodeView, {
       // happy-dom has no Float16 canvas. The browser suite verifies the real pixel renderer.
-      global: { stubs: { teleport: true, PixelCanvas: true } },
+      global: { plugins: [createFrontendI18n('en')], stubs: { teleport: true, PixelCanvas: true } },
       attachTo: document.body,
       props: {
         title: 'Test', zh: false, disabled: false, subgraph: false,

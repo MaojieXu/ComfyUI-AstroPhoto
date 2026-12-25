@@ -2,19 +2,31 @@
 
 from pathlib import Path
 
-from astrophoto.nodes import Input, NodeDefinition, Output, Parameter, Preview, Text
+from astrophoto.nodes import Input, NodeDefinition, Output, Parameter, Preview, load_i18n
 
-file_path = Output.image("file_path", label=Text("Selected file", "文件路径"))
-folder = Input[tuple[Path, ...]]("folder_path", "folder", Text("Input folder", "输入目录"))
+node_locale_catalog = load_i18n(__file__)
+
+file_path = Output.image("file_path", label=node_locale_catalog.outputs.file_path)
+folder = Input[tuple[Path, ...]]("folder_path", "folder", node_locale_catalog.inputs.folder_path)
 
 NODE = NodeDefinition(
     "AstroPhotoExtractFile",
-    Text("Extract File", "提取单图"),
+    node_locale_catalog.title,
     (file_path,),
     None,
-    Text("Reference one selected file from the input folder.", "引用输入目录中所选的一张图。"),
+    node_locale_catalog.description,
     inputs=(folder,),
-    parameters=(Parameter("selection", Text("Select file", "选择文件"), "", relative_to=folder, resource="member"),),
+    parameters=(
+        Parameter(
+            "selection",
+            node_locale_catalog.parameters.selection.label,
+            "",
+            relative_to=folder,
+            resource="member",
+            summary=node_locale_catalog.parameters.selection.summary,
+            description=node_locale_catalog.parameters.selection.description,
+        ),
+    ),
     components=(Preview(file_path),),
     resource="extract",
 )

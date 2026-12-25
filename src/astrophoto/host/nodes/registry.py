@@ -2,48 +2,87 @@
 
 from comfy_api.latest import io
 
-from ...app import Application
+from ...app import AstroPhotoApplication
 from ...nodes import SoftwareBundle, register
-from .factory import build_node
-from .preview import preview_target
+from .factory import build_host_node_adapter
+from .preview import build_preview_target_node
 
 
-def load_nodes(
-    app: Application[object],
+def load_host_node_types(
+    bound_application_instance: AstroPhotoApplication[object],
     *,
-    core_bundle: SoftwareBundle | None = None,
-    installed_bundles: tuple[SoftwareBundle, ...] | None = None,
+    core_node_bundle: SoftwareBundle | None = None,
+    installed_software_bundles: tuple[SoftwareBundle, ...] | None = None,
 ) -> tuple[type[io.ComfyNode], ...]:
-    """Assemble public software and trusted resources, or the isolated IMAGE catalog."""
-    if app.image_demo:
+    """Assemble public software and trusted resources, or the isolated IMAGE catalog.
+
+    Args:
+        bound_application_instance: Application receiving the declared node types.
+        core_node_bundle: Core software bundle included on trusted hosts.
+        installed_software_bundles: Installed software bundles for non-demo hosts.
+
+    Returns:
+        Native ComfyUI node classes enabled for the current host.
+    """
+    if bound_application_instance.is_image_demo_enabled:
         from astrophoto_software.image_demo import image_bundles
 
-        source, siril = image_bundles()
-        entries = register(source, siril)
-        app.software.register_software_bundles((siril,), entries)
-        if not app.software.is_software_enabled(siril):
-            app.node_types = frozenset()
+        source_software_bundle, siril_external_bundle = image_bundles()
+        registered_node_entries = register(source_software_bundle, siril_external_bundle)
+        bound_application_instance.software_registry_service.register_software_bundles(
+            (siril_external_bundle,),
+            registered_node_entries,
+        )
+        if not bound_application_instance.software_registry_service.is_software_enabled(
+            siril_external_bundle
+        ):
+            bound_application_instance.registered_node_types = frozenset()
             return ()
-        app.node_types = frozenset(entry.node.node_id for entry in entries)
-        return (*(build_node(app, entry) for entry in entries), preview_target(app))
+        bound_application_instance.registered_node_types = frozenset(
+            registered_node_entry.node.node_id for registered_node_entry in registered_node_entries
+        )
+        return (
+            *(
+                build_host_node_adapter(bound_application_instance, registered_node_entry)
+                for registered_node_entry in registered_node_entries
+            ),
+            build_preview_target_node(bound_application_instance),
+        )
 
-    if core_bundle is None:
+    if core_node_bundle is None:
         from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
 
-        core_bundle = core_nodes
-    if installed_bundles is None:
+        core_node_bundle = core_nodes
+    if installed_software_bundles is None:
         from astrophoto_software.registry import installed_bundles as load_installed_bundles
 
-        installed_bundles = load_installed_bundles()
+        installed_software_bundles = load_installed_bundles()
 
-    bundles = (core_bundle, *installed_bundles) if app.runtime.trusted_local else installed_bundles
-    catalog = register(*bundles)
-    core = tuple(entry for entry in catalog if entry.bundle is core_bundle)
-    entries = tuple(entry for entry in catalog if entry.bundle is not core_bundle)
-    nodes = [build_node(app, entry) for entry in core]
-    if core:
-        nodes.append(preview_target())
-    app.software.register_software_bundles(installed_bundles, entries)
-    nodes.extend(build_node(app, entry) for entry in entries)
-    app.node_types = frozenset(entry.node.node_id for entry in catalog)
-    return tuple(nodes)
+    configured_software_bundles = (
+        (core_node_bundle, *installed_software_bundles)
+        if bound_application_instance.application_runtime_context.is_trusted_local_host
+        else installed_software_bundles
+    )
+    registered_node_catalog = register(*configured_software_bundles)
+    core_node_entries = tuple(
+        registered_node_entry for registered_node_entry in registered_node_catalog if registered_node_entry.bundle is core_node_bundle
+    )
+    installed_node_entries = tuple(
+        registered_node_entry for registered_node_entry in registered_node_catalog if registered_node_entry.bundle is not core_node_bundle
+    )
+    host_node_classes = [
+        build_host_node_adapter(bound_application_instance, registered_node_entry) for registered_node_entry in core_node_entries
+    ]
+    if core_node_entries:
+        host_node_classes.append(build_preview_target_node())
+    bound_application_instance.software_registry_service.register_software_bundles(
+        installed_software_bundles,
+        installed_node_entries,
+    )
+    host_node_classes.extend(
+        build_host_node_adapter(bound_application_instance, registered_node_entry) for registered_node_entry in installed_node_entries
+    )
+    bound_application_instance.registered_node_types = frozenset(
+        registered_node_entry.node.node_id for registered_node_entry in registered_node_catalog
+    )
+    return tuple(host_node_classes)

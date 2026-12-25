@@ -11,40 +11,39 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Slider,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 RED_GAIN = Parameter.float(
     "red_gain",
-    label=Text("Red Gain", "红增益"),
+    localized_help_record=node_locale_catalog.parameters.red_gain,
     default=1.0,
     min=0.0,
     max=4.0,
     step=0.01,
-    description=Text("Scale the red channel without clipping.", "缩放红色通道，不截断。"),
 )
 GREEN_GAIN = Parameter.float(
     "green_gain",
-    label=Text("Green Gain", "绿增益"),
+    localized_help_record=node_locale_catalog.parameters.green_gain,
     default=1.0,
     min=0.0,
     max=4.0,
     step=0.01,
-    description=Text("Scale the green channel without clipping.", "缩放绿色通道，不截断。"),
 )
 BLUE_GAIN = Parameter.float(
     "blue_gain",
-    label=Text("Blue Gain", "蓝增益"),
+    localized_help_record=node_locale_catalog.parameters.blue_gain,
     default=1.0,
     min=0.0,
     max=4.0,
     step=0.01,
-    description=Text("Scale the blue channel without clipping.", "缩放蓝色通道，不截断。"),
 )
 VIEW = Preview(IMAGE, RESULT, default=RESULT)
 
@@ -71,12 +70,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoRGBGain",
-    title=Text("RGB Gain", "RGB 增益"),
-    category=Text("Color Calibration", "色彩校正"),
-    description=Text(
-        "Multiply red, green, and blue channels by independent gains.",
-        "分别按增益缩放红、绿、蓝通道。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(RED_GAIN, GREEN_GAIN, BLUE_GAIN),

@@ -34,7 +34,7 @@
 1. `source` 为回执指定的精确引用，序列端口的成员后缀从 0 起。可选 `baseline` 同形且必须同画布。检查器默认各用自身曲线，选择统一拉伸时才传入基准，通道兼容时共用基准曲线。MCP 的 `compare_preview` 默认 `stretch_scope="independent"`，用 `"shared"` 显式选择前图曲线。引用过期或不存在返回 404，前端提示刷新。
 2. `mode` 取 none、normal 或 strong，分别为线性、常规和可能裁切高光的背景诊断拉伸。`linked` 控制通道联动。试算和正式运行使用上游完整像素。可选 `viewport` 仅控制 IMAGE 矩阵的展示。省略返回完整图像，`[宽, 高]` 按比例缩至指定边界内，不放大。先按全图曲线映射，再用 BOX 重采样。`[x, y, 宽, 高]` 从左上角零起点按所在层像素取矩形，宽高为正且不得越界。矩形可传 `level` 0～6，默认 0 为原图，各边除以 2 的 level 次方后向上取整。第 0 层单像素请求另返回 `X-AstroPhoto-Sample`，逗号分隔的原始 Float32 值。FITS 文件仍返回全尺寸，不支持矩形请求。
 3. 响应为 `application/octet-stream`，从左上角逐行紧密排列灰度或交错 RGB。`X-AstroPhoto-` 前缀下的 `Width`、`Height` 是本次返回尺寸，`Original-Width`、`Original-Height` 始终为原图尺寸。`Channels` 为 1 或 3。`Pixel-Format` 为矩阵 `uint8` 或文件 `uint16le`。`Independent` 为 1 表示独立拉伸，`Placement` 为相对输入原图的放置区域，和请求的视口分开。素材预览与 MCP 观察接口保持原参数。
-4. `astrophoto_result` 由 V3 节点交付，包含当前画布、节点、类型、代次、种类、试算标记、端口、参数与直接上游引用。每个序列端口记录成员总数，单帧试算另记原始帧号。临时预览目标仅回传代次，取图不依赖 History 内嵌图片。
+4. `astrophoto_result` 由 V3 节点交付，包含当前画布、节点、类型、代次、种类、试算标记、端口、参数与直接上游引用。[宿主节点回执](../../src/astrophoto/host/nodes/views.py)中的 `node_id` 保留 ComfyUI 执行节点 ID（子图路径可含冒号）；节点结果存储与 HTTP 缓存引用使用点号分隔的 ID。每个序列端口记录成员总数，单帧试算另记原始帧号；目录或序列的首成员为 `.ser` 时，对应端口不可预览。临时预览目标仅回传代次，取图不依赖 History 内嵌图片。
 
 ## 画布缓存目录
 

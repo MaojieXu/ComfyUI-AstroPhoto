@@ -2,7 +2,7 @@
 
 import pytest
 from PIL import Image
-from tests.support.media import create_asset_file, uploaded
+from tests.support.media import create_asset_file, prepare_uploaded_media_input
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.media import MediaImportInput
@@ -102,7 +102,7 @@ def test_library_reuses_registered_fields_but_checks_physical_identity(media_run
 
 def test_replaced_upload_is_neither_admitted_nor_removed(media_runtime_factory, fixture_fits_probe):
     media_runtime_service, _ = media_runtime_factory()
-    media_import_input = uploaded(media_runtime_service, 1)
+    media_import_input = prepare_uploaded_media_input(media_runtime_service, 1)
     import_preview_plan = build_import_preview(media_runtime_service, media_import_input)
     uploaded_file_identifier = media_import_input.source.items[0].upload_id
     media_file_path = resolve_upload_path(media_runtime_service.managed_media_paths, uploaded_file_identifier)

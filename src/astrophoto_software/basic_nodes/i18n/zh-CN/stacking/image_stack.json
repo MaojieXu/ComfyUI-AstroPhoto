@@ -1,0 +1,28 @@
+{
+  "title": "图像叠加",
+  "description": "使用均值、中位数或 Sigma 剔除均值叠加已对齐帧，并忽略无效像素。",
+  "inputs": {
+    "frames": "序列"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "method": {
+      "label": "叠加方法",
+      "summary": "按所选方法合并每个像素的有限有效样本。",
+      "description": "按所选方法合并每个像素的有限有效样本。",
+      "options": {
+        "mean": "均值",
+        "median": "中位数",
+        "sigma_clipped_mean": "Sigma 剔除均值"
+      }
+    },
+    "sigma": {
+      "label": "Sigma 阈值",
+      "summary": "以稳健标准差为单位的对称剔除阈值。",
+      "description": "以稳健标准差为单位的对称剔除阈值。"
+    }
+  },
+  "category": "配准与叠加"
+}

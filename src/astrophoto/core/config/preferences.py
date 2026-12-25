@@ -8,7 +8,7 @@ from typing import ClassVar, Self
 
 from pydantic import Field, SerializerFunctionWrapHandler, ValidationInfo, field_serializer, field_validator
 
-from ..constants import DEFAULT_MCP_PORT
+from ..constants import DEFAULT_MCP_PORT, MAX_MCP_PORT_NUMBER
 from .system import RuntimeMediaLimits, RuntimeMediaSettings, RuntimeSettingsBase
 
 
@@ -136,21 +136,21 @@ class RuntimeApplicationPreferences(RuntimeSettingsBase):
 
     @field_validator("data_home")
     @classmethod
-    def validate_library_directory_name(cls, library_directory_name: str) -> str:
+    def validate_library_directory_path(cls, library_directory_path: str) -> str:
         """Check the saved path without resolving it relative to the host.
 
         Args:
-            library_directory_name: Directory stored as TOML text.
+            library_directory_path: Directory stored as TOML text.
         """
-        validate_runtime_home_path(Path(library_directory_name))
-        return library_directory_name
+        validate_runtime_home_path(Path(library_directory_path))
+        return library_directory_path
 
 
 class RuntimeMcpPreferences(RuntimeSettingsBase):
     """User-selected listener port."""
 
     port: int = Field(
-        default=DEFAULT_MCP_PORT, ge=1, le=65535, description="Local MCP port after restart (1 to 65535, distinct from HTTP)."
+        default=DEFAULT_MCP_PORT, ge=1, le=MAX_MCP_PORT_NUMBER, description="Local MCP port after restart (1 to 65535, distinct from HTTP)."
     )
 
 
@@ -167,7 +167,7 @@ class RuntimePreferenceSettings(RuntimePreviewPreferences, RuntimeMediaPreferenc
     mcp_port: int = Field(
         default=DEFAULT_MCP_PORT,
         ge=1,
-        le=65535,
+        le=MAX_MCP_PORT_NUMBER,
         description=RuntimeMcpPreferences.model_fields["port"].description,
     )
 
@@ -201,7 +201,7 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
 
     @property
     def saved_preference_values(self) -> RuntimePreferenceSettings:
-        """Flatten already validated sections only for the environment API."""
+        """Flatten saved sections for startup overrides and the environment API without applying overrides."""
         return RuntimePreferenceSettings.model_construct(
             **self.application.model_dump(), **self.preview.model_dump(), **self.media.model_dump(), mcp_port=self.mcp.port
         )
@@ -226,7 +226,7 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
         """Fill the selected library and installed bundle defaults without running detection.
 
         Args:
-            configuration_root_directory: Settings directory used for the selected library.
+            configuration_root_directory: Default library only when the document omits data_home.
             software_bundle_preferences_by_identifier: Installed defaults keyed by bundle identifier.
         """
         completed_application_preferences = self.application

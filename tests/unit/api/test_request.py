@@ -1,55 +1,108 @@
+"""Check detached HTTP request parsing and bounded JSON body decoding."""
+
 import pytest
 
-from astrophoto.api.request import RequestData, decode_body
+from astrophoto.api.request import HttpRequestData, decode_json_body
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.schemas.common import IdPath, InputModel, QueryModel
+from astrophoto.schemas.schema_models import IdPath, InputModel, QueryModel
 
 
-class Body(InputModel):
-    value: int
+class SampleRequestInput(InputModel):
+    """Declare one test JSON body field with a strict integer type."""
+
+    sample_integer_value: int
 
 
-class Query(QueryModel):
-    limit: int
+class SampleQueryModel(QueryModel):
+    """Declare one test query field with a strict integer type."""
 
-
-@pytest.mark.parametrize(("payload", "reason"), [(b"[1]", "object_required"), (b'{"a":1e999}', "invalid_json"), (b"\xff", "invalid_json")])
-def test_invalid_json(payload, reason):
-    with pytest.raises(AstroPhotoError) as caught:
-        decode_body(payload, required=True)
-    assert caught.value.details == {"location": "body", "validation_type": reason}
-
-
-def test_empty_body_is_distinct_from_an_explicit_object():
-    assert decode_body(b"", required=False) == decode_body(b"{}", required=True) == {}
-    with pytest.raises(AstroPhotoError):
-        decode_body(b" ", required=True)
-
-
-def test_path_and_query_conversion_do_not_relax_json_types():
-    key = "12"
-    data = RequestData({"id": key}, (("limit", "3"),), b'{"value":2}')
-    parsed = data.parse(path_model=IdPath, query_model=Query, body_model=Body, required=True, agent=False)
-    assert (parsed.path.id, parsed.query.limit, parsed.body.value) == (12, 3, 2)
-    with pytest.raises(AstroPhotoError) as caught:
-        RequestData(data.path, data.query, b'{"value":true}').parse(
-            path_model=IdPath, query_model=Query, body_model=Body, required=True, agent=False
-        )
-    assert caught.value.details["field"] == "value"
+    query_page_count: int
 
 
 @pytest.mark.parametrize(
-    "location,data",
+    ("encoded_json_payload", "expected_validation_reason"),
+    [(b"[1]", "object_required"), (b'{"a":1e999}', "invalid_json"), (b"\xff", "invalid_json")],
+)
+def test_invalid_json_payload_reports_safe_reason(encoded_json_payload, expected_validation_reason):
+    """Map malformed JSON bodies to safe public validation reasons."""
+    with pytest.raises(AstroPhotoError) as validation_failure_error:
+        decode_json_body(encoded_json_payload, is_body_required=True)
+    assert validation_failure_error.value.details == {
+        "location": "body",
+        "validation_type": expected_validation_reason,
+    }
+
+
+def test_empty_body_is_distinct_from_an_explicit_object():
+    """Treat optional empty bodies separately from explicit empty objects."""
+    assert decode_json_body(b"", is_body_required=False) == decode_json_body(b"{}", is_body_required=True) == {}
+    with pytest.raises(AstroPhotoError):
+        decode_json_body(b" ", is_body_required=True)
+
+
+def test_path_and_query_conversion_do_not_relax_json_types():
+    """Keep strict JSON types after converting path and query text to integers."""
+    identifying_number_text = "12"
+    raw_http_request_data = HttpRequestData(
+        {"id": identifying_number_text},
+        (("query_page_count", "3"),),
+        b'{"sample_integer_value":2}',
+    )
+    validated_http_input = raw_http_request_data.parse_request_input(
+        path_input_model=IdPath,
+        query_input_model=SampleQueryModel,
+        body_input_model=SampleRequestInput,
+        is_body_required=True,
+    )
+    assert (
+        validated_http_input.validated_path_input.id,
+        validated_http_input.validated_query_input.query_page_count,
+        validated_http_input.validated_body_input.sample_integer_value,
+    ) == (12, 3, 2)
+    with pytest.raises(AstroPhotoError) as validation_failure_error:
+        HttpRequestData(
+            raw_http_request_data.raw_path_values,
+            raw_http_request_data.raw_query_parameters,
+            b'{"sample_integer_value":true}',
+        ).parse_request_input(
+            path_input_model=IdPath,
+            query_input_model=SampleQueryModel,
+            body_input_model=SampleRequestInput,
+            is_body_required=True,
+        )
+    assert validation_failure_error.value.details["field"] == "sample_integer_value"
+
+
+@pytest.mark.parametrize(
+    "expected_location_name,raw_http_request_data",
     [
-        ("query", RequestData({}, (("limit", "1"), ("limit", "2")), b"{}")),
-        ("path", RequestData({"id": "not-an-id"}, (), b"{}")),
-        ("body", RequestData({}, (), b'{"value":1,"secret_key":0}')),
+        (
+            "query",
+            HttpRequestData(
+                {},
+                (("query_page_count", "1"), ("query_page_count", "2")),
+                b"{}",
+            ),
+        ),
+        ("path", HttpRequestData({"id": "not-an-id"}, (), b"{}")),
+        (
+            "body",
+            HttpRequestData(
+                {},
+                (),
+                b'{"sample_integer_value":1,"secret_key":0}',
+            ),
+        ),
     ],
 )
-def test_invalid_fields_exclude_user_input(location, data):
-    with pytest.raises(AstroPhotoError) as caught:
-        data.parse(
-            path_model=IdPath if data.path else None, query_model=Query if data.query else None, body_model=Body, required=True, agent=True
+def test_invalid_fields_exclude_user_input(expected_location_name, raw_http_request_data):
+    """Report only public validation locations and field names, never raw inputs."""
+    with pytest.raises(AstroPhotoError) as validation_failure_error:
+        raw_http_request_data.parse_request_input(
+            path_input_model=(IdPath if raw_http_request_data.raw_path_values else None),
+            query_input_model=(SampleQueryModel if raw_http_request_data.raw_query_parameters else None),
+            body_input_model=SampleRequestInput,
+            is_body_required=True,
         )
-    assert caught.value.details["location"] == location
-    assert "secret_key" not in str(caught.value.details)
+    assert validation_failure_error.value.details["location"] == expected_location_name
+    assert "secret_key" not in str(validation_failure_error.value.details)

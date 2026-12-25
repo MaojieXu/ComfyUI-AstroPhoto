@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.models import EquipmentProfileRecord, EquipmentSetupRecord
-from ...domain.equipment import name_key
+from ...domain.equipment import normalize_search_name_key
 
 
 def load_required_profile[TProfileRecord: (EquipmentProfileRecord, EquipmentSetupRecord)](
@@ -32,7 +32,7 @@ def load_required_profile[TProfileRecord: (EquipmentProfileRecord, EquipmentSetu
         database_read_session.get(profile_model_type, profile_lookup_identifier)
         if isinstance(profile_lookup_identifier, int)
         else database_read_session.scalar(
-            select(profile_model_type).where(profile_model_type.equipment_name_key == name_key(profile_lookup_identifier))
+            select(profile_model_type).where(profile_model_type.equipment_name_key == normalize_search_name_key(profile_lookup_identifier))
         )
     )
     if equipment_profile_record is None:

@@ -13,7 +13,7 @@ from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.database.models.equipment import EquipmentProfileRecord
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 from astrophoto.schemas.assets import AssetPatch, AssetQuery
 from astrophoto.services.assets.service import AssetLibraryService
 from astrophoto.services.assets.tokens import AssetTokenManager
@@ -52,13 +52,13 @@ def test_camera_filter_returns_only_assets_with_selected_camera(isolated_transac
     with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
         first_camera_record = EquipmentProfileRecord(
             equipment_profile_name="Camera A",
-            equipment_name_key=name_key("Camera A"),
+            equipment_name_key=normalize_search_name_key("Camera A"),
             equipment_profile_equipment_type="camera",
             equipment_profile_product_name="Model",
         )
         second_camera_record = EquipmentProfileRecord(
             equipment_profile_name="Camera B",
-            equipment_name_key=name_key("Camera B"),
+            equipment_name_key=normalize_search_name_key("Camera B"),
             equipment_profile_equipment_type="camera",
             equipment_profile_product_name="Model",
         )
@@ -133,7 +133,7 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
                 asset_media_type="image",
                 media_asset_origin="imported",
                 media_asset_name="Concurrent",
-                asset_name_key=name_key("Concurrent"),
+                asset_name_key=normalize_search_name_key("Concurrent"),
                 media_asset_role="capture",
                 asset_frame_type="light",
                 is_asset_calibrated=False,

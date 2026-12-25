@@ -10,37 +10,31 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Slider,
-    Text,
+    load_i18n,
 )
 
 from ...adapter.arguments import ranged_number
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 MIN_SIGMA = 0.01
 SIGMA = Parameter.float(
     "sigma",
-    label=Text("Sigma", "高斯标准差"),
+    localized_help_record=node_locale_catalog.parameters.sigma,
     default=1.0,
     min=MIN_SIGMA,
     step=0.1,
-    description=Text(
-        "Gaussian blur standard deviation in full-resolution pixels.",
-        "以全分辨率像素为单位的高斯模糊标准差。",
-    ),
 )
 AMOUNT = Parameter.float(
     "amount",
-    label=Text("Amount", "强度"),
+    localized_help_record=node_locale_catalog.parameters.amount,
     default=0.5,
     min=0.0,
     max=5.0,
     step=0.05,
-    description=Text(
-        "Strength of the detail added back to the input image.",
-        "叠加回输入图像的细节强度。",
-    ),
 )
 
 
@@ -62,12 +56,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSirilUnsharpMask",
-    title=Text("Unsharp Mask", "反锐化掩模"),
-    category=Text("Detail", "细节处理"),
-    description=Text(
-        "Sharpen images with the formula input + amount * (input - blurred), using a Gaussian blur measured in full-resolution pixels.",
-        "使用公式 input + amount * (input - blurred) 锐化图像，其中高斯模糊的 Sigma 以全分辨率像素为单位。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(SIGMA, AMOUNT),

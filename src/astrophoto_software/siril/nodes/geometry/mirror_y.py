@@ -7,11 +7,13 @@ from astrophoto.nodes import (
     NodeDefinition,
     Output,
     Preview,
-    Text,
+    load_i18n,
 )
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 
 def execute(ctx: NodeContext) -> None:
@@ -25,12 +27,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSirilMirrorY",
-    title=Text("Vertical Axis Mirror", "垂直轴翻转"),
-    category=Text("Geometry", "几何处理"),
-    description=Text(
-        "Flip FITS images about the vertical axis with Siril, mirroring left and right.",
-        "使用 Siril 沿垂直轴翻转 FITS 图像，即左右镜像。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(),

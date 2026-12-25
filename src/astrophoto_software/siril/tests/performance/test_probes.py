@@ -1,5 +1,6 @@
 """Isolated tests for the Siril performance probes and reports."""
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -8,8 +9,11 @@ from typing import Any
 import imagecodecs
 import numpy as np
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 from astropy.io import fits
 
+from astrophoto.api.router import NativeHttpResponse
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.services.nodes.results import AuthorizedSourceFile, NodeResultStore
 from astrophoto.storage.media.reading import read_source_fingerprint
@@ -224,7 +228,32 @@ def test_comparison_presenters_keep_full_dimensions(tmp_path: Path, monkeypatch:
     assert matrix_frame.mime == "application/octet-stream"
     assert len(matrix_frame.data) == 16 + 4 * 32 * 24
     assert not independent_matrix
-    response = comparison_hooks.comparison_response(matrix_frame, {})
-    assert response.headers["X-AstroPhoto-Width"] == "32"
-    assert response.headers["X-AstroPhoto-Height"] == "24"
-    assert response.body == matrix_frame.data
+
+    async def verify_matrix_response():
+        """Stream the comparison matrix through the real native response boundary."""
+        comparison_test_application = web.Application()
+
+        async def send_matrix_response(incoming_http_request):
+            """Serve one matrix payload with correlation and legacy metadata headers."""
+            return await comparison_hooks.comparison_response(
+                incoming_http_request,
+                NativeHttpResponse({"X-Request-ID": "probe-request"}),
+                matrix_frame,
+                {
+                    "X-AstroPhoto-Pixel-Format": "uint16le",
+                    "X-Probe-Header": "present",
+                },
+            )
+
+        comparison_test_application.router.add_get("/matrix", send_matrix_response)
+        async with TestClient(TestServer(comparison_test_application)) as http_test_client:
+            matrix_http_response = await http_test_client.get("/matrix")
+            assert matrix_http_response.status == 200
+            assert matrix_http_response.headers["X-Request-ID"] == "probe-request"
+            assert matrix_http_response.headers["X-AstroPhoto-Width"] == "32"
+            assert matrix_http_response.headers["X-AstroPhoto-Height"] == "24"
+            assert matrix_http_response.headers["X-Probe-Header"] == "present"
+            assert "X-AstroPhoto-Pixel-Format" not in matrix_http_response.headers
+            assert await matrix_http_response.read() == matrix_frame.data
+
+    asyncio.run(verify_matrix_response())

@@ -1,248 +1,633 @@
+"""Check status snapshots, storage health, permissions, and MCP controls."""
+
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from filelock import FileLock
-from tests.support.http import client_for
-from tests.support.probe import Probe, Record
+from tests.support.http import create_route_test_client
+from tests.support.probe import IsolatedProbeService, ProbeRecordOutput
 
-from astrophoto.api.dependencies import Scope
-from astrophoto.api.middleware.security import INSTANCE_HEADER, RUNTIME_HEADER, AccessPolicy, BrowserTarget
-from astrophoto.api.router import BASE, JsonRoute
-from astrophoto.api.routes.status import mcp_routes, snapshot, status_route
-from astrophoto.app import Application
+from astrophoto.api.dependencies import RequestStorageScope
+from astrophoto.api.middleware.security import (
+    INSTANCE_IDENTIFIER_HEADER,
+    RUNTIME_IDENTIFIER_HEADER,
+    BrowserTargetKind,
+    RequestAccessPolicy,
+)
+from astrophoto.api.router import HTTP_API_BASE_PATH, JsonHttpRouteDefinition
+from astrophoto.api.routes.status import (
+    build_application_status,
+    build_mcp_routes,
+    build_status_route,
+)
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
-from astrophoto.schemas.common import Empty
+from astrophoto.schemas.schema_models import Empty
 from astrophoto.schemas.status import ClientActivity, ListenerError, McpDetails, McpStatus
 
-LOCAL = {"X-AstroPhoto-Local": "1"}
+LOCAL_REQUEST_HEADERS = {"X-AstroPhoto-Local": "1"}
 
 
-def application(root, *, trusted=True):
-    return Application(RuntimeAppSettings(data_home=root), trusted_local=trusted, services=Probe)
+def _create_status_application(temporary_home_path, *, is_trusted_local_host=True):
+    """Build one status-test application with an isolated probe service factory."""
+    return AstroPhotoApplication(
+        RuntimeAppSettings(data_home=temporary_home_path),
+        is_trusted_local_host=is_trusted_local_host,
+        library_services_factory=IsolatedProbeService,
+    )
 
 
-def storage_routes():
-    def read(ctx, call):
-        return ctx.storage.active_library_services.get()
+def _build_storage_record_routes():
+    """Build GET and PATCH record routes bound to live library storage."""
 
-    def write(ctx, call):
-        return ctx.storage.active_library_services.set("updated", 1)
+    def read_storage_record(http_request_context, validated_http_input):
+        """Read the current record value from the active storage binding."""
+        return http_request_context.active_storage_binding.active_library_services.read_probe_record()
+
+    def write_storage_record(http_request_context, validated_http_input):
+        """Write the updated record value through the active storage binding."""
+        return http_request_context.active_storage_binding.active_library_services.update_probe_record("updated", 1)
 
     return [
-        JsonRoute(
-            method=method,
-            path="/record",
-            policy=AccessPolicy.LOCAL,
-            target=BrowserTarget.STORAGE,
-            scope=Scope.STORAGE,
-            action=action,
-            response_model=Record,
-            body_model=Empty if method == "PATCH" else None,
+        JsonHttpRouteDefinition(
+            http_method_name=http_method_name,
+            route_path_template="/record",
+            request_access_policy=RequestAccessPolicy.LOCAL,
+            browser_target_kind=BrowserTargetKind.STORAGE,
+            storage_request_scope=RequestStorageScope.STORAGE,
+            route_action_callback=route_action_callback,
+            response_output_model=ProbeRecordOutput,
+            body_input_model=(Empty if http_method_name == "PATCH" else None),
         )
-        for method, action in (("GET", read), ("PATCH", write))
+        for http_method_name, route_action_callback in (
+            ("GET", read_storage_record),
+            ("PATCH", write_storage_record),
+        )
     ]
 
 
 @asynccontextmanager
-async def opened(app, *routes):
-    await app.start()
+async def _open_status_http_client(bound_application_instance, *http_route_definitions):
+    """Start an application and yield its status-aware HTTP test client.
+
+    Args:
+        bound_application_instance: Application to start and eventually close.
+        *http_route_definitions: Additional storage routes exposed beside status.
+
+    Yields:
+        Started HTTP test client sharing the application runtime.
+    """
+    await bound_application_instance.start_application_lifecycle()
     try:
-        async with client_for(status_route(app), *routes, runtime=app.runtime) as client:
-            yield client
+        async with create_route_test_client(
+            build_status_route(bound_application_instance),
+            *http_route_definitions,
+            application_runtime_context=bound_application_instance.application_runtime_context,
+        ) as http_test_client:
+            yield http_test_client
     finally:
-        await app.close()
+        await bound_application_instance.close_application_lifecycle()
 
 
-async def check(response, status, code=None):
-    assert response.status == status
-    assert response.headers["Cache-Control"] == "no-store"
-    body = await response.json()
-    assert body.pop("request_id") == response.headers["X-Request-ID"]
-    if code:
-        assert body["error"]["code"] == code
-    return body
+async def _check_http_response(http_response_message, expected_status_code, expected_error_code=None):
+    """Assert response status, correlation, cache, and optional error code.
+
+    Args:
+        http_response_message: aiohttp response object to inspect.
+        expected_status_code: Required HTTP status code.
+        expected_error_code: Optional required application error code.
+
+    Returns:
+        Decoded JSON body after request ID correlation has been verified.
+    """
+    assert http_response_message.status == expected_status_code
+    assert http_response_message.headers["Cache-Control"] == "no-store"
+    decoded_response_body = await http_response_message.json()
+    assert decoded_response_body.pop("request_id") == http_response_message.headers["X-Request-ID"]
+    if expected_error_code:
+        assert decoded_response_body["error"]["code"] == expected_error_code
+    return decoded_response_body
 
 
 def test_live_status_and_degraded_storage(tmp_path):
-    async def exercise():
+    """Report ready, degraded, unavailable, and damaged storage status safely."""
+
+    async def verify_live_and_degraded_status():
         """Check readiness, lock contention and rejection of a damaged identity."""
-        app = application(tmp_path)
-        async with opened(app) as client:
-            before = await check(await client.get(BASE + "/status", headers=LOCAL), 200)
-            assert before == {
-                "runtime_id": app.runtime.runtime_id,
+        bound_application_instance = _create_status_application(tmp_path)
+        async with _open_status_http_client(bound_application_instance) as http_test_client:
+            initial_status_payload = await _check_http_response(
+                await http_test_client.get(
+                    HTTP_API_BASE_PATH + "/status",
+                    headers=LOCAL_REQUEST_HEADERS,
+                ),
+                200,
+            )
+            assert initial_status_payload == {
+                "runtime_id": bound_application_instance.application_runtime_context.application_runtime_identifier,
                 "status": "ready",
                 "capabilities": {},
                 "mcp": {"status": "stopped"},
-                "storage": {"status": "ready", "instance_id": app.storage.library_instance_identifier},
+                "storage": {
+                    "status": "ready",
+                    "instance_id": bound_application_instance.library_storage_manager.library_instance_identifier,
+                },
             }
-            assert (await client.get(BASE + "/mcp", headers=LOCAL)).status == 404
-            assert (await client.post(BASE + "/mcp/retry", headers=LOCAL, json={})).status == 404
-            await check(await client.get(BASE + "/status", headers=LOCAL, json={}), 422, "INVALID_REQUEST")
-        with FileLock(app.storage.library_storage_layout.library_lock_path, timeout=0):
-            unavailable = application(tmp_path)
-            async with opened(unavailable, *storage_routes()) as client:
-                status = await check(await client.get(BASE + "/status", headers=LOCAL), 200)
-                assert status["status"] == "degraded"
-                assert status["storage"] == {"status": "unavailable", "instance_id": None, "reason_code": "storage_in_use"}
-                headers = {**LOCAL, RUNTIME_HEADER: status["runtime_id"], INSTANCE_HEADER: before["storage"]["instance_id"]}
-                await check(await client.get(BASE + "/record", headers=headers), 503, "STORAGE_NOT_OPEN")
+            assert (
+                await http_test_client.get(
+                    HTTP_API_BASE_PATH + "/mcp",
+                    headers=LOCAL_REQUEST_HEADERS,
+                )
+            ).status == 404
+            assert (
+                await http_test_client.post(
+                    HTTP_API_BASE_PATH + "/mcp/retry",
+                    headers=LOCAL_REQUEST_HEADERS,
+                    json={},
+                )
+            ).status == 404
+            await _check_http_response(
+                await http_test_client.get(
+                    HTTP_API_BASE_PATH + "/status",
+                    headers=LOCAL_REQUEST_HEADERS,
+                    json={},
+                ),
+                422,
+                "INVALID_REQUEST",
+            )
+        with FileLock(
+            bound_application_instance.library_storage_manager.library_storage_layout.library_lock_path,
+            timeout=0,
+        ):
+            unavailable_application_instance = _create_status_application(tmp_path)
+            async with _open_status_http_client(
+                unavailable_application_instance,
+                *_build_storage_record_routes(),
+            ) as http_test_client:
+                degraded_status_payload = await _check_http_response(
+                    await http_test_client.get(
+                        HTTP_API_BASE_PATH + "/status",
+                        headers=LOCAL_REQUEST_HEADERS,
+                    ),
+                    200,
+                )
+                assert degraded_status_payload["status"] == "degraded"
+                assert degraded_status_payload["storage"] == {
+                    "status": "unavailable",
+                    "instance_id": None,
+                    "reason_code": "storage_in_use",
+                }
+                degraded_request_headers = {
+                    **LOCAL_REQUEST_HEADERS,
+                    RUNTIME_IDENTIFIER_HEADER: degraded_status_payload["runtime_id"],
+                    INSTANCE_IDENTIFIER_HEADER: initial_status_payload["storage"]["instance_id"],
+                }
+                await _check_http_response(
+                    await http_test_client.get(
+                        HTTP_API_BASE_PATH + "/record",
+                        headers=degraded_request_headers,
+                    ),
+                    503,
+                    "STORAGE_NOT_OPEN",
+                )
         (tmp_path / "database/identity.json").write_text("private-root", encoding="utf-8")
-        async with opened(application(tmp_path)) as client:
-            status = await check(await client.get(BASE + "/status", headers=LOCAL), 200)
-            assert status["storage"] == {"status": "unavailable", "instance_id": None}
-            assert str(tmp_path) not in str(status)
+        async with _open_status_http_client(_create_status_application(tmp_path)) as http_test_client:
+            damaged_status_payload = await _check_http_response(
+                await http_test_client.get(
+                    HTTP_API_BASE_PATH + "/status",
+                    headers=LOCAL_REQUEST_HEADERS,
+                ),
+                200,
+            )
+            assert damaged_status_payload["storage"] == {
+                "status": "unavailable",
+                "instance_id": None,
+            }
+            assert str(tmp_path) not in str(damaged_status_payload)
 
-    asyncio.run(exercise())
+    asyncio.run(verify_live_and_degraded_status())
 
 
 def test_permissions_precede_identity_and_body(tmp_path):
-    async def exercise():
-        for trusted in (True, False):
-            app = application(tmp_path, trusted=trusted)
-            async with opened(app, *storage_routes()) as client:
-                denied = [
-                    {},
-                    {**LOCAL, "Origin": "https://example.org"},
-                    {**LOCAL, "X-AstroPhoto-Agent": "1"},
-                    {**LOCAL, "X-Forwarded-For": "127.0.0.1"},
-                    list(LOCAL.items()) * 2,
-                ]
-                if not trusted:
-                    denied.append(LOCAL)
-                for headers in denied:
-                    response = await client.patch(BASE + "/record", headers=headers, data="invalid")
-                    result = await check(response, 403, "UNAUTHORIZED_STORAGE_OPERATION")
-                    assert RUNTIME_HEADER not in response.headers
-                    for secret in (str(tmp_path), app.runtime.runtime_id, app.storage.library_instance_identifier, "Traceback"):
-                        assert secret not in str(result)
-                await check(await client.get(BASE + "/status"), 403, "UNAUTHORIZED_STORAGE_OPERATION")
+    """Apply permissions before identity and body validation."""
 
-    asyncio.run(exercise())
-
-
-def test_real_read_write_headers_and_two_databases(tmp_path):
-    async def exercise():
-        original = application(tmp_path / "a")
-        async with opened(original):
-            old = {**LOCAL, RUNTIME_HEADER: original.runtime.runtime_id, INSTANCE_HEADER: original.storage.library_instance_identifier}
-        for name in ("a", "b"):
-            app = application(tmp_path / name)
-            async with opened(app, *storage_routes()) as client:
-                current = {**LOCAL, RUNTIME_HEADER: app.runtime.runtime_id, INSTANCE_HEADER: app.storage.library_instance_identifier}
-                for method in ("GET", "PATCH"):
-
-                    async def reject(headers, status, method=method):
-                        response = await client.request(method, BASE + "/record", headers=headers)
-                        return await check(response, status, "INVALID_REQUEST" if status == 422 else "TARGET_INSTANCE_MISMATCH")
-
-                    for key in (RUNTIME_HEADER, INSTANCE_HEADER):
-                        await reject({k: v for k, v in current.items() if k != key}, 422)
-                        await reject([*current.items(), (key, current[key])], 409)
-                        await reject({**current, key: ""}, 409)
-                    assert (await reject(old, 409))["error"]["stage"] == "check_runtime"
-                    if name == "b":
-                        mismatch = await reject({**current, INSTANCE_HEADER: old[INSTANCE_HEADER]}, 409)
-                        assert mismatch["error"]["stage"] == "check_instance"
-                assert (await check(await client.get(BASE + "/record", headers=current), 200))["row_version"] == 1
-                if name == "b":
-                    assert (await check(await client.patch(BASE + "/record", headers=current, json={}), 200))["row_version"] == 2
-        for name, expected in (("a", "before"), ("b", "updated")):
-            app = application(tmp_path / name)
-            async with opened(app):
-                with app.storage.acquire_library_service_binding() as binding:
-                    assert binding.active_library_services.get().value == expected
-
-    asyncio.run(exercise())
-
-
-def test_injected_mcp_contract_only(tmp_path):
-    async def exercise():
-        app = application(tmp_path)
-        await app.start()
-        running = False
-        attempts = 0
-
-        def summary():
-            return McpStatus(status="running") if running else McpStatus(status="failed", reason_code="port_in_use")
-
-        def details():
-            return McpDetails(
-                status=summary().status,
-                transport="streamable_http",
-                url="http://127.0.0.1:8766/mcp" if running else None,
-                recent_clients=[ClientActivity(name="Codex", last_seen=datetime(2026, 1, 1, tzinfo=UTC), active=True)] if running else [],
-                error=None if running else ListenerError(code="PORT_IN_USE", port=8765),
+    async def verify_permissions_before_identity_and_body():
+        """Reject denied callers before identity or body errors are reported."""
+        for is_trusted_local_host in (True, False):
+            bound_application_instance = _create_status_application(
+                tmp_path,
+                is_trusted_local_host=is_trusted_local_host,
             )
-
-        async def retry():
-            nonlocal attempts
-            attempts += 1
-            return snapshot(app, summary())
-
-        headers = {**LOCAL, RUNTIME_HEADER: app.runtime.runtime_id}
-        browser = {**headers, "Sec-Fetch-Site": "same-origin"}
-        try:
-            async with client_for(status_route(app, summary), *mcp_routes(details, retry), runtime=app.runtime) as client:
-                url = BASE + "/mcp"
-                await check(await client.get(url), 403, "UNAUTHORIZED_STORAGE_OPERATION")
-                await check(await client.get(url, headers=LOCAL), 422, "INVALID_REQUEST")
-                await check(await client.get(url, headers={**headers, RUNTIME_HEADER: "old"}), 409, "TARGET_INSTANCE_MISMATCH")
-                await check(await client.post(url + "/retry", headers=headers, json={}), 403, "UNAUTHORIZED_STORAGE_OPERATION")
-                await check(
-                    await client.post(url + "/retry", headers={**browser, "Origin": "https://example.org"}, json={}),
+            async with _open_status_http_client(
+                bound_application_instance,
+                *_build_storage_record_routes(),
+            ) as http_test_client:
+                denied_header_variants = [
+                    {},
+                    {
+                        **LOCAL_REQUEST_HEADERS,
+                        "Origin": "https://example.org",
+                    },
+                    {
+                        **LOCAL_REQUEST_HEADERS,
+                        "X-AstroPhoto-Agent": "1",
+                    },
+                    {
+                        **LOCAL_REQUEST_HEADERS,
+                        "X-Forwarded-For": "127.0.0.1",
+                    },
+                    list(LOCAL_REQUEST_HEADERS.items()) * 2,
+                ]
+                if not is_trusted_local_host:
+                    denied_header_variants.append(LOCAL_REQUEST_HEADERS)
+                for request_header_values in denied_header_variants:
+                    denied_http_response = await http_test_client.patch(
+                        HTTP_API_BASE_PATH + "/record",
+                        headers=request_header_values,
+                        data="invalid",
+                    )
+                    permission_error_payload = await _check_http_response(
+                        denied_http_response,
+                        403,
+                        "UNAUTHORIZED_STORAGE_OPERATION",
+                    )
+                    assert RUNTIME_IDENTIFIER_HEADER not in denied_http_response.headers
+                    for sensitive_value_text in (
+                        str(tmp_path),
+                        bound_application_instance.application_runtime_context.application_runtime_identifier,
+                        bound_application_instance.library_storage_manager.library_instance_identifier,
+                        "Traceback",
+                    ):
+                        assert sensitive_value_text not in str(permission_error_payload)
+                await _check_http_response(
+                    await http_test_client.get(HTTP_API_BASE_PATH + "/status"),
                     403,
                     "UNAUTHORIZED_STORAGE_OPERATION",
                 )
-                await check(
-                    await client.post(url + "/retry", headers={**LOCAL, "Sec-Fetch-Site": "same-origin"}, json={}), 422, "INVALID_REQUEST"
+
+    asyncio.run(verify_permissions_before_identity_and_body())
+
+
+def test_real_read_write_headers_and_two_databases(tmp_path):
+    """Keep runtime and storage identity independent across two databases."""
+
+    async def verify_storage_identity_headers_and_two_databases():
+        """Exercise record reads, writes, and identity mismatch stages."""
+        original_database_application = _create_status_application(tmp_path / "a")
+        async with _open_status_http_client(original_database_application):
+            old_request_headers = {
+                **LOCAL_REQUEST_HEADERS,
+                RUNTIME_IDENTIFIER_HEADER: original_database_application.application_runtime_context.application_runtime_identifier,
+                INSTANCE_IDENTIFIER_HEADER: original_database_application.library_storage_manager.library_instance_identifier,
+            }
+        for database_directory_name in ("a", "b"):
+            bound_application_instance = _create_status_application(tmp_path / database_directory_name)
+            async with _open_status_http_client(
+                bound_application_instance,
+                *_build_storage_record_routes(),
+            ) as http_test_client:
+                current_request_headers = {
+                    **LOCAL_REQUEST_HEADERS,
+                    RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+                    INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
+                }
+                for request_http_method_name in ("GET", "PATCH"):
+
+                    async def check_record_rejection(
+                        request_header_values,
+                        expected_status_code,
+                        http_method_name=request_http_method_name,
+                    ):
+                        """Assert one record request rejection and return its body.
+
+                        Args:
+                            request_header_values: Headers sent with the record request.
+                            expected_status_code: Required rejection status code.
+                            http_method_name: HTTP method under test.
+
+                        Returns:
+                            Decoded error response body after safe projection checks.
+                        """
+                        record_http_response = await http_test_client.request(
+                            http_method_name,
+                            HTTP_API_BASE_PATH + "/record",
+                            headers=request_header_values,
+                        )
+                        return await _check_http_response(
+                            record_http_response,
+                            expected_status_code,
+                            "INVALID_REQUEST" if expected_status_code == 422 else "TARGET_INSTANCE_MISMATCH",
+                        )
+
+                    for identity_header_name in (
+                        RUNTIME_IDENTIFIER_HEADER,
+                        INSTANCE_IDENTIFIER_HEADER,
+                    ):
+                        filtered_request_headers = dict(current_request_headers)
+                        filtered_request_headers.pop(identity_header_name)
+                        await check_record_rejection(filtered_request_headers, 422)
+                        await check_record_rejection(
+                            [
+                                *current_request_headers.items(),
+                                (
+                                    identity_header_name,
+                                    current_request_headers[identity_header_name],
+                                ),
+                            ],
+                            409,
+                        )
+                        await check_record_rejection(
+                            {
+                                **current_request_headers,
+                                identity_header_name: "",
+                            },
+                            409,
+                        )
+                    old_target_response = await check_record_rejection(old_request_headers, 409)
+                    assert old_target_response["error"]["stage"] == "check_runtime"
+                    if database_directory_name == "b":
+                        instance_mismatch_response = await check_record_rejection(
+                            {
+                                **current_request_headers,
+                                INSTANCE_IDENTIFIER_HEADER: old_request_headers[INSTANCE_IDENTIFIER_HEADER],
+                            },
+                            409,
+                        )
+                        assert instance_mismatch_response["error"]["stage"] == "check_instance"
+                read_record_response = await _check_http_response(
+                    await http_test_client.get(
+                        HTTP_API_BASE_PATH + "/record",
+                        headers=current_request_headers,
+                    ),
+                    200,
                 )
-                for body in (b"", b'{"unknown":1}', b"[]"):
-                    await check(
-                        await client.post(url + "/retry", headers={**browser, "Content-Type": "application/json"}, data=body),
+                assert read_record_response["row_version"] == 1
+                if database_directory_name == "b":
+                    written_record_response = await _check_http_response(
+                        await http_test_client.patch(
+                            HTTP_API_BASE_PATH + "/record",
+                            headers=current_request_headers,
+                            json={},
+                        ),
+                        200,
+                    )
+                    assert written_record_response["row_version"] == 2
+        for (
+            database_directory_name,
+            expected_record_value,
+        ) in (("a", "before"), ("b", "updated")):
+            reopened_status_application = _create_status_application(tmp_path / database_directory_name)
+            async with _open_status_http_client(reopened_status_application):
+                with reopened_status_application.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
+                    assert active_storage_binding.active_library_services.read_probe_record().value == expected_record_value
+
+    asyncio.run(verify_storage_identity_headers_and_two_databases())
+
+
+def test_injected_mcp_contract_only(tmp_path):
+    """Expose MCP detail and retry routes only when a listener is injected."""
+
+    async def verify_injected_mcp_route_contract():
+        """Exercise MCP permission, body, retry, and status projection rules."""
+        bound_application_instance = _create_status_application(tmp_path)
+        await bound_application_instance.start_application_lifecycle()
+        is_listener_running = False
+        listener_retry_count = 0
+
+        def read_mcp_status_summary():
+            """Return a running or failed MCP summary for the injected listener."""
+            return McpStatus(status="running") if is_listener_running else McpStatus(status="failed", reason_code="port_in_use")
+
+        def read_mcp_detail_status():
+            """Return MCP listener details matching the current simulated state."""
+            return McpDetails(
+                status=read_mcp_status_summary().status,
+                transport="streamable_http",
+                url="http://127.0.0.1:8766/mcp" if is_listener_running else None,
+                recent_clients=[
+                    ClientActivity(
+                        name="Codex",
+                        last_seen=datetime(2026, 1, 1, tzinfo=UTC),
+                        active=True,
+                    )
+                ]
+                if is_listener_running
+                else [],
+                error=None if is_listener_running else ListenerError(code="PORT_IN_USE", port=8765),
+            )
+
+        async def retry_injected_listener():
+            """Count one simulated retry and return the current status snapshot."""
+            nonlocal listener_retry_count
+            listener_retry_count += 1
+            return build_application_status(
+                bound_application_instance,
+                read_mcp_status_summary(),
+            )
+
+        authorized_request_headers = {
+            **LOCAL_REQUEST_HEADERS,
+            RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+        }
+        browser_request_headers = {
+            **authorized_request_headers,
+            "Sec-Fetch-Site": "same-origin",
+        }
+        try:
+            async with create_route_test_client(
+                build_status_route(
+                    bound_application_instance,
+                    read_mcp_status_summary,
+                ),
+                *build_mcp_routes(
+                    read_mcp_detail_status,
+                    retry_injected_listener,
+                ),
+                application_runtime_context=bound_application_instance.application_runtime_context,
+            ) as http_test_client:
+                mcp_route_base_path = HTTP_API_BASE_PATH + "/mcp"
+                await _check_http_response(
+                    await http_test_client.get(mcp_route_base_path),
+                    403,
+                    "UNAUTHORIZED_STORAGE_OPERATION",
+                )
+                await _check_http_response(
+                    await http_test_client.get(
+                        mcp_route_base_path,
+                        headers=LOCAL_REQUEST_HEADERS,
+                    ),
+                    422,
+                    "INVALID_REQUEST",
+                )
+                await _check_http_response(
+                    await http_test_client.get(
+                        mcp_route_base_path,
+                        headers={
+                            **authorized_request_headers,
+                            RUNTIME_IDENTIFIER_HEADER: "old",
+                        },
+                    ),
+                    409,
+                    "TARGET_INSTANCE_MISMATCH",
+                )
+                await _check_http_response(
+                    await http_test_client.post(
+                        mcp_route_base_path + "/retry",
+                        headers=authorized_request_headers,
+                        json={},
+                    ),
+                    403,
+                    "UNAUTHORIZED_STORAGE_OPERATION",
+                )
+                await _check_http_response(
+                    await http_test_client.post(
+                        mcp_route_base_path + "/retry",
+                        headers={
+                            **browser_request_headers,
+                            "Origin": "https://example.org",
+                        },
+                        json={},
+                    ),
+                    403,
+                    "UNAUTHORIZED_STORAGE_OPERATION",
+                )
+                await _check_http_response(
+                    await http_test_client.post(
+                        mcp_route_base_path + "/retry",
+                        headers={
+                            **LOCAL_REQUEST_HEADERS,
+                            "Sec-Fetch-Site": "same-origin",
+                        },
+                        json={},
+                    ),
+                    422,
+                    "INVALID_REQUEST",
+                )
+                for invalid_body_bytes in (
+                    b"",
+                    b'{"unknown":1}',
+                    b"[]",
+                ):
+                    await _check_http_response(
+                        await http_test_client.post(
+                            mcp_route_base_path + "/retry",
+                            headers={
+                                **browser_request_headers,
+                                "Content-Type": "application/json",
+                            },
+                            data=invalid_body_bytes,
+                        ),
                         422,
                         "INVALID_REQUEST",
                     )
-                assert attempts == 0
-                for running in (False, True):
-                    receipt = await check(await client.post(url + "/retry", headers=browser, json={}), 200)
-                    assert receipt == await check(await client.get(BASE + "/status", headers=LOCAL), 200)
-                    assert receipt["status"] == ("ready" if running else "degraded")
-                    assert receipt["mcp"] == summary().model_dump(exclude_unset=True)
-                    assert await check(await client.get(url, headers=headers), 200) == details().model_dump(mode="json", exclude_unset=True)
-                assert attempts == 2
+                assert listener_retry_count == 0
+                for is_listener_running in (False, True):
+                    retry_receipt_payload = await _check_http_response(
+                        await http_test_client.post(
+                            mcp_route_base_path + "/retry",
+                            headers=browser_request_headers,
+                            json={},
+                        ),
+                        200,
+                    )
+                    assert retry_receipt_payload == await _check_http_response(
+                        await http_test_client.get(
+                            HTTP_API_BASE_PATH + "/status",
+                            headers=LOCAL_REQUEST_HEADERS,
+                        ),
+                        200,
+                    )
+                    assert retry_receipt_payload["status"] == ("ready" if is_listener_running else "degraded")
+                    assert retry_receipt_payload["mcp"] == read_mcp_status_summary().model_dump(exclude_unset=True)
+                    assert await _check_http_response(
+                        await http_test_client.get(
+                            mcp_route_base_path,
+                            headers=authorized_request_headers,
+                        ),
+                        200,
+                    ) == read_mcp_detail_status().model_dump(mode="json", exclude_unset=True)
+                assert listener_retry_count == 2
         finally:
-            await app.close()
+            await bound_application_instance.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(verify_injected_mcp_route_contract())
 
 
 def test_starting_and_closed_snapshots_and_idle_listener(tmp_path, monkeypatch):
-    async def exercise():
-        app = application(tmp_path)
-        await app.start()
-        state = "opening"
-        monkeypatch.setattr(app.storage, "read_library_storage_snapshot", lambda: (state, None, None))
+    """Expose starting and closed storage snapshots and an idle MCP listener."""
 
-        def summary():
-            return McpStatus(status="starting" if state == "opening" else "running")
+    async def verify_starting_closed_and_idle_snapshots():
+        """Read status and idle MCP details across simulated storage states."""
+        bound_application_instance = _create_status_application(tmp_path)
+        await bound_application_instance.start_application_lifecycle()
+        storage_lifecycle_state = "opening"
+        monkeypatch.setattr(
+            bound_application_instance.library_storage_manager,
+            "read_library_storage_snapshot",
+            lambda: (storage_lifecycle_state, None, None),
+        )
 
-        def details():
-            return McpDetails(status="running", transport="streamable_http", url="http://127.0.0.1:8766/mcp", recent_clients=[], error=None)
+        def read_mcp_status_summary():
+            """Return starting or running MCP status for the simulated state."""
+            return McpStatus(status="starting" if storage_lifecycle_state == "opening" else "running")
 
-        async def retry():
+        def read_mcp_detail_status():
+            """Return idle running MCP details for the status route fixture."""
+            return McpDetails(
+                status="running",
+                transport="streamable_http",
+                url="http://127.0.0.1:8766/mcp",
+                recent_clients=[],
+                error=None,
+            )
+
+        async def retry_read_only_listener():
+            """Reject a retry call on this read-only status snapshot fixture."""
             raise AssertionError("Read-only snapshot")
 
         try:
-            async with client_for(status_route(app, summary), *mcp_routes(details, retry), runtime=app.runtime) as client:
-                for state, overall in (("opening", "starting"), ("closed", "degraded")):
-                    data = await check(await client.get(BASE + "/status", headers=LOCAL), 200)
-                    assert data["storage"] == {"status": state, "instance_id": None}
-                    assert data["status"] == overall
-                result = await check(await client.get(BASE + "/mcp", headers={**LOCAL, RUNTIME_HEADER: app.runtime.runtime_id}), 200)
-                assert result["recent_clients"] == [] and result["error"] is None and result["url"] == "http://127.0.0.1:8766/mcp"
+            async with create_route_test_client(
+                build_status_route(
+                    bound_application_instance,
+                    read_mcp_status_summary,
+                ),
+                *build_mcp_routes(
+                    read_mcp_detail_status,
+                    retry_read_only_listener,
+                ),
+                application_runtime_context=bound_application_instance.application_runtime_context,
+            ) as http_test_client:
+                for (
+                    storage_lifecycle_state,
+                    expected_overall_status,
+                ) in (("opening", "starting"), ("closed", "degraded")):
+                    application_status_payload = await _check_http_response(
+                        await http_test_client.get(
+                            HTTP_API_BASE_PATH + "/status",
+                            headers=LOCAL_REQUEST_HEADERS,
+                        ),
+                        200,
+                    )
+                    assert application_status_payload["storage"] == {
+                        "status": storage_lifecycle_state,
+                        "instance_id": None,
+                    }
+                    assert application_status_payload["status"] == expected_overall_status
+                mcp_details_response = await _check_http_response(
+                    await http_test_client.get(
+                        HTTP_API_BASE_PATH + "/mcp",
+                        headers={
+                            **LOCAL_REQUEST_HEADERS,
+                            RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+                        },
+                    ),
+                    200,
+                )
+                assert mcp_details_response["recent_clients"] == []
+                assert mcp_details_response["error"] is None
+                assert mcp_details_response["url"] == "http://127.0.0.1:8766/mcp"
         finally:
-            await app.close()
+            await bound_application_instance.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(verify_starting_closed_and_idle_snapshots())

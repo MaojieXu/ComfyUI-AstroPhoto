@@ -142,7 +142,7 @@ def main() -> None:
         shutil.copy(Path(__file__).with_name("comparison_hooks.py"), plugin / "comparison_hooks.py")
         entry = plugin / "__init__.py"
         text = entry.read_text(encoding="utf8")
-        marker = "self._nodes = load_nodes(load_extension())"
+        marker = "self._registered_node_types = load_host_node_types(load_host_extension())"
         assert text.count(marker) == 1
         entry.write_text(
             text.replace(

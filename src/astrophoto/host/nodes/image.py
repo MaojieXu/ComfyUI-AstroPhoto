@@ -1,82 +1,187 @@
 """Publish native tensors and keep generation references only in the observer."""
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import torch
 from comfy_api.latest import io
 
+from ...app import AstroPhotoApplication
+from ...nodes import Registration
+from ...services import LibraryServiceRegistry
 from ...services.media.decoding.matrix import load_image_matrix
 from ...services.nodes.execution import PublishedNodeExecutionResult
 from ...services.nodes.resources import resolve_matrix_source_record
 from ...services.nodes.results import ImageParameterTrialRecord, PublishedResultMetadata
 from ...storage.media.reading import open_verified_source
-from .views import receipt
+from .identifiers import convert_execution_to_cache_node_identifier
+from .views import build_execution_receipt
 
 
-def source_signature(media, value):
-    version, member, source = resolve_matrix_source_record(media, value)
-    source.read_verified_source_path()
-    return version, member, source
+def resolve_source_signature(
+    media_library_runtime: Any,
+    source_selector_value: str,
+) -> tuple[int, int, Any]:
+    """Resolve a matrix source locator and verify its current file identity.
+
+    Args:
+        media_library_runtime: Managed media runtime resolving the source locator.
+        source_selector_value: Library source locator naming one matrix file.
+
+    Returns:
+        Asset version, managed file identifier, and verified source file record.
+    """
+    asset_row_version, member_file_identifier, authorized_source_file = resolve_matrix_source_record(
+        media_library_runtime, source_selector_value
+    )
+    authorized_source_file.read_verified_source_path()
+    return asset_row_version, member_file_identifier, authorized_source_file
 
 
-def execute_image(app, services, entry, canvas, node, trial, kwargs: dict[str, Any], prompt, cancel):
-    """Publish one native IMAGE under the validated host contract and writer lease."""
-    results = services.canvas_result_cache.node_result_store
-    kind = "preview" if trial else "output"
-    definition = entry.node
-    port = entry.outputs[0]
-    supplied = kwargs.copy()
-    parent = None
-    recipe = None
-    bounds = (0.0, 1.0)
-    with results.open_native_image_writer(canvas, node, kind, definition.node_id) as (cancelled, publish):
+def run_native_image_operation(
+    bound_application_instance: AstroPhotoApplication[object],
+    active_library_services: LibraryServiceRegistry,
+    node_registration_entry: Registration,
+    target_canvas_identifier: int,
+    execution_node_identifier: str,
+    cache_node_identifier: str,
+    is_preview_execution: bool,
+    supplied_parameter_values: dict[str, Any],
+    host_prompt_workflow: dict[str, Any],
+    execution_interrupt_callback: Callable[[], None],
+) -> io.NodeOutput:
+    """Publish one native IMAGE under the validated host contract and writer lease.
 
-        def checkpoint():
-            cancel()
-            if cancelled.is_set():
+    Args:
+        bound_application_instance: Application owning software and settings services.
+        active_library_services: Active library service binding for the execution.
+        node_registration_entry: Registered native node declaration and components.
+        target_canvas_identifier: Canvas identifier owning the node cache entry.
+        execution_node_identifier: ComfyUI execution node identifier for prompt lookups.
+        cache_node_identifier: Dot-separated cache node identifier for result storage.
+        is_preview_execution: Whether the execution publishes a preview generation.
+        supplied_parameter_values: Host-supplied inputs and node parameters.
+        host_prompt_workflow: Prompt graph keyed by ComfyUI execution identifiers.
+        execution_interrupt_callback: Host callback checking interrupted execution.
+
+    Returns:
+        Native IMAGE output with its compact AstroPhoto result receipt.
+    """
+    node_result_store = active_library_services.canvas_result_cache.node_result_store
+    result_publication_kind = "preview" if is_preview_execution else "output"
+    declared_node_definition = node_registration_entry.node
+    first_output_port = node_registration_entry.outputs[0]
+    working_parameter_values = supplied_parameter_values.copy()
+    parent_result_reference = None
+    image_trial_record = None
+    display_value_bounds = (0.0, 1.0)
+    with node_result_store.open_native_image_writer(
+        target_canvas_identifier,
+        cache_node_identifier,
+        result_publication_kind,
+        declared_node_definition.node_id,
+    ) as (writer_cancelled_event, publish_native_image):
+
+        def check_execution_cancellation() -> None:
+            """Reject interrupted or cancelled native image execution."""
+            execution_interrupt_callback()
+            if writer_cancelled_event.is_set():
                 raise RuntimeError("Image computation cancelled")
 
-        checkpoint()
-        if definition.resource == "matrix":
-            signature = source_signature(services.library_media_runtime, kwargs["source"])
-            source = signature[-1]
-            with open_verified_source(source.path, source.identity) as stream:
-                raw = load_image_matrix(stream)
-            if source_signature(services.library_media_runtime, kwargs["source"]) != signature:
-                raise RuntimeError("Source changed")
-            pixels = raw.astype(app.settings.runtime_system_settings.image.dtype, copy=False)
-            if raw.dtype in (np.uint8, np.uint16):
-                pixels /= np.iinfo(raw.dtype).max
-            elif raw.dtype.kind in "ui":
-                limits = np.iinfo(raw.dtype)
-                bounds = (float(limits.min), float(limits.max))
-        else:
-            tensor = kwargs["image"]
-            if not isinstance(tensor, torch.Tensor) or tensor.ndim != 4 or tensor.shape[0] != 1 or tensor.shape[-1] not in (1, 3):
-                raise ValueError("Expected one gray or RGB IMAGE")
-            upstream, slot = prompt[node]["inputs"]["image"]
-            if prompt[upstream]["class_type"] in app.node_types:
-                parent = results.create_native_image_reference(canvas, str(upstream), slot, tensor, is_formal_publication=not trial)
-                supplied["image"] = parent
-            elif trial:
-                raise ValueError("Unsupported trial source")
-            program = app.software.get_software_program(entry.bundle)
-            params = {p.id: kwargs.get(p.id, p.default) for p in definition.parameters}
-            if parent is not None:
-                recipe = ImageParameterTrialRecord(entry, parent, params)
-            pixels = definition.image_backend(
-                program.executable_file_path,
-                tensor.detach().to(device="cpu", dtype=torch.float32).numpy(),
-                source_key=parent,
-                cancel=checkpoint,
-                **params,
+        check_execution_cancellation()
+        if declared_node_definition.resource == "matrix":
+            source_file_signature = resolve_source_signature(
+                active_library_services.library_media_runtime,
+                working_parameter_values["source"],
             )
-            if not program.is_program_current() or pixels.shape != tuple(tensor.shape) or pixels.dtype != np.float32:
+            authorized_source_file = source_file_signature[-1]
+            with open_verified_source(authorized_source_file.path, authorized_source_file.identity) as verified_source_stream:
+                raw_matrix_pixels = load_image_matrix(verified_source_stream)
+            if (
+                resolve_source_signature(
+                    active_library_services.library_media_runtime,
+                    working_parameter_values["source"],
+                )
+                != source_file_signature
+            ):
+                raise RuntimeError("Source changed")
+            computed_output_pixels = raw_matrix_pixels.astype(
+                bound_application_instance.effective_runtime_settings.runtime_system_settings.image.dtype,
+                copy=False,
+            )
+            if raw_matrix_pixels.dtype in (np.uint8, np.uint16):
+                computed_output_pixels /= np.iinfo(raw_matrix_pixels.dtype).max
+            elif raw_matrix_pixels.dtype.kind in "ui":
+                integer_dtype_limits = np.iinfo(raw_matrix_pixels.dtype)
+                display_value_bounds = (float(integer_dtype_limits.min), float(integer_dtype_limits.max))
+        else:
+            input_image_tensor = working_parameter_values["image"]
+            if (
+                not isinstance(input_image_tensor, torch.Tensor)
+                or input_image_tensor.ndim != 4
+                or input_image_tensor.shape[0] != 1
+                or input_image_tensor.shape[-1] not in (1, 3)
+            ):
+                raise ValueError("Expected one gray or RGB IMAGE")
+            upstream_execution_node_identifier, input_slot_index = host_prompt_workflow[execution_node_identifier]["inputs"]["image"]
+            if host_prompt_workflow[upstream_execution_node_identifier]["class_type"] in bound_application_instance.registered_node_types:
+                upstream_cache_node_identifier = convert_execution_to_cache_node_identifier(str(upstream_execution_node_identifier))
+                parent_result_reference = node_result_store.create_native_image_reference(
+                    target_canvas_identifier,
+                    upstream_cache_node_identifier,
+                    input_slot_index,
+                    input_image_tensor,
+                    is_formal_publication=not is_preview_execution,
+                )
+                working_parameter_values["image"] = parent_result_reference
+            elif is_preview_execution:
+                raise ValueError("Unsupported trial source")
+            configured_software_program = bound_application_instance.software_registry_service.get_software_program(node_registration_entry.bundle)
+            selected_parameter_values_by_identifier = {
+                declared_node_parameter.id: working_parameter_values.get(
+                    declared_node_parameter.id,
+                    declared_node_parameter.default,
+                )
+                for declared_node_parameter in declared_node_definition.parameters
+            }
+            if parent_result_reference is not None:
+                image_trial_record = ImageParameterTrialRecord(
+                    node_registration_entry,
+                    parent_result_reference,
+                    selected_parameter_values_by_identifier,
+                )
+            computed_output_pixels = declared_node_definition.image_backend(
+                configured_software_program.executable_file_path,
+                input_image_tensor.detach().to(device="cpu", dtype=torch.float32).numpy(),
+                source_key=parent_result_reference,
+                cancel=check_execution_cancellation,
+                **selected_parameter_values_by_identifier,
+            )
+            if (
+                not configured_software_program.is_program_current()
+                or computed_output_pixels.shape != tuple(input_image_tensor.shape)
+                or computed_output_pixels.dtype != np.float32
+            ):
                 raise RuntimeError("Program or output changed")
-        output = torch.from_numpy(pixels)
-        checkpoint()
-        info = PublishedResultMetadata(original_pixel_dimensions=(pixels.shape[2], pixels.shape[1]), display_value_bounds=bounds)
-        ref = publish(port.id, output, info, parent, trial=recipe)
-        data = receipt(entry, results, PublishedNodeExecutionResult(kind, (ref,)), supplied)
-        return io.NodeOutput(output, ui={"astrophoto_result": [data]})
+        output_image_tensor = torch.from_numpy(computed_output_pixels)
+        check_execution_cancellation()
+        published_result_metadata = PublishedResultMetadata(
+            original_pixel_dimensions=(computed_output_pixels.shape[2], computed_output_pixels.shape[1]),
+            display_value_bounds=display_value_bounds,
+        )
+        published_result_reference = publish_native_image(
+            first_output_port.id,
+            output_image_tensor,
+            published_result_metadata,
+            parent_result_reference,
+            image_trial_record=image_trial_record,
+        )
+        execution_receipt_payload = build_execution_receipt(
+            node_registration_entry,
+            node_result_store,
+            PublishedNodeExecutionResult(result_publication_kind, (published_result_reference,)),
+            working_parameter_values,
+            execution_node_identifier=execution_node_identifier,
+        )
+        return io.NodeOutput(output_image_tensor, ui={"astrophoto_result": [execution_receipt_payload]})

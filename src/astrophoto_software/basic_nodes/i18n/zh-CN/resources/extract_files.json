@@ -1,0 +1,17 @@
+{
+  "title": "筛选文件",
+  "description": "将所选文件发布为一个目录。",
+  "inputs": {
+    "folder_path": "输入目录"
+  },
+  "outputs": {
+    "folder_path": "选集目录"
+  },
+  "parameters": {
+    "selection": {
+      "label": "选择文件",
+      "summary": "选择文件",
+      "description": "选择文件"
+    }
+  }
+}

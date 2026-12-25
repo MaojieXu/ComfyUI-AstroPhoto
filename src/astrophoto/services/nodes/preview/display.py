@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ....nodes.fits.samples import SampleScale, sample_scale
 from ...media.pixels import PixelFrameBuffer
+from ..working_fits import FitsSampleScaleProcessor, build_fits_sample_scale
 from .frames import (
     FitsHeaderAlias,
     FitsImageHduAlias,
@@ -70,7 +70,10 @@ def _read_fits_header(fits_image_source: FitsImageHduAlias) -> FitsHeaderAlias:
     return fits_image_source.header
 
 
-def _resolve_display_sample_scale(fits_header_values: FitsHeaderAlias, display_value_bounds: tuple[float, float] | None) -> SampleScale:
+def _resolve_display_sample_scale(
+    fits_header_values: FitsHeaderAlias,
+    display_value_bounds: tuple[float, float] | None,
+) -> FitsSampleScaleProcessor:
     """Resolve the conversion from stored samples to preview display values.
 
     Args:
@@ -84,7 +87,11 @@ def _resolve_display_sample_scale(fits_header_values: FitsHeaderAlias, display_v
     display_bound_span = maximum_display_value - minimum_display_value
     if not isfinite(display_bound_span) or display_bound_span <= 0:
         raise ValueError("Preview display range must have a finite positive span")
-    return sample_scale(fits_header_values, low=minimum_display_value, divisor=display_bound_span)
+    return build_fits_sample_scale(
+        fits_header_values,
+        minimum_display_value=minimum_display_value,
+        sample_value_divisor=display_bound_span,
+    )
 
 
 def _resolve_image_channel_count(opened_fits_image_hdu: FitsImageHduAlias) -> int:
@@ -107,7 +114,7 @@ def _read_pixel_planes(opened_fits_image_hdu: FitsImageHduAlias) -> PixelArrayAl
 
 def _resolve_channel_curves(
     opened_fits_image_hdu: FitsImageHduAlias,
-    sample_scale_value: SampleScale,
+    sample_scale_value: FitsSampleScaleProcessor,
     is_channel_linked: bool,
     target_midtone_level: float | None,
 ) -> tuple[ChannelStretchParameters, ...]:
@@ -221,7 +228,7 @@ def _render_matrix_display_view(
     published_matrix_hdu: PublishedMatrixFrameRecord,
     source_pixel_planes: PixelArrayAlias,
     display_channel_stretches: tuple[ChannelStretchParameters, ...],
-    sample_scale_value: SampleScale,
+    sample_scale_value: FitsSampleScaleProcessor,
     viewport_pixel_bounds: list[int] | None,
     pyramid_level_index: int,
 ) -> PixelArrayAlias:

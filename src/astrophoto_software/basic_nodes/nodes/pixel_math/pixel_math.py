@@ -12,27 +12,27 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Select,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 OPERATIONS = ("add", "subtract", "multiply", "divide")
 OPERATION = Parameter.choice(
     "operation",
-    label=Text("Operation", "运算"),
+    localized_help_record=node_locale_catalog.parameters.operation,
     default="multiply",
     options=OPERATIONS,
-    description=Text("Arithmetic operation applied with the constant.", "与常数执行的算术运算。"),
 )
 CONSTANT = Parameter.float(
     "constant",
-    label=Text("Constant", "常数"),
+    localized_help_record=node_locale_catalog.parameters.constant,
     default=1.0,
     step=0.1,
-    description=Text("Constant operand applied to every pixel.", "应用于每个像素的常数操作数。"),
 )
 
 
@@ -62,21 +62,14 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoPixelMath",
-    title=Text("Pixel Math", "像素运算"),
-    category=Text("Channels & Math", "通道与运算"),
-    description=Text(
-        "Apply addition, subtraction, multiplication, or division by a constant to every pixel.",
-        "对每个像素执行与常数的加、减、乘或除运算。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(OPERATION, CONSTANT),
     components=(
-        Select(
-            OPERATION,
-            labels=(Text("Add", "加"), Text("Subtract", "减"), Text("Multiply", "乘"), Text("Divide", "除")),
-            segmented=True,
-        ),
+        Select(OPERATION, segmented=True),
         NumberField(CONSTANT),
         Preview(IMAGE, RESULT, default=RESULT),
     ),

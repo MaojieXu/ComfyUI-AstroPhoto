@@ -14,25 +14,23 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Slider,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "输入图像"))
-RESULT = Output.image("result", label=Text("Result", "处理结果"), display_range=(0.0, 1.0))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
 
 GAMMA = Parameter.float(
     "gamma",
-    label=Text("Gamma", "伽马"),
+    localized_help_record=node_locale_catalog.parameters.gamma,
     default=1.0,
     min=0.1,
     max=5.0,
     step=0.1,
-    description=Text(
-        "Increase to lift values below one; 1 leaves pixels unchanged.",
-        "增大可提亮小于 1 的像素；1 保持不变。",
-    ),
 )
 
 
@@ -56,12 +54,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoGammaStretchV2",
-    title=Text("Gamma Stretch", "伽马拉伸"),
-    category=Text("Stretch", "拉伸"),
-    description=Text(
-        "Apply an unclipped power curve directly to the input pixels.",
-        "直接对输入像素应用不截断的幂函数曲线。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(GAMMA,),

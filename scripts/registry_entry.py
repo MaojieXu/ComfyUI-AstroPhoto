@@ -44,16 +44,16 @@ async def main() -> None:
     host, extension = await _load_installed_extension(root)
 
     from astrophoto.core.i18n import translate_public_message
-    from astrophoto.host.extension import _APPLICATION
-    from astrophoto.mcp.registry import build_catalog
-    from astrophoto.mcp.server import create_server
+    from astrophoto.host.extension import _HOST_APPLICATION_KEY
+    from astrophoto.mcp.registry import build_operation_catalog
+    from astrophoto.mcp.server import create_mcp_server
     from astrophoto.nodes import register
     from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
     from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
     from astrophoto_software.siril.adapter import driver, session
     from astrophoto_software.siril.bundle import SirilBundle
 
-    app = host[_APPLICATION]
+    app = host[_HOST_APPLICATION_KEY]
     for key in ("errors.INVALID_REQUEST", "dialogs.select_source"):
         english, chinese = translate_public_message(key), translate_public_message(key, "zh-CN")
         assert english and chinese and english != chinese and key not in (english, chinese)
@@ -63,9 +63,9 @@ async def main() -> None:
     assert callable(driver.detect) and callable(driver.validate) and callable(session.run)
     registered = register(core_nodes, BasicNodesBundle, SirilBundle)
     assert {"core", "basic_nodes", "siril"} <= {registration.bundle.id for registration in registered}
-    catalog = build_catalog(app)
-    assert {"assets", "equipment", "workflow", "node_preview"} == {item["name"] for item in catalog.available()}
-    create_server(catalog)
+    catalog = build_operation_catalog(app)
+    assert {"assets", "equipment", "workflow", "node_preview"} == {item["name"] for item in catalog.list_available_categories()}
+    create_mcp_server(catalog)
     _check_import_origins(root)
 
 

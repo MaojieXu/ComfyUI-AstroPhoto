@@ -14,7 +14,7 @@ from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord, MediaOperationItemRecord
 from astrophoto.schemas.media import MediaImportInput, RetryImportInput
 from astrophoto.services.media.imports import commit as import_commit_service
-from astrophoto.services.media.imports import prepare as import_prepare_service
+from astrophoto.services.media.imports import prepare_isolated_host_fixture as import_prepare_service
 from astrophoto.services.media.imports import publish as import_publish_service
 from astrophoto.services.media.imports.preview import build_import_preview
 from astrophoto.services.media.imports.retry import retry_import_operation
@@ -241,7 +241,7 @@ def test_unique_conflict_rolls_back_only_one_image(media_runtime_factory, tmp_pa
         return original_operation_callable(*publication_positional_arguments, **publication_keyword_arguments)
 
     monkeypatch.setattr(publication, "publish_asset_stage", record_publication_attempt)
-    monkeypatch.setattr(import_publish_service, "name_key", lambda asset_name_key: "a")
+    monkeypatch.setattr(import_publish_service, "normalize_search_name_key", lambda asset_name_key: "a")
     media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_id)
     assert media_operation_receipt.status == "partial" and media_operation_receipt.retryable_units == [1]

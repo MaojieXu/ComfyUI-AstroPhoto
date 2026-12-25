@@ -4,32 +4,54 @@ import sys
 from threading import Lock
 from typing import Literal
 
-_dialog = Lock()
+_source_dialog_lock = Lock()
 
 
-def pick_source(kind: Literal["file", "folder"], title: str) -> dict[str, str | None]:
+def select_host_source_path(
+    dialog_source_kind: Literal["file", "folder"],
+    dialog_window_title: str,
+) -> dict[str, str | None]:
+    """Select one local file or folder in the Windows desktop session.
+
+    Args:
+        dialog_source_kind: Whether to pick a file or a folder.
+        dialog_window_title: Localized title shown in the native dialog.
+
+    Returns:
+        Selection status and optional selected filesystem path.
+    """
     if sys.platform != "win32":
         return {"status": "unavailable", "path": None}
-    if not _dialog.acquire(blocking=False):
+    if not _source_dialog_lock.acquire(blocking=False):
         return {"status": "busy", "path": None}
     try:
-        import tkinter as tk
-        from tkinter import filedialog
-
-        root = tk.Tk()
         try:
-            root.withdraw()
-            root.attributes("-topmost", True)
-            if kind == "folder":
-                path = filedialog.askdirectory(parent=root, title=title, mustexist=True)
-            else:
-                path = filedialog.askopenfilename(parent=root, title=title)
-            return {"status": "selected", "path": path} if path else {"status": "cancelled", "path": None}
-        finally:
-            root.destroy()
-    except (ImportError, OSError, RuntimeError):
-        return {"status": "unavailable", "path": None}
-    except tk.TclError:
-        return {"status": "unavailable", "path": None}
+            import tkinter
+            from tkinter import filedialog
+        except (ImportError, OSError, RuntimeError):
+            return {"status": "unavailable", "path": None}
+        try:
+            dialog_root_window = tkinter.Tk()
+            try:
+                dialog_root_window.withdraw()
+                dialog_root_window.attributes("-topmost", True)
+                if dialog_source_kind == "folder":
+                    selected_source_path = filedialog.askdirectory(
+                        parent=dialog_root_window,
+                        title=dialog_window_title,
+                        mustexist=True,
+                    )
+                else:
+                    selected_source_path = filedialog.askopenfilename(
+                        parent=dialog_root_window,
+                        title=dialog_window_title,
+                    )
+            finally:
+                dialog_root_window.destroy()
+        except (OSError, RuntimeError, tkinter.TclError):
+            return {"status": "unavailable", "path": None}
+        if selected_source_path:
+            return {"status": "selected", "path": selected_source_path}
+        return {"status": "cancelled", "path": None}
     finally:
-        _dialog.release()
+        _source_dialog_lock.release()

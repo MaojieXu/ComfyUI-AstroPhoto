@@ -6,7 +6,7 @@ from itertools import count
 from secrets import randbits
 from threading import Lock
 
-from ..schemas.common import InputModel
+from ..schemas.schema_models import InputModel
 from ..schemas.workflow import Reply, Result
 
 WORKFLOW_TIMEOUT_SECONDS = 15

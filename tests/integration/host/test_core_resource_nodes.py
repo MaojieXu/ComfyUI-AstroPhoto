@@ -1,192 +1,390 @@
+"""Exercise core resource node execution, HTTP previews, and source identity."""
+
 import asyncio
 
 import numpy as np
 import pytest
 from astropy.io import fits
-from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
-from tests.support.http import client_for, request
-from tests.support.nodes.canvas import bind_canvas, build_node_reference_payload, resource_app, write_frame
-from tests.support.nodes.examples import examples, transform
+from tests.support.application import (
+    INSTANCE_IDENTIFIER_HEADER,
+    LOCAL_AUTHENTICATION_HEADERS,
+    RUNTIME_IDENTIFIER_HEADER,
+    open_test_application,
+)
+from tests.support.http import create_route_test_client, send_http_test_request
+from tests.support.nodes.canvas import bind_resource_canvas_nodes, build_node_reference_payload, create_resource_test_application, write_constant_fits_frame
+from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_TRANSFORM_DEFINITION
 from tests.support.nodes.resources import (
-    aggregate,
-    extract_file,
-    extract_files,
-    file_source,
-    folder_source,
-    resource_entries,
+    build_aggregate_resource_node,
+    build_extract_file_node,
+    build_extract_files_node,
+    build_file_source_node,
+    build_folder_source_node,
+    register_fixture_resource_nodes,
 )
 
-from astrophoto.api.registry import build_routes
+from astrophoto.api.registry import build_http_routes
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.host.nodes.views import receipt
+from astrophoto.host.nodes.views import build_execution_receipt
 from astrophoto.nodes import register
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.preview.display import render_preview_pixels
 
 
 def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
-    entries = resource_entries(file_source(), folder_source(), aggregate(), extract_file(), extract_files())
-    source = tmp_path / "sources"
-    source.mkdir()
-    standalone = write_frame(tmp_path / "A.fit", 1)
-    first = write_frame(source / "A.fit", 2)
-    reserve = write_frame(source / "A_2.fit", 3)
-    hidden = source / "nested"
-    hidden.mkdir()
-    write_frame(hidden / "ignore.fit", 4)
+    resource_node_entries = register_fixture_resource_nodes(
+        build_file_source_node(),
+        build_folder_source_node(),
+        build_aggregate_resource_node(),
+        build_extract_file_node(),
+        build_extract_files_node(),
+    )
+    source_folder_path = tmp_path / "sources"
+    source_folder_path.mkdir()
+    standalone_frame_path = write_constant_fits_frame(tmp_path / "A.fit", 1)
+    first_frame_path = write_constant_fits_frame(source_folder_path / "A.fit", 2)
+    reserve_frame_path = write_constant_fits_frame(source_folder_path / "A_2.fit", 3)
+    hidden_subfolder_path = source_folder_path / "nested"
+    hidden_subfolder_path.mkdir()
+    write_constant_fits_frame(hidden_subfolder_path / "ignore.fit", 4)
 
-    async def exercise():
+    async def run_resource_http_scenario():
         """Compare resource execution in trial and formal runs through the HTTP boundary."""
-        app = resource_app(tmp_path, entries)
-        await app.start()
+        resource_host_application = create_resource_test_application(tmp_path, resource_node_entries)
+        await resource_host_application.start_application_lifecycle()
         try:
-            with app.storage.acquire_library_service_binding() as binding:
-                run, results, canvas, *_ = bind_canvas(app, binding.active_library_services.library_media_runtime, entries)
-                folder = run("TestFolderSource", source=str(source))
-                file = run("TestFileSource", source=str(standalone))
-                inputs = {
-                    "files": {"file0": file.execution_result_references[0], "file1": file.execution_result_references[0]},
-                    "folders": {"folder0": folder.execution_result_references},
-                }
-                trial = run("TestAggregate", True, **inputs)
-                assert results.list_member_filenames(trial.execution_result_references[0]) == ["A.fit", "A_3.fit", "A_2.fit"]
-                assert not list(app.node_cache.cache_storage_root.rglob("*.fit"))
-                assert results.used_cache_bytes == 0
-                with pytest.raises(RuntimeError, match="incompatible|output"):
-                    with results.acquire_result_path(trial.execution_result_references[0]):
-                        pytest.fail("Trial reference used formally")
-                selected = run("TestExtractFiles", True, folder_path=trial.execution_result_references, selection='["A_2.fit","A.fit"]')
-                assert results.list_member_filenames(selected.execution_result_references[0]) == ["A_2.fit", "A.fit"]
-                assert not list(app.node_cache.cache_storage_root.rglob("*.fit"))
-                info = receipt(
-                    entries["TestExtractFiles"],
-                    results,
-                    selected,
-                    {"folder_path": trial.execution_result_references, "selection": '["A_2.fit","A.fit"]'},
+            with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                run_fixture_node, node_result_store, canvas_scope_identifier, *_ = bind_resource_canvas_nodes(
+                    resource_host_application,
+                    library_service_binding.active_library_services.library_media_runtime,
+                    resource_node_entries,
                 )
-                assert info["ports"] == [{"id": "folder_path", "count": 2, "sequence": True}]
-                headers = {
-                    **LOCAL,
-                    "Sec-Fetch-Site": "same-origin",
-                    RUNTIME: app.runtime.runtime_id,
-                    INSTANCE: app.storage.library_instance_identifier,
+                folder_source_result = run_fixture_node(
+                    "TestFolderSource",
+                    source=str(source_folder_path),
+                )
+                file_source_result = run_fixture_node(
+                    "TestFileSource",
+                    source=str(standalone_frame_path),
+                )
+                aggregate_node_inputs = {
+                    "files": {
+                        "file0": file_source_result.execution_result_references[0],
+                        "file1": file_source_result.execution_result_references[0],
+                    },
+                    "folders": {"folder0": folder_source_result.execution_result_references},
                 }
-                async with client_for(*build_routes(app, groups=("canvas_cache",)), runtime=app.runtime) as http:
-                    selected_reference_payload = build_node_reference_payload(selected.execution_result_references[0])
-                    members = await request(http, headers, "POST", "/nodes/members", json=selected_reference_payload)
-                    assert members["names"] == ["A_2.fit", "A.fit"]
-                    async with http.post(
+                trial_aggregate_result = run_fixture_node(
+                    "TestAggregate",
+                    True,
+                    **aggregate_node_inputs,
+                )
+                assert node_result_store.list_member_filenames(trial_aggregate_result.execution_result_references[0]) == [
+                    "A.fit",
+                    "A_3.fit",
+                    "A_2.fit",
+                ]
+                assert not list(resource_host_application.canvas_result_cache.cache_storage_root.rglob("*.fit"))
+                assert node_result_store.used_cache_bytes == 0
+                with pytest.raises(RuntimeError, match="incompatible|output"):
+                    with node_result_store.acquire_result_path(trial_aggregate_result.execution_result_references[0]):
+                        pytest.fail("Trial reference used formally")
+                selected_extract_result = run_fixture_node(
+                    "TestExtractFiles",
+                    True,
+                    folder_path=trial_aggregate_result.execution_result_references,
+                    selection='["A_2.fit","A.fit"]',
+                )
+                assert node_result_store.list_member_filenames(selected_extract_result.execution_result_references[0]) == [
+                    "A_2.fit",
+                    "A.fit",
+                ]
+                assert not list(resource_host_application.canvas_result_cache.cache_storage_root.rglob("*.fit"))
+                execution_receipt_payload = build_execution_receipt(
+                    resource_node_entries["TestExtractFiles"],
+                    node_result_store,
+                    selected_extract_result,
+                    {
+                        "folder_path": trial_aggregate_result.execution_result_references,
+                        "selection": '["A_2.fit","A.fit"]',
+                    },
+                )
+                assert execution_receipt_payload["ports"] == [{"id": "folder_path", "count": 2, "sequence": True}]
+                request_header_values = {
+                    **LOCAL_AUTHENTICATION_HEADERS,
+                    "Sec-Fetch-Site": "same-origin",
+                    RUNTIME_IDENTIFIER_HEADER: resource_host_application.application_runtime_context.application_runtime_identifier,
+                    INSTANCE_IDENTIFIER_HEADER: resource_host_application.library_storage_manager.library_instance_identifier,
+                }
+                async with create_route_test_client(
+                    *build_http_routes(
+                        resource_host_application,
+                        selected_group_names=("canvas_cache",),
+                    ),
+                    application_runtime_context=resource_host_application.application_runtime_context,
+                ) as test_http_client:
+                    selected_node_reference_payload = build_node_reference_payload(selected_extract_result.execution_result_references[0])
+                    listed_member_names = await send_http_test_request(
+                        test_http_client,
+                        request_header_values,
+                        "POST",
+                        "/nodes/members",
+                        json=selected_node_reference_payload,
+                    )
+                    assert listed_member_names["names"] == ["A_2.fit", "A.fit"]
+                    async with test_http_client.post(
                         "/astrophoto/v1/nodes/render",
-                        headers=headers,
+                        headers=request_header_values,
                         json={
-                            "source": selected_reference_payload,
+                            "source": selected_node_reference_payload,
                             "mode": "none",
                             "linked": True,
                         },
-                    ) as response:
-                        assert response.status == 200
-                        assert response.headers["Content-Type"] == "application/octet-stream"
-                        assert response.headers["X-AstroPhoto-Width"] == "8"
-                        assert response.headers["X-AstroPhoto-Height"] == "8"
-                        assert response.headers["X-AstroPhoto-Channels"] == "1"
-                        assert response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
-                        assert len(await response.read()) == 8 * 8 * 2
-                    await request(
-                        http,
-                        {**headers, "Sec-Fetch-Site": "cross-site"},
+                    ) as render_http_response:
+                        assert render_http_response.status == 200
+                        assert render_http_response.headers["Content-Type"] == "application/octet-stream"
+                        assert render_http_response.headers["X-AstroPhoto-Width"] == "8"
+                        assert render_http_response.headers["X-AstroPhoto-Height"] == "8"
+                        assert render_http_response.headers["X-AstroPhoto-Channels"] == "1"
+                        assert render_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
+                        assert len(await render_http_response.read()) == 8 * 8 * 2
+                    await send_http_test_request(
+                        test_http_client,
+                        {**request_header_values, "Sec-Fetch-Site": "cross-site"},
                         "POST",
                         "/nodes/pick-source",
                         403,
                         json={"kind": "folder"},
                     )
-                formal = run("TestAggregate", **inputs)
-                extracted = run("TestExtractFile", folder_path=folder.execution_result_references, selection="A.fit")
-                with results.acquire_result_path(extracted.execution_result_references[0]) as path:
-                    assert path == first
-                single = run("TestExtractFiles", folder_path=formal.execution_result_references, selection='["A_3.fit"]')
-                assert single.resolve_output_port(entries["TestExtractFiles"].outputs[0]) == single.execution_result_references
-                with results.acquire_result_path(single.execution_result_references[0]) as path:
-                    assert path.name == "A_3.fit" and path.read_bytes() == first.read_bytes()
-                    assert path.parent.is_dir() and path.is_relative_to(app.node_cache.cache_storage_root)
+                formal_aggregate_result = run_fixture_node(
+                    "TestAggregate",
+                    **aggregate_node_inputs,
+                )
+                extracted_file_result = run_fixture_node(
+                    "TestExtractFile",
+                    folder_path=folder_source_result.execution_result_references,
+                    selection="A.fit",
+                )
+                with node_result_store.acquire_result_path(extracted_file_result.execution_result_references[0]) as leased_result_path:
+                    assert leased_result_path == first_frame_path
+                single_member_result = run_fixture_node(
+                    "TestExtractFiles",
+                    folder_path=formal_aggregate_result.execution_result_references,
+                    selection='["A_3.fit"]',
+                )
+                assert (
+                    single_member_result.resolve_output_port(resource_node_entries["TestExtractFiles"].outputs[0])
+                    == single_member_result.execution_result_references
+                )
+                with node_result_store.acquire_result_path(single_member_result.execution_result_references[0]) as leased_result_path:
+                    assert leased_result_path.name == "A_3.fit" and leased_result_path.read_bytes() == first_frame_path.read_bytes()
+                    assert leased_result_path.parent.is_dir() and leased_result_path.is_relative_to(
+                        resource_host_application.canvas_result_cache.cache_storage_root
+                    )
                 with pytest.raises(FileNotFoundError):
-                    run("TestExtractFiles", folder_path=formal.execution_result_references, selection='["missing.fit"]')
-                assert first.exists() and reserve.exists() and standalone.exists()
-                assert all((canvas, str(i)) in results.node_states_by_identifier for i in range(1, len(entries) + 1))
+                    run_fixture_node(
+                        "TestExtractFiles",
+                        folder_path=formal_aggregate_result.execution_result_references,
+                        selection='["missing.fit"]',
+                    )
+                assert first_frame_path.exists() and reserve_frame_path.exists() and standalone_frame_path.exists()
+                assert all(
+                    (canvas_scope_identifier, str(canvas_position_index)) in node_result_store.node_states_by_identifier
+                    for canvas_position_index in range(1, len(resource_node_entries) + 1)
+                )
         finally:
-            await app.close()
+            await resource_host_application.close_application_lifecycle()
 
-        async with application(tmp_path / ".astrophoto") as reopened:
-            assert reopened.storage.library_lifecycle_status == "ready"
-            assert first.exists() and reserve.exists() and standalone.exists()
+        async with open_test_application(tmp_path / ".astrophoto") as reopened_application_instance:
+            assert reopened_application_instance.library_storage_manager.library_lifecycle_status == "ready"
+            assert first_frame_path.exists() and reserve_frame_path.exists() and standalone_frame_path.exists()
 
-    asyncio.run(exercise())
+    asyncio.run(run_resource_http_scenario())
 
 
 def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path):
-    entries = resource_entries(file_source(), folder_source(), aggregate(), extract_files())
-    directory = tmp_path / "frames"
-    directory.mkdir()
-    frame = write_frame(directory / "A.fits", 32767)
-    write_frame(directory / "B.fits", 12000)
-    multiplier = next(entry for entry in register(examples) if entry.node is transform and not entry.batch)
+    resource_node_entries = register_fixture_resource_nodes(
+        build_file_source_node(),
+        build_folder_source_node(),
+        build_aggregate_resource_node(),
+        build_extract_files_node(),
+    )
+    source_directory_path = tmp_path / "frames"
+    source_directory_path.mkdir()
+    sample_frame_path = write_constant_fits_frame(source_directory_path / "A.fits", 32767)
+    write_constant_fits_frame(source_directory_path / "B.fits", 12000)
+    multiplier_node_registration = next(
+        registered_node_entry
+        for registered_node_entry in register(SDK_EXAMPLE_BUNDLE)
+        if registered_node_entry.node is SDK_TRANSFORM_DEFINITION and not registered_node_entry.batch
+    )
 
-    async def exercise():
+    async def run_source_sync_scenario():
         """Compare source and copied-directory behavior across both execution modes."""
-        app = resource_app(tmp_path, entries)
-        await app.start()
+        resource_host_application = create_resource_test_application(tmp_path, resource_node_entries)
+        await resource_host_application.start_application_lifecycle()
         try:
-            with app.storage.acquire_library_service_binding() as binding:
-                run, results, canvas, _, extras = bind_canvas(
-                    app, binding.active_library_services.library_media_runtime, entries, (multiplier, multiplier)
+            with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                (
+                    run_fixture_node,
+                    node_result_store,
+                    canvas_scope_identifier,
+                    _,
+                    extra_node_positions,
+                ) = bind_resource_canvas_nodes(
+                    resource_host_application,
+                    library_service_binding.active_library_services.library_media_runtime,
+                    resource_node_entries,
+                    (multiplier_node_registration, multiplier_node_registration),
                 )
-                source = run("TestFileSource", True, source=str(frame))
-                trial = run_node_operation(
-                    multiplier, results, canvas, extras[0], {"image": source.execution_result_references[0], "factor": 1}, True
+                trial_source_result = run_fixture_node(
+                    "TestFileSource",
+                    True,
+                    source=str(sample_frame_path),
                 )
-                chained = run_node_operation(
-                    multiplier, results, canvas, extras[1], {"image": trial.execution_result_references[0], "factor": 1}, True
+                trial_multiplier_result = run_node_operation(
+                    multiplier_node_registration,
+                    node_result_store,
+                    canvas_scope_identifier,
+                    extra_node_positions[0],
+                    {
+                        "image": trial_source_result.execution_result_references[0],
+                        "factor": 1,
+                    },
+                    True,
                 )
-                with results.acquire_result_path(chained.execution_result_references[0], is_formal_lease=False) as path:
-                    assert fits.getdata(path).shape == (8, 8)
-                formal_source = run("TestFileSource", source=str(frame))
-                formal_image = run_node_operation(
-                    multiplier, results, canvas, extras[0], {"image": formal_source.execution_result_references[0], "factor": 1}, False
+                chained_preview_result = run_node_operation(
+                    multiplier_node_registration,
+                    node_result_store,
+                    canvas_scope_identifier,
+                    extra_node_positions[1],
+                    {
+                        "image": trial_multiplier_result.execution_result_references[0],
+                        "factor": 1,
+                    },
+                    True,
                 )
-                with results.acquire_result_path(formal_image.execution_result_references[0]) as path:
-                    assert fits.getdata(path).shape == (8, 8)
-                    rendered, _ = render_preview_pixels(
-                        path,
+                with node_result_store.acquire_result_path(
+                    chained_preview_result.execution_result_references[0],
+                    is_formal_lease=False,
+                ) as leased_result_path:
+                    assert fits.getdata(leased_result_path).shape == (8, 8)
+                formal_source_result = run_fixture_node(
+                    "TestFileSource",
+                    source=str(sample_frame_path),
+                )
+                formal_image_result = run_node_operation(
+                    multiplier_node_registration,
+                    node_result_store,
+                    canvas_scope_identifier,
+                    extra_node_positions[0],
+                    {
+                        "image": formal_source_result.execution_result_references[0],
+                        "factor": 1,
+                    },
+                    False,
+                )
+                with node_result_store.acquire_result_path(formal_image_result.execution_result_references[0]) as formal_result_path:
+                    assert fits.getdata(formal_result_path).shape == (8, 8)
+                    rendered_preview_pixels, _ = render_preview_pixels(
+                        formal_result_path,
                         requested_stretch_mode="none",
                         is_channel_linked=True,
-                        display_value_bounds=results.read_result_metadata(formal_image.execution_result_references[0]).display_value_bounds,
+                        display_value_bounds=node_result_store.read_result_metadata(
+                            formal_image_result.execution_result_references[0]
+                        ).display_value_bounds,
                     )
-                    original, _ = render_preview_pixels(frame, requested_stretch_mode="none", is_channel_linked=True)
-                    assert rendered == original
+                    original_preview_pixels, _ = render_preview_pixels(
+                        sample_frame_path,
+                        requested_stretch_mode="none",
+                        is_channel_linked=True,
+                    )
+                    assert rendered_preview_pixels == original_preview_pixels
 
-                folder = run("TestFolderSource", source=str(directory))
+                folder_source_result = run_fixture_node(
+                    "TestFolderSource",
+                    source=str(source_directory_path),
+                )
                 # Preview a selection before its materialized directory exists.
-                names = '["A.fits"]'
-                selected = run("TestExtractFiles", True, folder_path=folder.execution_result_references, selection=names)
-                preview_args = {"folders": {"folder0": folder.execution_result_references, "folder1": selected.execution_result_references}}
-                merged = run("TestAggregate", True, **preview_args)
-                assert results.list_member_filenames(merged.execution_result_references[0]) == ["A.fits", "B.fits"]
-                copied = run("TestExtractFiles", folder_path=folder.execution_result_references, selection=names)
-                formal_args = {"folders": {"folder0": folder.execution_result_references, "folder1": copied.execution_result_references}}
-                combined = run("TestAggregate", **formal_args)
-                assert results.list_member_filenames(combined.execution_result_references[0]) == ["A.fits", "B.fits"]
-                assert run("TestExtractFiles", True, folder_path=folder.execution_result_references, selection=names) == copied
-                assert run("TestAggregate", True, **formal_args) == combined
-                with results.acquire_result_path(copied.execution_result_references[0]) as internal:
-                    with pytest.raises(AstroPhotoError) as bad_source:
-                        run("TestFileSource", source=str(internal))
-                    assert bad_source.value.details == {"reason": "invalid_external_source"}
+                selection_json_text = '["A.fits"]'
+                selected_files_result = run_fixture_node(
+                    "TestExtractFiles",
+                    True,
+                    folder_path=folder_source_result.execution_result_references,
+                    selection=selection_json_text,
+                )
+                preview_aggregate_inputs = {
+                    "folders": {
+                        "folder0": folder_source_result.execution_result_references,
+                        "folder1": selected_files_result.execution_result_references,
+                    }
+                }
+                merged_preview_result = run_fixture_node(
+                    "TestAggregate",
+                    True,
+                    **preview_aggregate_inputs,
+                )
+                assert node_result_store.list_member_filenames(merged_preview_result.execution_result_references[0]) == ["A.fits", "B.fits"]
+                copied_folder_result = run_fixture_node(
+                    "TestExtractFiles",
+                    folder_path=folder_source_result.execution_result_references,
+                    selection=selection_json_text,
+                )
+                formal_aggregate_inputs = {
+                    "folders": {
+                        "folder0": folder_source_result.execution_result_references,
+                        "folder1": copied_folder_result.execution_result_references,
+                    }
+                }
+                combined_aggregate_result = run_fixture_node(
+                    "TestAggregate",
+                    **formal_aggregate_inputs,
+                )
+                assert node_result_store.list_member_filenames(combined_aggregate_result.execution_result_references[0]) == [
+                    "A.fits",
+                    "B.fits",
+                ]
+                assert (
+                    run_fixture_node(
+                        "TestExtractFiles",
+                        True,
+                        folder_path=folder_source_result.execution_result_references,
+                        selection=selection_json_text,
+                    )
+                    == copied_folder_result
+                )
+                assert (
+                    run_fixture_node(
+                        "TestAggregate",
+                        True,
+                        **formal_aggregate_inputs,
+                    )
+                    == combined_aggregate_result
+                )
+                with node_result_store.acquire_result_path(copied_folder_result.execution_result_references[0]) as internal_result_path:
+                    with pytest.raises(AstroPhotoError) as invalid_source_error:
+                        run_fixture_node(
+                            "TestFileSource",
+                            source=str(internal_result_path),
+                        )
+                    assert invalid_source_error.value.details == {"reason": "invalid_external_source"}
 
-                fits.writeto(frame, np.zeros((64, 64), dtype=np.int16), overwrite=True)
+                fits.writeto(
+                    sample_frame_path,
+                    np.zeros((64, 64), dtype=np.int16),
+                    overwrite=True,
+                )
                 with pytest.raises(ValueError, match="Node source changed"):
-                    with results.acquire_result_path(formal_source.execution_result_references[0]):
+                    with node_result_store.acquire_result_path(formal_source_result.execution_result_references[0]):
                         pytest.fail("Used the previous source identity")
-                assert run("TestFileSource", source=str(frame)).execution_result_references != formal_source.execution_result_references
+                assert (
+                    run_fixture_node(
+                        "TestFileSource",
+                        source=str(sample_frame_path),
+                    ).execution_result_references
+                    != formal_source_result.execution_result_references
+                )
         finally:
-            await app.close()
+            await resource_host_application.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(run_source_sync_scenario())

@@ -1,24 +1,46 @@
+"""Unit contracts for explicit MCP domain registration and catalog assembly."""
+
 from types import SimpleNamespace
 
 import pytest
-from tests.support.mcp import sample_operation
+from tests.support.mcp import build_sample_operation
 
-from astrophoto.app import Application
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
-from astrophoto.mcp.registry import assemble
+from astrophoto.mcp.registry import build_domain_catalog
 
 
 def test_explicit_domains_validate_ownership_without_opening_storage(tmp_path):
-    app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True)
+    application_runtime_owner = AstroPhotoApplication(
+        RuntimeAppSettings(data_home=tmp_path),
+        is_trusted_local_host=True,
+    )
 
-    def domain(key, owner):
-        return SimpleNamespace(CATEGORY=key, DESCRIPTION=key, operations=lambda app: (sample_operation(f"{key}_get", owner),))
+    def build_domain_provider(provider_domain_name, domain_owner_name):
+        """Build one synthetic MCP domain provider for catalog ownership tests."""
+        return SimpleNamespace(
+            OPERATION_CATEGORY_NAME=provider_domain_name,
+            OPERATION_DESCRIPTION_TEXT=provider_domain_name,
+            build_domain_operations=lambda application_runtime_owner: (build_sample_operation(f"{provider_domain_name}_get", domain_owner_name),),
+        )
 
-    a, b = domain("a", "a"), domain("b", "b")
-    catalog = assemble(app, (a, b))
-    assert [c["name"] for c in catalog.available()] == ["a", "b"]
+    first_domain_provider = build_domain_provider("a", "a")
+    second_domain_provider = build_domain_provider("b", "b")
+    public_operation_catalog = build_domain_catalog(
+        application_runtime_owner,
+        (first_domain_provider, second_domain_provider),
+    )
+    assert [
+        category_description_record["name"] for category_description_record in public_operation_catalog.list_available_categories()
+    ] == ["a", "b"]
     assert not list(tmp_path.iterdir())
     with pytest.raises(ValueError, match="duplicate category"):
-        assemble(app, (a, a))
+        build_domain_catalog(
+            application_runtime_owner,
+            (first_domain_provider, first_domain_provider),
+        )
     with pytest.raises(ValueError, match="another category"):
-        assemble(app, (a, domain("b", "a")))
+        build_domain_catalog(
+            application_runtime_owner,
+            (first_domain_provider, build_domain_provider("b", "a")),
+        )

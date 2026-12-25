@@ -1,123 +1,342 @@
+"""Contract checks for live MCP workflow discovery and asset-node insertion."""
+
 import asyncio
 
 from fastmcp import Client
-from tests.support.application import LOCAL, RUNTIME, application
-from tests.support.http import client_for, request
-from tests.support.mcp import category_definitions
+from tests.support.application import (
+    LOCAL_AUTHENTICATION_HEADERS,
+    RUNTIME_IDENTIFIER_HEADER,
+    open_test_application,
+)
+from tests.support.http import create_route_test_client, send_http_test_request
+from tests.support.mcp import fetch_category_definitions
 from tests.support.media import create_asset_file, create_two_frame_sequence
 
-from astrophoto.api.registry import build_routes
-from astrophoto.mcp.registry import build_catalog
-from astrophoto.mcp.server import create_server
+from astrophoto.api.registry import build_http_routes
+from astrophoto.mcp.registry import build_operation_catalog
+from astrophoto.mcp.server import create_mcp_server
 from astrophoto.schemas.workflow import Reply
 from astrophoto.services.workflow import WorkflowClientRouterService
 
 
-def test_live_contract(tmp_path):
-    async def exercise():
-        async with application(tmp_path) as app:
-            loop = asyncio.get_running_loop()
-            messages = asyncio.Queue()
-            app.workflow = WorkflowClientRouterService(
-                lambda event, data, sid: loop.call_soon_threadsafe(messages.put_nowait, (event, data, sid)),
-                lambda sid: sid == "page",
+def test_live_workflow_contract_roundtrip(tmp_path):
+    async def verify_live_workflow_contract():
+        """Verify workflow discovery, offline errors and browser reply roundtrips."""
+        async with open_test_application(tmp_path) as isolated_application_context:
+            running_event_loop = asyncio.get_running_loop()
+            workflow_message_queue = asyncio.Queue()
+            isolated_application_context.workflow_router_service = WorkflowClientRouterService(
+                lambda workflow_event_name, workflow_message_data, workflow_session_identifier: running_event_loop.call_soon_threadsafe(
+                    workflow_message_queue.put_nowait,
+                    (
+                        workflow_event_name,
+                        workflow_message_data,
+                        workflow_session_identifier,
+                    ),
+                ),
+                lambda workflow_session_identifier: workflow_session_identifier == "page",
             )
-            routes = build_routes(app, groups=[])
-            headers = {**LOCAL, RUNTIME: app.runtime.runtime_id, "Sec-Fetch-Site": "same-origin"}
-            async with client_for(*routes, runtime=app.runtime) as http, Client(create_server(build_catalog(app))) as client:
-                listed = {x["name"]: x for x in await category_definitions(client, "workflow")}
-                assert len(listed) == 21
-                args = {"name": "list_canvas", "arguments": {}}
-                offline = await client.call_tool("call_tool", args)
-                assert offline.structured_content["error"] == "FRONTEND_OFFLINE"
-                await request(http, headers, "POST", "/workflow/register", 204, json={"client_id": "page"})
-                task = asyncio.create_task(client.call_tool("call_tool", args))
-                event, data, sid = await asyncio.wait_for(messages.get(), 3)
-                assert (event, data["operation"], sid) == ("astrophoto.workflow", "list_canvas", "page")
-                result = {"ok": True, "data": {"workflows": [{"canvas_id": 7, "saved": False}]}}
-                receipt = {"request_id": data["request_id"], "client_id": sid, "result": result}
-                await request(http, headers, "POST", "/workflow/reply", 204, json=receipt)
-                workflows = (await task).structured_content["data"]["workflows"]
-                canvas = workflows[0]["canvas_id"]
-                assert type(canvas) is int and canvas > 0
-                assert workflows == [{"canvas_id": canvas, "saved": False}]
-                task = asyncio.create_task(client.call_tool("call_tool", {"name": "get_workflow", "arguments": {"canvas_id": canvas}}))
-                _, msg, _ = await asyncio.wait_for(messages.get(), 3)
-                assert msg["arguments"] == {"canvas_id": 7}
-                receipt["request_id"] = msg["request_id"]
-                receipt["result"] = {"ok": True, "data": {"canvas_id": 7, "workflow": {"id": "native"}}}
-                await request(http, headers, "POST", "/workflow/reply", 204, json=receipt)
-                assert (await task).structured_content["data"] == {"canvas_id": canvas, "workflow": {"id": "native"}}
+            registered_http_routes = build_http_routes(
+                isolated_application_context,
+                selected_group_names=[],
+            )
+            runtime_request_headers = {
+                **LOCAL_AUTHENTICATION_HEADERS,
+                RUNTIME_IDENTIFIER_HEADER: isolated_application_context.application_runtime_context.application_runtime_identifier,
+                "Sec-Fetch-Site": "same-origin",
+            }
+            async with (
+                create_route_test_client(
+                    *registered_http_routes,
+                    application_runtime_context=isolated_application_context.application_runtime_context,
+                ) as http_protocol_client,
+                Client(create_mcp_server(build_operation_catalog(isolated_application_context))) as mcp_protocol_client,
+            ):
+                workflow_tools_by_name = {
+                    tool_description_record["name"]: tool_description_record
+                    for tool_description_record in await fetch_category_definitions(
+                        mcp_protocol_client,
+                        "workflow",
+                    )
+                }
+                assert len(workflow_tools_by_name) == 21
+                list_canvas_request = {"name": "list_canvas", "arguments": {}}
+                offline_tool_response = await mcp_protocol_client.call_tool(
+                    "call_tool",
+                    list_canvas_request,
+                )
+                assert offline_tool_response.structured_content["error"] == "FRONTEND_OFFLINE"
+                await send_http_test_request(
+                    http_protocol_client,
+                    runtime_request_headers,
+                    "POST",
+                    "/workflow/register",
+                    204,
+                    json={"client_id": "page"},
+                )
+                workflow_tool_task = asyncio.create_task(mcp_protocol_client.call_tool("call_tool", list_canvas_request))
+                (
+                    workflow_event_name,
+                    workflow_message_data,
+                    workflow_session_identifier,
+                ) = await asyncio.wait_for(workflow_message_queue.get(), 3)
+                assert (
+                    workflow_event_name,
+                    workflow_message_data["operation"],
+                    workflow_session_identifier,
+                ) == ("astrophoto.workflow", "list_canvas", "page")
+                workflow_reply_result = {
+                    "ok": True,
+                    "data": {"workflows": [{"canvas_id": 7, "saved": False}]},
+                }
+                workflow_reply_receipt = {
+                    "request_id": workflow_message_data["request_id"],
+                    "client_id": workflow_session_identifier,
+                    "result": workflow_reply_result,
+                }
+                await send_http_test_request(
+                    http_protocol_client,
+                    runtime_request_headers,
+                    "POST",
+                    "/workflow/reply",
+                    204,
+                    json=workflow_reply_receipt,
+                )
+                listed_workflow_records = (await workflow_tool_task).structured_content["data"]["workflows"]
+                selected_canvas_identifier = listed_workflow_records[0]["canvas_id"]
+                assert type(selected_canvas_identifier) is int and selected_canvas_identifier > 0
+                assert listed_workflow_records == [{"canvas_id": selected_canvas_identifier, "saved": False}]
+                workflow_tool_task = asyncio.create_task(
+                    mcp_protocol_client.call_tool(
+                        "call_tool",
+                        {
+                            "name": "get_workflow",
+                            "arguments": {"canvas_id": selected_canvas_identifier},
+                        },
+                    )
+                )
+                (
+                    received_event_name,
+                    workflow_message_payload,
+                    received_session_identifier,
+                ) = await asyncio.wait_for(workflow_message_queue.get(), 3)
+                assert workflow_message_payload["arguments"] == {"canvas_id": 7}
+                workflow_reply_receipt["request_id"] = workflow_message_payload["request_id"]
+                workflow_reply_receipt["result"] = {
+                    "ok": True,
+                    "data": {"canvas_id": 7, "workflow": {"id": "native"}},
+                }
+                await send_http_test_request(
+                    http_protocol_client,
+                    runtime_request_headers,
+                    "POST",
+                    "/workflow/reply",
+                    204,
+                    json=workflow_reply_receipt,
+                )
+                assert (await workflow_tool_task).structured_content["data"] == {
+                    "canvas_id": selected_canvas_identifier,
+                    "workflow": {"id": "native"},
+                }
 
-    asyncio.run(exercise())
+    asyncio.run(verify_live_workflow_contract())
 
 
 def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
-    async def exercise():
-        """Check which selection reaches the workflow bridge."""
-        async with application(tmp_path) as app:
-            with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.library_media_runtime
-                asset_id, first, second, version, _ = create_two_frame_sequence(media.database_transaction_manager, media)
-                image_id, image_file, _ = create_asset_file(media.database_transaction_manager, media.managed_media_paths, name="Single")
-                instance_id = binding.library_instance_identifier
-            sent = []
+    async def verify_add_asset_node_selection():
+        """Check which resolved asset selection reaches the workflow bridge."""
+        async with open_test_application(tmp_path) as isolated_application_context:
+            with isolated_application_context.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                library_media_runtime = library_service_binding.active_library_services.library_media_runtime
+                (
+                    sequence_asset_identifier,
+                    first_frame_file_identifier,
+                    second_frame_file_identifier,
+                    sequence_row_version,
+                    _,
+                ) = create_two_frame_sequence(
+                    library_media_runtime.database_transaction_manager,
+                    library_media_runtime,
+                )
+                (
+                    image_asset_identifier,
+                    image_file_identifier,
+                    _,
+                ) = create_asset_file(
+                    library_media_runtime.database_transaction_manager,
+                    library_media_runtime.managed_media_paths,
+                    asset_display_name="Single",
+                )
+                library_instance_identifier = library_service_binding.library_instance_identifier
+            sent_workflow_commands = []
 
-            def send(_event, msg, sid):
-                sent.append((sid, msg["operation"], msg["arguments"]))
-                data = {"workflows": [{"canvas_id": 7}]} if msg["operation"] == "list_canvas" else {"node_id": 0}
-                bridge.receive_workflow_reply(
-                    Reply.model_validate({"client_id": sid, "request_id": msg["request_id"], "result": {"ok": True, "data": data}})
+            def capture_workflow_command(
+                received_event_name,
+                workflow_message_payload,
+                workflow_session_identifier,
+            ):
+                """Capture one outgoing workflow command and return a fake reply.
+
+                Args:
+                    received_event_name: Workflow bridge event name.
+                    workflow_message_payload: Outgoing workflow request payload.
+                    workflow_session_identifier: Registered client display session.
+                """
+                sent_workflow_commands.append(
+                    (
+                        workflow_session_identifier,
+                        workflow_message_payload["operation"],
+                        workflow_message_payload["arguments"],
+                    )
+                )
+                workflow_reply_data = (
+                    {"workflows": [{"canvas_id": 7}]} if workflow_message_payload["operation"] == "list_canvas" else {"node_id": 0}
+                )
+                workflow_router_service.receive_workflow_reply(
+                    Reply.model_validate(
+                        {
+                            "client_id": workflow_session_identifier,
+                            "request_id": workflow_message_payload["request_id"],
+                            "result": {"ok": True, "data": workflow_reply_data},
+                        }
+                    )
                 )
 
-            bridge = app.workflow = WorkflowClientRouterService(send, lambda sid: True)
-            bridge.register_workflow_client("page")
-            async with Client(create_server(build_catalog(app))) as client:
+            workflow_router_service = WorkflowClientRouterService(
+                capture_workflow_command,
+                lambda workflow_session_identifier: True,
+            )
+            isolated_application_context.workflow_router_service = workflow_router_service
+            workflow_router_service.register_workflow_client("page")
+            async with Client(create_mcp_server(build_operation_catalog(isolated_application_context))) as mcp_protocol_client:
 
-                async def call(name, **args):
-                    reply = await client.call_tool("call_tool", {"name": name, "arguments": args}, raise_on_error=False)
-                    return reply.structured_content
+                async def invoke_public_operation(
+                    public_operation_name,
+                    **operation_input_arguments,
+                ):
+                    """Call one public MCP operation and return its structured payload.
 
-                listed = {item["name"]: item for item in await category_definitions(client, "workflow")}
-                operation = listed["add_asset_node"]
-                assert operation["annotations"]["readOnlyHint"] is False
-                assert set(operation["inputSchema"]["required"]) == {"canvas_id", "asset_id"}
-                canvas_id = (await call("list_canvas"))["data"]["workflows"][0]["canvas_id"]
-                files = (await call("asset_files", asset_id=asset_id, expected_version=version))["items"]
-                for item, file_id in zip(files, (first, second), strict=True):
-                    assert item["file_id"] == file_id
-                    reply = await call("add_asset_node", canvas_id=canvas_id, asset_id=asset_id, file_id=file_id, position=[4, 5])
-                    page, name, args = sent[-1]
-                    node_type = args["type"]
-                    assert isinstance(node_type, str) and node_type
-                    assert reply["data"] == {
-                        "node_id": 0,
-                        "node_type": node_type,
-                        "title": item["name"],
-                        "asset_id": asset_id,
-                        "file_id": file_id,
-                    }
-                    assert (page, name, args["canvas_id"], args["position"]) == ("page", "add_node", 7, [4, 5])
-                    assert args["title"] == item["name"]
-                    assert args["parameters"] == {"source": f"asset:{instance_id}:{asset_id}:{file_id}"}
-                image = await call("add_asset_node", canvas_id=canvas_id, asset_id=image_id)
-                page, name, args = sent[-1]
-                image_type = args["type"]
-                assert isinstance(image_type, str) and image_type
-                assert image["data"] == {
-                    "node_id": 0,
-                    "node_type": image_type,
-                    "title": "Single",
-                    "asset_id": image_id,
+                    Args:
+                        public_operation_name: Public operation name.
+                        operation_input_arguments: Arguments for the declared operation.
+
+                    Returns:
+                        Structured MCP response content.
+                    """
+                    tool_call_reply = await mcp_protocol_client.call_tool(
+                        "call_tool",
+                        {
+                            "name": public_operation_name,
+                            "arguments": operation_input_arguments,
+                        },
+                        raise_on_error=False,
+                    )
+                    return tool_call_reply.structured_content
+
+                workflow_tools_by_name = {
+                    tool_description_record["name"]: tool_description_record
+                    for tool_description_record in await fetch_category_definitions(
+                        mcp_protocol_client,
+                        "workflow",
+                    )
                 }
-                assert (page, name, args["canvas_id"]) == ("page", "add_node", 7)
-                assert args["title"] == "Single"
-                assert args["parameters"] == {"source": f"asset:{instance_id}:{image_id}"}
+                add_node_tool_description = workflow_tools_by_name["add_asset_node"]
+                assert add_node_tool_description["annotations"]["readOnlyHint"] is False
+                assert set(add_node_tool_description["inputSchema"]["required"]) == {
+                    "canvas_id",
+                    "asset_id",
+                }
+                selected_canvas_identifier = (await invoke_public_operation("list_canvas"))["data"]["workflows"][0]["canvas_id"]
+                asset_file_items = (
+                    await invoke_public_operation(
+                        "asset_files",
+                        asset_id=sequence_asset_identifier,
+                        expected_version=sequence_row_version,
+                    )
+                )["items"]
+                for asset_file_item, sequence_file_identifier in zip(
+                    asset_file_items,
+                    (
+                        first_frame_file_identifier,
+                        second_frame_file_identifier,
+                    ),
+                    strict=True,
+                ):
+                    assert asset_file_item["file_id"] == sequence_file_identifier
+                    add_node_tool_reply = await invoke_public_operation(
+                        "add_asset_node",
+                        canvas_id=selected_canvas_identifier,
+                        asset_id=sequence_asset_identifier,
+                        file_id=sequence_file_identifier,
+                        position=[4, 5],
+                    )
+                    (
+                        target_page_identifier,
+                        workflow_operation_name,
+                        workflow_command_arguments,
+                    ) = sent_workflow_commands[-1]
+                    registered_node_type = workflow_command_arguments["type"]
+                    assert isinstance(registered_node_type, str) and registered_node_type
+                    assert add_node_tool_reply["data"] == {
+                        "node_id": 0,
+                        "node_type": registered_node_type,
+                        "title": asset_file_item["name"],
+                        "asset_id": sequence_asset_identifier,
+                        "file_id": sequence_file_identifier,
+                    }
+                    assert (
+                        target_page_identifier,
+                        workflow_operation_name,
+                        workflow_command_arguments["canvas_id"],
+                        workflow_command_arguments["position"],
+                    ) == ("page", "add_node", 7, [4, 5])
+                    assert workflow_command_arguments["title"] == asset_file_item["name"]
+                    assert workflow_command_arguments["parameters"] == {
+                        "source": (f"asset:{library_instance_identifier}:{sequence_asset_identifier}:{sequence_file_identifier}")
+                    }
+                image_tool_reply = await invoke_public_operation(
+                    "add_asset_node",
+                    canvas_id=selected_canvas_identifier,
+                    asset_id=image_asset_identifier,
+                )
+                (
+                    target_page_identifier,
+                    workflow_operation_name,
+                    workflow_command_arguments,
+                ) = sent_workflow_commands[-1]
+                image_node_type = workflow_command_arguments["type"]
+                assert isinstance(image_node_type, str) and image_node_type
+                assert image_tool_reply["data"] == {
+                    "node_id": 0,
+                    "node_type": image_node_type,
+                    "title": "Single",
+                    "asset_id": image_asset_identifier,
+                }
+                assert (
+                    target_page_identifier,
+                    workflow_operation_name,
+                    workflow_command_arguments["canvas_id"],
+                ) == ("page", "add_node", 7)
+                assert workflow_command_arguments["title"] == "Single"
+                assert workflow_command_arguments["parameters"] == {
+                    "source": f"asset:{library_instance_identifier}:{image_asset_identifier}"
+                }
 
-                sent.clear()
-                rejected = await call("add_asset_node", canvas_id=canvas_id, asset_id=asset_id, file_id=image_file)
-                assert rejected["error"]["code"] == "RESOURCE_NOT_FOUND"
-                assert (await call("add_asset_node", canvas_id=canvas_id + 1, asset_id=asset_id))["error"] == "CANVAS_NOT_FOUND"
-                assert not sent
+                sent_workflow_commands.clear()
+                rejected_tool_result = await invoke_public_operation(
+                    "add_asset_node",
+                    canvas_id=selected_canvas_identifier,
+                    asset_id=sequence_asset_identifier,
+                    file_id=image_file_identifier,
+                )
+                assert rejected_tool_result["error"]["code"] == "RESOURCE_NOT_FOUND"
+                assert (
+                    await invoke_public_operation(
+                        "add_asset_node",
+                        canvas_id=selected_canvas_identifier + 1,
+                        asset_id=sequence_asset_identifier,
+                    )
+                )["error"] == "CANVAS_NOT_FOUND"
+                assert not sent_workflow_commands
 
-    asyncio.run(exercise())
+    asyncio.run(verify_add_asset_node_selection())

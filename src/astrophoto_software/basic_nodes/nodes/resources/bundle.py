@@ -1,13 +1,15 @@
 """Group trusted resource declarations separately from optional algorithms."""
 
-from astrophoto.nodes import SoftwareBundle, Text
+from astrophoto.nodes import SoftwareBundle, load_i18n
 
 from . import aggregate, collect_folder, collect_result, extract_file, extract_files, file_source, folder_source
 
+software_locale_catalog = load_i18n(__file__)
+
 core_nodes = SoftwareBundle(
     "core",
-    Text("Common Nodes", "公用节点"),
-    Text("Sources, selections and library imports.", "数据来源、选集和素材入库。"),
+    software_locale_catalog.name,
+    software_locale_catalog.description,
     (
         file_source.NODE,
         folder_source.NODE,

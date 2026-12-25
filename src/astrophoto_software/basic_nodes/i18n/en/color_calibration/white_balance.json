@@ -1,0 +1,18 @@
+{
+  "title": "White Balance",
+  "description": "Use robust median levels from the neutral reference to balance RGB to green.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "neutral_reference": {
+      "label": "Neutral Reference",
+      "summary": "Required neutral reference rectangle used for white balance.",
+      "description": "Required neutral reference rectangle used for white balance."
+    }
+  },
+  "category": "Color Calibration"
+}

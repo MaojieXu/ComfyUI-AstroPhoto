@@ -7,7 +7,7 @@ from typing import Literal
 
 import numpy as np
 
-from ....domain.assets import AssetMediaType, PixelRepresentation
+from ....domain.assets import AssetMediaType, PixelRepresentationKind
 
 type MediaImportActionType = Literal["copy", "to_fits", "to_npy", "to_ser", "blocked"]
 type MediaImportStatusType = Literal["supported", "conditional", "unsupported"]
@@ -22,7 +22,7 @@ class MediaProbeFactsRecord:
     image_width_pixels: int | None
     image_height_pixels: int | None
     image_channel_count: int | None
-    pixel_value_representation: PixelRepresentation
+    pixel_value_representation: PixelRepresentationKind
     sample_bit_depth: int | None
     sample_data_type: str | None
     media_format_properties: dict[str, object]
@@ -58,7 +58,7 @@ class MediaProbeResult:
     import_media_action: MediaImportActionType
     source_file_format: str
     internal_file_format: str | None
-    pixel_value_representation: PixelRepresentation | None
+    pixel_value_representation: PixelRepresentationKind | None
     source_sample_bit_depth: int | None
     pixel_linearity_mode: str | None
     media_format_properties: dict[str, object]

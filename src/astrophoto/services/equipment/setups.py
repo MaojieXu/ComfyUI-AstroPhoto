@@ -20,7 +20,7 @@ from ...database.repositories.equipment.setups import (
     load_setup_members,
     replace_setup_members,
 )
-from ...domain.equipment import name_key
+from ...domain.equipment import normalize_search_name_key
 from ...schemas.equipment_common import DeletedResource, DeleteInput, DeletionImpact, UsageItem, UsagePage
 from ...schemas.equipment_setup import (
     SetupCreate,
@@ -82,7 +82,7 @@ def _resolve_setup_members(
     named_member_names = collect_named_members(setup_mutation_input) if isinstance(setup_mutation_input, SetupSelection) else {}
     if named_member_names:
         member_name_keys_by_role = {
-            member_equipment_role: tuple(name_key(member_display_name) for member_display_name in role_member_names)
+            member_equipment_role: tuple(normalize_search_name_key(member_display_name) for member_display_name in role_member_names)
             for member_equipment_role, role_member_names in named_member_names.items()
         }
         matched_devices_by_name_key = get_devices_by_name_keys(
@@ -215,7 +215,7 @@ class EquipmentSetupService:
         """
         setup_profile_record = EquipmentSetupRecord(
             equipment_profile_name=setup_create_input.name,
-            equipment_name_key=name_key(setup_create_input.name),
+            equipment_name_key=normalize_search_name_key(setup_create_input.name),
             equipment_profile_notes=setup_create_input.notes,
         )
         with self.database_transaction_manager.open_write_transaction() as database_write_transaction:
@@ -286,7 +286,7 @@ class EquipmentSetupService:
 
             if setup_patch_input.name is not MISSING:
                 setup_profile_record.equipment_profile_name = setup_patch_input.name
-                setup_profile_record.equipment_name_key = name_key(setup_patch_input.name)
+                setup_profile_record.equipment_name_key = normalize_search_name_key(setup_patch_input.name)
             if setup_patch_input.notes is not MISSING:
                 setup_profile_record.equipment_profile_notes = setup_patch_input.notes
             if setup_patch_input.status is not MISSING:

@@ -10,7 +10,7 @@ from astropy.io import fits
 from numpy.typing import NDArray
 
 from astrophoto.core.config.system import RuntimeCacheSettings
-from astrophoto.host.nodes.views import receipt
+from astrophoto.host.nodes.views import build_execution_receipt
 from astrophoto.nodes import (
     Batch,
     Input,
@@ -783,7 +783,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
     published_result_metadata = node_result_store.read_result_metadata(published_region_publication.execution_result_references[0])
     assert published_result_metadata.measured_region_reports == tuple(region_report_records)
     assert published_result_metadata.sampling_pixel_dimensions == (9, 7)
-    published_receipt_payload = receipt(
+    published_receipt_payload = build_execution_receipt(
         region_single_registration,
         node_result_store,
         published_region_publication,
@@ -804,7 +804,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
     cached_result_metadata = node_result_store.read_result_metadata(cached_region_publication.execution_result_references[0])
     assert cached_result_metadata.measured_region_reports == published_result_metadata.measured_region_reports
     assert cached_result_metadata.sampling_pixel_dimensions == published_result_metadata.sampling_pixel_dimensions
-    cached_receipt_payload = receipt(
+    cached_receipt_payload = build_execution_receipt(
         region_single_registration,
         node_result_store,
         cached_region_publication,
@@ -832,7 +832,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         frame_result_metadata = node_result_store.read_result_metadata(frame_result_reference)
         assert frame_result_metadata.measured_region_reports == ()
         assert frame_result_metadata.sampling_pixel_dimensions is None
-    batch_receipt_payload = receipt(
+    batch_receipt_payload = build_execution_receipt(
         region_batch_registration,
         node_result_store,
         all_frame_publication,

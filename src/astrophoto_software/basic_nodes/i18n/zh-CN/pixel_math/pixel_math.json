@@ -1,0 +1,29 @@
+{
+  "title": "像素运算",
+  "description": "对每个像素执行与常数的加、减、乘或除运算。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "operation": {
+      "label": "运算",
+      "summary": "与常数执行的算术运算。",
+      "description": "与常数执行的算术运算。",
+      "options": {
+        "add": "加",
+        "subtract": "减",
+        "multiply": "乘",
+        "divide": "除"
+      }
+    },
+    "constant": {
+      "label": "常数",
+      "summary": "应用于每个像素的常数操作数。",
+      "description": "应用于每个像素的常数操作数。"
+    }
+  },
+  "category": "通道与运算"
+}

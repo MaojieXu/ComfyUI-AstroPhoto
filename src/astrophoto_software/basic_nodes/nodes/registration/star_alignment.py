@@ -12,14 +12,16 @@ from astrophoto.nodes import (
     NodeDefinition,
     Output,
     Preview,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-REFERENCE = Input.image("reference", label=Text("Reference", "参考图"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+REFERENCE = Input.image("reference", label=node_locale_catalog.inputs.reference)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 VIEW = Preview(IMAGE, REFERENCE, RESULT, default=RESULT)
 
 
@@ -83,12 +85,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoStarAlignmentV2",
-    title=Text("Star Alignment", "星点对齐"),
-    category=Text("Registration & Stacking", "配准与叠加"),
-    description=Text(
-        "Align grayscale or RGB images to a reference with astroalign defaults; uncovered and invalid pixels become NaN.",
-        "使用 astroalign 默认设置将灰度或 RGB 图像对齐到参考图；无覆盖及无效像素设为 NaN。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE, REFERENCE),
     outputs=(RESULT,),
     parameters=(),

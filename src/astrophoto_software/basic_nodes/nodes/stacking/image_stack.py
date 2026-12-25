@@ -14,36 +14,30 @@ from astrophoto.nodes import (
     Preview,
     Select,
     Slider,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels
 from .sections import integrate
 
-FRAMES = Input.sequence("frames", label=Text("Frames", "序列"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+FRAMES = Input.sequence("frames", label=node_locale_catalog.inputs.frames)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 METHOD = Parameter.choice(
     "method",
-    label=Text("Method", "叠加方法"),
+    localized_help_record=node_locale_catalog.parameters.method,
     default="sigma_clipped_mean",
     options=("mean", "median", "sigma_clipped_mean"),
-    description=Text(
-        "Combine finite samples at each pixel using the selected method.",
-        "按所选方法合并每个像素的有限有效样本。",
-    ),
 )
 SIGMA = Parameter.float(
     "sigma",
-    label=Text("Sigma", "Sigma 阈值"),
+    localized_help_record=node_locale_catalog.parameters.sigma,
     default=3.0,
     min=0.5,
     max=10.0,
     step=0.1,
-    description=Text(
-        "Symmetric clipping threshold in robust standard deviations.",
-        "以稳健标准差为单位的对称剔除阈值。",
-    ),
 )
 
 VIEW = Preview(FRAMES, RESULT, default=RESULT)
@@ -97,25 +91,14 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoImageStack",
-    title=Text("Image Stack", "图像叠加"),
-    category=Text("Registration & Stacking", "配准与叠加"),
-    description=Text(
-        "Stack aligned frames with mean, median, or sigma-clipped mean while ignoring invalid pixels.",
-        "使用均值、中位数或 Sigma 剔除均值叠加已对齐帧，并忽略无效像素。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(FRAMES,),
     outputs=(RESULT,),
     parameters=(METHOD, SIGMA),
     components=(
-        Select(
-            METHOD,
-            labels=(
-                Text("Mean", "均值"),
-                Text("Median", "中位数"),
-                Text("Sigma Clipped Mean", "Sigma 剔除均值"),
-            ),
-            segmented=True,
-        ),
+        Select(METHOD, segmented=True),
         Slider(SIGMA, visible_when=(METHOD, ("sigma_clipped_mean",))),
         VIEW,
     ),

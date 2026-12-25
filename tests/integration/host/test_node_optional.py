@@ -12,7 +12,8 @@ from astropy.io import fits
 from numpy.typing import NDArray
 
 from astrophoto.core.config.system import RuntimeCacheSettings
-from astrophoto.host.nodes.views import receipt, view_schema
+from astrophoto.host.nodes.localization import build_node_locale_entry
+from astrophoto.host.nodes.views import build_execution_receipt, build_view_schema
 from astrophoto.nodes import (
     Batch,
     Input,
@@ -28,296 +29,700 @@ from astrophoto.nodes import (
 from astrophoto.services.nodes.execution import PublishedNodeExecutionResult, run_node_operation
 from astrophoto.services.nodes.results import NodeResultStore, PublishedNodeReference
 
-LABEL = Text("Image", "图像")
-REFERENCE_LABEL = Text("Reference", "参考图")
-GAIN_LABEL = Text("Gain", "增益")
+IMAGE_DISPLAY_LABEL = Text("Image", "图像")
+REFERENCE_DISPLAY_LABEL = Text("Reference", "参考图")
+GAIN_DISPLAY_LABEL = Text("Gain", "增益")
 
-IMAGE = Input.image("image", label=LABEL)
-REFERENCE = Input.optional_image("reference", label=REFERENCE_LABEL)
-GAIN = Input.optional_image("gain", label=GAIN_LABEL)
+IMAGE_INPUT_PORT = Input.image("image", label=IMAGE_DISPLAY_LABEL)
+REFERENCE_INPUT_PORT = Input.optional_image(
+    "reference",
+    label=REFERENCE_DISPLAY_LABEL,
+)
+GAIN_INPUT_PORT = Input.optional_image("gain", label=GAIN_DISPLAY_LABEL)
 
-SOURCE_IMAGE = Output.image("image", label=LABEL)
-SOURCE_REFERENCE = Output.image("reference", label=REFERENCE_LABEL)
-SOURCE_FRAMES = Output.sequence("frames", label=LABEL, members=2)
-RESULT = Output.image("result", label=LABEL)
+SOURCE_IMAGE_OUTPUT = Output.image("image", label=IMAGE_DISPLAY_LABEL)
+SOURCE_REFERENCE_OUTPUT = Output.image("reference", label=REFERENCE_DISPLAY_LABEL)
+SOURCE_FRAMES_OUTPUT = Output.sequence("frames", label=IMAGE_DISPLAY_LABEL, members=2)
+RESULT_IMAGE_OUTPUT = Output.image("result", label=IMAGE_DISPLAY_LABEL)
+OPTIONAL_CONTRACT_DEFINITION = NodeDefinition(
+    "AstroPhotoSdkOptionalContract",
+    IMAGE_DISPLAY_LABEL,
+    (RESULT_IMAGE_OUTPUT,),
+    lambda node_execution_context: None,
+    inputs=(IMAGE_INPUT_PORT, REFERENCE_INPUT_PORT),
+    execution=Batch(IMAGE_INPUT_PORT),
+)
 
 
-type Pixels = NDArray[np.float32]
+type FloatPixelArray = NDArray[np.float32]
 
 
-def _write(path: Path, pixels: Pixels, header: fits.Header) -> None:
-    fits.writeto(path, pixels, header=header, overwrite=True)
+def _write_fits_pixels(
+    output_filesystem_path: Path,
+    output_pixel_values: FloatPixelArray,
+    fits_header_record: fits.Header,
+) -> None:
+    """Write one FITS pixel array to an explicit output path.
+
+    Args:
+        output_filesystem_path: Destination path for the synthetic FITS output.
+        output_pixel_values: Float32 pixels to persist.
+        fits_header_record: Header values attached to the FITS output.
+    """
+    fits.writeto(
+        output_filesystem_path,
+        output_pixel_values,
+        header=fits_header_record,
+        overwrite=True,
+    )
 
 
-def _read(path: Path) -> tuple[Pixels, fits.Header]:
-    data, header = fits.getdata(path, header=True, memmap=False)
-    return np.asarray(data, dtype=np.float32), header
+def _read_fits_pixels(
+    input_filesystem_path: Path,
+) -> tuple[FloatPixelArray, fits.Header]:
+    """Read one FITS pixel array as float32 together with its header.
+
+    Args:
+        input_filesystem_path: FITS path to decode.
+
+    Returns:
+        Float32 pixel values and the decoded FITS header.
+    """
+    decoded_pixel_values, decoded_header_record = fits.getdata(
+        input_filesystem_path,
+        header=True,
+        memmap=False,
+    )
+    return np.asarray(decoded_pixel_values, dtype=np.float32), decoded_header_record
 
 
 @dataclass(frozen=True)
-class OptionalFixture:
-    source: Registration
-    single: Registration
-    batch: Registration
-    results: NodeResultStore
-    seen: list[dict[str, object]]
+class OptionalImageFixtureRecord:
+    """Registered optional-image node fixtures and their shared result store."""
+
+    source_node_registration: Registration
+    single_node_registration: Registration
+    batch_node_registration: Registration
+    result_node_store: NodeResultStore
+    seen_execution_records: list[dict[str, object]]
 
 
-def _fixture(tmp_path: Path) -> OptionalFixture:
-    seen: list[dict[str, object]] = []
+def _build_optional_fixture(
+    temporary_data_root: Path,
+) -> OptionalImageFixtureRecord:
+    """Build isolated optional-image node fixtures and cache states.
 
-    def generate(ctx: NodeContext) -> None:
-        header = fits.Header({"ROWORDER": "TOP-DOWN"})
-        _write(ctx.output_path(SOURCE_IMAGE), np.full((6, 8), 2.0, dtype=np.float32), header.copy())
-        _write(ctx.output_path(SOURCE_REFERENCE), np.full((6, 8), 5.0, dtype=np.float32), header.copy())
-        for index, value in enumerate((1.0, 10.0)):
-            _write(ctx.output_path(SOURCE_FRAMES, index), np.full((6, 8), value, dtype=np.float32), header.copy())
+    Args:
+        temporary_data_root: Temporary data root for node cache directories.
 
-    def transform(ctx: NodeContext) -> None:
-        pixels, header = _read(ctx[IMAGE])
-        reference = ctx[REFERENCE]
-        gain = ctx[GAIN]
-        seen.append(
+    Returns:
+        Fixture record containing registrations, result store, and observations.
+    """
+    seen_execution_records: list[dict[str, object]] = []
+
+    def write_synthetic_sources(node_execution_context: NodeContext) -> None:
+        """Write synthetic single images and a two-frame sequence.
+
+        Args:
+            node_execution_context: Node context supplying staged output paths.
+        """
+        fits_header_record = fits.Header({"ROWORDER": "TOP-DOWN"})
+        _write_fits_pixels(
+            node_execution_context.output_path(SOURCE_IMAGE_OUTPUT),
+            np.full((6, 8), 2.0, dtype=np.float32),
+            fits_header_record.copy(),
+        )
+        _write_fits_pixels(
+            node_execution_context.output_path(SOURCE_REFERENCE_OUTPUT),
+            np.full((6, 8), 5.0, dtype=np.float32),
+            fits_header_record.copy(),
+        )
+        for frame_ordinal_index, frame_fill_value in enumerate((1.0, 10.0)):
+            _write_fits_pixels(
+                node_execution_context.output_path(
+                    SOURCE_FRAMES_OUTPUT,
+                    frame_ordinal_index,
+                ),
+                np.full((6, 8), frame_fill_value, dtype=np.float32),
+                fits_header_record.copy(),
+            )
+
+    def apply_optional_inputs(node_execution_context: NodeContext) -> None:
+        """Apply connected optional reference and gain images to the input.
+
+        Args:
+            node_execution_context: Node context supplying inputs and output paths.
+        """
+        input_pixel_values, fits_header_record = _read_fits_pixels(node_execution_context[IMAGE_INPUT_PORT])
+        reference_image_path = node_execution_context[REFERENCE_INPUT_PORT]
+        gain_image_path = node_execution_context[GAIN_INPUT_PORT]
+        seen_execution_records.append(
             {
-                "image": ctx[IMAGE],
-                "reference": reference,
-                "gain": gain,
-                "reference_size": ctx.input_sizes.get(REFERENCE),
-                "gain_size": ctx.input_sizes.get(GAIN),
+                "image": node_execution_context[IMAGE_INPUT_PORT],
+                "reference": reference_image_path,
+                "gain": gain_image_path,
+                "reference_size": node_execution_context.input_sizes.get(REFERENCE_INPUT_PORT),
+                "gain_size": node_execution_context.input_sizes.get(GAIN_INPUT_PORT),
             }
         )
-        if reference is not None:
-            pixels = pixels + _read(reference)[0]
-        if gain is not None:
-            pixels = pixels * _read(gain)[0]
-        _write(ctx.output_path(RESULT), pixels, header)
+        if reference_image_path is not None:
+            input_pixel_values = input_pixel_values + _read_fits_pixels(reference_image_path)[0]
+        if gain_image_path is not None:
+            input_pixel_values = input_pixel_values * _read_fits_pixels(gain_image_path)[0]
+        _write_fits_pixels(
+            node_execution_context.output_path(RESULT_IMAGE_OUTPUT),
+            input_pixel_values,
+            fits_header_record,
+        )
 
-    source = NodeDefinition(
-        "AstroPhotoSdkOptionalSource",
-        LABEL,
-        (SOURCE_IMAGE, SOURCE_REFERENCE, SOURCE_FRAMES),
-        generate,
+    registered_entries_by_node_identifier = {
+        registered_node_entry.node.node_id: registered_node_entry
+        for registered_node_entry in register(
+            SoftwareBundle(
+                "sdk-optional",
+                IMAGE_DISPLAY_LABEL,
+                IMAGE_DISPLAY_LABEL,
+                (
+                    NodeDefinition(
+                        "AstroPhotoSdkOptionalSource",
+                        IMAGE_DISPLAY_LABEL,
+                        (
+                            SOURCE_IMAGE_OUTPUT,
+                            SOURCE_REFERENCE_OUTPUT,
+                            SOURCE_FRAMES_OUTPUT,
+                        ),
+                        write_synthetic_sources,
+                    ),
+                    NodeDefinition(
+                        "AstroPhotoSdkOptionalInput",
+                        IMAGE_DISPLAY_LABEL,
+                        (RESULT_IMAGE_OUTPUT,),
+                        apply_optional_inputs,
+                        inputs=(
+                            IMAGE_INPUT_PORT,
+                            REFERENCE_INPUT_PORT,
+                            GAIN_INPUT_PORT,
+                        ),
+                        components=(
+                            Preview(
+                                IMAGE_INPUT_PORT,
+                                REFERENCE_INPUT_PORT,
+                                GAIN_INPUT_PORT,
+                                RESULT_IMAGE_OUTPUT,
+                                default=RESULT_IMAGE_OUTPUT,
+                            ),
+                        ),
+                        execution=Batch(IMAGE_INPUT_PORT),
+                    ),
+                ),
+            )
+        )
+    }
+    source_node_entry = registered_entries_by_node_identifier["AstroPhotoSdkOptionalSource"]
+    single_node_entry = registered_entries_by_node_identifier["AstroPhotoSdkOptionalInput"]
+    batch_node_entry = registered_entries_by_node_identifier["AstroPhotoSdkOptionalInputBatch"]
+    result_node_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
+    for cache_node_identifier, registered_node_entry in (
+        ("1", source_node_entry),
+        ("2", single_node_entry),
+        ("3", batch_node_entry),
+    ):
+        node_cache_directory = temporary_data_root / cache_node_identifier
+        node_cache_directory.mkdir()
+        result_node_store.attach_node_cache(
+            1,
+            cache_node_identifier,
+            node_cache_directory,
+            registered_node_entry.node.node_id,
+        )
+    return OptionalImageFixtureRecord(
+        source_node_entry,
+        single_node_entry,
+        batch_node_entry,
+        result_node_store,
+        seen_execution_records,
     )
-    target = NodeDefinition(
-        "AstroPhotoSdkOptionalInput",
-        LABEL,
-        (RESULT,),
-        transform,
-        inputs=(IMAGE, REFERENCE, GAIN),
-        components=(Preview(IMAGE, REFERENCE, GAIN, RESULT, default=RESULT),),
-        execution=Batch(IMAGE),
-    )
-    entries = {entry.node.node_id: entry for entry in register(SoftwareBundle("sdk-optional", LABEL, LABEL, (source, target)))}
-    source_entry = entries[source.node_id]
-    single_entry = entries[target.node_id]
-    batch_entry = entries[target.node_id + "Batch"]
-    results = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
-    for node_id, entry in (("1", source_entry), ("2", single_entry), ("3", batch_entry)):
-        path = tmp_path / node_id
-        path.mkdir()
-        results.attach_node_cache(1, node_id, path, entry.node.node_id)
-    return OptionalFixture(source_entry, single_entry, batch_entry, results, seen)
 
 
-def _single_ref(publication: PublishedNodeExecutionResult) -> PublishedNodeReference:
-    value = publication.resolve_output_port(RESULT)
-    assert isinstance(value, PublishedNodeReference)
-    return value
+def _resolve_single_reference(
+    published_execution_result: PublishedNodeExecutionResult,
+) -> PublishedNodeReference:
+    """Resolve the single result port reference from one publication.
+
+    Args:
+        published_execution_result: Publication returned by the node operation.
+
+    Returns:
+        Published reference for the result image port.
+    """
+    resolved_node_reference = published_execution_result.resolve_output_port(RESULT_IMAGE_OUTPUT)
+    assert isinstance(resolved_node_reference, PublishedNodeReference)
+    return resolved_node_reference
 
 
-def _read_output(results: NodeResultStore, ref: PublishedNodeReference, *, formal: bool) -> tuple[Pixels, fits.Header]:
-    with results.acquire_result_path(ref, is_formal_lease=formal) as path:
-        return _read(path)
+def _read_published_output(
+    result_node_store: NodeResultStore,
+    published_node_reference: PublishedNodeReference,
+    *,
+    is_formal_lease: bool,
+) -> tuple[FloatPixelArray, fits.Header]:
+    """Lease and decode one published image output.
+
+    Args:
+        result_node_store: Store owning the published result.
+        published_node_reference: Published reference to lease.
+        is_formal_lease: Whether only a formal output lease is allowed.
+
+    Returns:
+        Float32 pixel values and the decoded FITS header.
+    """
+    with result_node_store.acquire_result_path(
+        published_node_reference,
+        is_formal_lease=is_formal_lease,
+    ) as leased_output_path:
+        return _read_fits_pixels(leased_output_path)
 
 
 def test_optional_image_declaration_batch_and_view_projection() -> None:
-    assert (IMAGE.kind, IMAGE.optional) == ("image", False)
-    assert (REFERENCE.kind, REFERENCE.optional) == ("image", True)
-    node = NodeDefinition(
-        "AstroPhotoSdkOptionalContract",
-        LABEL,
-        (RESULT,),
-        lambda ctx: None,
-        inputs=(IMAGE, REFERENCE),
-        execution=Batch(IMAGE),
+    assert (IMAGE_INPUT_PORT.kind, IMAGE_INPUT_PORT.optional) == ("image", False)
+    assert (
+        REFERENCE_INPUT_PORT.kind,
+        REFERENCE_INPUT_PORT.optional,
+    ) == ("image", True)
+    single_node_registration, batch_node_registration = register(
+        SoftwareBundle(
+            "optional-contract",
+            IMAGE_DISPLAY_LABEL,
+            IMAGE_DISPLAY_LABEL,
+            (OPTIONAL_CONTRACT_DEFINITION,),
+        )
     )
-    single, batch = register(SoftwareBundle("optional-contract", LABEL, LABEL, (node,)))
 
-    assert single.inputs[0] is IMAGE and single.inputs[1] is REFERENCE
-    assert batch.inputs[0].kind == "sequence" and not batch.inputs[0].optional
-    assert batch.inputs[1].kind == "image" and batch.inputs[1].optional
-    assert view_schema(single)["inputs"] == ["image", "reference"]
-    assert view_schema(batch)["inputs"] == ["image", "reference"]
-    assert view_schema(batch)["batch"] == "image"
-    assert set(single.locale()["inputs"]) == {"image", "reference"}
+    assert single_node_registration.inputs[0] is IMAGE_INPUT_PORT and single_node_registration.inputs[1] is REFERENCE_INPUT_PORT
+    assert batch_node_registration.inputs[0].kind == "sequence" and not batch_node_registration.inputs[0].optional
+    assert batch_node_registration.inputs[1].kind == "image" and batch_node_registration.inputs[1].optional
+    assert build_view_schema(single_node_registration)["inputs"] == [
+        "image",
+        "reference",
+    ]
+    assert build_view_schema(batch_node_registration)["inputs"] == [
+        "image",
+        "reference",
+    ]
+    assert build_view_schema(batch_node_registration)["batch"] == "image"
+    assert set(build_node_locale_entry(single_node_registration)["inputs"]) == {"image", "reference"}
 
     with pytest.raises(ValueError, match="Invalid batch source"):
-        replace(node, execution=Batch(REFERENCE))
+        replace(
+            OPTIONAL_CONTRACT_DEFINITION,
+            execution=Batch(REFERENCE_INPUT_PORT),
+        )
 
 
 def test_host_schema_marks_optional_image_port(monkeypatch: pytest.MonkeyPatch) -> None:
-    class FakeCustom:
-        def __init__(self, io_type: str) -> None:
-            self.io_type = io_type
+    class FakeCustomInputType:
+        """Represent one custom ComfyUI input type used by the fake io module."""
+
+        def __init__(self, input_type_name: str) -> None:
+            """Store the fake custom input type name.
+
+            Args:
+                input_type_name: Custom ComfyUI type identifier string.
+            """
+            self.input_type_name = input_type_name
 
     class FakeMultiTypeInput:
-        def __init__(self, id: str, types: list[FakeCustom], display_name: str | None = None, optional: bool = False) -> None:
-            self.id = id
-            self.types = types
-            self.display_name = display_name
-            self.optional = optional
+        """Represent one multi-type ComfyUI input descriptor for fake io."""
 
-    fake_io = SimpleNamespace(
-        Custom=FakeCustom,
+        def __init__(
+            self,
+            input_identifier_text: str,
+            accepted_input_types: list[FakeCustomInputType],
+            **input_construction_options,
+        ) -> None:
+            """Store fake input identity, accepted types, and optional options.
+
+            Args:
+                input_identifier_text: Host input identifier.
+                accepted_input_types: Custom input types accepted by the port.
+                input_construction_options: Optional display and optionality options.
+            """
+            self.input_identifier_text = input_identifier_text
+            self.accepted_input_types = accepted_input_types
+            self.display_name_text = input_construction_options.get("display_name")
+            self.is_optional_input = bool(input_construction_options.get("optional", False))
+
+    fake_comfy_io = SimpleNamespace(
+        Custom=FakeCustomInputType,
         MultiType=SimpleNamespace(Input=FakeMultiTypeInput),
     )
-    module_name = "astrophoto.host.nodes.factory"
-    package = sys.modules.get("astrophoto.host.nodes")
-    previous_attribute = vars(package).get("factory") if package is not None else None
-    previous = sys.modules.pop(module_name, None)
-    monkeypatch.setitem(sys.modules, "comfy_api.latest", SimpleNamespace(io=fake_io))
+    factory_module_name = "astrophoto.host.nodes.factory"
+    node_package_module = sys.modules.get("astrophoto.host.nodes")
+    previous_factory_attribute = vars(node_package_module).get("factory") if node_package_module is not None else None
+    previous_factory_module = sys.modules.pop(factory_module_name, None)
+    monkeypatch.setitem(
+        sys.modules,
+        "comfy_api.latest",
+        SimpleNamespace(io=fake_comfy_io),
+    )
     try:
-        factory = importlib.import_module(module_name)
-        required = factory._input(IMAGE, False)
-        optional = factory._input(REFERENCE, False)
+        loaded_factory_module = importlib.import_module(factory_module_name)
+        required_input_widget = loaded_factory_module._build_input_port(
+            IMAGE_INPUT_PORT,
+            False,
+        )
+        optional_input_widget = loaded_factory_module._build_input_port(
+            REFERENCE_INPUT_PORT,
+            False,
+        )
     finally:
-        sys.modules.pop(module_name, None)
-        if previous is not None:
-            sys.modules[module_name] = previous
-        if package is not None:
-            if previous_attribute is None:
-                vars(package).pop("factory", None)
+        sys.modules.pop(factory_module_name, None)
+        if previous_factory_module is not None:
+            sys.modules[factory_module_name] = previous_factory_module
+        if node_package_module is not None:
+            if previous_factory_attribute is None:
+                vars(node_package_module).pop("factory", None)
             else:
-                package.factory = previous_attribute
+                node_package_module.factory = previous_factory_attribute
 
-    assert required.id == "image" and required.optional is False
-    assert optional.id == "reference" and optional.optional is True
-    assert optional.display_name == "Reference"
-    assert [item.io_type for item in optional.types] == ["ASTROPHOTO_IMAGE", "IMAGE_PATH"]
+    assert required_input_widget.input_identifier_text == "image" and required_input_widget.is_optional_input is False
+    assert optional_input_widget.input_identifier_text == "reference" and optional_input_widget.is_optional_input is True
+    assert optional_input_widget.display_name_text == "Reference"
+    assert [custom_input_type.input_type_name for custom_input_type in optional_input_widget.accepted_input_types] == [
+        "ASTROPHOTO_IMAGE",
+        "IMAGE_PATH",
+    ]
 
 
 def test_optional_image_defaults_to_none_and_disconnect_invalidates_cache(tmp_path: Path) -> None:
-    fixture = _fixture(tmp_path)
-    generated = run_node_operation(fixture.source, fixture.results, 1, "1", {}, False)
-    base = generated.resolve_output_port(SOURCE_IMAGE)
-    reference = generated.resolve_output_port(SOURCE_REFERENCE)
-    assert isinstance(base, PublishedNodeReference) and isinstance(reference, PublishedNodeReference)
+    optional_image_fixture = _build_optional_fixture(tmp_path)
+    generated_source_result = run_node_operation(
+        optional_image_fixture.source_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "1",
+        {},
+        False,
+    )
+    base_image_reference = generated_source_result.resolve_output_port(SOURCE_IMAGE_OUTPUT)
+    reference_image_reference = generated_source_result.resolve_output_port(SOURCE_REFERENCE_OUTPUT)
+    assert isinstance(base_image_reference, PublishedNodeReference) and isinstance(
+        reference_image_reference,
+        PublishedNodeReference,
+    )
 
-    absent = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base}, False)
-    assert fixture.seen[-1]["reference"] is None
-    assert fixture.seen[-1]["gain"] is None
-    assert fixture.seen[-1]["reference_size"] is None
-    assert fixture.seen[-1]["gain_size"] is None
+    absent_reference_result = run_node_operation(
+        optional_image_fixture.single_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "2",
+        {"image": base_image_reference},
+        False,
+    )
+    assert optional_image_fixture.seen_execution_records[-1]["reference"] is None
+    assert optional_image_fixture.seen_execution_records[-1]["gain"] is None
+    assert optional_image_fixture.seen_execution_records[-1]["reference_size"] is None
+    assert optional_image_fixture.seen_execution_records[-1]["gain_size"] is None
     np.testing.assert_array_equal(
-        _read_output(fixture.results, _single_ref(absent), formal=True)[0],
+        _read_published_output(
+            optional_image_fixture.result_node_store,
+            _resolve_single_reference(absent_reference_result),
+            is_formal_lease=True,
+        )[0],
         np.full((6, 8), 2.0, dtype=np.float32),
     )
-    cached_absent = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "reference": None, "gain": None}, False)
-    assert cached_absent == absent
+    cached_absent_result = run_node_operation(
+        optional_image_fixture.single_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "2",
+        {"image": base_image_reference, "reference": None, "gain": None},
+        False,
+    )
+    assert cached_absent_result == absent_reference_result
 
-    connected = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "reference": reference}, False)
-    assert connected != absent
-    assert fixture.seen[-1]["reference"] is not None
-    assert fixture.seen[-1]["gain"] is None
-    assert fixture.seen[-1]["reference_size"] == (8, 6)
-    assert "reference" in receipt(fixture.single, fixture.results, connected, {"image": base, "reference": reference})["parents"]
+    connected_reference_result = run_node_operation(
+        optional_image_fixture.single_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "2",
+        {
+            "image": base_image_reference,
+            "reference": reference_image_reference,
+        },
+        False,
+    )
+    assert connected_reference_result != absent_reference_result
+    assert optional_image_fixture.seen_execution_records[-1]["reference"] is not None
+    assert optional_image_fixture.seen_execution_records[-1]["gain"] is None
+    assert optional_image_fixture.seen_execution_records[-1]["reference_size"] == (8, 6)
+    assert (
+        "reference"
+        in build_execution_receipt(
+            optional_image_fixture.single_node_registration,
+            optional_image_fixture.result_node_store,
+            connected_reference_result,
+            {
+                "image": base_image_reference,
+                "reference": reference_image_reference,
+            },
+        )["parents"]
+    )
     np.testing.assert_array_equal(
-        _read_output(fixture.results, _single_ref(connected), formal=True)[0],
+        _read_published_output(
+            optional_image_fixture.result_node_store,
+            _resolve_single_reference(connected_reference_result),
+            is_formal_lease=True,
+        )[0],
         np.full((6, 8), 7.0, dtype=np.float32),
     )
-    assert run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "reference": reference}, False) == connected
+    assert (
+        run_node_operation(
+            optional_image_fixture.single_node_registration,
+            optional_image_fixture.result_node_store,
+            1,
+            "2",
+            {
+                "image": base_image_reference,
+                "reference": reference_image_reference,
+            },
+            False,
+        )
+        == connected_reference_result
+    )
 
-    gain_only = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base, "gain": reference}, False)
-    assert gain_only != connected
-    assert fixture.seen[-1]["reference"] is None
-    assert fixture.seen[-1]["gain"] is not None
-    assert fixture.seen[-1]["gain_size"] == (8, 6)
+    gain_only_result = run_node_operation(
+        optional_image_fixture.single_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "2",
+        {"image": base_image_reference, "gain": reference_image_reference},
+        False,
+    )
+    assert gain_only_result != connected_reference_result
+    assert optional_image_fixture.seen_execution_records[-1]["reference"] is None
+    assert optional_image_fixture.seen_execution_records[-1]["gain"] is not None
+    assert optional_image_fixture.seen_execution_records[-1]["gain_size"] == (8, 6)
     np.testing.assert_array_equal(
-        _read_output(fixture.results, _single_ref(gain_only), formal=True)[0],
+        _read_published_output(
+            optional_image_fixture.result_node_store,
+            _resolve_single_reference(gain_only_result),
+            is_formal_lease=True,
+        )[0],
         np.full((6, 8), 10.0, dtype=np.float32),
     )
 
-    disconnected = run_node_operation(fixture.single, fixture.results, 1, "2", {"image": base}, False)
-    assert disconnected != connected and disconnected != gain_only
-    assert fixture.seen[-1]["reference"] is None
-    assert fixture.seen[-1]["gain"] is None
-    assert "reference" not in receipt(fixture.single, fixture.results, disconnected, {"image": base})["parents"]
+    disconnected_reference_result = run_node_operation(
+        optional_image_fixture.single_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "2",
+        {"image": base_image_reference},
+        False,
+    )
+    assert disconnected_reference_result != connected_reference_result and disconnected_reference_result != gain_only_result
+    assert optional_image_fixture.seen_execution_records[-1]["reference"] is None
+    assert optional_image_fixture.seen_execution_records[-1]["gain"] is None
+    assert (
+        "reference"
+        not in build_execution_receipt(
+            optional_image_fixture.single_node_registration,
+            optional_image_fixture.result_node_store,
+            disconnected_reference_result,
+            {"image": base_image_reference},
+        )["parents"]
+    )
     np.testing.assert_array_equal(
-        _read_output(fixture.results, _single_ref(disconnected), formal=True)[0],
+        _read_published_output(
+            optional_image_fixture.result_node_store,
+            _resolve_single_reference(disconnected_reference_result),
+            is_formal_lease=True,
+        )[0],
         np.full((6, 8), 2.0, dtype=np.float32),
     )
 
 
 def test_optional_image_is_fixed_for_batch_preview_and_formal(tmp_path: Path) -> None:
-    fixture = _fixture(tmp_path)
-    generated = run_node_operation(fixture.source, fixture.results, 1, "1", {}, False)
-    frames = generated.resolve_output_port(SOURCE_FRAMES)
-    reference = generated.resolve_output_port(SOURCE_REFERENCE)
-    assert isinstance(frames, tuple) and len(frames) == 2
-    assert isinstance(reference, PublishedNodeReference)
+    optional_image_fixture = _build_optional_fixture(tmp_path)
+    generated_source_result = run_node_operation(
+        optional_image_fixture.source_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "1",
+        {},
+        False,
+    )
+    source_frame_references = generated_source_result.resolve_output_port(SOURCE_FRAMES_OUTPUT)
+    reference_image_reference = generated_source_result.resolve_output_port(SOURCE_REFERENCE_OUTPUT)
+    assert isinstance(source_frame_references, tuple) and len(source_frame_references) == 2
+    assert isinstance(reference_image_reference, PublishedNodeReference)
 
-    fixture.seen.clear()
-    trial_absent = run_node_operation(
-        fixture.batch,
-        fixture.results,
+    optional_image_fixture.seen_execution_records.clear()
+    absent_trial_result = run_node_operation(
+        optional_image_fixture.batch_node_registration,
+        optional_image_fixture.result_node_store,
         1,
         "3",
-        {"image": frames, "astrophoto_frame": 1},
+        {"image": source_frame_references, "astrophoto_frame": 1},
         True,
     )
-    assert trial_absent.result_publication_kind == "preview"
-    assert tuple(ref.output_port_identifier for ref in trial_absent.execution_result_references) == ("result.1",)
-    assert fixture.seen[-1]["reference"] is None
-    pixels, _ = _read_output(fixture.results, trial_absent.execution_result_references[0], formal=False)
-    assert pixels.shape == (6, 8)
-    np.testing.assert_array_equal(pixels, np.full((6, 8), 10.0, dtype=np.float32))
-    assert fixture.results.read_result_metadata(trial_absent.execution_result_references[0]).member_frame_count == 2
+    assert absent_trial_result.result_publication_kind == "preview"
+    assert tuple(
+        published_result_reference.output_port_identifier for published_result_reference in absent_trial_result.execution_result_references
+    ) == ("result.1",)
+    assert optional_image_fixture.seen_execution_records[-1]["reference"] is None
+    output_pixel_values, _ = _read_published_output(
+        optional_image_fixture.result_node_store,
+        absent_trial_result.execution_result_references[0],
+        is_formal_lease=False,
+    )
+    assert output_pixel_values.shape == (6, 8)
+    np.testing.assert_array_equal(
+        output_pixel_values,
+        np.full((6, 8), 10.0, dtype=np.float32),
+    )
+    assert (
+        optional_image_fixture.result_node_store.read_result_metadata(absent_trial_result.execution_result_references[0]).member_frame_count
+        == 2
+    )
 
-    fixture.seen.clear()
-    trial_reference = run_node_operation(
-        fixture.batch,
-        fixture.results,
+    optional_image_fixture.seen_execution_records.clear()
+    connected_trial_result = run_node_operation(
+        optional_image_fixture.batch_node_registration,
+        optional_image_fixture.result_node_store,
         1,
         "3",
-        {"image": frames, "reference": reference, "astrophoto_frame": 1},
+        {
+            "image": source_frame_references,
+            "reference": reference_image_reference,
+            "astrophoto_frame": 1,
+        },
         True,
     )
-    assert trial_reference != trial_absent
-    assert fixture.seen[-1]["reference"] is not None
-    assert fixture.seen[-1]["reference_size"] == (8, 6)
-    pixels, _ = _read_output(fixture.results, trial_reference.execution_result_references[0], formal=False)
-    assert pixels.shape == (6, 8)
-    np.testing.assert_array_equal(pixels, np.full((6, 8), 15.0, dtype=np.float32))
+    assert connected_trial_result != absent_trial_result
+    assert optional_image_fixture.seen_execution_records[-1]["reference"] is not None
+    assert optional_image_fixture.seen_execution_records[-1]["reference_size"] == (8, 6)
+    output_pixel_values, _ = _read_published_output(
+        optional_image_fixture.result_node_store,
+        connected_trial_result.execution_result_references[0],
+        is_formal_lease=False,
+    )
+    assert output_pixel_values.shape == (6, 8)
+    np.testing.assert_array_equal(
+        output_pixel_values,
+        np.full((6, 8), 15.0, dtype=np.float32),
+    )
 
-    fixture.seen.clear()
-    trial_all = run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, True)
-    assert tuple(ref.output_port_identifier for ref in trial_all.execution_result_references) == ("result.0", "result.1")
-    assert len(fixture.seen) == 2
-    assert fixture.seen[0]["reference"] is not None
-    assert fixture.seen[0]["reference"] == fixture.seen[1]["reference"]
-    assert fixture.seen[0]["image"] != fixture.seen[1]["image"]
-    for ref, expected in zip(trial_all.execution_result_references, (6.0, 15.0), strict=True):
-        pixels, _ = _read_output(fixture.results, ref, formal=False)
-        assert pixels.shape == (6, 8)
-        np.testing.assert_array_equal(pixels, np.full((6, 8), expected, dtype=np.float32))
+    optional_image_fixture.seen_execution_records.clear()
+    trial_all_frames_result = run_node_operation(
+        optional_image_fixture.batch_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "3",
+        {
+            "image": source_frame_references,
+            "reference": reference_image_reference,
+        },
+        True,
+    )
+    assert tuple(
+        published_result_reference.output_port_identifier
+        for published_result_reference in trial_all_frames_result.execution_result_references
+    ) == ("result.0", "result.1")
+    assert len(optional_image_fixture.seen_execution_records) == 2
+    assert optional_image_fixture.seen_execution_records[0]["reference"] is not None
+    assert optional_image_fixture.seen_execution_records[0]["reference"] == optional_image_fixture.seen_execution_records[1]["reference"]
+    assert optional_image_fixture.seen_execution_records[0]["image"] != optional_image_fixture.seen_execution_records[1]["image"]
+    for published_result_reference, expected_pixel_value in zip(
+        trial_all_frames_result.execution_result_references,
+        (6.0, 15.0),
+        strict=True,
+    ):
+        output_pixel_values, _ = _read_published_output(
+            optional_image_fixture.result_node_store,
+            published_result_reference,
+            is_formal_lease=False,
+        )
+        assert output_pixel_values.shape == (6, 8)
+        np.testing.assert_array_equal(
+            output_pixel_values,
+            np.full((6, 8), expected_pixel_value, dtype=np.float32),
+        )
 
-    fixture.seen.clear()
-    formal = run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, False)
-    assert tuple(ref.output_port_identifier for ref in formal.execution_result_references) == ("result.0", "result.1")
-    assert len(fixture.seen) == 2
-    assert fixture.seen[0]["reference"] == fixture.seen[1]["reference"]
-    assert fixture.seen[0]["reference_size"] == (8, 6)
-    for ref, expected in zip(formal.execution_result_references, (6.0, 15.0), strict=True):
-        pixels, _ = _read_output(fixture.results, ref, formal=True)
-        assert pixels.shape == (6, 8)
-        np.testing.assert_array_equal(pixels, np.full((6, 8), expected, dtype=np.float32))
-    assert run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames, "reference": reference}, False) == formal
+    optional_image_fixture.seen_execution_records.clear()
+    formal_batch_result = run_node_operation(
+        optional_image_fixture.batch_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "3",
+        {
+            "image": source_frame_references,
+            "reference": reference_image_reference,
+        },
+        False,
+    )
+    assert tuple(
+        published_result_reference.output_port_identifier for published_result_reference in formal_batch_result.execution_result_references
+    ) == ("result.0", "result.1")
+    assert len(optional_image_fixture.seen_execution_records) == 2
+    assert optional_image_fixture.seen_execution_records[0]["reference"] == optional_image_fixture.seen_execution_records[1]["reference"]
+    assert optional_image_fixture.seen_execution_records[0]["reference_size"] == (8, 6)
+    for published_result_reference, expected_pixel_value in zip(
+        formal_batch_result.execution_result_references,
+        (6.0, 15.0),
+        strict=True,
+    ):
+        output_pixel_values, _ = _read_published_output(
+            optional_image_fixture.result_node_store,
+            published_result_reference,
+            is_formal_lease=True,
+        )
+        assert output_pixel_values.shape == (6, 8)
+        np.testing.assert_array_equal(
+            output_pixel_values,
+            np.full((6, 8), expected_pixel_value, dtype=np.float32),
+        )
+    assert (
+        run_node_operation(
+            optional_image_fixture.batch_node_registration,
+            optional_image_fixture.result_node_store,
+            1,
+            "3",
+            {
+                "image": source_frame_references,
+                "reference": reference_image_reference,
+            },
+            False,
+        )
+        == formal_batch_result
+    )
 
-    fixture.seen.clear()
-    disconnected = run_node_operation(fixture.batch, fixture.results, 1, "3", {"image": frames}, False)
-    assert disconnected != formal
-    assert len(fixture.seen) == 2
-    assert fixture.seen[0]["reference"] is None and fixture.seen[1]["reference"] is None
-    for ref, expected in zip(disconnected.execution_result_references, (1.0, 10.0), strict=True):
-        pixels, _ = _read_output(fixture.results, ref, formal=True)
-        np.testing.assert_array_equal(pixels, np.full((6, 8), expected, dtype=np.float32))
+    optional_image_fixture.seen_execution_records.clear()
+    disconnected_batch_result = run_node_operation(
+        optional_image_fixture.batch_node_registration,
+        optional_image_fixture.result_node_store,
+        1,
+        "3",
+        {"image": source_frame_references},
+        False,
+    )
+    assert disconnected_batch_result != formal_batch_result
+    assert len(optional_image_fixture.seen_execution_records) == 2
+    assert (
+        optional_image_fixture.seen_execution_records[0]["reference"] is None
+        and optional_image_fixture.seen_execution_records[1]["reference"] is None
+    )
+    for published_result_reference, expected_pixel_value in zip(
+        disconnected_batch_result.execution_result_references,
+        (1.0, 10.0),
+        strict=True,
+    ):
+        output_pixel_values, _ = _read_published_output(
+            optional_image_fixture.result_node_store,
+            published_result_reference,
+            is_formal_lease=True,
+        )
+        np.testing.assert_array_equal(
+            output_pixel_values,
+            np.full((6, 8), expected_pixel_value, dtype=np.float32),
+        )

@@ -1,0 +1,29 @@
+{
+  "title": "Pixel Math",
+  "description": "Apply addition, subtraction, multiplication, or division by a constant to every pixel.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "operation": {
+      "label": "Operation",
+      "summary": "Arithmetic operation applied with the constant.",
+      "description": "Arithmetic operation applied with the constant.",
+      "options": {
+        "add": "Add",
+        "subtract": "Subtract",
+        "multiply": "Multiply",
+        "divide": "Divide"
+      }
+    },
+    "constant": {
+      "label": "Constant",
+      "summary": "Constant operand applied to every pixel.",
+      "description": "Constant operand applied to every pixel."
+    }
+  },
+  "category": "Channels & Math"
+}

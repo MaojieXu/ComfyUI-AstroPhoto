@@ -106,12 +106,31 @@ it('projects advanced and mode-dependent control metadata without retaining host
   expect(spec.controls[1].visibleWhen?.values).toEqual(['manual'])
 })
 
+it('projects localized parameter help metadata into inspector controls', () => {
+  const help = {
+    summary: { en: 'Short help', zh: '简短说明' },
+    description: { en: 'Detailed help.', zh: '详细说明。' },
+    tips: [{ en: 'Compare both modes.', zh: '比较两种模式。' }],
+  }
+  const spec = nodeDefinition({
+    required: { factor: ['FLOAT', { default: 1 }] },
+    optional: {
+      astrophoto_preview: ['BOOLEAN', { astrophoto_components: {
+        inputs: [], viewers: [], controls: [{ id: 'factor', kind: 'number', help }],
+      } }],
+    },
+  })!
+
+  expect(spec.controls[0].help).toEqual(help)
+})
+
 it.each([
   { advanced: 'yes' },
   { visibleWhen: null },
   { visibleWhen: { field: 'mode' } },
   { visibleWhen: { field: 1, values: ['manual'] } },
   { visibleWhen: { field: 'mode', values: ['manual', 1] } },
+  { help: { summary: { en: 1, zh: '说明' } } },
 ])('rejects malformed control metadata %j', metadata => {
   expect(nodeDefinition({
     required: { factor: ['FLOAT', { default: 1 }] },

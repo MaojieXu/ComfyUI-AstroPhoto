@@ -8,8 +8,12 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, NamedTuple, cast
 
-from ....nodes.fits.images import first_image
-from ....nodes.fits.samples import sample_scale, working_divisor, working_scale
+from ..working_fits import (
+    build_fits_sample_scale,
+    resolve_working_sample_divisor,
+    resolve_working_sample_scale,
+    select_primary_image_hdu,
+)
 from .stretch import ChannelStretchParameters, PixelArrayAlias
 
 type FitsHeaderAlias = Any
@@ -147,7 +151,7 @@ def open_fits_image(image_source_path: Path | PublishedMatrixFrameRecord) -> Ite
         yield image_source_path
         return
     with _open_fits_function(image_source_path, mode="readonly", memmap=True, do_not_scale_image_data=True) as opened_fits_hdus:
-        yield cast(FitsImageHduAlias, first_image(opened_fits_hdus))
+        yield cast(FitsImageHduAlias, select_primary_image_hdu(opened_fits_hdus))
 
 
 def resolve_integer_sample_range(fits_header_values: FitsHeaderAlias) -> tuple[float, float] | None:
@@ -162,10 +166,12 @@ def resolve_integer_sample_range(fits_header_values: FitsHeaderAlias) -> tuple[f
     bit_depth_value = int(fits_header_values["BITPIX"])
     if bit_depth_value <= 0:
         return None
-    sample_scale_value = sample_scale(fits_header_values)
+    sample_scale_value = build_fits_sample_scale(fits_header_values)
     minimum_stored_sample = 0 if bit_depth_value == 8 else -(1 << (bit_depth_value - 1))
-    physical_minimum_value = minimum_stored_sample * sample_scale_value.scale + sample_scale_value.zero
-    physical_maximum_value = (minimum_stored_sample + (1 << bit_depth_value) - 1) * sample_scale_value.scale + sample_scale_value.zero
+    physical_minimum_value = minimum_stored_sample * sample_scale_value.sample_scale_factor + sample_scale_value.sample_zero_offset
+    physical_maximum_value = (
+        minimum_stored_sample + (1 << bit_depth_value) - 1
+    ) * sample_scale_value.sample_scale_factor + sample_scale_value.sample_zero_offset
     return (
         (min(physical_minimum_value, physical_maximum_value), max(physical_minimum_value, physical_maximum_value))
         if physical_minimum_value != physical_maximum_value
@@ -180,7 +186,7 @@ def resolve_default_display_bounds(fits_header_values: FitsHeaderAlias) -> tuple
 
 def resolve_working_value_bounds(fits_header_values: FitsHeaderAlias) -> tuple[float, float] | None:
     """Resolve display bounds for the normalized working sample representation."""
-    return (0.0, 1.0) if working_divisor(fits_header_values) != 1 else resolve_integer_sample_range(fits_header_values)
+    return (0.0, 1.0) if resolve_working_sample_divisor(fits_header_values) != 1 else resolve_integer_sample_range(fits_header_values)
 
 
 def should_convert_fits_pixels(fits_header_values: FitsHeaderAlias) -> bool:
@@ -231,11 +237,11 @@ def convert_fits_working_file(source_filesystem_path: Path, destination_filesyst
     """
     with open_fits_image(source_filesystem_path) as opened_fits_hdu:
         fits_header_values = opened_fits_hdu.header.copy()
-        sample_scale_value = working_scale(fits_header_values)
-        if working_divisor(fits_header_values) != 1:
+        sample_scale_value = resolve_working_sample_scale(fits_header_values)
+        if resolve_working_sample_divisor(fits_header_values) != 1:
             fits_header_values.pop("BUNIT", None)
         try:
-            converted_pixel_values = sample_scale_value.working_pixels(opened_fits_hdu.data)
+            converted_pixel_values = sample_scale_value.convert_working_pixels(opened_fits_hdu.data)
         finally:
             del opened_fits_hdu.data
     for removed_header_key in ("BSCALE", "BZERO", "BLANK", "CHECKSUM", "DATASUM"):

@@ -17,7 +17,7 @@ from ....core.errors.exceptions import AstroPhotoError
 from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ....database.repositories.assets import get_asset_file, get_asset_record
 from ....database.repositories.media_operations import get_media_operation
-from ....domain.assets import AssetOrigin
+from ....domain.assets import AssetOriginKind
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
 from ....schemas.media import (
@@ -89,7 +89,7 @@ def build_import_preview(
     """
     media_runtime_settings = media_runtime_service.media_runtime_settings
     ignored_file_count = 0
-    asset_import_origin: AssetOrigin = "imported"
+    asset_import_origin: AssetOriginKind = "imported"
     plan_initial_values: ImportDefaults | None = None
     plan_prefill_sources: tuple[ImportPrefillSource, ...] = ()
     previous_import_plan = None
@@ -473,7 +473,7 @@ def _build_retry_request(
     media_runtime_service: MediaLibraryService,
     media_import_request: MediaImportInput,
     operation_caller_scope: OperationCallerScope,
-    asset_import_origin: AssetOrigin,
+    asset_import_origin: AssetOriginKind,
 ):
     """Rebuild retry metadata from the bound operation and original request.
 

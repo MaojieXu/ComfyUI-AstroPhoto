@@ -53,10 +53,10 @@ if demo:
 events = (work / ("reopen.jsonl" if reopen else "events.jsonl")).open("a", encoding="utf8", buffering=1)
 events.write(json.dumps([time.time_ns(), "startup", os.getpid()]) + "\n")
 names = set(
-    """upload preview _inspect_source inspect_fits matrix_probe commit _publish_image_batch prepare_file read_pixels write_matrix write_staged_file _register_asset _read render_matrix_preview _sample _stretch matrix_source load_matrix execute_image publish receipt fingerprint_inputs _render render_pixels statistics render_panel observe _observe encode_png post_prompt task_done put _start run _close _acquire_source drain _run_command""".split()
+    """upload preview _inspect_source inspect_fits matrix_probe commit _publish_image_batch prepare_file read_pixels write_matrix write_staged_file _register_asset _read render_matrix_preview _sample _stretch matrix_source load_matrix run_native_image_operation publish build_execution_receipt fingerprint_inputs _render render_pixels statistics render_panel observe _observe encode_png post_prompt task_done put _start run _close _acquire_source drain _run_command""".split()
 )
 names.update(
-    "load_nodes install _probe recover_startup sync begin_upload finish_upload _summary _file_count_rows _resolve _lease _read_line _execute resolve _parse call_tool _call _call_tool _wait_for_receipt _process source_signature image_ref __init_unused".split()
+    "load_host_node_types install_host_extension _probe recover_startup sync begin_upload finish_upload _summary _file_count_rows _resolve _lease _read_line _execute resolve _parse call_tool _call _call_tool _wait_for_receipt _process resolve_source_signature run_native_image_operation __init_unused".split()
 )
 
 
@@ -134,7 +134,7 @@ def start(code, offset):
 
 def end(code, offset, result):
     extra = None
-    if code.co_name == "execute_image":
+    if code.co_name == "run_native_image_operation":
         scope = sys._getframe(1).f_locals
         tensor = scope["output"]
         extra = [

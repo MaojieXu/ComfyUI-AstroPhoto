@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from sqlalchemy import select
-from tests.support.application import application
-from tests.support.nodes.canvas import bind_canvas, resource_app, write_frame
-from tests.support.nodes.resources import file_source, folder_source, resource_entries
+from tests.support.application import open_test_application
+from tests.support.nodes.canvas import bind_resource_canvas_nodes, create_resource_test_application, write_constant_fits_frame
+from tests.support.nodes.resources import build_file_source_node, build_folder_source_node, register_fixture_resource_nodes
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFileRecord
-from astrophoto.host.nodes.views import receipt
+from astrophoto.host.nodes.views import build_execution_receipt
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
 from astrophoto.services.media.decoding.ser import SerFrameLayout, write_ser_stream
 from astrophoto.services.media.imports.commit import commit_import_plan
@@ -21,121 +21,259 @@ from astrophoto.services.media.receipts import read_import_receipt
 from astrophoto.services.nodes.resources import list_source_file_members, resolve_asset_node_source
 
 
-def test_video_asset_resolves_as_a_single_file_node_source(tmp_path):
-    source = tmp_path / "capture.ser"
-    with source.open("wb") as stream:
-        write_ser_stream(stream, SerFrameLayout(2, 1, 1, 8, 1), iter([memoryview(b"12")]), lambda: None)
-    entries = resource_entries(file_source(), folder_source())
+def test_video_asset_resolves_as_single_file_node_source(tmp_path):
+    video_source_path = tmp_path / "capture.ser"
+    with video_source_path.open("wb") as video_output_stream:
+        write_ser_stream(
+            video_output_stream,
+            SerFrameLayout(2, 1, 1, 8, 1),
+            iter([memoryview(b"12")]),
+            lambda: None,
+        )
+    resource_node_entries = register_fixture_resource_nodes(build_file_source_node(), build_folder_source_node())
 
-    async def exercise():
+    async def run_video_asset_scenario():
         """Verify that a video is delivered as a single resource."""
-        app = resource_app(tmp_path, entries)
-        await app.start()
+        resource_host_application = create_resource_test_application(tmp_path, resource_node_entries)
+        await resource_host_application.start_application_lifecycle()
         try:
-            with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.library_media_runtime
-                plan = build_import_preview(
-                    media,
-                    MediaImportInput(media_type="video", source=HostPathsSource(kind="host_paths", paths=[str(source)])),
+            with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                media_library_runtime = library_service_binding.active_library_services.library_media_runtime
+                import_preview_plan = build_import_preview(
+                    media_library_runtime,
+                    MediaImportInput(
+                        media_type="video",
+                        source=HostPathsSource(
+                            kind="host_paths",
+                            paths=[str(video_source_path)],
+                        ),
+                    ),
                 )
-                jobs = []
-                operation = commit_import_plan(media, plan.preview_id, "video-source", operation_scheduled_callback=jobs.append)
-                await asyncio.wrap_future(jobs[0])
-                outcome = read_import_receipt(media, operation.operation_id)
-                assert outcome.status == "completed"
-                asset = media.asset_record_service.read_asset_detail(outcome.created[0].asset_id)
-                selected = resolve_asset_node_source(media, asset.id, None)
-                assert (selected.registered_node_type, selected.source_display_title) == ("AstroPhotoFileSource", asset.name)
-                value = selected.source_input_locator
-                run, results, *_ = bind_canvas(app, media, entries)
-                published = run("TestFileSource", source=value)
-                receipt_output = receipt(entries["TestFileSource"], results, published, {"source": value})
-                assert receipt_output["ports"][0]["previewable"] is False
-                with results.acquire_result_path(published.execution_result_references[0]) as stored:
-                    assert stored == media.managed_media_paths.resolve_asset_directory("video", asset.name) / "capture.ser"
-                    assert stored.read_bytes() == source.read_bytes()
-                stored.write_bytes(source.read_bytes() + b"x")
+                scheduled_import_jobs = []
+                committed_import_operation = commit_import_plan(
+                    media_library_runtime,
+                    import_preview_plan.preview_id,
+                    "video-source",
+                    operation_scheduled_callback=scheduled_import_jobs.append,
+                )
+                await asyncio.wrap_future(scheduled_import_jobs[0])
+                completed_import_outcome = read_import_receipt(
+                    media_library_runtime,
+                    committed_import_operation.operation_id,
+                )
+                assert completed_import_outcome.status == "completed"
+                imported_asset_record = media_library_runtime.asset_record_service.read_asset_detail(
+                    completed_import_outcome.created[0].asset_id
+                )
+                selected_source_record = resolve_asset_node_source(
+                    media_library_runtime,
+                    imported_asset_record.id,
+                    None,
+                )
+                assert (
+                    selected_source_record.registered_node_type,
+                    selected_source_record.source_display_title,
+                ) == ("AstroPhotoFileSource", imported_asset_record.name)
+                source_input_locator = selected_source_record.source_input_locator
+                run_fixture_node, node_result_store, *_ = bind_resource_canvas_nodes(
+                    resource_host_application,
+                    media_library_runtime,
+                    resource_node_entries,
+                )
+                published_file_result = run_fixture_node(
+                    "TestFileSource",
+                    source=source_input_locator,
+                )
+                execution_receipt_payload = build_execution_receipt(
+                    resource_node_entries["TestFileSource"],
+                    node_result_store,
+                    published_file_result,
+                    {"source": source_input_locator},
+                )
+                assert execution_receipt_payload["ports"][0]["previewable"] is False
+                with node_result_store.acquire_result_path(published_file_result.execution_result_references[0]) as stored_managed_path:
+                    assert stored_managed_path == (
+                        media_library_runtime.managed_media_paths.resolve_asset_directory(
+                            "video",
+                            imported_asset_record.name,
+                        )
+                        / "capture.ser"
+                    )
+                    assert stored_managed_path.read_bytes() == video_source_path.read_bytes()
+                stored_managed_path.write_bytes(video_source_path.read_bytes() + b"x")
                 with pytest.raises(ValueError, match="Node source changed"):
-                    with results.acquire_result_path(published.execution_result_references[0]):
+                    with node_result_store.acquire_result_path(published_file_result.execution_result_references[0]):
                         pytest.fail("Used a modified managed file")
-                async with application(tmp_path / "second-library" / ".astrophoto") as second:
-                    with second.storage.acquire_library_service_binding() as other:
-                        other_media = other.active_library_services.library_media_runtime
-                        other_plan = build_import_preview(
-                            other_media,
-                            MediaImportInput(media_type="video", source=HostPathsSource(kind="host_paths", paths=[str(source)])),
+                async with open_test_application(tmp_path / "second-library" / ".astrophoto") as second_application_instance:
+                    with second_application_instance.library_storage_manager.acquire_library_service_binding() as second_storage_binding:
+                        second_media_runtime = second_storage_binding.active_library_services.library_media_runtime
+                        second_import_plan = build_import_preview(
+                            second_media_runtime,
+                            MediaImportInput(
+                                media_type="video",
+                                source=HostPathsSource(
+                                    kind="host_paths",
+                                    paths=[str(video_source_path)],
+                                ),
+                            ),
                         )
-                        other_jobs = []
-                        other_op = commit_import_plan(
-                            other_media, other_plan.preview_id, "same-id", operation_scheduled_callback=other_jobs.append
+                        second_import_jobs = []
+                        second_import_operation = commit_import_plan(
+                            second_media_runtime,
+                            second_import_plan.preview_id,
+                            "same-id",
+                            operation_scheduled_callback=second_import_jobs.append,
                         )
-                        await asyncio.wrap_future(other_jobs[0])
-                        assert read_import_receipt(other_media, other_op.operation_id).created[0].asset_id == asset.id
-                        with pytest.raises(AstroPhotoError) as changed:
-                            list_source_file_members(other_media, value, False)
-                        assert changed.value.details == {"reason": "reselect_source"}
-                with pytest.raises(AstroPhotoError) as error:
-                    run("TestFolderSource", source=value)
-                assert error.value.details == {"reason": "reselect_source"}
+                        await asyncio.wrap_future(second_import_jobs[0])
+                        assert (
+                            read_import_receipt(
+                                second_media_runtime,
+                                second_import_operation.operation_id,
+                            )
+                            .created[0]
+                            .asset_id
+                            == imported_asset_record.id
+                        )
+                        with pytest.raises(AstroPhotoError) as changed_source_error:
+                            list_source_file_members(
+                                second_media_runtime,
+                                source_input_locator,
+                                False,
+                            )
+                        assert changed_source_error.value.details == {"reason": "reselect_source"}
+                with pytest.raises(AstroPhotoError) as rejected_folder_error:
+                    run_fixture_node("TestFolderSource", source=source_input_locator)
+                assert rejected_folder_error.value.details == {"reason": "reselect_source"}
         finally:
-            await app.close()
+            await resource_host_application.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(run_video_asset_scenario())
 
 
 def test_file_source_resolves_the_selected_sequence_member(tmp_path):
-    files = [write_frame(tmp_path / name, value) for name, value in (("A.fit", 11), ("B.fit", 29))]
-    entries = resource_entries(file_source(), folder_source())
+    frame_source_paths = [
+        write_constant_fits_frame(tmp_path / frame_source_filename, pixel_fill_value)
+        for frame_source_filename, pixel_fill_value in (("A.fit", 11), ("B.fit", 29))
+    ]
+    resource_node_entries = register_fixture_resource_nodes(build_file_source_node(), build_folder_source_node())
 
-    async def exercise():
+    async def run_sequence_member_scenario():
         """Resolve a selected member and compare it with its original file."""
-        app = resource_app(tmp_path, entries)
-        await app.start()
+        resource_host_application = create_resource_test_application(tmp_path, resource_node_entries)
+        await resource_host_application.start_application_lifecycle()
         try:
-            with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.library_media_runtime
-                plan = build_import_preview(
-                    media,
+            with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                media_library_runtime = library_service_binding.active_library_services.library_media_runtime
+                import_preview_plan = build_import_preview(
+                    media_library_runtime,
                     MediaImportInput(
-                        media_type="sequence", name="Frames", source=HostPathsSource(kind="host_paths", paths=list(map(str, files)))
+                        media_type="sequence",
+                        name="Frames",
+                        source=HostPathsSource(
+                            kind="host_paths",
+                            paths=list(map(str, frame_source_paths)),
+                        ),
                     ),
                 )
-                jobs = []
-                operation = commit_import_plan(media, plan.preview_id, "sequence-member", operation_scheduled_callback=jobs.append)
-                await asyncio.wrap_future(jobs[0])
-                outcome = read_import_receipt(media, operation.operation_id)
-                assert outcome.status == "completed"
-                asset_id = outcome.created[0].asset_id
-                with media.database_transaction_manager.open_read_session() as session:
-                    members = session.scalars(
-                        select(ManagedFileRecord)
-                        .where(ManagedFileRecord.media_asset_id == asset_id)
-                        .order_by(ManagedFileRecord.managed_file_position)
-                    ).all()
-                    first, second = (row.managed_file_id for row in members)
-                run, results, *_ = bind_canvas(app, media, entries)
-                folder = resolve_asset_node_source(media, asset_id, None)
-                assert (folder.registered_node_type, folder.source_display_title) == ("AstroPhotoFolderSource", "Frames")
-                folder_result = run("TestFolderSource", source=folder.source_input_locator)
-                assert results.list_member_filenames(folder_result.execution_result_references[0]) == ["A.fits", "B.fits"]
-                for file_id, title, expected in ((second, "B.fit", 29), (first, "A.fit", 11)):
-                    selected = resolve_asset_node_source(media, asset_id, file_id)
-                    assert (selected.registered_node_type, selected.source_display_title) == ("AstroPhotoFileSource", title)
-                    for trial in (True, False):
-                        picked = run("TestFileSource", trial, source=selected.source_input_locator)
-                        assert len(picked.execution_result_references) == 1
-                        with results.acquire_result_path(picked.execution_result_references[0], is_formal_lease=not trial) as path:
-                            assert np.all(fits.getdata(path) == expected)
-                with media.database_transaction_manager.open_write_transaction() as tx:
-                    tx.database_write_session.get_one(ManagedFileRecord, first).is_file_excluded = True
-                with pytest.raises(AstroPhotoError) as rejected:
-                    resolve_asset_node_source(media, asset_id, first)
-                assert rejected.value.code == "RESOURCE_NOT_FOUND"
+                scheduled_import_jobs = []
+                committed_import_operation = commit_import_plan(
+                    media_library_runtime,
+                    import_preview_plan.preview_id,
+                    "sequence-member",
+                    operation_scheduled_callback=scheduled_import_jobs.append,
+                )
+                await asyncio.wrap_future(scheduled_import_jobs[0])
+                completed_import_outcome = read_import_receipt(
+                    media_library_runtime,
+                    committed_import_operation.operation_id,
+                )
+                assert completed_import_outcome.status == "completed"
+                imported_asset_identifier = completed_import_outcome.created[0].asset_id
+                with media_library_runtime.database_transaction_manager.open_read_session() as database_read_session:
+                    managed_file_records = list(
+                        database_read_session.scalars(
+                            select(ManagedFileRecord)
+                            .where(ManagedFileRecord.media_asset_id == imported_asset_identifier)
+                            .order_by(ManagedFileRecord.managed_file_position)
+                        )
+                    )
+                    first_managed_file_id, second_managed_file_id = (
+                        managed_file_record.managed_file_id for managed_file_record in managed_file_records
+                    )
+                run_fixture_node, node_result_store, *_ = bind_resource_canvas_nodes(
+                    resource_host_application,
+                    media_library_runtime,
+                    resource_node_entries,
+                )
+                resolved_folder_source = resolve_asset_node_source(
+                    media_library_runtime,
+                    imported_asset_identifier,
+                    None,
+                )
+                assert (
+                    resolved_folder_source.registered_node_type,
+                    resolved_folder_source.source_display_title,
+                ) == ("AstroPhotoFolderSource", "Frames")
+                folder_source_publication = run_fixture_node(
+                    "TestFolderSource",
+                    source=resolved_folder_source.source_input_locator,
+                )
+                assert node_result_store.list_member_filenames(folder_source_publication.execution_result_references[0]) == [
+                    "A.fits",
+                    "B.fits",
+                ]
+                for (
+                    selected_file_identifier,
+                    selected_member_title,
+                    expected_pixel_value,
+                ) in (
+                    (second_managed_file_id, "B.fit", 29),
+                    (first_managed_file_id, "A.fit", 11),
+                ):
+                    selected_source_record = resolve_asset_node_source(
+                        media_library_runtime,
+                        imported_asset_identifier,
+                        selected_file_identifier,
+                    )
+                    assert (
+                        selected_source_record.registered_node_type,
+                        selected_source_record.source_display_title,
+                    ) == ("AstroPhotoFileSource", selected_member_title)
+                    for is_trial_execution in (True, False):
+                        published_member_result = run_fixture_node(
+                            "TestFileSource",
+                            is_trial_execution,
+                            source=selected_source_record.source_input_locator,
+                        )
+                        assert len(published_member_result.execution_result_references) == 1
+                        with node_result_store.acquire_result_path(
+                            published_member_result.execution_result_references[0],
+                            is_formal_lease=not is_trial_execution,
+                        ) as leased_member_path:
+                            assert np.all(fits.getdata(leased_member_path) == expected_pixel_value)
+                with media_library_runtime.database_transaction_manager.open_write_transaction() as database_write_transaction:
+                    database_write_transaction.database_write_session.get_one(
+                        ManagedFileRecord,
+                        first_managed_file_id,
+                    ).is_file_excluded = True
+                with pytest.raises(AstroPhotoError) as rejected_source_error:
+                    resolve_asset_node_source(
+                        media_library_runtime,
+                        imported_asset_identifier,
+                        first_managed_file_id,
+                    )
+                assert rejected_source_error.value.code == "RESOURCE_NOT_FOUND"
                 with pytest.raises(AstroPhotoError):
-                    run("TestFileSource", source=f"{folder.source_input_locator}:0")
+                    run_fixture_node(
+                        "TestFileSource",
+                        source=f"{resolved_folder_source.source_input_locator}:0",
+                    )
                 with pytest.raises(AstroPhotoError):
-                    run("TestFolderSource", source=f"{folder.source_input_locator}:{second}")
+                    run_fixture_node(
+                        "TestFolderSource",
+                        source=f"{resolved_folder_source.source_input_locator}:{second_managed_file_id}",
+                    )
         finally:
-            await app.close()
+            await resource_host_application.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(run_sequence_member_scenario())

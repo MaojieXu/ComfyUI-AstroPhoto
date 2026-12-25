@@ -9,7 +9,7 @@ def main() -> None:
     """Generate the catalog from the same runtime bundles as the host."""
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root / "src"))
-    from astrophoto.nodes.declarations.locales import export_locales
+    from astrophoto.host.nodes.localization import export_node_locales
     from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
     from astrophoto_software.image_demo import image_bundles
     from astrophoto_software.registry import installed_bundles
@@ -17,8 +17,8 @@ def main() -> None:
     target = root / "locales/zh"
     bundles = installed_bundles()
 
-    export_locales(target / "nodeDefs.json", core_nodes, *bundles)
-    export_locales(target / "nodeDefs.json", *image_bundles())
+    export_node_locales(target / "nodeDefs.json", core_nodes, *bundles)
+    export_node_locales(target / "nodeDefs.json", *image_bundles())
     path = target / "main.json"
     messages = json.loads(path.read_text(encoding="utf-8"))
     categories = {

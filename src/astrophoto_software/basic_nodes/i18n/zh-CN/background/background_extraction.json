@@ -1,0 +1,19 @@
+{
+  "title": "背景提取",
+  "description": "逐平面估计并扣除 photutils 背景模型。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果",
+    "background": "背景模型"
+  },
+  "parameters": {
+    "box_size": {
+      "label": "网格大小",
+      "summary": "背景网格大小，按输入图像像素计。",
+      "description": "背景网格大小，按输入图像像素计。"
+    }
+  },
+  "category": "背景"
+}

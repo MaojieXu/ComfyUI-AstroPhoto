@@ -7,6 +7,7 @@ from .declarations.definition import Batch, NodeDefinition, ResourceAction, reso
 from .declarations.locales import Text
 from .declarations.parameters import Parameter, Points, Rect, Region, Regions, ResourceControl
 from .declarations.ports import Input, Output
+from .i18n import load_i18n
 from .registration import ExternalProgram, Registration, SoftwareBundle, register
 
 __all__ = [
@@ -36,6 +37,7 @@ __all__ = [
     "SoftwareBundle",
     "Text",
     "Toggle",
+    "load_i18n",
     "register",
     "resolve_components",
 ]

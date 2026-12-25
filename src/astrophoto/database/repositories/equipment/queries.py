@@ -3,8 +3,8 @@
 from sqlalchemy import ColumnElement, Select, func, or_, tuple_
 from sqlalchemy.orm import Session
 
-from ....domain.equipment import EquipmentSort, ProfileStatus
-from ....schemas.common import SortDirection
+from ....domain.equipment import EquipmentSortField, ProfileStatusKind
+from ....schemas.schema_models import SortDirection
 from ...models import EquipmentProfileRecord, EquipmentSetupRecord
 from ..pagination import RepositoryPageResult
 
@@ -35,8 +35,8 @@ def load_profile_page[T: (EquipmentProfileRecord, EquipmentSetupRecord)](
     profile_model_type: type[T],
     profile_select_statement: Select[tuple[T]],
     *,
-    profile_status_filter: ProfileStatus | None,
-    profile_sort_field: EquipmentSort,
+    profile_status_filter: ProfileStatusKind | None,
+    profile_sort_field: EquipmentSortField,
     profile_sort_direction: SortDirection,
     after_page_cursor: EquipmentPageCursor | None,
     requested_page_item_count: int,

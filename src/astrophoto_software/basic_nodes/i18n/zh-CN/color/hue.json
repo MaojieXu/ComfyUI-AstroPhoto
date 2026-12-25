@@ -1,0 +1,18 @@
+{
+  "title": "色相",
+  "description": "旋转 RGB 图像的 HSV 色相。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "hue": {
+      "label": "色相",
+      "summary": "以度为单位沿 HSV 色轮旋转色相。",
+      "description": "以度为单位沿 HSV 色轮旋转色相。"
+    }
+  },
+  "category": "调色"
+}

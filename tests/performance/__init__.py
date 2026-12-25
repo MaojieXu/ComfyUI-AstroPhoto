@@ -3,6 +3,6 @@
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+PROJECT_ROOT_PATH = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT_PATH / "src") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT_PATH / "src"))

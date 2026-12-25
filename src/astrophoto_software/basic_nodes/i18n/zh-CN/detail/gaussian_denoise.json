@@ -1,0 +1,18 @@
+{
+  "title": "高斯降噪",
+  "description": "使用高斯滤波平滑空间细节。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "sigma": {
+      "label": "半径",
+      "summary": "全分辨率像素中的高斯平滑半径。",
+      "description": "全分辨率像素中的高斯平滑半径。"
+    }
+  },
+  "category": "细节处理"
+}

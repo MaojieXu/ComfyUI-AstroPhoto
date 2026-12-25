@@ -79,14 +79,14 @@ def install(plugin: Path, work):
     if "compute.after" in plan:
         image = plugin / "src/astrophoto/host/nodes/image.py"
         for statement in (
-            "output = torch.from_numpy(pixels)",
-            "checkpoint()\n        info = PublishedResultMetadata(",
-            "ref = publish(",
-            "data = receipt(",
+            "output_image_tensor = torch.from_numpy(computed_output_pixels)",
+            "check_execution_cancellation()\n        published_result_metadata = PublishedResultMetadata(",
+            "published_result_reference = publish_native_image(",
+            "execution_receipt_payload = build_execution_receipt(",
             "return io.NodeOutput(",
         ):
             anchor = "        " + statement
-            setup = "        import tune_probes\n" if statement.startswith("output") else ""
+            setup = "        import tune_probes\n" if statement.startswith("output_image_tensor") else ""
             inject(image, anchor, setup + "        tune_probes.publication.append(tune_probes.time.perf_counter_ns())\n" + anchor)
     if "render.server" in plan:
         inject(
@@ -188,7 +188,7 @@ def install(plugin: Path, work):
             allocation
             + "\n    tune_probes.layout.append([time.time_ns(), "
             + "display_channel_stretches == (LINEAR_CHANNEL_STRETCH,), "
-            + "sample_scale_value.scale, sample_scale_value.zero])",
+            + "sample_scale_value.sample_scale_factor, sample_scale_value.sample_zero_offset])",
         )
     if "render" in plan:
         inject(

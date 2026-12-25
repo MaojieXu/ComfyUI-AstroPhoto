@@ -8,12 +8,12 @@ from astrophoto.nodes import (
 
 from ...adapter.driver import Siril
 
-i18n = load_i18n(__file__)
+node_locale_catalog = load_i18n(__file__)
 
 
 SHADOWSCLIP = Parameter.float(
     "shadowsclip",
-    i18n=i18n.parameters.shadowsclip,
+    localized_help_record=node_locale_catalog.parameters.shadowsclip,
     default=-2.8,
     min=-10.0,
     max=10.0,
@@ -22,7 +22,7 @@ SHADOWSCLIP = Parameter.float(
 
 TARGETBG = Parameter.float(
     "targetbg",
-    i18n=i18n.parameters.targetbg,
+    localized_help_record=node_locale_catalog.parameters.targetbg,
     default=0.25,
     min=0.0,
     max=1.0,
@@ -31,7 +31,7 @@ TARGETBG = Parameter.float(
 
 LINKED = Parameter.boolean(
     "linked",
-    i18n=i18n.parameters.linked,
+    localized_help_record=node_locale_catalog.parameters.linked,
     default=True,
 )
 
@@ -63,9 +63,9 @@ def execute(
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSirilImageAutoStretch",
-    title=i18n.title,
-    category=i18n.category,
-    description=i18n.description,
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs={"image": IMAGE},
     outputs={"result": IMAGE},
     parameters=(SHADOWSCLIP, TARGETBG, LINKED),

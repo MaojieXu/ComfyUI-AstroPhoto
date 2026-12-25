@@ -13,7 +13,7 @@ import rawpy
 import tifffile
 from PIL import Image
 
-from ....domain.assets import PixelRepresentation
+from ....domain.assets import PixelRepresentationKind
 from .models import MediaDecodeError, MediaProbeFactsRecord
 
 _PALETTE_ALPHA_MODES = (tifffile.EXTRASAMPLE.ASSOCALPHA, tifffile.EXTRASAMPLE.UNASSALPHA)
@@ -370,7 +370,7 @@ def _decode_png_mapping(
 def _classify_raster_axes(
     pixel_array_shape: tuple[int, ...],
     tiff_axes_name: str,
-) -> tuple[int, PixelRepresentation]:
+) -> tuple[int, PixelRepresentationKind]:
     """Classify a supported TIFF axis order into channel count and representation.
 
     Args:
@@ -433,7 +433,7 @@ def _inspect_palette_facts(
     if extra_sample_modes:
         format_feature_properties["extra_samples"] = str(extra_sample_modes)
     image_channel_count = 4 if extra_sample_modes else 3
-    pixel_value_representation: PixelRepresentation = "rgb" if image_channel_count == 3 else "other"
+    pixel_value_representation: PixelRepresentationKind = "rgb" if image_channel_count == 3 else "other"
     return MediaProbeFactsRecord(
         "tiff",
         file_size_bytes,
@@ -517,7 +517,7 @@ def _read_palette_pixels(tiff_page_record: tifffile.TiffPage) -> np.ndarray:
 
 def _classify_pillow_mode(
     pillow_image_mode: str,
-) -> tuple[np.dtype, int, PixelRepresentation]:
+) -> tuple[np.dtype, int, PixelRepresentationKind]:
     """Classify a Pillow image mode into storage dtype and channel count.
 
     Args:

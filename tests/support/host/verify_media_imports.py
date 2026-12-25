@@ -16,364 +16,443 @@ import imagecodecs
 import numpy as np
 import tifffile
 from astropy.io import fits
-from tests.support.host.environment import E2E, PROJECT, prepare
-from tests.support.host.verify_isolation import LOCAL, PREFIX, database, endpoint, host, owner, target
-from tests.support.image_samples import write_dng, write_palette_alpha_tiff, write_partial_apng, write_png16
+from tests.support.host.environment import END_TO_END_ARTIFACT_ROOT, REPOSITORY_ROOT_PATH, prepare_isolated_host_fixture
+from tests.support.host.verify_isolation import LOCAL_AUTHENTICATION_HEADERS, PREFIX, database, endpoint, host, owner, target
+from tests.support.image_samples import write_camera_raw_dng, write_palette_alpha_tiff, write_partial_apng, write_sixteen_bit_png
 
 
-def _samples(work: Path, run_id: str) -> list[dict[str, object]]:
-    work.mkdir(parents=True, exist_ok=True)
-    samples: list[dict[str, object]] = []
+def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -> list[dict[str, object]]:
+    """Create sample files.
 
-    def add(
-        slug: str,
-        filename: str,
-        pixels: np.ndarray,
-        source_format: str,
-        channels: int,
-        bit_depth: int,
-        sample_type: str,
+    Args:
+        declared_samples_work_path: Value supplied as declared samples work path.
+        samples_run_id: Value supplied as samples run id.
+    """
+    declared_samples_work_path.mkdir(parents=True, exist_ok=True)
+    samples_record_values: list[dict[str, object]] = []
+
+    def add_sample_record(
+        declared_slug_record: str,
+        artifact_file_name: str,
+        declared_pixels_record: np.ndarray,
+        declared_source_format: str,
+        declared_channels_record: int,
+        declared_bit_depth: int,
+        declared_sample_type: str,
         source_bit_depth: int,
         *,
-        forbidden: tuple[str, ...] = (),
-        warnings: tuple[str, ...] = (),
+        declared_forbidden_record: tuple[str, ...] = (),
+        declared_warnings_record: tuple[str, ...] = (),
     ) -> None:
-        path = work / filename
-        samples.append(
+        """Add sample record.
+
+        Args:
+            declared_slug_record: Value supplied as declared slug record.
+            artifact_file_name: Value supplied as artifact file name.
+            declared_pixels_record: Value supplied as declared pixels record.
+            declared_source_format: Value supplied as declared source format.
+            declared_channels_record: Value supplied as declared channels record.
+            declared_bit_depth: Value supplied as declared bit depth.
+            declared_sample_type: Value supplied as declared sample type.
+            source_bit_depth: Value supplied as source bit depth.
+            declared_forbidden_record: Value supplied as declared forbidden record.
+            declared_warnings_record: Value supplied as declared warnings record.
+        """
+        artifact_file_path = declared_samples_work_path / artifact_file_name
+        samples_record_values.append(
             {
-                "slug": slug,
-                "asset_name": f"ImportQA-{run_id}-{slug}",
-                "path": path,
-                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                "pixels": pixels,
-                "source_format": source_format,
-                "channels": channels,
-                "bit_depth": bit_depth,
-                "sample_type": sample_type,
+                "slug": declared_slug_record,
+                "asset_name": f"ImportQA-{samples_run_id}-{declared_slug_record}",
+                "path": artifact_file_path,
+                "sha256": hashlib.sha256(artifact_file_path.read_bytes()).hexdigest(),
+                "pixels": declared_pixels_record,
+                "source_format": declared_source_format,
+                "channels": declared_channels_record,
+                "bit_depth": declared_bit_depth,
+                "sample_type": declared_sample_type,
                 "source_bit_depth": source_bit_depth,
-                "forbidden": forbidden,
-                "warnings": warnings,
+                "forbidden": declared_forbidden_record,
+                "warnings": declared_warnings_record,
             }
         )
 
-    path = work / "fits-scaled.fit"
-    raw = np.array([-32768, -2, -1, 0, 1, 42, 32767], dtype=np.int16).reshape(1, 7)
-    hdu = fits.PrimaryHDU(raw)
-    hdu.header["BSCALE"] = 0.5
-    hdu.header["BZERO"] = 100.0
-    hdu.header["BLANK"] = 0
-    hdu.writeto(path)
-    add("fits-scaled", path.name, raw, "fits", 1, 16, "int16", 16, forbidden=("BSCALE", "BZERO", "BLANK"))
+    artifact_file_path = declared_samples_work_path / "fits-scaled.fit"
+    samples_raw_record = np.array([-32768, -2, -1, 0, 1, 42, 32767], dtype=np.int16).reshape(1, 7)
+    samples_hdu_record = fits.PrimaryHDU(samples_raw_record)
+    samples_hdu_record.header["BSCALE"] = 0.5
+    samples_hdu_record.header["BZERO"] = 100.0
+    samples_hdu_record.header["BLANK"] = 0
+    samples_hdu_record.writeto(artifact_file_path)
+    add_sample_record("fits-scaled", artifact_file_path.name, samples_raw_record, "fits", 1, 16, "int16", 16, declared_forbidden_record=("BSCALE", "BZERO", "BLANK"))
 
-    path = work / "fits-unsigned.fit"
-    raw = np.array([[0, 1, 32768, 65535]], dtype=np.uint16)
-    hdu = fits.PrimaryHDU(raw)
-    hdu.header["BLANK"] = 0
-    hdu.writeto(path)
-    add("fits-unsigned", path.name, raw, "fits", 1, 16, "uint16", 16, forbidden=("BLANK",))
+    artifact_file_path = declared_samples_work_path / "fits-unsigned.fit"
+    samples_raw_record = np.array([[0, 1, 32768, 65535]], dtype=np.uint16)
+    samples_hdu_record = fits.PrimaryHDU(samples_raw_record)
+    samples_hdu_record.header["BLANK"] = 0
+    samples_hdu_record.writeto(artifact_file_path)
+    add_sample_record("fits-unsigned", artifact_file_path.name, samples_raw_record, "fits", 1, 16, "uint16", 16, declared_forbidden_record=("BLANK",))
 
-    path = work / "tiff-float16.tif"
-    values = np.array(
+    artifact_file_path = declared_samples_work_path / "tiff-float16.tif"
+    recorded_measurement_values = np.array(
         [0.0, -0.0, np.finfo(np.float16).smallest_subnormal, 1.5, 65504.0, np.inf, -np.inf, np.nan],
         dtype=np.float16,
     ).reshape(2, 4)
-    tifffile.imwrite(path, values, photometric="minisblack")
-    add("tiff-float16", path.name, values.astype(np.float32), "tiff", 1, 32, "float32", 16)
+    tifffile.imwrite(artifact_file_path, recorded_measurement_values, photometric="minisblack")
+    add_sample_record("tiff-float16", artifact_file_path.name, recorded_measurement_values.astype(np.float32), "tiff", 1, 32, "float32", 16)
 
-    path = work / "tiff-palette-rgb.tif"
-    indices = np.array([[0, 1], [2, 3]], dtype=np.uint8)
-    colormap = np.zeros((3, 256), dtype=np.uint16)
-    for index, value in enumerate((0x1234, 0x1235, 0x1236, 0x1237)):
-        colormap[:, index] = [value, value + 0x100, value + 0x200]
-    tifffile.imwrite(path, indices, photometric="palette", colormap=colormap)
-    add("tiff-palette-rgb", path.name, colormap[:, indices], "tiff", 3, 16, "uint16", 8)
+    artifact_file_path = declared_samples_work_path / "tiff-palette-rgb.tif"
+    samples_indices_record = np.array([[0, 1], [2, 3]], dtype=np.uint8)
+    samples_colormap_record = np.zeros((3, 256), dtype=np.uint16)
+    for item_position_index, recorded_measurement_value in enumerate((0x1234, 0x1235, 0x1236, 0x1237)):
+        samples_colormap_record[:, item_position_index] = [recorded_measurement_value, recorded_measurement_value + 0x100, recorded_measurement_value + 0x200]
+    tifffile.imwrite(artifact_file_path, samples_indices_record, photometric="palette", colormap=samples_colormap_record)
+    add_sample_record("tiff-palette-rgb", artifact_file_path.name, samples_colormap_record[:, samples_indices_record], "tiff", 3, 16, "uint16", 8)
 
-    path = work / "tiff-palette-rgba.tif"
-    indices, alpha = write_palette_alpha_tiff(path, colormap)
-    rgba_planes = np.concatenate((colormap[:, indices], alpha.astype(np.uint16)[None, ...]))
-    add("tiff-palette-rgba", path.name, rgba_planes, "tiff", 4, 16, "uint16", 8)
+    artifact_file_path = declared_samples_work_path / "tiff-palette-rgba.tif"
+    samples_indices_record, samples_alpha_record = write_palette_alpha_tiff(artifact_file_path, samples_colormap_record)
+    samples_rgba_planes = np.concatenate((samples_colormap_record[:, samples_indices_record], samples_alpha_record.astype(np.uint16)[None, ...]))
+    add_sample_record("tiff-palette-rgba", artifact_file_path.name, samples_rgba_planes, "tiff", 4, 16, "uint16", 8)
 
-    rgb = np.array([[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]], dtype=np.uint16)
-    path = work / "png16-rgb.png"
-    write_png16(path, 2, rgb)
-    add("png16-rgb", path.name, np.moveaxis(rgb, -1, 0), "png", 3, 16, "uint16", 16)
+    samples_rgb_record = np.array([[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]], dtype=np.uint16)
+    artifact_file_path = declared_samples_work_path / "png16-rgb.png"
+    write_sixteen_bit_png(artifact_file_path, 2, samples_rgb_record)
+    add_sample_record("png16-rgb", artifact_file_path.name, np.moveaxis(samples_rgb_record, -1, 0), "png", 3, 16, "uint16", 16)
 
-    la = np.array([[[0x1234, 0x8000], [0x1235, 0x8001]]], dtype=np.uint16)
-    path = work / "png16-la.png"
-    write_png16(path, 4, la)
-    add("png16-la", path.name, np.moveaxis(la, -1, 0), "png", 2, 16, "uint16", 16)
+    samples_la_record = np.array([[[0x1234, 0x8000], [0x1235, 0x8001]]], dtype=np.uint16)
+    artifact_file_path = declared_samples_work_path / "png16-la.png"
+    write_sixteen_bit_png(artifact_file_path, 4, samples_la_record)
+    add_sample_record("png16-la", artifact_file_path.name, np.moveaxis(samples_la_record, -1, 0), "png", 2, 16, "uint16", 16)
 
-    rgba = np.array([[[0x1234, 0x2345, 0x3456, 0x1000], [0x1235, 0x2346, 0x3457, 0x2000]]], dtype=np.uint16)
-    path = work / "png16-rgba.png"
-    write_png16(path, 6, rgba)
-    add("png16-rgba", path.name, np.moveaxis(rgba, -1, 0), "png", 4, 16, "uint16", 16)
+    samples_rgba_record = np.array([[[0x1234, 0x2345, 0x3456, 0x1000], [0x1235, 0x2346, 0x3457, 0x2000]]], dtype=np.uint16)
+    artifact_file_path = declared_samples_work_path / "png16-rgba.png"
+    write_sixteen_bit_png(artifact_file_path, 6, samples_rgba_record)
+    add_sample_record("png16-rgba", artifact_file_path.name, np.moveaxis(samples_rgba_record, -1, 0), "png", 4, 16, "uint16", 16)
 
-    path = work / "png16-rgb-trns.png"
-    write_png16(path, 2, rgb, struct.pack(">HHH", 0x1234, 0x2345, 0x3456))
-    alpha = np.array([[[0, 65535]]], dtype=np.uint16)
-    add("png16-rgb-trns", path.name, np.concatenate((np.moveaxis(rgb, -1, 0), alpha), axis=0), "png", 4, 16, "uint16", 16)
+    artifact_file_path = declared_samples_work_path / "png16-rgb-trns.png"
+    write_sixteen_bit_png(artifact_file_path, 2, samples_rgb_record, struct.pack(">HHH", 0x1234, 0x2345, 0x3456))
+    samples_alpha_record = np.array([[[0, 65535]]], dtype=np.uint16)
+    add_sample_record("png16-rgb-trns", artifact_file_path.name, np.concatenate((np.moveaxis(samples_rgb_record, -1, 0), samples_alpha_record), axis=0), "png", 4, 16, "uint16", 16)
 
-    frames = np.array(
+    samples_frames_record = np.array(
         [
             [[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]],
             [[[0x1236, 0x2347, 0x3458], [0x1237, 0x2348, 0x3459]]],
         ],
         dtype=np.uint16,
     )
-    path = work / "png16-apng.png"
-    path.write_bytes(imagecodecs.apng_encode(frames, delay=100))
-    add("png16-apng", path.name, np.moveaxis(frames[0], -1, 0), "png", 3, 16, "uint16", 16, warnings=("first_frame_only",))
+    artifact_file_path = declared_samples_work_path / "png16-apng.png"
+    artifact_file_path.write_bytes(imagecodecs.apng_encode(samples_frames_record, delay=100))
+    add_sample_record("png16-apng", artifact_file_path.name, np.moveaxis(samples_frames_record[0], -1, 0), "png", 3, 16, "uint16", 16, declared_warnings_record=("first_frame_only",))
 
-    path = work / "png16-partial.png"
-    write_partial_apng(path)
-    partial = np.array([[[0, 0, 0, 0], [1, 257, 65535, 65535]]], dtype=np.uint16)
-    add("png16-partial", path.name, np.moveaxis(partial, -1, 0), "png", 4, 16, "uint16", 16, warnings=("first_frame_only",))
+    artifact_file_path = declared_samples_work_path / "png16-partial.png"
+    write_partial_apng(artifact_file_path)
+    samples_partial_record = np.array([[[0, 0, 0, 0], [1, 257, 65535, 65535]]], dtype=np.uint16)
+    add_sample_record("png16-partial", artifact_file_path.name, np.moveaxis(samples_partial_record, -1, 0), "png", 4, 16, "uint16", 16, declared_warnings_record=("first_frame_only",))
 
-    path = work / "synthetic.dng"
-    add("dng", path.name, write_dng(path), "dng", 1, 16, "uint16", 16)
-    return samples
-
-
-async def _json(http: httpx.AsyncClient, method: str, url: str, expected: set[int], **kwargs) -> dict:
-    response = await http.request(method, url, **kwargs)
-    if response.status_code not in expected:
-        raise AssertionError(f"{method} {url}: {response.status_code} {response.text[:1000]}")
-    return response.json() if response.content else {}
+    artifact_file_path = declared_samples_work_path / "synthetic.dng"
+    add_sample_record("dng", artifact_file_path.name, write_camera_raw_dng(artifact_file_path), "dng", 1, 16, "uint16", 16)
+    return samples_record_values
 
 
-async def _wait_import(http: httpx.AsyncClient, base: str, operation_id: int) -> dict:
-    deadline = time.monotonic() + 120
+async def parse_http_json_response(http_client_session: httpx.AsyncClient, declared_json_method: str, declared_json_url: str, expected_outcome_measurement_measurements: set[int], **declared_json_kwargs) -> dict:
+    """Parse HTTP JSON response.
+
+    Args:
+        http_client_session: Value supplied as HTTP client session.
+        declared_json_method: Value supplied as declared JSON method.
+        declared_json_url: Value supplied as declared JSON URL.
+        expected_outcome_measurement_measurements: Value supplied as expected outcome measurement measurements.
+        declared_json_kwargs: Value supplied as declared JSON kwargs.
+    """
+    http_response_payload = await http_client_session.request(declared_json_method, declared_json_url, **declared_json_kwargs)
+    if http_response_payload.status_code not in expected_outcome_measurement_measurements:
+        raise AssertionError(f"{declared_json_method} {declared_json_url}: {http_response_payload.status_code} {http_response_payload.text[:1000]}")
+    return http_response_payload.json() if http_response_payload.content else {}
+
+
+async def wait_for_import_completion(http_client_session: httpx.AsyncClient, base_reference_record: str, wait_import_operation_id: int) -> dict:
+    """Wait for import completion.
+
+    Args:
+        http_client_session: Value supplied as HTTP client session.
+        base_reference_record: Value supplied as base reference record.
+        wait_import_operation_id: Value supplied as wait import operation id.
+    """
+    wait_import_deadline = time.monotonic() + 120
     while True:
-        receipt = await _json(http, "GET", f"{base}/asset-imports/{operation_id}?limit=10", {200})
-        if receipt["status"] not in ("queued", "running"):
-            return receipt
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"import operation {operation_id} did not finish")
+        wait_import_receipt = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/asset-imports/{wait_import_operation_id}?limit=10", {200})
+        if wait_import_receipt["status"] not in ("queued", "running"):
+            return wait_import_receipt
+        if time.monotonic() > wait_import_deadline:
+            raise TimeoutError(f"import operation {wait_import_operation_id} did not finish")
         await asyncio.sleep(0.05)
 
 
-async def _wait_operation(http: httpx.AsyncClient, base: str, operation_id: int) -> dict:
-    deadline = time.monotonic() + 120
+async def wait_for_operation_completion(http_client_session: httpx.AsyncClient, base_reference_record: str, wait_operation_id: int) -> dict:
+    """Wait for operation completion.
+
+    Args:
+        http_client_session: Value supplied as HTTP client session.
+        base_reference_record: Value supplied as base reference record.
+        wait_operation_id: Value supplied as wait operation id.
+    """
+    wait_operation_deadline = time.monotonic() + 120
     while True:
-        detail = await _json(http, "GET", f"{base}/storage/operations/{operation_id}", {200})
-        if detail["status"] not in ("queued", "running"):
-            return detail
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"storage operation {operation_id} did not finish")
+        wait_operation_detail = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/storage/operations/{wait_operation_id}", {200})
+        if wait_operation_detail["status"] not in ("queued", "running"):
+            return wait_operation_detail
+        if time.monotonic() > wait_operation_deadline:
+            raise TimeoutError(f"storage operation {wait_operation_id} did not finish")
         await asyncio.sleep(0.05)
 
 
-async def _verify_capabilities(http: httpx.AsyncClient, base: str, headers: dict[str, str]) -> list[str]:
-    data = await _json(http, "GET", f"{base}/media/capabilities", {200}, headers=headers)
-    items = {(item["source_format"], item["media_type"]): item for item in data["items"]}
-    for name in ("heic", "heif", "avif"):
-        assert items[(name, "image")]["import"] == "unsupported", items[(name, "image")]
-    expanded = ("3fr", "ari", "erf", "kdc", "mrw", "x3f", "raw")
-    for name in expanded:
-        assert items[(name, "image")]["import"] == "conditional", items[(name, "image")]
-    return list(expanded)
+async def verify_media_capabilities(http_client_session: httpx.AsyncClient, base_reference_record: str, declared_capabilities_headers: dict[str, str]) -> list[str]:
+    """Verify media capabilities.
+
+    Args:
+        http_client_session: Value supplied as HTTP client session.
+        base_reference_record: Value supplied as base reference record.
+        declared_capabilities_headers: Value supplied as declared capabilities headers.
+    """
+    serialized_payload_data = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/media/capabilities", {200}, headers=declared_capabilities_headers)
+    recorded_item_values_mapping = {(recorded_entry_measurement["source_format"], recorded_entry_measurement["media_type"]): recorded_entry_measurement for recorded_entry_measurement in serialized_payload_data["items"]}
+    for descriptive_name_text in ("heic", "heif", "avif"):
+        assert recorded_item_values_mapping[(descriptive_name_text, "image")]["import"] == "unsupported", recorded_item_values_mapping[(descriptive_name_text, "image")]
+    capabilities_expanded_record = ("3fr", "ari", "erf", "kdc", "mrw", "x3f", "raw")
+    for descriptive_name_text in capabilities_expanded_record:
+        assert recorded_item_values_mapping[(descriptive_name_text, "image")]["import"] == "conditional", recorded_item_values_mapping[(descriptive_name_text, "image")]
+    return list(capabilities_expanded_record)
 
 
-async def _delete_asset(http: httpx.AsyncClient, base: str, headers: dict[str, str], data: dict, entry: dict) -> None:
-    asset_id = int(entry["asset_id"])
-    impact = await _json(http, "GET", f"{base}/assets/{asset_id}/deletion-impact", {200}, headers=headers)
-    assert impact["allowed"], impact
-    receipt = await _json(
-        http,
+async def delete_asset_records(http_client_session: httpx.AsyncClient, base_reference_record: str, declared_asset_headers: dict[str, str], serialized_payload_data: dict, registry_entry_record: dict) -> None:
+    """Delete asset records.
+
+    Args:
+        http_client_session: Value supplied as HTTP client session.
+        base_reference_record: Value supplied as base reference record.
+        declared_asset_headers: Value supplied as declared asset headers.
+        serialized_payload_data: Value supplied as serialized payload data.
+        registry_entry_record: Value supplied as registry entry record.
+    """
+    asset_id_record = int(registry_entry_record["asset_id"])
+    asset_impact_record = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/assets/{asset_id_record}/deletion-impact", {200}, headers=declared_asset_headers)
+    assert asset_impact_record["allowed"], asset_impact_record
+    asset_receipt_record = await parse_http_json_response(
+        http_client_session,
         "DELETE",
-        f"{base}/assets/{asset_id}",
+        f"{base_reference_record}/assets/{asset_id_record}",
         {200},
-        headers=headers,
+        headers=declared_asset_headers,
         json={
-            "expected_version": impact["row_version"],
-            "confirmation": impact["confirmation"],
-            "idempotency_key": f"qa-delete-{entry['asset_name']}",
+            "expected_version": asset_impact_record["row_version"],
+            "confirmation": asset_impact_record["confirmation"],
+            "idempotency_key": f"qa-delete-{registry_entry_record['asset_name']}",
         },
     )
-    detail = await _wait_operation(http, base, int(receipt["operation_id"]))
-    assert detail["status"] == "completed" and detail["cleanup_pending"] is False, detail
-    assert (detail.get("result") or {}).get("deleted") is True, detail
-    directory = Path(data["root"]) / "storage" / "images" / entry["asset_name"]
-    if directory.exists():
-        raise AssertionError(f"asset directory remains after delete: {directory}")
+    asset_detail_record = await wait_for_operation_completion(http_client_session, base_reference_record, int(asset_receipt_record["operation_id"]))
+    assert asset_detail_record["status"] == "completed" and asset_detail_record["cleanup_pending"] is False, asset_detail_record
+    assert (asset_detail_record.get("result") or {}).get("deleted") is True, asset_detail_record
+    managed_directory_path = Path(serialized_payload_data["root"]) / "storage" / "images" / registry_entry_record["asset_name"]
+    if managed_directory_path.exists():
+        raise AssertionError(f"asset directory remains after delete: {managed_directory_path}")
 
 
-async def _verify_isolated(run: Path, data: dict, report: dict) -> None:
-    base, headers = endpoint(data), {**target(data), "Sec-Fetch-Site": "same-origin"}
-    created: list[dict] = []
-    error: BaseException | None = None
-    async with httpx.AsyncClient(trust_env=False, timeout=60, headers=headers) as http:
+async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_data: dict, benchmark_report_payload: dict) -> None:
+    """Verify isolated imports.
+
+    Args:
+        benchmark_run_path: Value supplied as benchmark run path.
+        serialized_payload_data: Value supplied as serialized payload data.
+        benchmark_report_payload: Value supplied as benchmark report payload.
+    """
+    base_reference_record, isolated_headers_record = endpoint(serialized_payload_data), {**target(serialized_payload_data), "Sec-Fetch-Site": "same-origin"}
+    isolated_created_record_values: list[dict] = []
+    raised_error_value: BaseException | None = None
+    async with httpx.AsyncClient(trust_env=False, timeout=60, headers=isolated_headers_record) as http_client_session:
         try:
-            status = await _json(http, "GET", f"{base}/status", {200}, headers=headers)
-            assert status["status"] == "ready" and status["mcp"]["status"] == "running"
-            assert status["runtime_id"] == data["runtime"] and status["storage"]["instance_id"] == data["instance"]
-            assert status["capabilities"]["asset_import"]["available"] and status["capabilities"]["tasks"]["available"]
-            report["formats"] = await _verify_capabilities(http, base, headers)
-            results = []
-            samples = _samples(run / "sources", run.name)
-            for sample in samples:
-                path = sample["path"]
-                asset_name = str(sample["asset_name"])
-                preview = await _json(
-                    http,
+            operation_status_value = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/status", {200}, headers=isolated_headers_record)
+            assert operation_status_value["status"] == "ready" and operation_status_value["mcp"]["status"] == "running"
+            assert operation_status_value["runtime_id"] == serialized_payload_data["runtime"] and operation_status_value["storage"]["instance_id"] == serialized_payload_data["instance"]
+            assert operation_status_value["capabilities"]["asset_import"]["available"] and operation_status_value["capabilities"]["tasks"]["available"]
+            benchmark_report_payload["formats"] = await verify_media_capabilities(http_client_session, base_reference_record, isolated_headers_record)
+            operation_result_records = []
+            isolated_samples_record = create_sample_files(benchmark_run_path / "sources", benchmark_run_path.name)
+            for isolated_sample_record in isolated_samples_record:
+                artifact_file_path = isolated_sample_record["path"]
+                isolated_asset_name = str(isolated_sample_record["asset_name"])
+                isolated_preview_record = await parse_http_json_response(
+                    http_client_session,
                     "POST",
-                    f"{base}/asset-imports/preview",
+                    f"{base_reference_record}/asset-imports/preview",
                     {200},
-                    headers=headers,
-                    json={"media_type": "image", "name": asset_name, "source": {"kind": "host_paths", "paths": [str(path)]}},
+                    headers=isolated_headers_record,
+                    json={"media_type": "image", "name": isolated_asset_name, "source": {"kind": "host_paths", "paths": [str(artifact_file_path)]}},
                 )
-                item = preview["items"][0] if preview.get("items") else {}
-                assert preview["state"] == "ready" and preview["allowed"] is True, preview
-                assert item["source_format"] == sample["source_format"], item
-                assert item["source_bit_depth"] == sample["source_bit_depth"], item
-                assert tuple(item["warnings"]) == sample["warnings"], item
-                assert item["action"] == "to_fits", item
-                accepted = await _json(
-                    http,
+                recorded_entry_measurement = isolated_preview_record["items"][0] if isolated_preview_record.get("items") else {}
+                assert isolated_preview_record["state"] == "ready" and isolated_preview_record["allowed"] is True, isolated_preview_record
+                assert recorded_entry_measurement["source_format"] == isolated_sample_record["source_format"], recorded_entry_measurement
+                assert recorded_entry_measurement["source_bit_depth"] == isolated_sample_record["source_bit_depth"], recorded_entry_measurement
+                assert tuple(recorded_entry_measurement["warnings"]) == isolated_sample_record["warnings"], recorded_entry_measurement
+                assert recorded_entry_measurement["action"] == "to_fits", recorded_entry_measurement
+                isolated_accepted_record = await parse_http_json_response(
+                    http_client_session,
                     "POST",
-                    f"{base}/asset-imports",
+                    f"{base_reference_record}/asset-imports",
                     {202},
-                    headers=headers,
-                    json={"preview_id": preview["preview_id"], "idempotency_key": f"qa-{run.name}-{sample['slug']}"},
+                    headers=isolated_headers_record,
+                    json={"preview_id": isolated_preview_record["preview_id"], "idempotency_key": f"qa-{benchmark_run_path.name}-{isolated_sample_record['slug']}"},
                 )
-                receipt = await _wait_import(http, base, int(accepted["operation_id"]))
-                assert receipt["status"] == "completed", receipt
-                assert receipt["created_count"] == 1 and receipt["failed_count"] == 0, receipt
-                asset_id = int(receipt["created"][0]["asset_id"])
-                created.append({"asset_id": asset_id, "asset_name": asset_name})
-                detail = await _json(http, "GET", f"{base}/assets/{asset_id}", {200}, headers=headers)
-                assert detail["name"] == asset_name and detail["media_type"] == "image", detail
-                files = await _json(
-                    http,
+                isolated_receipt_record = await wait_for_import_completion(http_client_session, base_reference_record, int(isolated_accepted_record["operation_id"]))
+                assert isolated_receipt_record["status"] == "completed", isolated_receipt_record
+                assert isolated_receipt_record["created_count"] == 1 and isolated_receipt_record["failed_count"] == 0, isolated_receipt_record
+                isolated_asset_id = int(isolated_receipt_record["created"][0]["asset_id"])
+                isolated_created_record_values.append({"asset_id": isolated_asset_id, "asset_name": isolated_asset_name})
+                isolated_detail_record = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/assets/{isolated_asset_id}", {200}, headers=isolated_headers_record)
+                assert isolated_detail_record["name"] == isolated_asset_name and isolated_detail_record["media_type"] == "image", isolated_detail_record
+                managed_file_records = await parse_http_json_response(
+                    http_client_session,
                     "GET",
-                    f"{base}/assets/{asset_id}/files?expected_version={detail['row_version']}",
+                    f"{base_reference_record}/assets/{isolated_asset_id}/files?expected_version={isolated_detail_record['row_version']}",
                     {200},
-                    headers=headers,
+                    headers=isolated_headers_record,
                 )
-                assert files["total"] == 1 and len(files["items"]) == 1, files
-                stored = files["items"][0]
-                metadata = stored["media_properties"]
-                conversion = stored["conversion"]
-                assert stored["file_format"] == "fits", stored
-                assert conversion["source_format"] == sample["source_format"], conversion
-                assert conversion["conversion_method"] == "to_fits", conversion
-                assert metadata["channels"] == sample["channels"], metadata
-                assert metadata["bit_depth"] == sample["bit_depth"], metadata
-                assert metadata["sample_type"] == sample["sample_type"], metadata
-                output = Path(data["root"]) / "storage" / "images" / asset_name / stored["stored_filename"]
-                assert output.is_file(), output
-                assert output.stat().st_size == item["estimated_output_bytes"] == stored["size_bytes"]
-                assert hashlib.sha256(path.read_bytes()).hexdigest() == sample["sha256"]
-                with fits.open(output, memmap=False) as hdus:
-                    assert len(hdus) == 1 and "COMMENT" not in hdus[0].header
-                    assert not set(sample["forbidden"]) & set(hdus[0].header)
-                    np.testing.assert_array_equal(hdus[0].data, sample["pixels"])
-                results.append(
+                assert managed_file_records["total"] == 1 and len(managed_file_records["items"]) == 1, managed_file_records
+                isolated_stored_record = managed_file_records["items"][0]
+                run_metadata_mapping = isolated_stored_record["media_properties"]
+                isolated_conversion_record = isolated_stored_record["conversion"]
+                assert isolated_stored_record["file_format"] == "fits", isolated_stored_record
+                assert isolated_conversion_record["source_format"] == isolated_sample_record["source_format"], isolated_conversion_record
+                assert isolated_conversion_record["conversion_method"] == "to_fits", isolated_conversion_record
+                assert run_metadata_mapping["channels"] == isolated_sample_record["channels"], run_metadata_mapping
+                assert run_metadata_mapping["bit_depth"] == isolated_sample_record["bit_depth"], run_metadata_mapping
+                assert run_metadata_mapping["sample_type"] == isolated_sample_record["sample_type"], run_metadata_mapping
+                artifact_output_path = Path(serialized_payload_data["root"]) / "storage" / "images" / isolated_asset_name / isolated_stored_record["stored_filename"]
+                assert artifact_output_path.is_file(), artifact_output_path
+                assert artifact_output_path.stat().st_size == recorded_entry_measurement["estimated_output_bytes"] == isolated_stored_record["size_bytes"]
+                assert hashlib.sha256(artifact_file_path.read_bytes()).hexdigest() == isolated_sample_record["sha256"]
+                with fits.open(artifact_output_path, memmap=False) as isolated_hdus_record:
+                    assert len(isolated_hdus_record) == 1 and "COMMENT" not in isolated_hdus_record[0].header
+                    assert not set(isolated_sample_record["forbidden"]) & set(isolated_hdus_record[0].header)
+                    np.testing.assert_array_equal(isolated_hdus_record[0].data, isolated_sample_record["pixels"])
+                operation_result_records.append(
                     {
-                        "slug": sample["slug"],
-                        "bytes": output.stat().st_size,
-                        "channels": metadata["channels"],
-                        "bit_depth": metadata["bit_depth"],
-                        "sample_type": metadata["sample_type"],
+                        "slug": isolated_sample_record["slug"],
+                        "bytes": artifact_output_path.stat().st_size,
+                        "channels": run_metadata_mapping["channels"],
+                        "bit_depth": run_metadata_mapping["bit_depth"],
+                        "sample_type": run_metadata_mapping["sample_type"],
                     }
                 )
 
-            fake_raw = run / "sources" / "fake.x3f"
-            fake_raw.write_bytes(b"not a decodable raw")
-            raw_plan = await _json(
-                http,
+            isolated_fake_raw = benchmark_run_path / "sources" / "fake.x3f"
+            isolated_fake_raw.write_bytes(b"not a decodable raw")
+            isolated_raw_plan = await parse_http_json_response(
+                http_client_session,
                 "POST",
-                f"{base}/asset-imports/preview",
+                f"{base_reference_record}/asset-imports/preview",
                 {200},
-                headers=headers,
-                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(fake_raw)]}},
+                headers=isolated_headers_record,
+                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(isolated_fake_raw)]}},
             )
-            assert raw_plan["allowed"] is False and "raw_not_supported" in raw_plan["items"][0]["blockers"], raw_plan
-            await _json(http, "DELETE", f"{base}/asset-imports/preview/{raw_plan['preview_id']}", {204}, headers=headers)
-            fake_heic = run / "sources" / "fake.heic"
-            fake_heic.write_bytes(b"not a supported heic")
-            heic_plan = await _json(
-                http,
+            assert isolated_raw_plan["allowed"] is False and "raw_not_supported" in isolated_raw_plan["items"][0]["blockers"], isolated_raw_plan
+            await parse_http_json_response(http_client_session, "DELETE", f"{base_reference_record}/asset-imports/preview/{isolated_raw_plan['preview_id']}", {204}, headers=isolated_headers_record)
+            isolated_fake_heic = benchmark_run_path / "sources" / "fake.heic"
+            isolated_fake_heic.write_bytes(b"not a supported heic")
+            isolated_heic_plan = await parse_http_json_response(
+                http_client_session,
                 "POST",
-                f"{base}/asset-imports/preview",
+                f"{base_reference_record}/asset-imports/preview",
                 {200},
-                headers=headers,
-                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(fake_heic)]}},
+                headers=isolated_headers_record,
+                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(isolated_fake_heic)]}},
             )
-            assert heic_plan["allowed"] is False and "heif_decoder_not_installed" in heic_plan["items"][0]["blockers"], heic_plan
-            await _json(http, "DELETE", f"{base}/asset-imports/preview/{heic_plan['preview_id']}", {204}, headers=headers)
-            report.update(
-                validated=results,
+            assert isolated_heic_plan["allowed"] is False and "heif_decoder_not_installed" in isolated_heic_plan["items"][0]["blockers"], isolated_heic_plan
+            await parse_http_json_response(http_client_session, "DELETE", f"{base_reference_record}/asset-imports/preview/{isolated_heic_plan['preview_id']}", {204}, headers=isolated_headers_record)
+            benchmark_report_payload.update(
+                validated=operation_result_records,
                 negative={"x3f": "raw_not_supported", "heic": "heif_decoder_not_installed"},
             )
-        except BaseException as exc:
-            error = exc
+        except BaseException as handled_exception_value:
+            raised_error_value = handled_exception_value
         finally:
-            cleanup_errors = []
-            for entry in reversed(created):
+            isolated_cleanup_errors = []
+            for registry_entry_record in reversed(isolated_created_record_values):
                 try:
-                    await _delete_asset(http, base, headers, data, entry)
-                except Exception as exc:
-                    cleanup_errors.append(f"{entry['asset_name']}: {exc}")
-            if cleanup_errors:
-                raise RuntimeError("cleanup failed: " + "; ".join(cleanup_errors)) from error
-        if error is not None:
-            raise error
-        for sample in samples:
-            assert hashlib.sha256(sample["path"].read_bytes()).hexdigest() == sample["sha256"], sample["slug"]
-        report["cleanup"] = "all test assets deleted, sources unchanged"
+                    await delete_asset_records(http_client_session, base_reference_record, isolated_headers_record, serialized_payload_data, registry_entry_record)
+                except Exception as handled_exception_value:
+                    isolated_cleanup_errors.append(f"{registry_entry_record['asset_name']}: {handled_exception_value}")
+            if isolated_cleanup_errors:
+                raise RuntimeError("cleanup failed: " + "; ".join(isolated_cleanup_errors)) from raised_error_value
+        if raised_error_value is not None:
+            raise raised_error_value
+        for isolated_sample_record in isolated_samples_record:
+            assert hashlib.sha256(isolated_sample_record["path"].read_bytes()).hexdigest() == isolated_sample_record["sha256"], isolated_sample_record["slug"]
+        benchmark_report_payload["cleanup"] = "all test assets deleted, sources unchanged"
 
 
-async def _verify_production(http: httpx.AsyncClient, report: dict) -> None:
-    ports = (8188, 8765)
-    pid = owner(ports)
-    identity = database(PROJECT / ".artifact/dev-home/.astrophoto", formal=True)
-    base = f"http://127.0.0.1:8188{PREFIX}"
-    status = (await http.get(base + "/status", headers=LOCAL)).raise_for_status().json()
-    assert status["status"] == "ready" and status["mcp"]["status"] == "running"
-    assert status["storage"] == {"status": "ready", "instance_id": identity}
-    headers = {
-        **LOCAL,
+async def verify_production_imports(http_client_session: httpx.AsyncClient, benchmark_report_payload: dict) -> None:
+    """Verify production imports.
+
+    Args:
+        http_client_session: Value supplied as HTTP client session.
+        benchmark_report_payload: Value supplied as benchmark report payload.
+    """
+    production_ports_record = (8188, 8765)
+    production_pid_record = owner(production_ports_record)
+    production_identity_record = database(REPOSITORY_ROOT_PATH / ".artifact/dev-home/.astrophoto", is_declared_database_formal=True)
+    base_reference_record = f"http://127.0.0.1:8188{PREFIX}"
+    operation_status_value = (await http_client_session.get(base_reference_record + "/status", headers=LOCAL_AUTHENTICATION_HEADERS)).raise_for_status().json()
+    assert operation_status_value["status"] == "ready" and operation_status_value["mcp"]["status"] == "running"
+    assert operation_status_value["storage"] == {"status": "ready", "instance_id": production_identity_record}
+    production_headers_record = {
+        **LOCAL_AUTHENTICATION_HEADERS,
         "Sec-Fetch-Site": "same-origin",
-        "X-AstroPhoto-Runtime-ID": status["runtime_id"],
-        "X-AstroPhoto-Instance-ID": identity,
+        "X-AstroPhoto-Runtime-ID": operation_status_value["runtime_id"],
+        "X-AstroPhoto-Instance-ID": production_identity_record,
     }
-    details = (await http.get(base + "/mcp", headers=headers)).raise_for_status().json()
-    assert details["url"] == "http://127.0.0.1:8765/mcp"
-    assert status["capabilities"]["asset_import"]["available"] and status["capabilities"]["tasks"]["available"]
-    report.update(
-        pid=pid,
-        runtime=status["runtime_id"],
-        instance=identity,
-        formats=await _verify_capabilities(http, base, headers),
+    production_details_record = (await http_client_session.get(base_reference_record + "/mcp", headers=production_headers_record)).raise_for_status().json()
+    assert production_details_record["url"] == "http://127.0.0.1:8765/mcp"
+    assert operation_status_value["capabilities"]["asset_import"]["available"] and operation_status_value["capabilities"]["tasks"]["available"]
+    benchmark_report_payload.update(
+        pid=production_pid_record,
+        runtime=operation_status_value["runtime_id"],
+        instance=production_identity_record,
+        formats=await verify_media_capabilities(http_client_session, base_reference_record, production_headers_record),
         writes="disabled in production mode",
     )
-    assert owner(ports) == pid
+    assert owner(production_ports_record) == production_pid_record
 
 
-async def verify(run: Path, mode: str, report: dict) -> None:
-    if mode == "production":
-        async with httpx.AsyncClient(trust_env=False, timeout=30) as http:
-            await _verify_production(http, report)
+async def verify_media_import_modes(benchmark_run_path: Path, benchmark_mode_name: str, benchmark_report_payload: dict) -> None:
+    """Verify media import modes.
+
+    Args:
+        benchmark_run_path: Value supplied as benchmark run path.
+        benchmark_mode_name: Value supplied as benchmark mode name.
+        benchmark_report_payload: Value supplied as benchmark report payload.
+    """
+    if benchmark_mode_name == "production":
+        async with httpx.AsyncClient(trust_env=False, timeout=30) as http_client_session:
+            await verify_production_imports(http_client_session, benchmark_report_payload)
         return
-    prepared = prepare(run, "media-imports")
-    with host(run, "media-imports", prepared, report) as data:
-        await _verify_isolated(run, data, report)
+    prepared_record_value = prepare_isolated_host_fixture(benchmark_run_path, "media-imports")
+    with host(benchmark_run_path, "media-imports", prepared_record_value, benchmark_report_payload) as serialized_payload_data:
+        await verify_isolated_imports(benchmark_run_path, serialized_payload_data, benchmark_report_payload)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("isolated", "production"))
-    mode = parser.parse_args().mode
+    parser_record_value = argparse.ArgumentParser()
+    parser_record_value.add_argument("mode", choices=("isolated", "production"))
+    benchmark_mode_name = parser_record_value.parse_args().mode
     if not __debug__:
         raise RuntimeError("Acceptance requires assertions")
-    run = E2E / f"media-imports-{mode}-{uuid4().hex[:10]}"
-    run.mkdir(parents=True)
-    print(run, flush=True)
-    report = {"passed": False}
+    benchmark_run_record = END_TO_END_ARTIFACT_ROOT / f"media-imports-{benchmark_mode_name}-{uuid4().hex[:10]}"
+    benchmark_run_record.mkdir(parents=True)
+    print(benchmark_run_record, flush=True)
+    benchmark_report_payload = {"passed": False}
     try:
-        asyncio.run(verify(run, mode, report))
-        report["passed"] = True
+        asyncio.run(verify_media_import_modes(benchmark_run_record, benchmark_mode_name, benchmark_report_payload))
+        benchmark_report_payload["passed"] = True
     finally:
-        (run / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-        print(report)
+        (benchmark_run_record / "result.json").write_text(json.dumps(benchmark_report_payload, indent=2), encoding="utf-8")
+        print(benchmark_report_payload)

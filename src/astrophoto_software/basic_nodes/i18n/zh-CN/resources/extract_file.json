@@ -1,0 +1,17 @@
+{
+  "title": "提取单图",
+  "description": "引用输入目录中所选的一张图。",
+  "inputs": {
+    "folder_path": "输入目录"
+  },
+  "outputs": {
+    "file_path": "文件路径"
+  },
+  "parameters": {
+    "selection": {
+      "label": "选择文件",
+      "summary": "选择文件",
+      "description": "选择文件"
+    }
+  }
+}

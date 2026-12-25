@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import event
 
 from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupLinkRecord, EquipmentSetupRecord
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def equipment_catalog_records(isolated_transaction_manager):
                 EquipmentProfileRecord(
                     equipment_profile_id=equipment_identifiers_by_name[seeded_device_name],
                     equipment_profile_name=seeded_device_name,
-                    equipment_name_key=name_key(seeded_device_name),
+                    equipment_name_key=normalize_search_name_key(seeded_device_name),
                     equipment_profile_product_name=seeded_product_name,
                     equipment_profile_equipment_type=seeded_equipment_type,
                     equipment_profile_status=seeded_profile_status,
@@ -58,7 +58,7 @@ def equipment_catalog_records(isolated_transaction_manager):
                 EquipmentSetupRecord(
                     equipment_profile_id=equipment_identifiers_by_name[seeded_setup_name],
                     equipment_profile_name=seeded_setup_name,
-                    equipment_name_key=name_key(seeded_setup_name),
+                    equipment_name_key=normalize_search_name_key(seeded_setup_name),
                     equipment_profile_status=seeded_setup_status,
                     created_at_utc=shared_creation_timestamp,
                     equipment_profile_notes="private note",

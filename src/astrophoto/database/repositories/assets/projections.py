@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ....domain.assets import AssetRole, FrameType
+from ....domain.assets import AssetRoleKind, FrameTypeKind
 from ...models.assets import ManagedFileRecord, MediaAssetRecord
 from ...models.equipment import EquipmentSetupRecord
 from ..equipment.setups import EquipmentSetupMemberRecord
@@ -46,8 +46,8 @@ class AssetStatisticsRecord:
     total_exposure_seconds: float | None
     unexcluded_exposure_seconds: float | None
     unknown_exposure_count: int
-    asset_frame_type: FrameType | None = None
-    asset_role_kind: AssetRole | None = None
+    asset_frame_type: FrameTypeKind | None = None
+    asset_role_kind: AssetRoleKind | None = None
 
 
 @dataclass(frozen=True, slots=True)

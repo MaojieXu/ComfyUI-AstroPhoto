@@ -7,8 +7,8 @@ from sqlalchemy import case, delete, func, insert, or_, select
 from sqlalchemy.orm import Session
 
 from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
-from ....domain.equipment import EQUIPMENT_TYPES, EquipmentSort, EquipmentType, ProfileStatus, name_key
-from ....schemas.common import SortDirection
+from ....domain.equipment import EQUIPMENT_TYPE_KINDS, EquipmentSortField, EquipmentTypeKind, ProfileStatusKind, normalize_search_name_key
+from ....schemas.schema_models import SortDirection
 from ...models import EquipmentProfileRecord, EquipmentSetupLinkRecord, EquipmentSetupRecord
 from ..pagination import RepositoryPageResult
 from .queries import EquipmentPageCursor, build_device_search_predicate, load_profile_page
@@ -18,13 +18,13 @@ from .queries import EquipmentPageCursor, build_device_search_predicate, load_pr
 class EquipmentSetupMemberRecord:
     """Describe one ordered setup member together with its equipment profile."""
 
-    member_equipment_role: EquipmentType
+    member_equipment_role: EquipmentTypeKind
     member_position_index: int
     member_equipment_id: int
-    member_equipment_type: EquipmentType
+    member_equipment_type: EquipmentTypeKind
     member_display_name: str
     member_product_name: str
-    member_profile_status: ProfileStatus
+    member_profile_status: ProfileStatusKind
     member_row_version: int
 
 
@@ -33,8 +33,8 @@ def list_setup_profile_page(
     *,
     search_keyword_text: str = "",
     exact_profile_name: str | None = None,
-    profile_status_filter: ProfileStatus | None = "active",
-    profile_sort_field: EquipmentSort = "created",
+    profile_status_filter: ProfileStatusKind | None = "active",
+    profile_sort_field: EquipmentSortField = "created",
     profile_sort_direction: SortDirection = "desc",
     after_page_cursor: EquipmentPageCursor | None = None,
     requested_page_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
@@ -56,8 +56,8 @@ def list_setup_profile_page(
     """
     setup_select_statement = select(EquipmentSetupRecord)
     if exact_profile_name is not None:
-        setup_select_statement = setup_select_statement.where(EquipmentSetupRecord.equipment_name_key == name_key(exact_profile_name))
-    elif folded_search_query := name_key(search_keyword_text):
+        setup_select_statement = setup_select_statement.where(EquipmentSetupRecord.equipment_name_key == normalize_search_name_key(exact_profile_name))
+    elif folded_search_query := normalize_search_name_key(search_keyword_text):
         # Membership matches include inactive equipment. Status filters only the parent.
         has_matching_member = (
             select(EquipmentSetupLinkRecord.equipment_profile_id)
@@ -108,7 +108,7 @@ def load_setup_members(
         return setup_member_records_by_setup_id
     setup_member_link = EquipmentSetupLinkRecord
     equipment_role_order = case(
-        {equipment_role_value: equipment_role_index for equipment_role_index, equipment_role_value in enumerate(EQUIPMENT_TYPES)},
+        {equipment_role_value: equipment_role_index for equipment_role_index, equipment_role_value in enumerate(EQUIPMENT_TYPE_KINDS)},
         value=setup_member_link.equipment_setup_link_role,
     )
     setup_member_select_statement = (
@@ -163,7 +163,7 @@ def load_setup_members(
 def replace_setup_members(
     database_write_session: Session,
     target_setup_id: int,
-    member_replacements_by_role: Mapping[EquipmentType, Sequence[int]],
+    member_replacements_by_role: Mapping[EquipmentTypeKind, Sequence[int]],
 ) -> None:
     """Replace validated member roles in the caller's write transaction.
 
@@ -188,7 +188,7 @@ def replace_setup_members(
 def add_setup_members(
     database_write_session: Session,
     target_setup_id: int,
-    member_ids_by_role: Mapping[EquipmentType, Sequence[int]],
+    member_ids_by_role: Mapping[EquipmentTypeKind, Sequence[int]],
 ) -> None:
     """Insert setup member roles or refill positions freed by a replacement.
 

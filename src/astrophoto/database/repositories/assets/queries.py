@@ -8,9 +8,9 @@ from pydantic import MISSING
 from sqlalchemy import Select, and_, case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
-from ....domain.assets import sequence_exposure
+from ....domain.assets import calculate_sequence_exposure
 from ....schemas.assets import AssetFilters, AssetSort, StatisticsGroup
-from ....schemas.common import SortDirection
+from ....schemas.schema_models import SortDirection
 from ...models.assets import ManagedFileRecord, MediaAssetRecord
 from ..pagination import RepositoryPageResult
 from .files import build_file_count_columns, build_file_size_column, build_file_total_columns
@@ -417,7 +417,7 @@ def list_asset_items(
         file_count_record = file_count_records.get(selected_asset_record.media_asset_id, AssetFileCountRecord(0, 0, 0))
         effective_frame_count = 0 if selected_asset_record.asset_media_type == "video" else file_count_record.registered_file_count
         unknown_exposure_count = effective_frame_count if selected_asset_record.asset_exposure_seconds is None else 0
-        total_exposure_seconds, unexcluded_exposure_seconds = sequence_exposure(
+        total_exposure_seconds, unexcluded_exposure_seconds = calculate_sequence_exposure(
             selected_asset_record.asset_media_type,
             selected_asset_record.asset_exposure_seconds,
             file_count_record.registered_file_count,

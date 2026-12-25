@@ -1,0 +1,39 @@
+{
+  "title": "反双曲正弦拉伸",
+  "description": "使用 Siril 的反双曲正弦变换拉伸 FITS 图像。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "stretch": {
+      "label": "拉伸强度",
+      "summary": "反双曲正弦拉伸的强度。",
+      "description": "反双曲正弦拉伸的强度。"
+    },
+    "offset": {
+      "label": "黑点偏移",
+      "summary": "以归一化像素值表示的黑点偏移量。",
+      "description": "以归一化像素值表示的黑点偏移量。"
+    },
+    "human": {
+      "label": "人眼加权亮度",
+      "summary": "在彩色图像上使用人眼加权亮度。",
+      "description": "在彩色图像上使用人眼加权亮度。"
+    },
+    "clipmode": {
+      "label": "高光处理",
+      "summary": "如何处理超出显示范围的彩色像素值。",
+      "description": "如何处理超出显示范围的彩色像素值。",
+      "options": {
+        "rgbblend": "RGB 混合",
+        "clip": "截断",
+        "rescale": "重缩放",
+        "globalrescale": "全局重缩放"
+      }
+    }
+  },
+  "category": "拉伸"
+}

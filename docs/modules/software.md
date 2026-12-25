@@ -9,6 +9,7 @@
 | [bundle.py](../../src/astrophoto_software/basic_nodes/bundle.py) | 声明稳定的可读 ID、双语名称、用途、默认状态和环境提供者 |
 | [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) | 显式列出已迁移节点及顺序，分类由各节点声明 |
 | [environment.py](../../src/astrophoto_software/basic_nodes/environment.py) | 读取公共层准备的工作像素，保存 float32 结果。共享环境不持有某次运行的像素或参数 |
+| `i18n/{en,zh-CN}/` | 按节点源码相对路径维护标题、端口标签、参数摘要、详情、建议与选项标签；受 `load_i18n()` 校验 |
 | [软件清单](../../src/astrophoto_software/registry.py) | 列出已安装的软件，[宿主装配](../../src/astrophoto/host/nodes/registry.py)读取同一清单。资源节点独立装配，关闭 Basic Nodes 不影响资源入口 |
 | [SDK](../../src/astrophoto/nodes/__init__.py) | 展开单帧和 Batch，保留软件归属并检查重复 ID |
 | [V3 工厂](../../src/astrophoto/host/nodes/factory.py) | 将定义投影到宿主，保留宿主参数验证、试算与执行准入 |
@@ -32,7 +33,7 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 ### 节点间 FITS 契约
 
 - 原件和素材引用保留原始位深。进入图像计算时，[公共执行层](../../src/astrophoto/services/nodes/execution.py)为每帧准备 float32 FITS。单图、序列、批量的试算和正式结果均以未缩放的 `BITPIX=-32` 交付。算法内部可用更高精度累加或拟合。输出格式不符则拒绝发布。
-- [工作像素转换](../../src/astrophoto/nodes/fits/samples.py)先处理 `BLANK`、`BSCALE`、`BZERO`。普通 uint8 和 uint16 分别除以 255 和 65535，去掉原始计数单位。普通指单位为空、ADU、count 或 counts，比例为 1，零点分别为 0 和 32768。其他物理单位、非标准标定、有符号整数和浮点图保留物理值。无效像素用 NaN 表示。
+- [工作像素转换](../../src/astrophoto/services/nodes/working_fits.py)属于执行与预览服务，不属于公开 SDK。它先处理 `BLANK`、`BSCALE`、`BZERO`。普通 uint8 和 uint16 分别除以 255 和 65535，去掉原始计数单位。普通指单位为空、ADU、count 或 counts，比例为 1，零点分别为 0 和 32768。其他物理单位、非标准标定、有符号整数和浮点图保留物理值。无效像素用 NaN 表示。Software 自己的文件环境只处理该软件工作文件读写与行为校验。
 - 0～1 是普通图像的计算基准。禁止按单帧极值自动改写输入或统一截断，保留负值和超过 1 的高光。拉伸等算法按自身定义映射，显示范围只控制预览。例：uint16 的 32768 经恒等节点仍为约 0.500008，乘 3 后约为 1.500023。
 - 软件直接在全尺寸工作 FITS 上计算统计量，避免重复归一化。
 
@@ -48,12 +49,12 @@ execute 通过 ctx.env 读写 FITS，直接使用工作像素，只有算法承�
 
 ### 参数与控件
 
-1. 用 Text 和 Parameter 工厂声明双语标签、说明、默认值、范围、步长和选项。上下界齐备的数值使用原生滑条。节点控件复用 [节点视图](../../src/frontend/src/features/nodeEditor/NodeView.vue)。
+1. 用 `load_i18n(__file__)` 读取 Software 自有文案，再把 `node_locale_catalog.parameters.<id>` 传给 Parameter 工厂，声明默认值、范围、步长和选项机器值。上下界齐备的数值使用原生滑条。节点控件复用 [节点视图](../../src/frontend/src/features/nodeEditor/NodeView.vue)。独立 SDK 测试夹具可使用直接 `Text` 声明。
 2. 通过 ctx[field] 取值，通过 ctx.output_path(port) 获取本次输出位置。算法只写分配的路径。软件层不重复扫描缓存或计算文件摘要。输出时移除不适用于新像素的校验和及整数缩放字段。
 3. 用 Preview 指定可查看的输入、输出和默认来源。算法节点省略 components 时按端口自动生成预览，传空元组时不生成预览。资源节点显式声明 components，资源编辑器由参数的 resource 字段决定。手动和自动预览都走宿主，根画布试算只提交所需上游。切换输入时直接定位对应上游输出。
 4. 用 Batch 指定需要逐帧展开的图像输入，生成名称带 Batch 后缀的独立类型。序列由 SDK 按顺序交付，执行层负责发布和复用整组结果。
 5. 多输入、多输出、固定参考图、序列归约和几何选择按实际数据流显式声明。可选固定参考用 `Input.optional_image`，未连接时 `ctx[field]` 为 None。批量来源必须为必填图像，变更参考端口后重新试算。素材入口由公共资源节点提供。新算法接入前先核对 SDK 能力，不把尚未支持的输出类型伪装成图像。
-6. 单图宽高按 `ctx.input_sizes[field]` 读取。未连接的可选输入没有尺寸项。序列逐帧检查，数组的最后两维为高、宽。选区按实际输入像素校验，FITS 行序由 SDK 辅助函数处理。裁剪、配准及 Binning 输出按实际 HDU 发布。
+6. 单图宽高按 `ctx.input_sizes[field]` 读取。未连接的可选输入没有尺寸项。序列逐帧检查，数组的最后两维为高、宽。选区按实际输入像素校验，FITS 显示行序到存储行的转换由对应 Software 环境或工作文件适配器处理，公开 SDK 不读取 HDU 或 `ROWORDER`。裁剪、配准及 Binning 输出按实际 HDU 发布。
 
 ### 基础节点
 
@@ -180,10 +181,26 @@ def execute(image, shadowsclip, targetbg, linked):
 
 节点源码与翻译文件按相同的分类和文件名对应。例如 `siril/nodes/stretch/auto_stretch.py` 对应 `siril/i18n/zh-CN/stretch/auto_stretch.json` 和 `siril/i18n/en/stretch/auto_stretch.json`。静态帮助随软件版本提交 Git，无需写入数据库。
 
+节点在模块顶部调用一次 `load_i18n(__file__)`。加载器同时读取 `en` 与 `zh-CN`，要求非空对象且键集、类型和列表结构一致，拒绝重复键与未声明字段；缺少任一语言时在导入阶段明确失败，不静默回退。资源不写回磁盘，也不读取数据库。
+
+```python
+from astrophoto.nodes import Input, Output, Parameter, load_i18n
+
+node_locale_catalog = load_i18n(__file__)
+image = Input.image("image", label=node_locale_catalog.inputs.image)
+exposure = Parameter.float(
+    "exposure",
+    localized_help_record=node_locale_catalog.parameters.exposure,
+    default=1.0,
+    min=0.0,
+    max=10.0,
+)
+```
+
 | 唯一维护位置 | 内容 |
 | --- | --- |
 | Python 节点声明 | 稳定 ID、参数类型、默认值、上下界、步长、选项值、控件和预览策略 |
-| 各语言 JSON | 节点 `title`、`description`，按端口 ID 对应的 `inputs`、`outputs` 标签，按参数 ID 对应的 `parameters` 帮助 |
+| 各语言 JSON | 节点 `title`、`category`、`description`，按端口 ID 对应的 `inputs`、`outputs` 标签，按参数 ID 对应的 `label`、`summary`、`description`，可选 `tips` 与按机器值索引的 `options` |
 
 每个参数维护 `label`、`summary` 和 `description`。摘要说明作用和调整方向，详情写清单位、原理、适用场景、副作用及参数关联。可选 `tips` 记录有依据的操作建议，区分经验起点和软件默认值。以 `parameters.shadowsclip` 的中文条目为例：
 
@@ -196,4 +213,4 @@ def execute(image, shadowsclip, targetbg, linked):
 }
 ```
 
-前端悬停与 MCP 节点摘要共用短说明，展开帮助和 Agent 深入调参时再读取详情与建议。接入时核对中英文键集与节点声明一致、参数约束来自 Python、切换语言不改变工作流值。通用加载与展示在 SDK 层验证一次。
+宿主把 `summary` 作为原生控件和节点检查器的短提示，把详情与建议投影到现有组件元数据；检查器在参数下方按需展开详情和建议。MCP 读取同一宿主节点定义，不增加专用协议。接入时核对中英文键集与节点声明一致、参数约束来自 Python、切换语言不改变工作流值。通用加载与展示由 SDK 和宿主测试验证一次。

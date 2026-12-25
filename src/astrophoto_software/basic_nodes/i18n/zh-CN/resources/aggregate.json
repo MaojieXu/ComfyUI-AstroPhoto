@@ -1,0 +1,12 @@
+{
+  "title": "汇集文件",
+  "description": "汇集文件和目录首层成员。",
+  "inputs": {
+    "files": "文件",
+    "folders": "目录"
+  },
+  "outputs": {
+    "folder_path": "汇集目录"
+  },
+  "parameters": {}
+}

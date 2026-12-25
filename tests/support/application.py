@@ -2,20 +2,30 @@
 
 from contextlib import asynccontextmanager
 
-LOCAL = {"X-AstroPhoto-Local": "1"}
-RUNTIME = "X-AstroPhoto-Runtime-ID"
-INSTANCE = "X-AstroPhoto-Instance-ID"
+from astrophoto.api.middleware.security import (
+    INSTANCE_IDENTIFIER_HEADER,
+    RUNTIME_IDENTIFIER_HEADER,
+)
+
+LOCAL_AUTHENTICATION_HEADERS = {"X-AstroPhoto-Local": "1"}
 
 
 @asynccontextmanager
-async def application(root):
-    """Create the application with isolated storage and release it after use."""
-    from astrophoto.app import Application
+async def open_test_application(application_data_root_path):
+    """Create the application with isolated storage and release it after use.
+
+    Args:
+        application_data_root_path: Temporary data home assigned to the isolated application.
+    """
+    from astrophoto.app import AstroPhotoApplication
     from astrophoto.core.config import RuntimeAppSettings
 
-    app = Application(RuntimeAppSettings(data_home=root), trusted_local=True)
-    await app.start()
+    isolated_application_instance = AstroPhotoApplication(
+        RuntimeAppSettings(data_home=application_data_root_path),
+        is_trusted_local_host=True,
+    )
+    await isolated_application_instance.start_application_lifecycle()
     try:
-        yield app
+        yield isolated_application_instance
     finally:
-        await app.close()
+        await isolated_application_instance.close_application_lifecycle()

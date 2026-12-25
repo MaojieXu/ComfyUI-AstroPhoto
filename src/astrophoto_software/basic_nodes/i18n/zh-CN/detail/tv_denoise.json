@@ -1,0 +1,18 @@
+{
+  "title": "TV 降噪",
+  "description": "使用 Chambolle 总变分算法降噪。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "weight": {
+      "label": "权重",
+      "summary": "以像素值为单位的正值总变分权重。",
+      "description": "以像素值为单位的正值总变分权重。"
+    }
+  },
+  "category": "细节处理"
+}

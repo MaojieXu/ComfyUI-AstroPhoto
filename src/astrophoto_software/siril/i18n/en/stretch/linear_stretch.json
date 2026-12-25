@@ -1,0 +1,34 @@
+{
+  "title": "Linear Stretch",
+  "description": "Linearly stretch FITS images from a new black point with Siril.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "blackpoint": {
+      "label": "Black Point",
+      "summary": "New black point used for the linear stretch.",
+      "description": "New black point used for the linear stretch."
+    },
+    "saturation": {
+      "label": "Stretch Saturation",
+      "summary": "Apply the linear stretch to the saturation channel of a three-channel RGB image.",
+      "description": "Apply the linear stretch to the saturation channel of a three-channel RGB image."
+    },
+    "clipmode": {
+      "label": "Highlight Handling",
+      "summary": "How color values above the display range are handled.",
+      "description": "How color values above the display range are handled.",
+      "options": {
+        "rgbblend": "RGB Blend",
+        "clip": "Clip",
+        "rescale": "Rescale",
+        "globalrescale": "Global Rescale"
+      }
+    }
+  },
+  "category": "Stretch"
+}

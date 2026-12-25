@@ -36,7 +36,7 @@ def queued_append_scenario(media_runtime_factory, isolated_transaction_manager, 
         RuntimeMediaSettings(import_checkpoint_files=checkpoint_batch_count)
     )
     media_asset_id, _, asset_row_version = create_asset_file(
-        isolated_transaction_manager, library_media_runtime.managed_media_paths, media_type="sequence"
+        isolated_transaction_manager, library_media_runtime.managed_media_paths, asset_media_type="sequence"
     )
     source_file_paths = [tmp_path / f"extra{i}.fit" for i in range(item_record_count)]
     for source_file_path in source_file_paths:

@@ -8,9 +8,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.io.fits.header import Header
 
-from astrophoto.nodes.fits.images import first_image
-
-from ...environment import Pixels
+from ...environment import Pixels, select_primary_image_hdu
 
 open_fits: Callable[..., Any] = fits.open
 _SECTION_BYTES = 32 << 20
@@ -26,7 +24,7 @@ def integrate(
         raise ValueError("Stack found no FITS frames")
 
     with open_fits(frames[0], memmap=False) as hdus:
-        first = first_image(hdus)
+        first = select_primary_image_hdu(hdus)
         shape = first.shape
         header = first.header.copy()
 
@@ -41,7 +39,7 @@ def integrate(
         for index, frame in enumerate(frames):
             checkpoint()
             with open_fits(frame, memmap=False) as hdus:
-                hdu = first_image(hdus)
+                hdu = select_primary_image_hdu(hdus)
                 if hdu.shape != shape:
                     raise ValueError(f"Stack expected {shape}, got {hdu.shape} in {frame.name}")
                 block[index] = hdu.section[..., start:stop, :]

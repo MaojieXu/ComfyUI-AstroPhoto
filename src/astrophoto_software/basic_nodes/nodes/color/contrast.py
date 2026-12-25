@@ -2,28 +2,28 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, NumberField, Output, Parameter, Preview, Slider, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, NumberField, Output, Parameter, Preview, Slider, load_i18n
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 CONTRAST = Parameter.float(
     "contrast",
-    label=Text("Contrast", "对比度"),
+    localized_help_record=node_locale_catalog.parameters.contrast,
     default=1.0,
     min=0.0,
     max=3.0,
     step=0.05,
-    description=Text("Scale separation from the pivot value.", "以支点值为中心缩放像素间距。"),
 )
 PIVOT = Parameter.float(
     "pivot",
-    label=Text("Pivot", "支点"),
+    localized_help_record=node_locale_catalog.parameters.pivot,
     default=0.5,
     step=0.01,
-    description=Text("Absolute pixel value that stays unchanged.", "调整对比度时保持不变的绝对像素值。"),
 )
 
 
@@ -40,9 +40,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoContrastV2",
-    title=Text("Contrast", "对比度"),
-    category=Text("Color Adjustment", "调色"),
-    description=Text("Adjust pixel contrast around an absolute pivot.", "以绝对支点调整像素对比度。"),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(CONTRAST, PIVOT),

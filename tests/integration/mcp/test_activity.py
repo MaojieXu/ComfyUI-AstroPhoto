@@ -1,3 +1,5 @@
+"""Integration checks for MCP client activity tracking and HTTP visibility."""
+
 import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -5,157 +7,296 @@ from types import SimpleNamespace
 import pytest
 from fastmcp import Client
 from mcp_types import Implementation
-from tests.support.http import client_for
-from tests.support.listener import available_port
+from tests.support.http import create_route_test_client
+from tests.support.listener import find_available_loopback_port
 
-from astrophoto.api.middleware.security import RUNTIME_HEADER
-from astrophoto.api.registry import build_routes
-from astrophoto.api.router import BASE
-from astrophoto.app import Application
+from astrophoto.api.middleware.security import RUNTIME_IDENTIFIER_HEADER
+from astrophoto.api.registry import build_http_routes
+from astrophoto.api.router import HTTP_API_BASE_PATH
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
-from astrophoto.mcp.activity import ClientActivities
-from astrophoto.mcp.entrypoints import Entry
-from astrophoto.mcp.lifecycle import Listener
+from astrophoto.mcp.activity import ClientActivityRegistry
+from astrophoto.mcp.entrypoints import PublicToolEntry
+from astrophoto.mcp.lifecycle import McpListenerController
 
 
-def context(name="Example", version="1", *, session="not-public"):
-    info = SimpleNamespace(name=name, version=version)
-    params = SimpleNamespace(client_info=info) if name is not None else None
-    request = SimpleNamespace(
-        session=SimpleNamespace(client_params=params),
+def build_activity_context(
+    client_display_name="Example",
+    client_version_text="1",
+    *,
+    transport_session_identifier="not-public",
+):
+    """Build the minimal middleware context consumed by client activity tracking."""
+    return SimpleNamespace(
+        fastmcp_context=SimpleNamespace(
+            request_context=SimpleNamespace(
+                session=SimpleNamespace(
+                    client_params=SimpleNamespace(
+                        client_info=SimpleNamespace(
+                            name=client_display_name,
+                            version=client_version_text,
+                        )
+                    )
+                    if client_display_name is not None
+                    else None
+                )
+            ),
+            session_id=transport_session_identifier,
+        )
     )
-    return SimpleNamespace(fastmcp_context=SimpleNamespace(request_context=request, session_id=session))
 
 
 def test_unnamed_requests_pass_through_and_failures_are_released():
-    async def exercise():
-        activity = ClientActivities()
+    async def verify_unnamed_activity_requests():
+        """Verify unnamed requests pass through and failed wrappers release activity."""
+        client_activity_registry = ClientActivityRegistry()
 
-        async def passthrough(ctx):
-            assert activity.snapshot()[0].active
+        async def return_successful_request(tool_middleware_context):
+            """Assert active tracking before returning a successful tool result.
+
+            Args:
+                tool_middleware_context: Middleware context for one synthetic call.
+            """
+            assert client_activity_registry.read_activity_snapshot()[0].active
             return "ok"
 
-        for request in (SimpleNamespace(fastmcp_context=None), context(None), context("   ")):
-            assert await activity.on_call_tool(request, passthrough) == "ok"
+        for middleware_context_record in (
+            SimpleNamespace(fastmcp_context=None),
+            build_activity_context(None),
+            build_activity_context("   "),
+        ):
+            assert (
+                await client_activity_registry.on_call_tool(
+                    middleware_context_record,
+                    return_successful_request,
+                )
+                == "ok"
+            )
 
-        async def fail(ctx):
-            assert activity.snapshot()[0].name == "Example"
+        async def dispatch_operation_failure(tool_middleware_context):
+            """Raise an operation failure after checking the active display group.
+
+            Args:
+                tool_middleware_context: Middleware context for one synthetic call.
+            """
+            assert client_activity_registry.read_activity_snapshot()[0].name == "Example"
             raise RuntimeError("operation failed")
 
         with pytest.raises(RuntimeError, match="operation failed"):
-            await activity.on_call_tool(context(version=""), fail)
-        assert [row.name for row in activity.snapshot()] == ["Example", None]
-        assert not any(row.active for row in activity.snapshot())
+            await client_activity_registry.on_call_tool(
+                build_activity_context(client_version_text=""),
+                dispatch_operation_failure,
+            )
+        assert [activity_snapshot_record.name for activity_snapshot_record in client_activity_registry.read_activity_snapshot()] == [
+            "Example",
+            None,
+        ]
+        assert not any(activity_snapshot_record.active for activity_snapshot_record in client_activity_registry.read_activity_snapshot())
 
-    asyncio.run(exercise())
+    asyncio.run(verify_unnamed_activity_requests())
 
 
 def test_overlap_cancellation_and_late_completion():
-    async def exercise():
-        activity = ClientActivities()
-        waiting = asyncio.Queue()
-        release = asyncio.Event()
+    async def verify_overlap_and_cancellation():
+        """Verify overlapping calls and cancellation release activity counts."""
+        client_activity_registry = ClientActivityRegistry()
+        entered_call_queue = asyncio.Queue()
+        release_call_event = asyncio.Event()
 
-        async def block(ctx):
-            waiting.put_nowait(True)
-            await release.wait()
+        async def wait_for_release(tool_middleware_context):
+            """Block one synthetic tool call until the test releases it.
 
-        tasks = [asyncio.create_task(activity.on_call_tool(context(), block)) for _ in range(2)]
-        await waiting.get()
-        await waiting.get()
-        assert len(activity.snapshot()) == 1
-        tasks[0].cancel()
+            Args:
+                tool_middleware_context: Middleware context for one synthetic call.
+            """
+            entered_call_queue.put_nowait(True)
+            await release_call_event.wait()
+
+        activity_call_tasks = [
+            asyncio.create_task(
+                client_activity_registry.on_call_tool(
+                    build_activity_context(),
+                    wait_for_release,
+                )
+            )
+            for _ in range(2)
+        ]
+        await entered_call_queue.get()
+        await entered_call_queue.get()
+        assert len(client_activity_registry.read_activity_snapshot()) == 1
+        activity_call_tasks[0].cancel()
         with pytest.raises(asyncio.CancelledError):
-            await tasks[0]
-        assert len(activity.snapshot()) == 1
-        activity.close()
-        assert not activity.snapshot()
-        release.set()
-        await tasks[1]
-        assert not activity.snapshot()
+            await activity_call_tasks[0]
+        assert len(client_activity_registry.read_activity_snapshot()) == 1
+        client_activity_registry.close_activity_tracker()
+        assert not client_activity_registry.read_activity_snapshot()
+        release_call_event.set()
+        await activity_call_tasks[1]
+        assert not client_activity_registry.read_activity_snapshot()
 
-    asyncio.run(exercise())
+    asyncio.run(verify_overlap_and_cancellation())
 
 
-@pytest.mark.parametrize("mode", ["auto", "legacy"])
-def test_two_real_clients_share_display_name_and_remain_recent(tmp_path, monkeypatch, mode):
-    port = available_port()
-    monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(port))
-    original = Entry.run
+@pytest.mark.parametrize("negotiated_protocol_mode", ["auto", "legacy"])
+def test_two_real_clients_share_display_name_and_remain_recent(
+    tmp_path,
+    monkeypatch,
+    negotiated_protocol_mode,
+):
+    mcp_listener_port = find_available_loopback_port()
+    monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(mcp_listener_port))
+    original_tool_run_method = PublicToolEntry.run
 
-    async def exercise():
-        waiting = asyncio.Queue()
+    async def verify_shared_client_activity():
+        """Verify two real clients share one recent display-name group."""
+        entered_call_queue = asyncio.Queue()
 
-        async def blocked(self, arguments):
-            gate = asyncio.Event()
-            waiting.put_nowait(gate)
-            await gate.wait()
-            return await original(self, arguments)
+        async def wait_public_tool_execution(
+            public_tool_entry_instance,
+            raw_tool_arguments,
+        ):
+            """Pause one tool invocation until the test releases its gate.
 
-        monkeypatch.setattr(Entry, "run", blocked)
-        listener = Listener(trusted_local=True)
-        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, listener=listener)
-        await app.start()
-        await listener.retry()
-        url = listener.details().url
-        assert url == f"http://127.0.0.1:{port}/mcp"
-        headers = {"X-AstroPhoto-Local": "1", RUNTIME_HEADER: app.runtime.runtime_id}
-        info = Implementation(name="Twin", version="2.7")
+            Args:
+                public_tool_entry_instance: PublicToolEntry instance being invoked.
+                raw_tool_arguments: Raw MCP tool arguments for this invocation.
+            """
+            execution_gate_event = asyncio.Event()
+            entered_call_queue.put_nowait(execution_gate_event)
+            await execution_gate_event.wait()
+            return await original_tool_run_method(
+                public_tool_entry_instance,
+                raw_tool_arguments,
+            )
+
+        monkeypatch.setattr(PublicToolEntry, "run", wait_public_tool_execution)
+        mcp_listener_controller = McpListenerController(is_trusted_local=True)
+        isolated_application_context = AstroPhotoApplication(
+            RuntimeAppSettings(data_home=tmp_path),
+            is_trusted_local_host=True,
+            mcp_listener_instance=mcp_listener_controller,
+        )
+        await isolated_application_context.start_application_lifecycle()
+        await mcp_listener_controller.retry_listener_startup()
+        listener_endpoint_url = mcp_listener_controller.read_listener_details().url
+        assert listener_endpoint_url == f"http://127.0.0.1:{mcp_listener_port}/mcp"
+        runtime_request_headers = {
+            "X-AstroPhoto-Local": "1",
+            RUNTIME_IDENTIFIER_HEADER: isolated_application_context.application_runtime_context.application_runtime_identifier,
+        }
+        client_implementation_record = Implementation(name="Twin", version="2.7")
         try:
-            async with client_for(*build_routes(app), runtime=app.runtime) as http:
+            async with create_route_test_client(
+                *build_http_routes(isolated_application_context),
+                application_runtime_context=isolated_application_context.application_runtime_context,
+            ) as http_protocol_client:
 
-                async def activities():
-                    response = await http.get(BASE + "/mcp", headers=headers)
-                    assert response.status == 200
-                    return (await response.json())["recent_clients"]
+                async def read_recent_client_activities():
+                    """Read recent MCP clients through the runtime HTTP detail route."""
+                    activity_response_payload = await http_protocol_client.get(
+                        HTTP_API_BASE_PATH + "/mcp",
+                        headers=runtime_request_headers,
+                    )
+                    assert activity_response_payload.status == 200
+                    return (await activity_response_payload.json())["recent_clients"]
 
-                async with Client(url, mode=mode, client_info=info) as a, Client(url, mode=mode, client_info=info) as b:
-                    assert await activities() == []
-                    calls = []
-                    gates = []
+                async with (
+                    Client(
+                        listener_endpoint_url,
+                        mode=negotiated_protocol_mode,
+                        client_info=client_implementation_record,
+                    ) as first_protocol_client,
+                    Client(
+                        listener_endpoint_url,
+                        mode=negotiated_protocol_mode,
+                        client_info=client_implementation_record,
+                    ) as second_protocol_client,
+                ):
+                    assert await read_recent_client_activities() == []
+                    tool_call_tasks = []
+                    execution_gate_events = []
                     try:
-                        for client in (a, b):
-                            calls.append(asyncio.create_task(client.call_tool("usage_guide", {})))
-                            gates.append(await asyncio.wait_for(waiting.get(), 3))
-                        assert [(c["name"], c["active"]) for c in await activities()] == [("Twin", True)]
-                        status = await (await http.get(BASE + "/status", headers=headers)).json()
-                        assert status["mcp"] == {"status": "running"}
-                        gates[0].set()
-                        await calls[0]
-                        assert (await activities())[0]["active"]
-                        gates[1].set()
-                        await calls[1]
-                        last = await activities()
-                        assert len(last) == 1 and not last[0]["active"]
-                        assert datetime.fromisoformat(last[0]["last_seen"]).tzinfo is not None
+                        for connected_protocol_client in (
+                            first_protocol_client,
+                            second_protocol_client,
+                        ):
+                            tool_call_tasks.append(
+                                asyncio.create_task(
+                                    connected_protocol_client.call_tool(
+                                        "usage_guide",
+                                        {},
+                                    )
+                                )
+                            )
+                            execution_gate_events.append(await asyncio.wait_for(entered_call_queue.get(), 3))
+                        assert [
+                            (
+                                activity_snapshot_record["name"],
+                                activity_snapshot_record["active"],
+                            )
+                            for activity_snapshot_record in await read_recent_client_activities()
+                        ] == [("Twin", True)]
+                        runtime_status_payload = await (
+                            await http_protocol_client.get(
+                                HTTP_API_BASE_PATH + "/status",
+                                headers=runtime_request_headers,
+                            )
+                        ).json()
+                        assert runtime_status_payload["mcp"] == {"status": "running"}
+                        execution_gate_events[0].set()
+                        await tool_call_tasks[0]
+                        assert (await read_recent_client_activities())[0]["active"]
+                        execution_gate_events[1].set()
+                        await tool_call_tasks[1]
+                        last_activity_snapshot = await read_recent_client_activities()
+                        assert len(last_activity_snapshot) == 1
+                        assert not last_activity_snapshot[0]["active"]
+                        assert datetime.fromisoformat(last_activity_snapshot[0]["last_seen"]).tzinfo is not None
                     finally:
-                        for gate in gates:
-                            gate.set()
-                        await asyncio.gather(*calls, return_exceptions=True)
+                        for execution_gate_event in execution_gate_events:
+                            execution_gate_event.set()
+                        await asyncio.gather(
+                            *tool_call_tasks,
+                            return_exceptions=True,
+                        )
         finally:
-            await app.close()
-        assert not listener.details().recent_clients
+            await isolated_application_context.close_application_lifecycle()
+        assert not mcp_listener_controller.read_listener_details().recent_clients
 
-    asyncio.run(exercise())
+    asyncio.run(verify_shared_client_activity())
 
 
 def test_recent_activity_is_bounded_and_expires(monkeypatch):
     from astrophoto.mcp import activity
 
-    now = datetime.now(UTC)
-    monkeypatch.setattr(activity, "datetime", SimpleNamespace(now=lambda tz: now))
-    tracker = ClientActivities()
+    current_timestamp_utc = datetime.now(UTC)
+    monkeypatch.setattr(
+        activity,
+        "datetime",
+        SimpleNamespace(now=lambda timezone_descriptor_record: current_timestamp_utc),
+    )
+    client_activity_registry = ClientActivityRegistry()
 
-    async def exercise():
-        async def done(_):
+    async def verify_activity_retention_bounds():
+        """Verify recent-client bounds and retention expiry."""
+
+        async def complete_activity_request(_):
+            """Complete one synthetic activity-tracked request."""
             return None
 
-        for i in range(12):
-            await tracker.on_call_tool(context(str(i)), done)
-        await tracker.on_call_tool(context("4"), done)
+        for client_number_index in range(12):
+            await client_activity_registry.on_call_tool(
+                build_activity_context(str(client_number_index)),
+                complete_activity_request,
+            )
+        await client_activity_registry.on_call_tool(
+            build_activity_context("4"),
+            complete_activity_request,
+        )
 
-    asyncio.run(exercise())
-    rows = tracker.snapshot()
-    assert len(rows) == 10 and rows[0].name == "4"
-    now += timedelta(minutes=30)
-    assert not tracker.snapshot()
+    asyncio.run(verify_activity_retention_bounds())
+    activity_snapshot_records = client_activity_registry.read_activity_snapshot()
+    assert len(activity_snapshot_records) == 10
+    assert activity_snapshot_records[0].name == "4"
+    current_timestamp_utc += timedelta(minutes=30)
+    assert not client_activity_registry.read_activity_snapshot()

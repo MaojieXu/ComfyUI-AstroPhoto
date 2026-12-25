@@ -6,12 +6,17 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from fastmcp import Client
-from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
-from tests.support.http import client_for, request
+from tests.support.application import (
+    INSTANCE_IDENTIFIER_HEADER,
+    LOCAL_AUTHENTICATION_HEADERS,
+    RUNTIME_IDENTIFIER_HEADER,
+    open_test_application,
+)
+from tests.support.http import create_route_test_client, send_http_test_request
 
-from astrophoto.api.registry import build_routes
-from astrophoto.mcp.registry import build_catalog
-from astrophoto.mcp.server import create_server
+from astrophoto.api.registry import build_http_routes
+from astrophoto.mcp.registry import build_operation_catalog
+from astrophoto.mcp.server import create_mcp_server
 
 
 @pytest.mark.parametrize("use_agent_client", [False, True])
@@ -23,19 +28,19 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
         source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4)
         fits.writeto(source_frame_path, source_pixel_array)
         fits.writeto(changed_frame_path, source_pixel_array + 1)
-        async with application(tmp_path / "data") as started_application_instance:
+        async with open_test_application(tmp_path / "data") as started_application_instance:
             protocol_request_headers = {
-                **LOCAL,
+                **LOCAL_AUTHENTICATION_HEADERS,
                 "Sec-Fetch-Site": "same-origin",
-                RUNTIME: started_application_instance.runtime.runtime_id,
-                INSTANCE: started_application_instance.storage.library_instance_identifier,
+                RUNTIME_IDENTIFIER_HEADER: started_application_instance.application_runtime_context.application_runtime_identifier,
+                INSTANCE_IDENTIFIER_HEADER: started_application_instance.library_storage_manager.library_instance_identifier,
             }
             async with (
-                client_for(
-                    *build_routes(started_application_instance),
-                    runtime=started_application_instance.runtime,
+                create_route_test_client(
+                    *build_http_routes(started_application_instance),
+                    application_runtime_context=started_application_instance.application_runtime_context,
                 ) as http_test_client,
-                Client(create_server(build_catalog(started_application_instance))) as mcp_test_client,
+                Client(create_mcp_server(build_operation_catalog(started_application_instance))) as mcp_test_client,
             ):
 
                 async def invoke_mcp_operation(mcp_operation_name, **mcp_operation_arguments):
@@ -88,7 +93,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                         paths=[str(source_frame_path)],
                     )
                 else:
-                    initial_import_plan = await request(
+                    initial_import_plan = await send_http_test_request(
                         http_test_client,
                         protocol_request_headers,
                         "POST",
@@ -119,7 +124,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                     )
                     assert looked_up_operation["operation_id"] == accepted_operation_response["operation_id"]
                 else:
-                    accepted_operation_response = await request(
+                    accepted_operation_response = await send_http_test_request(
                         http_test_client,
                         protocol_request_headers,
                         "POST",
@@ -144,7 +149,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                         retry_for=retry_unit_binding,
                     )
                 else:
-                    replacement_import_plan = await request(
+                    replacement_import_plan = await send_http_test_request(
                         http_test_client,
                         protocol_request_headers,
                         "POST",
@@ -158,7 +163,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                             "retry_for": retry_unit_binding,
                         },
                     )
-                    await request(
+                    await send_http_test_request(
                         http_test_client,
                         protocol_request_headers,
                         "POST",
@@ -181,7 +186,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                         **retry_request_arguments,
                     )
                 else:
-                    resumed_operation_response = await request(
+                    resumed_operation_response = await send_http_test_request(
                         http_test_client,
                         protocol_request_headers,
                         "POST",
@@ -194,7 +199,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                 created_asset_identifier = created_asset_row["asset_id"]
                 created_asset_version = created_asset_row["row_version"]
                 asset_resource_path = f"/assets/{created_asset_identifier}"
-                asset_files_response = await request(
+                asset_files_response = await send_http_test_request(
                     http_test_client,
                     protocol_request_headers,
                     "GET",
@@ -202,7 +207,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                 )
                 managed_file_summary = asset_files_response["items"][0]
                 managed_file_identifier = managed_file_summary["file_id"]
-                with started_application_instance.storage.acquire_library_service_binding() as library_service_binding:
+                with started_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
                     managed_file_path = (
                         library_service_binding.active_library_services.library_media_runtime.managed_media_paths.resolve_asset_directory(
                             "image",
@@ -238,7 +243,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                             file_id=managed_file_identifier,
                             **repair_request_body,
                         )
-                    return await request(
+                    return await send_http_test_request(
                         http_test_client,
                         protocol_request_headers,
                         "POST",
@@ -258,7 +263,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                 queued_repair_response = await request_managed_file_repair(202)
                 await wait_for_operation_completion(queued_repair_response["operation_id"], "completed")
                 np.testing.assert_array_equal(fits.getdata(managed_file_path), source_pixel_array)
-                repaired_files_response = await request(
+                repaired_files_response = await send_http_test_request(
                     http_test_client,
                     protocol_request_headers,
                     "GET",

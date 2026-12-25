@@ -14,35 +14,32 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Select,
-    Text,
     Toggle,
+    load_i18n,
 )
 
 from ...environment import Pixels
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-MASTER_BIAS = Input.optional_image("master_bias", label=Text("Master Bias", "主偏置场"))
-MASTER_DARK = Input.optional_image("master_dark", label=Text("Master Dark", "主暗场"))
-MASTER_FLAT = Input.optional_image("master_flat", label=Text("Master Flat", "主平场"))
-MASTER_DARK_FLAT = Input.optional_image("master_dark_flat", label=Text("Master Dark Flat", "平场暗场主帧"))
+node_locale_catalog = load_i18n(__file__)
 
-RESULT = Output.image("result", label=Text("Result", "结果"))
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+MASTER_BIAS = Input.optional_image("master_bias", label=node_locale_catalog.inputs.master_bias)
+MASTER_DARK = Input.optional_image("master_dark", label=node_locale_catalog.inputs.master_dark)
+MASTER_FLAT = Input.optional_image("master_flat", label=node_locale_catalog.inputs.master_flat)
+MASTER_DARK_FLAT = Input.optional_image("master_dark_flat", label=node_locale_catalog.inputs.master_dark_flat)
+
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 CALIBRATION_TYPE = Parameter.choice(
     "calibration_type",
-    label=Text("Calibration Type", "校准类型"),
+    localized_help_record=node_locale_catalog.parameters.calibration_type,
     default="light",
     options=("light", "flat"),
-    description=Text("Choose light calibration or flat calibration.", "选择亮场校准或平场校准。"),
 )
 DARK_CONTAINS_BIAS = Parameter.boolean(
     "dark_contains_bias",
-    label=Text("Dark Contains Bias", "暗场包含偏置"),
+    localized_help_record=node_locale_catalog.parameters.dark_contains_bias,
     default=True,
-    description=Text(
-        "Avoid subtracting bias again when the master dark already includes it.",
-        "主暗场已含偏置时，避免重复扣除偏置。",
-    ),
 )
 
 VIEW = Preview(IMAGE, MASTER_BIAS, MASTER_DARK, MASTER_FLAT, MASTER_DARK_FLAT, RESULT, default=RESULT)
@@ -195,17 +192,14 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoImageCalibrationV2",
-    title=Text("Image Calibration", "图像校准"),
-    category=Text("Calibration", "校准"),
-    description=Text(
-        "Calibrate light frames with optional bias, dark, dark flat, and median-normalized master flat, or subtract bias/dark flat from flat frames.",
-        "使用可选偏置场、暗场、平场暗场及中位数归一化主平场校准亮场，或从平场中扣除偏置场/平场暗场。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE, MASTER_BIAS, MASTER_DARK, MASTER_FLAT, MASTER_DARK_FLAT),
     outputs=(RESULT,),
     parameters=(CALIBRATION_TYPE, DARK_CONTAINS_BIAS),
     components=(
-        Select(CALIBRATION_TYPE, labels=(Text("Light", "亮场"), Text("Flat", "平场")), segmented=True),
+        Select(CALIBRATION_TYPE, segmented=True),
         Toggle(DARK_CONTAINS_BIAS, visible_when=(CALIBRATION_TYPE, ("light",))),
         VIEW,
     ),

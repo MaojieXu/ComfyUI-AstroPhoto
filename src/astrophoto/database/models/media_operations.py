@@ -4,7 +4,7 @@ from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, 
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ...domain.operations import MEDIA_OPERATION_KINDS, OPERATION_CALLER_SCOPES, OPERATION_PHASES, OPERATION_STATUSES
+from ...domain.operations import MEDIA_OPERATION_KINDS, OPERATION_CALLER_SCOPES, OPERATION_PHASE_KINDS, OPERATION_STATUS_KINDS
 from .base import DatabaseMappingBase, RecordTimestampMixin
 
 _MAX_OPERATION_REFERENCE_ID = 9_007_199_254_740_991
@@ -25,8 +25,8 @@ class MediaOperationRecord(RecordTimestampMixin, DatabaseMappingBase):
         CheckConstraint("media_operation_id BETWEEN 1 AND 9007199254740991", name="ck_asset_operations_safe_id"),
         CheckConstraint(column("media_operation_kind").in_(MEDIA_OPERATION_KINDS), name="ck_asset_operations_kind"),
         CheckConstraint(column("media_operation_caller_scope").in_(OPERATION_CALLER_SCOPES), name="ck_asset_operations_caller_scope"),
-        CheckConstraint(column("media_operation_status").in_(OPERATION_STATUSES), name="ck_asset_operations_status"),
-        CheckConstraint(column("media_operation_phase").in_(OPERATION_PHASES), name="ck_asset_operations_phase"),
+        CheckConstraint(column("media_operation_status").in_(OPERATION_STATUS_KINDS), name="ck_asset_operations_status"),
+        CheckConstraint(column("media_operation_phase").in_(OPERATION_PHASE_KINDS), name="ck_asset_operations_phase"),
         CheckConstraint("trim(media_operation_idempotency_key) <> ''", name="ck_asset_operations_key"),
         CheckConstraint("media_operation_request_digest ~ '^[0-9a-f]{64}$'", name="ck_asset_operations_digest"),
         CheckConstraint("media_operation_preview_id IS NULL OR trim(media_operation_preview_id) <> ''", name="ck_asset_operations_preview"),

@@ -2,18 +2,20 @@
 
 from pathlib import Path
 
-from astrophoto.nodes import Input, NodeDefinition, Output, Preview, Text
+from astrophoto.nodes import Input, NodeDefinition, Output, Preview, load_i18n
 
-collected_folder = Output("folder_path", Text("Collected folder", "汇集目录"), "folder")
-files = Input[tuple[Path, ...]]("files", "image", Text("Files", "文件"), prefix="file")
-folders = Input[tuple[Path, ...]]("folders", "folder", Text("Folders", "目录"), prefix="folder")
+node_locale_catalog = load_i18n(__file__)
+
+collected_folder = Output("folder_path", node_locale_catalog.outputs.folder_path, "folder")
+files = Input[tuple[Path, ...]]("files", "image", node_locale_catalog.inputs.files, prefix="file")
+folders = Input[tuple[Path, ...]]("folders", "folder", node_locale_catalog.inputs.folders, prefix="folder")
 
 NODE = NodeDefinition(
     "AstroPhotoAggregate",
-    Text("Collect Files", "汇集文件"),
+    node_locale_catalog.title,
     (collected_folder,),
     None,
-    Text("Collect files and first-level folder members.", "汇集文件和目录首层成员。"),
+    node_locale_catalog.description,
     inputs=(files, folders),
     components=(Preview(collected_folder),),
     resource="aggregate",

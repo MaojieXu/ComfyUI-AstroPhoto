@@ -1,28 +1,56 @@
+"""Check loopback deployment checks and request access authorization."""
+
 import pytest
 from aiohttp.test_utils import make_mocked_request
 
-from astrophoto.api.middleware.security import AccessPolicy, authorize, loopback, trusted_deployment
+from astrophoto.api.middleware.security import (
+    RequestAccessPolicy,
+    check_http_request_access,
+    is_loopback_address,
+    is_trusted_local_deployment,
+)
 from astrophoto.core.errors.exceptions import AstroPhotoError
 
 
-@pytest.mark.parametrize("address", ["localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"])
-def test_loopback_addresses(address):
-    assert loopback(address)
+@pytest.mark.parametrize("peer_address_text", ["localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"])
+def test_loopback_address_classification_accepts_loopback_forms(peer_address_text):
+    """Recognize localhost and loopback IPv4 or IPv6 address forms."""
+    assert is_loopback_address(peer_address_text)
 
 
 def test_single_user_loopback_deployment():
-    assert trusted_deployment("::1, 127.0.0.1", multi_user=False, enable_cors_header=None)
+    """Accept one trusted single-user loopback-only host deployment."""
+    assert is_trusted_local_deployment(
+        "::1, 127.0.0.1",
+        is_multi_user_deployment=False,
+        configured_cors_header=None,
+    )
 
 
 @pytest.mark.parametrize(
-    "listen,multi,cors", [("", False, None), ("127.0.0.1,0.0.0.0", False, None), ("::1", True, None), ("localhost", False, "*")]
+    "listen_address_text,is_multi_user_deployment,configured_cors_header",
+    [
+        ("", False, None),
+        ("127.0.0.1,0.0.0.0", False, None),
+        ("::1", True, None),
+        ("localhost", False, "*"),
+    ],
 )
-def test_deployment_rejects_exposed_or_multiuser_hosts(listen, multi, cors):
-    assert not trusted_deployment(listen, multi_user=multi, enable_cors_header=cors)
+def test_deployment_rejects_exposed_or_multi_user_hosts(
+    listen_address_text,
+    is_multi_user_deployment,
+    configured_cors_header,
+):
+    """Reject exposed listeners, multi-user hosts, and configured CORS headers."""
+    assert not is_trusted_local_deployment(
+        listen_address_text,
+        is_multi_user_deployment=is_multi_user_deployment,
+        configured_cors_header=configured_cors_header,
+    )
 
 
 @pytest.mark.parametrize(
-    "headers",
+    "request_header_values",
     [
         {"Host": "example.org"},
         {"Host": "127.0.0.1:99999"},
@@ -34,14 +62,39 @@ def test_deployment_rejects_exposed_or_multiuser_hosts(listen, multi, cors):
         {"Origin": "null"},
     ],
 )
-def test_local_marker_does_not_override_request_origin(headers):
-    request = make_mocked_request("GET", "/", headers={"Host": "localhost", "X-AstroPhoto-Local": "1", **headers}).clone(remote="127.0.0.1")
+def test_local_marker_does_not_override_request_origin(request_header_values):
+    """Reject local markers when request host, origin, or forwarding headers are unsafe."""
+    incoming_http_request = make_mocked_request(
+        "GET",
+        "/",
+        headers={
+            "Host": "localhost",
+            "X-AstroPhoto-Local": "1",
+            **request_header_values,
+        },
+    ).clone(remote="127.0.0.1")
     with pytest.raises(AstroPhotoError):
-        authorize(request, AccessPolicy.STORAGE, trusted_local=True, runtime_id="runtime")
+        check_http_request_access(
+            incoming_http_request,
+            RequestAccessPolicy.STORAGE,
+            is_trusted_local_host=True,
+            application_runtime_id="runtime",
+        )
 
 
-@pytest.mark.parametrize("remote,trusted", [("192.0.2.1", True), ("127.0.0.1", False)])
-def test_agent_requires_both_peer_and_deployment_trust(remote, trusted):
-    request = make_mocked_request("GET", "/", headers={"Host": "localhost", "X-AstroPhoto-Agent": "1"}).clone(remote=remote)
+@pytest.mark.parametrize(
+    "remote_address_text,is_trusted_local_host",
+    [("192.0.2.1", True), ("127.0.0.1", False)],
+)
+def test_agent_requires_both_peer_and_deployment_trust(remote_address_text, is_trusted_local_host):
+    """Require both loopback peer and trusted local deployment for agent access."""
+    incoming_http_request = make_mocked_request("GET", "/", headers={"Host": "localhost", "X-AstroPhoto-Agent": "1"}).clone(
+        remote=remote_address_text
+    )
     with pytest.raises(AstroPhotoError):
-        authorize(request, AccessPolicy.CANVAS_AGENT, trusted_local=trusted, runtime_id="runtime")
+        check_http_request_access(
+            incoming_http_request,
+            RequestAccessPolicy.CANVAS_AGENT,
+            is_trusted_local_host=is_trusted_local_host,
+            application_runtime_id="runtime",
+        )

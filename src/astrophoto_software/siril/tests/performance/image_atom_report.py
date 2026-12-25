@@ -499,7 +499,7 @@ def collect(label, original):
             ("np.divide(", "divide"),
         ]:
             line("_apply_curve", match, name)
-        line("SampleScale.apply", "astype(np.float64)", "astype float64")
+        line("FitsSampleScaleProcessor.apply_sample_scale", "astype(np.float64)", "astype float64")
         line("render_panel", "rows[start", "write mapped rows")
         if agent:
             line("render_panel", "Image.fromarray", "resize")

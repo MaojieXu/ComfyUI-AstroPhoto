@@ -22,8 +22,8 @@ from ...database.repositories.assets import (
     list_asset_sources,
 )
 from ...database.repositories.equipment.devices import get_devices_by_ids
-from ...domain.assets import master_role_allowed
-from ...domain.equipment import name_key
+from ...domain.assets import is_master_role_allowed
+from ...domain.equipment import normalize_search_name_key
 from ...schemas.assets import (
     AssetDetail,
     AssetFilters,
@@ -84,7 +84,7 @@ def _resolve_asset_record(database_read_session: Session, target_asset_selector:
         if matched_asset_record is None:
             raise _create_asset_not_found_error()
         return matched_asset_record
-    normalized_name_key = name_key(target_asset_selector)
+    normalized_name_key = normalize_search_name_key(target_asset_selector)
     matching_name_records = find_asset_records_by_name(database_read_session, normalized_name_key, 4)
     if matching_name_records.matched_record_count == 0:
         raise _create_asset_not_found_error()
@@ -494,7 +494,7 @@ class AssetLibraryService:
                 if managed_asset_record.asset_row_version != asset_patch_payload.expected_version:
                     raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
                 database_write_transaction.write_receipt_reference = {"resource_id": managed_asset_record.media_asset_id}
-                if asset_patch_payload.role is not MISSING and not master_role_allowed(
+                if asset_patch_payload.role is not MISSING and not is_master_role_allowed(
                     managed_asset_record.asset_media_type,
                     asset_patch_payload.role,
                 ):
@@ -515,7 +515,7 @@ class AssetLibraryService:
                         select(MediaAssetRecord.media_asset_id)
                         .where(
                             MediaAssetRecord.asset_media_type == managed_asset_record.asset_media_type,
-                            MediaAssetRecord.asset_name_key == name_key(asset_patch_payload.name),
+                            MediaAssetRecord.asset_name_key == normalize_search_name_key(asset_patch_payload.name),
                             MediaAssetRecord.media_asset_id != managed_asset_record.media_asset_id,
                         )
                         .limit(1)
@@ -531,7 +531,7 @@ class AssetLibraryService:
                     )
                     prepared_rename_transaction.move_asset_directory(database_write_transaction.database_write_session)
                     managed_asset_record.media_asset_name = asset_patch_payload.name
-                    managed_asset_record.asset_name_key = name_key(asset_patch_payload.name)
+                    managed_asset_record.asset_name_key = normalize_search_name_key(asset_patch_payload.name)
                 for patch_field_name, asset_attribute_name in [
                     ("notes", "media_asset_notes"),
                     ("frame_type", "asset_frame_type"),

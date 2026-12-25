@@ -19,14 +19,14 @@ _CORRELATION_ID_FIELDS = {"trace_id", "request_id", "operation_id", "mcp_call_id
 _DIAGNOSTIC_LABEL_FIELDS = {"stage", "reason_code", "phase", "outcome", "tool_name", "action", "error_code", "method"}
 _DIAGNOSTIC_METRIC_FIELDS = {"duration_ms", "file_count", "http_status", "failed_count", "occurrences", "size_bytes"}
 _LOG_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_.]{0,95}")
-_MAX_SAFE_INTEGER = 2**53 - 1
+_MAX_JSON_SAFE_INTEGER = 2**53 - 1
 _json_log_renderer = JSONRenderer(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def get_current_request_id() -> str | None:
     """Return the active request token when the bound value is a string."""
-    log_field_value = (_request_log_context.get() or {}).get("request_id")
-    return log_field_value if isinstance(log_field_value, str) else None
+    bound_request_id = (_request_log_context.get() or {}).get("request_id")
+    return bound_request_id if isinstance(bound_request_id, str) else None
 
 
 @contextmanager
@@ -67,12 +67,15 @@ def write_fallback_message(safe_fallback_message: str) -> None:
 
 
 def render_log_event(log_event_level: str, log_event_fields: dict[str, object], application_runtime_id: str) -> bytes | None:
-    """Use the same safety boundary for structlog and confirmed writes.
+    """Encode one filtered event as a UTF-8 JSON line.
 
     Args:
         log_event_level: Log level name used to describe the event severity.
         log_event_fields: Event name, source and diagnostic fields to validate and filter.
         application_runtime_id: Runtime identifier attached to the rendered log entry.
+
+    Returns:
+        Bytes including the trailing newline, or None after reporting a sanitized rendering failure.
     """
     try:
         structured_log_event = _build_event_fields(log_event_level, log_event_fields, application_runtime_id)
@@ -134,11 +137,11 @@ def _select_safe_attributes(log_event_fields: dict[str, object], application_run
             public_log_attributes[log_field_name] = log_field_value
     for log_field_name in ("operation_id", "resource_id"):
         log_field_value = combined_log_fields.get(log_field_name)
-        if type(log_field_value) is int and 0 < log_field_value <= _MAX_SAFE_INTEGER:
+        if type(log_field_value) is int and 0 < log_field_value <= _MAX_JSON_SAFE_INTEGER:
             public_log_attributes[log_field_name] = log_field_value
     for log_field_name in _DIAGNOSTIC_METRIC_FIELDS:
         log_field_value = combined_log_fields.get(log_field_name)
-        if type(log_field_value) in (int, float) and 0 <= log_field_value <= _MAX_SAFE_INTEGER and math.isfinite(log_field_value):
+        if type(log_field_value) in (int, float) and 0 <= log_field_value <= _MAX_JSON_SAFE_INTEGER and math.isfinite(log_field_value):
             public_log_attributes[log_field_name] = log_field_value
 
     return public_log_attributes

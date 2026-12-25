@@ -9,6 +9,10 @@ from astrophoto_software.siril.bundle import SirilBundle
 
 ROOT = Path(__file__).resolve().parents[5]
 EXCLUDED_TEMPLATE = "src/astrophoto_software/siril/nodes/stretch/auto_stretch.py"
+EXCLUDED_TEMPLATE_RESOURCES = {
+    "src/astrophoto_software/siril/i18n/en/stretch/auto_stretch.json",
+    "src/astrophoto_software/siril/i18n/zh-CN/stretch/auto_stretch.json",
+}
 
 
 def test_runtime_and_i18n_resources_are_selected_but_future_template_and_docs_are_excluded():
@@ -21,6 +25,7 @@ def test_runtime_and_i18n_resources_are_selected_but_future_template_and_docs_ar
     runtime.discard(EXCLUDED_TEMPLATE)
     adapter = {path.relative_to(ROOT).as_posix() for path in (software / "adapter").glob("*.py")}
     resources = {path.relative_to(ROOT).as_posix() for path in (software / "i18n").rglob("*.json")}
+    packaged_resource_paths = resources - EXCLUDED_TEMPLATE_RESOURCES
     selected = set(registry_files(ROOT))
     expected = set(contract_files(ROOT))
 
@@ -28,11 +33,14 @@ def test_runtime_and_i18n_resources_are_selected_but_future_template_and_docs_ar
     assert resources and all((ROOT / name).stat().st_size > 0 for name in resources)
     assert runtime <= selected
     assert runtime <= expected
-    assert resources <= selected
-    assert resources <= expected
+    assert packaged_resource_paths <= selected
+    assert packaged_resource_paths <= expected
     assert allowed_file(EXCLUDED_TEMPLATE) is False
     assert EXCLUDED_TEMPLATE not in selected
     assert EXCLUDED_TEMPLATE not in expected
+    assert EXCLUDED_TEMPLATE_RESOURCES.isdisjoint(selected)
+    assert EXCLUDED_TEMPLATE_RESOURCES.isdisjoint(expected)
+    assert all(not allowed_file(excluded_resource_name) for excluded_resource_name in EXCLUDED_TEMPLATE_RESOURCES)
     assert not allowed_file("src/astrophoto_software/siril/docs/README.md")
     assert not allowed_file("src/astrophoto_software/siril/tests/performance/architecture_probe.py")
     assert not any(name.startswith(("src/astrophoto_software/siril/docs/", "src/astrophoto_software/siril/tests/")) for name in selected)

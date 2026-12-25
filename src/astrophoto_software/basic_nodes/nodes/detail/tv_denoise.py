@@ -2,23 +2,21 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, NumberField, Output, Parameter, Preview, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, NumberField, Output, Parameter, Preview, load_i18n
 
 from ...environment import Pixels, require_debayered, require_finite
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 WEIGHT = Parameter.float(
     "weight",
-    label=Text("Weight", "权重"),
+    localized_help_record=node_locale_catalog.parameters.weight,
     default=0.001,
     min=0.0001,
     step=0.0001,
-    description=Text(
-        "Positive total variation weight in pixel value units.",
-        "以像素值为单位的正值总变分权重。",
-    ),
 )
 
 
@@ -43,12 +41,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoTVDenoise",
-    title=Text("TV Denoise", "TV 降噪"),
-    category=Text("Detail", "细节处理"),
-    description=Text(
-        "Reduce noise with Chambolle total variation denoising.",
-        "使用 Chambolle 总变分算法降噪。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(WEIGHT,),

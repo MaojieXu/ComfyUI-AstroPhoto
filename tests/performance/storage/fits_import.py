@@ -285,8 +285,8 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
                     benchmark_measurement_trial = benchmark_scenario_context.trial(
                         variant_display_label,
                         trial_round_index,
-                        warmup=is_warmup_round,
-                        load={
+                        is_declared_trial_warmup=is_warmup_round,
+                        declared_trial_load={
                             "count": total_frame_count,
                             "width": image_width_pixels,
                             "height": image_height_pixels,
@@ -295,7 +295,7 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
                             "checkpoint": checkpoint_window_count,
                             "input_bytes": input_payload_bytes,
                         },
-                        database=benchmark_database_manager,
+                        declared_trial_database=benchmark_database_manager,
                     )
                     measured_phase_metrics: dict[str, int | float] = {"input_bytes": input_payload_bytes}
                     try:
@@ -330,7 +330,7 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
                             """
                             measurement_span_profiler = benchmark_measurement_trial.profiler
                             scenario_span_scope = (
-                                measurement_span_profiler.span("scenario.total", category="scenario")
+                                measurement_span_profiler.span("scenario.total", declared_span_category="scenario")
                                 if measurement_span_profiler is not None
                                 else nullcontext()
                             )
@@ -401,11 +401,11 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
 
                         benchmark_measurement_trial.measure(
                             run_fits_import_round,
-                            validate=validate_import_receipt,
-                            check=(
+                            validate_record_value_callback=validate_import_receipt,
+                            declared_check_record=(
                                 f"{variant_display_label}: {total_frame_count} outputs match source pixels, type, order and registration"
                             ),
-                            metrics=measured_phase_metrics,
+                            collected_metric_records=measured_phase_metrics,
                         )
                     finally:
                         benchmark_database_manager.close_benchmark_database()

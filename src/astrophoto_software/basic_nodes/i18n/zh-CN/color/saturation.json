@@ -1,0 +1,18 @@
+{
+  "title": "饱和度",
+  "description": "调整 RGB 图像的 HSV 饱和度。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "saturation": {
+      "label": "饱和度",
+      "summary": "缩放 HSV 饱和度；0 为灰度，1 保持输入颜色。",
+      "description": "缩放 HSV 饱和度；0 为灰度，1 保持输入颜色。"
+    }
+  },
+  "category": "调色"
+}

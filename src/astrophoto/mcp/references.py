@@ -10,70 +10,130 @@ from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.exceptions import AstroPhotoError
 
 MAX_MCP_REFERENCES = 8192
-session_scope: ContextVar[str | None] = ContextVar("mcp_session", default=None)
-_INPUT = ("preview_id", "destination", "confirmation", "after")
-_OUTPUT = ("preview_id", "destination", "confirmation", "next_cursor")
+mcp_session_scope: ContextVar[str | None] = ContextVar("mcp_session", default=None)
+REFERENCE_INPUT_FIELD_NAMES = ("preview_id", "destination", "confirmation", "after")
+REFERENCE_OUTPUT_FIELD_NAMES = ("preview_id", "destination", "confirmation", "next_cursor")
 
 
-def reference_schema(schema: dict[str, Any], *, output: bool, raw_fields: frozenset[str] = frozenset()) -> dict[str, Any]:
+def project_reference_schema(
+    json_schema_document: dict[str, Any],
+    *,
+    is_output_schema: bool,
+    raw_protocol_fields: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Replace declared reference strings with short integer wire identifiers.
+
+    Args:
+        json_schema_document: Mutable JSON schema describing one operation model.
+        is_output_schema: Whether output reference fields should be projected.
+        raw_protocol_fields: Protocol fields excluded from integer reference projection.
+
+    Returns:
+        Updated JSON schema document with projected reference fields.
+    """
     # RootModel unions (repair and operation receipts) place their variants in $defs.
-    for model in (schema, *schema.get("$defs", {}).values()):
-        fields = model.get("properties", {})
-        for name in _OUTPUT if output else _INPUT:
-            if name not in fields or name in raw_fields:
+    reference_field_names = REFERENCE_OUTPUT_FIELD_NAMES if is_output_schema else REFERENCE_INPUT_FIELD_NAMES
+    for schema_model_mapping in (json_schema_document, *json_schema_document.get("$defs", {}).values()):
+        schema_properties_mapping = schema_model_mapping.get("properties", {})
+        for protocol_field_name in reference_field_names:
+            if protocol_field_name not in schema_properties_mapping or protocol_field_name in raw_protocol_fields:
                 continue
-            old = fields[name]
-            number = {"type": "integer", "minimum": 1}
-            if {"type": "null"} in old.get("anyOf", []):
-                fields[name] = {"anyOf": [number, {"type": "null"}]}
-                if "default" in old:
-                    fields[name]["default"] = old["default"]
+            original_field_schema = schema_properties_mapping[protocol_field_name]
+            integer_reference_schema = {"type": "integer", "minimum": 1}
+            if {"type": "null"} in original_field_schema.get("anyOf", []):
+                schema_properties_mapping[protocol_field_name] = {"anyOf": [integer_reference_schema, {"type": "null"}]}
+                if "default" in original_field_schema:
+                    schema_properties_mapping[protocol_field_name]["default"] = original_field_schema["default"]
             else:
-                fields[name] = number
-    return schema
+                schema_properties_mapping[protocol_field_name] = integer_reference_schema
+    return json_schema_document
 
 
-class References:
+class WireReferenceRegistry:
+    """Store short wire identifiers for original top-level MCP reference values."""
+
     def __init__(self) -> None:
-        self._lock = Lock()
-        self._values: OrderedDict[int, tuple[str | None, str | None, str, str]] = OrderedDict()
-        self._keys: dict[tuple[str | None, str | None, str, str], int] = {}
+        """Initialize thread-safe reference state for one listener."""
+        self._reference_state_lock = Lock()
+        self._reference_values_by_id: OrderedDict[int, tuple[str | None, str | None, str, str]] = OrderedDict()
+        self._reference_ids_by_identity: dict[tuple[str | None, str | None, str, str], int] = {}
 
-    def encode(self, data: dict[str, object], instance: str | None) -> dict[str, object]:
-        for field in _OUTPUT:
-            value = data.get(field)
-            if not isinstance(value, str):
-                continue
-            entry = (session_scope.get(), instance, field, value)
-            with self._lock:
-                key = self._keys.get(entry)
-                if key is None:
-                    key = 1 + randbelow(99_999_999)
-                    while key in self._values:
-                        key = 1 + randbelow(99_999_999)
-                    if len(self._values) >= MAX_MCP_REFERENCES:
-                        _, expired = self._values.popitem(last=False)
-                        del self._keys[expired]
-                    self._keys[entry] = key
-                    self._values[key] = entry
-                self._values.move_to_end(key)
-                data[field] = key
-        return data
+    def encode_output_references(
+        self, wire_response_payload: dict[str, object], library_instance_identifier: str | None
+    ) -> dict[str, object]:
+        """Encode top-level reference strings as short integer wire identifiers.
 
-    def decode(self, arguments: dict[str, object], instance: str | None, *, raw_fields: frozenset[str] = frozenset()) -> dict[str, object]:
-        """Decode and validate a tool reference before using it."""
-        result = arguments.copy()
-        for field in _INPUT:
-            key = arguments.get(field)
-            if key is None or field in raw_fields:
+        Args:
+            wire_response_payload: Serialized output payload to update in place.
+            library_instance_identifier: Library identity owning the response.
+
+        Returns:
+            The wire payload with encoded output references.
+        """
+        for output_field_name in REFERENCE_OUTPUT_FIELD_NAMES:
+            encoded_field_value = wire_response_payload.get(output_field_name)
+            if not isinstance(encoded_field_value, str):
                 continue
-            kind = "next_cursor" if field == "after" else field
-            if type(key) is int:
-                with self._lock:
-                    entry = self._values.get(key)
-                    if entry and entry[:3] == (session_scope.get(), instance, kind):
-                        self._values.move_to_end(key)
-                        result[field] = entry[3]
+            reference_identity_tuple = (
+                mcp_session_scope.get(),
+                library_instance_identifier,
+                output_field_name,
+                encoded_field_value,
+            )
+            with self._reference_state_lock:
+                numeric_reference_key = self._reference_ids_by_identity.get(reference_identity_tuple)
+                if numeric_reference_key is None:
+                    numeric_reference_key = 1 + randbelow(99_999_999)
+                    while numeric_reference_key in self._reference_values_by_id:
+                        numeric_reference_key = 1 + randbelow(99_999_999)
+                    if len(self._reference_values_by_id) >= MAX_MCP_REFERENCES:
+                        _, expired_reference_key = self._reference_values_by_id.popitem(last=False)
+                        del self._reference_ids_by_identity[expired_reference_key]
+                    self._reference_ids_by_identity[reference_identity_tuple] = numeric_reference_key
+                    self._reference_values_by_id[numeric_reference_key] = reference_identity_tuple
+                self._reference_values_by_id.move_to_end(numeric_reference_key)
+                wire_response_payload[output_field_name] = numeric_reference_key
+        return wire_response_payload
+
+    def decode_input_references(
+        self,
+        input_argument_mapping: dict[str, object],
+        library_instance_identifier: str | None,
+        *,
+        raw_protocol_fields: frozenset[str] = frozenset(),
+    ) -> dict[str, object]:
+        """Decode and validate top-level tool references before model validation.
+
+        Args:
+            input_argument_mapping: Raw MCP operation arguments.
+            library_instance_identifier: Library identity required by the reference.
+            raw_protocol_fields: Protocol fields excluded from reference decoding.
+
+        Returns:
+            A copy of the arguments with valid references restored.
+
+        Raises:
+            AstroPhotoError: If a provided reference identifier cannot be resolved.
+        """
+        decoded_argument_mapping = input_argument_mapping.copy()
+        for reference_field_name in REFERENCE_INPUT_FIELD_NAMES:
+            provided_reference_key = input_argument_mapping.get(reference_field_name)
+            if provided_reference_key is None or reference_field_name in raw_protocol_fields:
+                continue
+            reference_kind_name = "next_cursor" if reference_field_name == "after" else reference_field_name
+            if type(provided_reference_key) is int:
+                with self._reference_state_lock:
+                    stored_reference_entry = self._reference_values_by_id.get(provided_reference_key)
+                    if stored_reference_entry and stored_reference_entry[:3] == (
+                        mcp_session_scope.get(),
+                        library_instance_identifier,
+                        reference_kind_name,
+                    ):
+                        self._reference_values_by_id.move_to_end(provided_reference_key)
+                        decoded_argument_mapping[reference_field_name] = stored_reference_entry[3]
                         continue
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"field": field, "validation_type": "invalid_reference"})
-        return result
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST,
+                details={"field": reference_field_name, "validation_type": "invalid_reference"},
+            )
+        return decoded_argument_mapping

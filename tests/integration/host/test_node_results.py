@@ -106,7 +106,7 @@ def test_native_display_sample_bounds_and_lease(canvas_result_cache):
     from astrophoto.api.routes.node_preview import (
         AstroPhotoError,
         NodeRenderRequest,
-        _render,
+        _render_node_preview,
     )
 
     native_pixel_values = np.zeros((1, 3, 5, 3), np.float32)
@@ -144,7 +144,7 @@ def test_native_display_sample_bounds_and_lease(canvas_result_cache):
                 viewport=requested_viewport_values,
             )
         )
-        return _render(canvas_result_cache, preview_render_request)
+        return _render_node_preview(canvas_result_cache, preview_render_request)
 
     display_pixel_frame, preview_response_headers = render_preview_request(0, [4, 2, 1, 1])
     assert bytes(display_pixel_frame.packed_pixel_bytes) == bytes([0, 128, 255])

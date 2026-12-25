@@ -554,7 +554,7 @@ def test_retry_cannot_replace_library_reference_with_same_named_file(media_runti
             source_file_name: Original source filename retained in the scenario.
         """
         media_asset_id, _, asset_row_version = create_asset_file(
-            isolated_transaction_manager, media_runtime_service.managed_media_paths, name=source_file_name
+            isolated_transaction_manager, media_runtime_service.managed_media_paths, asset_display_name=source_file_name
         )
         return LibraryImagesSource(kind="images", items=[{"asset_id": media_asset_id, "expected_version": asset_row_version}])
 
@@ -624,7 +624,7 @@ def test_retry_cannot_redirect_new_import_to_same_named_sequence(
         test_monkeypatch_scope.setattr(media_publication_service, "publish_asset_stage", emit_publication_interrupt)
         media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
     target_asset_path, _, asset_row_version = create_asset_file(
-        isolated_transaction_manager, media_runtime_service.managed_media_paths, media_type="sequence", name="Ha"
+        isolated_transaction_manager, media_runtime_service.managed_media_paths, asset_media_type="sequence", asset_display_name="Ha"
     )
     with pytest.raises(AstroPhotoError) as raised_operation_error:
         build_import_preview(

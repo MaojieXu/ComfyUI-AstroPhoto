@@ -15,5 +15,5 @@ from astrophoto.core.errors.catalog import ApplicationErrorCategory, Application
         ("WRITE_UNCONFIRMED", ApplicationErrorCategory.UNCERTAIN),
     ],
 )
-def test_error_category_contract(serialized_error_code, expected_error_category):
+def test_serialized_error_code_maps_to_expected_recovery_category(serialized_error_code, expected_error_category):
     assert ApplicationErrorCode(serialized_error_code).public_error_category is expected_error_category

@@ -7,202 +7,397 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from fastmcp import Client
-from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
-from tests.support.http import client_for, request
+from tests.support.http import (
+    build_application_headers,
+    create_route_test_client,
+    open_isolated_application,
+    send_http_test_request,
+)
 
-from astrophoto.api.registry import build_routes
-from astrophoto.mcp.registry import build_catalog
-from astrophoto.mcp.server import create_server
+from astrophoto.api.registry import build_http_routes
 
 
-async def _verify_agent_export(http, headers, mcp, tmp_path, asset, source):
-    """Check the exported asset through the agent interface."""
-    destination = tmp_path / "exports"
-    destination.mkdir()
-    directory = {"directory": str(destination)}
-    workbench = await request(http, headers, "POST", "/asset-export-destinations", json=directory)
-    args = {
-        "asset_id": asset["id"],
-        "expected_version": asset["row_version"],
+async def _verify_agent_asset_export(
+    http_test_client,
+    protocol_request_headers,
+    mcp_protocol_client,
+    temporary_root_path,
+    asset_detail_payload,
+    source_file_path,
+):
+    """Check an exported asset through the agent protocol.
+
+    Args:
+        http_test_client: Loopback client bound to the official HTTP routes.
+        protocol_request_headers: Caller and target identity headers.
+        mcp_protocol_client: In-process client for the official MCP server.
+        temporary_root_path: Test-owned directory receiving export output.
+        asset_detail_payload: Imported asset detail whose files are exported.
+        source_file_path: Original source file used for byte comparison.
+    """
+    export_directory_path = temporary_root_path / "exports"
+    export_directory_path.mkdir()
+    directory_request_payload = {"directory": str(export_directory_path)}
+    workbench_export_destination = await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
+        "POST",
+        "/asset-export-destinations",
+        json=directory_request_payload,
+    )
+    export_request_arguments = {
+        "asset_id": asset_detail_payload["id"],
+        "expected_version": asset_detail_payload["row_version"],
         "idempotency_key": "agent-export",
-        "destination": workbench["destination"],
+        "destination": workbench_export_destination["destination"],
     }
-    denied = await mcp.call_tool("call_tool", {"name": "asset_export", "arguments": args}, raise_on_error=False)
-    assert denied.is_error
-    authorized = await mcp.call_tool("call_tool", {"name": "asset_export_destination", "arguments": directory})
-    args["destination"] = authorized.structured_content["destination"]
-    assert type(args["destination"]) is int and isinstance(workbench["destination"], str)
-    accepted = await mcp.call_tool("call_tool", {"name": "asset_export", "arguments": args})
-    operation_id = accepted.structured_content["operation_id"]
-    key = {"kind": "export", "idempotency_key": args["idempotency_key"]}
-    lookup = await mcp.call_tool("call_tool", {"name": "asset_operation_lookup", "arguments": key})
-    assert lookup.structured_content["operation_id"] == operation_id
-    deadline = time.monotonic() + 10
+    denied_export_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_export", "arguments": export_request_arguments},
+        raise_on_error=False,
+    )
+    assert denied_export_result.is_error
+    authorized_export_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_export_destination", "arguments": directory_request_payload},
+    )
+    export_request_arguments["destination"] = authorized_export_result.structured_content["destination"]
+    assert type(export_request_arguments["destination"]) is int and isinstance(workbench_export_destination["destination"], str)
+    accepted_export_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_export", "arguments": export_request_arguments},
+    )
+    export_operation_identifier = accepted_export_result.structured_content["operation_id"]
+    operation_lookup_payload = {"kind": "export", "idempotency_key": export_request_arguments["idempotency_key"]}
+    operation_lookup_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_operation_lookup", "arguments": operation_lookup_payload},
+    )
+    assert operation_lookup_result.structured_content["operation_id"] == export_operation_identifier
+    completion_deadline_time = time.monotonic() + 10
     while True:
-        result = await mcp.call_tool("call_tool", {"name": "asset_operation_get", "arguments": {"operation_id": operation_id}})
-        receipt = result.structured_content
-        if receipt["status"] not in ("queued", "running"):
+        export_receipt_result = await mcp_protocol_client.call_tool(
+            "call_tool",
+            {"name": "asset_operation_get", "arguments": {"operation_id": export_operation_identifier}},
+        )
+        export_receipt_payload = export_receipt_result.structured_content
+        if export_receipt_payload["status"] not in ("queued", "running"):
             break
-        assert time.monotonic() < deadline, "MCP export timed out"
+        assert time.monotonic() < completion_deadline_time, "MCP export timed out"
         await asyncio.sleep(0.02)
-    assert receipt["status"] == "completed"
-    assert receipt["copied_count"] == 1
-    assert str(destination) not in str(receipt)
-    (output,) = (destination / receipt["output_name"]).iterdir()
-    assert output.read_bytes() == source.read_bytes()
+    assert export_receipt_payload["status"] == "completed"
+    assert export_receipt_payload["copied_count"] == 1
+    assert str(export_directory_path) not in str(export_receipt_payload)
+    export_output_entries = list((export_directory_path / export_receipt_payload["output_name"]).iterdir())
+    assert len(export_output_entries) == 1
+    assert export_output_entries[0].read_bytes() == source_file_path.read_bytes()
 
 
-async def _import_image(http, headers, source, name, mcp):
-    """Check idempotency and the published receipt through both protocols."""
-    plan = await request(
-        http,
-        headers,
+async def _import_http_image_asset(
+    http_test_client,
+    protocol_request_headers,
+    source_file_path,
+    asset_display_name,
+    mcp_protocol_client,
+):
+    """Import one image over HTTP and verify its operation through both protocols.
+
+    Args:
+        http_test_client: Loopback client bound to the official HTTP routes.
+        protocol_request_headers: Caller and target identity headers.
+        source_file_path: Real FITS source file to import.
+        asset_display_name: Public display name assigned to the imported asset.
+        mcp_protocol_client: In-process client for the official MCP server.
+
+    Returns:
+        The imported asset entry returned by the completed HTTP receipt.
+    """
+    import_plan_payload = await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
         "POST",
         "/asset-imports/preview",
         json={
             "media_type": "image",
-            "source": {"kind": "host_paths", "paths": [str(source)]},
-            "name": name,
+            "source": {"kind": "host_paths", "paths": [str(source_file_path)]},
+            "name": asset_display_name,
             "capture_fields": {"captured_at": "2026-12-01T23:45:00.123456+08:00"},
             "frame_type": "light",
             "role": "capture",
         },
     )
-    assert plan["state"] == "ready"
-    assert plan["planned_asset_count"] == 1
+    assert import_plan_payload["state"] == "ready"
+    assert import_plan_payload["planned_asset_count"] == 1
 
-    accepted = await request(
-        http,
-        headers,
+    accepted_import_payload = await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
         "POST",
         "/asset-imports",
-        status=202,
-        json={"preview_id": plan["preview_id"], "idempotency_key": "cross-protocol-import"},
+        expected_http_status_code=202,
+        json={"preview_id": import_plan_payload["preview_id"], "idempotency_key": "cross-protocol-import"},
     )
-    operation_id = accepted["operation_id"]
-    lookup_path = "/storage/operations/lookup"
-    key = {"kind": "import", "idempotency_key": "cross-protocol-import"}
-    found = await request(http, headers, "POST", lookup_path, json=key)
-    assert found["operation_id"] == operation_id
-    await request(http, headers, "POST", lookup_path, status=404, json={**key, "original_operation_id": operation_id})
-    await request(http, headers, "POST", lookup_path, status=404, json={**key, "idempotency_key": "missing"})
-    deadline = time.monotonic() + 10
+    import_operation_identifier = accepted_import_payload["operation_id"]
+    operation_lookup_path = "/storage/operations/lookup"
+    operation_lookup_payload = {"kind": "import", "idempotency_key": "cross-protocol-import"}
+    operation_lookup_result = await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
+        "POST",
+        operation_lookup_path,
+        json=operation_lookup_payload,
+    )
+    assert operation_lookup_result["operation_id"] == import_operation_identifier
+    await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
+        "POST",
+        operation_lookup_path,
+        expected_http_status_code=404,
+        json={**operation_lookup_payload, "original_operation_id": import_operation_identifier},
+    )
+    await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
+        "POST",
+        operation_lookup_path,
+        expected_http_status_code=404,
+        json={**operation_lookup_payload, "idempotency_key": "missing"},
+    )
+    completion_deadline_time = time.monotonic() + 10
     while True:
-        receipt = await request(http, headers, "GET", f"/asset-imports/{operation_id}")
-        if receipt["status"] in {"completed", "failed", "cancelled"}:
+        import_receipt_payload = await send_http_test_request(
+            http_test_client,
+            protocol_request_headers,
+            "GET",
+            f"/asset-imports/{import_operation_identifier}",
+        )
+        if import_receipt_payload["status"] in {"completed", "failed", "cancelled", "partial"}:
             break
-        assert time.monotonic() < deadline, "HTTP import did not finish before timeout"
+        assert time.monotonic() < completion_deadline_time, "HTTP import did not finish before timeout"
         await asyncio.sleep(0.02)
 
-    assert receipt["status"] == "completed"
-    assert receipt["created_count"] == 1
-    mcp_receipt = await mcp.call_tool("call_tool", {"name": "asset_operation_get", "arguments": {"operation_id": operation_id}})
-    assert mcp_receipt.structured_content["created"] == receipt["created"]
-    imported = receipt["created"][0]
-    imported["asset_id"]
-    assert imported["media_type"] == "image"
-    assert imported["file_count"] == 1
-    return imported
+    assert import_receipt_payload["status"] == "completed"
+    assert import_receipt_payload["created_count"] == 1
+    mcp_receipt_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_operation_get", "arguments": {"operation_id": import_operation_identifier}},
+    )
+    assert mcp_receipt_result.structured_content["created"] == import_receipt_payload["created"]
+    imported_asset_payload = import_receipt_payload["created"][0]
+    assert imported_asset_payload["media_type"] == "image"
+    assert imported_asset_payload["file_count"] == 1
+    return imported_asset_payload
 
 
-async def _compare_views(http, headers, mcp, imported, name):
-    """Compare the summary, detail and file projections across protocols."""
-    asset_id = imported["asset_id"]
-    http_page = await request(
-        http,
-        headers,
+async def _compare_asset_protocol_views(
+    http_test_client,
+    protocol_request_headers,
+    mcp_protocol_client,
+    imported_asset_payload,
+    asset_display_name,
+):
+    """Compare asset summary, detail and file projections across protocols.
+
+    Args:
+        http_test_client: Loopback client bound to the official HTTP routes.
+        protocol_request_headers: Caller and target identity headers.
+        mcp_protocol_client: In-process client for the official MCP server.
+        imported_asset_payload: Imported asset entry returned by the receipt.
+        asset_display_name: Exact display name used in name-based queries.
+
+    Returns:
+        HTTP detail, HTTP file page and MCP detail result for later checks.
+    """
+    imported_asset_identifier = imported_asset_payload["asset_id"]
+    http_asset_page = await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
         "GET",
         "/assets",
-        params={"media_type": "image", "q": name},
+        params={"media_type": "image", "q": asset_display_name},
     )
-    assert http_page["total"] == 1
-    http_summary = http_page["items"][0]
-    http_detail = await request(http, headers, "GET", f"/assets/{asset_id}")
-    http_files = await request(
-        http,
-        headers,
+    assert http_asset_page["total"] == 1
+    http_summary_item = http_asset_page["items"][0]
+    http_asset_detail = await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
         "GET",
-        f"/assets/{asset_id}/files",
-        params={"expected_version": str(http_detail["row_version"])},
+        f"/assets/{imported_asset_identifier}",
+    )
+    http_file_page = await send_http_test_request(
+        http_test_client,
+        protocol_request_headers,
+        "GET",
+        f"/assets/{imported_asset_identifier}/files",
+        params={"expected_version": str(http_asset_detail["row_version"])},
     )
 
-    search = await mcp.call_tool(
+    mcp_search_result = await mcp_protocol_client.call_tool(
         "call_tool",
         {
             "name": "asset_search",
-            "arguments": {"media_type": ["image"], "q": name, "view": "summary"},
+            "arguments": {"media_type": ["image"], "q": asset_display_name, "view": "summary"},
         },
     )
-    assert not search.is_error
-    mcp_page = search.structured_content
-    assert mcp_page["total"] == http_page["total"]
-    mcp_summary = mcp_page["items"][0]
+    assert not mcp_search_result.is_error
+    mcp_asset_page = mcp_search_result.structured_content
+    assert mcp_asset_page["total"] == http_asset_page["total"]
+    mcp_summary_item = mcp_asset_page["items"][0]
 
-    by_id = await mcp.call_tool("call_tool", {"name": "asset_get", "arguments": {"asset_id": asset_id}})
-    by_name = await mcp.call_tool("call_tool", {"name": "asset_get", "arguments": {"name": name}})
-    mcp_files = await mcp.call_tool(
+    mcp_by_id_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_get", "arguments": {"asset_id": imported_asset_identifier}},
+    )
+    mcp_by_name_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_get", "arguments": {"name": asset_display_name}},
+    )
+    mcp_file_page_result = await mcp_protocol_client.call_tool(
         "call_tool",
         {
             "name": "asset_files",
-            "arguments": {"asset_id": asset_id, "expected_version": http_detail["row_version"]},
+            "arguments": {
+                "asset_id": imported_asset_identifier,
+                "expected_version": http_asset_detail["row_version"],
+            },
         },
     )
-    assert not by_id.is_error and not by_name.is_error and not mcp_files.is_error
+    assert not mcp_by_id_result.is_error and not mcp_by_name_result.is_error and not mcp_file_page_result.is_error
 
-    shared_fields = ("id", "name", "media_type", "row_version", "file_count")
-    assert {key: http_summary[key] for key in shared_fields} == {key: mcp_summary[key] for key in shared_fields}
-    for mcp_detail in (by_id.structured_content, by_name.structured_content):
-        assert {key: http_detail[key] for key in shared_fields} == {key: mcp_detail[key] for key in shared_fields}
-    assert http_detail["id"] == imported["asset_id"]
-    assert http_detail["captured_at"] == "2026-12-01T15:45:00.123456Z"
-    assert http_detail["name"] == name
-    assert http_detail["row_version"] == imported["row_version"]
-    assert http_files["total"] == imported["file_count"] == mcp_files.structured_content["total"]
-    assert http_files["row_version"] == mcp_files.structured_content["row_version"]
-    return http_detail, http_files, by_id
+    shared_asset_fields = ("id", "name", "media_type", "row_version", "file_count")
+    assert {public_field_name: http_summary_item[public_field_name] for public_field_name in shared_asset_fields} == {
+        public_field_name: mcp_summary_item[public_field_name] for public_field_name in shared_asset_fields
+    }
+    for mcp_detail_payload in (mcp_by_id_result.structured_content, mcp_by_name_result.structured_content):
+        assert {public_field_name: http_asset_detail[public_field_name] for public_field_name in shared_asset_fields} == {
+            public_field_name: mcp_detail_payload[public_field_name] for public_field_name in shared_asset_fields
+        }
+    assert http_asset_detail["id"] == imported_asset_identifier
+    assert http_asset_detail["captured_at"] == "2026-12-01T15:45:00.123456Z"
+    assert http_asset_detail["name"] == asset_display_name
+    assert http_asset_detail["row_version"] == imported_asset_payload["row_version"]
+    mcp_file_page_payload = mcp_file_page_result.structured_content
+    assert http_file_page["total"] == imported_asset_payload["file_count"] == mcp_file_page_payload["total"]
+    assert http_file_page["row_version"] == mcp_file_page_payload["row_version"]
+    return http_asset_detail, http_file_page, mcp_by_id_result
 
 
-async def _resolve_and_export(http, headers, mcp, tmp_path, http_detail, http_files, by_id, source):
-    """Check explicit file disclosure, export and missing-file handling."""
-    asset_id = http_detail["id"]
-    resolved = await mcp.call_tool("call_tool", {"name": "asset_resolve_files", "arguments": {"asset_id": asset_id}})
-    location = resolved.structured_content
-    assert location["row_version"] == http_detail["row_version"]
-    assert len(location["files"]) == 1
-    assert (Path(location["directory"]) / location["files"][0]["filename"]).is_file()
-    assert "directory" not in http_files and "directory" not in by_id.structured_content
-    selected_file = location["files"][0]
-    args = {"asset_id": asset_id, "file_id": selected_file["file_id"]}
-    selected = await mcp.call_tool("call_tool", {"name": "asset_resolve_files", "arguments": args})
-    assert selected.structured_content == location
-    assert Path(location["directory"]).is_relative_to(tmp_path)
-    await _verify_agent_export(http, headers, mcp, tmp_path, http_detail, source)
-    (Path(location["directory"]) / selected_file["filename"]).unlink()
-    missing = await mcp.call_tool("call_tool", {"name": "asset_resolve_files", "arguments": args}, raise_on_error=False)
-    assert missing.is_error and location["directory"] not in str(missing.content)
+async def _resolve_asset_files_then_export(
+    http_test_client,
+    protocol_request_headers,
+    mcp_protocol_client,
+    temporary_root_path,
+    http_asset_detail,
+    http_file_page,
+    mcp_by_id_result,
+    source_file_path,
+):
+    """Check file disclosure, export and missing-file handling through MCP.
+
+    Args:
+        http_test_client: Loopback client bound to the official HTTP routes.
+        protocol_request_headers: Caller and target identity headers.
+        mcp_protocol_client: In-process client for the official MCP server.
+        temporary_root_path: Test-owned directory receiving export output.
+        http_asset_detail: HTTP asset detail projection.
+        http_file_page: HTTP managed-file page projection.
+        mcp_by_id_result: MCP asset detail result used for privacy comparison.
+        source_file_path: Original source file compared with exported bytes.
+    """
+    imported_asset_identifier = http_asset_detail["id"]
+    resolved_files_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_resolve_files", "arguments": {"asset_id": imported_asset_identifier}},
+    )
+    resolved_files_payload = resolved_files_result.structured_content
+    assert resolved_files_payload["row_version"] == http_asset_detail["row_version"]
+    resolved_file_entries = resolved_files_payload["files"]
+    assert len(resolved_file_entries) == 1
+    resolved_directory_path = Path(resolved_files_payload["directory"])
+    assert (resolved_directory_path / resolved_file_entries[0]["filename"]).is_file()
+    assert "directory" not in http_file_page and "directory" not in mcp_by_id_result.structured_content
+    selected_file_entry = resolved_file_entries[0]
+    selected_request_arguments = {
+        "asset_id": imported_asset_identifier,
+        "file_id": selected_file_entry["file_id"],
+    }
+    selected_file_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_resolve_files", "arguments": selected_request_arguments},
+    )
+    assert selected_file_result.structured_content == resolved_files_payload
+    assert resolved_directory_path.is_relative_to(temporary_root_path)
+    await _verify_agent_asset_export(
+        http_test_client,
+        protocol_request_headers,
+        mcp_protocol_client,
+        temporary_root_path,
+        http_asset_detail,
+        source_file_path,
+    )
+    (resolved_directory_path / selected_file_entry["filename"]).unlink()
+    missing_file_result = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {"name": "asset_resolve_files", "arguments": selected_request_arguments},
+        raise_on_error=False,
+    )
+    assert missing_file_result.is_error
+    assert missing_file_result.structured_content["error"]["code"] == "ASSET_FILE_UNAVAILABLE"
+    assert str(resolved_directory_path) not in str(missing_file_result.content)
 
 
 def test_http_imported_asset_is_queryable_and_readable_through_mcp(tmp_path):
-    async def exercise():
+    """Import one HTTP asset and verify its MCP-visible public behavior."""
+
+    async def verify_cross_protocol_exchange():
         """Import an image over HTTP and read it back as an agent."""
-        source = tmp_path / "cross-protocol.fit"
-        fits.writeto(source, np.full((3, 5), 17, dtype=np.int16))
-        name = "Cross Protocol M31"
+        source_file_path = tmp_path / "cross-protocol.fit"
+        fits.writeto(source_file_path, np.full((3, 5), 17, dtype=np.int16))
+        asset_display_name = "Cross Protocol M31"
 
-        async with application(tmp_path / "data") as app:
-            headers = {
-                **LOCAL,
+        async with open_isolated_application(
+            tmp_path / "data",
+            should_enable_mcp_listener=True,
+        ) as running_application_instance:
+            protocol_request_headers = {
+                **build_application_headers(running_application_instance),
                 "Sec-Fetch-Site": "same-origin",
-                RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.library_instance_identifier or "unavailable",
             }
+            mcp_listener_instance = running_application_instance.mcp_listener_controller
+            assert mcp_listener_instance is not None
+            mcp_listener_url = mcp_listener_instance.read_listener_details().url
+            assert mcp_listener_url is not None
             async with (
-                client_for(*build_routes(app), runtime=app.runtime) as http,
-                Client(create_server(build_catalog(app))) as mcp,
+                create_route_test_client(
+                    *build_http_routes(running_application_instance),
+                    application_runtime_context=running_application_instance.application_runtime_context,
+                ) as http_test_client,
+                Client(mcp_listener_url) as mcp_protocol_client,
             ):
-                imported = await _import_image(http, headers, source, name, mcp)
+                imported_asset_payload = await _import_http_image_asset(
+                    http_test_client,
+                    protocol_request_headers,
+                    source_file_path,
+                    asset_display_name,
+                    mcp_protocol_client,
+                )
+                http_asset_detail, http_file_page, mcp_by_id_result = await _compare_asset_protocol_views(
+                    http_test_client,
+                    protocol_request_headers,
+                    mcp_protocol_client,
+                    imported_asset_payload,
+                    asset_display_name,
+                )
+                await _resolve_asset_files_then_export(
+                    http_test_client,
+                    protocol_request_headers,
+                    mcp_protocol_client,
+                    tmp_path,
+                    http_asset_detail,
+                    http_file_page,
+                    mcp_by_id_result,
+                    source_file_path,
+                )
 
-                detail, files, by_id = await _compare_views(http, headers, mcp, imported, name)
-                await _resolve_and_export(http, headers, mcp, tmp_path, detail, files, by_id, source)
-
-    asyncio.run(exercise())
+    asyncio.run(verify_cross_protocol_exchange())

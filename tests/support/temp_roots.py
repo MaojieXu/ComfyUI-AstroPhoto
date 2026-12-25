@@ -9,27 +9,36 @@ from uuid import uuid4
 
 
 @contextmanager
-def local_appdata_root() -> Iterator[Path]:
-    """Yield a per-test work directory and restore LOCALAPPDATA afterward."""
-    base = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True)
-    root = base / f"astrophoto-test-{uuid4().hex}"
-    root.mkdir()
-    created = root.lstat()
-    work = root / "work"
-    work.mkdir()
-    previous = os.environ.get("LOCALAPPDATA")
-    os.environ["LOCALAPPDATA"] = str(root)
+def open_isolated_appdata_root() -> Iterator[Path]:
+    """Yield a per-test work directory and restore LOCALAPPDATA afterward.
+
+    Yields:
+        Writable work directory owned by the temporary LOCALAPPDATA root.
+    """
+    local_appdata_base_path = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True)
+    isolated_appdata_root = local_appdata_base_path / f"astrophoto-test-{uuid4().hex}"
+    isolated_appdata_root.mkdir()
+    created_root_stat_result = isolated_appdata_root.lstat()
+    working_data_directory = isolated_appdata_root / "work"
+    working_data_directory.mkdir()
+    previous_localappdata_value = os.environ.get("LOCALAPPDATA")
+    os.environ["LOCALAPPDATA"] = str(isolated_appdata_root)
     try:
-        yield work
+        yield working_data_directory
     finally:
         try:
-            if root.resolve(strict=True) != root or not os.path.samestat(created, root.lstat()):
+            if isolated_appdata_root.resolve(strict=True) != isolated_appdata_root or not os.path.samestat(
+                created_root_stat_result,
+                isolated_appdata_root.lstat(),
+            ):
                 raise AssertionError("Test directory changed identity")
-            if list(root.rglob("postmaster.pid")):
-                raise AssertionError(f"PostgreSQL may still be running in {root}")
-            shutil.rmtree(root)
+            if list(isolated_appdata_root.rglob("postmaster.pid")):
+                raise AssertionError(
+                    f"PostgreSQL may still be running in {isolated_appdata_root}"
+                )
+            shutil.rmtree(isolated_appdata_root)
         finally:
-            if previous is None:
+            if previous_localappdata_value is None:
                 os.environ.pop("LOCALAPPDATA", None)
             else:
-                os.environ["LOCALAPPDATA"] = previous
+                os.environ["LOCALAPPDATA"] = previous_localappdata_value

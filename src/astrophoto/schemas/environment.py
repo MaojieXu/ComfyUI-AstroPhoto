@@ -1,17 +1,23 @@
+"""Environment configuration requests and public diagnostics models."""
+
 from typing import Literal
 
 from pydantic import Field, field_serializer
 
 from ..core.config.preferences import RuntimePreferenceSettings
-from .common import InputModel, OutputModel
+from .schema_models import InputModel, OutputModel
 
 
 class EnvironmentPatch(InputModel):
+    """Apply environment preference changes against one revision."""
+
     expected_revision: int = Field(ge=0)
     changes: dict[str, int | str | bool | None] = Field(min_length=1)
 
 
 class EnvironmentResult(OutputModel):
+    """Return effective environment preferences and validation metadata."""
+
     revision: int
     values: RuntimePreferenceSettings
     defaults: RuntimePreferenceSettings
@@ -22,9 +28,16 @@ class EnvironmentResult(OutputModel):
     pixel_limit: int
 
     @field_serializer("values", "defaults", "effective")
-    def complete_preferences(self, prefs: RuntimePreferenceSettings) -> dict[str, object]:
-        """Include defaults even when the HTTP envelope omits unset fields."""
-        return prefs.model_dump()
+    def serialize_complete_preferences(
+        self,
+        preference_settings_value: RuntimePreferenceSettings,
+    ) -> dict[str, object]:
+        """Include defaults even when the HTTP envelope omits unset fields.
+
+        Args:
+            preference_settings_value: Preference projection being serialized.
+        """
+        return preference_settings_value.model_dump()
 
 
 class DependencyCheck(OutputModel):

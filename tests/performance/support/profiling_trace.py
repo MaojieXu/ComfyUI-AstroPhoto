@@ -8,79 +8,106 @@ from pathlib import Path
 from typing import Any
 
 
-def trace_events(profiler: Any) -> dict[str, Any]:
-    events: list[dict[str, Any]] = []
-    incomplete = 0
-    common = {
-        "run_id": profiler.metadata.get("run_id"),
-        "scenario": profiler.metadata.get("scenario"),
-        "mode": profiler.metadata.get("mode"),
-        "scale": profiler.metadata.get("scale"),
-        "label": profiler.metadata.get("label"),
-        "clock_domain": profiler.metadata.get("clock_domain", "monotonic"),
+def build_trace_events(active_benchmark_profiler: Any) -> dict[str, Any]:
+    """Build a Chrome trace event document from one profiler snapshot.
+
+    Args:
+        active_benchmark_profiler: Profiler containing recorded spans and instant events.
+    """
+    trace_event_records: list[dict[str, Any]] = []
+    incomplete_span_count = 0
+    shared_trace_metadata = {
+        "run_id": active_benchmark_profiler.metadata.get("run_id"),
+        "scenario": active_benchmark_profiler.metadata.get("scenario"),
+        "mode": active_benchmark_profiler.metadata.get("mode"),
+        "scale": active_benchmark_profiler.metadata.get("scale"),
+        "label": active_benchmark_profiler.metadata.get("label"),
+        "clock_domain": active_benchmark_profiler.metadata.get("clock_domain", "monotonic"),
         "process_id": os.getpid(),
     }
-    for span in profiler.spans:
-        if span.ended_ns is None:
-            incomplete += 1
+    for recorded_profile_span in active_benchmark_profiler.spans:
+        if recorded_profile_span.ended_ns is None:
+            incomplete_span_count += 1
             continue
-        payload = {
-            "name": span.name,
-            "cat": span.category,
+        trace_event_payload = {
+            "name": recorded_profile_span.name,
+            "cat": recorded_profile_span.category,
             "ph": "X",
-            "ts": round((span.started_ns - profiler.origin_ns) / 1_000, 3),
-            "dur": round(span.duration_ns / 1_000, 3),
+            "ts": round(
+                (recorded_profile_span.started_ns - active_benchmark_profiler.origin_ns)
+                / 1_000,
+                3,
+            ),
+            "dur": round(recorded_profile_span.duration_ns / 1_000, 3),
             "pid": os.getpid(),
-            "tid": span.thread_id,
+            "tid": recorded_profile_span.thread_id,
             "args": {
-                **common,
-                "event_id": f"s{span.span_id}",
-                "span_id": span.span_id,
-                "parent_id": span.parent_id,
-                "thread_id": span.thread_id,
-                "thread_name": span.thread_name,
-                "task_name": span.task_name,
-                **span.attributes,
+                **shared_trace_metadata,
+                "event_id": f"s{recorded_profile_span.span_id}",
+                "span_id": recorded_profile_span.span_id,
+                "parent_id": recorded_profile_span.parent_id,
+                "thread_id": recorded_profile_span.thread_id,
+                "thread_name": recorded_profile_span.thread_name,
+                "task_name": recorded_profile_span.task_name,
+                **recorded_profile_span.attributes,
             },
         }
-        if span.error:
-            payload["args"]["error"] = span.error
-        events.append(payload)
-    for index, instant in enumerate(profiler.instants):
-        events.append(
+        if recorded_profile_span.error:
+            trace_event_payload["args"]["error"] = recorded_profile_span.error
+        trace_event_records.append(trace_event_payload)
+    for event_index_value, instant_event_record in enumerate(
+        active_benchmark_profiler.instants
+    ):
+        trace_event_records.append(
             {
-                "name": instant["name"],
+                "name": instant_event_record["name"],
                 "cat": "instant",
                 "ph": "i",
                 "s": "t",
-                "ts": round((instant["timestamp_ns"] - profiler.origin_ns) / 1_000, 3),
+                "ts": round(
+                    (instant_event_record["timestamp_ns"] - active_benchmark_profiler.origin_ns)
+                    / 1_000,
+                    3,
+                ),
                 "pid": os.getpid(),
-                "tid": instant["thread_id"],
+                "tid": instant_event_record["thread_id"],
                 "args": {
-                    **common,
-                    "event_id": f"i{index}",
-                    "thread_id": instant["thread_id"],
-                    "thread_name": instant["thread_name"],
-                    **instant["attributes"],
+                    **shared_trace_metadata,
+                    "event_id": f"i{event_index_value}",
+                    "thread_id": instant_event_record["thread_id"],
+                    "thread_name": instant_event_record["thread_name"],
+                    **instant_event_record["attributes"],
                 },
             }
         )
-    events.sort(key=lambda item: item["ts"])
+    trace_event_records.sort(key=lambda trace_event_record: trace_event_record["ts"])
     return {
-        "traceEvents": events,
+        "traceEvents": trace_event_records,
         "displayTimeUnit": "ms",
         "metadata": {
-            **profiler.metadata,
-            "max_events": profiler.max_events,
-            "dropped_events": profiler.dropped_events,
-            "truncated": profiler.dropped_events > 0,
-            "incomplete_spans": incomplete,
-            "futures": profiler._futures.summary(),
-            "event_count": len(events),
-            "thread_count": len({span.thread_id for span in profiler.spans}),
+            **active_benchmark_profiler.metadata,
+            "max_events": active_benchmark_profiler.max_events,
+            "dropped_events": active_benchmark_profiler.dropped_events,
+            "truncated": active_benchmark_profiler.dropped_events > 0,
+            "incomplete_spans": incomplete_span_count,
+            "futures": active_benchmark_profiler._futures.summary(),
+            "event_count": len(trace_event_records),
+            "thread_count": len(
+                {
+                    recorded_profile_span.thread_id
+                    for recorded_profile_span in active_benchmark_profiler.spans
+                }
+            ),
             "max_end_ms": round(
                 max(
-                    ((span.ended_ns or span.started_ns) - profiler.origin_ns for span in profiler.spans),
+                    (
+                        (
+                            recorded_profile_span.ended_ns
+                            or recorded_profile_span.started_ns
+                        )
+                        - active_benchmark_profiler.origin_ns
+                        for recorded_profile_span in active_benchmark_profiler.spans
+                    ),
                     default=0,
                 )
                 / 1_000_000,
@@ -90,6 +117,19 @@ def trace_events(profiler: Any) -> dict[str, Any]:
     }
 
 
-def write_trace(profiler: Any, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(trace_events(profiler), ensure_ascii=False, indent=2), encoding="utf8")
+def write_trace_document(active_benchmark_profiler: Any, trace_output_path: Path) -> None:
+    """Write one profiler Chrome trace document to disk.
+
+    Args:
+        active_benchmark_profiler: Profiler containing recorded spans and instant events.
+        trace_output_path: Destination JSON file path for the trace document.
+    """
+    trace_output_path.parent.mkdir(parents=True, exist_ok=True)
+    trace_output_path.write_text(
+        json.dumps(
+            build_trace_events(active_benchmark_profiler),
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf8",
+    )

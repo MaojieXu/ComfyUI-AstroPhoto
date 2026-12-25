@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 from sqlalchemy import event
-from tests.support.media import uploaded
+from tests.support.media import prepare_uploaded_media_input
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.services.media.imports.commit import commit_import_plan
@@ -24,10 +24,10 @@ def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(media_ru
     with monkeypatch.context() as test_monkeypatch_scope:
         recorded_fsync_calls = []
         test_monkeypatch_scope.setattr(media_upload_storage.os, "fsync", recorded_fsync_calls.append)
-        media_import_request = uploaded(library_media_runtime, 1)
+        media_import_request = prepare_uploaded_media_input(library_media_runtime, 1)
         assert not recorded_fsync_calls
         library_media_runtime.is_image_demo_enabled = False
-        uploaded(library_media_runtime, 1)
+        prepare_uploaded_media_input(library_media_runtime, 1)
         assert len(recorded_fsync_calls) == 1
     restarted_media_runtime, _ = media_runtime_factory()
     restarted_media_runtime.is_image_demo_enabled = True
@@ -45,7 +45,7 @@ def test_completed_upload_release_queries(
 ):
     """Verify that completed upload release queries."""
     library_media_runtime, media_operation_runner = media_runtime_factory()
-    media_import_request = uploaded(library_media_runtime, item_record_count)
+    media_import_request = prepare_uploaded_media_input(library_media_runtime, item_record_count)
     import_plan_snapshot = build_import_preview(library_media_runtime, media_import_request)
     accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "upload-series")
     media_operation_id = accepted_operation_receipt.operation_id
@@ -110,7 +110,7 @@ def test_completed_upload_release_queries(
 def test_cancel_previews_preserves_shared_upload(media_runtime_factory, tmp_path, fixture_fits_probe):
     """Verify that cancel previews preserves shared upload."""
     library_media_runtime, _ = media_runtime_factory()
-    media_import_request = uploaded(library_media_runtime, 1)
+    media_import_request = prepare_uploaded_media_input(library_media_runtime, 1)
     browser_upload_id = media_import_request.source.items[0].upload_id
     first_import_item = build_import_preview(library_media_runtime, media_import_request)
     second_import_plan = build_import_preview(library_media_runtime, media_import_request)
@@ -131,7 +131,7 @@ def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(
 ):
     """Verify that batch release checks owners before cleanup and reads protection once."""
     library_media_runtime, _ = media_runtime_factory()
-    media_import_request = uploaded(library_media_runtime, 8)
+    media_import_request = prepare_uploaded_media_input(library_media_runtime, 8)
     selected_upload_ids = {operation_work_item.upload_id for operation_work_item in media_import_request.source.items}
     with pytest.raises(AstroPhotoError):
         release_unclaimed_uploads(library_media_runtime, selected_upload_ids, operation_caller_scope="agent")

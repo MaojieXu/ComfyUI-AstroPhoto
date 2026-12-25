@@ -1,0 +1,25 @@
+{
+  "title": "去马赛克",
+  "description": "使用 Malvar 2004 从 Bayer 阵列重建 RGB 图像。",
+  "inputs": {
+    "image": "Bayer 图像"
+  },
+  "outputs": {
+    "result": "RGB"
+  },
+  "parameters": {
+    "pattern": {
+      "label": "Bayer 排列",
+      "summary": "读取 BAYERPAT 或选择矩阵首像素处的排列。",
+      "description": "读取 BAYERPAT 或选择矩阵首像素处的排列。",
+      "options": {
+        "header": "从 FITS 头读取",
+        "RGGB": "RGGB",
+        "BGGR": "BGGR",
+        "GRBG": "GRBG",
+        "GBRG": "GBRG"
+      }
+    }
+  },
+  "category": "校准"
+}

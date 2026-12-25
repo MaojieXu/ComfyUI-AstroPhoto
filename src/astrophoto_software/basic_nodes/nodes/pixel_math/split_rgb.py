@@ -2,14 +2,16 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Preview, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Preview, load_i18n
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RED = Output.image("red", label=Text("Red", "红"))
-GREEN = Output.image("green", label=Text("Green", "绿"))
-BLUE = Output.image("blue", label=Text("Blue", "蓝"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RED = Output.image("red", label=node_locale_catalog.outputs.red)
+GREEN = Output.image("green", label=node_locale_catalog.outputs.green)
+BLUE = Output.image("blue", label=node_locale_catalog.outputs.blue)
 OUTPUTS = (RED, GREEN, BLUE)
 
 
@@ -34,9 +36,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSplitRGB",
-    title=Text("Split RGB", "拆分 RGB"),
-    category=Text("Channels & Math", "通道与运算"),
-    description=Text("Split an RGB image into red, green, and blue planes.", "将 RGB 图像拆分为红、绿、蓝三个平面。"),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=OUTPUTS,
     components=(Preview(IMAGE, *OUTPUTS, default=RED),),

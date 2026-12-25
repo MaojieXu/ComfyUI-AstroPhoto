@@ -14,27 +14,27 @@ from astrophoto.nodes import (
     Output,
     Parameter,
     Preview,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "输入图像"))
-RESULT = Output.image("result", label=Text("Result", "处理结果"), display_range=(0.0, 1.0))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
 
 BLACK = Parameter.float(
     "black",
-    label=Text("Black", "黑场"),
+    localized_help_record=node_locale_catalog.parameters.black,
     default=0.0,
     step=0.01,
-    description=Text("Input value mapped to zero.", "映射为零的输入值。"),
 )
 WHITE = Parameter.float(
     "white",
-    label=Text("White", "白场"),
+    localized_help_record=node_locale_catalog.parameters.white,
     default=1.0,
     step=0.01,
-    description=Text("Input value mapped to one.", "映射为一的输入值。"),
 )
 
 
@@ -55,12 +55,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoLinearStretchV2",
-    title=Text("Linear Stretch", "线性拉伸"),
-    category=Text("Stretch", "拉伸"),
-    description=Text(
-        "Map black to zero and white to one without clipping.",
-        "将黑场映射为零、白场映射为一，且不截断范围外像素。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(BLACK, WHITE),

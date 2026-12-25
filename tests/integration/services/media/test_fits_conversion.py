@@ -12,7 +12,7 @@ import rawpy
 import tifffile
 from astropy.io import fits
 from sqlalchemy import select
-from tests.support.image_samples import write_dng, write_png16
+from tests.support.image_samples import write_camera_raw_dng, write_sixteen_bit_png
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import ManagedFileRecord
@@ -221,7 +221,7 @@ def test_camera_raw_import(source_file_name, media_runtime_factory):
 
 def test_synthetic_dng_import_preserves_pixels(tmp_path, media_runtime_factory):
     source_file_path = tmp_path / "sensor.dng"
-    source_pixel_array = write_dng(source_file_path)
+    source_pixel_array = write_camera_raw_dng(source_file_path)
     uploaded_file_path = tmp_path / "upload"
     uploaded_file_path.write_bytes(source_file_path.read_bytes())
     assert decoding.probe_media_input(uploaded_file_path, "image", original_file_name="sensor.dng").source_file_format == "dng"
@@ -270,7 +270,7 @@ def test_fits_and_raw_conversion_from_binary_stream_leaves_caller_handle_open(tm
         assert "OBJECT" not in fits_hdu_list[0].header
 
     source_raw_path = tmp_path / "streamed.dng"
-    source_raw_pixel_array = write_dng(source_raw_path)
+    source_raw_pixel_array = write_camera_raw_dng(source_raw_path)
     raw_media_probe_facts = decoding.probe_media_input(
         source_raw_path,
         "image",
@@ -396,7 +396,7 @@ def test_16_bit_rgb_png_is_stored_as_uint16(tmp_path, media_runtime_factory):
         dtype=np.uint16,
     )
 
-    write_png16(source_file_path, 2, source_pixel_array)
+    write_sixteen_bit_png(source_file_path, 2, source_pixel_array)
     media_runtime_service, media_operation_runner = media_runtime_factory()
 
     media_operation_receipt = submit_import_media(

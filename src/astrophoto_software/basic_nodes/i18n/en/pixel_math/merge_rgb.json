@@ -1,0 +1,14 @@
+{
+  "title": "Merge RGB",
+  "description": "Combine three aligned monochrome images into RGB.",
+  "inputs": {
+    "red": "Red",
+    "green": "Green",
+    "blue": "Blue"
+  },
+  "outputs": {
+    "result": "RGB"
+  },
+  "parameters": {},
+  "category": "Channels & Math"
+}

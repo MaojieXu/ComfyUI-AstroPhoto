@@ -15,8 +15,8 @@ from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ....database.repositories.assets import AssetSourceInput, append_asset_sources, get_asset_file, get_asset_record
 from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....domain.assets import AssetMediaType
-from ....domain.equipment import name_key
-from ....domain.operations import OperationPhase
+from ....domain.equipment import normalize_search_name_key
+from ....domain.operations import OperationPhaseKind
 from ....schemas.assets import AssetPatch
 from ....storage.media import MediaFileIdentity, PublishedAssetDirectoryRecord, StagedAssetDirectoryRecord
 from ....storage.media import deletions as media_deletion_service
@@ -102,7 +102,7 @@ def _register_imported_asset(
         asset_media_type=import_plan_snapshot.media_import_request.media_type,
         media_asset_origin=import_plan_snapshot.asset_import_origin,
         media_asset_name=first_import_item.target_asset_name,
-        asset_name_key=name_key(first_import_item.target_asset_name),
+        asset_name_key=normalize_search_name_key(first_import_item.target_asset_name),
         media_asset_notes=import_plan_snapshot.media_import_request.notes,
         asset_frame_type=import_plan_snapshot.media_import_request.frame_type,
         media_asset_role=import_plan_snapshot.media_import_request.role,
@@ -355,7 +355,7 @@ def _publish_image_batch(
     import_unit_entry_groups: list[list[_ImportEntrySnapshot]],
     operation_control_state: MediaOperationControlState,
     take_conversion_callback: ConversionRequestCallback,
-    unit_failures_by_index: dict[int, tuple[Exception, OperationPhase]],
+    unit_failures_by_index: dict[int, tuple[Exception, OperationPhaseKind]],
     operation_stage_keys_by_unit: dict[int, str],
 ) -> int:
     """Stage, publish, and atomically register a bounded batch of image units.

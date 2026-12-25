@@ -1,0 +1,39 @@
+{
+  "title": "Asinh Stretch",
+  "description": "Stretch FITS images with Siril's inverse hyperbolic sine transform.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "stretch": {
+      "label": "Stretch",
+      "summary": "Strength of the inverse hyperbolic sine stretch.",
+      "description": "Strength of the inverse hyperbolic sine stretch."
+    },
+    "offset": {
+      "label": "Black Point Offset",
+      "summary": "Normalized offset applied to the black point.",
+      "description": "Normalized offset applied to the black point."
+    },
+    "human": {
+      "label": "Human-weighted Luminance",
+      "summary": "Use human-weighted luminance for color images.",
+      "description": "Use human-weighted luminance for color images."
+    },
+    "clipmode": {
+      "label": "Highlight Handling",
+      "summary": "How color values above the display range are handled.",
+      "description": "How color values above the display range are handled.",
+      "options": {
+        "rgbblend": "RGB Blend",
+        "clip": "Clip",
+        "rescale": "Rescale",
+        "globalrescale": "Global Rescale"
+      }
+    }
+  },
+  "category": "Stretch"
+}

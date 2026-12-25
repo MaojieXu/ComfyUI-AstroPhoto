@@ -1,0 +1,13 @@
+{
+  "title": "Star Alignment",
+  "description": "Align grayscale or RGB images to a reference with astroalign defaults; uncovered and invalid pixels become NaN.",
+  "inputs": {
+    "image": "Image",
+    "reference": "Reference"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {},
+  "category": "Registration & Stacking"
+}

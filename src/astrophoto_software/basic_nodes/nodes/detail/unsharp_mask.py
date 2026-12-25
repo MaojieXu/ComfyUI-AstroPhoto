@@ -2,36 +2,30 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, load_i18n
 
 from ...environment import Pixels, require_debayered, require_finite
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 RADIUS = Parameter.float(
     "radius",
-    label=Text("Radius", "半径"),
+    localized_help_record=node_locale_catalog.parameters.radius,
     default=1.0,
     min=0.1,
     max=10.0,
     step=0.1,
-    description=Text(
-        "Gaussian blur radius in full-resolution pixels.",
-        "全分辨率像素中的高斯模糊半径。",
-    ),
 )
 AMOUNT = Parameter.float(
     "amount",
-    label=Text("Amount", "强度"),
+    localized_help_record=node_locale_catalog.parameters.amount,
     default=0.5,
     min=0.0,
     max=4.0,
     step=0.05,
-    description=Text(
-        "Scale the detail added back to the input image.",
-        "缩放叠加回输入图像的细节。",
-    ),
 )
 
 
@@ -58,12 +52,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoUnsharpMaskV2",
-    title=Text("Unsharp Mask", "反锐化掩模"),
-    category=Text("Detail", "细节处理"),
-    description=Text(
-        "Sharpen spatial detail with an unsharp mask.",
-        "使用反锐化掩模增强空间细节。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(RADIUS, AMOUNT),

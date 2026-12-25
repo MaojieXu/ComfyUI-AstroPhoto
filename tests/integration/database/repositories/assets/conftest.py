@@ -11,7 +11,7 @@ from astrophoto.database.models import (
     ManagedFileRecord,
     MediaAssetRecord,
 )
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def asset_database_catalog(isolated_transaction_manager):
         EquipmentProfileRecord(
             equipment_profile_id=1,
             equipment_profile_name="Camera A",
-            equipment_name_key=name_key("Camera A"),
+            equipment_name_key=normalize_search_name_key("Camera A"),
             equipment_profile_equipment_type="camera",
             equipment_profile_product_name="ASI2600",
             equipment_profile_status="active",
@@ -34,7 +34,7 @@ def asset_database_catalog(isolated_transaction_manager):
         EquipmentProfileRecord(
             equipment_profile_id=2,
             equipment_profile_name="Ha",
-            equipment_name_key=name_key("Ha"),
+            equipment_name_key=normalize_search_name_key("Ha"),
             equipment_profile_equipment_type="filter",
             equipment_profile_product_name="3nm",
             equipment_profile_status="inactive",
@@ -43,7 +43,7 @@ def asset_database_catalog(isolated_transaction_manager):
     seed_equipment_setup = EquipmentSetupRecord(
         equipment_profile_id=1,
         equipment_profile_name="Night rig",
-        equipment_name_key=name_key("Night rig"),
+        equipment_name_key=normalize_search_name_key("Night rig"),
         equipment_profile_status="active",
     )
     seed_asset_records = [

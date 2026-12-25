@@ -1,6 +1,6 @@
 # 节点组件开发指南
 
-从[节点声明](../modules/software.md#节点结构)找到参数与预览来源，再决定是否需要前端改动。新版节点的短提示和展开说明共用[所属软件的参数帮助](../modules/software.md#每个-software-独立维护参数帮助)。
+从[节点声明](../modules/software.md#节点结构)找到参数与预览来源，再决定是否需要前端改动。参数短提示、展开详情和建议共用[所属软件的参数帮助](../modules/software.md#每个-software-独立维护参数帮助)；前端只消费宿主投影后的 `help`，不读取 Software 源文件。
 
 ## 组件选择
 
@@ -22,14 +22,14 @@ Slider、NumberField、Toggle、Select 可声明 `advanced=True`，画布复用�
 
 [ParameterPanel](../../src/frontend/src/features/nodeEditor/components/ParameterPanel.vue) 按声明顺序展示可见字段。未分组的普通字段默认展开，高级字段默认折叠。用 `group=Text("Pixel rejection", "像素排异")` 合并同组字段，保留 `advanced` 对画布原生控件的作用。条件可引用布尔值或选项原值。双击标签恢复单项，分组重置仅作用于该组可见的可编辑字段。
 
-`Select` 的 `labels` 按原选项顺序提供双语 Text，短选项可设置 `segmented=True`。只影响检查器显示，工作流和算法使用原值。见[校准节点](../../src/astrophoto_software/basic_nodes/nodes/calibration/image_calibration.py)。使用同一预览区域和参数插槽承载几何编辑，分组折叠不影响图上直接框选。
+`Select` 的选项标签来自参数声明按机器选项值映射的双语资源，独立测试声明仍可直接提供 `labels`；短选项可设置 `segmented=True`。只影响检查器显示，工作流和算法使用原值。见[校准节点](../../src/astrophoto_software/basic_nodes/nodes/calibration/image_calibration.py)。使用同一预览区域和参数插槽承载几何编辑，分组折叠不影响图上直接框选。
 
 ## 声明与绑定
 
 按变化选取以下位置，普通节点只使用已有声明。
 
 1. **节点作者需要新语义**。检查 [Parameter](../../src/astrophoto/nodes/declarations/parameters.py) 能否承载数据。新增绑定时同步[组件类型](../../src/astrophoto/nodes/declarations/components.py)、[声明约束](../../src/astrophoto/nodes/declarations/definition.py)及 [SDK 导出](../../src/astrophoto/nodes/__init__.py)。绑定复用同一字段对象。
-2. **前端需要新信息**。[views.py](../../src/astrophoto/host/nodes/views.py) 将组件投影为 viewers 和 controls。[factory.py](../../src/astrophoto/host/nodes/factory.py) 经 astrophoto_preview 的 astrophoto_components 传递布局。仅改变显示方式时保留底层参数类型与顺序。前端对应修改[契约](../../src/frontend/src/contracts/nodeEditor.ts)和 [nodeDefinition](../../src/frontend/src/host/widgets/bindings.ts)。
+2. **前端需要新信息**。[views.py](../../src/astrophoto/host/nodes/views.py) 将组件投影为 viewers、controls 和双语 `help`。[factory.py](../../src/astrophoto/host/nodes/factory.py) 经 astrophoto_preview 的 astrophoto_components 传递布局。仅改变显示方式时保留底层参数类型与顺序。前端对应修改[契约](../../src/frontend/src/contracts/nodeEditor.ts)和 [nodeDefinition](../../src/frontend/src/host/widgets/bindings.ts)。
 3. **需要写回值**。以原生 Widget 为参数来源。组件通过 actions.write 或注入的 write 提交，[参数适配](../../src/frontend/src/host/widgets/parameters.ts)处理值转换、回调与重置。MCP 编辑沿用 writeParameter 和已有工作流历史边界。缩放、显示拉伸等临时状态由[预览会话](../../src/frontend/src/host/nodePreviewSession.ts)或检查器持有。
 
 以框选为例，控件按预览 ID 和输入端口定位。只有对应输入图可编辑时才展示编辑层。[坐标转换](../../src/frontend/src/features/nodeEditor/geometry/coordinates.ts)使用原图尺寸，编辑器提交矩形数组，参数适配写入原有字符串 Widget。重新打开时由同一字段还原，检查器和画布无需各存一份。

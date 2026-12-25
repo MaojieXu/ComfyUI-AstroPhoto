@@ -8,7 +8,7 @@ from ..core.errors.catalog import ApplicationErrorCategory, ApplicationErrorCode
 from ..core.errors.details import build_public_error
 from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 
-_CATEGORY_STATUS = {
+HTTP_STATUS_BY_ERROR_CATEGORY = {
     ApplicationErrorCategory.VALIDATION: 422,
     ApplicationErrorCategory.DENIED: 403,
     ApplicationErrorCategory.NOT_FOUND: 404,
@@ -17,7 +17,7 @@ _CATEGORY_STATUS = {
     ApplicationErrorCategory.UNAVAILABLE: 503,
     ApplicationErrorCategory.INTERNAL: 500,
 }
-_STATUS = {
+HTTP_STATUS_BY_ERROR_CODE = {
     ApplicationErrorCode.DATABASE_BUSY: 423,
     ApplicationErrorCode.INSUFFICIENT_DISK_SPACE: 507,
     ApplicationErrorCode.DATABASE_INVALID: 503,
@@ -27,38 +27,76 @@ _STATUS = {
 }
 
 
-def http_status(code: ApplicationErrorCode) -> int:
-    return _STATUS.get(code, _CATEGORY_STATUS[code.public_error_category])
+def map_error_to_http_status(application_error_code: ApplicationErrorCode) -> int:
+    """Map one stable application error code to its HTTP status."""
+    return HTTP_STATUS_BY_ERROR_CODE.get(
+        application_error_code,
+        HTTP_STATUS_BY_ERROR_CATEGORY[application_error_code.public_error_category],
+    )
 
 
-def internal_error(stage: str = "dispatch_handler") -> AstroPhotoError:
-    return AstroPhotoError(ApplicationErrorCode.INTERNAL_ERROR, diagnostic=OperationFailureEvidence(stage, "handler_exception"))
+def build_internal_error(failure_observation_stage: str = "dispatch_handler") -> AstroPhotoError:
+    """Build an internal failure with non-public diagnostic evidence."""
+    return AstroPhotoError(
+        ApplicationErrorCode.INTERNAL_ERROR,
+        diagnostic=OperationFailureEvidence(failure_observation_stage, "handler_exception"),
+    )
 
 
-def request_failure(exc: Exception) -> AstroPhotoError:
-    if isinstance(exc, AstroPhotoError):
-        return exc
-    if isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) == 112):
+def classify_request_failure(operation_failure_error: Exception) -> AstroPhotoError:
+    """Translate one handler exception into a safe application failure.
+
+    Args:
+        operation_failure_error: Exception raised while handling the request.
+
+    Returns:
+        Protocol-safe application failure retaining only approved classifications.
+    """
+    if isinstance(operation_failure_error, AstroPhotoError):
+        return operation_failure_error
+    if isinstance(operation_failure_error, OSError) and (
+        operation_failure_error.errno == errno.ENOSPC or getattr(operation_failure_error, "winerror", None) == 112
+    ):
         return AstroPhotoError(
-            ApplicationErrorCode.INSUFFICIENT_DISK_SPACE, diagnostic=OperationFailureEvidence("write_file", "insufficient_disk_space")
+            ApplicationErrorCode.INSUFFICIENT_DISK_SPACE,
+            diagnostic=OperationFailureEvidence("write_file", "insufficient_disk_space"),
         )
-    return internal_error()
+    return build_internal_error()
 
 
-def error_response(
-    exc: AstroPhotoError,
-    request_id: str,
+def build_error_response(
+    operation_failure_error: AstroPhotoError,
+    request_correlation_id: str,
     *,
-    client_error: web.HTTPClientError | None = None,
-    native: bool = False,
-    public_fields: frozenset[str] = frozenset(),
+    http_client_error: web.HTTPClientError | None = None,
+    is_native_route: bool = False,
+    allowed_public_fields: frozenset[str] = frozenset(),
 ) -> web.Response:
-    status = client_error.status if client_error is not None else http_status(exc.code)
-    error = build_public_error(exc, public_fields)
-    headers = {"Cache-Control": "no-store", "X-Request-ID": request_id}
-    if native:
-        headers["X-AstroPhoto-Error-Code"] = exc.code.value
-        for key, suffix in (("stage", "Stage"), ("reason_code", "Reason")):
-            if isinstance(value := error.get(key), str):
-                headers[f"X-AstroPhoto-Failure-{suffix}"] = value
-    return web.json_response({"error": error, "request_id": request_id}, status=status, headers=headers)
+    """Build one protocol-safe JSON error response and optional native headers.
+
+    Args:
+        operation_failure_error: Application failure whose public fields are exposed.
+        request_correlation_id: Request identifier included in headers and JSON.
+        http_client_error: Optional aiohttp client error supplying the HTTP status.
+        is_native_route: Whether native failure headers should be appended.
+        allowed_public_fields: Input field names permitted in public validation details.
+
+    Returns:
+        JSON response containing only filtered public failure information.
+    """
+    response_status_code = (
+        http_client_error.status if http_client_error is not None else map_error_to_http_status(operation_failure_error.code)
+    )
+    public_error_payload = build_public_error(operation_failure_error, allowed_public_fields)
+    error_response_headers = {"Cache-Control": "no-store", "X-Request-ID": request_correlation_id}
+    if is_native_route:
+        error_response_headers["X-AstroPhoto-Error-Code"] = operation_failure_error.code.value
+        for header_key_name, header_suffix_text in (("stage", "Stage"), ("reason_code", "Reason")):
+            public_header_value = public_error_payload.get(header_key_name)
+            if isinstance(public_header_value, str):
+                error_response_headers[f"X-AstroPhoto-Failure-{header_suffix_text}"] = public_header_value
+    return web.json_response(
+        {"error": public_error_payload, "request_id": request_correlation_id},
+        status=response_status_code,
+        headers=error_response_headers,
+    )

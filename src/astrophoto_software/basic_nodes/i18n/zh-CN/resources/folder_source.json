@@ -1,0 +1,15 @@
+{
+  "title": "导入文件夹",
+  "description": "读取本地文件夹或素材库序列。",
+  "inputs": {},
+  "outputs": {
+    "folder_path": "目录路径"
+  },
+  "parameters": {
+    "source": {
+      "label": "文件夹",
+      "summary": "文件夹",
+      "description": "文件夹"
+    }
+  }
+}

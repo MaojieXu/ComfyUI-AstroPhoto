@@ -12,11 +12,11 @@ import pytest
 from astropy.io import fits
 from filelock import FileLock
 
-from astrophoto.app import Application
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import load_runtime_settings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError, StartupConfigurationError
-from astrophoto.mcp.lifecycle import Listener
+from astrophoto.mcp.lifecycle import McpListenerController
 from astrophoto.schemas.environment import EnvironmentPatch
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput, RetryImportInput
 from astrophoto.services.environment import diagnostics
@@ -65,15 +65,15 @@ def test_environment_restart_and_restore(tmp_path):
                 environment_settings_service.runtime_settings_manager.get_runtime_settings().data_home
                 == [tmp_path / ".astrophoto", alternate_library_root, tmp_path / ".astrophoto"][startup_attempt_index]
             )
-            configured_host_application = Application(
+            configured_host_application = AstroPhotoApplication(
                 environment_settings_service.runtime_settings_manager.get_runtime_settings(),
-                trusted_local=True,
-                environment=environment_settings_service,
+                is_trusted_local_host=True,
+                environment_settings_service=environment_settings_service,
             )
-            await configured_host_application.start()
+            await configured_host_application.start_application_lifecycle()
             try:
-                assert configured_host_application.storage.library_lifecycle_status == "ready"
-                observed_library_ids.append(configured_host_application.storage.library_instance_identifier)
+                assert configured_host_application.library_storage_manager.library_lifecycle_status == "ready"
+                observed_library_ids.append(configured_host_application.library_storage_manager.library_instance_identifier)
                 if startup_attempt_index < 2:
                     replacement_field_values = (
                         {"data_home": str(alternate_library_root), "mcp_port": 9000}
@@ -84,11 +84,11 @@ def test_environment_restart_and_restore(tmp_path):
                         EnvironmentPatch(expected_revision=startup_attempt_index, changes=replacement_field_values)
                     )
                     assert set(environment_save_result.restart_required) == set(replacement_field_values)
-                    assert environment_save_result.effective.data_home == str(configured_host_application.settings.data_home)
+                    assert environment_save_result.effective.data_home == str(configured_host_application.effective_runtime_settings.data_home)
                     if not startup_attempt_index:
                         assert not alternate_library_root.exists()
             finally:
-                await configured_host_application.close()
+                await configured_host_application.close_application_lifecycle()
         assert observed_library_ids[0] == observed_library_ids[2] != observed_library_ids[1]
 
     asyncio.run(run_environment_scenario())
@@ -104,18 +104,18 @@ def test_environment_busy_library_can_be_replaced(tmp_path):
     async def run_environment_scenario():
         """Reset a busy library selection without opening the database."""
         active_environment_service = EnvironmentSettingsService(8188)
-        configured_host_application = Application(
+        configured_host_application = AstroPhotoApplication(
             active_environment_service.runtime_settings_manager.get_runtime_settings(),
-            trusted_local=True,
-            environment=active_environment_service,
+            is_trusted_local_host=True,
+            environment_settings_service=active_environment_service,
         )
-        await configured_host_application.start()
+        await configured_host_application.start_application_lifecycle()
         try:
-            assert configured_host_application.storage.library_lifecycle_status == "unavailable"
+            assert configured_host_application.library_storage_manager.library_lifecycle_status == "unavailable"
             assert not active_environment_service.read_environment_details(None).storage["can_open"]
             active_environment_service.save_environment_preferences(EnvironmentPatch(expected_revision=1, changes={"data_home": None}))
         finally:
-            await configured_host_application.close()
+            await configured_host_application.close_application_lifecycle()
 
     with FileLock(str(settings_home_root) + ".lock"):
         asyncio.run(run_environment_scenario())
@@ -188,16 +188,17 @@ def test_environment_reserved_and_busy_port(tmp_path, monkeypatch):
             EnvironmentPatch(expected_revision=0, changes={"mcp_port": occupied_listener_port})
         )
         restored_preference_state = EnvironmentSettingsService(8188)
-        local_mcp_listener = Listener(
-            trusted_local=True, port=restored_preference_state.runtime_settings_manager.startup_preference_values.mcp_port
+        local_mcp_listener = McpListenerController(
+            is_trusted_local=True,
+            configured_listener_port=(restored_preference_state.runtime_settings_manager.startup_preference_values.mcp_port),
         )
         try:
-            await local_mcp_listener.retry()
-            assert local_mcp_listener.summary().reason_code == "port_in_use"
+            await local_mcp_listener.retry_listener_startup()
+            assert local_mcp_listener.read_listener_summary().reason_code == "port_in_use"
             restored_preference_state.save_environment_preferences(EnvironmentPatch(expected_revision=1, changes={"mcp_port": None}))
             assert restored_preference_state.build_environment_snapshot().effective.mcp_port == occupied_listener_port
         finally:
-            await local_mcp_listener.close()
+            await local_mcp_listener.close_listener_controller()
 
     with socket.socket() as occupied_port_socket:
         occupied_port_socket.bind(("127.0.0.1", 0))
@@ -214,22 +215,22 @@ def test_environment_details_reports_disk_capacity_and_database_transaction(tmp_
         lambda preference_file_path: SimpleNamespace(total=4096, free=1024),
     )
     environment_settings_service = EnvironmentSettingsService(8188)
-    configured_host_application = Application(
+    configured_host_application = AstroPhotoApplication(
         environment_settings_service.runtime_settings_manager.get_runtime_settings(),
-        trusted_local=True,
-        environment=environment_settings_service,
+        is_trusted_local_host=True,
+        environment_settings_service=environment_settings_service,
     )
 
     async def run_environment_scenario():
         """Read the environment at the service boundary and capture transaction access."""
-        await configured_host_application.start()
+        await configured_host_application.start_application_lifecycle()
         try:
-            with configured_host_application.storage.acquire_library_service_binding() as active_library_binding:
+            with configured_host_application.library_storage_manager.acquire_library_service_binding() as active_library_binding:
                 environment_details_result = environment_settings_service.read_environment_details(
                     active_library_binding.active_library_services.library_media_runtime
                 )
         finally:
-            await configured_host_application.close()
+            await configured_host_application.close_application_lifecycle()
         return environment_details_result
 
     environment_details_result = asyncio.run(run_environment_scenario())

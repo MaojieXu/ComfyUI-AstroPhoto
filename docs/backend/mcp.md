@@ -16,7 +16,7 @@
 
 仅绑定数字回环，拒绝代理转发头、重复 Host 或 Origin、错误端口及其他来源。允许缺省 Origin，提供时须匹配本实例。仅 HTTP 默认端口 80 接受省略端口的等价写法。
 
-宿主直接启动时先运行应用回调，再绑定 HTTP 端口。宿主适配层会预留与 MCP 地址重叠的 HTTP 端口；冲突或独占预绑定失败时报告 PORT_IN_USE，不寻找替代端口。只有本控制器完成启动后才发布 URL。非 running 时 url 为 null、recent_clients 为空。失败可手动重试原配置，工作台应重读详情。停止优先于迟到的启动结果。
+宿主直接启动时先运行应用回调，再绑定 HTTP 端口。宿主适配层会预留与 MCP 地址重叠的 HTTP 端口。MCP 监听 socket 在 Windows 保持独占，非 Windows 使用平台安全行为；冲突或预绑定失败时报告 PORT_IN_USE，不寻找替代端口。只有本控制器完成启动后才发布 URL。非 running 时 url 为 null、recent_clients 为空。失败可手动重试原配置，工作台应重读详情。停止优先于迟到的启动结果。
 
 嵌入式 Server 不接管主线程信号。由外层管理 FastMCP lifespan，避免 Uvicorn 重复进入。serve 边界单独隔离启动时的 SystemExit。连接重置时遵守有界优雅关闭，避免在外层再次无限等待，资源排空见[应用生命周期](runtime.md#取消与关闭)。
 
@@ -36,7 +36,7 @@ Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固�
 
 `node_preview.compare_parameters` 通过 `call_tool` 一次提交 1～10 组 `variants`，例如 `[{"targetbg":0.15},{"targetbg":0.35,"linked":false}]`。先用 `get_node` 确认目标，传入 `canvas_id`、`node_id`，多页面时带 `client_id`。需要有效预览，缺失时先 `refresh_preview`。可用 `expected_generation` 固定基准。
 
-每组独立覆盖当前结果的参数，整批校验后串行调用节点的 IMAGE 后端。每次都从同一上游全分辨率输入开始。相同参数复用已渲染的面板。默认不加显示拉伸，单格长边默认 512，范围 128～1024。上限控制单次计算量和拼图内存。返回一张 PNG8，依次为上游原图、当前输出、编号候选，`data.panels` 给出位置和参数。候选不发布、不写画布。错误参数返回从 1 开始的组号及字段。结果代次变化时放弃整张图，重新读取当前节点后再试。
+每组独立覆盖当前结果的参数，整批校验后串行调用节点的 IMAGE 后端。每次都从同一上游全分辨率输入开始。相同参数复用已渲染的面板。默认不加显示拉伸，单格长边默认 512，范围 128～1024。上限控制单次计算量和拼图内存。返回一张 PNG8，依次为上游原图、当前输出、编号候选，`data.panels` 给出位置和参数。候选不发布、不写画布。错误参数返回从 1 开始的组号及字段。结果代次、软件或程序、输出发生变化时放弃整张图并返回 `PREVIEW_STALE`，应重新读取当前节点后再试；缓存或 I/O 不可用返回 `PREVIEW_UNAVAILABLE`。
 
 ### 复用边界
 
@@ -47,9 +47,9 @@ Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固�
 
 ### 公开入口
 
-[PublicTool](../../src/astrophoto/mcp/discovery.py) 统一提供四个公开名称，保留名检查和调用白名单从中派生。业务操作加入 Catalog，不能直接注册到 FastMCP。工作线程通过 `run_blocking_work(..., worker_event_source="mcp")` 执行。
+[PublicToolKind](../../src/astrophoto/mcp/discovery.py) 统一声明四个公开工具名称，保留名检查和调用白名单从中派生；[PublicToolEntry](../../src/astrophoto/mcp/entrypoints.py) 负责单个公开工具的调用与错误封装。业务操作加入 PublicOperationCatalog，不能直接注册到 FastMCP。工作线程通过 `run_blocking_work(..., worker_event_source="mcp")` 执行。
 
-显式返回 [CommittedWriteReceipt](../../src/astrophoto/core/receipts.py) 的操作，提交后输出模型校验或 JSON 投影失败时返回 `WRITE_UNCONFIRMED`，附 `serialize_response / receipt_invalid` 和经筛选的回读标识。普通输出失败返回 `INTERNAL_ERROR`。此保护限于应用投影，不能保证客户端收到网络响应。
+显式返回 [CommittedWriteReceipt](../../src/astrophoto/core/receipts.py) 的操作，提交后输出模型校验或 JSON 投影失败时返回 `WRITE_UNCONFIRMED`，附 `serialize_response / receipt_invalid` 和经筛选的回读标识。普通输出或未预期异常返回 `INTERNAL_ERROR`，只公开受控错误码、消息、请求编号及筛选后的 `stage`、`reason_code`，不透传原始异常、参数、路径或堆栈。此保护限于应用投影，不能保证客户端收到网络响应。
 
 正式包只公开[四个入口](../../src/astrophoto/mcp/entrypoints.py)。普通客户端首次连接按以下顺序验证。
 
@@ -60,13 +60,15 @@ Auto Stretch 也可用 `search` 替代 `variants`。第一轮传 `{}`，以固�
 
 names 省略或 null 表示摘要。空列表、重复名、空白名或未指定名称却请求输出均返回 INVALID_REQUEST。可见分类内只要含未知、跨分类或隐藏名称，整批返回 UNKNOWN_TOOL，不透露哪一项不可见。include_output 默认为 false。
 
-[Catalog](../../src/astrophoto/mcp/discovery.py) 从同一声明生成可见目录和参数校验。隐藏列表不能防止按名调用，因此具体业务不直接注册到公开工具表。执行时重新检查可见性、权限和实际存储。HTTP 和 MCP 共享服务，MCP 不伪造 HTTP 身份头。
+`call_tool` 的 `arguments` 按公开 Schema 严格校验：分页 `limit` 与游标 `after` 只接受 JSON 整数，`kind`、`view` 等只接受声明枚举值；字符串数字、越界值和未知枚举返回 `INVALID_REQUEST`。HTTP 查询串的十进制解析只存在于 HTTP 适配模型，不作用于 MCP arguments。
+
+[PublicOperationCatalog](../../src/astrophoto/mcp/discovery.py) 从同一声明生成可见目录和参数校验。隐藏列表不能防止按名调用，因此具体业务不直接注册到公开工具表。执行时重新检查可见性、权限和实际存储。HTTP 和 MCP 共享服务，MCP 不伪造 HTTP 身份头。
 
 协议错误交给 SDK。工具失败检查 is_error 和 request_id。未知或不可见名称统一 UNKNOWN_TOOL，未知分类 UNKNOWN_CATEGORY，输入问题 INVALID_REQUEST。提交结果不确定时只使用公开的回读引用，禁止自动重放。不要记录原始参数或任意工具名。
 
 公共入口在分派前用 `bind_log_context` 绑定本次 `request_id`，贯穿工作线程、失败响应与日志。并发调用各自隔离，取消或返回后恢复父上下文。无需复制 HTTP 关联号。
 
-[恢复提示](../../src/astrophoto/mcp/recovery.py) 根据公开事实生成简短英文指引。只引用已声明操作和字段。重名用对应列表的 `exact_name` 和 `status=all` 查证；版本冲突先读最新记录，受保护的组合另存；删除确认失效须重新预检。区分提交未知与已提交但回执不可用，两者都回原库核对，不自动重放。
+[恢复提示](../../src/astrophoto/mcp/recovery.py) 根据公开事实生成简短英文指引。只引用已声明操作和字段。重名、名称未找到或角色不符时用对应列表的 `exact_name` 和 `status=all` 查证；版本冲突先读最新记录，受保护的组合另存；删除确认失效须重新预检。区分提交未知与已提交但回执不可用，两者都回原库核对，不自动重放。
 
 ## MCP Tool 设计规范
 
@@ -151,7 +153,7 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 ## 设备操作
 
-设备与组合各自在当前库使用正整数 ID。六个只读操作（两类资源的 get、usage、deletion_impact）在 arguments 里传 `id` 或 `name`，严格二选一。名称精确匹配当前档案，包含停用记录，不按型号、成员或子串推断。找不到返回 RESOURCE_NOT_FOUND。列表的 exact_name 仍受 status 筛选。已经选定的目标沿用 ID，避免名称被复用后指向不同记录。
+设备与组合各自在当前库使用正整数 ID。六个只读操作（两类资源的 get、usage、deletion_impact）在 arguments 里传 `id` 或 `name`，严格二选一。名称精确匹配当前档案，包含停用记录，不按型号、成员或子串推断。设备或组合名称未找到，或设备角色与所用字段不符时，返回 `INVALID_REQUEST`；只公开安全的 `field`、受控原因和恢复提示，不回显用户原值或候选。按整数 ID 读取不存在记录仍返回 `RESOURCE_NOT_FOUND`。列表的 `exact_name` 仍受 `status` 筛选。已经选定的目标沿用 ID，避免名称被复用后指向不同记录。
 
 ```json
 {"name":"equipment_get","arguments":{"name":"深空主机"}}
@@ -179,33 +181,33 @@ names 省略或 null 表示摘要。空列表、重复名、空白名或未指�
 
 ### 注册与启动
 
-1. [宿主扩展](../../src/astrophoto/host/extension.py) 传递绑定当前 Application 的目录工厂。[Listener](../../src/astrophoto/mcp/lifecycle.py) 在监听启动时调用工厂。测试可注入替代工厂，禁止与正式目录自动合并。
-2. [registry.py](../../src/astrophoto/mcp/registry.py) 的 `build_catalog(app)` 在函数内显式导入 equipment 并调用 assemble。显式替代服务不加载正式领域。目录声明失败时 MCP 报 `startup_failed`，释放端口，HTTP 和存储独立运行，重试重新装配。
+1. [宿主扩展](../../src/astrophoto/host/extension.py) 传递绑定当前 AstroPhotoApplication 的目录工厂。[McpListenerController](../../src/astrophoto/mcp/lifecycle.py) 在监听启动时调用工厂。测试可注入替代工厂，禁止与正式目录自动合并。
+2. [registry.py](../../src/astrophoto/mcp/registry.py) 的 `build_operation_catalog(app)` 在函数内显式导入 equipment 并调用 `build_domain_catalog`。显式替代服务不加载正式领域。目录声明失败时 MCP 报 `startup_failed`，释放端口，HTTP 和存储独立运行，重试重新装配。
 3. [discovery.py](../../src/astrophoto/mcp/discovery.py) 验证全局操作名、分类、保留名，按请求生成模型 Schema。操作名直接索引，按声明顺序发现。构造时不执行操作、不取存储租约。每次查询重算可见性，当前不缓存 Schema 或权限结果。
 4. [entrypoints.py](../../src/astrophoto/mcp/entrypoints.py) 注册四个公共入口，处理外层参数与 ToolResult。[server.py](../../src/astrophoto/mcp/server.py) 负责网络装配。增加业务操作不改这两处。
 
 ### 增加一个操作
 
-- 在 [operations/](../../src/astrophoto/mcp/operations/) 选择对应领域，首次接入领域才新增模块，并在 `build_catalog` 的领域元组中登记一次。模块满足 Domain 的结构约定，无需继承。不要扫描目录或靠操作名前缀推断分类。
-- 模块声明 `CATEGORY`、`DESCRIPTION` 和 `operations(app)`。分类键稳定且唯一，描述说明用户能完成的任务。操作名全局唯一，推荐英文小写下划线，使用有辨识度的资源和动作名称。
-- `operations(app)` 返回 Operation 序列，逐项显式使用关键字。以下为声明片段，字段模型和处理函数由实际业务提供，并非已注册接口。
+- 在 [operations/](../../src/astrophoto/mcp/operations/) 选择对应领域，首次接入领域才新增模块，并在 `build_operation_catalog` 的领域元组中登记一次。模块满足 OperationDomainProvider 的结构约定，无需继承。不要扫描目录或靠操作名前缀推断分类。
+- 模块声明 `OPERATION_CATEGORY_NAME`、`OPERATION_DESCRIPTION_TEXT` 和 `build_domain_operations(app)`。分类键稳定且唯一，描述说明用户能完成的任务。操作名全局唯一，推荐英文小写下划线，使用有辨识度的资源和动作名称。
+- `build_domain_operations(app)` 返回 PublicOperationDefinition 序列，逐项显式使用关键字。以下为声明片段，字段模型和处理函数由实际业务提供，并非已注册接口。
 
 ```python
-Operation(
-    name="item_get",
-    category=CATEGORY,
-    description="Read an item by ID.",
-    parameters=GetItemInput,
-    output=ItemOutput,
-    execute=get_item,
-    read_only=True,
-    visible=is_visible,
-    allowed=can_read,
+PublicOperationDefinition(
+    public_operation_name="item_get",
+    operation_category_name=OPERATION_CATEGORY_NAME,
+    operation_description_text="Read an item by ID.",
+    operation_input_model=GetItemInput,
+    operation_output_model=ItemOutput,
+    operation_execution_callback=get_item,
+    is_read_only=True,
+    operation_visibility_predicate=is_visible,
+    operation_allowed_predicate=can_read,
 )
 ```
 
-- `parameters` 与 `output` 复用共享 InputModel 和 OutputModel。字段直接放在 arguments 内。无参用 Empty。执行函数只做适配，需要存储时在函数内通过 `with app.storage.acquire_library_service_binding() as binding` 调用 `binding.active_library_services`。业务事务和回读依据见[功能接入流程](development.md)。
-- `visible` 决定是否披露。全部操作不可见时不返回分类。未找到或不可见返回 UNKNOWN_TOOL。仍可见但 `allowed` 为假时拒绝调用。read_only 仅向客户端提示，不能代替授权或 Service 对最新业务状态的检查。
+- `operation_input_model` 与 `operation_output_model` 复用共享 InputModel 和 OutputModel。字段直接放在 arguments 内。无参用 Empty。执行函数只做适配，需要存储时在函数内通过 `with app.storage.acquire_library_service_binding() as binding` 调用 `binding.active_library_services`。业务事务和回读依据见[功能接入流程](development.md)。
+- `operation_visibility_predicate` 决定是否披露。全部操作不可见时不返回分类。未找到或不可见返回 UNKNOWN_TOOL。仍可见但 `operation_allowed_predicate` 为假时拒绝调用。`is_read_only` 仅向客户端提示，不能代替授权或 Service 对最新业务状态的检查。
 
 ### 测试归属
 
@@ -215,9 +217,9 @@ Operation(
 
 ## 指南与活动
 
-[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)与[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和两个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
+[服务端](../../src/astrophoto/mcp/server.py)加载[管理指南](../../src/astrophoto/mcp/skills/astrophoto-management/SKILL.md)与[素材指南](../../src/astrophoto/mcp/skills/assets/SKILL.md)，并校验指南名称与正文，其中素材指南正文必须非空。指南缺失或损坏时报告 GUIDE_INVALID，HTTP 保持可用。支持的现代客户端显式启用 SkillsClientExtension 后验证 skills/list 和两个资源 `skill://astrophoto-management/SKILL.md`、`skill://astrophoto-assets/SKILL.md`。经典握手可通过指南和资源读取验证。默认协商的现代协议不一定提供 ping，优先验证工具发现和只读调用。
 
-[ClientActivities](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
+[ClientActivityRegistry](../../src/astrophoto/mcp/activity.py) 在工具调用开始和结束时按客户端声明名称更新内存记录及并发计数。短调用完成后仍可见，active 表示还有调用在途。同名合并只用于展示，不是授权或在线证明。关闭时清空，活动事件提示工作台按运行身份重读详情。字段、上限和过期规则见[最近活动契约](../api/README.md#新版-mcp-最近活动)。
 
 ## 素材操作
 

@@ -1,0 +1,17 @@
+{
+  "title": "Extract File",
+  "description": "Reference one selected file from the input folder.",
+  "inputs": {
+    "folder_path": "Input folder"
+  },
+  "outputs": {
+    "file_path": "Selected file"
+  },
+  "parameters": {
+    "selection": {
+      "label": "Select file",
+      "summary": "Select file",
+      "description": "Select file"
+    }
+  }
+}

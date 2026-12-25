@@ -8,10 +8,19 @@ import sys
 import pytest
 
 
-def launch(pytestconfig, command):
+def launch_powershell_command(pytest_configuration_fixture, powershell_command_text):
+    """Launch one non-interactive PowerShell command for a configuration test.
+
+    Args:
+        pytest_configuration_fixture: Pytest configuration object supplying the root path.
+        powershell_command_text: PowerShell command text executed in a child shell.
+
+    Returns:
+        Completed process result containing captured output and return code.
+    """
     return subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-        cwd=pytestconfig.rootpath,
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", powershell_command_text],
+        cwd=pytest_configuration_fixture.rootpath,
         env={**os.environ, "TEST_PYTHON": sys.executable},
         capture_output=True,
         timeout=30,
@@ -20,16 +29,19 @@ def launch(pytestconfig, command):
 
 def test_mcp_port_priority(pytestconfig, tmp_path, monkeypatch):
     """Resolve the effective port without promoting the saved preference to an override."""
-    launcher = tmp_path / "scripts/start_astrophoto_dev_host.ps1"
-    launcher.parent.mkdir()
-    shutil.copyfile(pytestconfig.rootpath / "scripts" / launcher.name, launcher)
+    dev_host_launcher_path = tmp_path / "scripts/start_astrophoto_dev_host.ps1"
+    dev_host_launcher_path.parent.mkdir()
+    shutil.copyfile(
+        pytestconfig.rootpath / "scripts" / dev_host_launcher_path.name,
+        dev_host_launcher_path,
+    )
     (tmp_path / "src").mkdir()
-    home = tmp_path / ".artifact/dev-home/.astrophoto"
-    home.mkdir(parents=True)
+    isolated_data_home = tmp_path / ".artifact/dev-home/.astrophoto"
+    isolated_data_home.mkdir(parents=True)
     monkeypatch.setenv("PYTHONPATH", str(pytestconfig.rootpath / "src"))
-    monkeypatch.setenv("TEST_LAUNCHER", str(launcher))
-    monkeypatch.setenv("TEST_PREFS", str(home / "preferences.toml"))
-    result = launch(
+    monkeypatch.setenv("TEST_LAUNCHER", str(dev_host_launcher_path))
+    monkeypatch.setenv("TEST_PREFS", str(isolated_data_home / "preferences.toml"))
+    subprocess_launch_result = launch_powershell_command(
         pytestconfig,
         r"""
         $ErrorActionPreference = 'Stop'
@@ -55,16 +67,21 @@ def test_mcp_port_priority(pytestconfig, tmp_path, monkeypatch):
         if ($env:ASTROPHOTO_MCP_PORT -ne '18765' -or $env:ASTROPHOTO_DATA_HOME -ne 'original') { throw 'Environment changed' }
         """,
     )
-    assert result.returncode == 0, result.stderr
-    for port, override in ((8765, ""), (18764, ""), (18765, "18765"), (18766, "18766")):
-        assert f"Port {port} override=[{override}]".encode() in result.stdout
+    assert subprocess_launch_result.returncode == 0, subprocess_launch_result.stderr
+    for expected_port_number, expected_override_text in (
+        (8765, ""),
+        (18764, ""),
+        (18765, "18765"),
+        (18766, "18766"),
+    ):
+        assert f"Port {expected_port_number} override=[{expected_override_text}]".encode() in subprocess_launch_result.stdout
 
 
-@pytest.mark.parametrize("scenario", ["reuse", "partial", "split", "foreign"])
-def test_launcher_ownership(pytestconfig, scenario):
-    result = launch(
+@pytest.mark.parametrize("ownership_scenario_name", ["reuse", "partial", "split", "foreign"])
+def test_launcher_ownership_reuse_and_conflict(pytestconfig, ownership_scenario_name):
+    subprocess_launch_result = launch_powershell_command(
         pytestconfig,
-        f"$scenario = '{scenario}'\n"
+        f"$scenario = '{ownership_scenario_name}'\n"
         + r"""
         $ErrorActionPreference = 'Stop'
         function Start-Process { throw 'Unexpected launch' }
@@ -90,9 +107,10 @@ def test_launcher_ownership(pytestconfig, scenario):
         & ./scripts/start_astrophoto_dev_host.ps1 -Python $env:TEST_PYTHON -HostRoot $PWD.Path -McpPort 8765
         """,
     )
-    if scenario == "reuse":
-        assert result.returncode == 0, result.stderr
-        assert b"ComfyUI reused PID 11" in result.stdout and b"Vite reused PID 22" in result.stdout
+    if ownership_scenario_name == "reuse":
+        assert subprocess_launch_result.returncode == 0, subprocess_launch_result.stderr
+        assert b"ComfyUI reused PID 11" in subprocess_launch_result.stdout and b"Vite reused PID 22" in subprocess_launch_result.stdout
     else:
-        assert result.returncode != 0
-        assert (b"Unexpected storage" if scenario == "foreign" else b"Port conflict") in result.stderr
+        assert subprocess_launch_result.returncode != 0
+        expected_error_text = b"Unexpected storage" if ownership_scenario_name == "foreign" else b"Port conflict"
+        assert expected_error_text in subprocess_launch_result.stderr

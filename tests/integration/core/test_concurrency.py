@@ -43,7 +43,7 @@ class QueueObservingExecutor(ThreadPoolExecutor):
     """Signal when a single-worker executor queues its second submission."""
 
     def __init__(self, queue_observed_event: asyncio.Event):
-        """Keep the first worker busy until the second submission is observed.
+        """Initialize an executor that signals after its second submission is queued.
 
         Args:
             queue_observed_event: Signal set when the executor queues its second submission.

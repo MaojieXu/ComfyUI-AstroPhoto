@@ -1,0 +1,18 @@
+{
+  "title": "Crop",
+  "description": "Keep the selected rectangle or the full image if no area is selected.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "area": {
+      "label": "Crop Area",
+      "summary": "Area to keep. Empty keeps the full image.",
+      "description": "Area to keep. Empty keeps the full image."
+    }
+  },
+  "category": "Geometry"
+}

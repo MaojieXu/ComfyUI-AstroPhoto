@@ -6,7 +6,7 @@ from sqlalchemy import select
 from tests.support.media import create_two_frame_sequence
 
 from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord, MediaAssetRecord
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 from astrophoto.schemas.assets import DeleteInput
 from astrophoto.services.media.frame_deletion import delete_managed_frame, read_frame_deletion_impact
 from astrophoto.services.media.receipts import read_operation_detail
@@ -32,7 +32,7 @@ def _create_derived_result_reference(database_transaction_manager, source_asset_
             asset_media_type="image",
             media_asset_origin="imported",
             media_asset_name=media_asset_name,
-            asset_name_key=name_key(media_asset_name),
+            asset_name_key=normalize_search_name_key(media_asset_name),
             asset_frame_type="light",
             media_asset_role="capture",
             is_asset_calibrated=False,

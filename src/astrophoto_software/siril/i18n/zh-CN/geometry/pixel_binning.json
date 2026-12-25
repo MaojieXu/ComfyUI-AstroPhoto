@@ -1,0 +1,23 @@
+{
+  "title": "像素合并",
+  "description": "使用 Siril 对正方形像素块求平均或求和；图像宽和高都必须能被合并倍率整除。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "coefficient": {
+      "label": "合并倍率",
+      "summary": "沿两个轴应用的整数倍率；每个合并块包含该倍率平方个像素。",
+      "description": "沿两个轴应用的整数倍率；每个合并块包含该倍率平方个像素。"
+    },
+    "sum": {
+      "label": "像素求和",
+      "summary": "对每个合并块内的像素求和，而不是求平均。",
+      "description": "对每个合并块内的像素求和，而不是求平均。"
+    }
+  },
+  "category": "几何处理"
+}

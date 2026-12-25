@@ -11,25 +11,30 @@ from scripts import ci_tests, release
 
 
 @pytest.fixture
-def project(tmp_path, monkeypatch):
-    """Create a small git checkout without depending on shipped Software."""
-    root = tmp_path / "project"
-    root.mkdir()
-    required = {
+def delivery_project_root(tmp_path, monkeypatch):
+    """Create a small git checkout without depending on shipped Software.
+
+    Args:
+        tmp_path: Temporary directory hosting the synthetic repository.
+        monkeypatch: Fixture used to patch release package metadata.
+    """
+    project_root_path = tmp_path / "project"
+    project_root_path.mkdir()
+    project_required_record_values = {
         "__init__.py",
         "pyproject.toml",
         "requirements.txt",
         "locales/en/main.json",
         "src/astrophoto/__init__.py",
     }
-    monkeypatch.setattr(release, "REQUIRED_FILES", required)
-    config = {
+    monkeypatch.setattr(release, "REQUIRED_FILES", project_required_record_values)
+    runtime_configuration_mapping = {
         "project": {"name": "sample", "version": "1.2.3", "dependencies": ["sample-lib==1.0"]},
         "tool": {"comfy": {"includes": ["locales"]}},
     }
-    (root / "pyproject.toml").write_text(tomli_w.dumps(config), encoding="utf-8", newline="\n")
-    (root / "requirements.txt").write_text("sample-lib==1.0\n", encoding="utf-8", newline="\n")
-    files = {
+    (project_root_path / "pyproject.toml").write_text(tomli_w.dumps(runtime_configuration_mapping), encoding="utf-8", newline="\n")
+    (project_root_path / "requirements.txt").write_text("sample-lib==1.0\n", encoding="utf-8", newline="\n")
+    managed_file_records = {
         "__init__.py": '"""Sample entry point."""\n',
         "locales/en/main.json": '{"title": "Sample"}\n',
         "src/astrophoto/__init__.py": '"""Sample runtime."""\n',
@@ -43,48 +48,56 @@ def project(tmp_path, monkeypatch):
         "src/astrophoto_software/image_demo.py": "DEMO = True\n",
         "tests/test_public.py": "TEST = True\n",
     }
-    for name, content in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8", newline="\n")
-    (root / ".comfyignore").write_text(
+    for descriptive_name_text, payload_content_bytes in managed_file_records.items():
+        artifact_file_path = project_root_path / descriptive_name_text
+        artifact_file_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact_file_path.write_text(payload_content_bytes, encoding="utf-8", newline="\n")
+    (project_root_path / ".comfyignore").write_text(
         ".comfyignore\n.git/\ntests/\ndocs/\nsrc/astrophoto_software/image_demo.py\n",
         encoding="utf-8",
         newline="\n",
     )
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    return root
+    subprocess.run(["git", "init", "-q"], cwd=project_root_path, check=True)
+    return project_root_path
 
 
-def _write_registry(
-    root: Path,
-    path: Path,
-    names: list[str],
+def write_registry_archive(
+    project_root_path: Path,
+    artifact_file_path: Path,
+    descriptive_name_values: list[str],
     *,
-    replacements: dict[str, bytes] | None = None,
-    extra: list[tuple[str, bytes]] | None = None,
+    declared_registry_replacements: dict[str, bytes] | None = None,
+    extra_registry_entry_records: list[tuple[str, bytes]] | None = None,
 ) -> Path:
-    """Write a registry archive fixture with controlled contents."""
-    replacements = replacements or {}
-    config = release.metadata(root)
-    with zipfile.ZipFile(path, "w") as archive:
-        for name in names:
-            content = replacements.get(name)
-            if content is None:
-                content = (root / name).read_bytes()
-                if name == "pyproject.toml":
-                    content = tomli_w.dumps({"project": config["project"], "tool": {"comfy": config["tool"]["comfy"]}}).encode("utf-8")
-            archive.writestr(name, content)
-        for name, content in extra or []:
-            archive.writestr(name, content)
-    return path
+    """Write a registry archive fixture with controlled contents.
+
+    Args:
+        project_root_path: Synthetic source repository root.
+        artifact_file_path: Destination registry archive path.
+        descriptive_name_values: Entry names written into the archive.
+        declared_registry_replacements: Optional content overrides by entry name.
+        extra_registry_entry_records: Additional explicit entry names and contents.
+    """
+    declared_registry_replacements = declared_registry_replacements or {}
+    runtime_configuration_mapping = release.metadata(project_root_path)
+    with zipfile.ZipFile(artifact_file_path, "w") as registry_archive_record:
+        for descriptive_name_text in descriptive_name_values:
+            payload_content_bytes = declared_registry_replacements.get(descriptive_name_text)
+            if payload_content_bytes is None:
+                payload_content_bytes = (project_root_path / descriptive_name_text).read_bytes()
+                if descriptive_name_text == "pyproject.toml":
+                    payload_content_bytes = tomli_w.dumps({"project": runtime_configuration_mapping["project"], "tool": {"comfy": runtime_configuration_mapping["tool"]["comfy"]}}).encode("utf-8")
+            registry_archive_record.writestr(descriptive_name_text, payload_content_bytes)
+        for descriptive_name_text, payload_content_bytes in extra_registry_entry_records or []:
+            registry_archive_record.writestr(descriptive_name_text, payload_content_bytes)
+    return artifact_file_path
 
 
-def test_registry_build_packages_runtime_software_and_i18n_resources(project, tmp_path):
-    archive_path = release.build_registry(tmp_path / "registry.zip", root=project)
+def test_registry_build_packages_runtime_software_and_i18n_resources(delivery_project_root, tmp_path):
+    i18n_resources_archive_path = release.build_registry(tmp_path / "registry.zip", root=delivery_project_root)
 
-    with zipfile.ZipFile(archive_path) as archive:
-        names = set(archive.namelist())
+    with zipfile.ZipFile(i18n_resources_archive_path) as i18n_resources_archive:
+        descriptive_name_values = set(i18n_resources_archive.namelist())
 
     assert {
         "__init__.py",
@@ -95,7 +108,7 @@ def test_registry_build_packages_runtime_software_and_i18n_resources(project, tm
         "src/astrophoto_software/example/__init__.py",
         "src/astrophoto_software/example/nodes/example.py",
         "src/astrophoto_software/example/i18n/en/example.json",
-    } <= names
+    } <= descriptive_name_values
     assert (
         not {
             ".comfyignore",
@@ -104,51 +117,51 @@ def test_registry_build_packages_runtime_software_and_i18n_resources(project, tm
             "src/astrophoto_software/example/docs/manual.md",
             "src/astrophoto_software/image_demo.py",
         }
-        & names
+        & descriptive_name_values
     )
 
 
 @pytest.mark.parametrize(
-    "filtered",
+    "runtime_file_filtered",
     [
         "src/astrophoto/core/i18n/en/errors.json",
         "src/astrophoto/runtime.py",
         "src/astrophoto_software/example/i18n/en/example.json",
     ],
 )
-def test_filter_false_exclusion_reports_pack001_for_runtime_file(project, tmp_path, filtered):
-    with (project / ".comfyignore").open("a", encoding="utf-8", newline="\n") as ignore:
-        ignore.write(filtered + "\n")
-    assert filtered not in release.registry_files(project)
+def test_filter_false_exclusion_reports_pack001_for_runtime_file(delivery_project_root, tmp_path, runtime_file_filtered):
+    with (delivery_project_root / ".comfyignore").open("a", encoding="utf-8", newline="\n") as runtime_file_ignore:
+        runtime_file_ignore.write(runtime_file_filtered + "\n")
+    assert runtime_file_filtered not in release.registry_files(delivery_project_root)
 
-    with pytest.raises(ValueError) as error:
-        release.build_registry(tmp_path / "filtered.zip", root=project)
+    with pytest.raises(ValueError) as raised_error_value:
+        release.build_registry(tmp_path / "filtered.zip", root=delivery_project_root)
 
-    assert "PACK001" in str(error.value)
-    assert filtered in str(error.value)
+    assert "PACK001" in str(raised_error_value.value)
+    assert runtime_file_filtered in str(raised_error_value.value)
 
 
 @pytest.mark.parametrize(
-    "missing",
+    "missing_record_value",
     [
         "locales/en/main.json",
         "src/astrophoto_software/example/nodes/example.py",
     ],
 )
-def test_check_registry_reports_pack001_for_missing_file(project, tmp_path, missing):
-    names = release.registry_files(project)
-    names.remove(missing)
-    archive = _write_registry(project, tmp_path / "missing.zip", names)
+def test_check_registry_reports_pack001_for_missing_file(delivery_project_root, tmp_path, missing_record_value):
+    descriptive_name_values = release.registry_files(delivery_project_root)
+    descriptive_name_values.remove(missing_record_value)
+    missing_file_archive = write_registry_archive(delivery_project_root, tmp_path / "missing.zip", descriptive_name_values)
 
-    with pytest.raises(ValueError) as error:
-        release.check_registry(archive, release.check_versions(project), project)
+    with pytest.raises(ValueError) as raised_error_value:
+        release.check_registry(missing_file_archive, release.check_versions(delivery_project_root), delivery_project_root)
 
-    assert "PACK001" in str(error.value)
-    assert missing in str(error.value)
+    assert "PACK001" in str(raised_error_value.value)
+    assert missing_record_value in str(raised_error_value.value)
 
 
 @pytest.mark.parametrize(
-    "entry",
+    "registry_entry_record",
     [
         "src/astrophoto/core/settings.json",
         "tests/test_public.py",
@@ -160,107 +173,107 @@ def test_check_registry_reports_pack001_for_missing_file(project, tmp_path, miss
         "src/astrophoto/ghost.py",
     ],
 )
-def test_check_registry_reports_pack002_for_out_of_bounds_entry(project, tmp_path, entry):
-    names = release.registry_files(project)
-    source = project / entry
-    content = source.read_bytes() if source.is_file() else b"unexpected\n"
-    archive = _write_registry(project, tmp_path / "unexpected.zip", names, extra=[(entry, content)])
+def test_check_registry_reports_pack002_for_out_of_bounds_entry(delivery_project_root, tmp_path, registry_entry_record):
+    descriptive_name_values = release.registry_files(delivery_project_root)
+    fixture_source_path = delivery_project_root / registry_entry_record
+    payload_content_bytes = fixture_source_path.read_bytes() if fixture_source_path.is_file() else b"unexpected\n"
+    bounds_entry_archive = write_registry_archive(delivery_project_root, tmp_path / "unexpected.zip", descriptive_name_values, extra_registry_entry_records=[(registry_entry_record, payload_content_bytes)])
 
-    with pytest.raises(ValueError) as error:
-        release.check_registry(archive, release.check_versions(project), project)
+    with pytest.raises(ValueError) as raised_error_value:
+        release.check_registry(bounds_entry_archive, release.check_versions(delivery_project_root), delivery_project_root)
 
-    assert "PACK002" in str(error.value)
-    assert entry in str(error.value)
+    assert "PACK002" in str(raised_error_value.value)
+    assert registry_entry_record in str(raised_error_value.value)
 
 
-def test_check_registry_reports_pack002_for_duplicate_and_symlink_entries(project, tmp_path):
-    names = release.registry_files(project)
+def test_check_registry_reports_pack002_for_duplicate_and_symlink_entries(delivery_project_root, tmp_path):
+    descriptive_name_values = release.registry_files(delivery_project_root)
     with pytest.warns(UserWarning, match="Duplicate name"):
-        duplicate = _write_registry(project, tmp_path / "duplicate.zip", [*names, "src/astrophoto/runtime.py"])
-    with pytest.raises(ValueError) as error:
-        release.check_registry(duplicate, release.check_versions(project), project)
-    assert "PACK002" in str(error.value)
-    assert "src/astrophoto/runtime.py" in str(error.value)
+        duplicate_record_value = write_registry_archive(delivery_project_root, tmp_path / "duplicate.zip", [*descriptive_name_values, "src/astrophoto/runtime.py"])
+    with pytest.raises(ValueError) as raised_error_value:
+        release.check_registry(duplicate_record_value, release.check_versions(delivery_project_root), delivery_project_root)
+    assert "PACK002" in str(raised_error_value.value)
+    assert "src/astrophoto/runtime.py" in str(raised_error_value.value)
 
-    symlink = tmp_path / "symlink.zip"
-    config = release.metadata(project)
-    with zipfile.ZipFile(symlink, "w") as archive:
-        for name in names:
-            content = (project / name).read_bytes()
-            if name == "pyproject.toml":
-                content = tomli_w.dumps({"project": config["project"], "tool": {"comfy": config["tool"]["comfy"]}}).encode("utf-8")
-            archive.writestr(name, content)
-        entry = zipfile.ZipInfo("src/astrophoto/link.py")
-        entry.external_attr = (stat.S_IFLNK | 0o777) << 16
-        archive.writestr(entry, "runtime.py")
+    symlink_entries_symlink = tmp_path / "symlink.zip"
+    runtime_configuration_mapping = release.metadata(delivery_project_root)
+    with zipfile.ZipFile(symlink_entries_symlink, "w") as symlink_entries_archive:
+        for descriptive_name_text in descriptive_name_values:
+            payload_content_bytes = (delivery_project_root / descriptive_name_text).read_bytes()
+            if descriptive_name_text == "pyproject.toml":
+                payload_content_bytes = tomli_w.dumps({"project": runtime_configuration_mapping["project"], "tool": {"comfy": runtime_configuration_mapping["tool"]["comfy"]}}).encode("utf-8")
+            symlink_entries_archive.writestr(descriptive_name_text, payload_content_bytes)
+        registry_entry_record = zipfile.ZipInfo("src/astrophoto/link.py")
+        registry_entry_record.external_attr = (stat.S_IFLNK | 0o777) << 16
+        symlink_entries_archive.writestr(registry_entry_record, "runtime.py")
 
-    with pytest.raises(ValueError) as error:
-        release.check_registry(symlink, release.check_versions(project), project)
-    assert "PACK002" in str(error.value)
-    assert "src/astrophoto/link.py" in str(error.value)
+    with pytest.raises(ValueError) as raised_error_value:
+        release.check_registry(symlink_entries_symlink, release.check_versions(delivery_project_root), delivery_project_root)
+    assert "PACK002" in str(raised_error_value.value)
+    assert "src/astrophoto/link.py" in str(raised_error_value.value)
 
 
 @pytest.mark.parametrize(
-    ("target", "content"),
+    ("destination_target_path", "payload_content_bytes"),
     [
         ("src/astrophoto/runtime.py", b"stale\n"),
         ("__init__.py", b""),
     ],
 )
-def test_check_registry_rejects_modified_or_empty_files(project, tmp_path, target, content):
-    archive = _write_registry(
-        project,
+def test_check_registry_rejects_modified_or_empty_files(delivery_project_root, tmp_path, destination_target_path, payload_content_bytes):
+    empty_files_archive = write_registry_archive(
+        delivery_project_root,
         tmp_path / "modified.zip",
-        release.registry_files(project),
-        replacements={target: content},
+        release.registry_files(delivery_project_root),
+        declared_registry_replacements={destination_target_path: payload_content_bytes},
     )
 
-    with pytest.raises(ValueError) as error:
-        release.check_registry(archive, release.check_versions(project), project)
+    with pytest.raises(ValueError) as raised_error_value:
+        release.check_registry(empty_files_archive, release.check_versions(delivery_project_root), delivery_project_root)
 
-    assert "Empty or modified Registry file" in str(error.value)
-    assert target in str(error.value)
+    assert "Empty or modified Registry file" in str(raised_error_value.value)
+    assert destination_target_path in str(raised_error_value.value)
 
 
-def test_check_registry_rejects_metadata_that_drifted_from_source(project, tmp_path):
-    config = release.metadata(project)
-    drifted = {"project": {**config["project"], "dependencies": ["other==2.0"]}, "tool": {"comfy": config["tool"]["comfy"]}}
-    archive = _write_registry(
-        project,
+def test_check_registry_rejects_metadata_that_drifted_from_source(delivery_project_root, tmp_path):
+    runtime_configuration_mapping = release.metadata(delivery_project_root)
+    drifted_source_drifted = {"project": {**runtime_configuration_mapping["project"], "dependencies": ["other==2.0"]}, "tool": {"comfy": runtime_configuration_mapping["tool"]["comfy"]}}
+    drifted_source_archive = write_registry_archive(
+        delivery_project_root,
         tmp_path / "metadata.zip",
-        release.registry_files(project),
-        replacements={
-            "pyproject.toml": tomli_w.dumps(drifted).encode("utf-8"),
+        release.registry_files(delivery_project_root),
+        declared_registry_replacements={
+            "pyproject.toml": tomli_w.dumps(drifted_source_drifted).encode("utf-8"),
             "requirements.txt": b"other==2.0\n",
         },
     )
 
     with pytest.raises(ValueError, match="differs from source metadata"):
-        release.check_registry(archive, release.check_versions(project), project)
+        release.check_registry(drifted_source_archive, release.check_versions(delivery_project_root), delivery_project_root)
 
-    requirements = _write_registry(
-        project,
+    drifted_source_requirements = write_registry_archive(
+        delivery_project_root,
         tmp_path / "requirements.zip",
-        release.registry_files(project),
-        replacements={"requirements.txt": b"other==2.0\n"},
+        release.registry_files(delivery_project_root),
+        declared_registry_replacements={"requirements.txt": b"other==2.0\n"},
     )
     with pytest.raises(ValueError, match="requirements.txt must match source dependencies"):
-        release.check_registry(requirements, release.check_versions(project), project)
+        release.check_registry(drifted_source_requirements, release.check_versions(delivery_project_root), delivery_project_root)
 
 
-def test_release_version_checks_tags_and_source_requirements(project):
-    assert release.check_versions(project) == "1.2.3"
-    assert release.check_versions(project, tag="v1.2.3") == "1.2.3"
+def test_release_version_checks_tags_and_source_requirements(delivery_project_root):
+    assert release.check_versions(delivery_project_root) == "1.2.3"
+    assert release.check_versions(delivery_project_root, tag="v1.2.3") == "1.2.3"
     with pytest.raises(ValueError, match="does not match"):
-        release.check_versions(project, tag="v1.2.3-dev")
+        release.check_versions(delivery_project_root, tag="v1.2.3-dev")
 
-    (project / "requirements.txt").write_text("sample-lib==2.0\n", encoding="utf-8", newline="\n")
+    (delivery_project_root / "requirements.txt").write_text("sample-lib==2.0\n", encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="differs from pyproject.toml"):
-        release.check_versions(project)
+        release.check_versions(delivery_project_root)
 
 
 @pytest.mark.parametrize(
-    ("name", "expected"),
+    ("descriptive_name_text", "expected_outcome_value"),
     [
         ("src/astrophoto/runtime.py", True),
         ("src/astrophoto_software/example/nodes/example.py", True),
@@ -274,16 +287,16 @@ def test_release_version_checks_tags_and_source_requirements(project):
         ("C:/outside.py", False),
     ],
 )
-def test_allowed_file_checks_delivery_boundaries(name, expected):
-    assert release.allowed_file(name) is expected
+def test_allowed_file_checks_delivery_boundaries(descriptive_name_text, expected_outcome_value):
+    assert release.allowed_file(descriptive_name_text) is expected_outcome_value
 
 
 def test_ci_selection_keeps_software_and_performance_suites_separate():
-    for suite in ("basic_nodes", "siril"):
-        selected = ci_tests.selection(suite)
-        assert selected[0] == f"src/astrophoto_software/{suite}/tests"
-        assert f"--ignore=src/astrophoto_software/{suite}/tests/performance" in selected
-        assert "tests" not in selected
+    for suites_separate_suite in ("basic_nodes", "siril"):
+        suites_separate_selected = ci_tests.selection(suites_separate_suite)
+        assert suites_separate_selected[0] == f"src/astrophoto_software/{suites_separate_suite}/tests"
+        assert f"--ignore=src/astrophoto_software/{suites_separate_suite}/tests/performance" in suites_separate_selected
+        assert "tests" not in suites_separate_selected
 
     assert "tests/integration/services" in ci_tests.selection("business")
     assert "--ignore=tests/integration/services" in ci_tests.selection("core")

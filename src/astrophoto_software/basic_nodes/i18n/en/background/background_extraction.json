@@ -1,0 +1,19 @@
+{
+  "title": "Background Extraction",
+  "description": "Estimate and subtract a per-plane photutils background model.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result",
+    "background": "Background Model"
+  },
+  "parameters": {
+    "box_size": {
+      "label": "Box Size",
+      "summary": "Background mesh size in input pixels.",
+      "description": "Background mesh size in input pixels."
+    }
+  },
+  "category": "Background"
+}

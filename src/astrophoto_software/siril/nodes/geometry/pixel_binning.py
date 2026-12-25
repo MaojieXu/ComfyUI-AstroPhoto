@@ -9,33 +9,27 @@ from astrophoto.nodes import (
     Output,
     Parameter,
     Preview,
-    Text,
     Toggle,
+    load_i18n,
 )
 
 from ...adapter.arguments import boolean_value, ranged_integer
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 COEFFICIENT = Parameter.integer(
     "coefficient",
-    label=Text("Coefficient", "合并倍率"),
+    localized_help_record=node_locale_catalog.parameters.coefficient,
     default=2,
     min=2,
-    description=Text(
-        "Integer factor applied along both axes; each block contains the factor squared pixels.",
-        "沿两个轴应用的整数倍率；每个合并块包含该倍率平方个像素。",
-    ),
 )
 SUM = Parameter.boolean(
     "sum",
-    label=Text("Sum Pixels", "像素求和"),
+    localized_help_record=node_locale_catalog.parameters.sum,
     default=False,
-    description=Text(
-        "Sum pixels in each block instead of averaging them.",
-        "对每个合并块内的像素求和，而不是求平均。",
-    ),
 )
 
 
@@ -58,12 +52,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSirilPixelBinning",
-    title=Text("Pixel Binning", "像素合并"),
-    category=Text("Geometry", "几何处理"),
-    description=Text(
-        "Average or sum square pixel blocks with Siril; image width and height must be divisible by the coefficient.",
-        "使用 Siril 对正方形像素块求平均或求和；图像宽和高都必须能被合并倍率整除。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(COEFFICIENT, SUM),

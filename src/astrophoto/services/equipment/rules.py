@@ -8,13 +8,13 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.models import EquipmentProfileRecord
 from ...database.repositories.equipment.setups import EquipmentSetupMemberRecord
-from ...domain.equipment import EQUIPMENT_TYPES, EquipmentType, ProfileStatus
+from ...domain.equipment import EQUIPMENT_TYPE_KINDS, EquipmentTypeKind, ProfileStatusKind
 from ...schemas.equipment import EquipmentSpecificationsPatch
-from ...schemas.equipment_setup import MEMBER_NAMES, SetupAvailability, SetupBlocker, SetupCreate, SetupPatch, SetupSelection, SetupWarning
+from ...schemas.equipment_setup import MEMBER_NAME_FIELDS_BY_IDENTIFIER, SetupAvailability, SetupBlocker, SetupCreate, SetupPatch, SetupSelection, SetupWarning
 
-type EquipmentMemberMap = dict[EquipmentType, tuple[int, ...]]
+type EquipmentMemberMap = dict[EquipmentTypeKind, tuple[int, ...]]
 
-EQUIPMENT_ROLE_FIELDS: dict[EquipmentType, str] = {
+EQUIPMENT_ROLE_FIELDS: dict[EquipmentTypeKind, str] = {
     "camera": "camera_id",
     "primary_optics": "primary_optics_id",
     "optical_accessory": "optical_accessory_ids",
@@ -22,7 +22,7 @@ EQUIPMENT_ROLE_FIELDS: dict[EquipmentType, str] = {
     "other": "other_ids",
 }
 MEMBER_NAMES_BY_ROLE = {
-    member_equipment_role: MEMBER_NAMES[member_role_field] for member_equipment_role, member_role_field in EQUIPMENT_ROLE_FIELDS.items()
+    member_equipment_role: MEMBER_NAME_FIELDS_BY_IDENTIFIER[member_role_field] for member_equipment_role, member_role_field in EQUIPMENT_ROLE_FIELDS.items()
 }
 OPTIONAL_MEMBER_ROLES = {"filter", "other"}
 
@@ -41,8 +41,8 @@ def is_type_change_allowed(*, has_setup_reference: bool, has_capture_history: bo
 
 
 def resolve_equipment_specifications(
-    current_equipment_type: EquipmentType,
-    target_equipment_type: EquipmentType,
+    current_equipment_type: EquipmentTypeKind,
+    target_equipment_type: EquipmentTypeKind,
     stored_equipment_specifications: dict[str, str],
     equipment_specification_patch: EquipmentSpecificationsPatch | MISSING,
 ) -> dict[str, str]:
@@ -82,7 +82,7 @@ def group_current_members(
     Returns:
         Current member identifiers grouped by equipment role.
     """
-    grouped_member_ids_by_role: dict[EquipmentType, list[int]] = {member_equipment_role: [] for member_equipment_role in EQUIPMENT_TYPES}
+    grouped_member_ids_by_role: dict[EquipmentTypeKind, list[int]] = {member_equipment_role: [] for member_equipment_role in EQUIPMENT_TYPE_KINDS}
     for setup_member_record in setup_member_rows:
         grouped_member_ids_by_role[setup_member_record.member_equipment_role].append(setup_member_record.member_equipment_id)
     return {
@@ -93,8 +93,8 @@ def group_current_members(
 
 def _apply_setup_members[TMemberValue: (str, int)](
     setup_mutation_input: SetupCreate | SetupPatch | SetupSelection,
-    member_role_fields: Mapping[EquipmentType, str],
-    resolved_members_by_role: dict[EquipmentType, tuple[TMemberValue, ...]],
+    member_role_fields: Mapping[EquipmentTypeKind, str],
+    resolved_members_by_role: dict[EquipmentTypeKind, tuple[TMemberValue, ...]],
 ) -> None:
     """Apply supplied member values to a role-keyed collection.
 
@@ -131,7 +131,7 @@ def merge_setup_members(
     resolved_members_by_role: EquipmentMemberMap = (
         current_members_by_role.copy()
         if current_members_by_role is not None
-        else {member_equipment_role: () for member_equipment_role in EQUIPMENT_TYPES}
+        else {member_equipment_role: () for member_equipment_role in EQUIPMENT_TYPE_KINDS}
     )
     _apply_setup_members(setup_mutation_input, EQUIPMENT_ROLE_FIELDS, resolved_members_by_role)
     return resolved_members_by_role
@@ -139,7 +139,7 @@ def merge_setup_members(
 
 def collect_named_members(
     setup_selection_input: SetupSelection,
-) -> dict[EquipmentType, tuple[str, ...]]:
+) -> dict[EquipmentTypeKind, tuple[str, ...]]:
     """Collect supplied member names grouped by equipment role.
 
     Args:
@@ -148,7 +148,7 @@ def collect_named_members(
     Returns:
         Member names keyed by equipment role.
     """
-    named_member_names_by_role: dict[EquipmentType, tuple[str, ...]] = {}
+    named_member_names_by_role: dict[EquipmentTypeKind, tuple[str, ...]] = {}
     _apply_setup_members(setup_selection_input, MEMBER_NAMES_BY_ROLE, named_member_names_by_role)
     return named_member_names_by_role
 
@@ -158,7 +158,7 @@ def validate_setup_members(
     loaded_devices_by_id: Mapping[int, EquipmentProfileRecord | EquipmentSetupMemberRecord],
     *,
     previous_members_by_role: EquipmentMemberMap | None = None,
-    named_member_roles: Collection[EquipmentType] = (),
+    named_member_roles: Collection[EquipmentTypeKind] = (),
 ) -> None:
     """Validate the complete merged target before any member write occurs.
 
@@ -222,7 +222,7 @@ def collect_changed_roles(
         Role entries that require repository replacement.
     """
     changed_member_roles: EquipmentMemberMap = {}
-    for member_equipment_role in EQUIPMENT_TYPES:
+    for member_equipment_role in EQUIPMENT_TYPE_KINDS:
         member_before_ids = previous_members_by_role.get(member_equipment_role, ())
         member_after_ids = target_members_by_role.get(member_equipment_role, ())
         if member_equipment_role in OPTIONAL_MEMBER_ROLES and set(member_before_ids) == set(member_after_ids):
@@ -242,7 +242,7 @@ def should_create_setup_copy(
 
 
 def calculate_setup_availability(
-    setup_profile_status: ProfileStatus,
+    setup_profile_status: ProfileStatusKind,
     setup_member_rows: Sequence[EquipmentSetupMemberRecord],
 ) -> SetupAvailability:
     """Calculate current setup availability from ordered member statuses.

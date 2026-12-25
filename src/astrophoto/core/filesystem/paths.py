@@ -15,12 +15,12 @@ def ensure_no_links(local_storage_path: Path) -> None:
     Args:
         local_storage_path: Local path whose existing ancestors and leaf are inspected for links or reparse points.
     """
-    for ancestor_storage_path in (*reversed(local_storage_path.parents), local_storage_path):
+    for inspected_storage_path in (*reversed(local_storage_path.parents), local_storage_path):
         try:
-            ancestor_stat_record = ancestor_storage_path.lstat()
+            inspected_stat_record = inspected_storage_path.lstat()
         except FileNotFoundError:
             return
-        if stat.S_ISLNK(ancestor_stat_record.st_mode) or local_filesystem_driver.is_reparse_point(ancestor_stat_record):
+        if stat.S_ISLNK(inspected_stat_record.st_mode) or local_filesystem_driver.is_reparse_point(inspected_stat_record):
             raise ValueError("Links and reparse points are unsupported")
 
 

@@ -6,8 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
-from ....domain.equipment import EquipmentSort, EquipmentType, ProfileStatus, name_key
-from ....schemas.common import SortDirection
+from ....domain.equipment import EquipmentSortField, EquipmentTypeKind, ProfileStatusKind, normalize_search_name_key
+from ....schemas.schema_models import SortDirection
 from ...models import EquipmentProfileRecord
 from ..pagination import RepositoryPageResult
 from .queries import EquipmentPageCursor, build_device_search_predicate, load_profile_page
@@ -18,9 +18,9 @@ def list_device_profile_page(
     *,
     search_keyword_text: str = "",
     exact_profile_name: str | None = None,
-    device_equipment_type: EquipmentType | None = None,
-    profile_status_filter: ProfileStatus | None = "active",
-    profile_sort_field: EquipmentSort = "created",
+    device_equipment_type: EquipmentTypeKind | None = None,
+    profile_status_filter: ProfileStatusKind | None = "active",
+    profile_sort_field: EquipmentSortField = "created",
     profile_sort_direction: SortDirection = "desc",
     after_page_cursor: EquipmentPageCursor | None = None,
     requested_page_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
@@ -47,8 +47,8 @@ def list_device_profile_page(
             EquipmentProfileRecord.equipment_profile_equipment_type == device_equipment_type
         )
     if exact_profile_name is not None:
-        device_select_statement = device_select_statement.where(EquipmentProfileRecord.equipment_name_key == name_key(exact_profile_name))
-    elif folded_search_query := name_key(search_keyword_text):
+        device_select_statement = device_select_statement.where(EquipmentProfileRecord.equipment_name_key == normalize_search_name_key(exact_profile_name))
+    elif folded_search_query := normalize_search_name_key(search_keyword_text):
         device_select_statement = device_select_statement.where(build_device_search_predicate(folded_search_query))
     return load_profile_page(
         database_query_session,

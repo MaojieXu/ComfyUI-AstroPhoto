@@ -80,10 +80,10 @@ def test_conversion_retry_reselects_source_without_hashing(media_runtime_factory
 def test_library_plan_cannot_change_into_append_or_external_source(media_runtime_factory, isolated_transaction_manager, fixture_fits_probe):
     media_runtime_service, media_operation_runner = media_runtime_factory()
     media_asset_identifier, _, image_asset_row_version = create_asset_file(
-        isolated_transaction_manager, media_runtime_service.managed_media_paths, name="Existing"
+        isolated_transaction_manager, media_runtime_service.managed_media_paths, asset_display_name="Existing"
     )
     sequence_asset_identifier, _, sequence_asset_row_version = create_asset_file(
-        isolated_transaction_manager, media_runtime_service.managed_media_paths, media_type="sequence", name="Ha"
+        isolated_transaction_manager, media_runtime_service.managed_media_paths, asset_media_type="sequence", asset_display_name="Ha"
     )
     test_directory_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Existing")
     for source_request_record in [
@@ -138,8 +138,8 @@ def test_calibration_confirmation_rechecks_selection_without_changing_sources(
         media_asset_identifier, _, asset_row_version = create_asset_file(
             isolated_transaction_manager,
             media_runtime_service.managed_media_paths,
-            name=preview_name_value,
-            filename=preview_name_value + ".fit",
+            asset_display_name=preview_name_value,
+            managed_file_name=preview_name_value + ".fit",
         )
         with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
             database_write_transaction.database_write_session.get(
@@ -183,7 +183,7 @@ def test_blocked_plan_and_changed_append_version_do_not_schedule(
 
     media_runtime_service, media_operation_runner = media_runtime_factory()
     sequence_asset_identifier, _, asset_row_version = create_asset_file(
-        isolated_transaction_manager, media_runtime_service.managed_media_paths, media_type="sequence", name="Ha"
+        isolated_transaction_manager, media_runtime_service.managed_media_paths, asset_media_type="sequence", asset_display_name="Ha"
     )
     media_file_path = tmp_path / "frame.fit"
     media_file_path.write_bytes(b"original")

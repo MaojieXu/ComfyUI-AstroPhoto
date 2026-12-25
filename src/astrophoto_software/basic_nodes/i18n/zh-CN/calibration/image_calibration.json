@@ -1,0 +1,31 @@
+{
+  "title": "图像校准",
+  "description": "使用可选偏置场、暗场、平场暗场及中位数归一化主平场校准亮场，或从平场中扣除偏置场/平场暗场。",
+  "inputs": {
+    "image": "图像",
+    "master_bias": "主偏置场",
+    "master_dark": "主暗场",
+    "master_flat": "主平场",
+    "master_dark_flat": "平场暗场主帧"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "calibration_type": {
+      "label": "校准类型",
+      "summary": "选择亮场校准或平场校准。",
+      "description": "选择亮场校准或平场校准。",
+      "options": {
+        "light": "亮场",
+        "flat": "平场"
+      }
+    },
+    "dark_contains_bias": {
+      "label": "暗场包含偏置",
+      "summary": "主暗场已含偏置时，避免重复扣除偏置。",
+      "description": "主暗场已含偏置时，避免重复扣除偏置。"
+    }
+  },
+  "category": "校准"
+}

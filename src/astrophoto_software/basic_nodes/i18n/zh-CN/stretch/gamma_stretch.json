@@ -1,0 +1,18 @@
+{
+  "title": "伽马拉伸",
+  "description": "直接对输入像素应用不截断的幂函数曲线。",
+  "inputs": {
+    "image": "输入图像"
+  },
+  "outputs": {
+    "result": "处理结果"
+  },
+  "parameters": {
+    "gamma": {
+      "label": "伽马",
+      "summary": "增大可提亮小于 1 的像素；1 保持不变。",
+      "description": "增大可提亮小于 1 的像素；1 保持不变。"
+    }
+  },
+  "category": "拉伸"
+}

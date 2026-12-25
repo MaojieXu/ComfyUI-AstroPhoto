@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from sqlalchemy import select
-from tests.support.media import create_asset_file, create_two_frame_sequence, mark_unconfirmed
+from tests.support.media import create_asset_file, create_two_frame_sequence, mark_media_operation_unconfirmed
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
@@ -67,7 +67,7 @@ def test_startup_recovery_restores_an_uncommitted_asset_delete_stage(
     )
     if is_unconfirmed_operation:
         _update_operation_item(media_runtime_service, accepted_media_operation.operation_id, 0, operation_item_stage="staged")
-        mark_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
+        mark_media_operation_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
 
     if should_inject_conflict:
         asset_directory_path = media_runtime_service.managed_media_paths.resolve_asset_directory("sequence", "Source")
@@ -125,7 +125,7 @@ def test_startup_recovery_restores_unconfirmed_frame_delete_without_pending_clea
         requested_stage_key=operation_stage_key,
     )
     _update_operation_item(media_runtime_service, accepted_media_operation.operation_id, 0, operation_item_stage="staged")
-    mark_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
+    mark_media_operation_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
 
     if should_inject_conflict:
         replacement_file_path = media_runtime_service.managed_media_paths.resolve_managed_file_path(storage_relative_key)
@@ -233,7 +233,7 @@ def test_startup_recovery_commits_published_repair_identity(
         media_runtime_service.managed_media_paths.build_storage_relative_key(operation_target_value),
     )
     if is_unconfirmed_operation:
-        mark_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
+        mark_media_operation_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
 
     recover_startup_operations(media_runtime_service)
 
@@ -255,9 +255,9 @@ def test_startup_recovery_removes_an_uncommitted_published_sequence_append(
     media_asset_id, _managed_file_id, expected_asset_version = create_asset_file(
         isolated_transaction_manager,
         media_runtime_service.managed_media_paths,
-        media_type="sequence",
-        name="Ha",
-        filename="Light_1.fit",
+        asset_media_type="sequence",
+        asset_display_name="Ha",
+        managed_file_name="Light_1.fit",
     )
     source_file_path = tmp_path / "Light_2.fit"
     source_file_path.write_bytes(b"FITS-CONTENT")

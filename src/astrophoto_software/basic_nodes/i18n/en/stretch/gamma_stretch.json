@@ -1,0 +1,18 @@
+{
+  "title": "Gamma Stretch",
+  "description": "Apply an unclipped power curve directly to the input pixels.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "gamma": {
+      "label": "Gamma",
+      "summary": "Increase to lift values below one; 1 leaves pixels unchanged.",
+      "description": "Increase to lift values below one; 1 leaves pixels unchanged."
+    }
+  },
+  "category": "Stretch"
+}

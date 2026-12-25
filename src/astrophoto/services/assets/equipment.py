@@ -14,7 +14,7 @@ from ...database.models import EquipmentProfileRecord, EquipmentSetupRecord
 from ...database.models.assets import MediaAssetRecord
 from ...database.repositories.assets.equipment import load_equipment_basis
 from ...database.repositories.equipment.devices import get_devices_by_ids, get_devices_by_name_keys
-from ...domain.equipment import name_key
+from ...domain.equipment import normalize_search_name_key
 from ...schemas.assets import AssetPatch, EquipmentBasis, EquipmentDeviceVersion
 from ...schemas.media import MediaImportInput
 from ..equipment.rules import calculate_setup_availability, group_current_members
@@ -45,14 +45,14 @@ def resolve_equipment_names(
     """
     requested_name_keys_by_role: dict[str, list[str]] = {}
     if camera_profile_name is not MISSING:
-        requested_name_keys_by_role["camera"] = [name_key(camera_profile_name)]
+        requested_name_keys_by_role["camera"] = [normalize_search_name_key(camera_profile_name)]
     if primary_optics_name is not MISSING and primary_optics_name is not None:
-        requested_name_keys_by_role["primary_optics"] = [name_key(primary_optics_name)]
+        requested_name_keys_by_role["primary_optics"] = [normalize_search_name_key(primary_optics_name)]
     if filter_profile_names is not MISSING:
         requested_name_keys_by_role["filter"] = (
-            [name_key(filter_profile_names)]
+            [normalize_search_name_key(filter_profile_names)]
             if isinstance(filter_profile_names, str)
-            else [name_key(requested_filter_name) for requested_filter_name in filter_profile_names]
+            else [normalize_search_name_key(requested_filter_name) for requested_filter_name in filter_profile_names]
         )
     if not requested_name_keys_by_role and equipment_setup_name is MISSING:
         return {}
@@ -73,7 +73,8 @@ def resolve_equipment_names(
                 matched_device_profile = matched_device_profiles.get(normalized_name_key)
                 if matched_device_profile is None or matched_device_profile.equipment_profile_equipment_type != equipment_role_name:
                     raise AstroPhotoError(
-                        ApplicationErrorCode.INVALID_REQUEST, details={"reason": "equipment_name_not_found", "candidates": []}
+                        ApplicationErrorCode.INVALID_REQUEST,
+                        details={"reason": "equipment_name_not_found", "candidates": [], "field": equipment_role_name},
                     )
                 matched_equipment_identifiers.append(matched_device_profile.equipment_profile_id)
             resolved_identifiers_by_role[equipment_role_name + "_id"] = (
@@ -84,11 +85,14 @@ def resolve_equipment_names(
         if equipment_setup_name is not MISSING:
             equipment_setup_identifier = database_read_session.scalar(
                 select(EquipmentSetupRecord.equipment_profile_id).where(
-                    EquipmentSetupRecord.equipment_name_key == name_key(equipment_setup_name)
+                    EquipmentSetupRecord.equipment_name_key == normalize_search_name_key(equipment_setup_name)
                 )
             )
             if equipment_setup_identifier is None:
-                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "setup_name_not_found", "candidates": []})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.INVALID_REQUEST,
+                    details={"reason": "setup_name_not_found", "candidates": [], "field": "equipment_setup"},
+                )
             resolved_identifiers_by_role["equipment_setup_id"] = equipment_setup_identifier
     return resolved_identifiers_by_role
 

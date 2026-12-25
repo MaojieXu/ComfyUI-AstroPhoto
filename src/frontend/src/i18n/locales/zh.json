@@ -24,6 +24,7 @@
   "importAddAnyway": "仍然添加",
   "importDismiss": "忽略",
   "fieldHelp": "{label}说明",
+  "nodeParameterDetails": "详细说明",
   "helpProductModel": "填写厂商标注的型号，如 ASI6200MM Pro。同型号设备可以共用此值。",
   "helpDeviceName": "给这台设备起一个便于识别的名称，如主相机。",
   "helpCfa": "传感器原生的彩色滤镜排列，如 RGGB。请按相机规格填写。",

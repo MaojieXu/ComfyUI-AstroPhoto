@@ -15,7 +15,7 @@ from typing import Any
 
 import psutil
 
-from .common import environment, percentile
+from .benchmark_metrics import environment, percentile
 
 SCHEMA_VERSION = 1
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -40,64 +40,76 @@ _NON_METRIC_ROW_FIELDS = {
 }
 
 
-def _run_git(*args: str) -> str:
+def invoke_git_command(*parsed_argument_values: str) -> str:
+    """Invoke git command.
+
+    Args:
+        parsed_argument_values: Value supplied as parsed argument values.
+    """
     try:
-        completed = subprocess.run(
-            ["git", *args],
+        git_completed_record = subprocess.run(
+            ["git", *parsed_argument_values],
             cwd=REPO_ROOT,
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
-        return completed.stdout.decode("utf8", errors="replace")
+        return git_completed_record.stdout.decode("utf8", errors="replace")
     except (OSError, subprocess.CalledProcessError):
         return ""
 
 
-def _git_identity_for_paths(paths: tuple[str, ...]) -> dict[str, Any]:
-    commit = _run_git("rev-parse", "HEAD").strip() or None
-    digest = hashlib.sha256()
-    diff = _run_git(
+def resolve_git_identity_for_paths(identity_paths_record: tuple[str, ...]) -> dict[str, Any]:
+    """Resolve git identity for paths.
+
+    Args:
+        identity_paths_record: Value supplied as identity paths record.
+    """
+    identity_paths_commit = invoke_git_command("rev-parse", "HEAD").strip() or None
+    identity_paths_digest = hashlib.sha256()
+    identity_paths_diff = invoke_git_command(
         "diff",
         "--binary",
         "HEAD",
         "--",
-        *paths,
+        *identity_paths_record,
         ":(exclude)**/*.md",
     )
-    digest.update(diff.encode("utf8", errors="replace"))
-    untracked = _run_git(
+    identity_paths_digest.update(identity_paths_diff.encode("utf8", errors="replace"))
+    identity_paths_untracked = invoke_git_command(
         "ls-files",
         "--others",
         "--exclude-standard",
         "-z",
         "--",
-        *paths,
+        *identity_paths_record,
     )
-    code_suffixes = {".py", ".ts", ".mts", ".cts", ".js", ".mjs", ".json", ".toml", ".txt", ".css", ".vue"}
-    dirty = bool(diff.strip())
-    for relative in sorted(item for item in untracked.split("\0") if item):
-        if Path(relative).suffix.casefold() not in code_suffixes:
+    identity_paths_code_suffixes = {".py", ".ts", ".mts", ".cts", ".js", ".mjs", ".json", ".toml", ".txt", ".css", ".vue"}
+    is_identity_paths_dirty = bool(identity_paths_diff.strip())
+    for identity_paths_relative in sorted(recorded_entry_measurement for recorded_entry_measurement in identity_paths_untracked.split("\0") if recorded_entry_measurement):
+        if Path(identity_paths_relative).suffix.casefold() not in identity_paths_code_suffixes:
             continue
-        path = REPO_ROOT / relative
+        artifact_file_path = REPO_ROOT / identity_paths_relative
         try:
-            info = path.stat()
+            identity_paths_info = artifact_file_path.stat()
         except OSError:
             continue
-        dirty = True
-        digest.update(f"{relative}:{info.st_size}:{info.st_mtime_ns}\n".encode("utf8", errors="replace"))
+        is_identity_paths_dirty = True
+        identity_paths_digest.update(f"{identity_paths_relative}:{identity_paths_info.st_size}:{identity_paths_info.st_mtime_ns}\n".encode("utf8", errors="replace"))
     return {
-        "commit": commit,
-        "dirty": dirty,
-        "worktree_fingerprint": digest.hexdigest(),
+        "commit": identity_paths_commit,
+        "dirty": is_identity_paths_dirty,
+        "worktree_fingerprint": identity_paths_digest.hexdigest(),
     }
 
 
 def git_identity() -> dict[str, Any]:
-    return _git_identity_for_paths(("src", "tests/performance"))
+    """Git identity.
+    """
+    return resolve_git_identity_for_paths(("src", "tests/performance"))
 
 
-_LAYER_PATHS = {
+_REPORTING_LAYER_FILE_PATHS = {
     "database": ("src/astrophoto/database", "tests/performance/database", "tests/performance/support"),
     "storage": (
         "src/astrophoto/storage",
@@ -122,15 +134,25 @@ _LAYER_PATHS = {
 }
 
 
-def scenario_code_identity(layer: str) -> dict[str, Any]:
-    """Include the shared module runner and each layer's fixtures in report provenance."""
-    paths = _LAYER_PATHS.get(layer, ("src", "tests/performance"))
-    return _git_identity_for_paths((*paths, "tests/performance/__main__.py", "tests/performance/__init__.py"))
+def scenario_code_identity(code_identity_layer: str) -> dict[str, Any]:
+    """Include the shared module runner and each layer's fixtures in report provenance.
+
+    Args:
+        code_identity_layer: Value supplied as code identity layer.
+    """
+    code_identity_paths = _REPORTING_LAYER_FILE_PATHS.get(code_identity_layer, ("src", "tests/performance"))
+    return resolve_git_identity_for_paths((*code_identity_paths, "tests/performance/__main__.py", "tests/performance/__init__.py"))
 
 
-def system_environment(*packages: str, target: Path | None = None) -> dict[str, Any]:
-    values = environment(*packages)
-    values.update(
+def system_environment(*system_environment_packages: str, destination_target_path: Path | None = None) -> dict[str, Any]:
+    """System environment.
+
+    Args:
+        system_environment_packages: Value supplied as system environment packages.
+        destination_target_path: Value supplied as destination target path.
+    """
+    recorded_measurement_values = environment(*system_environment_packages)
+    recorded_measurement_values.update(
         {
             "cpu_count": os.cpu_count(),
             "machine": platform.machine(),
@@ -138,167 +160,207 @@ def system_environment(*packages: str, target: Path | None = None) -> dict[str, 
             "version": platform.version(),
         }
     )
-    target = target or REPO_ROOT
+    destination_target_path = destination_target_path or REPO_ROOT
     try:
-        usage = psutil.disk_usage(str(target))
+        system_environment_usage = psutil.disk_usage(str(destination_target_path))
     except OSError:
-        values["disk"] = None
+        recorded_measurement_values["disk"] = None
     else:
-        values["disk"] = {"total_bytes": usage.total, "free_bytes": usage.free}
-    return values
+        recorded_measurement_values["disk"] = {"total_bytes": system_environment_usage.total, "free_bytes": system_environment_usage.free}
+    return recorded_measurement_values
 
 
 def process_io() -> dict[str, int | None]:
+    """Process io.
+    """
     try:
-        counters = psutil.Process().io_counters()
+        io_counters_record = psutil.Process().io_counters()
     except (AttributeError, OSError, psutil.Error):
         return {"read_bytes": None, "write_bytes": None, "read_count": None, "write_count": None}
     return {
-        "read_bytes": counters.read_bytes,
-        "write_bytes": counters.write_bytes,
-        "read_count": counters.read_count,
-        "write_count": counters.write_count,
+        "read_bytes": io_counters_record.read_bytes,
+        "write_bytes": io_counters_record.write_bytes,
+        "read_count": io_counters_record.read_count,
+        "write_count": io_counters_record.write_count,
     }
 
 
-def _convert_paths(value: Any, paths: Iterable[Path]) -> Any:
-    if isinstance(value, str):
-        for path in paths:
-            rendered = str(path)
-            if rendered and rendered in value:
-                value = value.replace(rendered, f"<{path.name or 'path'}>")
-        return value
-    if isinstance(value, Path):
-        return _convert_paths(str(value), paths)
-    if isinstance(value, dict):
-        return {key: _convert_paths(item, paths) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_convert_paths(item, paths) for item in value]
-    return value
+def convert_report_paths(recorded_measurement_value: Any, paths_record_values: Iterable[Path]) -> Any:
+    """Convert report paths.
+
+    Args:
+        recorded_measurement_value: Value supplied as recorded measurement value.
+        paths_record_values: Value supplied as paths record values.
+    """
+    if isinstance(recorded_measurement_value, str):
+        for artifact_file_path in paths_record_values:
+            paths_rendered_record = str(artifact_file_path)
+            if paths_rendered_record and paths_rendered_record in recorded_measurement_value:
+                recorded_measurement_value = recorded_measurement_value.replace(paths_rendered_record, f"<{artifact_file_path.name or 'path'}>")
+        return recorded_measurement_value
+    if isinstance(recorded_measurement_value, Path):
+        return convert_report_paths(str(recorded_measurement_value), paths_record_values)
+    if isinstance(recorded_measurement_value, dict):
+        return {lookup_key_name: convert_report_paths(recorded_entry_measurement, paths_record_values) for lookup_key_name, recorded_entry_measurement in recorded_measurement_value.items()}
+    if isinstance(recorded_measurement_value, (list, tuple)):
+        return [convert_report_paths(recorded_entry_measurement, paths_record_values) for recorded_entry_measurement in recorded_measurement_value]
+    return recorded_measurement_value
 
 
-def redact_paths(value: Any, *paths: Path) -> Any:
-    """Remove absolute benchmark and repository paths from emitted reports."""
-    candidates = [REPO_ROOT, *paths]
-    candidates.extend((Path.home(), Path.cwd()))
-    unique = tuple(dict.fromkeys(path.expanduser().resolve() for path in candidates if str(path)))
-    return _convert_paths(value, unique)
+def redact_paths(recorded_measurement_value: Any, *redact_paths_path: Path) -> Any:
+    """Remove absolute benchmark and repository paths from emitted reports.
+
+    Args:
+        recorded_measurement_value: Value supplied as recorded measurement value.
+        redact_paths_path: Value supplied as redact paths path.
+    """
+    redact_paths_candidates = [REPO_ROOT, *redact_paths_path]
+    redact_paths_candidates.extend((Path.home(), Path.cwd()))
+    redact_paths_unique = tuple(dict.fromkeys(artifact_file_path.expanduser().resolve() for artifact_file_path in redact_paths_candidates if str(artifact_file_path)))
+    return convert_report_paths(recorded_measurement_value, redact_paths_unique)
 
 
-def json_safe(value: Any) -> Any:
-    if isinstance(value, float) and not math.isfinite(value):
+def json_safe(recorded_measurement_value: Any) -> Any:
+    """JSON safe.
+
+    Args:
+        recorded_measurement_value: Value supplied as recorded measurement value.
+    """
+    if isinstance(recorded_measurement_value, float) and not math.isfinite(recorded_measurement_value):
         return None
-    if isinstance(value, Path):
-        return value.name
-    if isinstance(value, dict):
-        return {str(key): json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [json_safe(item) for item in value]
-    return value
+    if isinstance(recorded_measurement_value, Path):
+        return recorded_measurement_value.name
+    if isinstance(recorded_measurement_value, dict):
+        return {str(lookup_key_name): json_safe(recorded_entry_measurement) for lookup_key_name, recorded_entry_measurement in recorded_measurement_value.items()}
+    if isinstance(recorded_measurement_value, (list, tuple, set)):
+        return [json_safe(recorded_entry_measurement) for recorded_entry_measurement in recorded_measurement_value]
+    return recorded_measurement_value
 
 
-def write_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(json_safe(value), ensure_ascii=False, indent=2, allow_nan=False),
+def write_json(artifact_file_path: Path, recorded_measurement_value: Any) -> None:
+    """Write JSON.
+
+    Args:
+        artifact_file_path: Value supplied as artifact file path.
+        recorded_measurement_value: Value supplied as recorded measurement value.
+    """
+    artifact_file_path.parent.mkdir(parents=True, exist_ok=True)
+    artifact_file_path.write_text(
+        json.dumps(json_safe(recorded_measurement_value), ensure_ascii=False, indent=2, allow_nan=False),
         encoding="utf8",
     )
 
 
-def summarize_values(values: list[float]) -> dict[str, Any]:
-    if not values:
+def summarize_values(recorded_measurement_values: list[float]) -> dict[str, Any]:
+    """Summarize values.
+
+    Args:
+        recorded_measurement_values: Value supplied as recorded measurement values.
+    """
+    if not recorded_measurement_values:
         return {"count": 0}
     return {
-        "count": len(values),
-        "median": round(statistics.median(values), 6),
-        "p95": round(percentile(values, 0.95), 6) if len(values) >= 5 else None,
-        "min": round(min(values), 6),
-        "max": round(max(values), 6),
-        "mean": round(statistics.fmean(values), 6),
+        "count": len(recorded_measurement_values),
+        "median": round(statistics.median(recorded_measurement_values), 6),
+        "p95": round(percentile(recorded_measurement_values, 0.95), 6) if len(recorded_measurement_values) >= 5 else None,
+        "min": round(min(recorded_measurement_values), 6),
+        "max": round(max(recorded_measurement_values), 6),
+        "mean": round(statistics.fmean(recorded_measurement_values), 6),
     }
 
 
 def summarize_rows(
-    rows: list[dict[str, Any]],
-    metrics: Iterable[str] = DEFAULT_METRICS,
+    measurement_row_records: list[dict[str, Any]],
+    collected_metric_records: Iterable[str] = DEFAULT_METRICS,
 ) -> list[dict[str, Any]]:
-    groups: dict[str, dict[str, Any]] = {}
-    metric_names = tuple(metrics)
-    auto = set(metric_names)
-    for row in rows:
-        for key, value in row.items():
-            if key in _NON_METRIC_ROW_FIELDS or key in {"label", "load", "input_bytes"}:
+    """Summarize rows.
+
+    Args:
+        measurement_row_records: Value supplied as measurement row records.
+        collected_metric_records: Value supplied as collected metric records.
+    """
+    grouped_result_records_mapping: dict[str, dict[str, Any]] = {}
+    rows_metric_names = tuple(collected_metric_records)
+    rows_auto_record_values = set(rows_metric_names)
+    for measurement_row_record in measurement_row_records:
+        for lookup_key_name, recorded_measurement_value in measurement_row_record.items():
+            if lookup_key_name in _NON_METRIC_ROW_FIELDS or lookup_key_name in {"label", "load", "input_bytes"}:
                 continue
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                auto.add(key)
-    for row in rows:
-        label = str(row.get("label", ""))
-        load = row.get("load") if isinstance(row.get("load"), dict) else {}
-        identity = json.dumps({"label": label, "load": load}, sort_keys=True, ensure_ascii=False)
-        group = groups.setdefault(
-            identity,
+            if isinstance(recorded_measurement_value, (int, float)) and not isinstance(recorded_measurement_value, bool):
+                rows_auto_record_values.add(lookup_key_name)
+    for measurement_row_record in measurement_row_records:
+        rows_label_record = str(measurement_row_record.get("label", ""))
+        rows_load_record = measurement_row_record.get("load") if isinstance(measurement_row_record.get("load"), dict) else {}
+        rows_identity_record = json.dumps({"label": rows_label_record, "load": rows_load_record}, sort_keys=True, ensure_ascii=False)
+        grouped_result_record = grouped_result_records_mapping.setdefault(
+            rows_identity_record,
             {
-                "label": label,
-                "load": load,
+                "label": rows_label_record,
+                "load": rows_load_record,
                 "samples": 0,
                 "warmups": 0,
                 "failures": 0,
                 "metrics": {},
             },
         )
-        if row.get("warmup"):
-            group["warmups"] += 1
+        if measurement_row_record.get("warmup"):
+            grouped_result_record["warmups"] += 1
             continue
-        group["samples"] += 1
-        if row.get("failed") or row.get("validation_passed") is False:
-            group["failures"] += 1
-    formal = [row for row in rows if not row.get("warmup")]
-    for identity, group in groups.items():
-        del identity
-        samples = [
-            row
-            for row in formal
-            if str(row.get("label", "")) == group["label"]
-            and (row.get("load") if isinstance(row.get("load"), dict) else {}) == group["load"]
+        grouped_result_record["samples"] += 1
+        if measurement_row_record.get("failed") or measurement_row_record.get("validation_passed") is False:
+            grouped_result_record["failures"] += 1
+    rows_formal_record_values = [measurement_row_record for measurement_row_record in measurement_row_records if not measurement_row_record.get("warmup")]
+    for rows_identity_record, grouped_result_record in grouped_result_records_mapping.items():
+        del rows_identity_record
+        rows_samples_record_values = [
+            measurement_row_record
+            for measurement_row_record in rows_formal_record_values
+            if str(measurement_row_record.get("label", "")) == grouped_result_record["label"]
+            and (measurement_row_record.get("load") if isinstance(measurement_row_record.get("load"), dict) else {}) == grouped_result_record["load"]
         ]
-        for metric in sorted(auto):
-            values = [
-                float(row[metric]) for row in samples if isinstance(row.get(metric), (int, float)) and not isinstance(row.get(metric), bool)
+        for selected_metric_record in sorted(rows_auto_record_values):
+            recorded_measurement_values = [
+                float(measurement_row_record[selected_metric_record]) for measurement_row_record in rows_samples_record_values if isinstance(measurement_row_record.get(selected_metric_record), (int, float)) and not isinstance(measurement_row_record.get(selected_metric_record), bool)
             ]
-            if values:
-                group["metrics"][metric] = summarize_values(values)
-    return sorted(groups.values(), key=lambda item: (item["label"], json.dumps(item["load"], sort_keys=True)))
+            if recorded_measurement_values:
+                grouped_result_record["metrics"][selected_metric_record] = summarize_values(recorded_measurement_values)
+    return sorted(grouped_result_records_mapping.values(), key=lambda recorded_entry_measurement: (recorded_entry_measurement["label"], json.dumps(recorded_entry_measurement["load"], sort_keys=True)))
 
 
-def summary_markdown(report: dict[str, Any]) -> str:
-    lines = [
-        f"# {report.get('title') or report.get('scenario')}",
+def summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
+    """Summary markdown.
+
+    Args:
+        benchmark_report_payload: Value supplied as benchmark report payload.
+    """
+    source_line_texts = [
+        f"# {benchmark_report_payload.get('title') or benchmark_report_payload.get('scenario')}",
         "",
-        f"- Scenario: `{report.get('scenario')}`",
-        f"- Mode: `{report.get('mode')}`",
-        f"- Scale: `{report.get('scale')}`",
-        f"- Rounds: `{report.get('protocol', {}).get('rounds')}` formal, `{report.get('protocol', {}).get('warmup_runs')}` warmup",
-        f"- Validation: `{'passed' if report.get('validation', {}).get('passed') else 'failed'}`",
+        f"- Scenario: `{benchmark_report_payload.get('scenario')}`",
+        f"- Mode: `{benchmark_report_payload.get('mode')}`",
+        f"- Scale: `{benchmark_report_payload.get('scale')}`",
+        f"- Rounds: `{benchmark_report_payload.get('protocol', {}).get('rounds')}` formal, `{benchmark_report_payload.get('protocol', {}).get('warmup_runs')}` warmup",
+        f"- Validation: `{'passed' if benchmark_report_payload.get('validation', {}).get('passed') else 'failed'}`",
         "",
         "| Label | Load | Metric | n | Median | P95 | Min | Max |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for group in report.get("summary", []):
-        load = json.dumps(group.get("load", {}), ensure_ascii=False, sort_keys=True)
-        for metric, stats in group.get("metrics", {}).items():
-            lines.append(
-                f"| {group.get('label', '')} | `{load}` | {metric} | {stats.get('count', 0)} | "
-                f"{_display(stats.get('median'))} | {_display(stats.get('p95'))} | "
-                f"{_display(stats.get('min'))} | {_display(stats.get('max'))} |"
+    for grouped_result_record in benchmark_report_payload.get("summary", []):
+        summary_markdown_load = json.dumps(grouped_result_record.get("load", {}), ensure_ascii=False, sort_keys=True)
+        for selected_metric_record, aggregate_statistics_record in grouped_result_record.get("metrics", {}).items():
+            source_line_texts.append(
+                f"| {grouped_result_record.get('label', '')} | `{summary_markdown_load}` | {selected_metric_record} | {aggregate_statistics_record.get('count', 0)} | "
+                f"{format_display_path(aggregate_statistics_record.get('median'))} | {format_display_path(aggregate_statistics_record.get('p95'))} | "
+                f"{format_display_path(aggregate_statistics_record.get('min'))} | {format_display_path(aggregate_statistics_record.get('max'))} |"
             )
-    views = report.get("profile_views")
-    if not isinstance(views, dict) or not views:
-        views = {}
-        for row in report.get("rows", []):
-            if not row.get("warmup") and isinstance(row.get("profile"), dict):
-                views.setdefault(str(row.get("label", "default")), row["profile"])
-    if views:
-        lines.extend(
+    report_view_records = benchmark_report_payload.get("profile_views")
+    if not isinstance(report_view_records, dict) or not report_view_records:
+        report_view_records = {}
+        for measurement_row_record in benchmark_report_payload.get("rows", []):
+            if not measurement_row_record.get("warmup") and isinstance(measurement_row_record.get("profile"), dict):
+                report_view_records.setdefault(str(measurement_row_record.get("label", "default")), measurement_row_record["profile"])
+    if report_view_records:
+        source_line_texts.extend(
             [
                 "",
                 "## Profile views",
@@ -306,20 +368,27 @@ def summary_markdown(report: dict[str, Any]) -> str:
                 "Detailed instrumentation is diagnostic and is not the formal low-overhead timing.",
             ]
         )
-        for view_key, profile in list(views.items()):
-            _append_profile_view(lines, str(view_key), profile)
-    return "\n".join(lines) + "\n"
+        for summary_markdown_view_key, profiler_snapshot_record in list(report_view_records.items()):
+            _append_profile_view(source_line_texts, str(summary_markdown_view_key), profiler_snapshot_record)
+    return "\n".join(source_line_texts) + "\n"
 
 
-def _append_profile_view(lines: list[str], view_key: str, profile: dict[str, Any]) -> None:
-    functions = profile.get("functions", {})
-    lines.extend(
+def _append_profile_view(source_line_texts: list[str], profile_view_key: str, profiler_snapshot_record: dict[str, Any]) -> None:
+    """Append profile view.
+
+    Args:
+        source_line_texts: Value supplied as source line texts.
+        profile_view_key: Value supplied as profile view key.
+        profiler_snapshot_record: Value supplied as profiler snapshot record.
+    """
+    profile_view_functions = profiler_snapshot_record.get("functions", {})
+    source_line_texts.extend(
         [
             "",
-            f"### {view_key}",
+            f"### {profile_view_key}",
             "",
-            f"- Events: {profile.get('events')}; dropped: {profile.get('dropped_events')}; "
-            f"root unaccounted ms: {profile.get('root_unaccounted_ms')}",
+            f"- Events: {profiler_snapshot_record.get('events')}; dropped: {profiler_snapshot_record.get('dropped_events')}; "
+            f"root unaccounted ms: {profiler_snapshot_record.get('root_unaccounted_ms')}",
             "",
             "#### M01 Key nodes",
             "",
@@ -327,14 +396,14 @@ def _append_profile_view(lines: list[str], view_key: str, profile: dict[str, Any
             "| --- | ---: | ---: | ---: | ---: |",
         ]
     )
-    for name, info in sorted(functions.items(), key=lambda item: (-item[1].get("inclusive_ms", 0), item[0]))[:18]:
-        lines.append(
-            f"| `{name}` | {info.get('calls', 0)} | {info.get('errors', 0)} | "
-            f"{_display(info.get('inclusive_ms'))} | {_display(info.get('exclusive_ms'))} |"
+    for descriptive_name_text, profile_view_info in sorted(profile_view_functions.items(), key=lambda recorded_entry_measurement: (-recorded_entry_measurement[1].get("inclusive_ms", 0), recorded_entry_measurement[0]))[:18]:
+        source_line_texts.append(
+            f"| `{descriptive_name_text}` | {profile_view_info.get('calls', 0)} | {profile_view_info.get('errors', 0)} | "
+            f"{format_display_path(profile_view_info.get('inclusive_ms'))} | {format_display_path(profile_view_info.get('exclusive_ms'))} |"
         )
-    database = profile.get("database") or {}
-    transactions = database.get("transactions") or {}
-    lines.extend(
+    profile_view_database = profiler_snapshot_record.get("database") or {}
+    profile_view_transactions = profile_view_database.get("transactions") or {}
+    source_line_texts.extend(
         [
             "",
             "#### M02 Database tables, actions and transactions",
@@ -343,70 +412,70 @@ def _append_profile_view(lines: list[str], view_key: str, profile: dict[str, Any
             "| --- | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
-    for kind in ("read", "write"):
-        item = transactions.get(kind) or {}
-        lines.append(
-            f"| {kind} | {item.get('attempted', 0)} | {item.get('failed_or_rolled_back', 0)} | "
-            f"{_display(item.get('total_ms'))} | {_display(item.get('avg_ms'))} | {_display(item.get('max_ms'))} |"
+    for record_kind_name in ("read", "write"):
+        recorded_entry_measurement = profile_view_transactions.get(record_kind_name) or {}
+        source_line_texts.append(
+            f"| {record_kind_name} | {recorded_entry_measurement.get('attempted', 0)} | {recorded_entry_measurement.get('failed_or_rolled_back', 0)} | "
+            f"{format_display_path(recorded_entry_measurement.get('total_ms'))} | {format_display_path(recorded_entry_measurement.get('avg_ms'))} | {format_display_path(recorded_entry_measurement.get('max_ms'))} |"
         )
-    lines.extend(
+    source_line_texts.extend(
         [
             "",
-            f"Commits: {_display(transactions.get('commits'))}; commit errors: "
-            f"{_display(transactions.get('commit_errors'))}; rollbacks: {_display(transactions.get('rollbacks'))}",
+            f"Commits: {format_display_path(profile_view_transactions.get('commits'))}; commit errors: "
+            f"{format_display_path(profile_view_transactions.get('commit_errors'))}; rollbacks: {format_display_path(profile_view_transactions.get('rollbacks'))}",
             "",
             "| Table | Action | SQL fingerprint | Calls | Batches | Param groups | Rowcount | Returned | Total ms | Max ms | Errors |",
             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
-    table_rows = 0
-    for table, actions in sorted((database.get("tables") or {}).items()):
-        for action, entries in sorted(actions.items()):
-            for entry in entries:
-                if table_rows >= 60:
+    profile_view_table_rows = 0
+    for database_table_name, profile_view_actions in sorted((profile_view_database.get("tables") or {}).items()):
+        for operation_action_name, registry_entry_records in sorted(profile_view_actions.items()):
+            for registry_entry_record in registry_entry_records:
+                if profile_view_table_rows >= 60:
                     break
-                rows_value = str(entry.get("rowcount_total")) if entry.get("rowcount_known") else "-"
-                returned_value = str(entry.get("returned_rows_total")) if entry.get("returned_rows_known") else "-"
-                lines.append(
-                    f"| `{table}` | {action} | `{entry.get('fingerprint', '')}` | {entry.get('calls', 0)} | "
-                    f"{entry.get('batches', 0)} | {entry.get('parameter_groups', 0)} | {rows_value} | {returned_value} | "
-                    f"{_display((entry.get('latency_ms') or {}).get('total_ms'))} | "
-                    f"{_display((entry.get('latency_ms') or {}).get('max_ms'))} | {entry.get('errors', 0)} |"
+                profile_view_rows_value = str(registry_entry_record.get("rowcount_total")) if registry_entry_record.get("rowcount_known") else "-"
+                profile_view_returned_value = str(registry_entry_record.get("returned_rows_total")) if registry_entry_record.get("returned_rows_known") else "-"
+                source_line_texts.append(
+                    f"| `{database_table_name}` | {operation_action_name} | `{registry_entry_record.get('fingerprint', '')}` | {registry_entry_record.get('calls', 0)} | "
+                    f"{registry_entry_record.get('batches', 0)} | {registry_entry_record.get('parameter_groups', 0)} | {profile_view_rows_value} | {profile_view_returned_value} | "
+                    f"{format_display_path((registry_entry_record.get('latency_ms') or {}).get('total_ms'))} | "
+                    f"{format_display_path((registry_entry_record.get('latency_ms') or {}).get('max_ms'))} | {registry_entry_record.get('errors', 0)} |"
                 )
-                table_rows += 1
-    multi = database.get("multi_table") or []
-    if multi:
-        lines.append("")
-        lines.append(
-            f"Multi-table statements: {len(multi)} unique fingerprints; "
-            f"{sum(item.get('calls', 0) for item in multi)} executions (counted once in multi_table)."
+                profile_view_table_rows += 1
+    profile_view_multi = profile_view_database.get("multi_table") or []
+    if profile_view_multi:
+        source_line_texts.append("")
+        source_line_texts.append(
+            f"Multi-table statements: {len(profile_view_multi)} unique fingerprints; "
+            f"{sum(recorded_entry_measurement.get('calls', 0) for recorded_entry_measurement in profile_view_multi)} executions (counted once in multi_table)."
         )
-    hotspots = profile.get("hotspots") or {}
-    lines.extend(["", "#### M03 Function hotspots", ""])
-    for title, key in (
+    profile_view_hotspots = profiler_snapshot_record.get("hotspots") or {}
+    source_line_texts.extend(["", "#### M03 Function hotspots", ""])
+    for profile_view_title, lookup_key_name in (
         ("Exclusive time", "by_exclusive"),
         ("Inclusive time", "by_inclusive"),
         ("Call count", "by_calls"),
     ):
-        lines.extend(
+        source_line_texts.extend(
             [
-                f"**{title}**",
+                f"**{profile_view_title}**",
                 "",
                 "| Function | Calls | Errors | Total incl ms | Total excl ms | Mean ms | Max ms | Caller/stage |",
                 "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
             ]
         )
-        for item in (hotspots.get(key) or [])[:8]:
-            callers = item.get("callers") or {}
-            caller_text = ", ".join(f"{name}:{value.get('calls', 0)}" for name, value in list(callers.items())[:2])
-            lines.append(
-                f"| `{item.get('name')}` | {item.get('calls', 0)} | {item.get('errors', 0)} | "
-                f"{_display(item.get('total_inclusive_ms'))} | {_display(item.get('total_exclusive_ms'))} | "
-                f"{_display(item.get('mean_ms'))} | {_display(item.get('max_ms'))} | {caller_text or '-'} |"
+        for recorded_entry_measurement in (profile_view_hotspots.get(lookup_key_name) or [])[:8]:
+            profile_view_callers = recorded_entry_measurement.get("callers") or {}
+            profile_view_caller_text = ", ".join(f"{descriptive_name_text}:{recorded_measurement_value.get('calls', 0)}" for descriptive_name_text, recorded_measurement_value in list(profile_view_callers.items())[:2])
+            source_line_texts.append(
+                f"| `{recorded_entry_measurement.get('name')}` | {recorded_entry_measurement.get('calls', 0)} | {recorded_entry_measurement.get('errors', 0)} | "
+                f"{format_display_path(recorded_entry_measurement.get('total_inclusive_ms'))} | {format_display_path(recorded_entry_measurement.get('total_exclusive_ms'))} | "
+                f"{format_display_path(recorded_entry_measurement.get('mean_ms'))} | {format_display_path(recorded_entry_measurement.get('max_ms'))} | {profile_view_caller_text or '-'} |"
             )
-        lines.append("")
-    file_ops = profile.get("file_operations") or {}
-    lines.extend(
+        source_line_texts.append("")
+    profile_view_file_ops = profiler_snapshot_record.get("file_operations") or {}
+    source_line_texts.extend(
         [
             "#### M04 File operations by stage",
             "",
@@ -414,114 +483,130 @@ def _append_profile_view(lines: list[str], view_key: str, profile: dict[str, Any
             "| --- | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
-    for stage, values in sorted((file_ops.get("stages") or {}).items()):
-        boundaries = values.get("boundaries") or {}
-        primitives = values.get("primitives") or {}
-        lines.append(
-            f"| {stage} | {sum(v.get('calls', 0) for v in boundaries.values())} | "
-            f"{_display(round(sum(v.get('total_ms', 0) for v in boundaries.values()), 6))} | "
-            f"{sum(v.get('calls', 0) for v in primitives.values())} | "
-            f"{_display(round(sum(v.get('total_ms', 0) for v in primitives.values()), 6))} | "
-            f"{_display(values.get('example_bytes'))} |"
+    for workflow_stage_name, recorded_measurement_values in sorted((profile_view_file_ops.get("stages") or {}).items()):
+        profile_view_boundaries = recorded_measurement_values.get("boundaries") or {}
+        profile_view_primitives = recorded_measurement_values.get("primitives") or {}
+        source_line_texts.append(
+            f"| {workflow_stage_name} | {sum(profile_view_value_record.get('calls', 0) for profile_view_value_record in profile_view_boundaries.values())} | "
+            f"{format_display_path(round(sum(profile_view_value_record.get('total_ms', 0) for profile_view_value_record in profile_view_boundaries.values()), 6))} | "
+            f"{sum(profile_view_value_record.get('calls', 0) for profile_view_value_record in profile_view_primitives.values())} | "
+            f"{format_display_path(round(sum(profile_view_value_record.get('total_ms', 0) for profile_view_value_record in profile_view_primitives.values()), 6))} | "
+            f"{format_display_path(recorded_measurement_values.get('example_bytes'))} |"
         )
-    futures = profile.get("futures") or []
-    lines.extend(
+    profile_view_futures = profiler_snapshot_record.get("futures") or []
+    source_line_texts.extend(
         [
             "",
             "#### M05 Thread and future timeline summary",
             "",
-            f"- Futures: {len(futures)}; queue ms: "
-            f"{round(sum(item.get('queue_ms') or 0 for item in futures), 6)}; execution ms: "
-            f"{round(sum(item.get('execution_ms') or 0 for item in futures), 6)}; wait ms: "
-            f"{round(sum(item.get('wait_ms') or 0 for item in futures), 6)}",
-            f"- Threads: {profile.get('threads', [])}",
+            f"- Futures: {len(profile_view_futures)}; queue ms: "
+            f"{round(sum(recorded_entry_measurement.get('queue_ms') or 0 for recorded_entry_measurement in profile_view_futures), 6)}; execution ms: "
+            f"{round(sum(recorded_entry_measurement.get('execution_ms') or 0 for recorded_entry_measurement in profile_view_futures), 6)}; wait ms: "
+            f"{round(sum(recorded_entry_measurement.get('wait_ms') or 0 for recorded_entry_measurement in profile_view_futures), 6)}",
+            f"- Threads: {profiler_snapshot_record.get('threads', [])}",
         ]
     )
 
 
-def _display(value: Any) -> str:
-    if value is None:
+def format_display_path(recorded_measurement_value: Any) -> str:
+    """Format display path.
+
+    Args:
+        recorded_measurement_value: Value supplied as recorded measurement value.
+    """
+    if recorded_measurement_value is None:
         return "-"
-    if isinstance(value, float):
-        return f"{value:.6g}"
-    return str(value)
+    if isinstance(recorded_measurement_value, float):
+        return f"{recorded_measurement_value:.6g}"
+    return str(recorded_measurement_value)
 
 
-def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    reasons: list[str] = []
-    warnings: list[str] = []
-    if baseline.get("scenario") != candidate.get("scenario"):
-        reasons.append("scenario differs")
-    if baseline.get("layer") != candidate.get("layer"):
-        reasons.append("layer differs")
-    if baseline.get("scale") != candidate.get("scale"):
-        reasons.append("scale differs")
-    if baseline.get("mode") != candidate.get("mode"):
-        reasons.append("mode differs (instrumentation overhead comparison only)")
-    if baseline.get("code") != candidate.get("code"):
-        warnings.append("code identity differs")
-    if baseline.get("environment", {}).get("os") != candidate.get("environment", {}).get("os"):
-        warnings.append("operating system differs")
-    if baseline.get("environment", {}).get("cpu") != candidate.get("environment", {}).get("cpu"):
-        warnings.append("CPU differs")
-    if baseline.get("protocol", {}).get("rounds") != candidate.get("protocol", {}).get("rounds"):
-        warnings.append("round count differs")
-    if baseline.get("protocol", {}).get("cache_state") != candidate.get("protocol", {}).get("cache_state"):
-        warnings.append("cache state differs")
+def compare_reports(declared_reports_baseline: dict[str, Any], declared_reports_candidate: dict[str, Any]) -> dict[str, Any]:
+    """Compare reports.
 
-    base_groups = {(group.get("label"), json.dumps(group.get("load", {}), sort_keys=True)): group for group in baseline.get("summary", [])}
-    cand_groups = {(group.get("label"), json.dumps(group.get("load", {}), sort_keys=True)): group for group in candidate.get("summary", [])}
-    if set(base_groups) != set(cand_groups):
-        reasons.append("measured groups differ")
-    metrics: list[dict[str, Any]] = []
-    for key in sorted(set(base_groups).intersection(cand_groups)):
-        base_metrics = base_groups[key].get("metrics", {})
-        cand_metrics = cand_groups[key].get("metrics", {})
-        for metric in sorted(set(base_metrics).intersection(cand_metrics)):
-            base_median = base_metrics[metric].get("median")
-            cand_median = cand_metrics[metric].get("median")
-            ratio = None
-            delta_pct = None
-            if isinstance(base_median, (int, float)) and isinstance(cand_median, (int, float)):
-                if base_median:
-                    ratio = cand_median / base_median
-                    delta_pct = (ratio - 1.0) * 100.0
-            metrics.append(
+    Args:
+        declared_reports_baseline: Value supplied as declared reports baseline.
+        declared_reports_candidate: Value supplied as declared reports candidate.
+    """
+    reports_reasons_record_values: list[str] = []
+    reports_warnings_record_values: list[str] = []
+    if declared_reports_baseline.get("scenario") != declared_reports_candidate.get("scenario"):
+        reports_reasons_record_values.append("scenario differs")
+    if declared_reports_baseline.get("layer") != declared_reports_candidate.get("layer"):
+        reports_reasons_record_values.append("layer differs")
+    if declared_reports_baseline.get("scale") != declared_reports_candidate.get("scale"):
+        reports_reasons_record_values.append("scale differs")
+    if declared_reports_baseline.get("mode") != declared_reports_candidate.get("mode"):
+        reports_reasons_record_values.append("mode differs (instrumentation overhead comparison only)")
+    if declared_reports_baseline.get("code") != declared_reports_candidate.get("code"):
+        reports_warnings_record_values.append("code identity differs")
+    if declared_reports_baseline.get("environment", {}).get("os") != declared_reports_candidate.get("environment", {}).get("os"):
+        reports_warnings_record_values.append("operating system differs")
+    if declared_reports_baseline.get("environment", {}).get("cpu") != declared_reports_candidate.get("environment", {}).get("cpu"):
+        reports_warnings_record_values.append("CPU differs")
+    if declared_reports_baseline.get("protocol", {}).get("rounds") != declared_reports_candidate.get("protocol", {}).get("rounds"):
+        reports_warnings_record_values.append("round count differs")
+    if declared_reports_baseline.get("protocol", {}).get("cache_state") != declared_reports_candidate.get("protocol", {}).get("cache_state"):
+        reports_warnings_record_values.append("cache state differs")
+
+    reports_base_groups_mapping = {(grouped_result_record.get("label"), json.dumps(grouped_result_record.get("load", {}), sort_keys=True)): grouped_result_record for grouped_result_record in declared_reports_baseline.get("summary", [])}
+    reports_cand_groups_mapping = {(grouped_result_record.get("label"), json.dumps(grouped_result_record.get("load", {}), sort_keys=True)): grouped_result_record for grouped_result_record in declared_reports_candidate.get("summary", [])}
+    if set(reports_base_groups_mapping) != set(reports_cand_groups_mapping):
+        reports_reasons_record_values.append("measured groups differ")
+    collected_metric_records: list[dict[str, Any]] = []
+    for lookup_key_name in sorted(set(reports_base_groups_mapping).intersection(reports_cand_groups_mapping)):
+        reports_base_metrics = reports_base_groups_mapping[lookup_key_name].get("metrics", {})
+        reports_cand_metrics = reports_cand_groups_mapping[lookup_key_name].get("metrics", {})
+        for selected_metric_record in sorted(set(reports_base_metrics).intersection(reports_cand_metrics)):
+            reports_base_median = reports_base_metrics[selected_metric_record].get("median")
+            reports_cand_median = reports_cand_metrics[selected_metric_record].get("median")
+            reports_ratio_record = None
+            reports_delta_pct = None
+            if isinstance(reports_base_median, (int, float)) and isinstance(reports_cand_median, (int, float)):
+                if reports_base_median:
+                    reports_ratio_record = reports_cand_median / reports_base_median
+                    reports_delta_pct = (reports_ratio_record - 1.0) * 100.0
+            collected_metric_records.append(
                 {
-                    "label": key[0],
-                    "load": base_groups[key].get("load", {}),
-                    "metric": metric,
-                    "baseline_median": base_median,
-                    "candidate_median": cand_median,
-                    "ratio": round(ratio, 6) if ratio is not None else None,
-                    "delta_pct": round(delta_pct, 3) if delta_pct is not None else None,
-                    "comparable": not reasons,
+                    "label": lookup_key_name[0],
+                    "load": reports_base_groups_mapping[lookup_key_name].get("load", {}),
+                    "metric": selected_metric_record,
+                    "baseline_median": reports_base_median,
+                    "candidate_median": reports_cand_median,
+                    "ratio": round(reports_ratio_record, 6) if reports_ratio_record is not None else None,
+                    "delta_pct": round(reports_delta_pct, 3) if reports_delta_pct is not None else None,
+                    "comparable": not reports_reasons_record_values,
                 }
             )
     return {
         "schema_version": SCHEMA_VERSION,
-        "compatible": not reasons,
-        "reasons": reasons,
-        "warnings": warnings,
-        "metrics": metrics,
+        "compatible": not reports_reasons_record_values,
+        "reasons": reports_reasons_record_values,
+        "warnings": reports_warnings_record_values,
+        "metrics": collected_metric_records,
     }
 
 
-def comparison_markdown(report: dict[str, Any]) -> str:
-    lines = [
+def comparison_markdown(benchmark_report_payload: dict[str, Any]) -> str:
+    """Comparison markdown.
+
+    Args:
+        benchmark_report_payload: Value supplied as benchmark report payload.
+    """
+    source_line_texts = [
         "# Benchmark comparison",
         "",
-        f"- Compatible: `{report.get('compatible')}`",
-        f"- Reasons: {', '.join(report.get('reasons', [])) or 'none'}",
-        f"- Warnings: {', '.join(report.get('warnings', [])) or 'none'}",
+        f"- Compatible: `{benchmark_report_payload.get('compatible')}`",
+        f"- Reasons: {', '.join(benchmark_report_payload.get('reasons', [])) or 'none'}",
+        f"- Warnings: {', '.join(benchmark_report_payload.get('warnings', [])) or 'none'}",
         "",
         "| Label | Load | Metric | Baseline | Candidate | Delta % | Comparable |",
         "| --- | --- | --- | ---: | ---: | ---: | --- |",
     ]
-    for row in report.get("metrics", []):
-        lines.append(
-            f"| {row['label']} | `{json.dumps(row['load'], sort_keys=True)}` | {row['metric']} | "
-            f"{_display(row['baseline_median'])} | {_display(row['candidate_median'])} | "
-            f"{_display(row['delta_pct'])} | {row['comparable']} |"
+    for measurement_row_record in benchmark_report_payload.get("metrics", []):
+        source_line_texts.append(
+            f"| {measurement_row_record['label']} | `{json.dumps(measurement_row_record['load'], sort_keys=True)}` | {measurement_row_record['metric']} | "
+            f"{format_display_path(measurement_row_record['baseline_median'])} | {format_display_path(measurement_row_record['candidate_median'])} | "
+            f"{format_display_path(measurement_row_record['delta_pct'])} | {measurement_row_record['comparable']} |"
         )
-    return "\n".join(lines) + "\n"
+    return "\n".join(source_line_texts) + "\n"

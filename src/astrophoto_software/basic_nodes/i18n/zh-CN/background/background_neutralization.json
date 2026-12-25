@@ -1,0 +1,18 @@
+{
+  "title": "背景中性化",
+  "description": "偏移 RGB 通道，使各通道天空背景中位数一致。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "sky_region": {
+      "label": "天空区域",
+      "summary": "必选单个天空矩形，用于估计 RGB 背景中位数。",
+      "description": "必选单个天空矩形，用于估计 RGB 背景中位数。"
+    }
+  },
+  "category": "背景"
+}

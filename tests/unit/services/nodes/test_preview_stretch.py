@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from astrophoto.nodes.fits.samples import SampleScale
 from astrophoto.schemas.node_preview import NodeRenderRequest
 from astrophoto.services.nodes.preview.display import (
     _render_box_overview,
@@ -22,6 +21,7 @@ from astrophoto.services.nodes.preview.stretch import (
     LINEAR_CHANNEL_STRETCH,
     render_preview_panel,
 )
+from astrophoto.services.nodes.working_fits import FitsSampleScaleProcessor
 
 
 @pytest.mark.parametrize("source_image_shape", [(1335, 2000, 3), (2667, 3001)])
@@ -85,7 +85,7 @@ def test_png_encoding_preserves_every_display_code(image_channel_count, is_top_d
         source_pixel_planes,
         (LINEAR_CHANNEL_STRETCH,),
         is_top_down,
-        SampleScale(1, 0, None),
+        FitsSampleScaleProcessor(1, 0, None),
         (256, 256),
     )
     expected_pixel_values = stacked_code_planes[0] if image_channel_count == 1 else np.moveaxis(stacked_code_planes, 0, -1)
@@ -105,7 +105,7 @@ def test_native_image_quantizes_once_at_display_boundary(image_channel_count):
         source_pixel_planes,
         (LINEAR_CHANNEL_STRETCH,),
         True,
-        SampleScale(1, 0, None),
+        FitsSampleScaleProcessor(1, 0, None),
         (5, 1),
         is_byte_output=True,
     )
@@ -137,7 +137,7 @@ def test_packed_byte_panel_matches_linear_render_pixels(
     rgb_pixel_values = np.resize(combined_sample_values, (17, 37, image_channel_count))
     rgb_pixel_values.flags.writeable = False
     source_pixel_planes = rgb_pixel_values.transpose(2, 0, 1)
-    sample_scale_value = SampleScale(1, 0, None)
+    sample_scale_value = FitsSampleScaleProcessor(1, 0, None)
     expected_panel_pixels = render_preview_panel(
         source_pixel_planes,
         (LINEAR_CHANNEL_STRETCH,),
@@ -165,7 +165,7 @@ def test_parallel_rgb_panel_preserves_row_boundaries():
         rgb_pixel_values.transpose(2, 0, 1),
         (LINEAR_CHANNEL_STRETCH,),
         True,
-        SampleScale(1, 0, None),
+        FitsSampleScaleProcessor(1, 0, None),
         (2000, 1335),
         is_byte_output=True,
     )
@@ -182,7 +182,7 @@ def test_resize_render_retains_sub_byte_contrast():
         source_pixel_planes,
         (LINEAR_CHANNEL_STRETCH,),
         True,
-        SampleScale(1, 0, None),
+        FitsSampleScaleProcessor(1, 0, None),
         (2, 1),
     )
     assert 0 < rendered_panel_pixels[0, 0] < rendered_panel_pixels[0, 1] < 256

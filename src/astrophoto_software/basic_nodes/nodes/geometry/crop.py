@@ -11,20 +11,20 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     RectSelector,
-    Text,
+    load_i18n,
 )
-from astrophoto.nodes.fits.images import matrix_rect
 
-from ...environment import Pixels, require_debayered
+from ...environment import Pixels, require_debayered, translate_display_rectangle
 
-IMAGE = Input.image("image", label=Text("Image", "输入"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
 AREA = Parameter.rect(
     "area",
-    label=Text("Crop Area", "裁剪区域"),
+    localized_help_record=node_locale_catalog.parameters.area,
     relative_to=IMAGE,
-    description=Text("Area to keep. Empty keeps the full image.", "保留的区域，留空时保留整张图像。"),
 )
-RESULT = Output.image("result", label=Text("Result", "结果"))
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 VIEW = Preview(IMAGE, RESULT, default=IMAGE)
 
 
@@ -40,7 +40,7 @@ def process(pixels: Pixels, area: tuple[int, int, int, int] | None) -> Pixels:
 def execute(ctx: NodeContext) -> None:
     pixels, header = ctx.env.load(ctx[IMAGE])
     require_debayered(header)
-    selection = matrix_rect(ctx[AREA], pixels.shape[-2], header)
+    selection = translate_display_rectangle(ctx[AREA], pixels.shape[-2], header)
     result = process(pixels, selection)
     if result.shape != pixels.shape:
         header = ctx.env.grid_header(header)
@@ -49,12 +49,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoCrop",
-    title=Text("Crop", "裁剪"),
-    category=Text("Geometry", "几何处理"),
-    description=Text(
-        "Keep the selected rectangle or the full image if no area is selected.",
-        "保留所选矩形区域，未选区域时保留整张图像。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(AREA,),

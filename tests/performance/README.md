@@ -17,7 +17,7 @@
 
 ## 按模块运行
 
-从仓库根运行。数据库和存储分别声明 DATABASE_BENCHMARK_SCENARIOS 和 STORAGE_BENCHMARK_SCENARIOS，其他模块声明 SCENARIOS。先列出 ID、规模及模式，再选择单项。省略 `--scenario` 会执行该模块的所有场景，包括可能需要额外授权的浏览器或宿主。
+从仓库根运行。数据库和存储分别声明 DATABASE_BENCHMARK_SCENARIOS 和 STORAGE_BENCHMARK_SCENARIOS；HTTP 与 MCP 的 business 和 management 分别声明 HTTP_BUSINESS_SCENARIOS、HTTP_MANAGEMENT_SCENARIOS、MCP_BUSINESS_SCENARIOS、MCP_MANAGEMENT_SCENARIOS，其他模块声明 SCENARIOS。先列出 ID、规模及模式，再选择单项。省略 `--scenario` 会执行该模块的所有场景，包括可能需要额外授权的浏览器或宿主。
 
 ```powershell
 uv run --no-sync python -m pytest tests/performance/check_entrypoints.py tests/performance/support/check_measurement.py tests/unit/storage/test_import_transaction_audit.py -q

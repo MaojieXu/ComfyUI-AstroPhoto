@@ -11,7 +11,7 @@ from typing import Annotated, Self
 from pydantic import AfterValidator, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ..constants import DEFAULT_MCP_HOST, DEFAULT_MCP_PATH, DEFAULT_MCP_PORT
+from ..constants import DEFAULT_MCP_HOST, DEFAULT_MCP_PATH, DEFAULT_MCP_PORT, MAX_MCP_PORT_NUMBER
 from ..errors.catalog import ApplicationErrorCode
 from ..errors.exceptions import AstroPhotoError, OperationFailureEvidence, StartupConfigurationError
 from .preferences import (
@@ -29,6 +29,9 @@ from .toml import (
     save_preference_document,
 )
 
+# Expose a rejected process override without treating it as a port to bind or save.
+_INVALID_MCP_PORT_OVERRIDE = 0
+
 
 class _RuntimeEnvironmentSettings(BaseSettings):
     """Resolve the configuration root independently of the selected library."""
@@ -38,7 +41,7 @@ class _RuntimeEnvironmentSettings(BaseSettings):
 
 
 class RuntimeAppSettings(RuntimeSettingsBase):
-    """Hold startup-only values separately from mutable user preferences."""
+    """Carry the bootstrap root in data_home until the manager selects the active library."""
 
     runtime_system_settings: RuntimeSystemSettings = Field(default_factory=RuntimeSystemSettings)
     runtime_preference_document: RuntimePreferenceFile = Field(default_factory=RuntimePreferenceFile)
@@ -50,7 +53,7 @@ class RuntimeAppSettings(RuntimeSettingsBase):
         return self.runtime_preference_document.media.resolve_media_settings(self.runtime_system_settings.media)
 
 
-def _build_validation_error(
+def _build_settings_validation_error(
     validation_failure_stage: str,
     settings_validation_error: ValidationError,
 ) -> StartupConfigurationError:
@@ -78,18 +81,18 @@ def load_runtime_settings(configuration_root_directory: Path | None = None) -> R
         configuration_root_directory: Optional explicit settings root for startup.
     """
     try:
-        validated_data_home_path = validate_runtime_home_path(
+        settings_root_directory = validate_runtime_home_path(
             configuration_root_directory if configuration_root_directory is not None else _RuntimeEnvironmentSettings().data_home
         )
-        runtime_system_settings, runtime_preference_document = load_runtime_file_settings(validated_data_home_path)
+        runtime_system_settings, runtime_preference_document = load_runtime_file_settings(settings_root_directory)
         # All three values have already passed their boundary validators.
         return RuntimeAppSettings.model_construct(
-            data_home=validated_data_home_path,
+            data_home=settings_root_directory,
             runtime_system_settings=runtime_system_settings,
             runtime_preference_document=runtime_preference_document,
         )
     except ValidationError as settings_validation_error:
-        raise _build_validation_error("load_config", settings_validation_error) from settings_validation_error
+        raise _build_settings_validation_error("load_config", settings_validation_error) from settings_validation_error
     except (ValueError, OSError, RuntimeError) as settings_resolution_error:
         raise StartupConfigurationError(
             details={"fields": {"data_home": "invalid_path"}},
@@ -102,7 +105,7 @@ class RuntimeListenerPort(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="ASTROPHOTO_MCP_", env_ignore_empty=True, frozen=True, hide_input_in_errors=True)
 
-    port: int = Field(default=DEFAULT_MCP_PORT, ge=1, le=65535)
+    port: int = Field(default=DEFAULT_MCP_PORT, ge=1, le=MAX_MCP_PORT_NUMBER)
 
     @field_validator("port", mode="before")
     @classmethod
@@ -149,25 +152,25 @@ def load_mcp_settings(listener_port_number: int | None = None) -> RuntimeMcpSett
     try:
         return RuntimeMcpSettings() if listener_port_number is None else RuntimeMcpSettings(port=listener_port_number)
     except ValidationError as listener_validation_error:
-        raise _build_validation_error("load_mcp_config", listener_validation_error) from listener_validation_error
+        raise _build_settings_validation_error("load_mcp_config", listener_validation_error) from listener_validation_error
 
 
-def _resolve_runtime_process_setting_overrides(
-    validated_data_home_path: Path,
+def _resolve_process_overrides(
+    settings_root_directory: Path,
 ) -> dict[str, str | int]:
     """Resolve only supported process overrides, leaving listener errors isolated.
 
     Args:
-        validated_data_home_path: Validated startup library directory to report.
+        settings_root_directory: Bootstrap directory that also selects the library when the process overrides data_home.
     """
     process_setting_overrides: dict[str, str | int] = {}
     if os.getenv("ASTROPHOTO_DATA_HOME"):
-        process_setting_overrides["data_home"] = str(validated_data_home_path)
+        process_setting_overrides["data_home"] = str(settings_root_directory)
     if os.getenv("ASTROPHOTO_MCP_PORT"):
         try:
             process_setting_overrides["mcp_port"] = RuntimeListenerPort().port
         except ValidationError:
-            process_setting_overrides["mcp_port"] = 0
+            process_setting_overrides["mcp_port"] = _INVALID_MCP_PORT_OVERRIDE
     return process_setting_overrides
 
 
@@ -184,7 +187,13 @@ class RuntimeSettingsManager:
         configuration_root_directory: Path | None = None,
         replacement_home_validator: Callable[[Path, Path], None],
     ) -> Self:
-        """Load both documents before binding the active library and listener."""
+        """Read the bootstrap documents and resolve active library preferences.
+
+        Args:
+            http_listener_port: Port reserved by the host.
+            configuration_root_directory: Location of both TOML files, independent of the saved library.
+            replacement_home_validator: Check a proposed library change before persistence.
+        """
         return cls(
             load_runtime_settings(configuration_root_directory),
             http_listener_port,
@@ -200,7 +209,7 @@ class RuntimeSettingsManager:
         """Store startup settings while keeping process overrides out of persisted values.
 
         Args:
-            runtime_app_settings: Validated startup documents and active data root.
+            runtime_app_settings: Validated documents with data_home still pointing to their bootstrap directory.
             http_listener_port: Local HTTP listener port that MCP must not reuse.
             replacement_home_validator: Validator for replacement library roots before persistence.
         """
@@ -211,14 +220,14 @@ class RuntimeSettingsManager:
         self.http_listener_port = http_listener_port
         self.default_preference_values = RuntimePreferenceSettings(data_home=str(self.preference_document_path.parent))
         self.software_bundle_preferences_by_identifier: dict[str, RuntimeSoftwarePreferences] = {}
-        self.external_process_overrides = MappingProxyType(_resolve_runtime_process_setting_overrides(runtime_app_settings.data_home))
+        self.external_process_overrides = MappingProxyType(_resolve_process_overrides(runtime_app_settings.data_home))
         self.startup_preference_values = runtime_app_settings.runtime_preference_document.saved_preference_values.model_copy(
             update=dict(self.external_process_overrides)
         )
         self._current_settings_state = runtime_app_settings.model_copy(update={"data_home": Path(self.startup_preference_values.data_home)})
 
     def get_runtime_settings(self) -> RuntimeAppSettings:
-        """Return the shared immutable snapshot for this application."""
+        """Return the active library and latest saved preferences, including pending restart changes."""
         return self._current_settings_state
 
     @property
@@ -256,7 +265,11 @@ class RuntimeSettingsManager:
         self,
         media_settings_listener: Callable[[RuntimeMediaSettings], None],
     ) -> None:
-        """Register a synchronous media budget receiver for this application lifetime."""
+        """Receive committed media budgets synchronously in registration order.
+
+        Args:
+            media_settings_listener: Runs under the preference lock and must not start another preference write.
+        """
         self._media_settings_listeners.append(media_settings_listener)
 
     def validate_preference_changes(
@@ -275,7 +288,7 @@ class RuntimeSettingsManager:
         ):
             raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
         current_runtime_settings = self._current_settings_state
-        resolved_preference_field_values_by_name = {
+        preference_changes_by_name = {
             preference_field_name: (
                 getattr(self.default_preference_values, preference_field_name) if requested_field_value is None else requested_field_value
             )
@@ -283,7 +296,7 @@ class RuntimeSettingsManager:
         }
         try:
             candidate_preference_document = current_runtime_settings.runtime_preference_document.apply_preference_changes(
-                resolved_preference_field_values_by_name
+                preference_changes_by_name
             )
             if "mcp_port" in preference_field_changes and candidate_preference_document.mcp.port == self.http_listener_port:
                 raise ValueError("HTTP port conflict")
@@ -384,31 +397,31 @@ class RuntimeSettingsManager:
             current_preference_document.model_copy(update={"software": MappingProxyType(updated_software_preferences)})
         )
 
-    def _commit_preference_snapshot(self, updated_preference_document: RuntimePreferenceFile) -> None:
-        """Publish only after disk success. Receivers run in commit order.
+    def _commit_preference_snapshot(self, candidate_preference_document: RuntimePreferenceFile) -> None:
+        """Publish after disk success and isolate listener failures from the committed revision.
 
         Args:
-            updated_preference_document: Validated preferences awaiting publication.
+            candidate_preference_document: Validated edits before the next revision is assigned.
         """
         current_runtime_settings = self._current_settings_state
         previous_preference_document = current_runtime_settings.runtime_preference_document
-        updated_preference_document = updated_preference_document.model_copy(update={"revision": previous_preference_document.revision + 1})
-        active_runtime_settings = current_runtime_settings.model_copy(update={"runtime_preference_document": updated_preference_document})
+        next_preference_document = candidate_preference_document.model_copy(update={"revision": previous_preference_document.revision + 1})
+        next_runtime_settings = current_runtime_settings.model_copy(update={"runtime_preference_document": next_preference_document})
         try:
             save_preference_document(
                 self.preference_document_path,
                 previous_preference_document,
-                updated_preference_document,
+                next_preference_document,
             )
         except (ValueError, OSError) as preference_write_error:
             raise StartupConfigurationError(diagnostic=OperationFailureEvidence("environment", "write_failed")) from preference_write_error
-        self._current_settings_state = active_runtime_settings
-        if current_runtime_settings.runtime_preference_document.media != updated_preference_document.media:
+        self._current_settings_state = next_runtime_settings
+        if previous_preference_document.media != next_preference_document.media:
             for media_settings_listener in self._media_settings_listeners:
                 try:
-                    media_settings_listener(active_runtime_settings.effective_media_settings)
+                    media_settings_listener(next_runtime_settings.effective_media_settings)
                 except Exception:
                     logging.getLogger(__name__).error(
                         "Media settings notification failed at revision %s",
-                        updated_preference_document.revision,
+                        next_preference_document.revision,
                     )

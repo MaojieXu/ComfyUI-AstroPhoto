@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from psycopg import sql
-from tests.support.temp_roots import local_appdata_root
+from tests.support.temp_roots import open_isolated_appdata_root
 
 from astrophoto.core.config import RuntimeDatabaseSettings
 from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
@@ -20,7 +20,7 @@ _APPLICATION_TABLE_PRIVILEGES = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE
 @pytest.fixture(scope="session")
 def isolated_postgres_server():
     """Share one isolated PostgreSQL server between integration tests."""
-    with local_appdata_root() as isolated_work_directory:
+    with open_isolated_appdata_root() as isolated_work_directory:
         isolated_postgres_runtime = LibraryPostgresManager(
             LibraryStorageLayout(isolated_work_directory / "cluster"),
             PostgresCredentialStore(isolated_work_directory / "keys"),

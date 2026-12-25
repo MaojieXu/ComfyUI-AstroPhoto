@@ -9,7 +9,7 @@ import pytest
 from astropy.io import fits
 from hypothesis import given, settings
 from hypothesis import strategies as hypothesis_strategy_catalog
-from tests.support.media import uploaded
+from tests.support.media import prepare_uploaded_media_input
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.exceptions import AstroPhotoError
@@ -122,7 +122,7 @@ def test_qualify_import_retry_preserves_partial_unit_results(
 def test_cancelled_upload_is_protected_until_retry_completes(media_runtime_factory, fixture_fits_probe):
     """Keep a cancelled operation's upload available for its retry."""
     library_media_runtime, media_operation_runner = media_runtime_factory()
-    media_import_request = uploaded(library_media_runtime, 1)
+    media_import_request = prepare_uploaded_media_input(library_media_runtime, 1)
     browser_upload_id = media_import_request.source.items[0].upload_id
     import_plan_snapshot = build_import_preview(library_media_runtime, media_import_request)
     accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "cancel-upload")
@@ -211,7 +211,7 @@ def test_cancelled_preview_expiry_requires_new_preview_before_retry(media_runtim
 def test_partial_image_import_releases_only_completed_upload(media_runtime_factory, fixture_fits_probe, monkeypatch):
     """Preserve the failed unit's upload while releasing its completed sibling."""
     library_media_runtime, media_operation_runner = media_runtime_factory()
-    media_import_request = uploaded(library_media_runtime, 2)
+    media_import_request = prepare_uploaded_media_input(library_media_runtime, 2)
     browser_upload_ids = [operation_work_item.upload_id for operation_work_item in media_import_request.source.items]
     import_plan_snapshot = build_import_preview(library_media_runtime, media_import_request)
     accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "partial-upload")

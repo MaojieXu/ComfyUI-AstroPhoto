@@ -1,0 +1,23 @@
+{
+  "title": "线性拉伸",
+  "description": "将黑场映射为零、白场映射为一，且不截断范围外像素。",
+  "inputs": {
+    "image": "输入图像"
+  },
+  "outputs": {
+    "result": "处理结果"
+  },
+  "parameters": {
+    "black": {
+      "label": "黑场",
+      "summary": "映射为零的输入值。",
+      "description": "映射为零的输入值。"
+    },
+    "white": {
+      "label": "白场",
+      "summary": "映射为一的输入值。",
+      "description": "映射为一的输入值。"
+    }
+  },
+  "category": "拉伸"
+}

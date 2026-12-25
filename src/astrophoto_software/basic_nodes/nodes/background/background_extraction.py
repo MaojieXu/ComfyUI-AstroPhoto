@@ -12,26 +12,24 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Slider,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
 BOX_SIZE = Parameter.integer(
     "box_size",
-    label=Text("Box Size", "网格大小"),
+    localized_help_record=node_locale_catalog.parameters.box_size,
     default=128,
     min=16,
     max=512,
     step=16,
-    description=Text(
-        "Background mesh size in input pixels.",
-        "背景网格大小，按输入图像像素计。",
-    ),
 )
-RESULT = Output.image("result", label=Text("Result", "结果"))
-BACKGROUND = Output.image("background", label=Text("Background Model", "背景模型"))
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
+BACKGROUND = Output.image("background", label=node_locale_catalog.outputs.background)
 VIEW = Preview(IMAGE, RESULT, BACKGROUND, default=RESULT)
 
 
@@ -73,12 +71,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoBackgroundExtractionV2",
-    title=Text("Background Extraction", "背景提取"),
-    category=Text("Background", "背景"),
-    description=Text(
-        "Estimate and subtract a per-plane photutils background model.",
-        "逐平面估计并扣除 photutils 背景模型。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT, BACKGROUND),
     parameters=(BOX_SIZE,),

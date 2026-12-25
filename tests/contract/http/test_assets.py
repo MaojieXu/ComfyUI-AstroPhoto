@@ -7,16 +7,25 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
-from tests.support.application import INSTANCE, LOCAL, RUNTIME, application
-from tests.support.http import client_for, request
+from tests.support.application import (
+    INSTANCE_IDENTIFIER_HEADER,
+    LOCAL_AUTHENTICATION_HEADERS,
+    RUNTIME_IDENTIFIER_HEADER,
+    open_test_application,
+)
+from tests.support.http import create_route_test_client, send_http_test_request
 
-from astrophoto.api.registry import _GROUPS, build_routes
-from astrophoto.api.routes.asset_queries import AssetFilesQuery, AssetListQuery
-from astrophoto.api.routes.assets import routes
+from astrophoto.api.registry import ROUTE_GROUP_FACTORIES, build_http_routes
+from astrophoto.api.routes.asset_queries import (
+    AssetFilesQueryModel,
+    AssetListQueryModel,
+)
+from astrophoto.api.routes.assets import build_asset_routes
 
 
 def test_asset_http_query_parses_wire_values_into_shared_models():
-    query = AssetListQuery.model_validate(
+    """Parse HTTP wire query strings into the shared Asset query constraints."""
+    parsed_query_model = AssetListQueryModel.model_validate(
         {
             "media_type": "sequence,image",
             "frame_type": "light,dark_flat",
@@ -32,18 +41,26 @@ def test_asset_http_query_parses_wire_values_into_shared_models():
         }
     )
 
-    assert (query.exposure_s, query.gain, query.temperature_c, query.bin) == (0.05, 0, -10, 2)
-    assert query.media_type == ["sequence", "image"]
-    assert query.frame_type == ["light", "dark_flat"]
-    assert query.calibration_state == ["uncalibrated", "undeclared"]
-    assert query.camera_id == 12
-    assert query.filter_id == [3, 4]
-    assert query.limit == 25
-    assert query.q == "NGC 7000"
+    assert (
+        parsed_query_model.exposure_s,
+        parsed_query_model.gain,
+        parsed_query_model.temperature_c,
+        parsed_query_model.bin,
+    ) == (0.05, 0, -10, 2)
+    assert parsed_query_model.media_type == ["sequence", "image"]
+    assert parsed_query_model.frame_type == ["light", "dark_flat"]
+    assert parsed_query_model.calibration_state == [
+        "uncalibrated",
+        "undeclared",
+    ]
+    assert parsed_query_model.camera_id == 12
+    assert parsed_query_model.filter_id == [3, 4]
+    assert parsed_query_model.limit == 25
+    assert parsed_query_model.q == "NGC 7000"
 
 
 @pytest.mark.parametrize(
-    "query",
+    "wire_query_mapping",
     [
         {"limit": "1.5"},
         {"media_type": "sequence,sequence"},
@@ -52,22 +69,31 @@ def test_asset_http_query_parses_wire_values_into_shared_models():
         {"unknown": "value"},
     ],
 )
-def test_asset_http_query_rejects_invalid_or_duplicate_wire_values(query):
+def test_asset_http_query_rejects_invalid_or_duplicate_wire_values(
+    wire_query_mapping,
+):
+    """Reject fractional limits, duplicates, unknown fields, and null filters."""
     with pytest.raises(ValidationError):
-        AssetListQuery.model_validate(query)
+        AssetListQueryModel.model_validate(wire_query_mapping)
 
 
 def test_invalid_queries_fail_before_resource_lookup(tmp_path):
-    async def exercise():
-        async with application(tmp_path) as app:
-            headers = {
-                **LOCAL,
+    """Reject invalid HTTP query strings before querying any resource."""
+
+    async def verify_invalid_queries_fail_early():
+        """Send invalid Asset query forms and check their public location."""
+        async with open_test_application(tmp_path) as bound_application_instance:
+            authorized_request_headers = {
+                **LOCAL_AUTHENTICATION_HEADERS,
                 "Sec-Fetch-Site": "same-origin",
-                RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.library_instance_identifier,
+                RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+                INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
             }
-            async with client_for(*build_routes(app), runtime=app.runtime) as http:
-                for path in (
+            async with create_route_test_client(
+                *build_http_routes(bound_application_instance),
+                application_runtime_context=bound_application_instance.application_runtime_context,
+            ) as http_test_client:
+                for invalid_request_path in (
                     "/assets/1/files?expected_version=2&after=cursor&start_position=4",
                     "/assets/1/references?relation=unknown",
                     "/assets/1/provenance?after=",
@@ -75,15 +101,26 @@ def test_invalid_queries_fail_before_resource_lookup(tmp_path):
                     "/assets/statistics?filter_id=1,1",
                     "/assets?limit=01",
                 ):
-                    error = await request(http, headers, "GET", path, status=422)
-                    assert error["details"]["location"] == "query"
+                    validation_error_payload = await send_http_test_request(
+                        http_test_client,
+                        authorized_request_headers,
+                        "GET",
+                        invalid_request_path,
+                        expected_http_status_code=422,
+                    )
+                    assert validation_error_payload["details"]["location"] == "query"
 
-    asyncio.run(exercise())
+    asyncio.run(verify_invalid_queries_fail_early())
 
 
 def test_asset_routes_are_registered_only_in_complete_capability_groups():
-    by_group = {name: factory() for name, factory in _GROUPS.items() if name.startswith("asset") or name == "assets"}
-    assert {name for name in by_group} == {
+    """Register Asset routes only within complete declared capability groups."""
+    route_definitions_by_group = {
+        route_group_name: route_group_factory()
+        for route_group_name, route_group_factory in ROUTE_GROUP_FACTORIES.items()
+        if route_group_name.startswith("asset") or route_group_name == "assets"
+    }
+    assert set(route_definitions_by_group) == {
         "assets",
         "asset_statistics",
         "asset_preview",
@@ -97,21 +134,61 @@ def test_asset_routes_are_registered_only_in_complete_capability_groups():
         "asset_repair",
         "asset_export",
     }
-    flattened = [route for group in by_group.values() for route in group]
-    route_keys = [(route.method, route.path) for route in flattened]
-    assert len(route_keys) == len(set(route_keys))
-    asset_routes = [
-        route
-        for name in ("assets", "asset_statistics", "asset_edit", "asset_frame_exclusion", "asset_relations")
-        for route in by_group[name]
+    flattened_route_definitions = [
+        http_route_definition
+        for route_group_definitions in route_definitions_by_group.values()
+        for http_route_definition in route_group_definitions
     ]
-    assert {(route.method, route.path) for route in asset_routes} == {(route.method, route.path) for route in routes()}
-    assert {(route.method, route.path) for route in by_group["assets"]} == {
+    registered_route_keys = [
+        (
+            http_route_definition.http_method_name,
+            http_route_definition.route_path_template,
+        )
+        for http_route_definition in flattened_route_definitions
+    ]
+    assert len(registered_route_keys) == len(set(registered_route_keys))
+    asset_http_route_definitions = [
+        http_route_definition
+        for route_group_name in (
+            "assets",
+            "asset_statistics",
+            "asset_edit",
+            "asset_frame_exclusion",
+            "asset_relations",
+        )
+        for http_route_definition in route_definitions_by_group[route_group_name]
+    ]
+    assert {
+        (
+            http_route_definition.http_method_name,
+            http_route_definition.route_path_template,
+        )
+        for http_route_definition in asset_http_route_definitions
+    } == {
+        (
+            http_route_definition.http_method_name,
+            http_route_definition.route_path_template,
+        )
+        for http_route_definition in build_asset_routes()
+    }
+    assert {
+        (
+            http_route_definition.http_method_name,
+            http_route_definition.route_path_template,
+        )
+        for http_route_definition in route_definitions_by_group["assets"]
+    } == {
         ("GET", "/assets"),
         ("GET", "/assets/{id}"),
         ("GET", "/assets/{id}/files"),
     }
-    assert {(route.method, route.path) for route in by_group["asset_import"]} == {
+    assert {
+        (
+            http_route_definition.http_method_name,
+            http_route_definition.route_path_template,
+        )
+        for http_route_definition in route_definitions_by_group["asset_import"]
+    } == {
         ("GET", "/media/capabilities"),
         ("PUT", "/asset-uploads/{id}"),
         ("POST", "/asset-uploads/release"),
@@ -123,7 +200,13 @@ def test_asset_routes_are_registered_only_in_complete_capability_groups():
         ("POST", "/asset-imports/{id}/retry"),
         ("POST", "/asset-imports/{id}/cancel"),
     }
-    assert {(route.method, route.path) for route in by_group["asset_export"]} == {
+    assert {
+        (
+            http_route_definition.http_method_name,
+            http_route_definition.route_path_template,
+        )
+        for http_route_definition in route_definitions_by_group["asset_export"]
+    } == {
         ("POST", "/asset-export-destinations"),
         ("POST", "/assets/{id}/exports"),
         ("GET", "/asset-exports/{id}"),
@@ -132,34 +215,65 @@ def test_asset_routes_are_registered_only_in_complete_capability_groups():
     }
 
 
-@pytest.mark.parametrize("missing", [None, "assets", "tasks", "asset_import"])
-def test_copy_and_append_require_all_shared_routes(missing):
-    app = SimpleNamespace(
-        production_services=True,
-        environment=None,
-        workflow=None,
-        listener=None,
-        stopping=False,
-        storage=SimpleNamespace(read_library_storage_snapshot=lambda: ("ready", "db", None)),
-        runtime=SimpleNamespace(runtime_id="runtime"),
+@pytest.mark.parametrize("missing_route_group_name", [None, "assets", "tasks", "asset_import"])
+def test_copy_and_append_require_all_shared_routes(
+    missing_route_group_name,
+):
+    """Advertise copy and append only when every shared route group is installed."""
+    stub_application_instance = SimpleNamespace(
+        is_production_services_enabled=True,
+        environment_settings_service=None,
+        workflow_router_service=None,
+        mcp_listener_controller=None,
+        is_stopping_requests=False,
+        library_storage_manager=SimpleNamespace(
+            read_library_storage_snapshot=lambda: ("ready", "db", None)
+        ),
+        application_runtime_context=SimpleNamespace(
+            application_runtime_identifier="runtime"
+        ),
     )
-    routes = build_routes(app, groups=[group for group in ("assets", "tasks", "asset_import") if group != missing])
-    status = routes[0].action(None, None)
-    for key in ("asset_append", "asset_library_copy"):
-        assert (key in status.capabilities) == (missing is None)
+    http_route_definitions = build_http_routes(
+        stub_application_instance,
+        selected_group_names=[
+            route_group_name for route_group_name in ("assets", "tasks", "asset_import") if route_group_name != missing_route_group_name
+        ],
+    )
+    application_status_result = http_route_definitions[0].route_action_callback(None, None)
+    for advertised_capability_name in ("asset_append", "asset_library_copy"):
+        assert (advertised_capability_name in application_status_result.capabilities) == (missing_route_group_name is None)
 
 
 def test_first_frame_is_zero_based_but_ids_versions_and_page_sizes_are_positive():
-    query = AssetFilesQuery.model_validate({"expected_version": "1", "start_position": "0"})
-    assert query.start_position == 0
-    for field, value in (("start_position", "00"), ("start_position", "-1"), ("limit", "0"), ("expected_version", "0")):
+    """Allow zero only for frame position while keeping IDs and versions positive."""
+    parsed_files_query = AssetFilesQueryModel.model_validate({"expected_version": "1", "start_position": "0"})
+    assert parsed_files_query.start_position == 0
+    for (
+        validated_field_name,
+        invalid_field_value,
+    ) in (
+        ("start_position", "00"),
+        ("start_position", "-1"),
+        ("limit", "0"),
+        ("expected_version", "0"),
+    ):
         with pytest.raises(ValidationError):
-            AssetFilesQuery.model_validate({"expected_version": "1", **{field: value}})
+            AssetFilesQueryModel.model_validate(
+                {
+                    "expected_version": "1",
+                    **{validated_field_name: invalid_field_value},
+                }
+            )
 
 
-def test_only_import_manifest_routes_have_a_four_mib_budget():
-    routes = {route.path: route.body_limit for route in _GROUPS["asset_import"]() if route.method == "POST"}
-    assert routes == {
+def test_only_import_manifest_routes_have_four_mebibyte_budget():
+    """Enforce exact four-mebibyte budgets only on import manifest routes."""
+    manifest_budgets_by_route_path = {
+        http_route_definition.route_path_template: (http_route_definition.maximum_body_byte_count)
+        for http_route_definition in ROUTE_GROUP_FACTORIES["asset_import"]()
+        if http_route_definition.http_method_name == "POST"
+    }
+    assert manifest_budgets_by_route_path == {
         "/asset-uploads/release": 4 * 1024**2,
         "/asset-imports/preview": 4 * 1024**2,
         "/asset-imports": 64 * 1024,
@@ -169,153 +283,349 @@ def test_only_import_manifest_routes_have_a_four_mib_budget():
 
 
 def test_large_preview_can_be_revoked_only_on_the_bound_instance(tmp_path):
-    async def exercise():
-        """Verify that only the original instance can revoke a preview."""
-        source = {"kind": "host_paths", "paths": [str(tmp_path / "missing.fit")]}
-        body = json.dumps({"media_type": "image", "source": source}).encode().ljust(4 * 1024**2)
-        async with application(tmp_path / "data") as app:
-            headers = {
-                **LOCAL,
-                "Sec-Fetch-Site": "same-origin",
-                RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.library_instance_identifier,
-            }
-            routes = build_routes(app, groups=["asset_import"])
-            async with client_for(*routes, runtime=app.runtime, client_max_size=8 * 1024**2) as http:
-                path = "/asset-imports/preview"
-                json_headers = {**headers, "Content-Type": "application/json"}
-                plan = await request(http, json_headers, "POST", path, data=BytesIO(body))
-                failure = await request(http, json_headers, "POST", path, status=422, data=BytesIO(body + b" "))
-                assert failure["details"]["validation_type"] == "body_too_large"
-                item = f"{path}/{plan['preview_id']}"
-                await request(http, {**headers, INSTANCE: "other"}, "DELETE", item, status=409)
-                await request(http, headers, "DELETE", item, status=422, json={})
-                await request(http, headers, "GET", item)
-                await request(http, headers, "DELETE", item, status=204)
-                await request(http, headers, "GET", item, status=404)
-                await request(http, headers, "DELETE", item, status=204)
+    """Allow only the bound instance to revoke a large import preview."""
 
-    asyncio.run(exercise())
+    async def verify_large_preview_revocation_bound():
+        """Verify that only the original instance can revoke a preview."""
+        host_path_source_payload = {
+            "kind": "host_paths",
+            "paths": [str(tmp_path / "missing.fit")],
+        }
+        padded_preview_payload_bytes = (
+            json.dumps(
+                {
+                    "media_type": "image",
+                    "source": host_path_source_payload,
+                }
+            )
+            .encode()
+            .ljust(4 * 1024**2)
+        )
+        async with open_test_application(tmp_path / "data") as bound_application_instance:
+            authorized_request_headers = {
+                **LOCAL_AUTHENTICATION_HEADERS,
+                "Sec-Fetch-Site": "same-origin",
+                RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+                INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
+            }
+            asset_import_routes = build_http_routes(
+                bound_application_instance,
+                selected_group_names=["asset_import"],
+            )
+            async with create_route_test_client(
+                *asset_import_routes,
+                application_runtime_context=bound_application_instance.application_runtime_context,
+                maximum_request_body_bytes=8 * 1024**2,
+            ) as http_test_client:
+                preview_collection_path = "/asset-imports/preview"
+                json_request_headers = {
+                    **authorized_request_headers,
+                    "Content-Type": "application/json",
+                }
+                preview_plan_response = await send_http_test_request(
+                    http_test_client,
+                    json_request_headers,
+                    "POST",
+                    preview_collection_path,
+                    data=BytesIO(padded_preview_payload_bytes),
+                )
+                oversized_error_response = await send_http_test_request(
+                    http_test_client,
+                    json_request_headers,
+                    "POST",
+                    preview_collection_path,
+                    expected_http_status_code=422,
+                    data=BytesIO(padded_preview_payload_bytes + b" "),
+                )
+                assert oversized_error_response["details"]["validation_type"] == "body_too_large"
+                preview_item_path = preview_collection_path + "/" + preview_plan_response["preview_id"]
+                await send_http_test_request(
+                    http_test_client,
+                    {
+                        **authorized_request_headers,
+                        INSTANCE_IDENTIFIER_HEADER: "other",
+                    },
+                    "DELETE",
+                    preview_item_path,
+                    expected_http_status_code=409,
+                )
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "DELETE",
+                    preview_item_path,
+                    expected_http_status_code=422,
+                    json={},
+                )
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "GET",
+                    preview_item_path,
+                )
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "DELETE",
+                    preview_item_path,
+                    expected_http_status_code=204,
+                )
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "GET",
+                    preview_item_path,
+                    expected_http_status_code=404,
+                )
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "DELETE",
+                    preview_item_path,
+                    expected_http_status_code=204,
+                )
+
+    asyncio.run(verify_large_preview_revocation_bound())
 
 
 def test_real_upload_preserves_name_and_rechecks_selection(tmp_path):
+    """Preserve upload names and recheck extension warnings when editing a plan."""
     import io
     from uuid import uuid4
 
     import numpy as np
     from astropy.io import fits
 
-    async def exercise():
-        stream = io.BytesIO()
-        fits.PrimaryHDU(np.arange(12, dtype=np.uint16).reshape(3, 4)).writeto(stream)
-        async with application(tmp_path / "data") as app:
-            headers = {
-                **LOCAL,
+    async def verify_upload_preview_name_recheck():
+        """Upload two files, recheck a preview selection, and release both uploads."""
+        fits_memory_stream = io.BytesIO()
+        fits.PrimaryHDU(np.arange(12, dtype=np.uint16).reshape(3, 4)).writeto(fits_memory_stream)
+        async with open_test_application(tmp_path / "data") as bound_application_instance:
+            authorized_request_headers = {
+                **LOCAL_AUTHENTICATION_HEADERS,
                 "Sec-Fetch-Site": "same-origin",
-                RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.library_instance_identifier,
+                RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+                INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
             }
-            async with client_for(*build_routes(app), runtime=app.runtime) as http:
-                items = []
-                for name in ["correct.fit", "wrong.png"]:
-                    uid = str(uuid4())
-                    response = await http.put(
-                        "/astrophoto/v1/asset-uploads/" + uid,
-                        headers={**headers, "Content-Type": "application/octet-stream"},
-                        data=stream.getvalue(),
+            async with create_route_test_client(
+                *build_http_routes(bound_application_instance),
+                application_runtime_context=bound_application_instance.application_runtime_context,
+            ) as http_test_client:
+                uploaded_source_items = []
+                for source_filename_text in ["correct.fit", "wrong.png"]:
+                    browser_upload_identifier = str(uuid4())
+                    upload_http_response = await http_test_client.put(
+                        "/astrophoto/v1/asset-uploads/" + browser_upload_identifier,
+                        headers={
+                            **authorized_request_headers,
+                            "Content-Type": "application/octet-stream",
+                        },
+                        data=fits_memory_stream.getvalue(),
                     )
-                    assert response.status == 201, await response.text()
-                    await response.read()
-                    items.append({"upload_id": uid, "name": name})
-                path = "/asset-imports/preview"
-                plan = await request(
-                    http, headers, "POST", path, json={"media_type": "sequence", "source": {"kind": "uploads", "items": items}}
-                )
-                assert "extension_content_mismatch" not in plan["items"][0]["warnings"]
-                assert "extension_content_mismatch" in plan["items"][1]["warnings"]
-                assert plan["items"][0]["asset_name"] == "未命名序列"
-                adjusted = await request(
-                    http,
-                    headers,
+                    assert upload_http_response.status == 201, await upload_http_response.text()
+                    await upload_http_response.read()
+                    uploaded_source_items.append(
+                        {
+                            "upload_id": browser_upload_identifier,
+                            "name": source_filename_text,
+                        }
+                    )
+                preview_collection_path = "/asset-imports/preview"
+                preview_plan_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
                     "POST",
-                    path,
-                    json={"media_type": "sequence", "source": {"kind": "plan", "preview_id": plan["preview_id"], "indices": [0]}},
+                    preview_collection_path,
+                    json={
+                        "media_type": "sequence",
+                        "source": {
+                            "kind": "uploads",
+                            "items": uploaded_source_items,
+                        },
+                    },
                 )
-                assert adjusted["allowed"] and "extension_content_mismatch" not in adjusted["warnings"]
-                await request(http, headers, "DELETE", path + "/" + adjusted["preview_id"], status=204)
-                release = {"upload_ids": [item["upload_id"] for item in items]}
+                assert "extension_content_mismatch" not in preview_plan_response["items"][0]["warnings"]
+                assert "extension_content_mismatch" in preview_plan_response["items"][1]["warnings"]
+                assert preview_plan_response["items"][0]["asset_name"] == "未命名序列"
+                adjusted_plan_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "POST",
+                    preview_collection_path,
+                    json={
+                        "media_type": "sequence",
+                        "source": {
+                            "kind": "plan",
+                            "preview_id": preview_plan_response["preview_id"],
+                            "indices": [0],
+                        },
+                    },
+                )
+                assert adjusted_plan_response["allowed"]
+                assert "extension_content_mismatch" not in adjusted_plan_response["warnings"]
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "DELETE",
+                    preview_collection_path + "/" + adjusted_plan_response["preview_id"],
+                    expected_http_status_code=204,
+                )
+                upload_release_payload = {
+                    "upload_ids": [uploaded_source_item["upload_id"] for uploaded_source_item in uploaded_source_items]
+                }
                 for _ in range(2):
-                    await request(http, headers, "POST", "/asset-uploads/release", status=204, json=release)
+                    await send_http_test_request(
+                        http_test_client,
+                        authorized_request_headers,
+                        "POST",
+                        "/asset-uploads/release",
+                        expected_http_status_code=204,
+                        json=upload_release_payload,
+                    )
                 assert not list(tmp_path.rglob("*.upload"))
 
-    asyncio.run(exercise())
+    asyncio.run(verify_upload_preview_name_recheck())
 
 
 def test_http_retry_lookup_keeps_original_operation_and_rejects_foreign_paths(tmp_path, monkeypatch):
+    """Keep one operation ID through retry and reject foreign preview paths."""
     import numpy as np
     from astropy.io import fits
 
     from astrophoto.storage.media import publication
 
-    async def exercise():
-        source = tmp_path / "light.fit"
-        fits.PrimaryHDU(np.arange(6, dtype=np.uint16).reshape(2, 3)).writeto(source)
-        root = tmp_path / "data"
-        async with application(root) as app:
-            headers = {
-                **LOCAL,
+    async def verify_retry_and_lookup_contract():
+        """Retry one failed import unit and verify lookup retains the operation."""
+        source_fits_path = tmp_path / "light.fit"
+        fits.PrimaryHDU(np.arange(6, dtype=np.uint16).reshape(2, 3)).writeto(source_fits_path)
+        application_data_root = tmp_path / "data"
+        async with open_test_application(application_data_root) as bound_application_instance:
+            authorized_request_headers = {
+                **LOCAL_AUTHENTICATION_HEADERS,
                 "Sec-Fetch-Site": "same-origin",
-                RUNTIME: app.runtime.runtime_id,
-                INSTANCE: app.storage.library_instance_identifier,
+                RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
+                INSTANCE_IDENTIFIER_HEADER: bound_application_instance.library_storage_manager.library_instance_identifier,
             }
-            async with client_for(*build_routes(app), runtime=app.runtime) as http:
+            async with create_route_test_client(
+                *build_http_routes(bound_application_instance),
+                application_runtime_context=bound_application_instance.application_runtime_context,
+            ) as http_test_client:
 
-                async def wait_for(op, terminal):
+                async def wait_for_operation_status(media_operation_identifier, terminal_status_name):
+                    """Poll one operation receipt until it reaches the terminal status.
+
+                    Args:
+                        media_operation_identifier: Durable media operation identifier to poll.
+                        terminal_status_name: Expected terminal status name.
+
+                    Returns:
+                        Final operation receipt read from the HTTP route.
+                    """
                     async with asyncio.timeout(10):
                         while True:
-                            receipt = await request(http, headers, "GET", f"/asset-imports/{op}")
-                            if receipt["status"] not in ("queued", "running"):
-                                assert receipt["status"] == terminal
-                                return receipt
+                            operation_receipt_payload = await send_http_test_request(
+                                http_test_client,
+                                authorized_request_headers,
+                                "GET",
+                                f"/asset-imports/{media_operation_identifier}",
+                            )
+                            if operation_receipt_payload["status"] not in (
+                                "queued",
+                                "running",
+                            ):
+                                assert operation_receipt_payload["status"] == terminal_status_name
+                                return operation_receipt_payload
                             await asyncio.sleep(0.02)
 
-                path = "/asset-imports/preview"
-                await request(
-                    http,
-                    headers,
+                preview_collection_path = "/asset-imports/preview"
+                await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
                     "POST",
-                    path,
+                    preview_collection_path,
                     422,
-                    json={"media_type": "image", "source": {"kind": "host_directory", "directory": str(root)}},
+                    json={
+                        "media_type": "image",
+                        "source": {
+                            "kind": "host_directory",
+                            "directory": str(application_data_root),
+                        },
+                    },
                 )
-                plan = await request(
-                    http, headers, "POST", path, json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(source)]}}
+                preview_plan_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "POST",
+                    preview_collection_path,
+                    json={
+                        "media_type": "image",
+                        "source": {
+                            "kind": "host_paths",
+                            "paths": [str(source_fits_path)],
+                        },
+                    },
                 )
 
-                def stop(*args, **kwargs):
+                def report_publication_failure(
+                    *publication_call_arguments,
+                    **publication_keyword_arguments,
+                ):
+                    """Raise one simulated publication failure for the first import.
+
+                    Args:
+                        *publication_call_arguments: Positional arguments from publication.
+                        **publication_keyword_arguments: Keyword arguments from publication.
+                    """
                     raise OSError("interrupted")
 
-                with monkeypatch.context() as patch:
-                    patch.setattr(publication, "publish_asset_stage", stop)
-                    first = await request(
-                        http, headers, "POST", "/asset-imports", 202, json={"preview_id": plan["preview_id"], "idempotency_key": "first"}
+                with monkeypatch.context() as local_monkeypatch_context:
+                    local_monkeypatch_context.setattr(
+                        publication,
+                        "publish_asset_stage",
+                        report_publication_failure,
                     )
-                    op = first["operation_id"]
-                    assert (await wait_for(op, "failed"))["retryable_units"] == [0]
-                retry = await request(
-                    http, headers, "POST", f"/asset-imports/{op}/retry", 202, json={"unit_indices": [0], "idempotency_key": "retry"}
+                    first_import_response = await send_http_test_request(
+                        http_test_client,
+                        authorized_request_headers,
+                        "POST",
+                        "/asset-imports",
+                        202,
+                        json={
+                            "preview_id": preview_plan_response["preview_id"],
+                            "idempotency_key": "first",
+                        },
+                    )
+                    import_operation_identifier = first_import_response["operation_id"]
+                    assert (await wait_for_operation_status(import_operation_identifier, "failed"))["retryable_units"] == [0]
+                retry_import_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
+                    "POST",
+                    f"/asset-imports/{import_operation_identifier}/retry",
+                    202,
+                    json={
+                        "unit_indices": [0],
+                        "idempotency_key": "retry",
+                    },
                 )
-                assert retry["operation_id"] == op
-                final = await wait_for(op, "completed")
-                assert final["created_count"] == 1
-                found = await request(
-                    http,
-                    headers,
+                assert retry_import_response["operation_id"] == import_operation_identifier
+                final_receipt_response = await wait_for_operation_status(import_operation_identifier, "completed")
+                assert final_receipt_response["created_count"] == 1
+                lookup_operation_response = await send_http_test_request(
+                    http_test_client,
+                    authorized_request_headers,
                     "POST",
                     "/storage/operations/lookup",
-                    json={"original_operation_id": op, "kind": "import", "idempotency_key": "retry"},
+                    json={
+                        "original_operation_id": import_operation_identifier,
+                        "kind": "import",
+                        "idempotency_key": "retry",
+                    },
                 )
-                assert found["operation_id"] == op and found["retryable_units"] == []
-                assert "request_metadata" not in found["result"]
+                assert (
+                    lookup_operation_response["operation_id"] == import_operation_identifier
+                    and lookup_operation_response["retryable_units"] == []
+                )
+                assert "request_metadata" not in lookup_operation_response["result"]
 
-    asyncio.run(exercise())
+    asyncio.run(verify_retry_and_lookup_contract())

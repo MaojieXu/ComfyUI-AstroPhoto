@@ -9,25 +9,23 @@ from astrophoto.nodes import (
     Output,
     Parameter,
     Preview,
-    Text,
+    load_i18n,
 )
 
 from ...adapter.arguments import ranged_number
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 MIN_SIGMA = 0.01
 SIGMA = Parameter.float(
     "sigma",
-    label=Text("Sigma", "高斯标准差"),
+    localized_help_record=node_locale_catalog.parameters.sigma,
     default=1.0,
     min=MIN_SIGMA,
     step=0.1,
-    description=Text(
-        "Gaussian blur standard deviation in full-resolution pixels.",
-        "以全分辨率像素为单位的高斯模糊标准差。",
-    ),
 )
 
 
@@ -48,12 +46,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSirilGaussianBlur",
-    title=Text("Gaussian Blur", "高斯模糊"),
-    category=Text("Detail", "细节处理"),
-    description=Text(
-        "Apply a Gaussian blur using a standard deviation measured in full-resolution pixels.",
-        "使用以全分辨率像素为单位的标准差应用高斯模糊。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(SIGMA,),

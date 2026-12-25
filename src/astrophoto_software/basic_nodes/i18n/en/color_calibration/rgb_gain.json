@@ -1,0 +1,28 @@
+{
+  "title": "RGB Gain",
+  "description": "Multiply red, green, and blue channels by independent gains.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "red_gain": {
+      "label": "Red Gain",
+      "summary": "Scale the red channel without clipping.",
+      "description": "Scale the red channel without clipping."
+    },
+    "green_gain": {
+      "label": "Green Gain",
+      "summary": "Scale the green channel without clipping.",
+      "description": "Scale the green channel without clipping."
+    },
+    "blue_gain": {
+      "label": "Blue Gain",
+      "summary": "Scale the blue channel without clipping.",
+      "description": "Scale the blue channel without clipping."
+    }
+  },
+  "category": "Color Calibration"
+}

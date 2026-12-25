@@ -1,0 +1,18 @@
+{
+  "title": "Saturation",
+  "description": "Adjust HSV saturation of an RGB image.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "saturation": {
+      "label": "Saturation",
+      "summary": "Scale HSV saturation; zero is grayscale and one preserves the input color.",
+      "description": "Scale HSV saturation; zero is grayscale and one preserves the input color."
+    }
+  },
+  "category": "Color Adjustment"
+}

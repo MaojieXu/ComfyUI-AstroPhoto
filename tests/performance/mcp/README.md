@@ -1,10 +1,10 @@
 # MCP 协议基准
 
-[按模块运行](../README.md#按模块运行)时选择 `mcp.business` 或 `mcp.management`。分别计量连接、发现、业务调用与响应编码。
+[按模块运行](../README.md#按模块运行)时选择 `mcp.business` 或 `mcp.management`。业务模块计量连接、发现、业务调用与响应编码；管理模块按 import、export-cleanup、repair、delete 独立流程运行真实临时库和 Streamable HTTP 请求，核对公开状态、导出目录文件数量与清理结果。
 
-## 节点预览基准
+## 本地节点预览微基准
 
-从仓库根运行独立的[渲染基准](node_preview.py)。
+从仓库根运行独立的[本地渲染微基准](node_preview.py)。该入口在独立 `AstroPhotoApplication` 中通过 `app.canvas_result_cache` 发布一张 FITS，再调用公开 `render_published_preview` 渲染；它不经过 MCP 工具入口，也不代表端到端调用。
 
 ```powershell
 uv run --no-sync python -m tests.performance.mcp.node_preview
@@ -12,10 +12,10 @@ uv run --no-sync python -m tests.performance.mcp.node_preview
 
 | 口径 | 样本与操作 | 指标 |
 | --- | --- | --- |
-| 本地渲染 | 临时生成 6652 × 5008 的 Float32 单通道 FITS。打开一次后，依次测全图、512 × 512 裁切和九宫格。每项 3 次 | 渲染与 PNG 编码分别取中位数，附最后一次 PNG 字节数。渲染包含像素读取和显示处理，计时从打开 FITS 后开始 |
+| 本地缓存渲染 | 在独立 `AstroPhotoApplication` 的 `app.canvas_result_cache` 中发布 6652 × 5008 的 Float32 单通道 FITS。缓存命中后依次测全图、512 × 512 裁切和九宫格。每项 3 次 | `render_published_preview` 的显示渲染与 PNG 编码总耗时中位数，附最后一次 PNG 字节数。应用启动、数据库和文件发布不计入样本 |
 | 真实 MCP | 使用运行中的 ComfyUI 和同一 NGC7000 画布。测全图、裁切、九宫格、`matched` 与 `native` 对比，每项 3 次 | 预览调用端到端耗时中位数，附最后一次 PNG 字节数。首次连接、工具发现和试算另行记录 |
 
-独立脚本只测本地渲染。比较时对齐素材、观察参数、采样次数和计时边界。PNG 字节与模型视觉 Token、宿主峰值内存分别计量。
+独立脚本只测本地缓存渲染，不纳入 MCP 协议调用端到端结论。比较时对齐素材、观察参数、采样次数和计时边界。PNG 字节与模型视觉 Token、宿主峰值内存分别计量。
 
 ## Token 基准
 

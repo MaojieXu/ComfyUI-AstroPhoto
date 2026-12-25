@@ -1,0 +1,18 @@
+{
+  "title": "裁剪",
+  "description": "保留所选矩形区域，未选区域时保留整张图像。",
+  "inputs": {
+    "image": "输入"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "area": {
+      "label": "裁剪区域",
+      "summary": "保留的区域，留空时保留整张图像。",
+      "description": "保留的区域，留空时保留整张图像。"
+    }
+  },
+  "category": "几何处理"
+}

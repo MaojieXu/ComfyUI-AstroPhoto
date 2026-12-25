@@ -1,0 +1,14 @@
+{
+  "title": "拆分 RGB",
+  "description": "将 RGB 图像拆分为红、绿、蓝三个平面。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "red": "红",
+    "green": "绿",
+    "blue": "蓝"
+  },
+  "parameters": {},
+  "category": "通道与运算"
+}

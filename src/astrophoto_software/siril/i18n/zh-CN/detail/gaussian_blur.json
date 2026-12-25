@@ -1,0 +1,18 @@
+{
+  "title": "高斯模糊",
+  "description": "使用以全分辨率像素为单位的标准差应用高斯模糊。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "sigma": {
+      "label": "高斯标准差",
+      "summary": "以全分辨率像素为单位的高斯模糊标准差。",
+      "description": "以全分辨率像素为单位的高斯模糊标准差。"
+    }
+  },
+  "category": "细节处理"
+}

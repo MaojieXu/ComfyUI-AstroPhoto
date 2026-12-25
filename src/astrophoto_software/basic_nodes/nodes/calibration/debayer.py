@@ -2,22 +2,20 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, load_i18n
 
 from ...environment import require_finite
 
-IMAGE = Input.image("image", label=Text("Bayer image", "Bayer 图像"))
-RESULT = Output.image("result", label=Text("RGB", "RGB"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 PATTERNS = ("RGGB", "BGGR", "GRBG", "GBRG")
 PATTERN = Parameter.choice(
     "pattern",
-    label=Text("Bayer pattern", "Bayer 排列"),
+    localized_help_record=node_locale_catalog.parameters.pattern,
     default="header",
     options=("header", *PATTERNS),
-    description=Text(
-        "Use BAYERPAT or select the pattern at the first stored pixel.",
-        "读取 BAYERPAT 或选择矩阵首像素处的排列。",
-    ),
 )
 
 
@@ -49,14 +47,14 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoDebayer",
-    title=Text("Debayer", "去马赛克"),
-    category=Text("Calibration", "校准"),
-    description=Text("Reconstruct RGB from a Bayer mosaic with Malvar 2004.", "使用 Malvar 2004 从 Bayer 阵列重建 RGB 图像。"),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(PATTERN,),
     components=(
-        Select(PATTERN, labels=(Text("From FITS header", "从 FITS 头读取"), *(Text(p, p) for p in PATTERNS))),
+        Select(PATTERN),
         Preview(IMAGE, RESULT, default=RESULT),
     ),
     execution=Batch(IMAGE),

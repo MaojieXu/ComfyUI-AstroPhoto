@@ -11,7 +11,7 @@ import pytest
 from filelock import Timeout
 from sqlalchemy import text
 
-from astrophoto.app import Application
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.config.system import RUNTIME_DEFAULT_POSTGRES_SETTINGS, RuntimePostgresSettings
 from astrophoto.database.connection.engine import PostgresConnectionSettings, create_database_engine
@@ -155,23 +155,23 @@ def verify_database_engine(postgres_listener_port, postgres_login_password):
 def test_host_lifecycle_and_offline_checks(isolated_home_root):
     """Run normal host startup and shutdown, then verify offline checks."""
     postgres_database_runtime = create_isolated_runtime(isolated_home_root)
-    host_runtime_application = Application(
+    host_runtime_application = AstroPhotoApplication(
         RuntimeAppSettings(data_home=postgres_database_runtime.library_storage_layout.library_root_path),
-        trusted_local=True,
-        services=lambda database_service_instance, library_storage_layout: database_service_instance,
+        is_trusted_local_host=True,
+        library_services_factory=lambda database_service_instance, library_storage_layout: database_service_instance,
     )
-    host_runtime_application.storage._library_postgres_manager = postgres_database_runtime
+    host_runtime_application.library_storage_manager._library_postgres_manager = postgres_database_runtime
 
     async def run_application_lifecycle():
         """Exercise normal application shutdown with business storage active."""
-        await host_runtime_application.start()
+        await host_runtime_application.start_application_lifecycle()
         try:
             postgres_server_controller = postgres_database_runtime.postgres_server_controller
-            await host_runtime_application.start()
+            await host_runtime_application.start_application_lifecycle()
             assert postgres_server_controller.read_postgres_process_status() == postgres_server_controller.postgres_process_handle
-            assert host_runtime_application.storage.library_lifecycle_status == "ready"
+            assert host_runtime_application.library_storage_manager.library_lifecycle_status == "ready"
         finally:
-            await host_runtime_application.close()
+            await host_runtime_application.close_application_lifecycle()
         assert postgres_server_controller.read_postgres_process_status() is None
 
     asyncio.run(run_application_lifecycle())

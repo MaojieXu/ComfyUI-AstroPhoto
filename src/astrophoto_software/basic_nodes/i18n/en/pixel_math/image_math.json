@@ -1,0 +1,25 @@
+{
+  "title": "Image Math",
+  "description": "Apply addition, subtraction, multiplication, or division to two images.",
+  "inputs": {
+    "left": "Left",
+    "right": "Right"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "operation": {
+      "label": "Operation",
+      "summary": "Arithmetic operation applied to the two images.",
+      "description": "Arithmetic operation applied to the two images.",
+      "options": {
+        "add": "Add",
+        "subtract": "Subtract",
+        "multiply": "Multiply",
+        "divide": "Divide"
+      }
+    }
+  },
+  "category": "Channels & Math"
+}

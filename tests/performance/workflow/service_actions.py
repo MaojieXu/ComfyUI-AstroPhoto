@@ -27,44 +27,55 @@ from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokenCodec
 
 
-def _scope(trial):
-    return trial.profiler.span("scenario.total", category="scenario") if trial.profiler is not None else nullcontext()
+def begin_benchmark_phase(benchmark_trial_record):
+    """Begin benchmark phase.
+
+    Args:
+        benchmark_trial_record: Value supplied as benchmark trial record.
+    """
+    return benchmark_trial_record.profiler.span("scenario.total", declared_span_category="scenario") if benchmark_trial_record.profiler is not None else nullcontext()
 
 
-def _seed_asset(media, notifications: list[DatabaseChangeScope]) -> tuple[int, int, int]:
-    with media.database.open_write_transaction() as tx:
-        camera = EquipmentProfileRecord(
+def create_asset_fixture(managed_media_bundle, seed_asset_notifications: list[DatabaseChangeScope]) -> tuple[int, int, int]:
+    """Create asset fixture.
+
+    Args:
+        managed_media_bundle: Value supplied as managed media bundle.
+        seed_asset_notifications: Value supplied as seed asset notifications.
+    """
+    with managed_media_bundle.database.open_write_transaction() as database_write_transaction:
+        seed_asset_camera = EquipmentProfileRecord(
             equipment_profile_name="Camera",
             equipment_name_key="camera",
             equipment_profile_equipment_type="camera",
             equipment_profile_product_name="ASI",
         )
-        filter_device = EquipmentProfileRecord(
+        seed_asset_filter_device = EquipmentProfileRecord(
             equipment_profile_name="Ha",
             equipment_name_key="ha",
             equipment_profile_equipment_type="filter",
             equipment_profile_product_name="7nm",
         )
-        setup = EquipmentSetupRecord(equipment_profile_name="Night rig", equipment_name_key="night rig", equipment_profile_status="active")
-        tx.database_write_session.add_all([camera, filter_device, setup])
-        tx.database_write_session.flush()
-        tx.database_write_session.add_all(
+        seed_asset_setup = EquipmentSetupRecord(equipment_profile_name="Night rig", equipment_name_key="night rig", equipment_profile_status="active")
+        database_write_transaction.database_write_session.add_all([seed_asset_camera, seed_asset_filter_device, seed_asset_setup])
+        database_write_transaction.database_write_session.flush()
+        database_write_transaction.database_write_session.add_all(
             [
                 EquipmentSetupLinkRecord(
-                    equipment_setup_id=setup.equipment_profile_id,
-                    equipment_profile_id=camera.equipment_profile_id,
+                    equipment_setup_id=seed_asset_setup.equipment_profile_id,
+                    equipment_profile_id=seed_asset_camera.equipment_profile_id,
                     equipment_setup_link_role="camera",
                     equipment_setup_link_position=0,
                 ),
                 EquipmentSetupLinkRecord(
-                    equipment_setup_id=setup.equipment_profile_id,
-                    equipment_profile_id=filter_device.equipment_profile_id,
+                    equipment_setup_id=seed_asset_setup.equipment_profile_id,
+                    equipment_profile_id=seed_asset_filter_device.equipment_profile_id,
                     equipment_setup_link_role="filter",
                     equipment_setup_link_position=0,
                 ),
             ]
         )
-        asset = MediaAssetRecord(
+        managed_asset_record = MediaAssetRecord(
             asset_media_type="sequence",
             media_asset_origin="imported",
             media_asset_name="Journey sequence",
@@ -73,21 +84,21 @@ def _seed_asset(media, notifications: list[DatabaseChangeScope]) -> tuple[int, i
             asset_frame_type="light",
             is_asset_calibrated=False,
             asset_exposure_seconds=300.0,
-            media_asset_camera_id=camera.equipment_profile_id,
-            media_asset_filter_id=filter_device.equipment_profile_id,
-            equipment_setup_id=setup.equipment_profile_id,
+            media_asset_camera_id=seed_asset_camera.equipment_profile_id,
+            media_asset_filter_id=seed_asset_filter_device.equipment_profile_id,
+            equipment_setup_id=seed_asset_setup.equipment_profile_id,
             asset_row_version=1,
         )
-        tx.database_write_session.add(asset)
-        tx.database_write_session.flush()
-        rows = []
-        for position in range(2):
-            row = ManagedFileRecord(
-                media_asset_id=asset.media_asset_id,
-                managed_file_position=position,
-                managed_file_original_filename=f"frame_{position}.fits",
-                managed_file_stored_filename=f"frame_{position}.fits",
-                stored_name_key=f"frame_{position}.fits",
+        database_write_transaction.database_write_session.add(managed_asset_record)
+        database_write_transaction.database_write_session.flush()
+        measurement_row_records = []
+        for seed_asset_position in range(2):
+            measurement_row_record = ManagedFileRecord(
+                media_asset_id=managed_asset_record.media_asset_id,
+                managed_file_position=seed_asset_position,
+                managed_file_original_filename=f"frame_{seed_asset_position}.fits",
+                managed_file_stored_filename=f"frame_{seed_asset_position}.fits",
+                stored_name_key=f"frame_{seed_asset_position}.fits",
                 managed_file_format="fits",
                 managed_file_size_bytes=128,
                 image_width_pixels=16,
@@ -98,184 +109,226 @@ def _seed_asset(media, notifications: list[DatabaseChangeScope]) -> tuple[int, i
                 managed_file_sample_type="uint16",
                 managed_file_registered_fingerprint={
                     "size_bytes": 128,
-                    "modified_ns": position + 1,
+                    "modified_ns": seed_asset_position + 1,
                     "device": 1,
-                    "inode": position + 1,
+                    "inode": seed_asset_position + 1,
                 },
                 managed_file_media_properties={"array_shape": [16, 16]},
                 managed_file_conversion={"source_format": "fits", "conversion_method": "copy"},
             )
-            tx.database_write_session.add(row)
-            rows.append(row)
-        tx.database_write_session.flush()
-        ids = asset.media_asset_id, rows[0].managed_file_id, rows[1].managed_file_id
-    notifications.clear()
-    return ids
+            database_write_transaction.database_write_session.add(measurement_row_record)
+            measurement_row_records.append(measurement_row_record)
+        database_write_transaction.database_write_session.flush()
+        resource_identifier_values = managed_asset_record.media_asset_id, measurement_row_records[0].managed_file_id, measurement_row_records[1].managed_file_id
+    seed_asset_notifications.clear()
+    return resource_identifier_values
 
 
-def _run_variant(context: ScenarioContext, root: Path, label: str, index: int, warmup: bool) -> None:
-    notifications: list[DatabaseChangeScope] = []
-    media = create_media(root, on_change=notifications.append)
+def run_service_variant(execution_context_record: ScenarioContext, project_root_path: Path, declared_variant_label: str, item_position_index: int, is_declared_variant_warmup: bool) -> None:
+    """Run service variant.
+
+    Args:
+        execution_context_record: Value supplied as execution context record.
+        project_root_path: Value supplied as project root path.
+        declared_variant_label: Value supplied as declared variant label.
+        item_position_index: Value supplied as item position index.
+        is_declared_variant_warmup: Whether declared variant warmup.
+    """
+    variant_notifications_record_values: list[DatabaseChangeScope] = []
+    managed_media_bundle = create_media(project_root_path, on_change=variant_notifications_record_values.append)
     try:
-        trial = context.trial(
-            label,
-            index,
-            warmup=warmup,
-            load={"operation": label},
-            database=media.database,
+        benchmark_trial_record = execution_context_record.trial(
+            declared_variant_label,
+            item_position_index,
+            is_declared_trial_warmup=is_declared_variant_warmup,
+            declared_trial_load={"operation": declared_variant_label},
+            declared_trial_database=managed_media_bundle.database,
         )
-        tokens = EquipmentTokenCodec("bench", "bench")
-        equipment = EquipmentProfileService(media.database, tokens)
-        setups = EquipmentSetupService(media.database, tokens)
-        phases: dict[str, int | float] = {}
+        variant_tokens_record = EquipmentTokenCodec("bench", "bench")
+        variant_equipment_record = EquipmentProfileService(managed_media_bundle.database, variant_tokens_record)
+        variant_setups_record = EquipmentSetupService(managed_media_bundle.database, variant_tokens_record)
+        variant_phases_record: dict[str, int | float] = {}
 
-        if label == "equipment-crud":
+        if declared_variant_label == "equipment-crud":
 
-            def operation():
-                with _scope(trial):
-                    started = time.perf_counter()
-                    created = equipment.create_equipment_profile(
+            def run_service_operation():
+                """Run service operation.
+                """
+                with begin_benchmark_phase(benchmark_trial_record):
+                    phase_start_timestamp = time.perf_counter()
+                    operation_created_record = variant_equipment_record.create_equipment_profile(
                         EquipmentCreate(name="Bench Camera", product_name="ASI", equipment_type="camera")
                     ).confirmed_write_result
-                    phases["create_ms"] = (time.perf_counter() - started) * 1000
-                    updated_at = time.perf_counter()
-                    updated = equipment.update_equipment_profile(
-                        created.id, EquipmentPatch(expected_version=created.row_version, notes="Bench")
+                    variant_phases_record["create_ms"] = (time.perf_counter() - phase_start_timestamp) * 1000
+                    measurement_updated_at = time.perf_counter()
+                    operation_updated_record = variant_equipment_record.update_equipment_profile(
+                        operation_created_record.id, EquipmentPatch(expected_version=operation_created_record.row_version, notes="Bench")
                     ).confirmed_write_result
-                    phases["update_ms"] = (time.perf_counter() - updated_at) * 1000
-                    impact = equipment.read_equipment_deletion_impact(created.id)
-                    assert impact.allowed and impact.confirmation
-                    deleted_at = time.perf_counter()
-                    equipment.delete_equipment_profile(
-                        created.id,
-                        DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation),
+                    variant_phases_record["update_ms"] = (time.perf_counter() - measurement_updated_at) * 1000
+                    operation_impact_record = variant_equipment_record.read_equipment_deletion_impact(operation_created_record.id)
+                    assert operation_impact_record.allowed and operation_impact_record.confirmation
+                    measurement_deleted_at = time.perf_counter()
+                    variant_equipment_record.delete_equipment_profile(
+                        operation_created_record.id,
+                        DeleteInput(expected_version=operation_impact_record.row_version, confirmation=operation_impact_record.confirmation),
                     )
-                    phases["delete_ms"] = (time.perf_counter() - deleted_at) * 1000
-                    return updated, list(notifications)
+                    variant_phases_record["delete_ms"] = (time.perf_counter() - measurement_deleted_at) * 1000
+                    return operation_updated_record, list(variant_notifications_record_values)
 
-            def validate(outcome) -> None:
-                updated, changes = outcome
-                assert updated.notes == "Bench" and updated.row_version == 2
-                assert changes.count(DatabaseChangeScope.EQUIPMENT) == 3
-                assert not any(change is DatabaseChangeScope.LIBRARY for change in changes)
+            def validate_service_result(declared_outcome_record) -> None:
+                """Validate service result.
 
-            trial.measure(operation, validate=validate, check="equipment CRUD records three notifications", metrics=phases)
+                Args:
+                    declared_outcome_record: Value supplied as declared outcome record.
+                """
+                updated_record_value, changes_record_value = declared_outcome_record
+                assert updated_record_value.notes == "Bench" and updated_record_value.row_version == 2
+                assert changes_record_value.count(DatabaseChangeScope.EQUIPMENT) == 3
+                assert not any(change_record_value is DatabaseChangeScope.LIBRARY for change_record_value in changes_record_value)
+
+            benchmark_trial_record.measure(run_service_operation, validate_record_value_callback=validate_service_result, declared_check_record="equipment CRUD records three notifications", collected_metric_records=variant_phases_record)
             return
 
-        if label == "setup-crud":
+        if declared_variant_label == "setup-crud":
 
-            def operation():
-                with _scope(trial):
-                    camera = equipment.create_equipment_profile(
+            def run_service_operation():
+                """Run service operation.
+                """
+                with begin_benchmark_phase(benchmark_trial_record):
+                    operation_camera_record = variant_equipment_record.create_equipment_profile(
                         EquipmentCreate(name="Setup Camera", product_name="ASI", equipment_type="camera")
                     ).confirmed_write_result
-                    filter_device = equipment.create_equipment_profile(
+                    measurement_filter_device = variant_equipment_record.create_equipment_profile(
                         EquipmentCreate(name="Setup Filter", product_name="7nm", equipment_type="filter")
                     ).confirmed_write_result
-                    started = time.perf_counter()
-                    created = setups.create_setup_profile(
-                        SetupCreate(name="Bench Setup", camera_id=camera.id, filter_ids=[filter_device.id])
+                    phase_start_timestamp = time.perf_counter()
+                    operation_created_record = variant_setups_record.create_setup_profile(
+                        SetupCreate(name="Bench Setup", camera_id=operation_camera_record.id, filter_ids=[measurement_filter_device.id])
                     ).confirmed_write_result
-                    phases["create_ms"] = (time.perf_counter() - started) * 1000
-                    changed = setups.update_setup_profile(
-                        created.id, SetupPatch(expected_version=created.row_version, notes="Bench")
+                    variant_phases_record["create_ms"] = (time.perf_counter() - phase_start_timestamp) * 1000
+                    operation_changed_record = variant_setups_record.update_setup_profile(
+                        operation_created_record.id, SetupPatch(expected_version=operation_created_record.row_version, notes="Bench")
                     ).confirmed_write_result
-                    impact = setups.read_setup_deletion_impact(created.id)
-                    assert impact.allowed
-                    setups.delete_setup_profile(
-                        created.id,
-                        DeleteInput(expected_version=impact.row_version, confirmation=impact.confirmation),
+                    operation_impact_record = variant_setups_record.read_setup_deletion_impact(operation_created_record.id)
+                    assert operation_impact_record.allowed
+                    variant_setups_record.delete_setup_profile(
+                        operation_created_record.id,
+                        DeleteInput(expected_version=operation_impact_record.row_version, confirmation=operation_impact_record.confirmation),
                     )
                     # The devices are no longer referenced by the deleted setup.
-                    for device in (filter_device, camera):
-                        current = equipment.read_equipment_deletion_impact(device.id)
-                        equipment.delete_equipment_profile(
-                            device.id,
-                            DeleteInput(expected_version=current.row_version, confirmation=current.confirmation),
+                    for operation_device_record in (measurement_filter_device, operation_camera_record):
+                        operation_current_record = variant_equipment_record.read_equipment_deletion_impact(operation_device_record.id)
+                        variant_equipment_record.delete_equipment_profile(
+                            operation_device_record.id,
+                            DeleteInput(expected_version=operation_current_record.row_version, confirmation=operation_current_record.confirmation),
                         )
-                    return changed, list(notifications)
+                    return operation_changed_record, list(variant_notifications_record_values)
 
-            def validate(outcome) -> None:
-                changed, changes = outcome
-                assert changed.notes == "Bench" and changed.row_version == 2
-                assert changes.count(DatabaseChangeScope.EQUIPMENT) >= 7
+            def validate_service_result(declared_outcome_record) -> None:
+                """Validate service result.
 
-            trial.measure(operation, validate=validate, check="setup CRUD and member notifications succeed", metrics=phases)
+                Args:
+                    declared_outcome_record: Value supplied as declared outcome record.
+                """
+                changed_record_value, changes_record_value = declared_outcome_record
+                assert changed_record_value.notes == "Bench" and changed_record_value.row_version == 2
+                assert changes_record_value.count(DatabaseChangeScope.EQUIPMENT) >= 7
+
+            benchmark_trial_record.measure(run_service_operation, validate_record_value_callback=validate_service_result, declared_check_record="setup CRUD and member notifications succeed", collected_metric_records=variant_phases_record)
             return
 
-        if label == "asset-edit":
-            asset_id, _first, _second = _seed_asset(media, notifications)
-            service = media.runtime.asset_record_service
+        if declared_variant_label == "asset-edit":
+            variant_asset_id, variant_first_record, variant_second_record = create_asset_fixture(managed_media_bundle, variant_notifications_record_values)
+            domain_service_instance = managed_media_bundle.runtime.asset_record_service
 
-            def operation():
-                with _scope(trial):
-                    started = time.perf_counter()
-                    first = service.update_asset_details(
-                        asset_id, AssetPatch(expected_version=1, notes="Edited", frame_type="flat")
+            def run_service_operation():
+                """Run service operation.
+                """
+                with begin_benchmark_phase(benchmark_trial_record):
+                    phase_start_timestamp = time.perf_counter()
+                    operation_first_record = domain_service_instance.update_asset_details(
+                        variant_asset_id, AssetPatch(expected_version=1, notes="Edited", frame_type="flat")
                     ).confirmed_write_result
-                    phases["first_update_ms"] = (time.perf_counter() - started) * 1000
-                    second_started = time.perf_counter()
-                    second = service.update_asset_details(
-                        asset_id,
-                        AssetPatch(expected_version=first.row_version, is_calibrated=True, role="intermediate"),
+                    variant_phases_record["first_update_ms"] = (time.perf_counter() - phase_start_timestamp) * 1000
+                    measurement_second_started = time.perf_counter()
+                    operation_second_record = domain_service_instance.update_asset_details(
+                        variant_asset_id,
+                        AssetPatch(expected_version=operation_first_record.row_version, is_calibrated=True, role="intermediate"),
                     ).confirmed_write_result
-                    phases["second_update_ms"] = (time.perf_counter() - second_started) * 1000
-                    return second, list(notifications)
+                    variant_phases_record["second_update_ms"] = (time.perf_counter() - measurement_second_started) * 1000
+                    return operation_second_record, list(variant_notifications_record_values)
 
-            def validate(outcome) -> None:
-                value, changes = outcome
-                assert value.notes == "Edited" and value.frame_type == "flat"
-                assert value.is_calibrated is True and value.role == "intermediate"
-                assert changes.count(DatabaseChangeScope.LIBRARY) == 2
+            def validate_service_result(declared_outcome_record) -> None:
+                """Validate service result.
 
-            trial.measure(operation, validate=validate, check="asset edits preserve version and notifications", metrics=phases)
+                Args:
+                    declared_outcome_record: Value supplied as declared outcome record.
+                """
+                recorded_measurement_value, changes_record_value = declared_outcome_record
+                assert recorded_measurement_value.notes == "Edited" and recorded_measurement_value.frame_type == "flat"
+                assert recorded_measurement_value.is_calibrated is True and recorded_measurement_value.role == "intermediate"
+                assert changes_record_value.count(DatabaseChangeScope.LIBRARY) == 2
+
+            benchmark_trial_record.measure(run_service_operation, validate_record_value_callback=validate_service_result, declared_check_record="asset edits preserve version and notifications", collected_metric_records=variant_phases_record)
             return
 
-        if label == "asset-frame-exclusion":
-            asset_id, first, second = _seed_asset(media, notifications)
-            service = media.runtime.asset_record_service
+        if declared_variant_label == "asset-frame-exclusion":
+            variant_asset_id, variant_first_recorded_record, variant_second_recorded_record = create_asset_fixture(managed_media_bundle, variant_notifications_record_values)
+            domain_service_instance = managed_media_bundle.runtime.asset_record_service
 
-            def operation():
-                with _scope(trial):
-                    started = time.perf_counter()
-                    changed = service.set_frame_excluded(
-                        asset_id, first, FramePatch(expected_version=1, excluded=True)
+            def run_service_operation():
+                """Run service operation.
+                """
+                with begin_benchmark_phase(benchmark_trial_record):
+                    phase_start_timestamp = time.perf_counter()
+                    operation_changed_record = domain_service_instance.set_frame_excluded(
+                        variant_asset_id, variant_first_recorded_record, FramePatch(expected_version=1, excluded=True)
                     ).confirmed_write_result
-                    phases["exclude_ms"] = (time.perf_counter() - started) * 1000
-                    restored = service.set_frame_excluded(
-                        asset_id, second, FramePatch(expected_version=changed.row_version, excluded=True)
+                    variant_phases_record["exclude_ms"] = (time.perf_counter() - phase_start_timestamp) * 1000
+                    operation_restored_record = domain_service_instance.set_frame_excluded(
+                        variant_asset_id, variant_second_recorded_record, FramePatch(expected_version=operation_changed_record.row_version, excluded=True)
                     ).confirmed_write_result
-                    return changed, restored, list(notifications)
+                    return operation_changed_record, operation_restored_record, list(variant_notifications_record_values)
 
-            def validate(outcome) -> None:
-                changed, restored, changes = outcome
-                assert changed.excluded_count == 1 and restored.excluded_count == 2
-                assert changes.count(DatabaseChangeScope.LIBRARY) == 2
+            def validate_service_result(declared_outcome_record) -> None:
+                """Validate service result.
 
-            trial.measure(operation, validate=validate, check="frame exclusion updates counts and versions", metrics=phases)
+                Args:
+                    declared_outcome_record: Value supplied as declared outcome record.
+                """
+                changed_record_value, restored_record_value, changes_record_value = declared_outcome_record
+                assert changed_record_value.excluded_count == 1 and restored_record_value.excluded_count == 2
+                assert changes_record_value.count(DatabaseChangeScope.LIBRARY) == 2
+
+            benchmark_trial_record.measure(run_service_operation, validate_record_value_callback=validate_service_result, declared_check_record="frame exclusion updates counts and versions", collected_metric_records=variant_phases_record)
             return
 
-        raise AssertionError(label)
+        raise AssertionError(declared_variant_label)
     finally:
-        media.close()
+        managed_media_bundle.close()
 
 
-def run(context: ScenarioContext) -> None:
-    artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
-    artifact_root.mkdir(parents=True, exist_ok=True)
-    variants = (
+def run_service_actions_benchmark(execution_context_record: ScenarioContext) -> None:
+    """Run service actions benchmark.
+
+    Args:
+        execution_context_record: Value supplied as execution context record.
+    """
+    artifact_root_record = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
+    artifact_root_record.mkdir(parents=True, exist_ok=True)
+    variants_record_value = (
         "equipment-crud",
         "setup-crud",
         "asset-edit",
         "asset-frame-exclusion",
     )
-    if context.mode == "trace":
-        variants = ("asset-edit",)
-    for label in variants:
-        for index in range(context.warmup + context.runs):
-            warmup = index < context.warmup
-            with tempfile.TemporaryDirectory(prefix="service-bench-", dir=artifact_root) as temporary:
-                _run_variant(context, Path(temporary), label, index, warmup)
+    if execution_context_record.mode == "trace":
+        variants_record_value = ("asset-edit",)
+    for label_record_value in variants_record_value:
+        for item_position_index in range(execution_context_record.warmup + execution_context_record.runs):
+            is_warmup_record_value = item_position_index < execution_context_record.warmup
+            with tempfile.TemporaryDirectory(prefix="service-bench-", dir=artifact_root_record) as temporary_record_value:
+                run_service_variant(execution_context_record, Path(temporary_record_value), label_record_value, item_position_index, is_warmup_record_value)
 
 
 SCENARIOS = (
@@ -287,7 +340,7 @@ SCENARIOS = (
         description="Equipment/setup CRUD, and asset edit/exclusion through production services.",
         owner="tests/performance/workflow",
         entry="tests/performance/workflow/service_actions.py",
-        runner=run,
+        runner=run_service_actions_benchmark,
         scales={"smoke": {}, "standard": {}},
         tags=("service", "crud", "notifications", "transaction", "v18"),
     ),

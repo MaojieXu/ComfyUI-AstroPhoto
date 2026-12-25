@@ -1,0 +1,12 @@
+{
+  "title": "Auto Stretch",
+  "description": "Automatically stretch a shared interval with zscale and an asinh curve.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {},
+  "category": "Stretch"
+}

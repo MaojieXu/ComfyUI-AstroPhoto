@@ -27,12 +27,15 @@ from .runtime import InlineRunner
 
 @dataclass(slots=True)
 class IsolatedMedia:
+    """Hold one isolated media benchmark runtime and its owned resources."""
+
     database: BenchmarkDatabaseManager
     runtime: MediaLibraryService
     runner: InlineRunner
     storage_root: Path
 
     def close(self) -> None:
+        """Close the isolated benchmark database."""
         self.database.close_benchmark_database()
 
 
@@ -44,23 +47,50 @@ def create_media(
     instance_id: str = "bench",
     on_change: Callable[[DatabaseChangeScope], None] | None = None,
 ) -> IsolatedMedia:
-    """Prepare media fixtures in a private benchmark library."""
+    """Prepare media fixtures in a private benchmark library.
+
+    Args:
+        root: Root directory hosting the temporary benchmark library.
+        workers: Number of media conversion workers enabled for the runtime.
+        checkpoint: Import checkpoint frequency in files.
+        instance_id: Stable library instance identifier assigned to the fixture.
+        on_change: Optional callback receiving database change notifications.
+    """
     root.mkdir(parents=True, exist_ok=True)
-    database = BenchmarkDatabaseManager(database_change_listener=on_change)
-    storage_root = root / ".astrophoto"
-    storage_root.mkdir()
-    files = ManagedMediaPaths(LibraryStorageLayout(storage_root))
-    settings = RuntimeMediaSettings(conversion_workers=workers, import_checkpoint_files=checkpoint)
-    runner = InlineRunner(database, settings)
-    runtime = MediaLibraryService(
-        database_transaction_manager=database,
-        asset_record_service=AssetLibraryService(database, AssetTokenManager("bench", instance_id), files),
-        managed_media_paths=files,
-        media_operation_runner=runner,
-        media_runtime_settings=settings,
+    benchmark_database_manager = BenchmarkDatabaseManager(
+        database_change_listener=on_change
+    )
+    benchmark_storage_root = root / ".astrophoto"
+    benchmark_storage_root.mkdir()
+    managed_media_paths = ManagedMediaPaths(
+        LibraryStorageLayout(benchmark_storage_root)
+    )
+    runtime_media_settings = RuntimeMediaSettings(
+        conversion_workers=workers,
+        import_checkpoint_files=checkpoint,
+    )
+    inline_media_runner = InlineRunner(
+        benchmark_database_manager,
+        runtime_media_settings,
+    )
+    media_library_service = MediaLibraryService(
+        database_transaction_manager=benchmark_database_manager,
+        asset_record_service=AssetLibraryService(
+            benchmark_database_manager,
+            AssetTokenManager("bench", instance_id),
+            managed_media_paths,
+        ),
+        managed_media_paths=managed_media_paths,
+        media_operation_runner=inline_media_runner,
+        media_runtime_settings=runtime_media_settings,
         application_runtime_id="bench",
     )
-    return IsolatedMedia(database, runtime, runner, storage_root)
+    return IsolatedMedia(
+        benchmark_database_manager,
+        media_library_service,
+        inline_media_runner,
+        benchmark_storage_root,
+    )
 
 
 def import_inline(
@@ -69,28 +99,80 @@ def import_inline(
     idempotency_key: str,
     phases: dict[str, float] | None = None,
     *,
-    validate_plan=lambda plan: None,
+    validate_plan=lambda preview_plan_result: None,
 ):
-    """Run the real preview, commit, inline worker and receipt path with phase timings."""
-    phases = phases if phases is not None else {}
-    started = time.perf_counter()
-    plan = build_import_preview(media.runtime, request)
-    preview_end = time.perf_counter()
-    phases["preview_ms"] = round((preview_end - started) * 1000, 6)
-    validate_plan(plan)
-    accepted = commit_import_plan(media.runtime, plan.preview_id, idempotency_key)
-    submitted_end = time.perf_counter()
-    phases["submit_ms"] = round((submitted_end - preview_end) * 1000, 6)
-    job = media.runner.jobs[accepted.operation_id]
-    execute_start = time.perf_counter()
-    phases["runner_handoff_ms"] = round((execute_start - submitted_end) * 1000, 6)
-    job(MediaOperationControlState(Event(), Event()))
-    execute_end = time.perf_counter()
-    phases["execute_ms"] = round((execute_end - execute_start) * 1000, 6)
-    receipt = read_import_receipt(
-        media.runtime, accepted.operation_id, maximum_item_count=media.runtime.media_runtime_settings.max_plan_items
+    """Run the real preview, commit, inline worker and receipt path with phase timings.
+
+    Args:
+        media: Isolated media runtime receiving the import.
+        request: Validated media import input.
+        idempotency_key: Stable idempotency key accepted by commit.
+        phases: Optional mapping receiving phase durations in milliseconds.
+        validate_plan: Optional callback inspecting the generated preview plan.
+    """
+    recorded_phase_timings = phases if phases is not None else {}
+    import_started_timestamp = time.perf_counter()
+    import_preview_plan = build_import_preview(media.runtime, request)
+    preview_completion_timestamp = time.perf_counter()
+    recorded_phase_timings["preview_ms"] = round(
+        (preview_completion_timestamp - import_started_timestamp) * 1000,
+        6,
     )
-    receipt_end = time.perf_counter()
-    phases["receipt_ms"] = round((receipt_end - execute_end) * 1000, 6)
-    phases["total_ms"] = round((receipt_end - started) * 1000, 6)
-    return plan, receipt, accepted.operation_id
+    validate_plan(import_preview_plan)
+    accepted_operation_record = commit_import_plan(
+        media.runtime,
+        import_preview_plan.preview_id,
+        idempotency_key,
+    )
+    submission_completion_timestamp = time.perf_counter()
+    recorded_phase_timings["submit_ms"] = round(
+        (
+            submission_completion_timestamp
+            - preview_completion_timestamp
+        )
+        * 1000,
+        6,
+    )
+    queued_import_job = media.runner.jobs[accepted_operation_record.operation_id]
+    execution_start_timestamp = time.perf_counter()
+    recorded_phase_timings["runner_handoff_ms"] = round(
+        (
+            execution_start_timestamp
+            - submission_completion_timestamp
+        )
+        * 1000,
+        6,
+    )
+    queued_import_job(MediaOperationControlState(Event(), Event()))
+    execution_completion_timestamp = time.perf_counter()
+    recorded_phase_timings["execute_ms"] = round(
+        (
+            execution_completion_timestamp
+            - execution_start_timestamp
+        )
+        * 1000,
+        6,
+    )
+    import_operation_receipt = read_import_receipt(
+        media.runtime,
+        accepted_operation_record.operation_id,
+        maximum_item_count=media.runtime.media_runtime_settings.max_plan_items,
+    )
+    receipt_completion_timestamp = time.perf_counter()
+    recorded_phase_timings["receipt_ms"] = round(
+        (
+            receipt_completion_timestamp
+            - execution_completion_timestamp
+        )
+        * 1000,
+        6,
+    )
+    recorded_phase_timings["total_ms"] = round(
+        (receipt_completion_timestamp - import_started_timestamp) * 1000,
+        6,
+    )
+    return (
+        import_preview_plan,
+        import_operation_receipt,
+        accepted_operation_record.operation_id,
+    )

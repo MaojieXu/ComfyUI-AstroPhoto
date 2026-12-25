@@ -1,0 +1,14 @@
+{
+  "title": "Split RGB",
+  "description": "Split an RGB image into red, green, and blue planes.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "red": "Red",
+    "green": "Green",
+    "blue": "Blue"
+  },
+  "parameters": {},
+  "category": "Channels & Math"
+}

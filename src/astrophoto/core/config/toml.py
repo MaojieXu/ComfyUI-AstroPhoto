@@ -17,7 +17,8 @@ from .system import RuntimeSettingsBase, RuntimeSystemSettings
 
 RUNTIME_SYSTEM_FILENAME = "system.toml"
 RUNTIME_PREFERENCES_FILENAME = "preferences.toml"
-_RUNTIME_DOCUMENT_MAXIMUM_BYTES = 65536
+_RUNTIME_DOCUMENT_MAXIMUM_BYTES = 65_536
+_PREFERENCE_DOCUMENT_LOCK_TIMEOUT_SECONDS = 2
 
 
 def _read_runtime_document(runtime_document_path: Path) -> bytes | None:
@@ -28,17 +29,17 @@ def _read_runtime_document(runtime_document_path: Path) -> bytes | None:
     """
     try:
         with resolve_checked_path(runtime_document_path).open("rb") as document_binary_stream:
-            document_byte_payload = document_binary_stream.read(_RUNTIME_DOCUMENT_MAXIMUM_BYTES + 1)
+            encoded_document_bytes = document_binary_stream.read(_RUNTIME_DOCUMENT_MAXIMUM_BYTES + 1)
     except FileNotFoundError:
         return None
-    if len(document_byte_payload) > _RUNTIME_DOCUMENT_MAXIMUM_BYTES:
+    if len(encoded_document_bytes) > _RUNTIME_DOCUMENT_MAXIMUM_BYTES:
         raise ValueError("Settings file too large")
-    return document_byte_payload
+    return encoded_document_bytes
 
 
-def _parse_runtime_document(document_byte_payload: bytes | None) -> dict:
+def _parse_runtime_document(encoded_document_bytes: bytes | None) -> dict:
     """Parse TOML bytes independently of the formatting-preserving editor."""
-    return tomllib.loads((document_byte_payload or b"").decode("utf-8-sig"))
+    return tomllib.loads((encoded_document_bytes or b"").decode("utf-8-sig"))
 
 
 def load_runtime_file_settings(
@@ -61,7 +62,7 @@ def load_runtime_file_settings(
         return validated_system_settings, validated_preference_document
     except (ValueError, OSError, RecursionError) as configuration_validation_error:
         raise StartupConfigurationError(
-            diagnostic=OperationFailureEvidence("load_config", f"invalid_{current_document_filename[:-5]}")
+            diagnostic=OperationFailureEvidence("load_config", f"invalid_{Path(current_document_filename).stem}")
         ) from configuration_validation_error
 
 
@@ -139,8 +140,8 @@ def _publish_runtime_document(
     )
 
 
-def _lock_preference_document(configuration_root_directory: Path) -> FileLock:
-    """Serialize startup completion and preference writes across host processes.
+def _create_preference_lock(configuration_root_directory: Path) -> FileLock:
+    """Create the settings directory and return a lock acquired by the caller's context manager.
 
     Args:
         configuration_root_directory: Directory holding the preference document lock.
@@ -149,7 +150,7 @@ def _lock_preference_document(configuration_root_directory: Path) -> FileLock:
     preference_lock_path = resolve_checked_path(
         configuration_root_directory.with_name(configuration_root_directory.name + ".preferences.lock")
     )
-    return FileLock(preference_lock_path, timeout=2)
+    return FileLock(preference_lock_path, timeout=_PREFERENCE_DOCUMENT_LOCK_TIMEOUT_SECONDS)
 
 
 def _read_matching_preference_document(
@@ -186,7 +187,7 @@ def complete_runtime_document_files(
         software_bundle_preferences_by_identifier: Installed defaults keyed by bundle identifier.
     """
     try:
-        with _lock_preference_document(configuration_root_directory):
+        with _create_preference_lock(configuration_root_directory):
             original_system_document_bytes = _read_runtime_document(configuration_root_directory / RUNTIME_SYSTEM_FILENAME)
             if RuntimeSystemSettings.model_validate(_parse_runtime_document(original_system_document_bytes)) != validated_system_settings:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
@@ -226,7 +227,7 @@ def save_preference_document(
         updated_preference_document: Validated preference document to publish.
     """
     try:
-        with _lock_preference_document(preference_document_path.parent):
+        with _create_preference_lock(preference_document_path.parent):
             original_document_bytes = _read_matching_preference_document(preference_document_path, previous_preference_document)
             _publish_runtime_document(
                 preference_document_path,

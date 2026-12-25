@@ -63,21 +63,41 @@ def test_invalid_request_filters_unknown_fields_and_diagnostics_like_logs():
         details={"field": "private", "validation_type": "missing", "input": "private"},
         diagnostic=OperationFailureEvidence("private\nheader", "missing", {"input": "private"}),
     )
-    public_error_details = build_public_error(invalid_request_error, frozenset({"name"}))
-    assert public_error_details["details"] == {"validation_type": "missing"}
-    encoded_log_record = render_log_event(
+    public_error_response = build_public_error(invalid_request_error, frozenset({"name"}))
+    assert public_error_response["details"] == {"validation_type": "missing"}
+    encoded_log_bytes = render_log_event(
         "ERROR",
         {"event": "test.request", "error": invalid_request_error},
         "runtime",
     )
-    assert encoded_log_record is not None
-    parsed_log_event = json.loads(encoded_log_record)
+    assert encoded_log_bytes is not None
+    parsed_log_event = json.loads(encoded_log_bytes)
     for public_error_projection in (
-        public_error_details,
+        public_error_response,
         parsed_log_event["attributes"],
     ):
         assert public_error_projection["reason_code"] == "missing"
         assert "stage" not in public_error_projection and "private" not in str(public_error_projection)
+
+
+def test_ambiguous_session_exposes_only_first_ten_selector_labels():
+    observing_session_candidates = [
+        {"id": session_record_id, "observing_date": "2026-12-24", "location": "Field", "notes": "private"}
+        for session_record_id in range(1, 12)
+    ]
+    ambiguous_session_error = AstroPhotoError(
+        ApplicationErrorCode.INVALID_REQUEST,
+        details={"reason": "ambiguous_session", "candidates": observing_session_candidates},
+    )
+
+    public_error_response = build_public_error(ambiguous_session_error)
+
+    assert public_error_response["details"] == {
+        "reason": "ambiguous_session",
+        "candidates": [
+            {"id": session_record_id, "observing_date": "2026-12-24", "location": "Field"} for session_record_id in range(1, 11)
+        ],
+    }
 
 
 @pytest.mark.parametrize(

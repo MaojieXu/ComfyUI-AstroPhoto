@@ -1,0 +1,12 @@
+{
+  "title": "Rotate 180°",
+  "description": "Rotate the image 180 degrees around its center without changing its dimensions.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {},
+  "category": "Geometry"
+}

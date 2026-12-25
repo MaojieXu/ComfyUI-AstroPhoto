@@ -1,12 +1,12 @@
 """Progressive discovery for currently available Asset operations."""
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Literal, cast
+from functools import partial
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import MISSING, RootModel, field_validator, model_validator
 
-from ...core.receipts import CommittedWriteReceipt
-from ...domain.equipment import name_key
+from ...domain.equipment import normalize_search_name_key
 from ...schemas.assets import (
     AssetDeletionImpact,
     AssetDetail,
@@ -26,43 +26,45 @@ from ...schemas.assets import (
     ResolvedFiles,
     SourcePage,
 )
-from ...schemas.common import InputModel, OutputModel, ResourceId
+from ...schemas.schema_models import InputModel, OutputModel, ResourceId
 from ...schemas.equipment_common import ProfileName
 from ...schemas.media import AcceptedOperation, RepairPreview
 from ...services import LibraryServiceRegistry
-from ...services.assets.equipment import resolve_equipment_names
 from ...services.media.access import open_asset_folder, resolve_media_files
 from ...services.media.deletion import delete_managed_asset, read_asset_deletion_impact
 from ...services.media.frame_deletion import delete_managed_frame, read_frame_deletion_impact
 from ...services.media.repair import restore_managed_media_file
-from ..discovery import Operation, validate
+from ..discovery import PublicOperationDefinition, validate_input_model
+from . import construct_storage_operation, resolve_equipment_selector_names
 from .assets_inputs import (
-    AssetDeleteArguments,
-    AssetFilesArguments,
-    AssetFrameArguments,
-    AssetFrameDeleteArguments,
+    AssetDeleteInput,
+    AssetFilesInput,
+    AssetFrameDeleteInput,
+    AssetFrameInput,
     AssetFrameTarget,
     AssetIdInput,
-    AssetProvenanceArguments,
+    AssetProvenanceInput,
     AssetReadTarget,
-    AssetReferencesArguments,
-    AssetRepairArguments,
-    AssetUpdateArguments,
+    AssetReferencesInput,
+    AssetRepairInput,
+    AssetUpdateInput,
 )
-from .media import media_operations
+from .media import build_media_operations
 
 if TYPE_CHECKING:
-    from ...app import Application
+    from ...app import AstroPhotoApplication
 
-CATEGORY = "assets"
-DESCRIPTION = "Find and manage registered astronomical images, sequences and videos."
-
-
-class RepairResult(RootModel[RepairPreview | AcceptedOperation]):
-    pass
+OPERATION_CATEGORY_NAME = "assets"
+OPERATION_DESCRIPTION_TEXT = "Find and manage registered astronomical images, sequences and videos."
 
 
-class NamedFilters(InputModel):
+class AssetRepairResult(RootModel[RepairPreview | AcceptedOperation]):
+    """Preserve either a repair preview or an accepted operation receipt."""
+
+
+class AssetNamedFilterInput(InputModel):
+    """Accept exact equipment-name selectors shared by asset queries."""
+
     camera: ProfileName | MISSING = MISSING
     primary_optics: ProfileName | MISSING = MISSING
     equipment_setup: ProfileName | MISSING = MISSING
@@ -70,47 +72,82 @@ class NamedFilters(InputModel):
 
     @field_validator("filters")
     @classmethod
-    def unique_filters(cls, values: list[str]) -> list[str]:
-        if not values or len({name_key(value) for value in values}) != len(values):
+    def validate_unique_filters(cls, filter_profile_values: list[str]) -> list[str]:
+        """Reject empty filter lists and duplicate normalized names.
+
+        Args:
+            filter_profile_values: Submitted filter profile names.
+
+        Returns:
+            The original distinct filter name list.
+
+        Raises:
+            ValueError: If the list is empty or contains normalized duplicates.
+        """
+        if not filter_profile_values or len({normalize_search_name_key(requested_filter_name) for requested_filter_name in filter_profile_values}) != len(
+            filter_profile_values
+        ):
             raise ValueError("Choose one or more distinct filters")
-        return values
+        return filter_profile_values
 
     @model_validator(mode="after")
-    def exclusive_names(self):
-        for name in ("camera", "primary_optics", "equipment_setup", "filters"):
-            key = "filter_id" if name == "filters" else name + "_id"
-            if name in self.model_fields_set and key in self.model_fields_set:
-                raise ValueError(f"Provide {name} or {key}, not both")
+    def validate_exclusive_names(self):
+        """Reject simultaneous name and numeric identifier selectors."""
+        for selector_field_name in ("camera", "primary_optics", "equipment_setup", "filters"):
+            exclusive_identifier_field = "filter_id" if selector_field_name == "filters" else selector_field_name + "_id"
+            if selector_field_name in self.model_fields_set and exclusive_identifier_field in self.model_fields_set:
+                raise ValueError(f"Provide {selector_field_name} or {exclusive_identifier_field}, not both")
         return self
 
-    def resolved(self, services: LibraryServiceRegistry, query_model: type[AssetQuery] | type[AssetStatisticsQuery]):
-        ids = resolve_equipment_names(
-            services.asset_record_service.database_transaction_manager,
+    def resolve_query_input(
+        self,
+        library_service_registry: LibraryServiceRegistry,
+        query_input_model: type[AssetQuery] | type[AssetStatisticsQuery],
+    ):
+        """Resolve submitted names and return a validated shared asset query.
+
+        Args:
+            library_service_registry: Active library services for name lookup.
+            query_input_model: Shared asset query model selected by the operation.
+
+        Returns:
+            This input when no equipment names were submitted, otherwise a resolved query model.
+        """
+        resolved_equipment_identifiers = resolve_equipment_selector_names(
+            library_service_registry.asset_record_service.database_transaction_manager,
             camera_profile_name=self.camera,
             primary_optics_name=self.primary_optics,
             equipment_setup_name=self.equipment_setup,
             filter_profile_names=self.filters,
+            filter_public_field_name="filters",
         )
-        if not ids:
+        if not resolved_equipment_identifiers:
             return self
-        fields = self.model_dump(include=set(query_model.model_fields))
-        return validate(query_model, {**fields, **ids})
+        query_field_values = self.model_dump(include=set(query_input_model.model_fields))
+        return validate_input_model(
+            query_input_model,
+            {**query_field_values, **resolved_equipment_identifiers},
+        )
 
 
-class SearchArguments(NamedFilters, AssetSearchQuery):
-    pass
+class AssetSearchInput(AssetNamedFilterInput, AssetSearchQuery):
+    """Accept filter, sorting and pagination inputs for asset search."""
 
 
-class StatisticsArguments(NamedFilters, AssetStatisticsQuery):
-    pass
+class AssetStatisticsInput(AssetNamedFilterInput, AssetStatisticsQuery):
+    """Accept shared asset filters and optional grouping for statistics."""
 
 
 class ResolveFilesInput(InputModel):
+    """Identify an asset and optionally one frame for local path resolution."""
+
     asset_id: ResourceId
     file_id: ResourceId | MISSING = MISSING
 
 
-class CompactAsset(OutputModel):
+class CompactAssetRecord(OutputModel):
+    """Expose compact asset fields used for selection before detailed reads."""
+
     id: ResourceId
     name: str
     media_type: Literal["image", "sequence", "video"]
@@ -120,195 +157,294 @@ class CompactAsset(OutputModel):
 
 
 class AssetSearchPage(OutputModel):
-    items: list[CompactAsset | AssetSummary]
+    """Return one page of asset search summaries or compact selections."""
+
+    items: list[CompactAssetRecord | AssetSummary]
     total: int
     next_cursor: str | None
 
 
-def operations(
-    app: "Application[LibraryServiceRegistry]",
+def build_domain_operations(
+    application_runtime_owner: "AstroPhotoApplication[LibraryServiceRegistry]",
     *,
-    visible: Callable[[], bool] = lambda: True,
-    can_read: Callable[[], bool] = lambda: True,
-    can_write: Callable[[], bool] = lambda: True,
-) -> list[Operation]:
-    def op[T: InputModel](
-        name: str,
-        description: str,
-        parameters: type[T],
-        output: type[OutputModel],
-        action: Callable[[LibraryServiceRegistry, T], OutputModel | CommittedWriteReceipt],
-        *,
-        read_only: bool,
-    ) -> Operation[T]:
-        def execute(data: T) -> OutputModel | CommittedWriteReceipt:
-            with app.storage.acquire_library_service_binding() as binding:
-                return action(binding.active_library_services, data)
+    operation_visibility_predicate: Callable[[], bool] = lambda: True,
+    can_read_operation: Callable[[], bool] = lambda: True,
+    can_write_operation: Callable[[], bool] = lambda: True,
+) -> list[PublicOperationDefinition]:
+    """Declare asset operations and their shared storage-backed handlers.
 
-        permit = can_read if read_only else can_write
-        return Operation(
-            name=name,
-            category=CATEGORY,
-            description=description,
-            parameters=parameters,
-            output=output,
-            execute=execute,
-            read_only=read_only,
-            visible=visible,
-            allowed=lambda: app.runtime.trusted_local and permit(),
+    Args:
+        application_runtime_owner: Application runtime owning library storage.
+        operation_visibility_predicate: Dynamic category visibility check.
+        can_read_operation: Dynamic read permission check.
+        can_write_operation: Dynamic write permission check.
+
+    Returns:
+        Declared asset and media operations for the catalog.
+    """
+    construct_domain_operation = partial(
+        construct_storage_operation,
+        application_runtime_owner,
+        storage_operation_category=OPERATION_CATEGORY_NAME,
+        operation_visibility_predicate=operation_visibility_predicate,
+        can_read_operation=can_read_operation,
+        can_write_operation=can_write_operation,
+    )
+
+    def query_asset_summaries(
+        library_service_registry: LibraryServiceRegistry,
+        validated_search_input: AssetSearchInput,
+    ) -> OutputModel:
+        """Execute one validated asset search and project compact or summary rows.
+
+        Args:
+            library_service_registry: Active library services for the query.
+            validated_search_input: Validated MCP asset search input.
+
+        Returns:
+            Asset search page in the requested view shape.
+        """
+        asset_summary_page = library_service_registry.asset_record_service.list_asset_summaries(
+            validated_search_input.resolve_query_input(library_service_registry, AssetQuery)
         )
-
-    def search(services: LibraryServiceRegistry, data: SearchArguments) -> OutputModel:
-        page = services.asset_record_service.list_asset_summaries(data.resolved(services, AssetQuery))
-        if data.view == "summary":
-            return AssetSearchPage(items=page.items, total=page.total, next_cursor=page.next_cursor)
+        if validated_search_input.view == "summary":
+            return AssetSearchPage(
+                items=asset_summary_page.items,
+                total=asset_summary_page.total,
+                next_cursor=asset_summary_page.next_cursor,
+            )
         return AssetSearchPage(
             items=[
-                CompactAsset(
-                    id=item.id,
-                    name=item.name,
-                    media_type=item.media_type,
-                    file_count=item.file_count,
-                    row_version=item.row_version,
-                    match=item.match,
+                CompactAssetRecord(
+                    id=asset_summary_record.id,
+                    name=asset_summary_record.name,
+                    media_type=asset_summary_record.media_type,
+                    file_count=asset_summary_record.file_count,
+                    row_version=asset_summary_record.row_version,
+                    match=asset_summary_record.match,
                 )
-                for item in page.items
+                for asset_summary_record in asset_summary_page.items
             ],
-            total=page.total,
-            next_cursor=page.next_cursor,
+            total=asset_summary_page.total,
+            next_cursor=asset_summary_page.next_cursor,
         )
 
     return [
-        op(
-            "asset_search",
-            "Search assets with exact filters. Use compact results for selection and summary when comparing capture details.",
-            SearchArguments,
-            AssetSearchPage,
-            search,
-            read_only=True,
-        ),
-        op(
-            "asset_statistics",
-            "Count all assets matching the supplied filters. This is not paginated.",
-            StatisticsArguments,
-            AssetStatistics,
-            lambda services, data: services.asset_record_service.report_asset_statistics(data.resolved(services, AssetStatisticsQuery)),
-            read_only=True,
-        ),
-        op(
-            "asset_get",
-            "Read one asset by integer ID or exact name. If the name is ambiguous, inspect candidates from asset_search.",
-            AssetReadTarget,
-            AssetDetail,
-            lambda services, data: services.asset_record_service.read_asset_detail(data.target),
-            read_only=True,
-        ),
-        op(
-            "asset_files",
-            "Read an asset's files by asset ID and current parent version. Use start_position to locate a matching sequence frame.",
-            AssetFilesArguments,
-            FilePage,
-            lambda services, data: services.asset_record_service.read_asset_file_page(data.asset_id, data),
-            read_only=True,
-        ),
-        op(
-            "asset_references",
-            "Read direct derived results by asset_id or exact name.",
-            AssetReferencesArguments,
-            ReferencePage,
-            lambda services, data: services.asset_record_service.read_asset_reference_page(data.target, data),
-            read_only=True,
-        ),
-        op(
-            "asset_provenance",
-            "Read the asset's direct source records in order. This does not traverse a processing graph or read source files.",
-            AssetProvenanceArguments,
-            SourcePage,
-            lambda services, data: services.asset_record_service.read_asset_provenance(data.target, data),
-            read_only=True,
-        ),
-        op(
-            "asset_update",
-            "Update one asset by integer ID and expected version. Supply only intended field changes; use null to clear nullable fields.",
-            AssetUpdateArguments,
-            AssetDetail,
-            lambda services, data: services.asset_record_service.update_asset_details(data.asset_id, data),
-            read_only=False,
-        ),
-        op(
-            "asset_set_frame_excluded",
-            "Mark or restore a specific file in a sequence by asset ID, file ID and parent version.",
-            AssetFrameArguments,
-            FrameChange,
-            lambda services, data: services.asset_record_service.set_frame_excluded(data.asset_id, data.file_id, data),
-            read_only=False,
-        ),
-        op(
-            "asset_resolve_files",
-            "Resolve verified managed files locally only with explicit user authorization. Omit file_id for all files.",
-            ResolveFilesInput,
-            ResolvedFiles,
-            lambda services, data: resolve_media_files(
-                services.library_media_runtime, data.asset_id, None if data.file_id is MISSING else data.file_id
+        construct_domain_operation(
+            storage_operation_name="asset_search",
+            storage_operation_description=(
+                "Search assets with exact filters. Use compact results for selection and summary when comparing capture details."
             ),
-            read_only=True,
+            storage_operation_model=AssetSearchInput,
+            operation_output_model=AssetSearchPage,
+            storage_domain_action=query_asset_summaries,
+            is_read_only=True,
         ),
-        op(
-            "asset_open_folder",
-            "Open the registered asset folder on this host only when the user explicitly asks. The result does not expose a path.",
-            AssetIdInput,
-            OpenFolderResult,
-            lambda services, data: open_asset_folder(services.library_media_runtime, data.asset_id),
-            read_only=False,
-        ),
-        op(
-            "asset_deletion_impact",
-            "Check blockers and affected assets before deleting. Show the impact and obtain explicit user approval before asset_delete.",
-            AssetIdInput,
-            AssetDeletionImpact,
-            lambda services, data: read_asset_deletion_impact(
-                services.library_media_runtime, data.asset_id, operation_caller_scope="agent"
+        construct_domain_operation(
+            storage_operation_name="asset_statistics",
+            storage_operation_description=("Count all assets matching the supplied filters. This is not paginated."),
+            storage_operation_model=AssetStatisticsInput,
+            operation_output_model=AssetStatistics,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: (
+                library_service_registry.asset_record_service.report_asset_statistics(
+                    validated_operation_input.resolve_query_input(
+                        library_service_registry,
+                        AssetStatisticsQuery,
+                    )
+                )
             ),
-            read_only=True,
+            is_read_only=True,
         ),
-        op(
-            "asset_delete",
-            "Delete exactly the approved asset using its current version, impact confirmation and idempotency key. Never infer or widen the deletion scope.",
-            AssetDeleteArguments,
-            DeleteReceipt,
-            lambda services, data: delete_managed_asset(
-                services.library_media_runtime, data.asset_id, data, operation_caller_scope="agent"
+        construct_domain_operation(
+            storage_operation_name="asset_get",
+            storage_operation_description=(
+                "Read one asset by integer ID or exact name. If the name is ambiguous, inspect candidates from asset_search."
             ),
-            read_only=False,
-        ),
-        op(
-            "asset_frame_deletion_impact",
-            "Check the effect of deleting one selected sequence file. If it is the last frame, use the whole-asset deletion flow instead.",
-            AssetFrameTarget,
-            FrameDeletionImpact,
-            lambda services, data: read_frame_deletion_impact(
-                services.library_media_runtime, data.asset_id, data.file_id, operation_caller_scope="agent"
+            storage_operation_model=AssetReadTarget,
+            operation_output_model=AssetDetail,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: (
+                library_service_registry.asset_record_service.read_asset_detail(validated_operation_input.asset_target_value)
             ),
-            read_only=True,
+            is_read_only=True,
         ),
-        op(
-            "asset_delete_frame",
-            "Delete one frame only after the user approves the displayed impact. Use the confirmed asset ID, file ID, current parent version and fresh confirmation.",
-            AssetFrameDeleteArguments,
-            FrameDeleteReceipt,
-            lambda services, data: delete_managed_frame(
-                services.library_media_runtime, data.asset_id, data.file_id, data, operation_caller_scope="agent"
+        construct_domain_operation(
+            storage_operation_name="asset_files",
+            storage_operation_description=(
+                "Read an asset's files by asset ID and current parent version. Use start_position to locate a matching sequence frame."
             ),
-            read_only=False,
-        ),
-        op(
-            "asset_repair",
-            "Check a user-selected replacement for a missing file. After explicit approval, repeat with the returned confirmation and same key. Matching layout does not prove identical content.",
-            AssetRepairArguments,
-            cast(type[OutputModel], RepairResult),
-            lambda services, data: restore_managed_media_file(
-                services.library_media_runtime, data.asset_id, data.file_id, data, operation_caller_scope="agent"
+            storage_operation_model=AssetFilesInput,
+            operation_output_model=FilePage,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: (
+                library_service_registry.asset_record_service.read_asset_file_page(
+                    validated_operation_input.asset_id,
+                    validated_operation_input,
+                )
             ),
-            read_only=False,
+            is_read_only=True,
         ),
-    ] + media_operations(app, visible=visible, can_read=can_read, can_write=can_write)
+        construct_domain_operation(
+            storage_operation_name="asset_references",
+            storage_operation_description="Read direct derived results by asset_id or exact name.",
+            storage_operation_model=AssetReferencesInput,
+            operation_output_model=ReferencePage,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: (
+                library_service_registry.asset_record_service.read_asset_reference_page(
+                    validated_operation_input.asset_target_value,
+                    validated_operation_input,
+                )
+            ),
+            is_read_only=True,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_provenance",
+            storage_operation_description=(
+                "Read the asset's direct source records in order. This does not traverse a processing graph or read source files."
+            ),
+            storage_operation_model=AssetProvenanceInput,
+            operation_output_model=SourcePage,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: (
+                library_service_registry.asset_record_service.read_asset_provenance(
+                    validated_operation_input.asset_target_value,
+                    validated_operation_input,
+                )
+            ),
+            is_read_only=True,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_update",
+            storage_operation_description=(
+                "Update one asset by integer ID and expected version. Supply only intended field changes; use null to clear nullable fields."
+            ),
+            storage_operation_model=AssetUpdateInput,
+            operation_output_model=AssetDetail,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: (
+                library_service_registry.asset_record_service.update_asset_details(
+                    validated_operation_input.asset_id,
+                    validated_operation_input,
+                )
+            ),
+            is_read_only=False,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_set_frame_excluded",
+            storage_operation_description=("Mark or restore a specific file in a sequence by asset ID, file ID and parent version."),
+            storage_operation_model=AssetFrameInput,
+            operation_output_model=FrameChange,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: (
+                library_service_registry.asset_record_service.set_frame_excluded(
+                    validated_operation_input.asset_id,
+                    validated_operation_input.file_id,
+                    validated_operation_input,
+                )
+            ),
+            is_read_only=False,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_resolve_files",
+            storage_operation_description=(
+                "Resolve verified managed files locally only with explicit user authorization. Omit file_id for all files."
+            ),
+            storage_operation_model=ResolveFilesInput,
+            operation_output_model=ResolvedFiles,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: resolve_media_files(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.asset_id,
+                None if validated_operation_input.file_id is MISSING else validated_operation_input.file_id,
+            ),
+            is_read_only=True,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_open_folder",
+            storage_operation_description=(
+                "Open the registered asset folder on this host only when the user explicitly asks. The result does not expose a path."
+            ),
+            storage_operation_model=AssetIdInput,
+            operation_output_model=OpenFolderResult,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: open_asset_folder(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.asset_id,
+            ),
+            is_read_only=False,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_deletion_impact",
+            storage_operation_description=(
+                "Check blockers and affected assets before deleting. Show the impact and obtain explicit user approval before asset_delete."
+            ),
+            storage_operation_model=AssetIdInput,
+            operation_output_model=AssetDeletionImpact,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: read_asset_deletion_impact(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.asset_id,
+                operation_caller_scope="agent",
+            ),
+            is_read_only=True,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_delete",
+            storage_operation_description=(
+                "Delete exactly the approved asset using its current version, impact confirmation and idempotency key. Never infer or widen the deletion scope."
+            ),
+            storage_operation_model=AssetDeleteInput,
+            operation_output_model=DeleteReceipt,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: delete_managed_asset(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.asset_id,
+                validated_operation_input,
+                operation_caller_scope="agent",
+            ),
+            is_read_only=False,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_frame_deletion_impact",
+            storage_operation_description=(
+                "Check the effect of deleting one selected sequence file. If it is the last frame, use the whole-asset deletion flow instead."
+            ),
+            storage_operation_model=AssetFrameTarget,
+            operation_output_model=FrameDeletionImpact,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: read_frame_deletion_impact(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.asset_id,
+                validated_operation_input.file_id,
+                operation_caller_scope="agent",
+            ),
+            is_read_only=True,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_delete_frame",
+            storage_operation_description=(
+                "Delete one frame only after the user approves the displayed impact. Use the confirmed asset ID, file ID, current parent version and fresh confirmation."
+            ),
+            storage_operation_model=AssetFrameDeleteInput,
+            operation_output_model=FrameDeleteReceipt,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: delete_managed_frame(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.asset_id,
+                validated_operation_input.file_id,
+                validated_operation_input,
+                operation_caller_scope="agent",
+            ),
+            is_read_only=False,
+        ),
+        construct_domain_operation(
+            storage_operation_name="asset_repair",
+            storage_operation_description=(
+                "Check a user-selected replacement for a missing file. After explicit approval, repeat with the returned confirmation and same key. Matching layout does not prove identical content."
+            ),
+            storage_operation_model=AssetRepairInput,
+            operation_output_model=AssetRepairResult,
+            storage_domain_action=lambda library_service_registry, validated_operation_input: restore_managed_media_file(
+                library_service_registry.library_media_runtime,
+                validated_operation_input.asset_id,
+                validated_operation_input.file_id,
+                validated_operation_input,
+                operation_caller_scope="agent",
+            ),
+            is_read_only=False,
+        ),
+    ] + build_media_operations(
+        application_runtime_owner,
+        operation_visibility_predicate=operation_visibility_predicate,
+        can_read_operation=can_read_operation,
+        can_write_operation=can_write_operation,
+    )

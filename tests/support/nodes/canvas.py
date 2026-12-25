@@ -3,7 +3,7 @@
 import numpy as np
 from astropy.io import fits
 
-from astrophoto.app import Application
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
 from astrophoto.services import LibraryServiceRegistry
@@ -25,48 +25,124 @@ def build_node_reference_payload(published_node_reference):
     }
 
 
-def write_frame(path, value):
-    """Write one constant-valued mono frame."""
-    fits.writeto(path, np.full((8, 8), value, dtype=np.int16))
-    return path
+def write_constant_fits_frame(frame_output_path, constant_pixel_value):
+    """Write one constant-valued mono frame.
+
+    Args:
+        frame_output_path: Destination FITS file path.
+        constant_pixel_value: Constant pixel value placed in every frame cell.
+    """
+    fits.writeto(
+        frame_output_path,
+        np.full((8, 8), constant_pixel_value, dtype=np.int16),
+    )
+    return frame_output_path
 
 
-def resource_app(tmp_path, entries):
-    """Create a fresh library without the workstation cache reserve."""
-    app = Application[LibraryServiceRegistry](
+def create_resource_test_application(
+    temporary_directory_path,
+    registered_node_entries,
+):
+    """Create a fresh library without the workstation cache reserve.
+
+    Args:
+        temporary_directory_path: Temporary test root hosting the isolated application.
+        registered_node_entries: Resource node registrations exposed by the fixture application.
+    """
+    isolated_application_instance = AstroPhotoApplication[LibraryServiceRegistry](
         RuntimeAppSettings(
-            data_home=tmp_path / ".astrophoto",
+            data_home=temporary_directory_path / ".astrophoto",
             runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0)),
         ),
-        trusted_local=True,
+        is_trusted_local_host=True,
     )
-    app.node_types = frozenset(entries)
-    return app
+    isolated_application_instance.registered_node_types = frozenset(
+        registered_node_entries
+    )
+    return isolated_application_instance
 
 
-def bind_canvas(app, media, entries, extra=()):
-    """Bind fixture IDs to stable canvas positions and optional downstream nodes."""
-    ordered = tuple(entries.items())
-    all_entries = (*(entry for _, entry in ordered), *extra)
-    locations = [str(i) for i in range(1, len(all_entries) + 1)]
-    cache = app.node_cache
-    canvas = cache.sync_canvas_cache(
+def bind_resource_canvas_nodes(
+    isolated_host_application,
+    managed_media_bundle,
+    node_registrations_by_identifier,
+    extra_registration_records=(),
+):
+    """Bind fixture IDs to stable canvas positions and optional downstream nodes.
+
+    Args:
+        isolated_host_application: Isolated application whose canvas cache receives the fixture.
+        managed_media_bundle: Media library binding used by resource execution.
+        node_registrations_by_identifier: Mapping from fixture node identifiers to registrations.
+        extra_registration_records: Additional downstream registrations placed after fixture nodes.
+    """
+    ordered_fixture_entries = tuple(
+        node_registrations_by_identifier.items()
+    )
+    all_fixture_entries = (
+        *(
+            resolved_registration_record
+            for _, resolved_registration_record in ordered_fixture_entries
+        ),
+        *extra_registration_records,
+    )
+    fixture_node_locations = [
+        str(fixture_location_index)
+        for fixture_location_index in range(1, len(all_fixture_entries) + 1)
+    ]
+    node_cache_service = isolated_host_application.canvas_result_cache
+    canvas_scope_identifier = node_cache_service.sync_canvas_cache(
         CanvasCacheSnapshotRecord(
             canvas="Resource Fixture",
             nodes=[
-                CanvasCacheNodeRecord(id=location, name=entry.node.title.en, type=entry.node.node_id)
-                for location, entry in zip(locations, all_entries, strict=True)
+                CanvasCacheNodeRecord(
+                    id=fixture_node_location,
+                    name=resolved_registration_record.node.title.en,
+                    type=resolved_registration_record.node.node_id,
+                )
+                for fixture_node_location, resolved_registration_record in zip(
+                    fixture_node_locations,
+                    all_fixture_entries,
+                    strict=True,
+                )
             ],
         )
     ).scope_canvas_identifier
-    assert canvas is not None
-    positions = {node_id: locations[index] for index, (node_id, _) in enumerate(ordered)}
-    extras = locations[len(ordered) :]
+    assert canvas_scope_identifier is not None
+    canvas_positions_by_node_identifier = {
+        fixture_node_identifier: fixture_node_locations[entry_position_index]
+        for entry_position_index, (
+            fixture_node_identifier,
+            _,
+        ) in enumerate(ordered_fixture_entries)
+    }
+    extra_node_locations = fixture_node_locations[
+        len(ordered_fixture_entries) :
+    ]
 
-    def run(node_id, trial=False, prompt_id=None, **values):
+    def run_registered_resource(
+        registered_node_identifier,
+        is_trial_execution=False,
+        workflow_prompt_identifier=None,
+        **resource_parameter_values,
+    ):
         """Execute one declared resource action against this canvas."""
         return run_resource_operation(
-            entries[node_id], cache.node_result_store, media, canvas, positions[node_id], values, trial, lambda: None, prompt_id
+            node_registrations_by_identifier[registered_node_identifier],
+            node_cache_service.node_result_store,
+            managed_media_bundle,
+            canvas_scope_identifier,
+            canvas_positions_by_node_identifier[registered_node_identifier],
+            resource_parameter_values,
+            is_trial_execution,
+            lambda: None,
+            workflow_prompt_identifier,
         )
 
-    return run, cache.node_result_store, canvas, positions, extras
+    return (
+        run_registered_resource,
+        node_cache_service.node_result_store,
+        canvas_scope_identifier,
+        canvas_positions_by_node_identifier,
+        extra_node_locations,
+    )

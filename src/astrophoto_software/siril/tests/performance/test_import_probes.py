@@ -62,7 +62,7 @@ def test_install(tmp_path, monkeypatch):
     monkeypatch.setenv("IMPORT_PLAN", str(plan))
     install(tmp_path, tmp_path)
     route = (tmp_path / "src/astrophoto/api/routes/media.py").read_text(encoding="utf8")
-    assert "async for chunk in _perf_chunks(" in route
+    assert "async for upload_chunk_bytes in _perf_chunks(" in route
     assert route.index("'upload.stream'") < route.index("'upload.stream.dispatch'")
 
 

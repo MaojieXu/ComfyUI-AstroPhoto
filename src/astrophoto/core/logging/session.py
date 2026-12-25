@@ -18,7 +18,7 @@ _LOG_FILENAME_PATTERN = re.compile(r"astrophoto-(\d{8}T\d{6}Z)-[0-9a-f]{8}(?:-[0
 
 
 def _prune_closed_logs(runtime_log_dir: Path, current_log_path: Path, retained_log_count: int) -> None:
-    """Count exclusively accessible logs and skip deletion if probing is unsupported.
+    """Delete the oldest closed logs after probing eligible single-link files for exclusive access.
 
     Args:
         runtime_log_dir: Directory searched for managed session log files.
@@ -47,8 +47,8 @@ def _prune_closed_logs(runtime_log_dir: Path, current_log_path: Path, retained_l
             )
         except (ValueError, FileNotFoundError):
             continue
-        except OSError as log_removal_error:
-            if not local_filesystem_driver.is_transient_sharing_error(log_removal_error):
+        except OSError as log_probe_error:
+            if not local_filesystem_driver.is_transient_sharing_error(log_probe_error):
                 prune_failure_count += 1
     for _, _, session_log_path in sorted(closed_log_entries, reverse=True)[retained_log_count:]:
         try:
@@ -108,6 +108,7 @@ class RuntimeLogHandler(logging.Handler):
 
     @property
     def is_session_available(self) -> bool:
+        """Return whether the handler still has a writer, excluding failed closes awaiting retry."""
         return self._session_log_stream is not None
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -118,11 +119,11 @@ class RuntimeLogHandler(logging.Handler):
         """
         if getattr(record, "astrophoto_session", None) is not self or not isinstance(record.msg, bytes):
             return
-        encoded_log_line = record.msg
+        encoded_log_bytes = record.msg
         if self._session_log_stream is not None:
             log_write_stage = "write_session"
             try:
-                if self._session_log_stream.write(encoded_log_line) != len(encoded_log_line):
+                if self._session_log_stream.write(encoded_log_bytes) != len(encoded_log_bytes):
                     raise OSError("Incomplete session log write")
                 log_write_stage = "flush_session"
                 self._session_log_stream.flush()
@@ -130,19 +131,19 @@ class RuntimeLogHandler(logging.Handler):
             except OSError as session_write_error:
                 self._close_log_stream()
                 write_fallback_message(f"stage={log_write_stage} exception={type(session_write_error).__name__}")
-        write_fallback_message(f"session unavailable: {encoded_log_line.decode().rstrip()}")
+        write_fallback_message(f"session unavailable: {encoded_log_bytes.decode().rstrip()}")
 
     def _close_log_stream(self) -> None:
         """Close the active stream and retain a failed handle for shutdown retry."""
-        active_log_stream = self._session_log_stream if self._session_log_stream is not None else self._pending_close_stream
+        log_stream_to_close = self._session_log_stream if self._session_log_stream is not None else self._pending_close_stream
         self._session_log_stream = self._pending_close_stream = None
-        if active_log_stream is not None:
+        if log_stream_to_close is not None:
             try:
-                active_log_stream.close()
+                log_stream_to_close.close()
             except OSError as session_close_error:
                 # Retire the writer immediately, but keep an open handle for shutdown retry.
-                if not active_log_stream.closed:
-                    self._pending_close_stream = active_log_stream
+                if not log_stream_to_close.closed:
+                    self._pending_close_stream = log_stream_to_close
                 write_fallback_message(f"stage=close_session exception={type(session_close_error).__name__}")
 
     def close(self) -> None:

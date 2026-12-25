@@ -1,0 +1,13 @@
+{
+  "title": "星点对齐",
+  "description": "使用 astroalign 默认设置将灰度或 RGB 图像对齐到参考图；无覆盖及无效像素设为 NaN。",
+  "inputs": {
+    "image": "图像",
+    "reference": "参考图"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {},
+  "category": "配准与叠加"
+}

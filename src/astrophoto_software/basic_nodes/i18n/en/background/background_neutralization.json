@@ -1,0 +1,18 @@
+{
+  "title": "Background Neutralization",
+  "description": "Shift RGB channels so their sky medians match the median of the three channels.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "sky_region": {
+      "label": "Sky Region",
+      "summary": "Required single sky rectangle used to estimate RGB background medians.",
+      "description": "Required single sky rectangle used to estimate RGB background medians."
+    }
+  },
+  "category": "Background"
+}

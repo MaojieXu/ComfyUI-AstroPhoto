@@ -40,8 +40,8 @@ def _measure_io_span(
         span_attribute_values["logical_bytes"] = logical_payload_bytes
     return measurement_span_profiler.span(
         span_metric_name,
-        category="file",
-        attributes=span_attribute_values,
+        declared_span_category="file",
+        declared_span_attributes=span_attribute_values,
     )
 
 
@@ -134,8 +134,8 @@ def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> N
                 benchmark_measurement_trial = benchmark_scenario_context.trial(
                     io_variant_label,
                     trial_round_index,
-                    warmup=is_warmup_round,
-                    load={
+                    is_declared_trial_warmup=is_warmup_round,
+                    declared_trial_load={
                         "bytes": payload_size_bytes,
                         "chunk_bytes": STREAM_CHUNK_BYTES,
                         "cache_state": "os-managed",
@@ -255,9 +255,9 @@ def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> N
 
                 benchmark_measurement_trial.measure(
                     run_io_round,
-                    validate=validate_io_round,
-                    check=f"{io_variant_label}: logical bytes and digest match",
-                    metrics=measured_phase_metrics,
+                    validate_record_value_callback=validate_io_round,
+                    declared_check_record=f"{io_variant_label}: logical bytes and digest match",
+                    collected_metric_records=measured_phase_metrics,
                 )
 
 

@@ -244,7 +244,7 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(
     library_source_requests = []
     for i in range(5):
         media_asset_id, _, asset_row_version = create_asset_file(
-            isolated_transaction_manager, library_media_runtime.managed_media_paths, name=f"Image{i}", filename=f"file{i}.fit"
+            isolated_transaction_manager, library_media_runtime.managed_media_paths, asset_display_name=f"Image{i}", managed_file_name=f"file{i}.fit"
         )
         library_source_requests.append({"asset_id": media_asset_id, "expected_version": asset_row_version})
     library_images_source = LibraryImagesSource(kind="images", items=library_source_requests)
@@ -280,9 +280,9 @@ def test_sequence_append_adds_files_to_existing_asset_once(
     sequence_asset_id, managed_file_id, asset_row_version = create_asset_file(
         isolated_transaction_manager,
         library_media_runtime.managed_media_paths,
-        media_type="sequence",
-        name="Ha",
-        filename="Light_1.fit",
+        asset_media_type="sequence",
+        asset_display_name="Ha",
+        managed_file_name="Light_1.fit",
     )
     source_file_path = tmp_path / "Light_2.fit"
     source_file_path.write_bytes(b"FITS-CONTENT")
@@ -354,7 +354,7 @@ def test_append_rollback_keeps_replaced_file(
     """Verify that append rollback keeps replaced file."""
     library_media_runtime, media_operation_runner = media_runtime_factory()
     media_asset_id, _, asset_row_version = create_asset_file(
-        isolated_transaction_manager, library_media_runtime.managed_media_paths, media_type="sequence"
+        isolated_transaction_manager, library_media_runtime.managed_media_paths, asset_media_type="sequence"
     )
     source_file_paths = [tmp_path / source_file_name for source_file_name in ("a.fit", "b.fit")]
     for source_file_path in source_file_paths:

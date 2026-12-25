@@ -19,7 +19,7 @@ from ...database.connection.transactions import DatabaseTransactionManager
 from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ...database.repositories.assets import get_asset_record
 from ...domain.assets import AssetMediaType
-from ...schemas.common import InputModel, ResourceId
+from ...schemas.schema_models import InputModel, ResourceId
 from ...storage.media import ManagedMediaPaths, MediaDirectoryIdentity, MediaFileIdentity
 from ...storage.media import directories as managed_directory_operations
 from ...storage.media import reading as managed_file_reader

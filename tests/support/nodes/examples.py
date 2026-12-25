@@ -11,57 +11,115 @@ from numpy.typing import NDArray
 
 from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, SoftwareBundle, Text
 
-write: Callable[[Path, NDArray[np.float32], Header], None] = fits.writeto
-read: Callable[[Path], tuple[NDArray[np.float32], Header]] = partial(fits.getdata, header=True)
-new_header: Callable[[], Header] = Header
+fits_writer_callback: Callable[
+    [Path, NDArray[np.float32], Header],
+    None,
+] = fits.writeto
+fits_reader_callback: Callable[
+    [Path],
+    tuple[NDArray[np.float32], Header],
+] = partial(fits.getdata, header=True)
+fits_header_factory: Callable[[], Header] = Header
 
-level = Parameter.integer("level", label=Text("Level", "亮度"), default=2, min=1, max=10)
-image = Output.image("image", label=Text("Image", "图像"))
-frames = Output.sequence("frames", label=Text("Frames", "序列"), members=2)
+SDK_LEVEL_PARAMETER = Parameter.integer(
+    "level",
+    label=Text("Level", "亮度"),
+    default=2,
+    min=1,
+    max=10,
+)
+SDK_IMAGE_OUTPUT = Output.image("image", label=Text("Image", "图像"))
+SDK_FRAMES_OUTPUT = Output.sequence(
+    "frames",
+    label=Text("Frames", "序列"),
+    members=2,
+)
 
 
-def generate(ctx: NodeContext) -> None:
-    """Write a deterministic ramp and an ordered sequence with per-frame offsets."""
-    pixels = np.arange(1024, dtype=np.float32).reshape(32, 32)
-    data = pixels + ctx[level]
-    header = new_header()
-    header["ROWORDER"] = "TOP-DOWN"
-    write(ctx.output_path(image), data, header)
-    for i in range(frames.members):
-        write(ctx.output_path(frames, i), data + i, header)
+def generate_sdk_source(node_execution_context: NodeContext) -> None:
+    """Write a deterministic ramp and an ordered sequence with per-frame offsets.
+
+    Args:
+        node_execution_context: Execution context supplying parameters and output paths.
+    """
+    ramp_pixel_values = np.arange(1024, dtype=np.float32).reshape(32, 32)
+    offset_pixel_values = (
+        ramp_pixel_values + node_execution_context[SDK_LEVEL_PARAMETER]
+    )
+    generated_fits_header = fits_header_factory()
+    generated_fits_header["ROWORDER"] = "TOP-DOWN"
+    fits_writer_callback(
+        node_execution_context.output_path(SDK_IMAGE_OUTPUT),
+        offset_pixel_values,
+        generated_fits_header,
+    )
+    for i in range(SDK_FRAMES_OUTPUT.members):
+        fits_writer_callback(
+            node_execution_context.output_path(SDK_FRAMES_OUTPUT, i),
+            offset_pixel_values + i,
+            generated_fits_header,
+        )
 
 
-source = NodeDefinition(
+SDK_SOURCE_DEFINITION = NodeDefinition(
     "AstroPhotoSdkSource",
     Text("SDK Source", "SDK 测试源"),
-    (image, frames),
-    generate,
+    (SDK_IMAGE_OUTPUT, SDK_FRAMES_OUTPUT),
+    generate_sdk_source,
     description=Text("Generate an image and two frames.", "生成单张图像和两帧序列。"),
-    parameters=(level,),
-    components=(Slider(level), Preview(image, frames, default=image)),
+    parameters=(SDK_LEVEL_PARAMETER,),
+    components=(
+        Slider(SDK_LEVEL_PARAMETER),
+        Preview(SDK_IMAGE_OUTPUT, SDK_FRAMES_OUTPUT, default=SDK_IMAGE_OUTPUT),
+    ),
 )
 
-original = Input.image("image", label=Text("Image", "图像"))
-factor = Parameter.float("factor", label=Text("Factor", "乘法系数"), default=2.0, min=0.0, max=10.0, step=0.1)
-result = Output.image("result", label=Text("Result", "结果"))
+SDK_IMAGE_INPUT = Input.image("image", label=Text("Image", "图像"))
+SDK_FACTOR_PARAMETER = Parameter.float(
+    "factor",
+    label=Text("Factor", "乘法系数"),
+    default=2.0,
+    min=0.0,
+    max=10.0,
+    step=0.1,
+)
+SDK_RESULT_OUTPUT = Output.image("result", label=Text("Result", "结果"))
 
 
-def multiply(ctx: NodeContext) -> None:
-    """Scale the fixture pixels by the supplied factor and preserve the header."""
-    pixels, header = read(ctx[original])
-    write(ctx.output_path(result), pixels * ctx[factor], header)
+def apply_pixel_multiplier(node_execution_context: NodeContext) -> None:
+    """Scale the fixture pixels by the supplied factor and preserve the header.
+
+    Args:
+        node_execution_context: Execution context supplying inputs and parameters.
+    """
+    source_pixel_values, source_fits_header = fits_reader_callback(
+        node_execution_context[SDK_IMAGE_INPUT]
+    )
+    fits_writer_callback(
+        node_execution_context.output_path(SDK_RESULT_OUTPUT),
+        source_pixel_values * node_execution_context[SDK_FACTOR_PARAMETER],
+        source_fits_header,
+    )
 
 
-transform = NodeDefinition(
+SDK_TRANSFORM_DEFINITION = NodeDefinition(
     "AstroPhotoSdkMultiply",
     Text("SDK Multiply", "SDK 像素乘法"),
-    (result,),
-    multiply,
+    (SDK_RESULT_OUTPUT,),
+    apply_pixel_multiplier,
     description=Text("Scale pixel values.", "按系数缩放像素值。"),
-    inputs=(original,),
-    parameters=(factor,),
-    execution=Batch(original),
-    components=(Slider(factor), Preview(original, result, default=result)),
+    inputs=(SDK_IMAGE_INPUT,),
+    parameters=(SDK_FACTOR_PARAMETER,),
+    execution=Batch(SDK_IMAGE_INPUT),
+    components=(
+        Slider(SDK_FACTOR_PARAMETER),
+        Preview(SDK_IMAGE_INPUT, SDK_RESULT_OUTPUT, default=SDK_RESULT_OUTPUT),
+    ),
 )
 
-examples = SoftwareBundle("sdk", Text("SDK", "SDK"), Text("Development", "开发测试"), (source, transform))
+SDK_EXAMPLE_BUNDLE = SoftwareBundle(
+    "sdk",
+    Text("SDK", "SDK"),
+    Text("Development", "开发测试"),
+    (SDK_SOURCE_DEFINITION, SDK_TRANSFORM_DEFINITION),
+)

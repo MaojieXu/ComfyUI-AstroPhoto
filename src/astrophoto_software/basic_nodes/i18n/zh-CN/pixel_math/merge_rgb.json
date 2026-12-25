@@ -1,0 +1,14 @@
+{
+  "title": "合并 RGB",
+  "description": "将三张对齐的单色图像合并为 RGB。",
+  "inputs": {
+    "red": "红",
+    "green": "绿",
+    "blue": "蓝"
+  },
+  "outputs": {
+    "result": "RGB"
+  },
+  "parameters": {},
+  "category": "通道与运算"
+}

@@ -40,7 +40,7 @@ def remove_directory_tree_without_links(directory_tree_root: Path) -> None:
         directory_tree_root: Existing directory tree owned by the caller and checked before removal.
     """
 
-    def report_directory_scan_failure(directory_scan_error: OSError) -> None:
+    def raise_directory_scan_error(directory_scan_error: OSError) -> None:
         """Stop cleanup if a directory cannot be inspected.
 
         Args:
@@ -48,9 +48,7 @@ def remove_directory_tree_without_links(directory_tree_root: Path) -> None:
         """
         raise directory_scan_error
 
-    for walked_directory_path, child_directory_names, child_file_names in os.walk(
-        directory_tree_root, onerror=report_directory_scan_failure
-    ):
+    for walked_directory_path, child_directory_names, child_file_names in os.walk(directory_tree_root, onerror=raise_directory_scan_error):
         for storage_entry_name in (*child_directory_names, *child_file_names):
             storage_entry_path = Path(walked_directory_path) / storage_entry_name
             storage_entry_stat = storage_entry_path.lstat()
@@ -84,7 +82,7 @@ def write_atomic_bytes(destination_file_path: Path, encoded_file_bytes: bytes, *
         raise
 
 
-def _check_byte_limit(maximum_document_bytes: int | None) -> None:
+def _validate_json_byte_limit(maximum_document_bytes: int | None) -> None:
     """Reject negative byte budgets before any file operation.
 
     Args:
@@ -122,7 +120,7 @@ def read_json_document(source_file_path: Path, *, maximum_document_bytes: int | 
         source_file_path: Local file path containing one UTF-8 JSON object.
         maximum_document_bytes: Optional cumulative byte limit applied while reading the encoded file.
     """
-    _check_byte_limit(maximum_document_bytes)
+    _validate_json_byte_limit(maximum_document_bytes)
     with source_file_path.open("rb") as source_file_stream:
         encoded_file_bytes = _read_bounded_bytes(source_file_stream, maximum_document_bytes)
     return decode_json_object(encoded_file_bytes)
@@ -143,7 +141,7 @@ def write_atomic_json(
         should_replace_destination: Whether publishing may replace an existing destination.
         maximum_document_bytes: Optional byte limit checked against the encoded JSON payload.
     """
-    _check_byte_limit(maximum_document_bytes)
+    _validate_json_byte_limit(maximum_document_bytes)
     if not isinstance(input_json_document, Mapping):
         raise ValueError("Expected a JSON object")
     encoded_file_bytes = json.dumps(dict(input_json_document), ensure_ascii=False, allow_nan=False).encode("utf-8")

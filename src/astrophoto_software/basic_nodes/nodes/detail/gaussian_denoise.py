@@ -2,24 +2,22 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Slider, load_i18n
 
 from ...environment import Pixels, require_debayered, require_finite
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 SIGMA = Parameter.float(
     "sigma",
-    label=Text("Sigma", "半径"),
+    localized_help_record=node_locale_catalog.parameters.sigma,
     default=0.8,
     min=0.1,
     max=10.0,
     step=0.1,
-    description=Text(
-        "Gaussian smoothing radius in full-resolution pixels.",
-        "全分辨率像素中的高斯平滑半径。",
-    ),
 )
 
 
@@ -40,12 +38,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoGaussianDenoiseV2",
-    title=Text("Gaussian Denoise", "高斯降噪"),
-    category=Text("Detail", "细节处理"),
-    description=Text(
-        "Smooth spatial detail with a Gaussian filter.",
-        "使用高斯滤波平滑空间细节。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(SIGMA,),

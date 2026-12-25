@@ -1,99 +1,198 @@
+"""Validate equipment setup creation, patch, availability, and detail schemas."""
+
 import pytest
 from pydantic import MISSING, ValidationError
 
 from astrophoto.schemas.equipment_setup import SetupAvailability, SetupComponent, SetupCreate, SetupDetail, SetupPatch
 
-CAMERA = 1
-A = 2
-B = 3
+CAMERA_PROFILE_IDENTIFIER = 1
+FIRST_ACCESSORY_IDENTIFIER = 2
+SECOND_ACCESSORY_IDENTIFIER = 3
 
 
 def test_camera_only_setup_and_explicit_clears():
-    setup = SetupCreate(name="Night", camera_id=CAMERA)
-    assert setup.primary_optics_id is None and setup.notes is None
-    assert setup.optical_accessory_ids == setup.filter_ids == setup.other_ids == []
-    patch = SetupPatch(expected_version=2, filter_ids=[], primary_optics_id=None)
-    assert patch.camera_id is MISSING and patch.other_ids is MISSING
-    assert patch.model_dump() == {"expected_version": 2, "filter_ids": [], "primary_optics_id": None}
+    created_setup_request = SetupCreate(
+        name="Night",
+        camera_id=CAMERA_PROFILE_IDENTIFIER,
+    )
+    assert created_setup_request.primary_optics_id is None
+    assert created_setup_request.notes is None
+    assert (
+        created_setup_request.optical_accessory_ids
+        == created_setup_request.filter_ids
+        == created_setup_request.other_ids
+        == []
+    )
+    validated_setup_patch = SetupPatch(
+        expected_version=2,
+        filter_ids=[],
+        primary_optics_id=None,
+    )
+    assert validated_setup_patch.camera_id is MISSING
+    assert validated_setup_patch.other_ids is MISSING
+    assert validated_setup_patch.model_dump() == {
+        "expected_version": 2,
+        "filter_ids": [],
+        "primary_optics_id": None,
+    }
 
 
 def test_member_order_and_duplicates_reach_the_service_unchanged():
-    setup = SetupCreate(name="Night", camera_id=CAMERA, optical_accessory_ids=[B, A, B])
-    assert setup.optical_accessory_ids == [B, A, B]
+    created_setup_request = SetupCreate(
+        name="Night",
+        camera_id=CAMERA_PROFILE_IDENTIFIER,
+        optical_accessory_ids=[
+            SECOND_ACCESSORY_IDENTIFIER,
+            FIRST_ACCESSORY_IDENTIFIER,
+            SECOND_ACCESSORY_IDENTIFIER,
+        ],
+    )
+    assert created_setup_request.optical_accessory_ids == [
+        SECOND_ACCESSORY_IDENTIFIER,
+        FIRST_ACCESSORY_IDENTIFIER,
+        SECOND_ACCESSORY_IDENTIFIER,
+    ]
 
 
 @pytest.mark.parametrize(
-    "fields",
+    "setup_field_payload",
     [
         {},
         {"camera_id": None},
-        {"camera_id": str(CAMERA)},
-        {"camera_id": CAMERA, "filter_ids": None},
-        {"camera_id": CAMERA, "status": "active"},
+        {"camera_id": str(CAMERA_PROFILE_IDENTIFIER)},
+        {"camera_id": CAMERA_PROFILE_IDENTIFIER, "filter_ids": None},
+        {"camera_id": CAMERA_PROFILE_IDENTIFIER, "status": "active"},
     ],
 )
-def test_create_requires_a_single_valid_camera(fields):
+def test_create_requires_single_valid_camera(setup_field_payload):
     with pytest.raises(ValidationError):
-        SetupCreate(name="Night", **fields)
+        SetupCreate(name="Night", **setup_field_payload)
 
 
 @pytest.mark.parametrize(
-    "fields",
+    "invalid_setup_fields",
     [
         {},
         {"camera_id": None},
-        {"camera_id": [CAMERA]},
+        {"camera_id": [CAMERA_PROFILE_IDENTIFIER]},
         {"other_ids": [None]},
         {"filter_ids": None},
         {"filter_ids": ["x"]},
         {"optical_accessory_ids": None},
     ],
 )
-def test_invalid_setup_patch(fields):
+def test_invalid_setup_patch(invalid_setup_fields):
     with pytest.raises(ValidationError):
-        SetupPatch(expected_version=1, **fields)
+        SetupPatch(expected_version=1, **invalid_setup_fields)
 
 
 def test_availability_separates_warnings_from_blockers():
-    warning = {"code": "filter_inactive", "equipment_id": B}
-    own = {"code": "setup_inactive", "equipment_id": None}
-    camera = {"code": "camera_inactive", "equipment_id": CAMERA}
-    assert SetupAvailability(available=True, blockers=[], warnings=[warning]).available
-    blocked = SetupAvailability(available=False, blockers=[own, camera], warnings=[warning])
-    assert [item.equipment_id for item in blocked.blockers] == [None, CAMERA]
-    for invalid in (warning, {**camera, "equipment_id": None}, {**own, "equipment_id": CAMERA}):
+    inactive_filter_warning_payload = {
+        "code": "filter_inactive",
+        "equipment_id": SECOND_ACCESSORY_IDENTIFIER,
+    }
+    inactive_setup_blocker_payload = {
+        "code": "setup_inactive",
+        "equipment_id": None,
+    }
+    inactive_camera_blocker_payload = {
+        "code": "camera_inactive",
+        "equipment_id": CAMERA_PROFILE_IDENTIFIER,
+    }
+    assert SetupAvailability(
+        available=True,
+        blockers=[],
+        warnings=[inactive_filter_warning_payload],
+    ).available
+    validated_unavailable_setup = SetupAvailability(
+        available=False,
+        blockers=[
+            inactive_setup_blocker_payload,
+            inactive_camera_blocker_payload,
+        ],
+        warnings=[inactive_filter_warning_payload],
+    )
+    assert [
+        declared_blocker_payload.equipment_id
+        for declared_blocker_payload in validated_unavailable_setup.blockers
+    ] == [None, CAMERA_PROFILE_IDENTIFIER]
+    for invalid_blocker_payload in (
+        inactive_filter_warning_payload,
+        {**inactive_camera_blocker_payload, "equipment_id": None},
+        {
+            **inactive_setup_blocker_payload,
+            "equipment_id": CAMERA_PROFILE_IDENTIFIER,
+        },
+    ):
         with pytest.raises(ValidationError):
-            SetupAvailability(available=False, blockers=[invalid], warnings=[])
+            SetupAvailability(
+                available=False,
+                blockers=[invalid_blocker_payload],
+                warnings=[],
+            )
     with pytest.raises(ValidationError):
-        SetupAvailability(available=True, blockers=[camera], warnings=[])
+        SetupAvailability(
+            available=True,
+            blockers=[inactive_camera_blocker_payload],
+            warnings=[],
+        )
     with pytest.raises(ValidationError):
-        SetupAvailability(available=True, blockers=[], warnings=[camera])
+        SetupAvailability(
+            available=True,
+            blockers=[],
+            warnings=[inactive_camera_blocker_payload],
+        )
 
 
 def test_detail_has_ordered_component_ids_and_no_internal_member_fields():
-    base = {"status": "active", "row_version": 1}
-    components = [
+    profile_base_payload = {"status": "active", "row_version": 1}
+    setup_component_payloads = [
         {
-            "role": role,
-            "position": pos,
-            "equipment": {**base, "id": key, "name": name, "equipment_type": role, "product_name": name, "name_key": name.lower()},
+            "role": member_role_name,
+            "position": member_position_index,
+            "equipment": {
+                **profile_base_payload,
+                "id": member_equipment_identifier,
+                "name": equipment_display_name,
+                "equipment_type": member_role_name,
+                "product_name": equipment_display_name,
+                "name_key": equipment_display_name.lower(),
+            },
         }
-        for role, pos, key, name in [("camera", 0, CAMERA, "Main"), ("optical_accessory", 0, B, "B"), ("optical_accessory", 1, A, "A")]
+        for (
+            member_role_name,
+            member_position_index,
+            member_equipment_identifier,
+            equipment_display_name,
+        ) in [
+            ("camera", 0, CAMERA_PROFILE_IDENTIFIER, "Main"),
+            ("optical_accessory", 0, SECOND_ACCESSORY_IDENTIFIER, "B"),
+            ("optical_accessory", 1, FIRST_ACCESSORY_IDENTIFIER, "A"),
+        ]
     ]
-    stamp = "2026-12-18T09:00:00.000000Z"
-    detail = SetupDetail(
-        **base,
+    created_timestamp_text = "2026-12-18T09:00:00.000000Z"
+    validated_setup_detail = SetupDetail(
+        **profile_base_payload,
         id=4,
         name="Night",
         notes=None,
-        created_at_utc=stamp,
-        updated_at_utc=stamp,
+        created_at_utc=created_timestamp_text,
+        updated_at_utc=created_timestamp_text,
         has_capture_references=False,
         summary={"camera": "Main", "primary_optics": None, "accessories": ["B", "A"], "filters": [], "others": []},
         availability={"available": True, "blockers": [], "warnings": []},
-        components=components,
+        components=setup_component_payloads,
     )
-    assert [item.equipment.id for item in detail.components] == [CAMERA, B, A]
-    assert "name_key" not in detail.model_dump()["components"][0]["equipment"]
+    assert [
+        resolved_component_summary.equipment.id
+        for resolved_component_summary in validated_setup_detail.components
+    ] == [
+        CAMERA_PROFILE_IDENTIFIER,
+        SECOND_ACCESSORY_IDENTIFIER,
+        FIRST_ACCESSORY_IDENTIFIER,
+    ]
+    assert "name_key" not in validated_setup_detail.model_dump()["components"][0]["equipment"]
     with pytest.raises(ValidationError):
-        SetupComponent.model_validate({**components[0], "position": -1})
+        SetupComponent.model_validate(
+            {**setup_component_payloads[0], "position": -1}
+        )

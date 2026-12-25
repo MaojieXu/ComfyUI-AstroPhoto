@@ -12,14 +12,14 @@ _MESSAGE_NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 
 @cache
-def _load_locale_catalog(requested_message_locale: str, message_namespace_name: str) -> Mapping[str, str]:
+def _load_locale_catalog(catalog_locale_name: str, message_namespace_name: str) -> Mapping[str, str]:
     """Load one bundled namespace for a normalized locale.
 
     Args:
-        requested_message_locale: Normalized locale directory name such as "en" or "zh-CN".
+        catalog_locale_name: Normalized locale directory name such as "en" or "zh-CN".
         message_namespace_name: Validated message namespace name without the JSON extension.
     """
-    locale_resource_file = files(__package__).joinpath(requested_message_locale, f"{message_namespace_name}.json")
+    locale_resource_file = files(__package__).joinpath(catalog_locale_name, f"{message_namespace_name}.json")
     if not locale_resource_file.is_file():
         return {}
     parsed_message_catalog = json.loads(locale_resource_file.read_text(encoding="utf-8"))
@@ -39,8 +39,8 @@ def translate_public_message(qualified_message_key: str, requested_message_local
         The localized, formatted message text.
 
     Raises:
-        KeyError: If no English template exists for the key, or a named
-            placeholder is missing.
+        KeyError: If the key is malformed, neither catalog provides the template,
+            or a named placeholder is missing.
     """
     message_namespace_name, message_key_separator, message_entry_name = qualified_message_key.partition(".")
     if (
@@ -49,9 +49,9 @@ def translate_public_message(qualified_message_key: str, requested_message_local
         or not _MESSAGE_NAME_PATTERN.fullmatch(message_entry_name)
     ):
         raise KeyError(qualified_message_key)
-    requested_message_locale = _SUPPORTED_LOCALE_ALIASES.get(requested_message_locale.lower().replace("_", "-"), "en")
-    localized_message_template = _load_locale_catalog(requested_message_locale, message_namespace_name).get(message_entry_name)
-    if localized_message_template is None and requested_message_locale != "en":
+    catalog_locale_name = _SUPPORTED_LOCALE_ALIASES.get(requested_message_locale.lower().replace("_", "-"), "en")
+    localized_message_template = _load_locale_catalog(catalog_locale_name, message_namespace_name).get(message_entry_name)
+    if localized_message_template is None and catalog_locale_name != "en":
         localized_message_template = _load_locale_catalog("en", message_namespace_name).get(message_entry_name)
     if localized_message_template is None:
         raise KeyError(qualified_message_key)

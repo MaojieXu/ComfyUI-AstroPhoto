@@ -1,0 +1,17 @@
+{
+  "title": "Select Files",
+  "description": "Publish the selected files as one directory.",
+  "inputs": {
+    "folder_path": "Input folder"
+  },
+  "outputs": {
+    "folder_path": "Selected folder"
+  },
+  "parameters": {
+    "selection": {
+      "label": "Select files",
+      "summary": "Select files",
+      "description": "Select files"
+    }
+  }
+}

@@ -1,3 +1,5 @@
+"""Validate asset filter, query, patch, and summary schema contracts."""
+
 import pytest
 from pydantic import MISSING, ValidationError
 
@@ -15,17 +17,22 @@ from astrophoto.schemas.assets import (
 
 
 def test_asset_filters_preserve_omission_and_normalize_search():
-    filters = AssetFilters.model_validate({"q": "  NGC 7000  ", "media_type": ["sequence"]})
-    assert filters.q == "NGC 7000"
-    assert filters.media_type == ["sequence"]
-    assert filters.frame_type is MISSING
-    assert filters.calibration_state is MISSING
-    assert filters.model_dump() == {"media_type": ["sequence"], "q": "NGC 7000"}
+    validated_asset_filters = AssetFilters.model_validate(
+        {"q": "  NGC 7000  ", "media_type": ["sequence"]}
+    )
+    assert validated_asset_filters.q == "NGC 7000"
+    assert validated_asset_filters.media_type == ["sequence"]
+    assert validated_asset_filters.frame_type is MISSING
+    assert validated_asset_filters.calibration_state is MISSING
+    assert validated_asset_filters.model_dump() == {
+        "media_type": ["sequence"],
+        "q": "NGC 7000",
+    }
     assert AssetFilters(q="  ").q == ""
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    "invalid_field_name,invalid_field_value",
     [
         ("exposure_s", 0),
         ("gain", float("nan")),
@@ -46,52 +53,75 @@ def test_asset_filters_preserve_omission_and_normalize_search():
         ("origin", None),
     ],
 )
-def test_asset_filters_reject_invalid_values(field, value):
+def test_asset_filters_reject_invalid_values(
+    invalid_field_name,
+    invalid_field_value,
+):
     with pytest.raises(ValidationError):
-        AssetFilters.model_validate({field: value})
+        AssetFilters.model_validate(
+            {invalid_field_name: invalid_field_value}
+        )
 
 
 def test_calibration_state_expresses_all_three_storage_values():
-    query = AssetFilters(calibration_state=["calibrated", "uncalibrated", "undeclared"])
-    assert query.calibration_state == ["calibrated", "uncalibrated", "undeclared"]
+    validated_asset_query = AssetFilters(
+        calibration_state=["calibrated", "uncalibrated", "undeclared"]
+    )
+    assert validated_asset_query.calibration_state == [
+        "calibrated",
+        "uncalibrated",
+        "undeclared",
+    ]
 
 
 def test_asset_query_and_mcp_search_have_distinct_page_defaults():
     assert AssetQuery().model_dump() == {"q": "", "sort": "created", "direction": "desc", "limit": 50}
     assert AssetSearchQuery().limit == 10
     assert AssetSearchQuery(view="summary", limit=200).limit == 200
-    for fields in ({"limit": 0}, {"limit": 201}, {"limit": "10"}, {"sort": "original"}, {"direction": "up"}):
+    for invalid_query_field_payload in (
+        {"limit": 0},
+        {"limit": 201},
+        {"limit": "10"},
+        {"sort": "original"},
+        {"direction": "up"},
+    ):
         with pytest.raises(ValidationError):
-            AssetQuery.model_validate(fields)
+            AssetQuery.model_validate(invalid_query_field_payload)
 
 
 def test_asset_statistics_reuses_filters_without_pagination():
-    query = AssetStatisticsQuery(media_type=["image"], group_by="filter")
-    assert query.group_by == "filter"
+    validated_asset_query = AssetStatisticsQuery(
+        media_type=["image"],
+        group_by="filter",
+    )
+    assert validated_asset_query.group_by == "filter"
     with pytest.raises(ValidationError):
         AssetStatisticsQuery(media_type=["image"], limit=5)
 
 
 def test_capture_window_requires_offsets_and_normalizes_to_utc():
-    query = AssetFilters(
+    validated_asset_query = AssetFilters(
         captured_from="2026-10-01T22:00:00+08:00",
         captured_before="2026-10-01T23:00:00+08:00",
     )
-    assert query.captured_from == "2026-10-01T14:00:00.000000Z"
-    assert query.captured_before == "2026-10-01T15:00:00.000000Z"
-    for start, end in (
+    assert validated_asset_query.captured_from == "2026-10-01T14:00:00.000000Z"
+    assert validated_asset_query.captured_before == "2026-10-01T15:00:00.000000Z"
+    for captured_start_text, captured_end_text in (
         ("2026-10-01T12:00:00", "2026-10-01T13:00:00Z"),
         ("2026-10-01T13:00:00Z", "2026-10-01T13:00:00Z"),
         ("2026-10-01T14:00:00Z", "2026-10-01T13:00:00Z"),
     ):
         with pytest.raises(ValidationError):
-            AssetFilters(captured_from=start, captured_before=end)
+            AssetFilters(
+                captured_from=captured_start_text,
+                captured_before=captured_end_text,
+            )
 
 
 def test_file_query_requires_parent_version_and_one_position_cursor():
     assert FileQuery(expected_version=3, start_position=2).start_position == 2
     assert FileQuery(expected_version=3, after="next").after == "next"
-    for fields in (
+    for invalid_query_field_payload in (
         {},
         {"expected_version": 0},
         {"expected_version": True},
@@ -100,20 +130,30 @@ def test_file_query_requires_parent_version_and_one_position_cursor():
         {"expected_version": 1, "after": None},
     ):
         with pytest.raises(ValidationError):
-            FileQuery.model_validate(fields)
+            FileQuery.model_validate(invalid_query_field_payload)
 
 
 def test_capture_fields_distinguish_missing_from_explicit_clear_and_zero():
-    fields = CaptureFieldsInput(gain=0, offset=0, target=None, captured_at="2026-10-01T22:00:00+08:00")
-    assert fields.gain == 0 and fields.offset == 0
-    assert fields.target is None
-    assert fields.captured_at == "2026-10-01T14:00:00.000000Z"
-    assert fields.exposure_s is MISSING
-    assert fields.model_dump() == {"target": None, "captured_at": "2026-10-01T14:00:00.000000Z", "gain": 0.0, "offset": 0.0}
+    created_capture_fields = CaptureFieldsInput(
+        gain=0,
+        offset=0,
+        target=None,
+        captured_at="2026-10-01T22:00:00+08:00",
+    )
+    assert created_capture_fields.gain == 0 and created_capture_fields.offset == 0
+    assert created_capture_fields.target is None
+    assert created_capture_fields.captured_at == "2026-10-01T14:00:00.000000Z"
+    assert created_capture_fields.exposure_s is MISSING
+    assert created_capture_fields.model_dump() == {
+        "target": None,
+        "captured_at": "2026-10-01T14:00:00.000000Z",
+        "gain": 0.0,
+        "offset": 0.0,
+    }
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    "invalid_field_name,invalid_field_value",
     [
         ("exposure_s", 0),
         ("gain", float("inf")),
@@ -126,19 +166,29 @@ def test_capture_fields_distinguish_missing_from_explicit_clear_and_zero():
         ("target", "  "),
     ],
 )
-def test_capture_fields_reject_invalid_values(field, value):
+def test_capture_fields_reject_invalid_values(
+    invalid_field_name,
+    invalid_field_value,
+):
     with pytest.raises(ValidationError):
-        CaptureFieldsInput.model_validate({field: value})
+        CaptureFieldsInput.model_validate(
+            {invalid_field_name: invalid_field_value}
+        )
 
 
 def test_asset_patch_keeps_false_null_zero_and_omission_distinct():
-    patch = AssetPatch(expected_version=2, is_calibrated=False, frame_type=None, capture_fields={"gain": 0})
-    assert patch.is_calibrated is False
-    assert patch.frame_type is None
-    assert patch.role is MISSING
-    assert patch.capture_fields.gain == 0
-    assert patch.capture_fields.offset is MISSING
-    assert patch.model_dump() == {
+    validated_asset_patch = AssetPatch(
+        expected_version=2,
+        is_calibrated=False,
+        frame_type=None,
+        capture_fields={"gain": 0},
+    )
+    assert validated_asset_patch.is_calibrated is False
+    assert validated_asset_patch.frame_type is None
+    assert validated_asset_patch.role is MISSING
+    assert validated_asset_patch.capture_fields.gain == 0
+    assert validated_asset_patch.capture_fields.offset is MISSING
+    assert validated_asset_patch.model_dump() == {
         "expected_version": 2,
         "frame_type": None,
         "is_calibrated": False,
@@ -155,12 +205,12 @@ def test_asset_patch_requires_real_changes_and_equipment_basis():
     with pytest.raises(ValidationError):
         AssetPatch(expected_version=2, camera_id=4)
 
-    patch = AssetPatch(
+    validated_asset_patch = AssetPatch(
         expected_version=2,
         camera_id=4,
         equipment_basis={"devices": [{"id": 4, "row_version": 1}]},
     )
-    assert patch.equipment_basis.devices[0].id == 4
+    assert validated_asset_patch.equipment_basis.devices[0].id == 4
     with pytest.raises(ValidationError):
         AssetPatch(expected_version=2, name="Ha", equipment_basis={"devices": []})
     with pytest.raises(ValidationError):
@@ -181,7 +231,7 @@ def test_asset_patch_rejects_duplicate_equipment_versions_and_internal_fields():
 
 
 def test_output_schema_requires_explicit_nullable_projection_and_omits_missing_capture_fields():
-    values = {
+    asset_summary_payload = {
         "id": 1,
         "name": "Ha",
         "media_type": "image",
@@ -208,11 +258,19 @@ def test_output_schema_requires_explicit_nullable_projection_and_omits_missing_c
         "unexcluded_exposure_s": None,
         "match": None,
     }
-    item = AssetSummary.model_validate({**values, "name_key": "internal"})
-    assert item.model_dump() == values
+    validated_asset_summary = AssetSummary.model_validate(
+        {**asset_summary_payload, "name_key": "internal"}
+    )
+    assert validated_asset_summary.model_dump() == asset_summary_payload
     assert CaptureFieldsOutput(gain=0).model_dump() == {"gain": 0.0}
     with pytest.raises(ValidationError):
-        AssetSummary.model_validate({key: value for key, value in values.items() if key != "is_calibrated"})
+        AssetSummary.model_validate(
+            {
+                summary_field_name: summary_field_value
+                for summary_field_name, summary_field_value in asset_summary_payload.items()
+                if summary_field_name != "is_calibrated"
+            }
+        )
     with pytest.raises(ValidationError):
-        AssetSummary.model_validate({**values, "id": True})
+        AssetSummary.model_validate({**asset_summary_payload, "id": True})
     AssetSummary.model_json_schema(mode="serialization")

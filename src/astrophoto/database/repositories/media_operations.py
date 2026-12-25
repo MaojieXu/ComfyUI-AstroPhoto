@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session, load_only
 from ...domain.operations import (
     MediaOperationKind,
     OperationCallerScope,
-    OperationPhase,
-    OperationStatus,
+    OperationPhaseKind,
+    OperationStatusKind,
 )
 from ..models.media_operations import MediaOperationItemRecord, MediaOperationRecord
 from .pagination import RepositoryPageResult
@@ -58,8 +58,8 @@ class MediaOperationInput:
     media_operation_caller_scope: OperationCallerScope
     media_operation_idempotency_key: str
     media_operation_request_digest: str
-    media_operation_status: OperationStatus = "queued"
-    media_operation_phase: OperationPhase = "queued"
+    media_operation_status: OperationStatusKind = "queued"
+    media_operation_phase: OperationPhaseKind = "queued"
     is_cancel_requested: bool = False
     is_cleanup_pending: bool = False
     preview_resource_id: str | None = None

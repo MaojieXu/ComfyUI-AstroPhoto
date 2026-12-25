@@ -1,0 +1,12 @@
+{
+  "title": "Horizontal Axis Mirror",
+  "description": "Flip the image about the horizontal axis, which swaps its top and bottom rows.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {},
+  "category": "Geometry"
+}

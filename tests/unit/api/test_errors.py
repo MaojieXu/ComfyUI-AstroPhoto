@@ -1,14 +1,16 @@
+"""Check protocol-safe HTTP error mapping and response projection."""
+
 import json
 
 import pytest
 
-from astrophoto.api.errors import error_response, http_status
+from astrophoto.api.errors import build_error_response, map_error_to_http_status
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureEvidence, WriteUnconfirmedError
 
 
 @pytest.mark.parametrize(
-    "code,status",
+    "application_error_code,expected_http_status",
     [
         (ApplicationErrorCode.DATABASE_BUSY, 423),
         (ApplicationErrorCode.DATABASE_INVALID, 503),
@@ -21,22 +23,31 @@ from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureE
         (ApplicationErrorCode.INTERNAL_ERROR, 500),
     ],
 )
-def test_transport_status(code, status):
-    assert http_status(code) == status
+def test_error_code_maps_to_http_status(application_error_code, expected_http_status):
+    """Map each stable application error code to its public HTTP status."""
+    assert map_error_to_http_status(application_error_code) == expected_http_status
 
 
 def test_error_projection_omits_private_facts_and_unsafe_headers():
-    exc = AstroPhotoError(
+    """Hide private diagnostic text and unsafe header labels from error responses."""
+    operation_failure_error = AstroPhotoError(
         ApplicationErrorCode.INTERNAL_ERROR,
         details={"token": "secret"},
         diagnostic=OperationFailureEvidence("secret\nheader", "failed", {"path": "secret"}),
     )
-    response = error_response(exc, "id", native=True)
-    assert b"secret" not in response.body
-    assert "X-AstroPhoto-Failure-Stage" not in response.headers
-    assert response.headers["X-AstroPhoto-Failure-Reason"] == "failed"
+    error_http_response = build_error_response(operation_failure_error, "id", is_native_route=True)
+    assert b"secret" not in error_http_response.body
+    assert "X-AstroPhoto-Failure-Stage" not in error_http_response.headers
+    assert error_http_response.headers["X-AstroPhoto-Failure-Reason"] == "failed"
 
 
 def test_uncertain_response_only_exposes_lookup_keys():
-    response = error_response(WriteUnconfirmedError(details={"record_id": 7, "operation_id": "op-1", "name": "private"}), "id")
-    assert json.loads(response.body)["error"]["details"] == {"record_id": 7, "operation_id": "op-1"}
+    """Expose only approved lookup identifiers for an uncertain write response."""
+    uncertain_error_response = build_error_response(
+        WriteUnconfirmedError(details={"record_id": 7, "operation_id": "op-1", "name": "private"}),
+        "id",
+    )
+    assert json.loads(uncertain_error_response.body)["error"]["details"] == {
+        "record_id": 7,
+        "operation_id": "op-1",
+    }

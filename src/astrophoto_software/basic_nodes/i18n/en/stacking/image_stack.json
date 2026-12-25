@@ -1,0 +1,28 @@
+{
+  "title": "Image Stack",
+  "description": "Stack aligned frames with mean, median, or sigma-clipped mean while ignoring invalid pixels.",
+  "inputs": {
+    "frames": "Frames"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "method": {
+      "label": "Method",
+      "summary": "Combine finite samples at each pixel using the selected method.",
+      "description": "Combine finite samples at each pixel using the selected method.",
+      "options": {
+        "mean": "Mean",
+        "median": "Median",
+        "sigma_clipped_mean": "Sigma Clipped Mean"
+      }
+    },
+    "sigma": {
+      "label": "Sigma",
+      "summary": "Symmetric clipping threshold in robust standard deviations.",
+      "description": "Symmetric clipping threshold in robust standard deviations."
+    }
+  },
+  "category": "Registration & Stacking"
+}

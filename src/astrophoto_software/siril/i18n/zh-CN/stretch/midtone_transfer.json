@@ -1,0 +1,28 @@
+{
+  "title": "中间调变换",
+  "description": "使用 Siril 的中间调传递函数处理 FITS 图像。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "low": {
+      "label": "低场",
+      "summary": "阴影截断点。",
+      "description": "阴影截断点。"
+    },
+    "mid": {
+      "label": "中间调平衡",
+      "summary": "非线性直方图拉伸使用的中间调平衡。",
+      "description": "非线性直方图拉伸使用的中间调平衡。"
+    },
+    "high": {
+      "label": "高场",
+      "summary": "高光截断点。",
+      "description": "高光截断点。"
+    }
+  },
+  "category": "拉伸"
+}

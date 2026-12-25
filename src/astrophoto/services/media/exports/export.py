@@ -23,7 +23,7 @@ from ....database.repositories.media_operations import (
     get_media_operation,
     update_media_operation,
 )
-from ....domain.operations import OperationCallerScope, OperationStatus
+from ....domain.operations import OperationCallerScope, OperationStatusKind
 from ....schemas.media import AcceptedOperation, ExportDestination, ExportDestinationInput, ExportInput
 from ....storage.media import MediaFileIdentity
 from ....storage.media import identity as media_file_identity_codec
@@ -539,7 +539,7 @@ def _run_export_operation(
                 media_runtime_service, media_operation_id, media_operation_status="unconfirmed", media_operation_phase="committing"
             )
             return
-        operation_status_value: OperationStatus = "partial" if copied_file_count else "failed"
+        operation_status_value: OperationStatusKind = "partial" if copied_file_count else "failed"
         _finish_management_operation(
             media_runtime_service,
             media_operation_id,

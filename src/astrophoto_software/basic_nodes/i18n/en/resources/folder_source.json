@@ -1,0 +1,15 @@
+{
+  "title": "Import Folder",
+  "description": "Read a local folder or a library sequence.",
+  "inputs": {},
+  "outputs": {
+    "folder_path": "Folder path"
+  },
+  "parameters": {
+    "source": {
+      "label": "Folder",
+      "summary": "Folder",
+      "description": "Folder"
+    }
+  }
+}

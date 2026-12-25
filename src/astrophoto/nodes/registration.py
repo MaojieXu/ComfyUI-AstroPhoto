@@ -8,7 +8,6 @@ from typing import Any
 from .declarations.components import Component
 from .declarations.definition import NodeDefinition, resolve_components
 from .declarations.locales import Text
-from .declarations.parameters import Parameter
 from .declarations.ports import Input, Output
 
 
@@ -46,46 +45,70 @@ class Registration:
 
     @property
     def components(self) -> tuple[Component, ...]:
+        """Return validated components for the registered node."""
         return resolve_components(self.node)
 
     @property
     def inputs(self) -> tuple[Input[Any], ...]:
         """Promote only the batch source to a sequence."""
-        policy = self.node.execution
-        return tuple(replace(f, kind="sequence") if self.batch and policy and f is policy.source else f for f in self.node.inputs)
+        declared_execution_policy = self.node.execution
+        return tuple(
+            replace(declared_input_port, kind="sequence")
+            if self.batch
+            and declared_execution_policy
+            and declared_input_port is declared_execution_policy.source
+            else declared_input_port
+            for declared_input_port in self.node.inputs
+        )
 
     @property
     def outputs(self) -> tuple[Output, ...]:
-        return tuple(replace(p, kind="sequence") for p in self.node.outputs) if self.batch else self.node.outputs
+        """Promote every output to a sequence for batch registrations."""
+        return (
+            tuple(replace(declared_output_port, kind="sequence") for declared_output_port in self.node.outputs)
+            if self.batch
+            else self.node.outputs
+        )
 
-    def locale(self) -> dict[str, object]:
-        """Build the Chinese host translation for this variant."""
-        fields: tuple[Input[Any] | Parameter[Any], ...] = (*self.node.inputs, *self.node.parameters)
-        return {
-            "display_name": self.node.title.zh,
-            "description": self.node.description.zh,
-            "inputs": {
-                f.id: {"name": f.label.zh, **({"tooltip": f.description.zh} if isinstance(f, Parameter) and f.description else {})}
-                for f in fields
-            },
-            "outputs": {str(i): {"name": p.label.zh} for i, p in enumerate(self.outputs)},
+
+def register(*declared_software_bundles: SoftwareBundle) -> tuple[Registration, ...]:
+    """Expand batch variants and reject duplicate software or node IDs.
+
+    Args:
+        declared_software_bundles: Software bundles whose nodes become registrations.
+    """
+    registration_entries_by_node_id: dict[str, Registration] = {}
+    if len(
+        {
+            declared_software_bundle.id
+            for declared_software_bundle in declared_software_bundles
         }
-
-
-def register(*bundles: SoftwareBundle) -> tuple[Registration, ...]:
-    """Expand batch variants and reject duplicate software or node IDs."""
-    entries: dict[str, Registration] = {}
-    if len({bundle.id for bundle in bundles}) != len(bundles):
+    ) != len(
+        declared_software_bundles
+    ):
         raise ValueError("Duplicate software ID")
-    for bundle in bundles:
-        for node in bundle.nodes:
-            for batch in (False, True) if node.execution else (False,):
-                variant = (
-                    replace(node, node_id=node.node_id + "Batch", title=Text("Batch " + node.title.en, "批量" + node.title.zh))
-                    if batch
-                    else node
+    for declared_software_bundle in declared_software_bundles:
+        for declared_node_definition in declared_software_bundle.nodes:
+            for is_batch_variant in (
+                (False, True) if declared_node_definition.execution else (False,)
+            ):
+                resolved_node_definition = (
+                    replace(
+                        declared_node_definition,
+                        node_id=declared_node_definition.node_id + "Batch",
+                        title=Text(
+                            "Batch " + declared_node_definition.title.en,
+                            "批量" + declared_node_definition.title.zh,
+                        ),
+                    )
+                    if is_batch_variant
+                    else declared_node_definition
                 )
-                if variant.node_id in entries:
-                    raise ValueError(variant.node_id)
-                entries[variant.node_id] = Registration(variant, bundle, batch)
-    return tuple(entries.values())
+                if resolved_node_definition.node_id in registration_entries_by_node_id:
+                    raise ValueError(resolved_node_definition.node_id)
+                registration_entries_by_node_id[resolved_node_definition.node_id] = Registration(
+                    resolved_node_definition,
+                    declared_software_bundle,
+                    is_batch_variant,
+                )
+    return tuple(registration_entries_by_node_id.values())

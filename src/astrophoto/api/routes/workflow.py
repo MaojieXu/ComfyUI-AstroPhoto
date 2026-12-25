@@ -4,45 +4,69 @@ from typing import cast
 
 from ...schemas.workflow import Browser, Reply
 from ...services.workflow import WorkflowClientRouterService
-from ..dependencies import RequestContext, Scope
-from ..middleware.security import AccessPolicy, BrowserTarget
-from ..request import JsonInput
-from ..router import JsonRoute
+from ..dependencies import HttpRequestContext, RequestStorageScope
+from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
+from ..request import ValidatedHttpInput
+from ..router import JsonHttpRouteDefinition
 
-WORKFLOW_REPLY_LIMIT = 8 * 1024**2
+WORKFLOW_REPLY_LIMIT_BYTES = 8 * 1024**2
 
 
-def workflow_routes(bridge: WorkflowClientRouterService) -> list[JsonRoute]:
-    async def register(ctx: RequestContext, request: JsonInput) -> None:
-        bridge.register_workflow_client(cast(Browser, request.body).client_id)
+def build_workflow_routes(
+    workflow_client_bridge: WorkflowClientRouterService,
+) -> list[JsonHttpRouteDefinition]:
+    """Build same-origin HTTP routes for browser workflow callbacks.
 
-    async def reply(ctx: RequestContext, request: JsonInput) -> None:
-        bridge.receive_workflow_reply(cast(Reply, request.body))
+    Args:
+        workflow_client_bridge: Service owning browser workflow clients and replies.
+
+    Returns:
+        Complete same-origin workflow callback route batch.
+    """
+
+    async def register_workflow_client(
+        http_request_context: HttpRequestContext,
+        validated_http_input: ValidatedHttpInput,
+    ) -> None:
+        """Register one browser workflow client on the host loop."""
+        workflow_client_bridge.register_workflow_client(
+            cast(
+                Browser,
+                validated_http_input.validated_body_input,
+            ).client_id
+        )
+
+    async def receive_workflow_reply(
+        http_request_context: HttpRequestContext,
+        validated_http_input: ValidatedHttpInput,
+    ) -> None:
+        """Deliver one browser workflow reply to the owning service."""
+        workflow_client_bridge.receive_workflow_reply(cast(Reply, validated_http_input.validated_body_input))
 
     return [
-        JsonRoute(
-            method="POST",
-            path="/workflow/register",
-            policy=AccessPolicy.SAME_ORIGIN,
-            target=BrowserTarget.RUNTIME,
-            scope=Scope.RUNTIME,
-            action=register,
-            body_model=Browser,
-            body_required=True,
-            status=204,
-            response_model=None,
+        JsonHttpRouteDefinition(
+            http_method_name="POST",
+            route_path_template="/workflow/register",
+            request_access_policy=RequestAccessPolicy.SAME_ORIGIN,
+            browser_target_kind=BrowserTargetKind.RUNTIME,
+            storage_request_scope=RequestStorageScope.RUNTIME,
+            route_action_callback=register_workflow_client,
+            body_input_model=Browser,
+            is_body_required=True,
+            success_status_code=204,
+            response_output_model=None,
         ),
-        JsonRoute(
-            method="POST",
-            path="/workflow/reply",
-            policy=AccessPolicy.SAME_ORIGIN,
-            target=BrowserTarget.RUNTIME,
-            scope=Scope.RUNTIME,
-            action=reply,
-            body_model=Reply,
-            body_required=True,
-            status=204,
-            response_model=None,
-            body_limit=WORKFLOW_REPLY_LIMIT,
+        JsonHttpRouteDefinition(
+            http_method_name="POST",
+            route_path_template="/workflow/reply",
+            request_access_policy=RequestAccessPolicy.SAME_ORIGIN,
+            browser_target_kind=BrowserTargetKind.RUNTIME,
+            storage_request_scope=RequestStorageScope.RUNTIME,
+            route_action_callback=receive_workflow_reply,
+            body_input_model=Reply,
+            is_body_required=True,
+            success_status_code=204,
+            response_output_model=None,
+            maximum_body_byte_count=WORKFLOW_REPLY_LIMIT_BYTES,
         ),
     ]

@@ -15,123 +15,180 @@ from ...schemas.assets import (
     ReferencePage,
     SourcePage,
 )
-from ...schemas.common import IdPath, InputModel, ResourceId
-from ..dependencies import Scope, require_services
-from ..middleware.security import AccessPolicy, BrowserTarget
-from ..router import JsonRoute
-from .asset_queries import AssetFilesQuery, AssetListQuery, AssetRelationQuery, AssetSourceQuery, StatisticsQuery, _decimal
+from ...schemas.schema_models import IdPath, InputModel, ResourceId
+from ..dependencies import RequestStorageScope, resolve_library_services
+from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
+from ..router import JsonHttpRouteDefinition
+from .asset_queries import (
+    AssetFilesQueryModel,
+    AssetListQueryModel,
+    AssetRelationQueryModel,
+    AssetSourceQueryModel,
+    StatisticsQueryModel,
+    parse_decimal_query_value,
+)
 
-assets_route = partial(JsonRoute, policy=AccessPolicy.LIBRARY, target=BrowserTarget.STORAGE, scope=Scope.STORAGE)
+assets_route_factory = partial(
+    JsonHttpRouteDefinition,
+    request_access_policy=RequestAccessPolicy.LIBRARY,
+    browser_target_kind=BrowserTargetKind.STORAGE,
+    storage_request_scope=RequestStorageScope.STORAGE,
+)
 
 
-class AssetFilePath(InputModel):
+class AssetFilePathInput(InputModel):
+    """Validate Asset and managed-file identifiers from request paths."""
+
     id: ResourceId
     file_id: ResourceId
 
     @field_validator("id", "file_id", mode="before")
     @classmethod
-    def parse_path_id(cls, value: object) -> int:
-        return _decimal(value, "path ID")
+    def parse_path_identifier(cls, encoded_path_identifier: object) -> int:
+        """Parse one canonical decimal path identifier."""
+        return parse_decimal_query_value(encoded_path_identifier, "path ID")
 
 
-def statistics_routes() -> list[JsonRoute]:
+def build_statistics_routes() -> list[JsonHttpRouteDefinition]:
+    """Build the HTTP route serving Asset library statistics."""
     return [
-        assets_route(
-            method="GET",
-            path="/assets/statistics",
-            body_limit=0,
-            query_model=StatisticsQuery,
-            response_model=AssetStatistics,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.report_asset_statistics(data.query),
+        assets_route_factory(
+            http_method_name="GET",
+            route_path_template="/assets/statistics",
+            maximum_body_byte_count=0,
+            query_input_model=StatisticsQueryModel,
+            response_output_model=AssetStatistics,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.report_asset_statistics(validated_http_input.validated_query_input),
         )
     ]
 
 
-def query_routes() -> list[JsonRoute]:
-    base = "/assets"
-    item = base + "/{id}"
+def build_query_routes() -> list[JsonHttpRouteDefinition]:
+    """Build HTTP routes for Asset listing and reads."""
+    assets_collection_path = "/assets"
+    asset_item_path = assets_collection_path + "/{id}"
     return [
-        assets_route(
-            method="GET",
-            path=base,
-            body_limit=0,
-            query_model=AssetListQuery,
-            response_model=AssetPage,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.list_asset_summaries(data.query),
+        assets_route_factory(
+            http_method_name="GET",
+            route_path_template=assets_collection_path,
+            maximum_body_byte_count=0,
+            query_input_model=AssetListQueryModel,
+            response_output_model=AssetPage,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.list_asset_summaries(validated_http_input.validated_query_input),
         ),
-        assets_route(
-            method="GET",
-            path=item,
-            body_limit=0,
-            path_model=IdPath,
-            response_model=AssetDetail,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_detail(data.path.id),
+        assets_route_factory(
+            http_method_name="GET",
+            route_path_template=asset_item_path,
+            maximum_body_byte_count=0,
+            path_input_model=IdPath,
+            response_output_model=AssetDetail,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.read_asset_detail(validated_http_input.validated_path_input.id),
         ),
-        assets_route(
-            method="GET",
-            path=item + "/files",
-            body_limit=0,
-            path_model=IdPath,
-            query_model=AssetFilesQuery,
-            response_model=FilePage,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_file_page(data.path.id, data.query),
+        assets_route_factory(
+            http_method_name="GET",
+            route_path_template=asset_item_path + "/files",
+            maximum_body_byte_count=0,
+            path_input_model=IdPath,
+            query_input_model=AssetFilesQueryModel,
+            response_output_model=FilePage,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.read_asset_file_page(
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_query_input,
+            ),
         ),
     ]
 
 
-def frame_exclusion_routes() -> list[JsonRoute]:
+def build_frame_exclusion_routes() -> list[JsonHttpRouteDefinition]:
+    """Build the HTTP route updating one frame-exclusion flag."""
     return [
-        assets_route(
-            method="PATCH",
-            path="/assets/{id}/files/{file_id}",
-            path_model=AssetFilePath,
-            body_model=FramePatch,
-            body_required=True,
-            response_model=FrameChange,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.set_frame_excluded(
-                data.path.id, data.path.file_id, data.body
+        assets_route_factory(
+            http_method_name="PATCH",
+            route_path_template="/assets/{id}/files/{file_id}",
+            path_input_model=AssetFilePathInput,
+            body_input_model=FramePatch,
+            is_body_required=True,
+            response_output_model=FrameChange,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.set_frame_excluded(
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.file_id,
+                validated_http_input.validated_body_input,
             ),
         )
     ]
 
 
-def edit_routes() -> list[JsonRoute]:
+def build_edit_routes() -> list[JsonHttpRouteDefinition]:
+    """Build the HTTP route updating editable Asset metadata."""
     return [
-        assets_route(
-            method="PATCH",
-            path="/assets/{id}",
-            path_model=IdPath,
-            body_model=AssetPatch,
-            body_required=True,
-            response_model=AssetDetail,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.update_asset_details(data.path.id, data.body),
+        assets_route_factory(
+            http_method_name="PATCH",
+            route_path_template="/assets/{id}",
+            path_input_model=IdPath,
+            body_input_model=AssetPatch,
+            is_body_required=True,
+            response_output_model=AssetDetail,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.update_asset_details(
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_body_input,
+            ),
         )
     ]
 
 
-def relation_routes() -> list[JsonRoute]:
-    base = "/assets/{id}"
+def build_relation_routes() -> list[JsonHttpRouteDefinition]:
+    """Build HTTP routes for Asset reference and provenance pages."""
+    asset_item_path = "/assets/{id}"
     return [
-        assets_route(
-            method="GET",
-            path=base + "/references",
-            body_limit=0,
-            path_model=IdPath,
-            query_model=AssetRelationQuery,
-            response_model=ReferencePage,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_reference_page(data.path.id, data.query),
+        assets_route_factory(
+            http_method_name="GET",
+            route_path_template=asset_item_path + "/references",
+            maximum_body_byte_count=0,
+            path_input_model=IdPath,
+            query_input_model=AssetRelationQueryModel,
+            response_output_model=ReferencePage,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.read_asset_reference_page(
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_query_input,
+            ),
         ),
-        assets_route(
-            method="GET",
-            path=base + "/provenance",
-            body_limit=0,
-            path_model=IdPath,
-            query_model=AssetSourceQuery,
-            response_model=SourcePage,
-            action=lambda ctx, data: require_services(ctx).asset_record_service.read_asset_provenance(data.path.id, data.query),
+        assets_route_factory(
+            http_method_name="GET",
+            route_path_template=asset_item_path + "/provenance",
+            maximum_body_byte_count=0,
+            path_input_model=IdPath,
+            query_input_model=AssetSourceQueryModel,
+            response_output_model=SourcePage,
+            route_action_callback=lambda http_request_context, validated_http_input: resolve_library_services(
+                http_request_context
+            ).asset_record_service.read_asset_provenance(
+                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_query_input,
+            ),
         ),
     ]
 
 
-def routes() -> list[JsonRoute]:
-    return [*statistics_routes(), *query_routes(), *frame_exclusion_routes(), *edit_routes(), *relation_routes()]
+def build_asset_routes() -> list[JsonHttpRouteDefinition]:
+    """Build every Asset query, relation, and edit HTTP route."""
+    return [
+        *build_statistics_routes(),
+        *build_query_routes(),
+        *build_frame_exclusion_routes(),
+        *build_edit_routes(),
+        *build_relation_routes(),
+    ]

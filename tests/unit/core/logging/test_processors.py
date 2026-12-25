@@ -15,22 +15,22 @@ def render_warning_event(**warning_event_fields: object) -> bytes | None:
     return render_log_event("WARNING", {"event": "asset.failed", **warning_event_fields}, "runtime")
 
 
-def test_event_time_and_safe_failure_facts():
-    application_failure_error = AstroPhotoError(
+def test_warning_retains_utc_timestamp_and_safe_failure_fields():
+    invalid_request_error = AstroPhotoError(
         ApplicationErrorCode.INVALID_REQUEST,
         details={"password": "private"},
         diagnostic=OperationFailureEvidence("copy_asset", "write_failed", {"path": "private"}),
     )
-    encoded_event_line = render_warning_event(
-        error=application_failure_error,
+    encoded_event_bytes = render_warning_event(
+        error=invalid_request_error,
         operation_id=17,
         resource_id=9,
         file_count=3,
         duration_ms=2.5,
     )
-    assert encoded_event_line is not None
-    assert b"private" not in encoded_event_line
-    decoded_event_record = json.loads(encoded_event_line)
+    assert encoded_event_bytes is not None
+    assert b"private" not in encoded_event_bytes
+    decoded_event_record = json.loads(encoded_event_bytes)
     assert set(decoded_event_record) == {
         "timestamp",
         "severity_text",
@@ -60,7 +60,7 @@ def test_event_time_and_safe_failure_facts():
 
 def test_mcp_never_exports_raw_arguments_bodies_or_nested_credentials():
     private_secret_text = "private-value"
-    encoded_event_line = render_warning_event(
+    encoded_event_bytes = render_warning_event(
         event="mcp.tool",
         source="mcp",
         tool_name="library_import",
@@ -75,8 +75,8 @@ def test_mcp_never_exports_raw_arguments_bodies_or_nested_credentials():
         error=RuntimeError(private_secret_text),
         exc_info=True,
     )
-    assert private_secret_text.encode() not in encoded_event_line
-    decoded_event_record = json.loads(encoded_event_line)
+    assert private_secret_text.encode() not in encoded_event_bytes
+    decoded_event_record = json.loads(encoded_event_bytes)
     assert decoded_event_record["source"] == "mcp"
     rendered_event_attributes = decoded_event_record["attributes"]
     assert rendered_event_attributes["runtime_id"] == "runtime"
@@ -86,17 +86,17 @@ def test_mcp_never_exports_raw_arguments_bodies_or_nested_credentials():
 
 
 @pytest.mark.parametrize("reference_field_name", ["operation_id", "resource_id"])
-@pytest.mark.parametrize("reference_integer_value", [1, 9_007_199_254_740_991])
-def test_bounded_reference_ids_survive_rendering(reference_field_name, reference_integer_value):
-    rendered_event_attributes = json.loads(render_warning_event(**{reference_field_name: reference_integer_value}))["attributes"]
+@pytest.mark.parametrize("candidate_reference_value", [1, 9_007_199_254_740_991])
+def test_bounded_reference_ids_survive_rendering(reference_field_name, candidate_reference_value):
+    rendered_event_attributes = json.loads(render_warning_event(**{reference_field_name: candidate_reference_value}))["attributes"]
     assert type(rendered_event_attributes[reference_field_name]) is int
-    assert rendered_event_attributes[reference_field_name] == reference_integer_value
+    assert rendered_event_attributes[reference_field_name] == candidate_reference_value
 
 
 @pytest.mark.parametrize("reference_field_name", ["operation_id", "resource_id"])
-@pytest.mark.parametrize("reference_integer_value", [True, False, 0, -1, 9_007_199_254_740_992, 1.0])
-def test_boolean_and_invalid_reference_integers_are_omitted(reference_field_name, reference_integer_value):
-    rendered_event_attributes = json.loads(render_warning_event(**{reference_field_name: reference_integer_value}))["attributes"]
+@pytest.mark.parametrize("candidate_reference_value", [True, False, 0, -1, 9_007_199_254_740_992, 1.0])
+def test_reference_ids_exclude_booleans_floats_and_out_of_range_integers(reference_field_name, candidate_reference_value):
+    rendered_event_attributes = json.loads(render_warning_event(**{reference_field_name: candidate_reference_value}))["attributes"]
     assert reference_field_name not in rendered_event_attributes
     assert rendered_event_attributes["runtime_id"] == "runtime"
 
@@ -116,14 +116,14 @@ def test_integer_operation_id_is_scoped_by_log_context():
 
 
 def test_large_or_nonfinite_values_are_omitted_without_losing_the_event():
-    encoded_event_line = render_warning_event(
+    encoded_event_bytes = render_warning_event(
         trace_id="a" * 129,
         duration_ms=float("inf"),
         file_count=-1,
         payload="x" * 100_000,
     )
-    assert set(json.loads(encoded_event_line)["attributes"]) == {"runtime_id"}
-    assert len(encoded_event_line) < 4096
+    assert set(json.loads(encoded_event_bytes)["attributes"]) == {"runtime_id"}
+    assert len(encoded_event_bytes) < 4096
 
 
 @pytest.mark.parametrize("invalid_event_name", ["invalid\nline", "C:/sensitive", "a" * 97])

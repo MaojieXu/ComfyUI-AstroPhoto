@@ -12,23 +12,20 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     RectSelector,
-    Text,
+    load_i18n,
 )
-from astrophoto.nodes.fits.images import matrix_rect
 
-from ...environment import Pixels, require_debayered
+from ...environment import Pixels, require_debayered, translate_display_rectangle
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
 NEUTRAL_REFERENCE = Parameter.rect(
     "neutral_reference",
-    label=Text("Neutral Reference", "中性参考"),
+    localized_help_record=node_locale_catalog.parameters.neutral_reference,
     relative_to=IMAGE,
-    description=Text(
-        "Required neutral reference rectangle used for white balance.",
-        "必选单个中性参考矩形，用于计算白平衡。",
-    ),
 )
-RESULT = Output.image("result", label=Text("Result", "结果"))
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 VIEW = Preview(IMAGE, RESULT, default=IMAGE)
 
 
@@ -59,7 +56,7 @@ def process(
 def execute(ctx: NodeContext) -> None:
     pixels, header = ctx.env.load(ctx[IMAGE])
     require_debayered(header)
-    region = matrix_rect(ctx[NEUTRAL_REFERENCE], pixels.shape[-2], header)
+    region = translate_display_rectangle(ctx[NEUTRAL_REFERENCE], pixels.shape[-2], header)
     result = process(pixels, region)
     ctx.checkpoint()
     ctx.env.save(result, header, ctx.output_path(RESULT))
@@ -67,12 +64,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoWhiteBalance",
-    title=Text("White Balance", "白平衡"),
-    category=Text("Color Calibration", "色彩校正"),
-    description=Text(
-        "Use robust median levels from the neutral reference to balance RGB to green.",
-        "使用中性参考区域的稳健中位数，以绿色为基准缩放 RGB 通道。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(NEUTRAL_REFERENCE,),

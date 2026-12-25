@@ -8,7 +8,6 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from functools import wraps
-from importlib import import_module
 from time import perf_counter
 from typing import Any
 from unittest.mock import patch
@@ -16,25 +15,22 @@ from unittest.mock import patch
 from astrophoto.core.filesystem.paths import resolve_checked_path
 from astrophoto.database.connection import transactions
 from astrophoto.database.connection.transactions import DatabaseTransactionManager
-from astrophoto.services.assets import AssetLibraryService
 from astrophoto.services.media import decoding
 from astrophoto.services.media.decoding import fits as fits_image_codec
-from astrophoto.services.media.imports import generated, publish
+from astrophoto.services.media.imports import generated, publish, sources, uploads
 from astrophoto.storage.media import identity, publication, staging
-
-import_preview_module = import_module("astrophoto.services.media.imports.preview")
 
 _ATTRIBUTE_PROBE_METRICS = (
     (decoding, "convert_to_fits", "convert_to_fits"),
     (transactions, "verify_database_identity", "verify_identity"),
     (transactions, "_commit_write_transaction", "_commit"),
-    (fits_image_codec, "read_pixels", "read_pixels"),
-    (import_preview_module, "_resolve_sources", "_resolve_sources"),
-    (generated, "_set_item", "_set_item"),
-    (publish, "_set_item", "_set_item"),
-    (AssetLibraryService, "get", "get"),
-    (publish, "_update_state", "_update_state"),
-    (publish, "_update_item", "_update_item"),
+    (fits_image_codec, "read_media_pixels", "read_media_pixels"),
+    (sources, "_resolve_import_sources", "_resolve_sources"),
+    (uploads, "_build_upload_sources", "resolve_upload_sources"),
+    (generated, "_set_operation_item", "_set_item"),
+    (publish, "_set_operation_item", "_set_item"),
+    (publish, "_update_operation_state", "_update_state"),
+    (publish, "_update_operation_item", "_update_item"),
     (publication, "add_staged_file", "add_staged_file"),
     (publication, "publish_asset_stage", "publish_asset_stage"),
     (staging, "write_staged_file", "write_stage"),

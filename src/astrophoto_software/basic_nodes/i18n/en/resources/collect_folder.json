@@ -1,0 +1,15 @@
+{
+  "title": "Collect Folder",
+  "description": "Import the connected folder as a sequence.",
+  "inputs": {
+    "source": "Folder"
+  },
+  "outputs": {},
+  "parameters": {
+    "catalog": {
+      "label": "Import settings",
+      "summary": "Import settings",
+      "description": "Import settings"
+    }
+  }
+}

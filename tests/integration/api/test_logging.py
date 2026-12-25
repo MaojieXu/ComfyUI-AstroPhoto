@@ -1,3 +1,5 @@
+"""Check HTTP request correlation, non-blocking logs, and fallback safety."""
+
 import asyncio
 import json
 from contextlib import closing
@@ -5,154 +7,282 @@ from functools import partial
 from threading import Event
 from uuid import uuid4
 
-from tests.support.http import Count, client_for
+from tests.support.http import AggregateCountResponse, create_route_test_client
 from tests.support.logging import read_session_snapshot
 
-from astrophoto.api.dependencies import Scope
-from astrophoto.api.middleware import logging as http_logging
-from astrophoto.api.middleware.security import AccessPolicy
-from astrophoto.api.router import BASE, JsonRoute
+from astrophoto.api.dependencies import RequestStorageScope
+from astrophoto.api.middleware import logging as http_logging_module
+from astrophoto.api.middleware.security import RequestAccessPolicy
+from astrophoto.api.router import HTTP_API_BASE_PATH, JsonHttpRouteDefinition
 from astrophoto.core.config import RuntimeAppSettings, RuntimeLoggingSettings
 from astrophoto.core.logging import configure_runtime_logging, get_module_logger
-from astrophoto.runtime import Runtime
-from astrophoto.schemas.common import InputModel
+from astrophoto.runtime import ApplicationRuntimeContext
+from astrophoto.schemas.schema_models import InputModel
 
 
 def test_log_io_does_not_block_event_loop(monkeypatch):
-    entered, release, timed_out = Event(), Event(), Event()
+    """Keep the event loop responsive while request log output is blocked."""
+    (
+        log_entered_event,
+        log_release_event,
+        watchdog_timed_out_event,
+    ) = (Event(), Event(), Event())
 
-    def block(*args, **kwargs):
-        entered.set()
-        if not release.wait(4):
-            timed_out.set()
+    def wait_logging_write(*logging_call_arguments, **logging_keyword_arguments):
+        """Block one log write until the test explicitly releases it.
 
-    async def exercise():
-        route = JsonRoute(method="GET", path="/busy", action=lambda *_: Count(count=1), policy=AccessPolicy.LOCAL, response_model=Count)
-        async with client_for(route) as client:
-            task = asyncio.ensure_future(client.get(BASE + "/busy"))
+        Args:
+            *logging_call_arguments: Positional arguments supplied by the logger.
+            **logging_keyword_arguments: Keyword fields supplied by the logger.
+        """
+        log_entered_event.set()
+        if not log_release_event.wait(4):
+            watchdog_timed_out_event.set()
+
+    async def verify_nonblocking_log_write():
+        """Release the blocked writer and verify the pending response completes."""
+        http_route_definition = JsonHttpRouteDefinition(
+            http_method_name="GET",
+            route_path_template="/busy",
+            route_action_callback=lambda *_: AggregateCountResponse(count=1),
+            request_access_policy=RequestAccessPolicy.LOCAL,
+            response_output_model=AggregateCountResponse,
+        )
+        async with create_route_test_client(http_route_definition) as http_test_client:
+            pending_request_task = asyncio.ensure_future(http_test_client.get(HTTP_API_BASE_PATH + "/busy"))
             try:
-                assert await asyncio.to_thread(entered.wait, 3)
-                assert not task.done() and not timed_out.is_set()
+                assert await asyncio.to_thread(log_entered_event.wait, 3)
+                assert not pending_request_task.done() and not watchdog_timed_out_event.is_set()
                 # The event loop must be able to release the writer before its watchdog expires.
-                release.set()
-                assert (await task).status == 200
+                log_release_event.set()
+                assert (await pending_request_task).status == 200
             finally:
-                release.set()
+                log_release_event.set()
 
-    monkeypatch.setattr(http_logging._logger, "info", block)
-    asyncio.run(exercise())
+    monkeypatch.setattr(
+        http_logging_module._http_request_logger,
+        "info",
+        wait_logging_write,
+    )
+    asyncio.run(verify_nonblocking_log_write())
 
 
 def test_same_callable_has_distinct_template_labels_without_actual_path_values(tmp_path):
-    class Key(InputModel):
-        id: str
+    """Derive distinct route log actions from templates without logging path values."""
 
-    def listing(ctx, call):
-        return Count(count=1)
+    class ResourcePathInput(InputModel):
+        """Declare one string path field used only to distinguish route templates."""
 
-    async def exercise():
-        routes = [
-            JsonRoute(
-                method="GET",
-                path="/" + name + "/{id}",
-                path_model=Key,
-                policy=AccessPolicy.LOCAL,
-                action=partial(listing),
-                response_model=Count,
+        resource_path_identifier: str
+
+    def list_equipment_resources(http_request_context, validated_http_input):
+        """Return the same count response for every catalog route."""
+        return AggregateCountResponse(count=1)
+
+    async def verify_template_action_labels():
+        """Request both catalog templates using private path values."""
+        http_route_definitions = [
+            JsonHttpRouteDefinition(
+                http_method_name="GET",
+                route_path_template="/" + resource_group_name + "/{resource_path_identifier}",
+                path_input_model=ResourcePathInput,
+                request_access_policy=RequestAccessPolicy.LOCAL,
+                route_action_callback=partial(list_equipment_resources),
+                response_output_model=AggregateCountResponse,
             )
-            for name in ("equipment", "equipment-setups")
+            for resource_group_name in (
+                "equipment",
+                "equipment-setups",
+            )
         ]
-        async with client_for(*routes) as client:
-            for path in ("/equipment", "/equipment-setups"):
-                assert (await client.get(BASE + path + "/private-id")).status == 200
+        async with create_route_test_client(*http_route_definitions) as http_test_client:
+            for request_route_path in (
+                "/equipment",
+                "/equipment-setups",
+            ):
+                assert (await http_test_client.get(HTTP_API_BASE_PATH + request_route_path + "/private-id")).status == 200
 
-    settings = RuntimeAppSettings(data_home=tmp_path)
-    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
-        asyncio.run(exercise())
-        raw = read_session_snapshot(log)[1]
-        actions = [json.loads(line)["attributes"]["action"] for line in raw.splitlines()]
-    assert actions == ["get_equipment_id", "get_equipment_setups_id"]
-    assert b"private-id" not in raw
+    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
+        asyncio.run(verify_template_action_labels())
+        raw_session_log = read_session_snapshot(runtime_log_handler)[1]
+        logged_action_names = [json.loads(encoded_log_line)["attributes"]["action"] for encoded_log_line in raw_session_log.splitlines()]
+    assert logged_action_names == [
+        "get_equipment_resource_path_identifier",
+        "get_equipment_setups_resource_path_identifier",
+    ]
+    assert b"private-id" not in raw_session_log
 
 
 def test_concurrent_requests_correlate_worker_and_http_logs_without_raw_input(tmp_path):
-    logger = get_module_logger("test.http")
+    """Correlate worker and HTTP logs while keeping raw request input out."""
+    test_http_logger = get_module_logger("test.http")
 
-    def create(ctx, call):
-        logger.info("item.created")
-        return Count(count=1)
+    def create_asset_item(http_request_context, validated_http_input):
+        """Write one worker log event tied to the active request context.
 
-    async def exercise():
-        route = JsonRoute(method="POST", path="/create", policy=AccessPolicy.LOCAL, action=create, response_model=Count)
-        async with client_for(route) as client:
-            requests = [
-                client.post(BASE + "/create", headers={"traceparent": f"00-{index:032x}-1234567890abcdef-01"}) for index in range(1, 5)
+        Args:
+            http_request_context: Request context supplying the correlation ID.
+            validated_http_input: Unused validated request input.
+
+        Returns:
+            Aggregate count response emitted after the worker log event.
+        """
+        test_http_logger.info("item.created")
+        return AggregateCountResponse(count=1)
+
+    async def verify_concurrent_request_correlation():
+        """Send concurrent traced requests and one invalid body request."""
+        http_route_definition = JsonHttpRouteDefinition(
+            http_method_name="POST",
+            route_path_template="/create",
+            request_access_policy=RequestAccessPolicy.LOCAL,
+            route_action_callback=create_asset_item,
+            response_output_model=AggregateCountResponse,
+        )
+        async with create_route_test_client(http_route_definition) as http_test_client:
+            pending_request_tasks = [
+                http_test_client.post(
+                    HTTP_API_BASE_PATH + "/create",
+                    headers={"traceparent": f"00-{trace_number_index:032x}-1234567890abcdef-01"},
+                )
+                for trace_number_index in range(1, 5)
             ]
-            responses = await asyncio.gather(*requests)
-            ids = {response.headers["X-Request-ID"]: f"{index:032x}" for index, response in enumerate(responses, 1)}
-            assert len(ids) == 4
-            invalid = await client.post(BASE + "/create", json={"secret": "sensitive"})
-            assert invalid.status == 422
-            return ids, invalid.headers["X-Request-ID"]
+            received_http_responses = await asyncio.gather(*pending_request_tasks)
+            trace_ids_by_request_id = {
+                received_http_response.headers["X-Request-ID"]: (f"{response_number_index:032x}")
+                for response_number_index, received_http_response in enumerate(received_http_responses, 1)
+            }
+            assert len(trace_ids_by_request_id) == 4
+            invalid_http_response = await http_test_client.post(
+                HTTP_API_BASE_PATH + "/create",
+                json={"secret": "sensitive"},
+            )
+            assert invalid_http_response.status == 422
+            return (
+                trace_ids_by_request_id,
+                invalid_http_response.headers["X-Request-ID"],
+            )
 
-    settings = RuntimeAppSettings(data_home=tmp_path)
-    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
-        ids, failed = asyncio.run(exercise())
-        raw = read_session_snapshot(log)[1]
-    assert b"sensitive" not in raw and b"secret" not in raw
-    rows = [json.loads(line) for line in raw.splitlines()]
-    for request_id, trace in ids.items():
-        matches = [row for row in rows if row["attributes"]["request_id"] == request_id]
-        assert [row["event_name"] for row in matches] == ["item.created", "http.request"]
-        assert all(row["attributes"]["trace_id"] == trace for row in matches)
-    (failure,) = [row["attributes"] for row in rows if row["attributes"]["request_id"] == failed]
-    assert failure["error_code"] == "INVALID_REQUEST" and failure["http_status"] == 422
+    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
+        (
+            trace_ids_by_request_id,
+            failed_request_identifier,
+        ) = asyncio.run(verify_concurrent_request_correlation())
+        raw_session_log = read_session_snapshot(runtime_log_handler)[1]
+    assert b"sensitive" not in raw_session_log and b"secret" not in raw_session_log
+    parsed_log_rows = [json.loads(encoded_log_line) for encoded_log_line in raw_session_log.splitlines()]
+    for (
+        trace_request_identifier,
+        trace_context_identifier,
+    ) in trace_ids_by_request_id.items():
+        matching_log_rows = [
+            parsed_log_row for parsed_log_row in parsed_log_rows if parsed_log_row["attributes"]["request_id"] == trace_request_identifier
+        ]
+        assert [parsed_log_row["event_name"] for parsed_log_row in matching_log_rows] == ["item.created", "http.request"]
+        assert all(parsed_log_row["attributes"]["trace_id"] == trace_context_identifier for parsed_log_row in matching_log_rows)
+    (failed_request_row,) = [
+        parsed_log_row["attributes"]
+        for parsed_log_row in parsed_log_rows
+        if parsed_log_row["attributes"]["request_id"] == failed_request_identifier
+    ]
+    assert failed_request_row["error_code"] == "INVALID_REQUEST"
+    assert failed_request_row["http_status"] == 422
 
 
 def test_poll_logging_keeps_denials_and_slow_responses(tmp_path):
-    async def exercise():
-        route = JsonRoute(
-            method="GET",
-            path="/poll",
-            policy=AccessPolicy.LOCAL,
-            scope=Scope.RUNTIME,
-            action=lambda *_: Count(count=0),
-            response_model=Count,
-            poll=True,
+    """Always log denied polls and slow successful background polls."""
+
+    async def verify_poll_logging_outcomes():
+        """Exercise normal, denied, and slow-threshold poll requests."""
+        poll_http_route_definition = JsonHttpRouteDefinition(
+            http_method_name="GET",
+            route_path_template="/poll",
+            request_access_policy=RequestAccessPolicy.LOCAL,
+            storage_request_scope=RequestStorageScope.RUNTIME,
+            route_action_callback=lambda *_: AggregateCountResponse(count=0),
+            response_output_model=AggregateCountResponse,
+            is_poll_request=True,
         )
-        async with client_for(route) as client:
-            assert (await client.get(BASE + "/poll")).status == 200
-            assert (await client.get(BASE + "/poll", headers={"Origin": "null"})).status == 403
-        runtime = Runtime("runtime", True, logging=RuntimeLoggingSettings(slow_background_request_ms=0))
-        async with client_for(route, runtime=runtime) as client:
-            assert (await client.get(BASE + "/poll")).status == 200
+        async with create_route_test_client(poll_http_route_definition) as http_test_client:
+            assert (await http_test_client.get(HTTP_API_BASE_PATH + "/poll")).status == 200
+            assert (
+                await http_test_client.get(
+                    HTTP_API_BASE_PATH + "/poll",
+                    headers={"Origin": "null"},
+                )
+            ).status == 403
+        application_runtime_context = ApplicationRuntimeContext(
+            "runtime",
+            True,
+            logging=RuntimeLoggingSettings(slow_background_request_ms=0),
+        )
+        async with create_route_test_client(
+            poll_http_route_definition,
+            application_runtime_context=application_runtime_context,
+        ) as http_test_client:
+            assert (await http_test_client.get(HTTP_API_BASE_PATH + "/poll")).status == 200
 
-    settings = RuntimeAppSettings(data_home=tmp_path)
-    with closing(configure_runtime_logging(settings, str(uuid4()))) as log:
-        asyncio.run(exercise())
-        rows = [json.loads(line)["attributes"] for line in read_session_snapshot(log)[1].splitlines()]
-    assert [row["outcome"] for row in rows] == ["denied", "succeeded"]
+    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
+        asyncio.run(verify_poll_logging_outcomes())
+        parsed_log_row_attributes = [
+            json.loads(encoded_log_line)["attributes"] for encoded_log_line in read_session_snapshot(runtime_log_handler)[1].splitlines()
+        ]
+    assert [log_row_attributes["outcome"] for log_row_attributes in parsed_log_row_attributes] == ["denied", "succeeded"]
 
 
-def test_logging_failure_never_replays_a_successful_write(monkeypatch, capsys):
-    writes = []
+def test_logging_failure_never_replays_successful_write(monkeypatch, capsys):
+    """Report logging failure safely without replaying a committed response."""
+    recorded_request_identifiers = []
 
-    def save(ctx, call):
-        writes.append(ctx.request_id)
-        return Count(count=len(writes))
+    def save_successful_write(http_request_context, validated_http_input):
+        """Record the request identifier and return one successful count.
 
-    def unavailable(*args, **kwargs):
+        Args:
+            http_request_context: Request context carrying the correlation ID.
+            validated_http_input: Unused validated request input.
+
+        Returns:
+            Aggregate count response containing the recorded write count.
+        """
+        recorded_request_identifiers.append(http_request_context.request_correlation_id)
+        return AggregateCountResponse(count=len(recorded_request_identifiers))
+
+    def report_logging_failure(*logging_call_arguments, **logging_keyword_arguments):
+        """Raise a private logging failure while recording the response.
+
+        Args:
+            *logging_call_arguments: Positional arguments supplied by the logger.
+            **logging_keyword_arguments: Keyword fields supplied by the logger.
+        """
         raise OSError("private logging failure")
 
-    async def exercise():
-        route = JsonRoute(method="POST", path="/save", policy=AccessPolicy.LOCAL, action=save, response_model=Count)
-        async with client_for(route) as client:
-            response = await client.post(BASE + "/save")
-            assert response.status == 200
-            assert await response.json() == {"count": 1, "request_id": response.headers["X-Request-ID"]}
-            assert writes == [response.headers["X-Request-ID"]]
+    async def verify_logging_failure_safety():
+        """Send one write and verify its response survives logging failure."""
+        save_http_route_definition = JsonHttpRouteDefinition(
+            http_method_name="POST",
+            route_path_template="/save",
+            request_access_policy=RequestAccessPolicy.LOCAL,
+            route_action_callback=save_successful_write,
+            response_output_model=AggregateCountResponse,
+        )
+        async with create_route_test_client(save_http_route_definition) as http_test_client:
+            save_http_response = await http_test_client.post(HTTP_API_BASE_PATH + "/save")
+            assert save_http_response.status == 200
+            assert await save_http_response.json() == {
+                "count": 1,
+                "request_id": save_http_response.headers["X-Request-ID"],
+            }
+            assert recorded_request_identifiers == [save_http_response.headers["X-Request-ID"]]
 
-    monkeypatch.setattr(http_logging._logger, "info", unavailable)
-    asyncio.run(exercise())
-    stderr = capsys.readouterr().err
-    assert f"stage=http_log request_id={writes[0]}" in stderr and "private" not in stderr
+    monkeypatch.setattr(
+        http_logging_module._http_request_logger,
+        "info",
+        report_logging_failure,
+    )
+    asyncio.run(verify_logging_failure_safety())
+    fallback_error_text = capsys.readouterr().err
+    assert f"stage=http_log request_id={recorded_request_identifiers[0]}" in fallback_error_text
+    assert "private" not in fallback_error_text

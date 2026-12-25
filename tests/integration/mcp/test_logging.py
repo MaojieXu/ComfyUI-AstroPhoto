@@ -1,3 +1,5 @@
+"""Integration checks for MCP failure logging and request-context isolation."""
+
 import asyncio
 import json
 from threading import Event
@@ -5,112 +7,207 @@ from types import SimpleNamespace
 
 import pytest
 from fastmcp import Client
-from tests.support.http import client_for
-from tests.support.mcp import sample_operation
+from tests.support.http import create_route_test_client
+from tests.support.mcp import build_sample_operation
 
-from astrophoto.api.registry import build_routes
-from astrophoto.api.router import BASE
-from astrophoto.app import Application
+from astrophoto.api.registry import build_http_routes
+from astrophoto.api.router import HTTP_API_BASE_PATH
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.errors.exceptions import WriteUnconfirmedError
 from astrophoto.core.logging import bind_log_context, get_current_request_id
 from astrophoto.mcp import entrypoints, server
-from astrophoto.mcp.discovery import Catalog
+from astrophoto.mcp.discovery import PublicOperationCatalog
 
 
-@pytest.mark.parametrize("name,params,code", [("unknown", {}, "UNKNOWN_TOOL"), ("call_tool", {}, "INVALID_REQUEST")])
-def test_blocked_failure_log_does_not_stall_http(tmp_path, monkeypatch, name, params, code):
-    entered, release = Event(), Event()
-    records = []
+@pytest.mark.parametrize(
+    "public_tool_name, public_tool_parameters, expected_error_code",
+    [("unknown", {}, "UNKNOWN_TOOL"), ("call_tool", {}, "INVALID_REQUEST")],
+)
+def test_blocked_failure_log_does_not_stall_http(
+    tmp_path,
+    monkeypatch,
+    public_tool_name,
+    public_tool_parameters,
+    expected_error_code,
+):
+    logger_entered_event, logger_release_event = Event(), Event()
+    logged_event_records = []
 
-    def warning(event, **fields):
-        entered.set()
-        if release.wait(5):
-            records.append((event, fields["request_id"]))
+    def capture_warning_event(event_name_text, **event_attribute_fields):
+        """Capture one warning event while optionally holding the worker thread.
 
-    monkeypatch.setattr(entrypoints, "get_module_logger", lambda _: SimpleNamespace(warning=warning))
+        Args:
+            event_name_text: Structured log event name.
+            event_attribute_fields: Structured fields attached to the log event.
+        """
+        logger_entered_event.set()
+        if logger_release_event.wait(5):
+            logged_event_records.append((event_name_text, event_attribute_fields["request_id"]))
 
-    async def exercise():
-        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True)
-        await app.start()
+    monkeypatch.setattr(
+        entrypoints,
+        "get_module_logger",
+        lambda _: SimpleNamespace(warning=capture_warning_event),
+    )
+
+    async def verify_nonblocking_failure_logging():
+        """Verify a blocked logging worker does not stall HTTP status routing."""
+        isolated_application_context = AstroPhotoApplication(
+            RuntimeAppSettings(data_home=tmp_path),
+            is_trusted_local_host=True,
+        )
+        await isolated_application_context.start_application_lifecycle()
         try:
-            async with client_for(*build_routes(app), runtime=app.runtime) as http, Client(server.create_server()) as client:
-                task = asyncio.create_task(client.call_tool(name, params, raise_on_error=False))
+            async with (
+                create_route_test_client(
+                    *build_http_routes(isolated_application_context),
+                    application_runtime_context=isolated_application_context.application_runtime_context,
+                ) as http_protocol_client,
+                Client(server.create_mcp_server()) as mcp_protocol_client,
+            ):
+                tool_call_task = asyncio.create_task(
+                    mcp_protocol_client.call_tool(
+                        public_tool_name,
+                        public_tool_parameters,
+                        raise_on_error=False,
+                    )
+                )
                 try:
-                    assert await asyncio.to_thread(entered.wait, 3)
+                    assert await asyncio.to_thread(logger_entered_event.wait, 3)
                     async with asyncio.timeout(3):
-                        response = await http.get(BASE + "/status", headers={"X-AstroPhoto-Local": "1"})
-                        assert response.status == 200 and not task.done()
+                        status_response_payload = await http_protocol_client.get(
+                            HTTP_API_BASE_PATH + "/status",
+                            headers={"X-AstroPhoto-Local": "1"},
+                        )
+                        assert status_response_payload.status == 200
+                        assert not tool_call_task.done()
                 finally:
-                    release.set()
-                result = await task
-                assert result.is_error
-                body = json.loads(result.content[0].text)
-                assert body["error"]["code"] == code
-                assert records == [("mcp.tool_failed", body["request_id"])]
+                    logger_release_event.set()
+                failed_tool_result = await tool_call_task
+                assert failed_tool_result.is_error
+                public_error_response_body = json.loads(failed_tool_result.content[0].text)
+                assert public_error_response_body["error"]["code"] == expected_error_code
+                assert logged_event_records == [
+                    (
+                        "mcp.tool_failed",
+                        public_error_response_body["request_id"],
+                    )
+                ]
         finally:
-            await app.close()
+            await isolated_application_context.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(verify_nonblocking_failure_logging())
 
 
 def test_logging_exception_preserves_write_receipt(monkeypatch, capsys):
-    def broken(*args, **kwargs):
+    def dispatch_logging_failure(
+        *logging_call_arguments,
+        **logging_keyword_arguments,
+    ):
+        """Raise a logging failure containing a private diagnostic value."""
         raise OSError("private-log-detail")
 
-    monkeypatch.setattr(entrypoints, "get_module_logger", lambda _: SimpleNamespace(warning=broken))
-    attempts = []
+    monkeypatch.setattr(
+        entrypoints,
+        "get_module_logger",
+        lambda _: SimpleNamespace(warning=dispatch_logging_failure),
+    )
+    request_id_attempt_records = []
 
-    def write(_):
-        attempts.append(get_current_request_id())
+    def dispatch_unconfirmed_write(validated_write_input):
+        """Record the active request ID and raise an unconfirmed write error.
+
+        Args:
+            validated_write_input: Validated empty write-operation input.
+        """
+        request_id_attempt_records.append(get_current_request_id())
         raise WriteUnconfirmedError(details={"record_id": 12})
 
-    async def exercise():
-        catalog = Catalog({"example": "Example"}, [sample_operation("write", execute=write, read_only=False)])
-        async with Client(server.create_server(catalog)) as client:
-            result = await client.call_tool("call_tool", {"name": "write"}, raise_on_error=False)
-            assert result.is_error
-            body = json.loads(result.content[0].text)
-            assert attempts == [body["request_id"]] and body["request_id"]
-            assert body["error"]["code"] == "WRITE_UNCONFIRMED"
-            assert body["error"]["details"] == {"record_id": 12}
-            output = capsys.readouterr().err
-            assert body["request_id"] in output and "private-log-detail" not in output
+    async def verify_write_receipt_logging_failure():
+        """Verify a logging exception preserves the write failure and request ID."""
+        public_operation_catalog = PublicOperationCatalog(
+            {"example": "Example"},
+            [
+                build_sample_operation(
+                    "write",
+                    operation_execution_callback=dispatch_unconfirmed_write,
+                    is_read_only=False,
+                )
+            ],
+        )
+        async with Client(server.create_mcp_server(public_operation_catalog)) as mcp_protocol_client:
+            write_tool_result = await mcp_protocol_client.call_tool(
+                "call_tool",
+                {"name": "write"},
+                raise_on_error=False,
+            )
+            assert write_tool_result.is_error
+            public_error_response_body = json.loads(write_tool_result.content[0].text)
+            assert request_id_attempt_records == [public_error_response_body["request_id"]]
+            assert public_error_response_body["request_id"]
+            assert public_error_response_body["error"]["code"] == "WRITE_UNCONFIRMED"
+            assert public_error_response_body["error"]["details"] == {"record_id": 12}
+            fallback_log_output = capsys.readouterr().err
+            assert public_error_response_body["request_id"] in fallback_log_output
+            assert "private-log-detail" not in fallback_log_output
 
-    asyncio.run(exercise())
+    asyncio.run(verify_write_receipt_logging_failure())
 
 
 def test_overlapping_calls_restore_context_after_cancellation():
-    async def exercise():
-        middleware = entrypoints.PublicTools()
-        context = SimpleNamespace(message=SimpleNamespace(name="call_tool"), fastmcp_context=None)
-        active = asyncio.Event()
-        seen = []
+    async def verify_log_context_restoration():
+        """Verify overlapping MCP calls restore the parent request context."""
+        public_tool_controller = entrypoints.PublicToolController()
+        middleware_context_record = SimpleNamespace(
+            message=SimpleNamespace(name="call_tool"),
+            fastmcp_context=None,
+        )
+        middleware_active_event = asyncio.Event()
+        seen_request_ids = []
 
-        async def wait_for_cancel(_):
-            seen.append(get_current_request_id())
-            active.set()
+        async def wait_for_middleware_cancel(tool_middleware_context):
+            """Record the active request ID and block until the task is cancelled.
+
+            Args:
+                tool_middleware_context: Middleware context supplied to the handler.
+            """
+            seen_request_ids.append(get_current_request_id())
+            middleware_active_event.set()
             await asyncio.Event().wait()
 
-        async def cancel_one():
+        async def run_cancelled_middleware():
+            """Run one middleware call that is cancelled by the overlapping call."""
             try:
-                await middleware.on_call_tool(context, wait_for_cancel)
+                await public_tool_controller.on_call_tool(
+                    middleware_context_record,
+                    wait_for_middleware_cancel,
+                )
             finally:
                 assert get_current_request_id() == "parent"
 
-        async def complete(_):
-            seen.append(get_current_request_id())
-            task.cancel()
+        async def complete_middleware_call(tool_middleware_context):
+            """Cancel the overlapping call and verify its request context.
+
+            Args:
+                tool_middleware_context: Middleware context supplied to the handler.
+            """
+            seen_request_ids.append(get_current_request_id())
+            cancelled_call_task.cancel()
             with pytest.raises(asyncio.CancelledError):
-                await task
-            assert get_current_request_id() == seen[1]
+                await cancelled_call_task
+            assert get_current_request_id() == seen_request_ids[1]
             return entrypoints.ToolResult(content="done")
 
         with bind_log_context(request_id="parent"):
-            task = asyncio.create_task(cancel_one())
-            await active.wait()
-            await middleware.on_call_tool(context, complete)
+            cancelled_call_task = asyncio.create_task(run_cancelled_middleware())
+            await middleware_active_event.wait()
+            await public_tool_controller.on_call_tool(
+                middleware_context_record,
+                complete_middleware_call,
+            )
             assert get_current_request_id() == "parent"
-        assert all(seen) and len(set(seen + ["parent"])) == 3
+        assert all(seen_request_ids)
+        assert len(set(seen_request_ids + ["parent"])) == 3
 
-    asyncio.run(exercise())
+    asyncio.run(verify_log_context_restoration())

@@ -1,0 +1,12 @@
+{
+  "title": "Collect Files",
+  "description": "Collect files and first-level folder members.",
+  "inputs": {
+    "files": "Files",
+    "folders": "Folders"
+  },
+  "outputs": {
+    "folder_path": "Collected folder"
+  },
+  "parameters": {}
+}

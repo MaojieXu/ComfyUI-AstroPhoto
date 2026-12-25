@@ -1,60 +1,112 @@
+"""Validate shared equipment queries, pagination, and deletion schemas."""
+
 import pytest
 from pydantic import ValidationError
 
-from astrophoto.api.request import RequestData
-from astrophoto.api.routes.equipment_queries import EquipmentListQuery, EquipmentUsageQuery, SetupListQuery, SetupUsageQuery
+from astrophoto.api.request import HttpRequestData
+from astrophoto.api.routes.equipment_queries import (
+    EquipmentListQueryModel,
+    EquipmentUsageQueryModel,
+    SetupListQueryModel,
+    SetupUsageQueryModel,
+)
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPage
 from astrophoto.schemas.equipment_common import DeleteInput, DeletionImpact, EquipmentUsageInput, UsagePage
 from astrophoto.schemas.equipment_setup import SetupListInput, SetupUsageInput
 
-ID = 1
+RESOURCE_IDENTIFIER_VALUE = 1
 
 
-@pytest.mark.parametrize(("key", "maximum"), [("name", 128), ("product_name", 256), ("notes", 2000)])
-def test_normalize_before_counting_code_points(key, maximum):
-    data = {"equipment_type": "camera", "name": "X", "product_name": "Y"}
-    data[key] = " " + "星" * maximum + " "
-    assert getattr(EquipmentCreate.model_validate(data), key) == "星" * maximum
-    data[key] = "星" * (maximum + 1)
+@pytest.mark.parametrize(
+    ("profile_field_name", "maximum_character_count"),
+    [("name", 128), ("product_name", 256), ("notes", 2000)],
+)
+def test_normalize_before_counting_code_points(
+    profile_field_name,
+    maximum_character_count,
+):
+    profile_request_payload = {
+        "equipment_type": "camera",
+        "name": "X",
+        "product_name": "Y",
+    }
+    profile_request_payload[profile_field_name] = (
+        " " + "星" * maximum_character_count + " "
+    )
+    assert getattr(
+        EquipmentCreate.model_validate(profile_request_payload),
+        profile_field_name,
+    ) == "星" * maximum_character_count
+    profile_request_payload[profile_field_name] = "星" * (
+        maximum_character_count + 1
+    )
     with pytest.raises(ValidationError):
-        EquipmentCreate.model_validate(data)
+        EquipmentCreate.model_validate(profile_request_payload)
 
 
 def test_display_fields_keep_internal_spacing_and_notes_allow_lines():
-    item = EquipmentCreate(equipment_type="filter", name=" Ha  1 ", product_name=" A ", notes=" a\nb ")
-    assert (item.name, item.product_name, item.notes) == ("Ha  1", "A", "a\nb")
-    for field in ("name", "product_name"):
-        for text in (" ", "a\nb", "a\rb", "a\u2028b"):
+    created_equipment_profile = EquipmentCreate(
+        equipment_type="filter",
+        name=" Ha  1 ",
+        product_name=" A ",
+        notes=" a\nb ",
+    )
+    assert (
+        created_equipment_profile.name,
+        created_equipment_profile.product_name,
+        created_equipment_profile.notes,
+    ) == ("Ha  1", "A", "a\nb")
+    for profile_field_name in ("name", "product_name"):
+        for invalid_profile_text in (" ", "a\nb", "a\rb", "a\u2028b"):
             with pytest.raises(ValidationError):
-                EquipmentCreate.model_validate({**item.model_dump(), field: text})
+                EquipmentCreate.model_validate(
+                    {
+                        **created_equipment_profile.model_dump(),
+                        profile_field_name: invalid_profile_text,
+                    }
+                )
 
 
-@pytest.mark.parametrize("query", [EquipmentListQuery, SetupListQuery, EquipmentUsageQuery, SetupUsageQuery])
-def test_http_limit_is_a_decimal_string(query):
-    def parse(limit):
+@pytest.mark.parametrize(
+    "query_request_model",
+    [
+        EquipmentListQueryModel,
+        SetupListQueryModel,
+        EquipmentUsageQueryModel,
+        SetupUsageQueryModel,
+    ],
+)
+def test_http_limit_requires_canonical_decimal_text(query_request_model):
+    def parse_limit_value(declared_limit_value):
+        """Parse one query-string limit value through the HTTP schema."""
         return (
-            RequestData({}, (("limit", limit),), b"")
-            .parse(path_model=None, query_model=query, body_model=None, required=False, agent=False)
-            .query
+            HttpRequestData({}, (("limit", declared_limit_value),), b"")
+            .parse_request_input(
+                path_input_model=None,
+                query_input_model=query_request_model,
+                body_input_model=None,
+                is_body_required=False,
+            )
+            .validated_query_input
         )
 
-    assert parse("1").limit == 1
-    if query is not EquipmentListQuery:
+    assert parse_limit_value("1").limit == 1
+    if query_request_model is not EquipmentListQueryModel:
         with pytest.raises(AstroPhotoError):
-            parse("1.0")
+            parse_limit_value("1.0")
         return
-    assert parse("200").limit == 200
-    for value in ("", " 1", "+1", "1.0", "1e2", "１", "0", "201"):
+    assert parse_limit_value("200").limit == 200
+    for invalid_limit_text in ("", " 1", "+1", "1.0", "1e2", "１", "0", "201"):
         with pytest.raises(AstroPhotoError):
-            parse(value)
+            parse_limit_value(invalid_limit_text)
 
 
 def test_list_and_usage_filters_are_distinct():
     assert EquipmentListInput().model_dump() == {"limit": 50, "q": "", "sort": "created", "direction": "desc", "status": "active"}
     assert SetupListInput(q="  %_  ", status="all", sort="name", direction="asc").q == "%_"
     assert EquipmentUsageInput(relation="equipment_setup").relation == "equipment_setup"
-    for model, data in (
+    for query_schema_model, invalid_query_payload in (
         (EquipmentListInput, {"q": "cam", "exact_name": "Main"}),
         (EquipmentListInput, {"status": "archived"}),
         (EquipmentListInput, {"type": "camera,other"}),
@@ -66,21 +118,30 @@ def test_list_and_usage_filters_are_distinct():
         (EquipmentUsageInput, {"relation": "asset"}),
     ):
         with pytest.raises(ValidationError):
-            model.model_validate(data)
+            query_schema_model.model_validate(invalid_query_payload)
 
 
 @pytest.mark.parametrize(
-    "data", [{"after": ""}, {"after": " "}, {"after": None}, {"limit": True}, {"limit": "1"}, {"limit": 0}, {"limit": 201}]
+    "invalid_page_payload",
+    [
+        {"after": ""},
+        {"after": " "},
+        {"after": None},
+        {"limit": True},
+        {"limit": "1"},
+        {"limit": 0},
+        {"limit": 201},
+    ],
 )
-def test_native_page_input_is_strict(data):
+def test_native_page_input_is_strict(invalid_page_payload):
     with pytest.raises(ValidationError):
-        EquipmentListInput.model_validate(data)
+        EquipmentListInput.model_validate(invalid_page_payload)
 
 
 def test_empty_pages_still_require_counts_and_cursor():
     assert UsagePage(counts={}, items=[], next_cursor=None).model_dump() == {"counts": {}, "items": [], "next_cursor": None}
     assert UsagePage(counts={"asset": 0}, items=[], next_cursor=None).counts == {"asset": 0}
-    for model, data in (
+    for page_schema_model, invalid_page_payload in (
         (UsagePage, {"counts": {"equipment_setup": -1}, "items": [], "next_cursor": None}),
         (UsagePage, {"counts": {"unknown": 0}, "items": [], "next_cursor": None}),
         (EquipmentPage, {"items": [], "next_cursor": None}),
@@ -88,21 +149,29 @@ def test_empty_pages_still_require_counts_and_cursor():
         (EquipmentPage, {"items": [], "total": -1, "next_cursor": None}),
     ):
         with pytest.raises(ValidationError):
-            model.model_validate(data)
+            page_schema_model.model_validate(invalid_page_payload)
 
 
-@pytest.mark.parametrize("version", [0, -1, True, "1", 1.0, None])
-def test_version_is_a_positive_integer(version):
+@pytest.mark.parametrize("invalid_version_value", [0, -1, True, "1", 1.0, None])
+def test_version_rejects_non_positive_non_integer_values(invalid_version_value):
     with pytest.raises(ValidationError):
-        DeleteInput(expected_version=version, confirmation="opaque")
+        DeleteInput(
+            expected_version=invalid_version_value,
+            confirmation="opaque",
+        )
 
 
 def test_delete_requires_confirmation_and_consistent_impact():
     assert DeleteInput(expected_version=1, confirmation="opaque").confirmation == "opaque"
-    for extra in ({}, {"token": "old"}, {"confirmation": " "}, {"confirmation": None}):
+    for invalid_delete_extra_fields in (
+        {},
+        {"token": "old"},
+        {"confirmation": " "},
+        {"confirmation": None},
+    ):
         with pytest.raises(ValidationError):
-            DeleteInput(expected_version=1, **extra)
-    for fields in (
+            DeleteInput(expected_version=1, **invalid_delete_extra_fields)
+    for invalid_impact_fields in (
         {"allowed": True, "blockers": []},
         {"allowed": True, "blockers": ["capture_history"], "confirmation": "opaque"},
         {"allowed": False, "blockers": []},
@@ -110,4 +179,9 @@ def test_delete_requires_confirmation_and_consistent_impact():
         {"allowed": False, "blockers": ["capture_history"], "confirmation": None},
     ):
         with pytest.raises(ValidationError):
-            DeletionImpact(id=ID, row_version=1, counts={}, **fields)
+            DeletionImpact(
+                id=RESOURCE_IDENTIFIER_VALUE,
+                row_version=1,
+                counts={},
+                **invalid_impact_fields,
+            )

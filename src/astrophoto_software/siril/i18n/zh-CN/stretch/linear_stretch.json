@@ -1,0 +1,34 @@
+{
+  "title": "线性拉伸",
+  "description": "使用 Siril 从新的黑点对 FITS 图像进行线性拉伸。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "blackpoint": {
+      "label": "黑点",
+      "summary": "线性拉伸使用的新黑点。",
+      "description": "线性拉伸使用的新黑点。"
+    },
+    "saturation": {
+      "label": "拉伸饱和度",
+      "summary": "将线性拉伸应用于三通道 RGB 图像的饱和度通道。",
+      "description": "将线性拉伸应用于三通道 RGB 图像的饱和度通道。"
+    },
+    "clipmode": {
+      "label": "高光处理",
+      "summary": "如何处理超出显示范围的彩色像素值。",
+      "description": "如何处理超出显示范围的彩色像素值。",
+      "options": {
+        "rgbblend": "RGB 混合",
+        "clip": "截断",
+        "rescale": "重缩放",
+        "globalrescale": "全局重缩放"
+      }
+    }
+  },
+  "category": "拉伸"
+}

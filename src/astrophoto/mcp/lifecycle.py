@@ -1,8 +1,11 @@
 """Each application owns one listener task on its host event loop."""
 
+from __future__ import annotations
+
 import asyncio
 import errno
 import socket
+import sys
 from collections.abc import Callable, Mapping
 from contextvars import Context
 from typing import TYPE_CHECKING
@@ -15,151 +18,214 @@ from ..core.logging import write_fallback_message
 from ..schemas.status import ListenerConfigField, ListenerError, McpDetails, McpStatus
 
 if TYPE_CHECKING:
-    from .discovery import Catalog
-    from .server import EmbeddedServer
+    from .discovery import PublicOperationCatalog
+    from .server import EmbeddedMcpServer
 
 
-def _build_listener():
+def load_server_module():
+    """Import the embedded MCP server module lazily."""
     from . import server
 
     return server
 
 
-class Listener:
+def configure_listener_socket(mcp_listener_socket: socket.socket) -> None:
+    """Apply platform-specific exclusive binding to an MCP listener socket.
+
+    Args:
+        mcp_listener_socket: Unbound TCP socket used for the MCP listener.
+    """
+    if sys.platform == "win32":
+        mcp_listener_socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+
+
+class McpListenerController:
+    """Own one MCP listener task and its configuration snapshot."""
+
     def __init__(
         self,
         *,
-        trusted_local: bool,
-        port: int | None = None,
-        reserved_port: int | None = None,
-        catalog_factory: Callable[[], "Catalog"] | None = None,
+        is_trusted_local: bool,
+        configured_listener_port: int | None = None,
+        reserved_listener_port: int | None = None,
+        operation_catalog_factory: Callable[[], PublicOperationCatalog] | None = None,
     ) -> None:
-        self.on_activity: Callable[[], None] | None = None
-        self._catalog_factory = catalog_factory
-        self._trusted = trusted_local
-        self._reserved_port = reserved_port
-        self._invalid_fields: list[ListenerConfigField] = []
+        """Initialize listener state from the runtime configuration.
+
+        Args:
+            is_trusted_local: Whether the host deployment is trusted and local.
+            configured_listener_port: Optional explicit listener port override.
+            reserved_listener_port: Optional port already reserved by the host.
+            operation_catalog_factory: Optional operation catalog factory for startup.
+        """
+        self.on_activity_callback: Callable[[], None] | None = None
+        self._operation_catalog_factory = operation_catalog_factory
+        self._is_trusted_local = is_trusted_local
+        self._reserved_listener_port = reserved_listener_port
+        self._invalid_config_fields: list[ListenerConfigField] = []
         try:
-            self._settings = load_mcp_settings() if port is None else load_mcp_settings(port)
-        except StartupConfigurationError as exc:
-            self._settings = None
-            fields = (exc.details or {}).get("fields")
-            if isinstance(fields, Mapping):
-                allowed: tuple[ListenerConfigField, ...] = ("port", "graceful_shutdown_seconds")
-                self._invalid_fields = [name for name in allowed if name in fields]
-        self._task: asyncio.Task[None] | None = None
-        self._server: EmbeddedServer | None = None
-        self._closing = False
-        self._state = McpStatus(status="stopped")
-        self._ready = asyncio.Event()
+            self._mcp_runtime_settings = (
+                load_mcp_settings() if configured_listener_port is None else load_mcp_settings(configured_listener_port)
+            )
+        except StartupConfigurationError as startup_configuration_error:
+            self._mcp_runtime_settings = None
+            validation_error_fields = (startup_configuration_error.details or {}).get("fields")
+            if isinstance(validation_error_fields, Mapping):
+                allowed_config_fields: tuple[ListenerConfigField, ...] = (
+                    "port",
+                    "graceful_shutdown_seconds",
+                )
+                self._invalid_config_fields = [
+                    config_field_name for config_field_name in allowed_config_fields if config_field_name in validation_error_fields
+                ]
+        self._listener_runtime_task: asyncio.Task[None] | None = None
+        self._embedded_mcp_server: EmbeddedMcpServer | None = None
+        self._is_listener_closing = False
+        self._current_listener_status = McpStatus(status="stopped")
+        self._listener_ready_event = asyncio.Event()
 
-    def summary(self) -> McpStatus:
-        return self._state
+    def read_listener_summary(self) -> McpStatus:
+        """Return the latest listener status snapshot."""
+        return self._current_listener_status
 
-    def details(self) -> McpDetails:
-        state = self._state
-        server = self._server
-        config = self._settings
-        error = None
-        if state.reason_code == "invalid_config" and self._invalid_fields:
-            error = ListenerError(code="INVALID_CONFIG", fields=self._invalid_fields)
-        elif state.reason_code:
-            code = state.reason_code.upper()
-            error = ListenerError(code=code, port=config.port) if config else ListenerError(code=code)
+    def read_listener_details(self) -> McpDetails:
+        """Return public listener details including recent client activity."""
+        current_listener_status = self._current_listener_status
+        embedded_mcp_server = self._embedded_mcp_server
+        runtime_mcp_settings = self._mcp_runtime_settings
+        listener_error_payload = None
+        if current_listener_status.reason_code == "invalid_config" and self._invalid_config_fields:
+            listener_error_payload = ListenerError(
+                code="INVALID_CONFIG",
+                fields=self._invalid_config_fields,
+            )
+        elif current_listener_status.reason_code:
+            listener_error_code = current_listener_status.reason_code.upper()
+            listener_error_payload = (
+                ListenerError(code=listener_error_code, port=runtime_mcp_settings.port)
+                if runtime_mcp_settings
+                else ListenerError(code=listener_error_code)
+            )
         return McpDetails(
-            status=state.status,
+            status=current_listener_status.status,
             transport="streamable_http",
-            url=config.mcp_listener_url if config and state.status == "running" else None,
-            recent_clients=server.activities.snapshot() if state.status == "running" and server is not None else [],
-            error=error,
+            url=(runtime_mcp_settings.mcp_listener_url if runtime_mcp_settings and current_listener_status.status == "running" else None),
+            recent_clients=(
+                embedded_mcp_server.client_activity_registry.read_activity_snapshot()
+                if current_listener_status.status == "running" and embedded_mcp_server is not None
+                else []
+            ),
+            error=listener_error_payload,
         )
 
-    def start(self) -> None:
-        if self._closing or (self._task and not self._task.done()):
+    def start_listener_task(self) -> None:
+        """Start one listener task when none is active."""
+        if self._is_listener_closing or (self._listener_runtime_task and not self._listener_runtime_task.done()):
             return
-        self._state = McpStatus(status="starting")
-        self._ready = asyncio.Event()
+        self._current_listener_status = McpStatus(status="starting")
+        self._listener_ready_event = asyncio.Event()
         # The listener outlives the HTTP retry request and its trace context.
-        self._task = asyncio.create_task(self._serve(), name="astrophoto.mcp", context=Context())
+        self._listener_runtime_task = asyncio.create_task(
+            self.run_listener_lifetime(),
+            name="astrophoto.mcp",
+            context=Context(),
+        )
 
-    async def retry(self) -> None:
-        if self._closing:
+    async def retry_listener_startup(self) -> None:
+        """Start the listener if needed and wait for this attempt to settle."""
+        if self._is_listener_closing:
             return
-        self.start()
-        await self._ready.wait()
+        self.start_listener_task()
+        await self._listener_ready_event.wait()
 
-    def _running(self) -> None:
-        if not self._closing:
-            self._state = McpStatus(status="running")
-            self._ready.set()
+    def _mark_listener_running(self) -> None:
+        """Publish the running status after successful startup."""
+        if not self._is_listener_closing:
+            self._current_listener_status = McpStatus(status="running")
+            self._listener_ready_event.set()
 
-    async def _serve(self) -> None:
-        reason = "startup_failed"
+    async def run_listener_lifetime(self) -> None:
+        """Bind, serve and release one listener lifetime."""
+        listener_failure_reason = "startup_failed"
         try:
-            if not self._trusted:
-                reason = "untrusted_deployment"
+            if not self._is_trusted_local:
+                listener_failure_reason = "untrusted_deployment"
                 return
-            if self._settings is None:
-                reason = "invalid_config"
+            if self._mcp_runtime_settings is None:
+                listener_failure_reason = "invalid_config"
                 return
-            if self._settings.port == self._reserved_port:
-                reason = "port_in_use"
+            if self._mcp_runtime_settings.port == self._reserved_listener_port:
+                listener_failure_reason = "port_in_use"
                 return
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as bound_listener_socket:
+                configure_listener_socket(bound_listener_socket)
                 try:
-                    sock.bind((DEFAULT_MCP_HOST, self._settings.port))
-                except OSError as exc:
-                    if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in (10048, 10013):
-                        reason = "port_in_use"
+                    bound_listener_socket.bind((DEFAULT_MCP_HOST, self._mcp_runtime_settings.port))
+                except OSError as socket_bind_error:
+                    if socket_bind_error.errno == errno.EADDRINUSE or getattr(socket_bind_error, "winerror", None) in (10048, 10013):
+                        listener_failure_reason = "port_in_use"
                         return
                     raise
-                sock.setblocking(False)
-                module = await asyncio.to_thread(_build_listener)
-                catalog = (
-                    await run_blocking_work(self._catalog_factory, worker_event_source="mcp") if self._catalog_factory is not None else None
+                bound_listener_socket.setblocking(False)
+                mcp_server_module = await asyncio.to_thread(load_server_module)
+                declared_operation_catalog = (
+                    await run_blocking_work(
+                        self._operation_catalog_factory,
+                        worker_event_source="mcp",
+                    )
+                    if self._operation_catalog_factory is not None
+                    else None
                 )
-                if self._closing:
+                if self._is_listener_closing:
                     return
                 try:
-                    server, lifespan = module.build(self._settings, self._running, catalog)
-                except module.GuideInvalid:
-                    reason = "guide_invalid"
+                    embedded_mcp_server, sdk_lifespan_context = mcp_server_module.build_listener_runtime(
+                        self._mcp_runtime_settings,
+                        self._mark_listener_running,
+                        declared_operation_catalog,
+                    )
+                except mcp_server_module.BundledGuideInvalidError:
+                    listener_failure_reason = "guide_invalid"
                     return
-                server.activities.notify = self.on_activity
-                self._server = server
-                async with lifespan:
-                    if self._closing:
+                embedded_mcp_server.client_activity_registry.activity_notify_callback = self.on_activity_callback
+                self._embedded_mcp_server = embedded_mcp_server
+                async with sdk_lifespan_context:
+                    if self._is_listener_closing:
                         return
                     try:
-                        await server.serve(sockets=[sock])
-                    except SystemExit as exc:
+                        await embedded_mcp_server.serve(sockets=[bound_listener_socket])
+                    except SystemExit as system_exit_error:
                         # Uvicorn uses sys.exit on startup failure. Never exit the host.
-                        raise RuntimeError("Listener startup failed") from exc
-        except Exception as exc:
-            write_fallback_message(f"stage=mcp_listener exception={type(exc).__name__}")
+                        raise RuntimeError("Listener startup failed") from system_exit_error
+        except Exception as listener_failure_error:
+            write_fallback_message(f"stage=mcp_listener exception={type(listener_failure_error).__name__}")
         finally:
-            self._server = None
-            if not self._closing:
-                if self._state.status == "running":
-                    reason = "listener_exited"
-                self._state = McpStatus(status="failed", reason_code=reason)
-            self._ready.set()
+            self._embedded_mcp_server = None
+            if not self._is_listener_closing:
+                if self._current_listener_status.status == "running":
+                    listener_failure_reason = "listener_exited"
+                self._current_listener_status = McpStatus(
+                    status="failed",
+                    reason_code=listener_failure_reason,
+                )
+            self._listener_ready_event.set()
 
-    def stop_accepting(self) -> None:
-        if self._closing:
+    def stop_listener_admission(self) -> None:
+        """Stop admitting new listener work while closing active resources."""
+        if self._is_listener_closing:
             return
-        self._closing = True
-        starting = self._state.status == "starting"
-        self._state = McpStatus(status="stopping")
-        self._ready.set()
-        if self._server:
-            self._server.stop_accepting()
-        if starting and self._task:
-            self._task.cancel()
+        self._is_listener_closing = True
+        is_listener_starting = self._current_listener_status.status == "starting"
+        self._current_listener_status = McpStatus(status="stopping")
+        self._listener_ready_event.set()
+        if self._embedded_mcp_server:
+            self._embedded_mcp_server.stop_accepting_requests()
+        if is_listener_starting and self._listener_runtime_task:
+            self._listener_runtime_task.cancel()
 
-    async def close(self) -> None:
-        self.stop_accepting()
-        if self._task:
-            await asyncio.shield(asyncio.gather(self._task, return_exceptions=True))
-        self._state = McpStatus(status="stopped")
+    async def close_listener_controller(self) -> None:
+        """Stop admission and await release of the owned listener task."""
+        self.stop_listener_admission()
+        if self._listener_runtime_task:
+            await asyncio.shield(asyncio.gather(self._listener_runtime_task, return_exceptions=True))
+        self._current_listener_status = McpStatus(status="stopped")

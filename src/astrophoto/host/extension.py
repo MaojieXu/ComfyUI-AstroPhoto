@@ -7,113 +7,205 @@ from typing import cast
 
 from aiohttp import web
 
-from ..api.middleware.security import trusted_deployment
-from ..api.registry import build_routes
-from ..api.router import Route, register_routes
-from ..app import Application
+from ..api.middleware.security import is_trusted_local_deployment
+from ..api.registry import build_http_routes
+from ..api.router import HttpRouteDefinition, register_http_routes
+from ..app import AstroPhotoApplication
 from ..core.config import load_runtime_settings
 from ..core.constants import DEFAULT_MCP_HOST
 from ..database.connection.transactions import DatabaseTransactionManager
-from ..mcp.discovery import Catalog
-from ..mcp.lifecycle import Listener
+from ..mcp.discovery import PublicOperationCatalog
+from ..mcp.lifecycle import McpListenerController
 from ..services.environment.service import EnvironmentSettingsService
 from ..services.workflow import WorkflowClientRouterService
 from ..storage.library.layout import LibraryStorageLayout
-from .events import publish_activity, publish_change, publish_software
+from .events import publish_mcp_activity, publish_resource_change, publish_software_change
 
-_APPLICATION = web.AppKey("astrophoto.application", Application)
+_HOST_APPLICATION_KEY = web.AppKey("astrophoto.application", AstroPhotoApplication)
 
 
-async def _lifetime(host: web.Application) -> AsyncIterator[None]:
-    application = host[_APPLICATION]
+async def _run_application_lifetime(host_application_instance: web.Application) -> AsyncIterator[None]:
+    """Start and close the bound application around the host lifetime.
+
+    Args:
+        host_application_instance: aiohttp host application owning the extension.
+
+    Yields:
+        Once after the bound application has opened and before it closes.
+    """
+    bound_application_instance = host_application_instance[_HOST_APPLICATION_KEY]
     try:
-        await application.start()
+        await bound_application_instance.start_application_lifecycle()
         yield
     finally:
-        await application.close()
+        await bound_application_instance.close_application_lifecycle()
 
 
-async def _shutdown(host: web.Application) -> None:
-    host[_APPLICATION].stop_accepting()
+async def _stop_application_requests(host_application_instance: web.Application) -> None:
+    """Stop admitting new requests when the host begins shutdown."""
+    host_application_instance[_HOST_APPLICATION_KEY].stop_accepting_application_requests()
 
 
-def install(host: web.Application, table: web.RouteTableDef, application: Application[object], routes: Sequence[Route] = ()) -> None:
-    previous = host.get(_APPLICATION)
-    if previous is not None and previous is not application:
+def install_host_extension(
+    host_application_instance: web.Application,
+    host_route_table: web.RouteTableDef,
+    bound_application_instance: AstroPhotoApplication[object],
+    custom_route_entries: Sequence[HttpRouteDefinition] = (),
+) -> None:
+    """Install one application on a host before the host route table freezes.
+
+    Args:
+        host_application_instance: aiohttp host application receiving the extension.
+        host_route_table: Host route table receiving the AstroPhoto routes.
+        bound_application_instance: Application to bind to the host.
+        custom_route_entries: Additional route declarations registered with the extension.
+    """
+    previous_application_instance = host_application_instance.get(_HOST_APPLICATION_KEY)
+    if previous_application_instance is not None and previous_application_instance is not bound_application_instance:
         raise RuntimeError("Another application owns this host")
-    if host.frozen or host.on_startup.frozen or host.on_shutdown.frozen or host.cleanup_ctx.frozen:
+    if (
+        host_application_instance.frozen
+        or host_application_instance.on_startup.frozen
+        or host_application_instance.on_shutdown.frozen
+        or host_application_instance.cleanup_ctx.frozen
+    ):
         raise RuntimeError("Host registration has closed")
-    if register_routes(table, application.runtime, routes) is not application.runtime:
+    if (
+        register_http_routes(
+            host_route_table,
+            bound_application_instance.application_runtime_context,
+            custom_route_entries,
+        )
+        is not bound_application_instance.application_runtime_context
+    ):
         raise RuntimeError("Another application owns these routes")
-    if previous is None:
-        host[_APPLICATION] = application
-        host.cleanup_ctx.append(_lifetime)
-        host.on_shutdown.append(_shutdown)
+    if previous_application_instance is None:
+        host_application_instance[_HOST_APPLICATION_KEY] = bound_application_instance
+        host_application_instance.cleanup_ctx.append(_run_application_lifetime)
+        host_application_instance.on_shutdown.append(_stop_application_requests)
 
 
-def _production_catalog(app: Application[object]) -> Catalog:
-    """Defer catalog imports to isolate listener failures from HTTP startup."""
-    from ..mcp.registry import build_catalog
+def _build_production_catalog(bound_application_instance: AstroPhotoApplication[object]) -> PublicOperationCatalog:
+    """Defer catalog imports to isolate listener failures from HTTP startup.
+
+    Args:
+        bound_application_instance: Application supplying registered domain services.
+
+    Returns:
+        Public operation catalog built from the production service bindings.
+    """
+    from ..mcp.registry import build_operation_catalog
     from ..services import LibraryServiceRegistry
 
-    return build_catalog(cast(Application[LibraryServiceRegistry], app))
+    return build_operation_catalog(cast(AstroPhotoApplication[LibraryServiceRegistry], bound_application_instance))
 
 
-def _is_image_demo(home: Path) -> bool:
-    """Select only the isolated development copy, never a redirected directory."""
-    root = Path(__file__).resolve().parents[3]
-    expected = root / ".artifact/image-demo/.astrophoto"
-    if home != expected or not (root / "src/astrophoto_software/image_demo.py").is_file():
+def _is_dedicated_image_demo_home(configured_data_home_path: Path) -> bool:
+    """Select only the isolated development copy, never a redirected directory.
+
+    Args:
+        configured_data_home_path: Candidate data root for the native IMAGE demo.
+
+    Returns:
+        True only for the dedicated physical development data directory.
+    """
+    repository_root_directory = Path(__file__).resolve().parents[3]
+    expected_demo_data_home = repository_root_directory / ".artifact/image-demo/.astrophoto"
+    if (
+        configured_data_home_path != expected_demo_data_home
+        or not (repository_root_directory / "src/astrophoto_software/image_demo.py").is_file()
+    ):
         return False
-    if expected.resolve() != expected:
+    if expected_demo_data_home.resolve() != expected_demo_data_home:
         raise ValueError("Image demo requires a dedicated physical data directory")
     return True
 
 
-def load_extension(
+def load_host_extension(
     *,
-    services: Callable[[DatabaseTransactionManager, LibraryStorageLayout], object] | None = None,
-    listener_factory: Callable[..., Listener] | None = Listener,
-    routes: Sequence[Route] = (),
-    catalog: Callable[[Application[object]], Catalog] = _production_catalog,
-) -> Application[object]:
-    """Load one configuration snapshot before registering services and routes."""
+    library_services_factory: Callable[[DatabaseTransactionManager, LibraryStorageLayout], object] | None = None,
+    mcp_listener_factory: Callable[..., McpListenerController] | None = McpListenerController,
+    configured_route_entries: Sequence[HttpRouteDefinition] = (),
+    extension_catalog_factory: Callable[[AstroPhotoApplication[object]], PublicOperationCatalog] = _build_production_catalog,
+) -> AstroPhotoApplication[object]:
+    """Load one configuration snapshot before registering services and routes.
+
+    Repeated calls return the application already installed on the host, so the
+    first assembly and its injected dependencies remain effective.
+
+    Args:
+        library_services_factory: Optional production service factory for the application.
+        mcp_listener_factory: Optional MCP listener factory applied during first assembly.
+        configured_route_entries: Additional route declarations installed with the host extension.
+        extension_catalog_factory: Public catalog factory bound to the application on first assembly.
+
+    Returns:
+        The application instance bound to the current PromptServer host.
+    """
     from comfy.cli_args import args
     from server import PromptServer
 
-    server: PromptServer = PromptServer.instance
-    existing = server.app.get(_APPLICATION)
-    if existing is not None:
-        return cast(Application[object], existing)
-    trusted = trusted_deployment(args.listen, multi_user=args.multi_user, enable_cors_header=args.enable_cors_header)
-    environment = EnvironmentSettingsService(args.port) if services is None else None
-    settings = environment.runtime_settings_manager.get_runtime_settings() if environment else load_runtime_settings()
-    application = Application(
-        settings,
-        image_demo=_is_image_demo(settings.data_home),
-        environment=environment,
-        trusted_local=trusted,
-        services=services,
-        publish_change=partial(publish_change, server.send_sync),
+    prompt_server_instance: PromptServer = PromptServer.instance
+    existing_application_instance = prompt_server_instance.app.get(_HOST_APPLICATION_KEY)
+    if existing_application_instance is not None:
+        return cast(AstroPhotoApplication[object], existing_application_instance)
+    is_trusted_deployment = is_trusted_local_deployment(
+        args.listen,
+        is_multi_user_deployment=args.multi_user,
+        configured_cors_header=args.enable_cors_header,
+    )
+    environment_settings_service = EnvironmentSettingsService(args.port) if library_services_factory is None else None
+    runtime_application_settings = (
+        environment_settings_service.runtime_settings_manager.get_runtime_settings()
+        if environment_settings_service
+        else load_runtime_settings()
+    )
+    host_application_instance = AstroPhotoApplication(
+        runtime_application_settings,
+        is_image_demo_enabled=_is_dedicated_image_demo_home(runtime_application_settings.data_home),
+        environment_settings_service=environment_settings_service,
+        is_trusted_local_host=is_trusted_deployment,
+        library_services_factory=library_services_factory,
+        change_publication_callback=partial(publish_resource_change, prompt_server_instance.send_sync),
     )
 
-    application.software.software_change_listener = partial(publish_software, server.send_sync, application.runtime.runtime_id)
-    if listener_factory:
-        if trusted and services is None:
-            application.workflow = WorkflowClientRouterService(server.send_sync, lambda sid: sid in server.sockets)
+    host_application_instance.software_registry_service.software_change_listener = partial(
+        publish_software_change,
+        prompt_server_instance.send_sync,
+        host_application_instance.application_runtime_context.application_runtime_identifier,
+    )
+    if mcp_listener_factory:
+        if is_trusted_deployment and library_services_factory is None:
+            host_application_instance.workflow_router_service = WorkflowClientRouterService(
+                prompt_server_instance.send_sync,
+                lambda client_socket_identifier: client_socket_identifier in prompt_server_instance.sockets,
+            )
         # aiohttp runs startup callbacks before TCPSite binds the host socket.
-        addresses = {address.strip().lower() for address in args.listen.split(",")}
-        reserved_port = args.port if addresses.intersection({DEFAULT_MCP_HOST, "localhost"}) else None
-        application.listener = listener_factory(
-            trusted_local=trusted,
-            catalog_factory=partial(catalog, application),
-            reserved_port=reserved_port,
+        listen_address_values = {listen_address_text.strip().lower() for listen_address_text in args.listen.split(",")}
+        reserved_listener_port = args.port if listen_address_values.intersection({DEFAULT_MCP_HOST, "localhost"}) else None
+        host_application_instance.mcp_listener_controller = mcp_listener_factory(
+            is_trusted_local=is_trusted_deployment,
+            operation_catalog_factory=partial(extension_catalog_factory, host_application_instance),
+            reserved_listener_port=reserved_listener_port,
             **(
-                {"port": environment.runtime_settings_manager.startup_preference_values.mcp_port}
-                if environment and "mcp_port" not in environment.runtime_settings_manager.external_process_overrides
+                {"configured_listener_port": (environment_settings_service.runtime_settings_manager.startup_preference_values.mcp_port)}
+                if environment_settings_service
+                and "mcp_port" not in environment_settings_service.runtime_settings_manager.external_process_overrides
                 else {}
             ),
         )
-        application.listener.on_activity = partial(publish_activity, server.send_sync, application.runtime.runtime_id)
-    install(server.app, server.routes, application, build_routes(application, extra=routes))
-    return application
+        host_application_instance.mcp_listener_controller.on_activity_callback = partial(
+            publish_mcp_activity,
+            prompt_server_instance.send_sync,
+            host_application_instance.application_runtime_context.application_runtime_identifier,
+        )
+    install_host_extension(
+        prompt_server_instance.app,
+        prompt_server_instance.routes,
+        host_application_instance,
+        build_http_routes(
+            host_application_instance,
+            extra_route_definitions=configured_route_entries,
+        ),
+    )
+    return host_application_instance

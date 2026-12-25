@@ -28,7 +28,7 @@ from astrophoto.database.models import (
     ManagedFileRecord,
     MediaAssetRecord,
 )
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 from astrophoto.schemas.assets import (
     AssetQuery,
     AssetStatisticsQuery,
@@ -54,7 +54,7 @@ def _open_scenario_profiler_span(benchmark_trial_context):
     """
     if benchmark_trial_context.profiler is None:
         return nullcontext()
-    return benchmark_trial_context.profiler.span("scenario.total", category="scenario")
+    return benchmark_trial_context.profiler.span("scenario.total", declared_span_category="scenario")
 
 
 def _create_benchmark_database(
@@ -87,7 +87,7 @@ def _build_equipment_record(equipment_record_index: int) -> EquipmentProfileReco
     equipment_profile_name = f"Transaction Device {equipment_record_index:05d}"
     return EquipmentProfileRecord(
         equipment_profile_name=equipment_profile_name,
-        equipment_name_key=name_key(equipment_profile_name),
+        equipment_name_key=normalize_search_name_key(equipment_profile_name),
         equipment_profile_equipment_type="camera",
         equipment_profile_product_name="ASI 2600",
         equipment_profile_status="active",
@@ -166,8 +166,8 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                     benchmark_trial_context = benchmark_scenario_context.trial(
                         transaction_case_label,
                         benchmark_trial_index,
-                        warmup=is_warmup_trial,
-                        load={"operation": transaction_case_label},
+                        is_declared_trial_warmup=is_warmup_trial,
+                        declared_trial_load={"operation": transaction_case_label},
                     )
                     measured_phase_timings: dict[str, float | int] = {}
                     benchmark_databases_by_slot: dict[str, BenchmarkDatabaseManager | None] = {"db": None}
@@ -255,9 +255,9 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                     try:
                         benchmark_trial_context.measure(
                             run_reopen_lifecycle_probe,
-                            validate=validate_reopen_lifecycle_probe,
-                            check="create, read, close and reopen preserve storage identity",
-                            metrics=measured_phase_timings,
+                            validate_record_value_callback=validate_reopen_lifecycle_probe,
+                            declared_check_record="create, read, close and reopen preserve storage identity",
+                            collected_metric_records=measured_phase_timings,
                         )
                     finally:
                         database_to_close = benchmark_databases_by_slot["db"]
@@ -306,9 +306,9 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                     benchmark_trial_context = benchmark_scenario_context.trial(
                         transaction_case_label,
                         benchmark_trial_index,
-                        warmup=is_warmup_trial,
-                        load={"operation": transaction_case_label, "rows": row_seed_count},
-                        database=benchmark_database_manager,
+                        is_declared_trial_warmup=is_warmup_trial,
+                        declared_trial_load={"operation": transaction_case_label, "rows": row_seed_count},
+                        declared_trial_database=benchmark_database_manager,
                     )
                     measured_phase_timings = {}
 
@@ -511,9 +511,9 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
 
                     benchmark_trial_context.measure(
                         run_transaction_probe,
-                        validate=validate_transaction_outcome,
-                        check=f"{transaction_case_label}: identity, rows and transaction outcome are correct",
-                        metrics=measured_phase_timings,
+                        validate_record_value_callback=validate_transaction_outcome,
+                        declared_check_record=f"{transaction_case_label}: identity, rows and transaction outcome are correct",
+                        collected_metric_records=measured_phase_timings,
                     )
                 finally:
                     try:
@@ -604,7 +604,7 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                     setup_profile_name = f"Setup {setup_record_index:05d}"
                     equipment_setup_record = EquipmentSetupRecord(
                         equipment_profile_name=setup_profile_name,
-                        equipment_name_key=name_key(setup_profile_name),
+                        equipment_name_key=normalize_search_name_key(setup_profile_name),
                         equipment_profile_status=("inactive" if setup_record_index % 5 == 4 else "active"),
                     )
                     database_write_transaction.database_write_session.add(equipment_setup_record)
@@ -729,9 +729,9 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                     benchmark_trial_context = benchmark_scenario_context.trial(
                         query_case_label,
                         benchmark_trial_index,
-                        warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
-                        load={"rows": row_seed_count},
-                        database=benchmark_database_manager,
+                        is_declared_trial_warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
+                        declared_trial_load={"rows": row_seed_count},
+                        declared_trial_database=benchmark_database_manager,
                     )
                     measured_trial_metrics: dict[str, int] = {}
 
@@ -760,14 +760,14 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
 
                     benchmark_trial_context.measure(
                         run_equipment_query,
-                        validate=lambda equipment_query_result, query_case_fingerprint=query_case_fingerprint, expected_query_fingerprint=expected_query_fingerprint: (
+                        validate_record_value_callback=lambda equipment_query_result, query_case_fingerprint=query_case_fingerprint, expected_query_fingerprint=expected_query_fingerprint: (
                             _verify_matching_values(
                                 query_case_fingerprint(equipment_query_result),
                                 expected_query_fingerprint,
                             )
                         ),
-                        check=f"{query_case_label}: count, identity and ordering match baseline",
-                        metrics=measured_trial_metrics,
+                        declared_check_record=f"{query_case_label}: count, identity and ordering match baseline",
+                        collected_metric_records=measured_trial_metrics,
                     )
         finally:
             benchmark_database_manager.close_benchmark_database()
@@ -917,7 +917,7 @@ def create_asset_library_fixture(
             asset_media_type=asset_media_type,
             media_asset_origin=("imported", "workflow", "library_copy")[asset_record_index % 3],
             media_asset_name=asset_display_name,
-            asset_name_key=name_key(asset_display_name),
+            asset_name_key=normalize_search_name_key(asset_display_name),
             media_asset_role=asset_role_value,
             asset_frame_type=asset_frame_type,
             is_asset_calibrated=(True, False, None)[asset_record_index % 3],
@@ -1286,9 +1286,9 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                     benchmark_trial_context = benchmark_scenario_context.trial(
                         query_case_label,
                         benchmark_trial_index,
-                        warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
-                        load={"rows": row_seed_count, "label": query_case_label},
-                        database=benchmark_database_manager,
+                        is_declared_trial_warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
+                        declared_trial_load={"rows": row_seed_count, "label": query_case_label},
+                        declared_trial_database=benchmark_database_manager,
                     )
                     measured_trial_metrics: dict[str, int] = {}
 
@@ -1315,14 +1315,14 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
 
                     benchmark_trial_context.measure(
                         run_library_query,
-                        validate=lambda asset_query_result, query_case_fingerprint=query_case_fingerprint, expected_query_fingerprint=expected_query_fingerprint: (
+                        validate_record_value_callback=lambda asset_query_result, query_case_fingerprint=query_case_fingerprint, expected_query_fingerprint=expected_query_fingerprint: (
                             _verify_matching_values(
                                 query_case_fingerprint(asset_query_result),
                                 expected_query_fingerprint,
                             )
                         ),
-                        check=f"{query_case_label}: counts, ordering, statistics and references match baseline",
-                        metrics=measured_trial_metrics,
+                        declared_check_record=f"{query_case_label}: counts, ordering, statistics and references match baseline",
+                        collected_metric_records=measured_trial_metrics,
                     )
         finally:
             benchmark_database_manager.close_benchmark_database()

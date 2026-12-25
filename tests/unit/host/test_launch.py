@@ -3,28 +3,37 @@
 import sys
 from pathlib import Path
 
-from tests.support.host import verify_lifecycle as launcher
+from tests.support.host import verify_lifecycle as host_lifecycle_verifier
 
 
 def test_isolated_data_uses_original_host_environment(tmp_path, monkeypatch):
-    monkeypatch.setattr(launcher, "E2E", tmp_path)
-    monkeypatch.setattr(launcher, "check_port", lambda: None)
+    monkeypatch.setattr(host_lifecycle_verifier, "E2E", tmp_path)
+    monkeypatch.setattr(host_lifecycle_verifier, "check_port", lambda: None)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "other"))
 
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", "invalid")
     monkeypatch.setenv("ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS", "invalid")
 
-    def capture(command, *, cwd, env, **kwargs):
-        venv = launcher.PROJECT.parents[1] / ".venv"
-        assert command[0] == venv / "Scripts/python.exe"
-        assert Path(env["VIRTUAL_ENV"]) == venv
-        assert "-I" in command
-        assert "ASTROPHOTO_MCP_PORT" not in env
-        assert "ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS" not in env
-        assert not (cwd / "deps").exists()
-        assert Path(env["ASTROPHOTO_DATA_HOME"]) == cwd.parent / ".astrophoto"
-        (cwd.parent / "status.json").write_text("{}", encoding="utf-8")
+    def capture_subprocess_call(child_process_command, **process_keyword_options):
+        """Capture one host subprocess launch without starting another process.
 
-    monkeypatch.setattr(launcher.subprocess, "run", capture)
-    launcher.verify("status")
+        Args:
+            child_process_command: Command argument list requested by the launcher.
+            process_keyword_options: Process options passed to subprocess.run.
+        """
+        working_directory_path = process_keyword_options["cwd"]
+        process_environment_variables = process_keyword_options["env"]
+        virtual_environment_path = host_lifecycle_verifier.PROJECT.parents[1] / ".venv"
+        assert child_process_command[0] == virtual_environment_path / "Scripts/python.exe"
+        assert Path(process_environment_variables["VIRTUAL_ENV"]) == virtual_environment_path
+        assert "-I" in child_process_command
+        assert "ASTROPHOTO_MCP_PORT" not in process_environment_variables
+        assert "ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS" not in process_environment_variables
+        assert not (working_directory_path / "deps").exists()
+        assert Path(process_environment_variables["ASTROPHOTO_DATA_HOME"]) == working_directory_path.parent / ".astrophoto"
+        status_file_path = working_directory_path.parent / "status.json"
+        status_file_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(host_lifecycle_verifier.subprocess, "run", capture_subprocess_call)
+        host_lifecycle_verifier.verify_host_lifecycle("status")

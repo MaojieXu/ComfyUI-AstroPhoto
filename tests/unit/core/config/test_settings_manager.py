@@ -95,13 +95,13 @@ def test_reset_preserves_software_and_external_port(tmp_path, monkeypatch):
     assert load_runtime_settings_manager(tmp_path).current_saved_environment == saved_environment_snapshot
 
 
-def test_notify_only_after_successful_budget_commit(tmp_path):
+def test_media_listener_runs_only_after_successful_budget_commit(tmp_path):
     """A rejected or failed patch must leave disk, listeners and memory alone."""
     runtime_settings_manager = load_runtime_settings_manager(tmp_path)
     runtime_settings_manager.ensure_runtime_document_files()
-    listener_notification_events = []
+    committed_revision_worker_pairs = []
     runtime_settings_manager.register_media_listener(
-        lambda effective_media_settings: listener_notification_events.append(
+        lambda effective_media_settings: committed_revision_worker_pairs.append(
             (
                 runtime_settings_manager.current_saved_environment.revision,
                 effective_media_settings.conversion_workers,
@@ -123,11 +123,11 @@ def test_notify_only_after_successful_budget_commit(tmp_path):
     assert (
         runtime_settings_manager.current_saved_environment.revision == 0
         and runtime_settings_manager.preference_document_path.read_bytes() == original_document_bytes
-        and not listener_notification_events
+        and not committed_revision_worker_pairs
     )
     runtime_settings_manager.update_preference_changes({"conversion_workers": 3}, 0)
     runtime_settings_manager.update_preference_changes({"hover_enabled": False}, 1)
-    assert listener_notification_events == [(1, 3)]
+    assert committed_revision_worker_pairs == [(1, 3)]
     assert runtime_settings_manager.get_runtime_settings().effective_media_settings.conversion_workers == 3
 
 
@@ -215,16 +215,16 @@ def test_failed_listener_keeps_commit_and_redacts_error(tmp_path, caplog):
     listener_error_marker_value = "private-listener-token"
     applied_worker_counts = []
 
-    def record_media_settings_listener_failure(_effective_media_settings):
+    def raise_media_listener_error(_effective_media_settings):
         """Simulate a failure containing private input."""
         raise RuntimeError(listener_error_marker_value)
 
-    def record_media_settings_listener(effective_media_settings):
+    def record_applied_worker_count(effective_media_settings):
         """Record delivery after the first listener fails."""
         applied_worker_counts.append(effective_media_settings.conversion_workers)
 
-    runtime_settings_manager.register_media_listener(record_media_settings_listener_failure)
-    runtime_settings_manager.register_media_listener(record_media_settings_listener)
+    runtime_settings_manager.register_media_listener(raise_media_listener_error)
+    runtime_settings_manager.register_media_listener(record_applied_worker_count)
     with caplog.at_level(logging.ERROR, logger="astrophoto.core.config.manager"):
         saved_environment_snapshot = runtime_settings_manager.update_preference_changes({"conversion_workers": 3}, 0)
 
@@ -237,5 +237,33 @@ def test_failed_listener_keeps_commit_and_redacts_error(tmp_path, caplog):
     ]
     assert len(captured_log_records) == 1
     assert captured_log_records[0].exc_info is None
-    assert "1" in captured_log_records[0].getMessage()
+    assert captured_log_records[0].getMessage() == "Media settings notification failed at revision 1"
     assert listener_error_marker_value not in caplog.text
+
+
+def test_saved_library_selection_does_not_move_configuration_files(tmp_path, monkeypatch):
+    monkeypatch.delenv("ASTROPHOTO_DATA_HOME", raising=False)
+    settings_root_directory = tmp_path / "settings"
+    selected_library_path = tmp_path / "images"
+    settings_root_directory.mkdir()
+    preference_document_path = settings_root_directory / "preferences.toml"
+    preference_document_path.write_text(f"[application]\ndata_home = '{selected_library_path}'\n", encoding="utf8")
+
+    runtime_settings_manager = load_runtime_settings_manager(settings_root_directory)
+    runtime_settings_manager.ensure_runtime_document_files()
+
+    assert runtime_settings_manager.get_runtime_settings().data_home == selected_library_path
+    assert runtime_settings_manager.preference_document_path == preference_document_path
+    assert (settings_root_directory / "system.toml").is_file()
+    assert not selected_library_path.exists()
+
+
+def test_invalid_port_override_never_replaces_saved_port(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASTROPHOTO_MCP_PORT", "invalid")
+    runtime_settings_manager = load_runtime_settings_manager(tmp_path)
+    runtime_settings_manager.ensure_runtime_document_files()
+
+    assert runtime_settings_manager.startup_preference_values.mcp_port == 0
+    assert runtime_settings_manager.build_preferences_schema()["mcp_port"]["readOnly"] is True
+    monkeypatch.delenv("ASTROPHOTO_MCP_PORT")
+    assert load_runtime_settings_manager(tmp_path).startup_preference_values.mcp_port == 8765

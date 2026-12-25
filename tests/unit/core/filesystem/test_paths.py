@@ -76,11 +76,17 @@ def test_validate_storage_filename_rejects_invalid_components(
         r"C:frame.fit",
     ],
 )
-def test_validate_storage_path_rejects_nonlocal_relative_paths(
+def test_storage_path_rejects_relative_roots_and_non_drive_prefixes(
     invalid_storage_path_value,
 ):
     with pytest.raises(ValueError):
         validate_storage_path(invalid_storage_path_value)
+
+
+def test_storage_filename_rejects_last_control_character_but_accepts_internal_space():
+    with pytest.raises(ValueError):
+        validate_storage_filename("a\x1fb.fit")
+    assert validate_storage_filename("a b.fit") == "a b.fit"
 
 
 def test_validate_storage_path_checks_every_component(tmp_path):

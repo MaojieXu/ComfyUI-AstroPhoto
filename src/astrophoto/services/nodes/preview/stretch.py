@@ -7,7 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from ....nodes.fits.samples import SampleScale
+from ..working_fits import FitsSampleScaleProcessor
 
 type PixelArrayAlias = NDArray[np.generic]
 
@@ -83,7 +83,7 @@ def _calculate_sample_stride_pixels(pixel_extent_count: int) -> int:
 
 def calculate_channel_statistics(
     source_pixel_planes: PixelArrayAlias,
-    sample_scale_value: SampleScale,
+    sample_scale_value: FitsSampleScaleProcessor,
     is_channel_linked: bool,
     target_midtone_level: float,
 ) -> tuple[ChannelStretchParameters, ...]:
@@ -99,7 +99,7 @@ def calculate_channel_statistics(
         One shared curve or one curve per image channel.
     """
     image_height_pixels, image_width_pixels = source_pixel_planes.shape[-2:]
-    sampled_pixel_values = sample_scale_value.apply(
+    sampled_pixel_values = sample_scale_value.apply_sample_scale(
         source_pixel_planes[
             :,
             :: _calculate_sample_stride_pixels(image_height_pixels),
@@ -204,7 +204,7 @@ def render_preview_panel(
     source_pixel_planes: PixelArrayAlias,
     display_channel_stretches: tuple[ChannelStretchParameters, ...],
     is_top_down: bool,
-    sample_scale_value: SampleScale,
+    sample_scale_value: FitsSampleScaleProcessor,
     target_pixel_dimensions: tuple[int, int],
     *,
     is_byte_output: bool = False,
@@ -229,7 +229,7 @@ def render_preview_panel(
     )
     is_full_size_image = target_pixel_dimensions == (image_width_pixels, image_height_pixels)
     is_identity_linear_curve = display_channel_stretches == (LINEAR_CHANNEL_STRETCH,)
-    is_identity_sample_scale = sample_scale_value == SampleScale(1, 0, None)
+    is_identity_sample_scale = sample_scale_value == FitsSampleScaleProcessor(1, 0, None)
     if is_byte_output and is_top_down and is_full_size_image and is_identity_linear_curve and is_identity_sample_scale:
         packed_channel_pixels = source_pixel_planes.transpose(1, 2, 0)
         if packed_channel_pixels.size >= 8_000_000:
@@ -277,7 +277,7 @@ def render_preview_panel(
         )
         oriented_output_rows = mapped_channel_values if is_top_down else mapped_channel_values[::-1]
         for row_start_index in range(0, image_height_pixels, 64):
-            sampled_window_values = sample_scale_value.apply(input_channel_plane[row_start_index : row_start_index + 64])
+            sampled_window_values = sample_scale_value.apply_sample_scale(input_channel_plane[row_start_index : row_start_index + 64])
             _apply_display_curve(
                 sampled_window_values,
                 selected_channel_curve,

@@ -1,0 +1,31 @@
+{
+  "title": "Image Calibration",
+  "description": "Calibrate light frames with optional bias, dark, dark flat, and median-normalized master flat, or subtract bias/dark flat from flat frames.",
+  "inputs": {
+    "image": "Image",
+    "master_bias": "Master Bias",
+    "master_dark": "Master Dark",
+    "master_flat": "Master Flat",
+    "master_dark_flat": "Master Dark Flat"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "calibration_type": {
+      "label": "Calibration Type",
+      "summary": "Choose light calibration or flat calibration.",
+      "description": "Choose light calibration or flat calibration.",
+      "options": {
+        "light": "Light",
+        "flat": "Flat"
+      }
+    },
+    "dark_contains_bias": {
+      "label": "Dark Contains Bias",
+      "summary": "Avoid subtracting bias again when the master dark already includes it.",
+      "description": "Avoid subtracting bias again when the master dark already includes it."
+    }
+  },
+  "category": "Calibration"
+}

@@ -1,0 +1,12 @@
+{
+  "title": "垂直轴翻转",
+  "description": "使用 Siril 沿垂直轴翻转 FITS 图像，即左右镜像。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {},
+  "category": "几何处理"
+}

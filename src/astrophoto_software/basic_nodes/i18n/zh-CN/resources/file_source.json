@@ -1,0 +1,15 @@
+{
+  "title": "导入文件",
+  "description": "读取本地文件、素材库单图或视频。",
+  "inputs": {},
+  "outputs": {
+    "file_path": "来源 · 文件路径"
+  },
+  "parameters": {
+    "source": {
+      "label": "文件",
+      "summary": "文件",
+      "description": "文件"
+    }
+  }
+}

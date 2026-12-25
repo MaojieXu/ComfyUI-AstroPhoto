@@ -1,154 +1,369 @@
+"""Contract checks for MCP progressive discovery, visibility and input safety."""
+
 import asyncio
 import json
 import logging
 
 from fastmcp import Client
-from tests.support.mcp import failure, sample_operation
-from tests.support.probe import Probe, ProbeUpdate, Record
-from tests.support.probe_adapters import operations
+from tests.support.mcp import verify_tool_failure_response, build_sample_operation
+from tests.support.probe import IsolatedProbeService, ProbeUpdateInput, ProbeRecordOutput
+from tests.support.probe_adapters import build_probe_operations
 
-from astrophoto.app import Application
+from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp import server
-from astrophoto.mcp.discovery import Catalog
+from astrophoto.mcp.discovery import PublicOperationCatalog
 
 
 def test_visibility_and_input_safety(tmp_path, caplog, capsys):
-    async def exercise():
-        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
-        await app.start()
-        rights = {"visible": True, "write": True}
-        entries = operations(app, rights)
-        caps = {"probe": "Test record"}
+    async def verify_visibility_and_input_safety():
+        """Verify public discovery, permissions, input errors and log sanitization."""
+        application_runtime_owner = AstroPhotoApplication(
+            RuntimeAppSettings(data_home=tmp_path),
+            is_trusted_local_host=True,
+            library_services_factory=IsolatedProbeService,
+        )
+        await application_runtime_owner.start_application_lifecycle()
+        runtime_permission_state = {"visible": True, "write": True}
+        declared_operation_definitions = build_probe_operations(
+            application_runtime_owner,
+            runtime_permission_state,
+        )
+        category_description_map = {"probe": "Test record"}
         try:
-            async with Client(server.create_server(Catalog(caps, entries))) as client:
-                assert "probe" in (await client.call_tool("usage_guide", {})).content[0].text
-                category = (await client.call_tool("list_tool_categories", {})).structured_content["categories"][0]["name"]
-                tools = (await client.call_tool("list_category_tools", {"category": category})).structured_content["tools"]
-                assert [t["name"] for t in tools] == ["probe_get", "probe_set"]
-                assert [t["readOnly"] for t in tools] == [True, False]
-                selection = {"category": category, "names": ["probe_get", "probe_set"], "include_output": True}
-                tools = (await client.call_tool("list_category_tools", selection)).structured_content["tools"]
-                assert tools[1]["inputSchema"] == ProbeUpdate.model_json_schema()
-                assert tools[1]["outputSchema"] == Record.model_json_schema(mode="serialization")
-                payload = {"name": "probe_set", "arguments": {"value": "after", "expected_version": 1}}
-                await failure(client, "probe_set", payload["arguments"], "UNKNOWN_TOOL")
-                rights["visible"] = False
-                rejected = await failure(client, "list_category_tools", selection, "UNKNOWN_TOOL")
-                missing = {**selection, "names": ["probe_get", "private-value"]}
-                assert rejected == await failure(client, "list_category_tools", missing, "UNKNOWN_TOOL")
-                hidden = await failure(client, "call_tool", payload, "UNKNOWN_TOOL")
-                unknown = await failure(client, "call_tool", {"name": "private-value"}, "UNKNOWN_TOOL")
-                assert hidden == unknown
-                assert "probe_set" not in str((await client.call_tool("list_category_tools", {"category": category})).structured_content)
-                rights.update(visible=True, write=False)
-                await failure(client, "call_tool", payload, "UNAUTHORIZED_STORAGE_OPERATION")
-                rights["write"] = True
-                for data in (
+            async with Client(
+                server.create_mcp_server(
+                    PublicOperationCatalog(
+                        category_description_map,
+                        declared_operation_definitions,
+                    )
+                )
+            ) as mcp_protocol_client:
+                assert "probe" in (await mcp_protocol_client.call_tool("usage_guide", {})).content[0].text
+                selected_category_name = (await mcp_protocol_client.call_tool("list_tool_categories", {})).structured_content["categories"][
+                    0
+                ]["name"]
+                category_tool_descriptions = (
+                    await mcp_protocol_client.call_tool(
+                        "list_category_tools",
+                        {"category": selected_category_name},
+                    )
+                ).structured_content["tools"]
+                assert [tool_description_record["name"] for tool_description_record in category_tool_descriptions] == [
+                    "probe_get",
+                    "probe_set",
+                ]
+                assert [tool_description_record["readOnly"] for tool_description_record in category_tool_descriptions] == [True, False]
+                selected_tool_request = {
+                    "category": selected_category_name,
+                    "names": ["probe_get", "probe_set"],
+                    "include_output": True,
+                }
+                category_tool_descriptions = (
+                    await mcp_protocol_client.call_tool(
+                        "list_category_tools",
+                        selected_tool_request,
+                    )
+                ).structured_content["tools"]
+                assert category_tool_descriptions[1]["inputSchema"] == ProbeUpdateInput.model_json_schema()
+                assert category_tool_descriptions[1]["outputSchema"] == ProbeRecordOutput.model_json_schema(mode="serialization")
+                probe_set_tool_request = {
+                    "name": "probe_set",
+                    "arguments": {"value": "after", "expected_version": 1},
+                }
+                await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "probe_set",
+                    probe_set_tool_request["arguments"],
+                    "UNKNOWN_TOOL",
+                )
+                runtime_permission_state["visible"] = False
+                rejected_request_error = await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "list_category_tools",
+                    selected_tool_request,
+                    "UNKNOWN_TOOL",
+                )
+                missing_tool_request = {
+                    **selected_tool_request,
+                    "names": ["probe_get", "private-value"],
+                }
+                assert rejected_request_error == await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "list_category_tools",
+                    missing_tool_request,
+                    "UNKNOWN_TOOL",
+                )
+                hidden_tool_error = await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "call_tool",
+                    probe_set_tool_request,
+                    "UNKNOWN_TOOL",
+                )
+                unknown_tool_error = await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "call_tool",
+                    {"name": "private-value"},
+                    "UNKNOWN_TOOL",
+                )
+                assert hidden_tool_error == unknown_tool_error
+                assert "probe_set" not in str(
+                    (
+                        await mcp_protocol_client.call_tool(
+                            "list_category_tools",
+                            {"category": selected_category_name},
+                        )
+                    ).structured_content
+                )
+                runtime_permission_state.update(visible=True, write=False)
+                await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "call_tool",
+                    probe_set_tool_request,
+                    "UNAUTHORIZED_STORAGE_OPERATION",
+                )
+                runtime_permission_state["write"] = True
+                for invalid_tool_call_request in (
                     {"name": "probe_set", "arguments": None},
                     {"name": "probe_set", "arguments": {"value": "private-value", "expected_version": True}},
                     {"name": "probe_get", "private-value": 1},
                     {"name": "probe_get", "arguments": {"private-value": 1}},
                 ):
-                    await failure(client, "call_tool", data, "INVALID_REQUEST")
-                assert (await client.call_tool("call_tool", {"name": "probe_get"})).structured_content == {
+                    await verify_tool_failure_response(
+                        mcp_protocol_client,
+                        "call_tool",
+                        invalid_tool_call_request,
+                        "INVALID_REQUEST",
+                    )
+                assert (
+                    await mcp_protocol_client.call_tool(
+                        "call_tool",
+                        {"name": "probe_get"},
+                    )
+                ).structured_content == {
                     "value": "before",
                     "row_version": 1,
                 }
-                result = await client.call_tool("call_tool", payload)
-                assert result.structured_content == json.loads(result.content[0].text) == {"value": "after", "row_version": 2}
-                await failure(client, "call_tool", payload, "REVISION_CONFLICT")
+                probe_set_tool_result = await mcp_protocol_client.call_tool(
+                    "call_tool",
+                    probe_set_tool_request,
+                )
+                assert (
+                    probe_set_tool_result.structured_content
+                    == json.loads(probe_set_tool_result.content[0].text)
+                    == {"value": "after", "row_version": 2}
+                )
+                await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "call_tool",
+                    probe_set_tool_request,
+                    "REVISION_CONFLICT",
+                )
         finally:
-            await app.close()
+            await application_runtime_owner.close_application_lifecycle()
 
     caplog.set_level(logging.INFO)
-    asyncio.run(exercise())
+    asyncio.run(verify_visibility_and_input_safety())
     assert "private-value" not in caplog.text + capsys.readouterr().err
-    logs = list((tmp_path / "logs").glob("*.jsonl"))
-    content = logs[0].read_text(encoding="utf-8")
-    assert "private-value" not in content
+    runtime_log_files = list((tmp_path / "logs").glob("*.jsonl"))
+    runtime_log_text = runtime_log_files[0].read_text(encoding="utf-8")
+    assert "private-value" not in runtime_log_text
     assert any(
-        row["event_name"] == "mcp.tool_failed" and row["attributes"].get("request_id") for row in map(json.loads, content.splitlines())
+        logged_event_record["event_name"] == "mcp.tool_failed" and logged_event_record["attributes"].get("request_id")
+        for logged_event_record in map(json.loads, runtime_log_text.splitlines())
     )
 
 
 def test_discovery_tracks_visibility_without_open_storage(tmp_path):
-    async def exercise():
+    async def verify_visibility_without_storage():
+        """Verify discovery reflects visibility without requiring open storage."""
         (tmp_path / "foreign").touch()
-        app = Application(RuntimeAppSettings(data_home=tmp_path), trusted_local=True, services=Probe)
-        rights = {"visible": True, "write": True}
-        catalog = Catalog({"probe": "Test record"}, operations(app, rights)[1:])
-        await app.start()
+        application_runtime_owner = AstroPhotoApplication(
+            RuntimeAppSettings(data_home=tmp_path),
+            is_trusted_local_host=True,
+            library_services_factory=IsolatedProbeService,
+        )
+        runtime_permission_state = {"visible": True, "write": True}
+        public_operation_catalog = PublicOperationCatalog(
+            {"probe": "Test record"},
+            build_probe_operations(application_runtime_owner, runtime_permission_state)[1:],
+        )
+        await application_runtime_owner.start_application_lifecycle()
         try:
-            assert app.storage.library_lifecycle_status == "unavailable"
-            async with Client(server.create_server(catalog)) as client:
-                assert "probe" in (await client.call_tool("usage_guide", {})).content[0].text
-                payload = {"name": "probe_set", "arguments": {"value": "after", "expected_version": 1}}
-                await failure(client, "call_tool", payload, "STORAGE_NOT_OPEN")
-                rights["visible"] = False
-                assert "probe" not in (await client.call_tool("usage_guide", {})).content[0].text
-                assert (await client.call_tool("list_tool_categories", {})).structured_content == {"categories": []}
-                await failure(client, "list_category_tools", {"category": "probe"}, "UNKNOWN_CATEGORY")
-                await failure(client, "call_tool", payload, "UNKNOWN_TOOL")
+            assert application_runtime_owner.library_storage_manager.library_lifecycle_status == "unavailable"
+            async with Client(server.create_mcp_server(public_operation_catalog)) as mcp_protocol_client:
+                assert "probe" in (await mcp_protocol_client.call_tool("usage_guide", {})).content[0].text
+                probe_set_tool_request = {
+                    "name": "probe_set",
+                    "arguments": {"value": "after", "expected_version": 1},
+                }
+                await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "call_tool",
+                    probe_set_tool_request,
+                    "STORAGE_NOT_OPEN",
+                )
+                runtime_permission_state["visible"] = False
+                assert "probe" not in (await mcp_protocol_client.call_tool("usage_guide", {})).content[0].text
+                assert (await mcp_protocol_client.call_tool("list_tool_categories", {})).structured_content == {"categories": []}
+                await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "list_category_tools",
+                    {"category": "probe"},
+                    "UNKNOWN_CATEGORY",
+                )
+                await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "call_tool",
+                    probe_set_tool_request,
+                    "UNKNOWN_TOOL",
+                )
         finally:
-            await app.close()
+            await application_runtime_owner.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(verify_visibility_without_storage())
 
 
 def test_only_selected_domain_is_disclosed():
-    calls = []
+    execution_call_records = []
 
-    def execute(_):
-        calls.append(1)
-        return Record(value="called", row_version=1)
+    def dispatch_synthetic_operation(_):
+        """Record one synthetic operation execution and return a public record.
 
-    async def exercise():
-        categories = {f"domain_{i}": f"Group {i}" for i in range(10)}
-        entries = [sample_operation(f"{group}_action_{j}", group, execute=execute) for group in categories for j in range(20)]
-        async with Client(server.create_server(Catalog(categories, entries))) as client:
-            listed = await client.list_tools()
-            assert len(listed) == 4
-            for tool in listed:
-                assert tool.annotations.read_only_hint == (tool.name != "call_tool")
-                assert tool.annotations.open_world_hint is False
-            describe = next(tool for tool in listed if tool.name == "list_category_tools")
-            assert set(describe.input_schema["properties"]) == {"category", "names", "include_output"}
-            assert describe.input_schema["required"] == ["category"]
-            assert {t.name for t in listed} == {"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"}
-            assert "_action_" not in str(listed)
-            guide = await client.call_tool("usage_guide", {})
-            assert "_action_" not in str(guide.content)
-            result = await client.call_tool("list_tool_categories", {})
-            assert result.structured_content == {"categories": [{"name": k, "description": v} for k, v in categories.items()]}
-            assert "_action_" not in str(result.content)
-            details = (await client.call_tool("list_category_tools", {"category": "domain_2"})).structured_content
-            assert [t["name"] for t in details["tools"]] == [f"domain_2_action_{j}" for j in range(20)]
-            assert "domain_3_action_" not in str(details)
-            assert all(set(item) == {"name", "description", "readOnly"} for item in details["tools"])
-            base = {"category": "domain_2"}
-            names = ["domain_2_action_9", "domain_2_action_1"]
-            for invalid in (
+        Args:
+            _: Validated operation input ignored by the synthetic action.
+
+        Returns:
+            Public record produced by the synthetic operation.
+        """
+        execution_call_records.append(1)
+        return ProbeRecordOutput(value="called", row_version=1)
+
+    async def verify_selected_domain_disclosure():
+        """Verify only the four entrypoints and selected category are disclosed."""
+        category_descriptions_by_name = {
+            f"domain_{domain_number_index}": f"Group {domain_number_index}" for domain_number_index in range(10)
+        }
+        synthetic_operation_definitions = [
+            build_sample_operation(
+                f"{domain_group_name}_action_{action_number_index}",
+                domain_group_name,
+                operation_execution_callback=dispatch_synthetic_operation,
+            )
+            for domain_group_name in category_descriptions_by_name
+            for action_number_index in range(20)
+        ]
+        async with Client(
+            server.create_mcp_server(
+                PublicOperationCatalog(
+                    category_descriptions_by_name,
+                    synthetic_operation_definitions,
+                )
+            )
+        ) as mcp_protocol_client:
+            listed_public_tools = await mcp_protocol_client.list_tools()
+            assert len(listed_public_tools) == 4
+            for listed_public_tool in listed_public_tools:
+                assert listed_public_tool.annotations.read_only_hint == (listed_public_tool.name != "call_tool")
+                assert listed_public_tool.annotations.open_world_hint is False
+            category_describe_tool = next(
+                listed_public_tool for listed_public_tool in listed_public_tools if listed_public_tool.name == "list_category_tools"
+            )
+            assert set(category_describe_tool.input_schema["properties"]) == {
+                "category",
+                "names",
+                "include_output",
+            }
+            assert category_describe_tool.input_schema["required"] == ["category"]
+            assert {listed_public_tool.name for listed_public_tool in listed_public_tools} == {
+                "usage_guide",
+                "list_tool_categories",
+                "list_category_tools",
+                "call_tool",
+            }
+            assert "_action_" not in str(listed_public_tools)
+            usage_guide_payload = await mcp_protocol_client.call_tool(
+                "usage_guide",
+                {},
+            )
+            assert "_action_" not in str(usage_guide_payload.content)
+            category_result_payload = await mcp_protocol_client.call_tool(
+                "list_tool_categories",
+                {},
+            )
+            assert category_result_payload.structured_content == {
+                "categories": [
+                    {
+                        "name": public_category_name,
+                        "description": category_description_text,
+                    }
+                    for public_category_name, category_description_text in category_descriptions_by_name.items()
+                ]
+            }
+            assert "_action_" not in str(category_result_payload.content)
+            category_details_payload = (
+                await mcp_protocol_client.call_tool(
+                    "list_category_tools",
+                    {"category": "domain_2"},
+                )
+            ).structured_content
+            assert [tool_summary_record["name"] for tool_summary_record in category_details_payload["tools"]] == [
+                f"domain_2_action_{action_number_index}" for action_number_index in range(20)
+            ]
+            assert "domain_3_action_" not in str(category_details_payload)
+            assert all(
+                set(tool_summary_record) == {"name", "description", "readOnly"} for tool_summary_record in category_details_payload["tools"]
+            )
+            base_category_request = {"category": "domain_2"}
+            requested_operation_names = ["domain_2_action_9", "domain_2_action_1"]
+            for invalid_tool_request in (
                 {"names": []},
                 {"names": [" "]},
                 {"names": [1]},
-                {"names": names * 2},
+                {"names": requested_operation_names * 2},
                 {"include_output": True},
                 {"include_output": "false"},
                 {"names": None, "include_output": True},
             ):
-                await failure(client, "list_category_tools", base | invalid, "INVALID_REQUEST")
-            await failure(client, "list_category_tools", base | {"names": [*names, "domain_3_action_1"]}, "UNKNOWN_TOOL")
-            selected = await client.call_tool("list_category_tools", base | {"names": names})
-            inputs = selected.structured_content["tools"]
-            assert [item["name"] for item in inputs] == names
-            assert all("inputSchema" in item and "outputSchema" not in item for item in inputs)
-            one = await client.call_tool("list_category_tools", base | {"names": names[:1]})
-            assert one.structured_content["tools"] == inputs[:1]
-            await failure(client, "domain_2_action_0", {}, "UNKNOWN_TOOL")
-            assert not calls
-            result = await client.call_tool("call_tool", {"name": "domain_2_action_0"})
-            assert result.structured_content["value"] == "called"
-            assert calls == [1]
+                await verify_tool_failure_response(
+                    mcp_protocol_client,
+                    "list_category_tools",
+                    base_category_request | invalid_tool_request,
+                    "INVALID_REQUEST",
+                )
+            await verify_tool_failure_response(
+                mcp_protocol_client,
+                "list_category_tools",
+                base_category_request | {"names": [*requested_operation_names, "domain_3_action_1"]},
+                "UNKNOWN_TOOL",
+            )
+            selected_tool_response = await mcp_protocol_client.call_tool(
+                "list_category_tools",
+                base_category_request | {"names": requested_operation_names},
+            )
+            selected_input_schemas = selected_tool_response.structured_content["tools"]
+            assert [selected_tool_description["name"] for selected_tool_description in selected_input_schemas] == requested_operation_names
+            assert all(
+                "inputSchema" in selected_tool_description and "outputSchema" not in selected_tool_description
+                for selected_tool_description in selected_input_schemas
+            )
+            single_tool_response = await mcp_protocol_client.call_tool(
+                "list_category_tools",
+                base_category_request | {"names": requested_operation_names[:1]},
+            )
+            assert single_tool_response.structured_content["tools"] == selected_input_schemas[:1]
+            await verify_tool_failure_response(
+                mcp_protocol_client,
+                "domain_2_action_0",
+                {},
+                "UNKNOWN_TOOL",
+            )
+            assert not execution_call_records
+            executed_operation_payload = await mcp_protocol_client.call_tool(
+                "call_tool",
+                {"name": "domain_2_action_0"},
+            )
+            assert executed_operation_payload.structured_content["value"] == "called"
+            assert execution_call_records == [1]
 
-    asyncio.run(exercise())
+    asyncio.run(verify_selected_domain_disclosure())

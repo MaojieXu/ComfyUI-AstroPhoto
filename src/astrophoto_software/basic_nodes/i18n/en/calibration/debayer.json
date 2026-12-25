@@ -1,0 +1,25 @@
+{
+  "title": "Debayer",
+  "description": "Reconstruct RGB from a Bayer mosaic with Malvar 2004.",
+  "inputs": {
+    "image": "Bayer image"
+  },
+  "outputs": {
+    "result": "RGB"
+  },
+  "parameters": {
+    "pattern": {
+      "label": "Bayer pattern",
+      "summary": "Use BAYERPAT or select the pattern at the first stored pixel.",
+      "description": "Use BAYERPAT or select the pattern at the first stored pixel.",
+      "options": {
+        "header": "From FITS header",
+        "RGGB": "RGGB",
+        "BGGR": "BGGR",
+        "GRBG": "GRBG",
+        "GBRG": "GBRG"
+      }
+    }
+  },
+  "category": "Calibration"
+}

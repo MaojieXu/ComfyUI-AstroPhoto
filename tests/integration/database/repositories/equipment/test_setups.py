@@ -9,7 +9,7 @@ from astrophoto.database.repositories.equipment.setups import (
     load_setup_members,
     replace_setup_members,
 )
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 
 
 @pytest.mark.parametrize(
@@ -88,7 +88,7 @@ def test_member_rename_updates_search_and_projection(isolated_transaction_manage
             EquipmentProfileRecord, equipment_catalog_records["Main"]
         )
         camera_profile_record.equipment_profile_name = "New camera"
-        camera_profile_record.equipment_name_key = name_key(camera_profile_record.equipment_profile_name)
+        camera_profile_record.equipment_name_key = normalize_search_name_key(camera_profile_record.equipment_profile_name)
     with isolated_transaction_manager.open_read_session() as database_read_session:
         missing_setup_page = list_setup_profile_page(
             database_read_session,

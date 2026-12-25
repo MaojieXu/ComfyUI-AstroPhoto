@@ -1,0 +1,15 @@
+{
+  "title": "结果入库",
+  "description": "将图像结果或主帧导入素材库。",
+  "inputs": {
+    "source": "输入图像"
+  },
+  "outputs": {},
+  "parameters": {
+    "catalog": {
+      "label": "入库设置",
+      "summary": "入库设置",
+      "description": "入库设置"
+    }
+  }
+}

@@ -24,6 +24,7 @@
   "importAddAnyway": "Add anyway",
   "importDismiss": "Dismiss",
   "fieldHelp": "Help for {label}",
+  "nodeParameterDetails": "Details",
   "helpProductModel": "Enter the manufacturer’s model, such as ASI6200MM Pro. Multiple devices may share a model.",
   "helpDeviceName": "Choose a name that distinguishes this device, such as Main camera.",
   "helpCfa": "The sensor’s native color filter pattern, such as RGGB. Check the camera specifications.",

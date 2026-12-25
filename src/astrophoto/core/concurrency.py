@@ -12,11 +12,14 @@ from .logging import get_module_logger, write_fallback_message
 async def run_blocking_work[T](
     blocking_task_callback: Callable[[], T], *, worker_event_source: Literal["app", "http", "mcp", "core"] = "core"
 ) -> T:
-    """Skip queued work on cancellation and observe any worker already holding resources.
+    """Skip cancelled queued work and wait for running callbacks before propagating cancellation.
 
     Args:
         blocking_task_callback: Synchronous operation run on a worker thread and shielded from caller cancellation.
         worker_event_source: Runtime source label included when reporting a failed cancelled worker.
+
+    Raises:
+        asyncio.CancelledError: After the worker settles, even if it failed during cancellation.
     """
     worker_cancel_event = Event()
 
@@ -39,14 +42,14 @@ async def run_blocking_work[T](
                 continue
             except Exception:
                 break
-        if not pending_worker_future.cancelled() and (cancelled_worker_error := pending_worker_future.exception()) is not None:
+        if not pending_worker_future.cancelled() and (worker_execution_error := pending_worker_future.exception()) is not None:
             try:
                 await asyncio.to_thread(
                     get_module_logger(__name__).error,
                     f"{worker_event_source}.worker_failed",
                     source="mcp" if worker_event_source == "mcp" else "backend",
                     phase="cancelled",
-                    error=cancelled_worker_error,
+                    error=worker_execution_error,
                 )
             except Exception as worker_logging_error:
                 write_fallback_message(f"stage=worker_log exception={type(worker_logging_error).__name__}")

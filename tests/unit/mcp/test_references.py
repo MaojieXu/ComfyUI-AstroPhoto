@@ -1,44 +1,80 @@
+"""Unit contracts for short MCP wire reference encoding and decoding."""
+
 import pytest
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.mcp.references import References, session_scope
+from astrophoto.mcp.references import WireReferenceRegistry, mcp_session_scope
 
 
 def test_recent_lookup_preserves_the_active_preview(monkeypatch):
     monkeypatch.setattr("astrophoto.mcp.references.MAX_MCP_REFERENCES", 2)
-    refs = References()
-    active = refs.encode({"preview_id": "first"}, "db")
-    idle = refs.encode({"preview_id": "second"}, "db")
-    assert refs.decode(active, "db") == {"preview_id": "first"}
-    refs.encode({"next_cursor": "next"}, "db")
-    assert refs.decode(active, "db") == {"preview_id": "first"}
+    wire_reference_registry = WireReferenceRegistry()
+    active_preview_reference = wire_reference_registry.encode_output_references(
+        {"preview_id": "first"},
+        "db",
+    )
+    idle_preview_reference = wire_reference_registry.encode_output_references(
+        {"preview_id": "second"},
+        "db",
+    )
+    assert wire_reference_registry.decode_input_references(active_preview_reference, "db") == {"preview_id": "first"}
+    wire_reference_registry.encode_output_references({"next_cursor": "next"}, "db")
+    assert wire_reference_registry.decode_input_references(active_preview_reference, "db") == {"preview_id": "first"}
     with pytest.raises(AstroPhotoError):
-        refs.decode(idle, "db")
-    assert refs.encode({"preview_id": "first"}, "db") == active
-    assert refs.decode({"after": None}, "db") == {"after": None}
+        wire_reference_registry.decode_input_references(idle_preview_reference, "db")
+    assert wire_reference_registry.encode_output_references({"preview_id": "first"}, "db") == (active_preview_reference)
+    assert wire_reference_registry.decode_input_references({"after": None}, "db") == {"after": None}
 
 
 def test_references_keep_scope_and_original_values(monkeypatch):
     monkeypatch.setattr("astrophoto.mcp.references.MAX_MCP_REFERENCES", 4)
-    refs = References()
-    raw: dict[str, object] = {"preview_id": "a" * 32, "destination": "b" * 32, "confirmation": "signed", "next_cursor": "cursor"}
-    shown = refs.encode(raw.copy(), "db")
-    assert all(type(value) is int and 0 < value < 100_000_000 for value in shown.values())
-    assert refs.encode(raw.copy(), "db") == shown
-    shown["after"] = shown.pop("next_cursor")
-    raw["after"] = raw.pop("next_cursor")
-    assert refs.decode(shown, "db") == raw
+    wire_reference_registry = WireReferenceRegistry()
+    original_wire_payload: dict[str, object] = {
+        "preview_id": "a" * 32,
+        "destination": "b" * 32,
+        "confirmation": "signed",
+        "next_cursor": "cursor",
+    }
+    encoded_wire_payload = wire_reference_registry.encode_output_references(
+        original_wire_payload.copy(),
+        "db",
+    )
+    assert all(
+        type(encoded_reference_value) is int and 0 < encoded_reference_value < 100_000_000
+        for encoded_reference_value in encoded_wire_payload.values()
+    )
+    assert (
+        wire_reference_registry.encode_output_references(
+            original_wire_payload.copy(),
+            "db",
+        )
+        == encoded_wire_payload
+    )
+    encoded_wire_payload["after"] = encoded_wire_payload.pop("next_cursor")
+    original_wire_payload["after"] = original_wire_payload.pop("next_cursor")
+    assert wire_reference_registry.decode_input_references(encoded_wire_payload, "db") == original_wire_payload
     with pytest.raises(AstroPhotoError):
-        refs.decode(shown, "other")
-    token = session_scope.set("other")
+        wire_reference_registry.decode_input_references(encoded_wire_payload, "other")
+    session_scope_token = mcp_session_scope.set("other")
     try:
         with pytest.raises(AstroPhotoError):
-            refs.decode(shown, "db")
+            wire_reference_registry.decode_input_references(encoded_wire_payload, "db")
     finally:
-        session_scope.reset(token)
-    for wrong in (True, "signed", shown["destination"], -1):
+        mcp_session_scope.reset(session_scope_token)
+    for invalid_reference_value in (
+        True,
+        "signed",
+        encoded_wire_payload["destination"],
+        -1,
+    ):
         with pytest.raises(AstroPhotoError):
-            refs.decode({"confirmation": wrong}, "db")
-    refs.encode({"destination": "fresh"}, "db")
+            wire_reference_registry.decode_input_references(
+                {"confirmation": invalid_reference_value},
+                "db",
+            )
+    wire_reference_registry.encode_output_references({"destination": "fresh"}, "db")
     with pytest.raises(AstroPhotoError):
-        refs.decode({"preview_id": shown["preview_id"]}, "db")
+        wire_reference_registry.decode_input_references(
+            {"preview_id": encoded_wire_payload["preview_id"]},
+            "db",
+        )

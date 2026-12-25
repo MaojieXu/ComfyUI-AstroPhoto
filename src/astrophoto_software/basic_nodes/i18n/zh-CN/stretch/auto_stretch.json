@@ -1,0 +1,12 @@
+{
+  "title": "自动拉伸",
+  "description": "使用 zscale 和反双曲正弦曲线自动拉伸共享区间。",
+  "inputs": {
+    "image": "输入图像"
+  },
+  "outputs": {
+    "result": "处理结果"
+  },
+  "parameters": {},
+  "category": "拉伸"
+}

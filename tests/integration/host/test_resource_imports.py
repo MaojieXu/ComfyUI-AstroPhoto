@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from sqlalchemy import select
-from tests.support.application import application
-from tests.support.nodes.canvas import bind_canvas, resource_app, write_frame
-from tests.support.nodes.resources import collect_folder, collect_image, extract_files, file_source, folder_source, resource_entries
+from tests.support.application import open_test_application
+from tests.support.nodes.canvas import bind_resource_canvas_nodes, create_resource_test_application, write_constant_fits_frame
+from tests.support.nodes.resources import build_collect_folder_node, build_collect_image_node, build_extract_files_node, build_file_source_node, build_folder_source_node, register_fixture_resource_nodes
 
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
@@ -22,188 +22,345 @@ from astrophoto.services.nodes.resources import list_source_file_members, resolv
 
 
 def test_queued_workflow_retry_requires_fresh_source_for_temporary_file(tmp_path, monkeypatch):
-    source = tmp_path / "frames"
-    source.mkdir()
-    write_frame(source / "A.fits", 1)
-    entries = resource_entries(folder_source(), extract_files(), collect_folder())
+    source_folder_path = tmp_path / "frames"
+    source_folder_path.mkdir()
+    write_constant_fits_frame(source_folder_path / "A.fits", 1)
+    resource_node_entries = register_fixture_resource_nodes(
+        build_folder_source_node(),
+        build_extract_files_node(),
+        build_collect_folder_node(),
+    )
 
-    async def exercise():
+    async def run_retry_invalidation_scenario():
         """Retry after temporary input invalidation and inspect the outcome."""
-        app = resource_app(tmp_path, entries)
-        await app.start()
+        resource_host_application = create_resource_test_application(tmp_path, resource_node_entries)
+        await resource_host_application.start_application_lifecycle()
         try:
-            with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.library_media_runtime
-                run, *_ = bind_canvas(app, media, entries)
-                folder = run("TestFolderSource", source=str(source))
-                copied = run("TestExtractFiles", folder_path=folder.execution_result_references, selection='["A.fits"]')
+            with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                media_library_runtime = library_service_binding.active_library_services.library_media_runtime
+                run_fixture_node, *_ = bind_resource_canvas_nodes(
+                    resource_host_application,
+                    media_library_runtime,
+                    resource_node_entries,
+                )
+                folder_source_result = run_fixture_node(
+                    "TestFolderSource",
+                    source=str(source_folder_path),
+                )
+                extracted_folder_result = run_fixture_node(
+                    "TestExtractFiles",
+                    folder_path=folder_source_result.execution_result_references,
+                    selection='["A.fits"]',
+                )
 
-                def full(*_args):
+                def report_queue_full_error(*operation_submission_arguments):
                     """Simulate a saturated operation queue during import."""
                     raise MediaQueueFullError
 
-                with monkeypatch.context() as patch:
-                    patch.setattr(media.media_operation_runner, "submit_media_operation", full)
-                    operation = run(
+                with monkeypatch.context() as temporary_monkeypatch_context:
+                    temporary_monkeypatch_context.setattr(
+                        media_library_runtime.media_operation_runner,
+                        "submit_media_operation",
+                        report_queue_full_error,
+                    )
+                    queued_import_operation = run_fixture_node(
                         "TestCollectFolder",
                         prompt_id="job",
-                        source=copied.execution_result_references,
+                        source=extracted_folder_result.execution_result_references,
                         catalog='{"catalog":{"name":"Sequence","role":"result"}}',
                     )
-                assert read_import_receipt(media, operation).status == "blocked"
-                with pytest.raises(AstroPhotoError) as error:
+                assert (
+                    read_import_receipt(
+                        media_library_runtime,
+                        queued_import_operation,
+                    ).status
+                    == "blocked"
+                )
+                with pytest.raises(AstroPhotoError) as retry_rejection_error:
                     retry_import_operation(
-                        media,
-                        operation,
+                        media_library_runtime,
+                        queued_import_operation,
                         RetryImportInput(unit_indices=[0], idempotency_key="retry"),
                         operation_caller_scope="workbench",
                     )
-                assert error.value.details == {"reason": "retry_source_reselection_required"}
-                assert read_import_receipt(media, operation).status == "blocked"
+                assert retry_rejection_error.value.details == {"reason": "retry_source_reselection_required"}
+                assert (
+                    read_import_receipt(
+                        media_library_runtime,
+                        queued_import_operation,
+                    ).status
+                    == "blocked"
+                )
         finally:
-            await app.close()
+            await resource_host_application.close_application_lifecycle()
 
-    asyncio.run(exercise())
+    asyncio.run(run_retry_invalidation_scenario())
 
 
-def _assert_invalid_imports_leave_library_empty(run, first, selection, media):
-    """Reject preview, obsolete catalogs and invalid roles before queueing any work."""
+def _assert_invalid_imports_leave_library_empty(
+    run_fixture_node,
+    first_file_result,
+    selected_folder_result,
+    media_library_runtime,
+):
+    """Reject preview, obsolete catalogs and invalid roles before queueing any work.
+
+    Args:
+        run_fixture_node: Callback executing one fixture resource node.
+        first_file_result: Published result for the first single-file source node.
+        selected_folder_result: Published result for the selected folder node.
+        media_library_runtime: Managed media runtime queried after validation.
+    """
     with pytest.raises(ValueError, match="formal run"):
-        run(
+        run_fixture_node(
             "TestCollectImage",
             True,
-            source=first.execution_result_references[0],
+            source=first_file_result.execution_result_references[0],
             catalog='{"catalog":{"name":"Preview","role":"result"}}',
         )
-    for obsolete in ('{"name":"Flat"}', '{"catalog":{"name":"Master","asset_type":"master_frame","master_type":"dark"}}'):
-        with pytest.raises(ValueError, match="Edit import settings"):
-            run("TestCollectImage", prompt_id="obsolete", source=first.execution_result_references[0], catalog=obsolete)
-    invalid_roles = ("capture", "unknown", None, "invalid")
-    for node_id, refs, roles in (
-        ("TestCollectImage", first.execution_result_references[0], invalid_roles),
-        ("TestCollectFolder", selection.execution_result_references, (*invalid_roles, "master")),
+    for obsolete_catalog_text in (
+        '{"name":"Flat"}',
+        '{"catalog":{"name":"Master","asset_type":"master_frame","master_type":"dark"}}',
     ):
-        for role in roles:
-            catalog = json.dumps({"catalog": {"name": "Invalid", "role": role}})
+        with pytest.raises(ValueError, match="Edit import settings"):
+            run_fixture_node(
+                "TestCollectImage",
+                prompt_id="obsolete",
+                source=first_file_result.execution_result_references[0],
+                catalog=obsolete_catalog_text,
+            )
+    invalid_catalog_roles = ("capture", "unknown", None, "invalid")
+    for (
+        resource_node_id,
+        source_reference_values,
+        catalog_role_values,
+    ) in (
+        (
+            "TestCollectImage",
+            first_file_result.execution_result_references[0],
+            invalid_catalog_roles,
+        ),
+        (
+            "TestCollectFolder",
+            selected_folder_result.execution_result_references,
+            (*invalid_catalog_roles, "master"),
+        ),
+    ):
+        for catalog_role_value in catalog_role_values:
+            invalid_catalog_text = json.dumps({"catalog": {"name": "Invalid", "role": catalog_role_value}})
             with pytest.raises(ValueError, match="Edit import settings"):
-                run(node_id, prompt_id="invalid", source=refs, catalog=catalog)
-    with media.database_transaction_manager.open_read_session() as db:
-        assert list(db.scalars(select(MediaAssetRecord))) == []
+                run_fixture_node(
+                    resource_node_id,
+                    prompt_id="invalid",
+                    source=source_reference_values,
+                    catalog=invalid_catalog_text,
+                )
+    with media_library_runtime.database_transaction_manager.open_read_session() as database_read_session:
+        assert list(database_read_session.scalars(select(MediaAssetRecord))) == []
 
 
 def test_formal_import_survives_canvas_close_and_uses_durable_operation(tmp_path):
-    source = tmp_path / "frames"
-    source.mkdir()
-    input_file = write_frame(source / "A.fits", 11)
-    write_frame(source / "B.fits", 12)
-    entries = resource_entries(
-        file_source(),
-        folder_source(),
-        extract_files(),
-        collect_image(),
-        collect_folder(),
+    source_folder_path = tmp_path / "frames"
+    source_folder_path.mkdir()
+    input_frame_path = write_constant_fits_frame(source_folder_path / "A.fits", 11)
+    write_constant_fits_frame(source_folder_path / "B.fits", 12)
+    resource_node_entries = register_fixture_resource_nodes(
+        build_file_source_node(),
+        build_folder_source_node(),
+        build_extract_files_node(),
+        build_collect_image_node(),
+        build_collect_folder_node(),
     )
 
-    async def exercise():
+    async def run_durable_import_scenario():
         """Close the canvas and verify the import can still be reconciled."""
-        app = resource_app(tmp_path, entries)
-        release = Event()
+        resource_host_application = create_resource_test_application(tmp_path, resource_node_entries)
+        import_release_event = Event()
         try:
-            await app.start()
-            with app.storage.acquire_library_service_binding() as binding:
-                media = binding.active_library_services.library_media_runtime
-                run, results, canvas, positions, _ = bind_canvas(app, media, entries)
-                first = run("TestFileSource", source=str(input_file))
-                folder = run("TestFolderSource", source=str(source))
-                selection = run("TestExtractFiles", folder_path=folder.execution_result_references, selection='["B.fits","A.fits"]')
-                _assert_invalid_imports_leave_library_empty(run, first, selection, media)
-                block = media.media_operation_runner.submit_media_operation(-1, lambda _: release.wait(20))
-                catalog = '{"catalog":{"name":"Sequence"}}'
-                operation = run("TestCollectFolder", prompt_id="job", source=selection.execution_result_references, catalog=catalog)
-                assert operation == run("TestCollectFolder", prompt_id="job", source=selection.execution_result_references, catalog=catalog)
-                single = run(
+            await resource_host_application.start_application_lifecycle()
+            with resource_host_application.library_storage_manager.acquire_library_service_binding() as library_service_binding:
+                media_library_runtime = library_service_binding.active_library_services.library_media_runtime
+                (
+                    run_fixture_node,
+                    node_result_store,
+                    canvas_scope_identifier,
+                    canvas_node_positions,
+                    _,
+                ) = bind_resource_canvas_nodes(
+                    resource_host_application,
+                    media_library_runtime,
+                    resource_node_entries,
+                )
+                first_file_result = run_fixture_node(
+                    "TestFileSource",
+                    source=str(input_frame_path),
+                )
+                folder_source_result = run_fixture_node(
+                    "TestFolderSource",
+                    source=str(source_folder_path),
+                )
+                selected_folder_result = run_fixture_node(
+                    "TestExtractFiles",
+                    folder_path=folder_source_result.execution_result_references,
+                    selection='["B.fits","A.fits"]',
+                )
+                _assert_invalid_imports_leave_library_empty(
+                    run_fixture_node,
+                    first_file_result,
+                    selected_folder_result,
+                    media_library_runtime,
+                )
+                blocked_import_future = media_library_runtime.media_operation_runner.submit_media_operation(
+                    -1,
+                    lambda _: import_release_event.wait(20),
+                )
+                sequence_catalog_text = '{"catalog":{"name":"Sequence"}}'
+                sequence_import_operation = run_fixture_node(
+                    "TestCollectFolder",
+                    prompt_id="job",
+                    source=selected_folder_result.execution_result_references,
+                    catalog=sequence_catalog_text,
+                )
+                assert sequence_import_operation == run_fixture_node(
+                    "TestCollectFolder",
+                    prompt_id="job",
+                    source=selected_folder_result.execution_result_references,
+                    catalog=sequence_catalog_text,
+                )
+                single_import_operation = run_fixture_node(
                     "TestCollectImage",
                     prompt_id="job",
-                    source=first.execution_result_references[0],
+                    source=first_file_result.execution_result_references[0],
                     catalog='{"catalog":{"name":"Master","role":"master","frame_type":"dark"}}',
                 )
-                assert operation != single
-                default_image = run(
+                assert sequence_import_operation != single_import_operation
+                default_result_operation = run_fixture_node(
                     "TestCollectImage",
                     prompt_id="result",
-                    source=first.execution_result_references[0],
+                    source=first_file_result.execution_result_references[0],
                     catalog='{"catalog":{"name":"Result"}}',
                 )
-                intermediate = run(
+                intermediate_import_operation = run_fixture_node(
                     "TestCollectImage",
                     prompt_id="stage",
-                    source=first.execution_result_references[0],
+                    source=first_file_result.execution_result_references[0],
                     catalog='{"catalog":{"name":"Stage","role":"intermediate"}}',
                 )
-                with results.acquire_result_path(selection.execution_result_references[0]) as copied:
-                    assert copied.is_file()
-                closing = asyncio.create_task(asyncio.to_thread(app.node_cache.remove_canvas_cache, "Resource Fixture"))
+                with node_result_store.acquire_result_path(selected_folder_result.execution_result_references[0]) as copied_member_path:
+                    assert copied_member_path.is_file()
+                canvas_closing_task = asyncio.create_task(
+                    asyncio.to_thread(
+                        resource_host_application.canvas_result_cache.remove_canvas_cache,
+                        "Resource Fixture",
+                    )
+                )
                 for _ in range(100):
-                    if (canvas, positions["TestExtractFiles"]) not in results.node_states_by_identifier:
+                    if (
+                        canvas_scope_identifier,
+                        canvas_node_positions["TestExtractFiles"],
+                    ) not in node_result_store.node_states_by_identifier:
                         break
                     await asyncio.sleep(0.01)
                 assert (
-                    (canvas, positions["TestExtractFiles"]) not in results.node_states_by_identifier
-                    and not closing.done()
-                    and copied.is_file()
+                    (
+                        canvas_scope_identifier,
+                        canvas_node_positions["TestExtractFiles"],
+                    )
+                    not in node_result_store.node_states_by_identifier
+                    and not canvas_closing_task.done()
+                    and copied_member_path.is_file()
                 )
-                release.set()
-                await asyncio.wait_for(closing, 20)
-                assert block.done() and not copied.exists()
-                for job in (operation, single, default_image, intermediate):
-                    outcome = read_import_receipt(media, job)
-                    assert outcome.status == "completed", outcome
-                with media.database_transaction_manager.open_write_transaction() as tx:
-                    seq = tx.database_write_session.scalar(select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Sequence"))
-                    assert seq and seq.media_asset_origin == "workflow" and seq.media_asset_role == "intermediate"
+                import_release_event.set()
+                await asyncio.wait_for(canvas_closing_task, 20)
+                assert blocked_import_future.done() and not copied_member_path.exists()
+                for import_operation_identifier in (
+                    sequence_import_operation,
+                    single_import_operation,
+                    default_result_operation,
+                    intermediate_import_operation,
+                ):
+                    completed_import_outcome = read_import_receipt(
+                        media_library_runtime,
+                        import_operation_identifier,
+                    )
+                    assert completed_import_outcome.status == "completed", completed_import_outcome
+                with media_library_runtime.database_transaction_manager.open_write_transaction() as database_write_transaction:
+                    sequence_asset_record = database_write_transaction.database_write_session.scalar(
+                        select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Sequence")
+                    )
                     assert (
-                        tx.database_write_session.scalar(
+                        sequence_asset_record
+                        and sequence_asset_record.media_asset_origin == "workflow"
+                        and sequence_asset_record.media_asset_role == "intermediate"
+                    )
+                    assert (
+                        database_write_transaction.database_write_session.scalar(
                             select(MediaAssetRecord.media_asset_role).where(MediaAssetRecord.media_asset_name == "Stage")
                         )
                         == "intermediate"
                     )
                     assert (
-                        tx.database_write_session.scalar(
+                        database_write_transaction.database_write_session.scalar(
                             select(MediaAssetRecord.media_asset_role).where(MediaAssetRecord.media_asset_name == "Result")
                         )
                         == "result"
                     )
-                    frames = list(
-                        tx.database_write_session.scalars(
+                    managed_frame_records = list(
+                        database_write_transaction.database_write_session.scalars(
                             select(ManagedFileRecord)
-                            .where(ManagedFileRecord.media_asset_id == seq.media_asset_id)
+                            .where(ManagedFileRecord.media_asset_id == sequence_asset_record.media_asset_id)
                             .order_by(ManagedFileRecord.managed_file_position)
                         )
                     )
-                    assert [frame.managed_file_original_filename for frame in frames] == ["B.fits", "A.fits"]
-                    frames[0].is_file_excluded = True
-                    identity = seq.media_asset_id
-                    remaining = frames[1].managed_file_stored_filename
-                    master = tx.database_write_session.scalar(select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Master"))
-                    assert master and master.media_asset_role == "master" and master.asset_frame_type == "dark"
+                    assert [managed_frame_record.managed_file_original_filename for managed_frame_record in managed_frame_records] == [
+                        "B.fits",
+                        "A.fits",
+                    ]
+                    managed_frame_records[0].is_file_excluded = True
+                    imported_asset_identifier = sequence_asset_record.media_asset_id
+                    remaining_stored_filename = managed_frame_records[1].managed_file_stored_filename
+                    master_asset_record = database_write_transaction.database_write_session.scalar(
+                        select(MediaAssetRecord).where(MediaAssetRecord.media_asset_name == "Master")
+                    )
+                    assert (
+                        master_asset_record
+                        and master_asset_record.media_asset_role == "master"
+                        and master_asset_record.asset_frame_type == "dark"
+                    )
                 assert [
-                    member.member_display_filename
-                    for member in list_source_file_members(media, f"asset:{binding.library_instance_identifier}:{identity}", True)
-                ] == [remaining]
+                    source_member_record.member_display_filename
+                    for source_member_record in list_source_file_members(
+                        media_library_runtime,
+                        f"asset:{library_service_binding.library_instance_identifier}:{imported_asset_identifier}",
+                        True,
+                    )
+                ] == [remaining_stored_filename]
         finally:
-            release.set()
-            await app.close()
+            import_release_event.set()
+            await resource_host_application.close_application_lifecycle()
 
-        async with application(tmp_path / ".astrophoto") as reopened:
-            with reopened.storage.acquire_library_service_binding() as binding:
-                selected = resolve_asset_node_source(binding.active_library_services.library_media_runtime, identity, None)
-                assert (selected.registered_node_type, selected.source_display_title) == ("AstroPhotoFolderSource", "Sequence")
-                members = list_source_file_members(
-                    binding.active_library_services.library_media_runtime, selected.source_input_locator, True
+        async with open_test_application(tmp_path / ".astrophoto") as reopened_application_instance:
+            with reopened_application_instance.library_storage_manager.acquire_library_service_binding() as reopened_service_binding:
+                selected_source_record = resolve_asset_node_source(
+                    reopened_service_binding.active_library_services.library_media_runtime,
+                    imported_asset_identifier,
+                    None,
                 )
-                assert [member.member_display_filename for member in members] == [remaining]
+                assert (
+                    selected_source_record.registered_node_type,
+                    selected_source_record.source_display_title,
+                ) == ("AstroPhotoFolderSource", "Sequence")
+                source_member_records = list_source_file_members(
+                    reopened_service_binding.active_library_services.library_media_runtime,
+                    selected_source_record.source_input_locator,
+                    True,
+                )
+                assert [source_member_record.member_display_filename for source_member_record in source_member_records] == [
+                    remaining_stored_filename
+                ]
                 np.testing.assert_array_equal(
-                    fits.getdata(members[0].node_result_reference.read_verified_source_path()), np.full((8, 8), 11, dtype=np.int16)
+                    fits.getdata(source_member_records[0].node_result_reference.read_verified_source_path()),
+                    np.full((8, 8), 11, dtype=np.int16),
                 )
 
-    asyncio.run(exercise())
+    asyncio.run(run_durable_import_scenario())

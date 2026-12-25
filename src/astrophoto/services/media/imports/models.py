@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ....core.config.system import RuntimeMediaSettings
-from ....domain.assets import AssetOrigin
+from ....domain.assets import AssetOriginKind
 from ....domain.operations import OperationCallerScope
 from ....schemas.assets import EquipmentBasis
 from ....schemas.media import ImportDefaults, ImportPlanItem, ImportPrefillSource, MediaImportInput
@@ -68,7 +68,7 @@ class _ImportPlanSnapshot:
     import_warning_codes: tuple[str, ...]
     estimated_peak_bytes: int | None
     available_storage_bytes: int | None
-    asset_import_origin: AssetOrigin = "imported"
+    asset_import_origin: AssetOriginKind = "imported"
     equipment_basis_snapshot: EquipmentBasis | None = None
     append_target_id: int | None = None
     append_target_version: int | None = None

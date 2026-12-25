@@ -1,58 +1,138 @@
+"""Unit contracts for MCP operation declarations, catalogs and schema generation."""
+
 from dataclasses import replace
+from typing import get_type_hints
 
 import pytest
-from tests.support.mcp import sample_operation
+from pydantic import BaseModel
+from tests.support.mcp import build_sample_operation
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.mcp.discovery import Catalog
+from astrophoto.mcp.discovery import PublicOperationCatalog, PublicOperationDefinition
+from astrophoto.mcp.operations.assets import AssetRepairResult
+from astrophoto.mcp.operations.media import MediaOperationResult
+from astrophoto.schemas.schema_models import OutputModel
 
 
-@pytest.mark.parametrize("name, category", [(" ", "a"), ("call_tool", "a"), ("get", "missing"), ("get", "b")])
-def test_invalid_declarations_and_global_name_collisions(name, category):
+@pytest.mark.parametrize(
+    "public_operation_name, declared_operation_category",
+    [(" ", "a"), ("call_tool", "a"), ("get", "missing"), ("get", "b")],
+)
+def test_invalid_declarations_and_global_name_collisions(
+    public_operation_name,
+    declared_operation_category,
+):
     with pytest.raises(ValueError):
-        Catalog({"a": "First", "b": "Second"}, [sample_operation("get", "a"), sample_operation(name, category)])
+        PublicOperationCatalog(
+            {"a": "First", "b": "Second"},
+            [
+                build_sample_operation("get", "a"),
+                build_sample_operation(public_operation_name, declared_operation_category),
+            ],
+        )
 
 
 def test_visibility_and_permissions_are_evaluated_again_for_each_instance():
-    rights = {"visible": True, "allowed": True}
-    op = sample_operation("item")
-    other = Catalog({"example": "Example"}, [op])
-    catalog = Catalog(
-        {"example": "Example", "empty": "Empty"}, [replace(op, visible=lambda: rights["visible"], allowed=lambda: rights["allowed"])]
+    runtime_permission_state = {"is_operation_visible": True, "is_operation_allowed": True}
+    sample_operation_definition = build_sample_operation("item")
+    other_operation_catalog = PublicOperationCatalog(
+        {"example": "Example"},
+        [sample_operation_definition],
     )
-    assert catalog.available() == [{"name": "example", "description": "Example"}]
-    first = catalog.describe("example", ["item"], include_output=True)
-    first["tools"][0]["outputSchema"].clear()
-    assert "properties" in catalog.describe("example", ["item"], include_output=True)["tools"][0]["outputSchema"]
-    rights["allowed"] = False
-    with pytest.raises(AstroPhotoError) as denied:
-        catalog.call("item", {})
-    assert denied.value.code is ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION
-    rights["visible"] = False
-    assert not catalog.available()
-    with pytest.raises(AstroPhotoError) as hidden:
-        catalog.call("item", {})
-    assert hidden.value.code is ApplicationErrorCode.UNKNOWN_TOOL
-    assert other.call("item", {})["value"] == "item"
+    public_operation_catalog = PublicOperationCatalog(
+        {"example": "Example", "empty": "Empty"},
+        [
+            replace(
+                sample_operation_definition,
+                operation_visibility_predicate=lambda: runtime_permission_state["is_operation_visible"],
+                operation_allowed_predicate=lambda: runtime_permission_state["is_operation_allowed"],
+            )
+        ],
+    )
+    assert public_operation_catalog.list_available_categories() == [{"name": "example", "description": "Example"}]
+    described_tool_payload = public_operation_catalog.describe_category_operations(
+        "example",
+        ["item"],
+        should_include_output_schema=True,
+    )
+    described_tool_payload["tools"][0]["outputSchema"].clear()
+    assert (
+        "properties"
+        in public_operation_catalog.describe_category_operations(
+            "example",
+            ["item"],
+            should_include_output_schema=True,
+        )["tools"][0]["outputSchema"]
+    )
+    runtime_permission_state["is_operation_allowed"] = False
+    with pytest.raises(AstroPhotoError) as denied_error_context:
+        public_operation_catalog.invoke_declared_operation("item", {})
+    assert denied_error_context.value.code is ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION
+    runtime_permission_state["is_operation_visible"] = False
+    assert not public_operation_catalog.list_available_categories()
+    with pytest.raises(AstroPhotoError) as hidden_error_context:
+        public_operation_catalog.invoke_declared_operation("item", {})
+    assert hidden_error_context.value.code is ApplicationErrorCode.UNKNOWN_TOOL
+    assert other_operation_catalog.invoke_declared_operation("item", {})["value"] == "item"
 
 
 def test_schema_generation_is_lazy_and_atomic(monkeypatch):
-    op = sample_operation("item")
-    calls = []
+    sample_operation_definition = build_sample_operation("item")
+    schema_generation_call_records = []
 
-    def schema(**kwargs):
-        calls.append(kwargs.get("mode", "validation"))
+    def record_schema_generation(**schema_generation_options):
+        """Record one requested model schema generation mode.
+
+        Args:
+            schema_generation_options: Keyword arguments from model_json_schema.
+
+        Returns:
+            Minimal object schema used by the caller.
+        """
+        schema_generation_call_records.append(schema_generation_options.get("mode", "validation"))
         return {"type": "object"}
 
-    monkeypatch.setattr(op.parameters, "model_json_schema", schema)
-    monkeypatch.setattr(op.output, "model_json_schema", schema)
-    catalog = Catalog({"example": "Example"}, [op, sample_operation("other")])
-    catalog.describe("example")
+    monkeypatch.setattr(
+        sample_operation_definition.operation_input_model,
+        "model_json_schema",
+        record_schema_generation,
+    )
+    monkeypatch.setattr(
+        sample_operation_definition.operation_output_model,
+        "model_json_schema",
+        record_schema_generation,
+    )
+    public_operation_catalog = PublicOperationCatalog(
+        {"example": "Example"},
+        [sample_operation_definition, build_sample_operation("other")],
+    )
+    public_operation_catalog.describe_category_operations("example")
     with pytest.raises(AstroPhotoError):
-        catalog.describe("example", ["item", "unknown"], include_output=True)
-    assert not calls
-    catalog.describe("example", ["item"])
-    assert calls == ["validation"]
-    catalog.describe("example", ["other"], include_output=True)
-    assert calls == ["validation", "validation", "serialization"]
+        public_operation_catalog.describe_category_operations(
+            "example",
+            ["item", "unknown"],
+            should_include_output_schema=True,
+        )
+    assert not schema_generation_call_records
+    public_operation_catalog.describe_category_operations("example", ["item"])
+    assert schema_generation_call_records == ["validation"]
+    public_operation_catalog.describe_category_operations(
+        "example",
+        ["other"],
+        should_include_output_schema=True,
+    )
+    assert schema_generation_call_records == [
+        "validation",
+        "validation",
+        "serialization",
+    ]
+
+
+def test_operation_output_accepts_root_model_outputs():
+    operation_type_hints = get_type_hints(PublicOperationDefinition)
+    assert operation_type_hints["operation_output_model"] == type[BaseModel]
+    assert issubclass(AssetRepairResult, BaseModel)
+    assert issubclass(MediaOperationResult, BaseModel)
+    assert not issubclass(AssetRepairResult, OutputModel)
+    assert not issubclass(MediaOperationResult, OutputModel)

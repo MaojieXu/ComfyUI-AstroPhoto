@@ -16,15 +16,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ...domain.assets import (
     ASSET_MEDIA_TYPES,
-    ASSET_ORIGINS,
-    ASSET_ROLES,
-    FRAME_TYPES,
-    PIXEL_REPRESENTATIONS,
+    ASSET_ORIGIN_KINDS,
+    ASSET_ROLE_KINDS,
+    FRAME_TYPE_KINDS,
+    PIXEL_REPRESENTATION_KINDS,
     AssetMediaType,
-    AssetOrigin,
-    AssetRole,
-    FrameType,
-    PixelRepresentation,
+    AssetOriginKind,
+    AssetRoleKind,
+    FrameTypeKind,
+    PixelRepresentationKind,
 )
 from .base import DatabaseMappingBase, RecordTimestampMixin
 
@@ -38,10 +38,10 @@ class MediaAssetRecord(RecordTimestampMixin, DatabaseMappingBase):
         CheckConstraint("media_asset_id BETWEEN 1 AND 9007199254740991", name="ck_assets_safe_id"),
         CheckConstraint("trim(media_asset_name) <> '' AND trim(asset_name_key) <> ''", name="ck_assets_nonempty_name"),
         CheckConstraint(column("asset_media_type").in_(ASSET_MEDIA_TYPES), name="ck_assets_media_type"),
-        CheckConstraint(column("media_asset_origin").in_(ASSET_ORIGINS), name="ck_assets_origin"),
-        CheckConstraint(column("media_asset_role").in_(ASSET_ROLES), name="ck_assets_role"),
+        CheckConstraint(column("media_asset_origin").in_(ASSET_ORIGIN_KINDS), name="ck_assets_origin"),
+        CheckConstraint(column("media_asset_role").in_(ASSET_ROLE_KINDS), name="ck_assets_role"),
         CheckConstraint(
-            column("asset_frame_type").is_(None) | column("asset_frame_type").in_(FRAME_TYPES),
+            column("asset_frame_type").is_(None) | column("asset_frame_type").in_(FRAME_TYPE_KINDS),
             name="ck_assets_frame_type",
         ),
         CheckConstraint("media_asset_role <> 'master' OR asset_media_type = 'image'", name="ck_assets_master_image"),
@@ -89,12 +89,12 @@ class MediaAssetRecord(RecordTimestampMixin, DatabaseMappingBase):
 
     media_asset_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     asset_media_type: Mapped[AssetMediaType] = mapped_column(Text)
-    media_asset_origin: Mapped[AssetOrigin] = mapped_column(Text)
+    media_asset_origin: Mapped[AssetOriginKind] = mapped_column(Text)
     media_asset_name: Mapped[str] = mapped_column(Text)
     asset_name_key: Mapped[str] = mapped_column(Text)
     media_asset_notes: Mapped[str | None] = mapped_column(Text)
-    asset_frame_type: Mapped[FrameType | None] = mapped_column(Text)
-    media_asset_role: Mapped[AssetRole] = mapped_column(Text, server_default="unknown")
+    asset_frame_type: Mapped[FrameTypeKind | None] = mapped_column(Text)
+    media_asset_role: Mapped[AssetRoleKind] = mapped_column(Text, server_default="unknown")
     is_asset_calibrated: Mapped[bool | None] = mapped_column(Boolean)
     media_asset_target: Mapped[str | None] = mapped_column(Text)
     captured_at_utc: Mapped[str | None] = mapped_column(Text)
@@ -139,7 +139,7 @@ class ManagedFileRecord(RecordTimestampMixin, DatabaseMappingBase):
         CheckConstraint("image_height_pixels IS NULL OR (image_height_pixels > 0)", name="ck_managed_files_height"),
         CheckConstraint("image_channel_count IS NULL OR (image_channel_count > 0)", name="ck_managed_files_channels"),
         CheckConstraint(
-            column("managed_file_pixel_representation").in_(PIXEL_REPRESENTATIONS), name="ck_managed_files_pixel_representation"
+            column("managed_file_pixel_representation").in_(PIXEL_REPRESENTATION_KINDS), name="ck_managed_files_pixel_representation"
         ),
         CheckConstraint("managed_file_bit_depth IS NULL OR (managed_file_bit_depth > 0)", name="ck_managed_files_bit_depth"),
         CheckConstraint("managed_file_sample_type IS NULL OR trim(managed_file_sample_type) <> ''", name="ck_managed_files_sample_type"),
@@ -162,7 +162,7 @@ class ManagedFileRecord(RecordTimestampMixin, DatabaseMappingBase):
     image_width_pixels: Mapped[int | None] = mapped_column(BigInteger)
     image_height_pixels: Mapped[int | None] = mapped_column(BigInteger)
     image_channel_count: Mapped[int | None] = mapped_column(BigInteger)
-    managed_file_pixel_representation: Mapped[PixelRepresentation] = mapped_column(Text)
+    managed_file_pixel_representation: Mapped[PixelRepresentationKind] = mapped_column(Text)
     managed_file_bit_depth: Mapped[int | None] = mapped_column(BigInteger)
     managed_file_sample_type: Mapped[str | None] = mapped_column(Text)
     managed_file_registered_fingerprint: Mapped[dict[str, object]] = mapped_column(JSONB)

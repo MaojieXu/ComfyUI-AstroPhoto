@@ -25,14 +25,18 @@ def decode_json_object(input_json_bytes: bytes) -> dict[str, object]:
 
     Args:
         input_json_bytes: UTF-8 encoded JSON document expected to have an object at its root.
+
+    Raises:
+        JsonObjectRequiredError: The JSON is valid but the root is not an object.
+        ValueError: Invalid UTF-8, malformed JSON, excessive nesting or a non-finite number.
     """
     # parse_constant alone does not catch a finite literal overflowing to infinity.
     try:
-        decoded_json_object = json.loads(
+        decoded_json_value = json.loads(
             input_json_bytes.decode("utf-8"), parse_float=_parse_finite_number, parse_constant=_parse_finite_number
         )
     except RecursionError as json_nesting_error:
         raise ValueError("JSON nesting too deep") from json_nesting_error
-    if not isinstance(decoded_json_object, dict):
+    if not isinstance(decoded_json_value, dict):
         raise JsonObjectRequiredError("Expected a JSON object")
-    return decoded_json_object
+    return decoded_json_value

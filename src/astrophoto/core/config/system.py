@@ -48,6 +48,8 @@ class RuntimeDatabaseSettings(RuntimeSettingsBase):
 
 
 RUNTIME_DEFAULT_DATABASE_SETTINGS = RuntimeDatabaseSettings()
+_POSTGRES_BUDGETED_POOL_COUNT = 2
+_POSTGRES_RESERVED_CONNECTION_COUNT = 5
 
 
 class RuntimePostgresSettings(RuntimeDatabaseSettings):
@@ -60,16 +62,20 @@ class RuntimePostgresSettings(RuntimeDatabaseSettings):
     connect_seconds: int = Field(default=5, description="Database connection timeout in seconds (positive).")
     pool_size: int = Field(default=3, description="Persistent connections per pool (at least 1).")
     max_overflow: int = Field(default=2, description="Extra connections per pool (zero or more).")
-    max_connections: int = Field(default=100, description="Server limit, at least 2 * (pool_size + max_overflow) + 5.")
+    max_connections: int = Field(
+        default=100,
+        description=f"Server limit, at least {_POSTGRES_BUDGETED_POOL_COUNT} * (pool_size + max_overflow) + {_POSTGRES_RESERVED_CONNECTION_COUNT}.",
+    )
     port_attempts: int = Field(default=3, description="Maximum automatic port selection attempts per startup (at least 1).")
     major: int = Field(default=18, ge=18, le=18, description="Required PostgreSQL major version. Editing this cannot upgrade a cluster.")
 
     @model_validator(mode="after")
     def validate_postgres_connection_budget(self) -> Self:
-        """Keep loopback, authentication and administrative capacity invariant."""
+        """Require positive timeouts and enough connections for both pools plus the server reserve."""
         if min(self.startup_seconds, self.shutdown_seconds, self.connect_seconds, self.port_attempts, self.pool_size) < 1:
             raise ValueError("Expected positive PostgreSQL limits")
-        if self.max_overflow < 0 or self.max_connections < 2 * (self.pool_size + self.max_overflow) + 5:
+        pooled_connection_count = _POSTGRES_BUDGETED_POOL_COUNT * (self.pool_size + self.max_overflow)
+        if self.max_overflow < 0 or self.max_connections < pooled_connection_count + _POSTGRES_RESERVED_CONNECTION_COUNT:
             raise ValueError("Insufficient PostgreSQL connection budget")
 
         return self

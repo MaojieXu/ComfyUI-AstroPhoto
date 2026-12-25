@@ -2,14 +2,16 @@
 
 import numpy as np
 
-from astrophoto.nodes import Input, NodeContext, NodeDefinition, Output, Preview, Text
+from astrophoto.nodes import Input, NodeContext, NodeDefinition, Output, Preview, load_i18n
 
 from ...environment import Pixels, require_debayered
 
-RED = Input.image("red", label=Text("Red", "红"))
-GREEN = Input.image("green", label=Text("Green", "绿"))
-BLUE = Input.image("blue", label=Text("Blue", "蓝"))
-RESULT = Output.image("result", label=Text("RGB", "RGB"))
+node_locale_catalog = load_i18n(__file__)
+
+RED = Input.image("red", label=node_locale_catalog.inputs.red)
+GREEN = Input.image("green", label=node_locale_catalog.inputs.green)
+BLUE = Input.image("blue", label=node_locale_catalog.inputs.blue)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 
 def process(red: Pixels, green: Pixels, blue: Pixels) -> Pixels:
@@ -37,9 +39,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoMergeRGBV2",
-    title=Text("Merge RGB", "合并 RGB"),
-    category=Text("Channels & Math", "通道与运算"),
-    description=Text("Combine three aligned monochrome images into RGB.", "将三张对齐的单色图像合并为 RGB。"),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(RED, GREEN, BLUE),
     outputs=(RESULT,),
     components=(Preview(RED, GREEN, BLUE, RESULT, default=RESULT),),

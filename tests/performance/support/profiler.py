@@ -19,37 +19,52 @@ from typing import Any
 from unittest.mock import patch
 
 from .profiling_astrophoto import instrument_astrophoto
-from .profiling_files import file_operations_summary, install_file_primitives
+from .profiling_files import build_file_operation_summary, install_file_operation_probes
 from .profiling_futures import FutureInstrumentation
 from .profiling_sql import SQLInstrumentation, database_summary
-from .profiling_sql import sql_fingerprint as _sql_fingerprint
-from .profiling_views import call_lineage, exclusive_by_span
+from .profiling_sql import sql_fingerprint as measurement_sql_fingerprint
+from .profiling_views import build_call_span_lineage, calculate_exclusive_span_durations
 
-_WHITESPACE = re.compile(r"\s+")
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-
-
-def sql_fingerprint(statement: str, limit: int = 240) -> str:
-    return _sql_fingerprint(statement, limit)
+_PROFILER_WHITESPACE_PATTERN = re.compile(r"\s+")
+_PROFILER_REPOSITORY_ROOT_PATH = Path(__file__).resolve().parents[3]
 
 
-def _statement_name(value: BaseException) -> str:
-    message = _WHITESPACE.sub(" ", str(value)).strip()
-    if len(message) > 240:
-        message = message[:237] + "..."
-    return f"{type(value).__name__}: {message}" if message else type(value).__name__
+def sql_fingerprint(sql_fingerprint_statement: str, page_size_limit_value: int = 240) -> str:
+    """SQL fingerprint.
+
+    Args:
+        sql_fingerprint_statement: Value supplied as SQL fingerprint statement.
+        page_size_limit_value: Value supplied as page size limit value.
+    """
+    return measurement_sql_fingerprint(sql_fingerprint_statement, page_size_limit_value)
 
 
-def _current_task_name() -> str | None:
+def format_sql_statement_name(recorded_measurement_value: BaseException) -> str:
+    """Format SQL statement name.
+
+    Args:
+        recorded_measurement_value: Value supplied as recorded measurement value.
+    """
+    diagnostic_message_text = _PROFILER_WHITESPACE_PATTERN.sub(" ", str(recorded_measurement_value)).strip()
+    if len(diagnostic_message_text) > 240:
+        diagnostic_message_text = diagnostic_message_text[:237] + "..."
+    return f"{type(recorded_measurement_value).__name__}: {diagnostic_message_text}" if diagnostic_message_text else type(recorded_measurement_value).__name__
+
+
+def resolve_current_task_name() -> str | None:
+    """Resolve current task name.
+    """
     try:
-        task = asyncio.current_task()
+        scheduled_task_record = asyncio.current_task()
     except RuntimeError:
         return None
-    return task.get_name() if task is not None else None
+    return scheduled_task_record.get_name() if scheduled_task_record is not None else None
 
 
 @dataclass(slots=True)
 class Span:
+    """Represent one span.
+    """
     span_id: int
     parent_id: int | None
     name: str
@@ -64,10 +79,17 @@ class Span:
 
     @property
     def duration_ns(self) -> int:
+        """Duration ns.
+        """
         return max(0, (self.ended_ns if self.ended_ns is not None else self.started_ns) - self.started_ns)
 
-    def as_json(self, origin_ns: int) -> dict[str, Any]:
-        payload: dict[str, Any] = {
+    def as_json(self, json_origin_ns: int) -> dict[str, Any]:
+        """As JSON.
+
+        Args:
+            json_origin_ns: Value supplied as JSON origin ns.
+        """
+        serialized_payload_data: dict[str, Any] = {
             "span_id": self.span_id,
             "parent_id": self.parent_id,
             "name": self.name,
@@ -75,23 +97,29 @@ class Span:
             "thread_id": self.thread_id,
             "thread_name": self.thread_name,
             "task_name": self.task_name,
-            "start_us": round((self.started_ns - origin_ns) / 1_000, 3),
+            "start_us": round((self.started_ns - json_origin_ns) / 1_000, 3),
             "duration_us": round(self.duration_ns / 1_000, 3),
         }
         if self.error:
-            payload["error"] = self.error
+            serialized_payload_data["error"] = self.error
         if self.attributes:
-            payload["attributes"] = dict(self.attributes)
-        return payload
+            serialized_payload_data["attributes"] = dict(self.attributes)
+        return serialized_payload_data
 
 
-def _percentile(values: list[float], fraction: float) -> float:
-    ordered = sorted(values)
-    position = (len(ordered) - 1) * fraction
-    lower = int(position)
-    upper = min(lower + 1, len(ordered) - 1)
-    weight = position - lower
-    return ordered[lower] + (ordered[upper] - ordered[lower]) * weight
+def calculate_percentile_value(recorded_measurement_values: list[float], declared_percentile_fraction: float) -> float:
+    """Calculate percentile value.
+
+    Args:
+        recorded_measurement_values: Value supplied as recorded measurement values.
+        declared_percentile_fraction: Value supplied as declared percentile fraction.
+    """
+    percentile_ordered_record = sorted(recorded_measurement_values)
+    percentile_position_record = (len(percentile_ordered_record) - 1) * declared_percentile_fraction
+    percentile_lower_record = int(percentile_position_record)
+    percentile_upper_record = min(percentile_lower_record + 1, len(percentile_ordered_record) - 1)
+    percentile_weight_record = percentile_position_record - percentile_lower_record
+    return percentile_ordered_record[percentile_lower_record] + (percentile_ordered_record[percentile_upper_record] - percentile_ordered_record[percentile_lower_record]) * percentile_weight_record
 
 
 class Profiler:
@@ -100,14 +128,21 @@ class Profiler:
     def __init__(
         self,
         *,
-        max_events: int = 200_000,
-        clock: Callable[[], int] = perf_counter_ns,
-        metadata: dict[str, Any] | None = None,
+        init_max_events: int = 200_000,
+        monotonic_clock_function: Callable[[], int] = perf_counter_ns,
+        run_metadata_mapping: dict[str, Any] | None = None,
     ) -> None:
-        self.max_events = max_events
-        self.clock = clock
-        self.metadata = dict(metadata or {})
-        self.origin_ns = clock()
+        """Initialize the fixture instance.
+
+        Args:
+            init_max_events: Value supplied as init max events.
+            monotonic_clock_function: Value supplied as monotonic clock function.
+            run_metadata_mapping: Value supplied as run metadata mapping.
+        """
+        self.max_events = init_max_events
+        self.clock = monotonic_clock_function
+        self.metadata = dict(run_metadata_mapping or {})
+        self.origin_ns = monotonic_clock_function()
         self.spans: list[Span] = []
         self.instants: list[dict[str, Any]] = []
         self.dropped_events = 0
@@ -120,9 +155,13 @@ class Profiler:
         self._active = False
 
     def current_span(self) -> Span | None:
+        """Current span.
+        """
         return self._current.get()
 
     def _reserve_event(self) -> bool:
+        """Reserve event.
+        """
         if len(self.spans) + len(self.instants) < self.max_events:
             return True
         self.dropped_events += 1
@@ -130,408 +169,537 @@ class Profiler:
 
     def start_span(
         self,
-        name: str,
+        descriptive_name_text: str,
         *,
-        category: str = "python",
-        attributes: dict[str, Any] | None = None,
-        parent: Span | None | object = ...,
+        declared_span_category: str = "python",
+        declared_span_attributes: dict[str, Any] | None = None,
+        parent_record_value: Span | None | object = ...,
     ) -> Span:
-        now = self.clock()
-        parent_span = self._current.get() if parent is ... else parent
-        attrs = dict(attributes or {})
-        if isinstance(parent_span, Span) and category == "file" and "stage" not in attrs and parent_span.attributes.get("stage"):
-            attrs["stage"] = parent_span.attributes["stage"]
+        """Start span.
+
+        Args:
+            descriptive_name_text: Value supplied as descriptive name text.
+            declared_span_category: Value supplied as declared span category.
+            declared_span_attributes: Value supplied as declared span attributes.
+            parent_record_value: Value supplied as parent record value.
+        """
+        current_timestamp_value = self.clock()
+        span_parent_span = self._current.get() if parent_record_value is ... else parent_record_value
+        span_attrs_record = dict(declared_span_attributes or {})
+        if isinstance(span_parent_span, Span) and declared_span_category == "file" and "stage" not in span_attrs_record and span_parent_span.attributes.get("stage"):
+            span_attrs_record["stage"] = span_parent_span.attributes["stage"]
         with self._lock:
-            span_id = self._next_id
+            profile_span_identifier = self._next_id
             self._next_id += 1
-            span = Span(
-                span_id=span_id,
-                parent_id=parent_span.span_id if isinstance(parent_span, Span) else None,
-                name=name,
-                category=category,
+            recorded_profile_span = Span(
+                span_id=profile_span_identifier,
+                parent_id=span_parent_span.span_id if isinstance(span_parent_span, Span) else None,
+                name=descriptive_name_text,
+                category=declared_span_category,
                 thread_id=threading.get_ident(),
                 thread_name=threading.current_thread().name,
-                task_name=_current_task_name(),
-                started_ns=now,
-                attributes=attrs,
+                task_name=resolve_current_task_name(),
+                started_ns=current_timestamp_value,
+                attributes=span_attrs_record,
             )
             if not self._reserve_event():
-                span.ended_ns = now
-                return span
-            self.spans.append(span)
-        return span
+                recorded_profile_span.ended_ns = current_timestamp_value
+                return recorded_profile_span
+            self.spans.append(recorded_profile_span)
+        return recorded_profile_span
 
-    def finish_span(self, span: Span, error: BaseException | None = None, attributes: dict[str, Any] | None = None) -> None:
-        span.ended_ns = self.clock()
-        if attributes:
-            span.attributes.update(attributes)
-        if error is not None:
-            span.error = _statement_name(error)
+    def finish_span(self, recorded_profile_span: Span, raised_error_value: BaseException | None = None, finish_span_attributes: dict[str, Any] | None = None) -> None:
+        """Finish span.
+
+        Args:
+            recorded_profile_span: Value supplied as recorded profile span.
+            raised_error_value: Value supplied as raised error value.
+            finish_span_attributes: Value supplied as finish span attributes.
+        """
+        recorded_profile_span.ended_ns = self.clock()
+        if finish_span_attributes:
+            recorded_profile_span.attributes.update(finish_span_attributes)
+        if raised_error_value is not None:
+            recorded_profile_span.error = format_sql_statement_name(raised_error_value)
 
     @contextmanager
     def span(
         self,
-        name: str,
+        descriptive_name_text: str,
         *,
-        category: str = "python",
-        attributes: dict[str, Any] | None = None,
-        parent: Span | None | object = ...,
+        declared_span_category: str = "python",
+        declared_span_attributes: dict[str, Any] | None = None,
+        parent_record_value: Span | None | object = ...,
     ) -> Iterator[Span]:
-        span = self.start_span(name, category=category, attributes=attributes, parent=parent)
-        token = self._current.set(span)
+        """Span.
+
+        Args:
+            descriptive_name_text: Value supplied as descriptive name text.
+            declared_span_category: Value supplied as declared span category.
+            declared_span_attributes: Value supplied as declared span attributes.
+            parent_record_value: Value supplied as parent record value.
+        """
+        recorded_profile_span = self.start_span(descriptive_name_text, declared_span_category=declared_span_category, declared_span_attributes=declared_span_attributes, parent_record_value=parent_record_value)
+        span_token_record = self._current.set(recorded_profile_span)
         try:
-            yield span
+            yield recorded_profile_span
         except StopIteration:
-            self.finish_span(span)
+            self.finish_span(recorded_profile_span)
             raise
-        except BaseException as exc:
-            self.finish_span(span, exc)
+        except BaseException as handled_exception_value:
+            self.finish_span(recorded_profile_span, handled_exception_value)
             raise
         else:
-            self.finish_span(span)
+            self.finish_span(recorded_profile_span)
         finally:
-            self._current.reset(token)
+            self._current.reset(span_token_record)
 
     def instant(
         self,
-        name: str,
-        attributes: dict[str, Any] | None = None,
+        descriptive_name_text: str,
+        declared_instant_attributes: dict[str, Any] | None = None,
         *,
-        timestamp_ns: int | None = None,
+        instant_timestamp_ns: int | None = None,
     ) -> None:
+        """Instant.
+
+        Args:
+            descriptive_name_text: Value supplied as descriptive name text.
+            declared_instant_attributes: Value supplied as declared instant attributes.
+            instant_timestamp_ns: Value supplied as instant timestamp ns.
+        """
         with self._lock:
             if not self._reserve_event():
                 return
             self.instants.append(
                 {
-                    "name": name,
-                    "timestamp_ns": self.clock() if timestamp_ns is None else timestamp_ns,
+                    "name": descriptive_name_text,
+                    "timestamp_ns": self.clock() if instant_timestamp_ns is None else instant_timestamp_ns,
                     "thread_id": threading.get_ident(),
                     "thread_name": threading.current_thread().name,
-                    "attributes": dict(attributes or {}),
+                    "attributes": dict(declared_instant_attributes or {}),
                 }
             )
 
-    def _register_location(self, function: Any, name: str) -> None:
-        if name in self._locations:
+    def _register_location(self, declared_location_function: Any, descriptive_name_text: str) -> None:
+        """Register location.
+
+        Args:
+            declared_location_function: Value supplied as declared location function.
+            descriptive_name_text: Value supplied as descriptive name text.
+        """
+        if descriptive_name_text in self._locations:
             return
-        module = getattr(function, "__module__", None)
-        qualname = getattr(function, "__qualname__", getattr(function, "__name__", name))
-        source: str | None = None
-        line: int | None = None
+        imported_module_name = getattr(declared_location_function, "__module__", None)
+        location_qualname_record = getattr(declared_location_function, "__qualname__", getattr(declared_location_function, "__name__", descriptive_name_text))
+        fixture_source_path: str | None = None
+        source_line_text: int | None = None
         try:
-            file_name = inspect.getsourcefile(function)
-            if file_name:
-                path = Path(file_name).resolve()
-                if path.is_relative_to(_REPO_ROOT):
-                    source = path.relative_to(_REPO_ROOT).as_posix()
+            location_file_name = inspect.getsourcefile(declared_location_function)
+            if location_file_name:
+                artifact_file_path = Path(location_file_name).resolve()
+                if artifact_file_path.is_relative_to(_PROFILER_REPOSITORY_ROOT_PATH):
+                    fixture_source_path = artifact_file_path.relative_to(_PROFILER_REPOSITORY_ROOT_PATH).as_posix()
                 else:
-                    source = f"boundary:{module or path.name}"
-                line = inspect.getsourcelines(function)[1]
+                    fixture_source_path = f"boundary:{imported_module_name or artifact_file_path.name}"
+                source_line_text = inspect.getsourcelines(declared_location_function)[1]
         except (OSError, TypeError):
-            if any(part in {module or ""} for part in ("posix", "nt", "builtins")):
-                source = f"native:{module}"
-        self._locations[name] = {
-            "module": module,
-            "qualname": qualname,
-            "source": source,
-            "line": line,
+            if any(location_part_record in {imported_module_name or ""} for location_part_record in ("posix", "nt", "builtins")):
+                fixture_source_path = f"native:{imported_module_name}"
+        self._locations[descriptive_name_text] = {
+            "module": imported_module_name,
+            "qualname": location_qualname_record,
+            "source": fixture_source_path,
+            "line": source_line_text,
         }
 
     def wrap(
         self,
-        function: Callable[..., Any],
-        name: str,
+        wrap_function_record_callback: Callable[..., Any],
+        descriptive_name_text: str,
         *,
-        category: str = "python",
-        attributes: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
-        static_attributes: dict[str, Any] | None = None,
-        after: Callable[[Any, Span], None] | None = None,
+        declared_wrap_category: str = "python",
+        wrap_attributes_record_callback: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
+        wrap_static_attributes: dict[str, Any] | None = None,
+        wrap_after_record_callback: Callable[[Any, Span], None] | None = None,
     ) -> Callable[..., Any]:
-        self._register_location(function, name)
+        """Wrap.
 
-        @functools.wraps(function)
-        def wrapped(*args: Any, **kwargs: Any) -> Any:
-            attrs = dict(static_attributes or {})
-            if attributes is not None:
-                attrs.update(attributes(args, kwargs))
-            with self.span(name, category=category, attributes=attrs) as current:
-                value = function(*args, **kwargs)
-                if after is not None:
-                    after(value, current)
-                return value
+        Args:
+            wrap_function_record_callback: Value supplied as wrap function record callback.
+            descriptive_name_text: Value supplied as descriptive name text.
+            declared_wrap_category: Value supplied as declared wrap category.
+            wrap_attributes_record_callback: Value supplied as wrap attributes record callback.
+            wrap_static_attributes: Value supplied as wrap static attributes.
+            wrap_after_record_callback: Value supplied as wrap after record callback.
+        """
+        self._register_location(wrap_function_record_callback, descriptive_name_text)
+
+        @functools.wraps(wrap_function_record_callback)
+        def wrapped(*parsed_argument_values: Any, **declared_wrapped_kwargs: Any) -> Any:
+            """Wrapped.
+
+            Args:
+                parsed_argument_values: Value supplied as parsed argument values.
+                declared_wrapped_kwargs: Value supplied as declared wrapped kwargs.
+            """
+            wrapped_attrs_record = dict(wrap_static_attributes or {})
+            if wrap_attributes_record_callback is not None:
+                wrapped_attrs_record.update(wrap_attributes_record_callback(parsed_argument_values, declared_wrapped_kwargs))
+            with self.span(descriptive_name_text, declared_span_category=declared_wrap_category, declared_span_attributes=wrapped_attrs_record) as wrapped_current_record:
+                recorded_measurement_value_callback = wrap_function_record_callback(*parsed_argument_values, **declared_wrapped_kwargs)
+                if wrap_after_record_callback is not None:
+                    wrap_after_record_callback(recorded_measurement_value_callback, wrapped_current_record)
+                return recorded_measurement_value_callback
 
         return wrapped
 
     def wrap_contextmanager(
         self,
-        function: Callable[..., Any],
-        name: str,
+        wrap_contextmanager_function: Callable[..., Any],
+        descriptive_name_text: str,
         *,
-        category: str = "python",
-        attributes: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
-        static_attributes: dict[str, Any] | None = None,
+        wrap_contextmanager_category: str = "python",
+        wrap_contextmanager_attributes_callback: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
+        wrap_contextmanager_static_attributes: dict[str, Any] | None = None,
     ) -> Callable[..., Any]:
-        self._register_location(function, name)
+        """Wrap contextmanager.
 
-        @functools.wraps(function)
+        Args:
+            wrap_contextmanager_function: Value supplied as wrap contextmanager function.
+            descriptive_name_text: Value supplied as descriptive name text.
+            wrap_contextmanager_category: Value supplied as wrap contextmanager category.
+            wrap_contextmanager_attributes_callback: Value supplied as wrap contextmanager attributes callback.
+            wrap_contextmanager_static_attributes: Value supplied as wrap contextmanager static attributes.
+        """
+        self._register_location(wrap_contextmanager_function, descriptive_name_text)
+
+        @functools.wraps(wrap_contextmanager_function)
         @contextmanager
-        def wrapped(*args: Any, **kwargs: Any) -> Iterator[Any]:
-            attrs = dict(static_attributes or {})
-            if attributes is not None:
-                attrs.update(attributes(args, kwargs))
-            with self.span(name, category=category, attributes=attrs):
-                with function(*args, **kwargs) as value:
-                    yield value
+        def wrapped(*parsed_argument_values: Any, **declared_wrapped_kwargs: Any) -> Iterator[Any]:
+            """Wrapped.
+
+            Args:
+                parsed_argument_values: Value supplied as parsed argument values.
+                declared_wrapped_kwargs: Value supplied as declared wrapped kwargs.
+            """
+            wrapped_attrs_record = dict(wrap_contextmanager_static_attributes or {})
+            if wrap_contextmanager_attributes_callback is not None:
+                wrapped_attrs_record.update(wrap_contextmanager_attributes_callback(parsed_argument_values, declared_wrapped_kwargs))
+            with self.span(descriptive_name_text, declared_span_category=wrap_contextmanager_category, declared_span_attributes=wrapped_attrs_record):
+                with wrap_contextmanager_function(*parsed_argument_values, **declared_wrapped_kwargs) as recorded_measurement_value:
+                    yield recorded_measurement_value
 
         return wrapped
 
     def wrap_async(
         self,
-        function: Callable[..., Any],
-        name: str,
+        wrap_async_function: Callable[..., Any],
+        descriptive_name_text: str,
         *,
-        category: str = "python",
-        attributes: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
-        static_attributes: dict[str, Any] | None = None,
+        wrap_async_category: str = "python",
+        wrap_async_attributes_callback: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
+        wrap_async_static_attributes: dict[str, Any] | None = None,
     ) -> Callable[..., Any]:
-        self._register_location(function, name)
+        """Wrap async.
 
-        @functools.wraps(function)
-        async def wrapped(*args: Any, **kwargs: Any) -> Any:
-            attrs = dict(static_attributes or {})
-            if attributes is not None:
-                attrs.update(attributes(args, kwargs))
-            with self.span(name, category=category, attributes=attrs):
-                return await function(*args, **kwargs)
+        Args:
+            wrap_async_function: Value supplied as wrap async function.
+            descriptive_name_text: Value supplied as descriptive name text.
+            wrap_async_category: Value supplied as wrap async category.
+            wrap_async_attributes_callback: Value supplied as wrap async attributes callback.
+            wrap_async_static_attributes: Value supplied as wrap async static attributes.
+        """
+        self._register_location(wrap_async_function, descriptive_name_text)
+
+        @functools.wraps(wrap_async_function)
+        async def wrapped(*parsed_argument_values: Any, **declared_wrapped_kwargs: Any) -> Any:
+            """Wrapped.
+
+            Args:
+                parsed_argument_values: Value supplied as parsed argument values.
+                declared_wrapped_kwargs: Value supplied as declared wrapped kwargs.
+            """
+            wrapped_attrs_record = dict(wrap_async_static_attributes or {})
+            if wrap_async_attributes_callback is not None:
+                wrapped_attrs_record.update(wrap_async_attributes_callback(parsed_argument_values, declared_wrapped_kwargs))
+            with self.span(descriptive_name_text, declared_span_category=wrap_async_category, declared_span_attributes=wrapped_attrs_record):
+                return await wrap_async_function(*parsed_argument_values, **declared_wrapped_kwargs)
 
         return wrapped
 
-    def _aliases(self, original: Any) -> list[tuple[Any, str]]:
-        """Find direct imports in production and the performance fixtures for reversible patching."""
-        aliases: list[tuple[Any, str]] = []
-        seen: set[tuple[int, str]] = set()
-        for module in tuple(sys.modules.values()):
-            namespace = getattr(module, "__dict__", None)
-            if not isinstance(namespace, dict):
+    def _aliases(self, declared_aliases_original: Any) -> list[tuple[Any, str]]:
+        """Find direct imports in production and the performance fixtures for reversible patching.
+
+        Args:
+            declared_aliases_original: Value supplied as declared aliases original.
+        """
+        aliases_record_values: list[tuple[Any, str]] = []
+        aliases_seen_record_values: set[tuple[int, str]] = set()
+        for imported_module_name in tuple(sys.modules.values()):
+            aliases_namespace_record = getattr(imported_module_name, "__dict__", None)
+            if not isinstance(aliases_namespace_record, dict):
                 continue
-            module_name = namespace.get("__name__", "")
-            if not isinstance(module_name, str) or not module_name.startswith(("astrophoto", "tests.performance.")):
+            aliases_module_name = aliases_namespace_record.get("__name__", "")
+            if not isinstance(aliases_module_name, str) or not aliases_module_name.startswith(("astrophoto", "tests.performance.")):
                 continue
-            for key, value in tuple(namespace.items()):
-                if value is original and (id(module), key) not in seen:
-                    aliases.append((module, key))
-                    seen.add((id(module), key))
-        return aliases
+            for lookup_key_name, recorded_measurement_value in tuple(aliases_namespace_record.items()):
+                if recorded_measurement_value is declared_aliases_original and (id(imported_module_name), lookup_key_name) not in aliases_seen_record_values:
+                    aliases_record_values.append((imported_module_name, lookup_key_name))
+                    aliases_seen_record_values.add((id(imported_module_name), lookup_key_name))
+        return aliases_record_values
 
     def patch_callable(
         self,
-        stack: ExitStack,
-        original: Callable[..., Any],
-        name: str,
+        patch_callable_stack: ExitStack,
+        patch_callable_original_callback: Callable[..., Any],
+        descriptive_name_text: str,
         *,
-        category: str = "python",
-        contextmanager: bool = False,
-        attributes: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
-        static_attributes: dict[str, Any] | None = None,
-        after: Callable[[Any, Span], None] | None = None,
+        patch_callable_category: str = "python",
+        is_patch_callable_contextmanager: bool = False,
+        patch_callable_attributes_callback: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
+        patch_callable_static_attributes: dict[str, Any] | None = None,
+        patch_callable_after_callback: Callable[[Any, Span], None] | None = None,
     ) -> None:
-        if inspect.iscoroutinefunction(original):
-            wrapped = self.wrap_async(
-                original,
-                name,
-                category=category,
-                attributes=attributes,
-                static_attributes=static_attributes,
+        """Patch callable.
+
+        Args:
+            patch_callable_stack: Value supplied as patch callable stack.
+            patch_callable_original_callback: Value supplied as patch callable original callback.
+            descriptive_name_text: Value supplied as descriptive name text.
+            patch_callable_category: Value supplied as patch callable category.
+            is_patch_callable_contextmanager: Whether patch callable contextmanager.
+            patch_callable_attributes_callback: Value supplied as patch callable attributes callback.
+            patch_callable_static_attributes: Value supplied as patch callable static attributes.
+            patch_callable_after_callback: Value supplied as patch callable after callback.
+        """
+        if inspect.iscoroutinefunction(patch_callable_original_callback):
+            patch_callable_wrapped = self.wrap_async(
+                patch_callable_original_callback,
+                descriptive_name_text,
+                wrap_async_category=patch_callable_category,
+                wrap_async_attributes_callback=patch_callable_attributes_callback,
+                wrap_async_static_attributes=patch_callable_static_attributes,
             )
-        elif contextmanager:
-            wrapped = self.wrap_contextmanager(
-                original,
-                name,
-                category=category,
-                attributes=attributes,
-                static_attributes=static_attributes,
+        elif is_patch_callable_contextmanager:
+            patch_callable_wrapped = self.wrap_contextmanager(
+                patch_callable_original_callback,
+                descriptive_name_text,
+                wrap_contextmanager_category=patch_callable_category,
+                wrap_contextmanager_attributes_callback=patch_callable_attributes_callback,
+                wrap_contextmanager_static_attributes=patch_callable_static_attributes,
             )
         else:
-            wrapped = self.wrap(
-                original,
-                name,
-                category=category,
-                attributes=attributes,
-                static_attributes=static_attributes,
-                after=after,
+            patch_callable_wrapped = self.wrap(
+                patch_callable_original_callback,
+                descriptive_name_text,
+                declared_wrap_category=patch_callable_category,
+                wrap_attributes_record_callback=patch_callable_attributes_callback,
+                wrap_static_attributes=patch_callable_static_attributes,
+                wrap_after_record_callback=patch_callable_after_callback,
             )
-        for module, key in self._aliases(original):
-            stack.enter_context(patch.object(module, key, wrapped))
+        for imported_module_name, lookup_key_name in self._aliases(patch_callable_original_callback):
+            patch_callable_stack.enter_context(patch.object(imported_module_name, lookup_key_name, patch_callable_wrapped))
 
     def patch_attribute(
         self,
-        stack: ExitStack,
-        target: Any,
-        attribute: str,
-        name: str,
+        patch_attribute_stack: ExitStack,
+        destination_target_path: Any,
+        patch_attribute_record: str,
+        descriptive_name_text: str,
         *,
-        category: str = "python",
-        contextmanager: bool = False,
-        attributes: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
-        static_attributes: dict[str, Any] | None = None,
-        after: Callable[[Any, Span], None] | None = None,
+        patch_attribute_category: str = "python",
+        is_patch_attribute_contextmanager: bool = False,
+        patch_attribute_attributes_callback: Callable[[tuple[Any, ...], dict[str, Any]], dict[str, Any]] | None = None,
+        patch_attribute_static_attributes: dict[str, Any] | None = None,
+        patch_attribute_after_callback: Callable[[Any, Span], None] | None = None,
     ) -> None:
-        """Wrap calls without losing a module alias's receiver or a class descriptor."""
-        descriptor = inspect.getattr_static(target, attribute) if inspect.isclass(target) else None
-        if isinstance(descriptor, (classmethod, staticmethod)):
-            original = descriptor.__func__
-        else:
-            original = getattr(target, attribute)
-        if inspect.iscoroutinefunction(original):
-            wrapped = self.wrap_async(
-                original,
-                name,
-                category=category,
-                attributes=attributes,
-                static_attributes=static_attributes,
-            )
-        elif contextmanager:
-            wrapped = self.wrap_contextmanager(
-                original,
-                name,
-                category=category,
-                attributes=attributes,
-                static_attributes=static_attributes,
-            )
-        else:
-            wrapped = self.wrap(
-                original,
-                name,
-                category=category,
-                attributes=attributes,
-                static_attributes=static_attributes,
-                after=after,
-            )
-        if isinstance(descriptor, (classmethod, staticmethod)):
-            wrapped = type(descriptor)(wrapped)
-        stack.enter_context(patch.object(target, attribute, wrapped))
+        """Wrap calls without losing a module alias's receiver or a class descriptor.
 
-    def attach_engine(self, engine: Any, role: str | None = None) -> None:
-        self._sql.attach_engine(engine, role)
+        Args:
+            patch_attribute_stack: Value supplied as patch attribute stack.
+            destination_target_path: Value supplied as destination target path.
+            patch_attribute_record: Value supplied as patch attribute record.
+            descriptive_name_text: Value supplied as descriptive name text.
+            patch_attribute_category: Value supplied as patch attribute category.
+            is_patch_attribute_contextmanager: Whether patch attribute contextmanager.
+            patch_attribute_attributes_callback: Value supplied as patch attribute attributes callback.
+            patch_attribute_static_attributes: Value supplied as patch attribute static attributes.
+            patch_attribute_after_callback: Value supplied as patch attribute after callback.
+        """
+        patch_attribute_descriptor = inspect.getattr_static(destination_target_path, patch_attribute_record) if inspect.isclass(destination_target_path) else None
+        if isinstance(patch_attribute_descriptor, (classmethod, staticmethod)):
+            patch_attribute_original = patch_attribute_descriptor.__func__
+        else:
+            patch_attribute_original = getattr(destination_target_path, patch_attribute_record)
+        if inspect.iscoroutinefunction(patch_attribute_original):
+            patch_attribute_wrapped = self.wrap_async(
+                patch_attribute_original,
+                descriptive_name_text,
+                wrap_async_category=patch_attribute_category,
+                wrap_async_attributes_callback=patch_attribute_attributes_callback,
+                wrap_async_static_attributes=patch_attribute_static_attributes,
+            )
+        elif is_patch_attribute_contextmanager:
+            patch_attribute_wrapped = self.wrap_contextmanager(
+                patch_attribute_original,
+                descriptive_name_text,
+                wrap_contextmanager_category=patch_attribute_category,
+                wrap_contextmanager_attributes_callback=patch_attribute_attributes_callback,
+                wrap_contextmanager_static_attributes=patch_attribute_static_attributes,
+            )
+        else:
+            patch_attribute_wrapped = self.wrap(
+                patch_attribute_original,
+                descriptive_name_text,
+                declared_wrap_category=patch_attribute_category,
+                wrap_attributes_record_callback=patch_attribute_attributes_callback,
+                wrap_static_attributes=patch_attribute_static_attributes,
+                wrap_after_record_callback=patch_attribute_after_callback,
+            )
+        if isinstance(patch_attribute_descriptor, (classmethod, staticmethod)):
+            patch_attribute_wrapped = type(patch_attribute_descriptor)(patch_attribute_wrapped)
+        patch_attribute_stack.enter_context(patch.object(destination_target_path, patch_attribute_record, patch_attribute_wrapped))
+
+    def attach_engine(self, attach_engine_record: Any, attach_engine_role: str | None = None) -> None:
+        """Attach engine.
+
+        Args:
+            attach_engine_record: Value supplied as attach engine record.
+            attach_engine_role: Value supplied as attach engine role.
+        """
+        self._sql.attach_engine(attach_engine_record, attach_engine_role)
 
     def detach_engines(self) -> None:
+        """Detach engines.
+        """
         self._sql.detach_engines()
 
     @contextmanager
     def active(
         self,
         *,
-        database: Any | None = None,
-        sql: bool = True,
-        futures: bool = True,
-        astrophoto: bool = True,
-        services: bool = True,
+        declared_active_database: Any | None = None,
+        is_declared_active_sql: bool = True,
+        is_declared_active_futures: bool = True,
+        is_declared_active_astrophoto: bool = True,
+        is_declared_active_services: bool = True,
     ) -> Iterator[Profiler]:
+        """Active.
+
+        Args:
+            declared_active_database: Value supplied as declared active database.
+            is_declared_active_sql: Whether declared active SQL.
+            is_declared_active_futures: Whether declared active futures.
+            is_declared_active_astrophoto: Whether declared active astrophoto.
+            is_declared_active_services: Whether declared active services.
+        """
         if self._active:
             raise RuntimeError("Profiler is already active")
         self._active = True
         try:
-            with ExitStack() as stack:
-                if futures:
-                    stack.enter_context(self._futures.active(self))
-                if sql:
-                    stack.enter_context(self._sql.active(database))
-                if astrophoto:
-                    install_file_primitives(self, stack)
-                    instrument_astrophoto(self, stack, include_services=services)
+            with ExitStack() as active_stack_record:
+                if is_declared_active_futures:
+                    active_stack_record.enter_context(self._futures.active(self))
+                if is_declared_active_sql:
+                    active_stack_record.enter_context(self._sql.active(declared_active_database))
+                if is_declared_active_astrophoto:
+                    install_file_operation_probes(self, active_stack_record)
+                    instrument_astrophoto(self, active_stack_record, is_instrument_astrophoto_include_services=is_declared_active_services)
                 yield self
         finally:
             self._active = False
 
     def summary(self) -> dict[str, Any]:
-        exclusive = exclusive_by_span(self.spans)
-        parent_names, root_names = call_lineage(self.spans)
-        grouped: dict[str, list[Span]] = defaultdict(list)
-        for current in self.spans:
-            grouped[current.name].append(current)
-        performance: dict[str, dict[str, Any]] = {}
-        for name, values in sorted(grouped.items()):
-            inclusive_ms = [value.duration_ns / 1_000_000 for value in values]
-            exclusive_ms = [exclusive[value.span_id] / 1_000_000 for value in values]
-            logical_bytes = [
-                float(value.attributes["logical_bytes"])
-                for value in values
-                if isinstance(value.attributes.get("logical_bytes"), (int, float))
+        """Summary.
+        """
+        summary_exclusive_record = calculate_exclusive_span_durations(self.spans)
+        summary_parent_names, summary_root_names = build_call_span_lineage(self.spans)
+        summary_grouped_record_mapping: dict[str, list[Span]] = defaultdict(list)
+        for summary_current_record in self.spans:
+            summary_grouped_record_mapping[summary_current_record.name].append(summary_current_record)
+        summary_performance_record_mapping: dict[str, dict[str, Any]] = {}
+        for descriptive_name_text, recorded_measurement_values in sorted(summary_grouped_record_mapping.items()):
+            summary_inclusive_ms = [recorded_measurement_value.duration_ns / 1_000_000 for recorded_measurement_value in recorded_measurement_values]
+            summary_exclusive_ms = [summary_exclusive_record[recorded_measurement_value.span_id] / 1_000_000 for recorded_measurement_value in recorded_measurement_values]
+            summary_logical_bytes = [
+                float(recorded_measurement_value.attributes["logical_bytes"])
+                for recorded_measurement_value in recorded_measurement_values
+                if isinstance(recorded_measurement_value.attributes.get("logical_bytes"), (int, float))
             ]
-            callers: dict[str, dict[str, float]] = {}
-            stages: dict[str, dict[str, float]] = {}
-            for value, duration in zip(values, inclusive_ms, strict=True):
-                caller = parent_names[value.span_id] or "root"
-                caller_bucket = callers.setdefault(caller, {"calls": 0, "inclusive_ms": 0.0})
-                caller_bucket["calls"] += 1
-                caller_bucket["inclusive_ms"] += duration
-                stage = root_names[value.span_id]
-                stage_bucket = stages.setdefault(stage, {"calls": 0, "inclusive_ms": 0.0})
-                stage_bucket["calls"] += 1
-                stage_bucket["inclusive_ms"] += duration
-            location = self._locations.get(name, {})
-            total_inclusive = sum(inclusive_ms)
-            total_exclusive = sum(exclusive_ms)
-            performance[name] = {
-                "category": values[0].category,
-                "module": location.get("module"),
-                "qualname": location.get("qualname"),
-                "source": location.get("source"),
-                "line": location.get("line"),
-                "calls": len(values),
-                "errors": sum(1 for value in values if value.error),
-                "inclusive_ms": round(total_inclusive, 6),
-                "exclusive_ms": round(total_exclusive, 6),
-                "mean_inclusive_ms": round(total_inclusive / len(values), 6),
-                "mean_exclusive_ms": round(total_exclusive / len(values), 6),
+            summary_callers_record_mapping: dict[str, dict[str, float]] = {}
+            workflow_stage_records_mapping: dict[str, dict[str, float]] = {}
+            for recorded_measurement_value, elapsed_duration_seconds in zip(recorded_measurement_values, summary_inclusive_ms, strict=True):
+                summary_caller_record = summary_parent_names[recorded_measurement_value.span_id] or "root"
+                summary_caller_bucket = summary_callers_record_mapping.setdefault(summary_caller_record, {"calls": 0, "inclusive_ms": 0.0})
+                summary_caller_bucket["calls"] += 1
+                summary_caller_bucket["inclusive_ms"] += elapsed_duration_seconds
+                workflow_stage_name = summary_root_names[recorded_measurement_value.span_id]
+                summary_stage_bucket = workflow_stage_records_mapping.setdefault(workflow_stage_name, {"calls": 0, "inclusive_ms": 0.0})
+                summary_stage_bucket["calls"] += 1
+                summary_stage_bucket["inclusive_ms"] += elapsed_duration_seconds
+            summary_location_record = self._locations.get(descriptive_name_text, {})
+            summary_total_inclusive = sum(summary_inclusive_ms)
+            summary_total_exclusive = sum(summary_exclusive_ms)
+            summary_performance_record_mapping[descriptive_name_text] = {
+                "category": recorded_measurement_values[0].category,
+                "module": summary_location_record.get("module"),
+                "qualname": summary_location_record.get("qualname"),
+                "source": summary_location_record.get("source"),
+                "line": summary_location_record.get("line"),
+                "calls": len(recorded_measurement_values),
+                "errors": sum(1 for recorded_measurement_value in recorded_measurement_values if recorded_measurement_value.error),
+                "inclusive_ms": round(summary_total_inclusive, 6),
+                "exclusive_ms": round(summary_total_exclusive, 6),
+                "mean_inclusive_ms": round(summary_total_inclusive / len(recorded_measurement_values), 6),
+                "mean_exclusive_ms": round(summary_total_exclusive / len(recorded_measurement_values), 6),
                 "per_call_inclusive_ms": {
-                    "median": round(_percentile(inclusive_ms, 0.5), 6),
-                    "p95": round(_percentile(inclusive_ms, 0.95), 6) if len(inclusive_ms) >= 5 else None,
-                    "min": round(min(inclusive_ms), 6),
-                    "max": round(max(inclusive_ms), 6),
+                    "median": round(calculate_percentile_value(summary_inclusive_ms, 0.5), 6),
+                    "p95": round(calculate_percentile_value(summary_inclusive_ms, 0.95), 6) if len(summary_inclusive_ms) >= 5 else None,
+                    "min": round(min(summary_inclusive_ms), 6),
+                    "max": round(max(summary_inclusive_ms), 6),
                 },
                 "per_call_exclusive_ms": {
-                    "median": round(_percentile(exclusive_ms, 0.5), 6),
-                    "p95": round(_percentile(exclusive_ms, 0.95), 6) if len(exclusive_ms) >= 5 else None,
-                    "min": round(min(exclusive_ms), 6),
-                    "max": round(max(exclusive_ms), 6),
+                    "median": round(calculate_percentile_value(summary_exclusive_ms, 0.5), 6),
+                    "p95": round(calculate_percentile_value(summary_exclusive_ms, 0.95), 6) if len(summary_exclusive_ms) >= 5 else None,
+                    "min": round(min(summary_exclusive_ms), 6),
+                    "max": round(max(summary_exclusive_ms), 6),
                 },
-                "logical_bytes": int(sum(logical_bytes)) if logical_bytes else None,
+                "logical_bytes": int(sum(summary_logical_bytes)) if summary_logical_bytes else None,
                 "callers": {
-                    caller: {
-                        "calls": int(bucket["calls"]),
-                        "inclusive_ms": round(bucket["inclusive_ms"], 6),
+                    summary_caller_record: {
+                        "calls": int(summary_bucket_record["calls"]),
+                        "inclusive_ms": round(summary_bucket_record["inclusive_ms"], 6),
                     }
-                    for caller, bucket in sorted(callers.items())
+                    for summary_caller_record, summary_bucket_record in sorted(summary_callers_record_mapping.items())
                 },
                 "stages": {
-                    stage: {
-                        "calls": int(bucket["calls"]),
-                        "inclusive_ms": round(bucket["inclusive_ms"], 6),
+                    workflow_stage_name: {
+                        "calls": int(summary_bucket_record["calls"]),
+                        "inclusive_ms": round(summary_bucket_record["inclusive_ms"], 6),
                     }
-                    for stage, bucket in sorted(stages.items())
+                    for workflow_stage_name, summary_bucket_record in sorted(workflow_stage_records_mapping.items())
                 },
             }
-        roots = [span for span in self.spans if span.parent_id is None]
-        root_unaccounted = sum(exclusive[span.span_id] for span in roots) / 1_000_000
-        ranked = [
+        summary_roots_record_values = [recorded_profile_span for recorded_profile_span in self.spans if recorded_profile_span.parent_id is None]
+        summary_root_unaccounted = sum(summary_exclusive_record[recorded_profile_span.span_id] for recorded_profile_span in summary_roots_record_values) / 1_000_000
+        summary_ranked_record_values = [
             {
-                "name": name,
-                "category": info["category"],
-                "calls": info["calls"],
-                "errors": info["errors"],
-                "total_inclusive_ms": info["inclusive_ms"],
-                "total_exclusive_ms": info["exclusive_ms"],
-                "mean_ms": info["mean_exclusive_ms"],
-                "median_ms": info["per_call_exclusive_ms"]["median"],
-                "max_ms": info["per_call_exclusive_ms"]["max"],
-                "p95_ms": info["per_call_exclusive_ms"]["p95"],
-                "source": info["source"],
-                "callers": info["callers"],
-                "stages": info["stages"],
+                "name": descriptive_name_text,
+                "category": summary_info_record["category"],
+                "calls": summary_info_record["calls"],
+                "errors": summary_info_record["errors"],
+                "total_inclusive_ms": summary_info_record["inclusive_ms"],
+                "total_exclusive_ms": summary_info_record["exclusive_ms"],
+                "mean_ms": summary_info_record["mean_exclusive_ms"],
+                "median_ms": summary_info_record["per_call_exclusive_ms"]["median"],
+                "max_ms": summary_info_record["per_call_exclusive_ms"]["max"],
+                "p95_ms": summary_info_record["per_call_exclusive_ms"]["p95"],
+                "source": summary_info_record["source"],
+                "callers": summary_info_record["callers"],
+                "stages": summary_info_record["stages"],
             }
-            for name, info in performance.items()
+            for descriptive_name_text, summary_info_record in summary_performance_record_mapping.items()
         ]
         return {
             "origin_ns": self.origin_ns,
@@ -540,28 +708,35 @@ class Profiler:
             "max_events": self.max_events,
             "dropped_events": self.dropped_events,
             "truncated": self.dropped_events > 0,
-            "root_unaccounted_ms": round(max(0.0, root_unaccounted), 6),
-            "functions": performance,
+            "root_unaccounted_ms": round(max(0.0, summary_root_unaccounted), 6),
+            "functions": summary_performance_record_mapping,
             "hotspots": {
-                "by_inclusive": sorted(ranked, key=lambda item: (-item["total_inclusive_ms"], item["name"]))[:50],
-                "by_exclusive": sorted(ranked, key=lambda item: (-item["total_exclusive_ms"], item["name"]))[:50],
-                "by_calls": sorted(ranked, key=lambda item: (-item["calls"], item["name"]))[:50],
+                "by_inclusive": sorted(summary_ranked_record_values, key=lambda recorded_entry_measurement: (-recorded_entry_measurement["total_inclusive_ms"], recorded_entry_measurement["name"]))[:50],
+                "by_exclusive": sorted(summary_ranked_record_values, key=lambda recorded_entry_measurement: (-recorded_entry_measurement["total_exclusive_ms"], recorded_entry_measurement["name"]))[:50],
+                "by_calls": sorted(summary_ranked_record_values, key=lambda recorded_entry_measurement: (-recorded_entry_measurement["calls"], recorded_entry_measurement["name"]))[:50],
             },
             "database": database_summary(self.spans),
-            "file_operations": file_operations_summary(self.spans),
-            "sql": {name: info for name, info in performance.items() if info["category"] == "db" and name.startswith("db.sql")},
-            "files": {name: info for name, info in performance.items() if info["category"] == "file"},
-            "waits": {name: info for name, info in performance.items() if info["category"] == "wait"},
-            "threads": sorted({(span.thread_id, span.thread_name) for span in self.spans}),
+            "file_operations": build_file_operation_summary(self.spans),
+            "sql": {descriptive_name_text: summary_info_record for descriptive_name_text, summary_info_record in summary_performance_record_mapping.items() if summary_info_record["category"] == "db" and descriptive_name_text.startswith("db.sql")},
+            "files": {descriptive_name_text: summary_info_record for descriptive_name_text, summary_info_record in summary_performance_record_mapping.items() if summary_info_record["category"] == "file"},
+            "waits": {descriptive_name_text: summary_info_record for descriptive_name_text, summary_info_record in summary_performance_record_mapping.items() if summary_info_record["category"] == "wait"},
+            "threads": sorted({(recorded_profile_span.thread_id, recorded_profile_span.thread_name) for recorded_profile_span in self.spans}),
             "futures": self._futures.summary(),
         }
 
     def trace_events(self) -> dict[str, Any]:
-        from .profiling_trace import trace_events
+        """Trace events.
+        """
+        from .profiling_trace import build_trace_events
 
-        return trace_events(self)
+        return build_trace_events(self)
 
-    def write_trace(self, path: Path) -> None:
-        from .profiling_trace import write_trace
+    def write_trace(self, artifact_file_path: Path) -> None:
+        """Write trace.
 
-        write_trace(self, path)
+        Args:
+            artifact_file_path: Value supplied as artifact file path.
+        """
+        from .profiling_trace import write_trace_document
+
+        write_trace_document(self, artifact_file_path)

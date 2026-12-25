@@ -8,7 +8,7 @@ from astrophoto.database.repositories.equipment.devices import (
     get_devices_by_name_keys,
     list_device_profile_page,
 )
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 
 
 @pytest.mark.parametrize(
@@ -74,13 +74,13 @@ def test_batch_lookup_preserves_inactive_and_missing_distinction(
         assert len(observed_statement_list) == 1
         resolved_name_records = get_devices_by_name_keys(
             database_read_session,
-            [name_key("Main"), name_key("Backup"), name_key("Missing device")],
+            [normalize_search_name_key("Main"), normalize_search_name_key("Backup"), normalize_search_name_key("Missing device")],
         )
         assert set(resolved_name_records) == {
-            name_key("Main"),
-            name_key("Backup"),
+            normalize_search_name_key("Main"),
+            normalize_search_name_key("Backup"),
         }
-        assert resolved_name_records[name_key("Backup")].equipment_profile_status == "inactive"
+        assert resolved_name_records[normalize_search_name_key("Backup")].equipment_profile_status == "inactive"
         assert len(observed_statement_list) == 2
 
 
@@ -90,7 +90,7 @@ def test_rename_uses_current_display_key(isolated_transaction_manager, equipment
             EquipmentProfileRecord, equipment_catalog_records["Main"]
         )
         updated_device_record.equipment_profile_name = "Straße  Main"
-        updated_device_record.equipment_name_key = name_key(updated_device_record.equipment_profile_name)
+        updated_device_record.equipment_name_key = normalize_search_name_key(updated_device_record.equipment_profile_name)
     with isolated_transaction_manager.open_read_session() as database_read_session:
         renamed_device_page = list_device_profile_page(database_read_session, search_keyword_text="  STRASSE  main ")
         assert renamed_device_page.page_item_records[0].equipment_profile_id == equipment_catalog_records["Main"]

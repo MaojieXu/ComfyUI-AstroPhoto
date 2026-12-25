@@ -286,7 +286,7 @@ def test_repair_requires_missing_target_and_confirmation_bound_to_caller_and_sou
 def test_repair_normalizes_ser_and_checks_frame_count(media_runtime_factory, isolated_transaction_manager, tmp_path):
     media_runtime_service, media_operation_runner = media_runtime_factory()
     media_asset_id, managed_file_id, expected_asset_version = create_asset_file(
-        isolated_transaction_manager, media_runtime_service.managed_media_paths, media_type="video", filename="source.ser"
+        isolated_transaction_manager, media_runtime_service.managed_media_paths, asset_media_type="video", managed_file_name="source.ser"
     )
     managed_file_path = media_runtime_service.managed_media_paths.resolve_asset_directory("video", "Source") / "source.ser"
     managed_file_path.unlink()

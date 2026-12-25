@@ -1,0 +1,23 @@
+{
+  "title": "反锐化掩模",
+  "description": "使用公式 input + amount * (input - blurred) 锐化图像，其中高斯模糊的 Sigma 以全分辨率像素为单位。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "sigma": {
+      "label": "高斯标准差",
+      "summary": "以全分辨率像素为单位的高斯模糊标准差。",
+      "description": "以全分辨率像素为单位的高斯模糊标准差。"
+    },
+    "amount": {
+      "label": "强度",
+      "summary": "叠加回输入图像的细节强度。",
+      "description": "叠加回输入图像的细节强度。"
+    }
+  },
+  "category": "细节处理"
+}

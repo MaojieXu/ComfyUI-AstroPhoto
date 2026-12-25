@@ -12,7 +12,10 @@ import sys
 from pathlib import Path
 
 _WINDOWS_DRIVE_PATTERN = re.compile(r"[A-Za-z]:")
-_TRANSIENT_SHARING_CODES = (32, 33)
+# GetDriveTypeW identifies removable, fixed and RAM disks respectively.
+_LOCAL_WINDOWS_DRIVE_TYPES = (2, 3, 6)
+_RETRYABLE_WINDOWS_ERROR_CODES = (32, 33)  # Sharing violation and lock violation.
+_FIRST_PRINTABLE_CODE_POINT = 0x20
 
 
 def is_windows_platform() -> bool:
@@ -31,7 +34,7 @@ def is_local_storage_volume(local_storage_path: Path) -> bool:
     """
     if not is_windows_platform():
         raise NotImplementedError("Storage volume classification requires Windows")
-    return ctypes.windll.kernel32.GetDriveTypeW(local_storage_path.anchor) in (2, 3, 6)
+    return ctypes.windll.kernel32.GetDriveTypeW(local_storage_path.anchor) in _LOCAL_WINDOWS_DRIVE_TYPES
 
 
 def _is_reserved_name(storage_file_name: str) -> bool:
@@ -59,7 +62,10 @@ def validate_storage_filename(storage_file_name: str) -> str:
         not isinstance(storage_file_name, str)
         or not storage_file_name
         or storage_file_name.endswith((" ", "."))
-        or any(file_name_character in '<>:"/\\|?*' or ord(file_name_character) < 32 for file_name_character in storage_file_name)
+        or any(
+            file_name_character in '<>:"/\\|?*' or ord(file_name_character) < _FIRST_PRINTABLE_CODE_POINT
+            for file_name_character in storage_file_name
+        )
         or _is_reserved_name(storage_file_name)
     ):
         raise ValueError("Invalid filename")
@@ -93,7 +99,7 @@ def is_reparse_point(file_stat_record: os.stat_result) -> bool:
 
 def is_transient_sharing_error(file_sharing_error: OSError) -> bool:
     """Return whether Windows reports a retryable sharing or lock violation."""
-    return is_windows_platform() and getattr(file_sharing_error, "winerror", None) in _TRANSIENT_SHARING_CODES
+    return is_windows_platform() and getattr(file_sharing_error, "winerror", None) in _RETRYABLE_WINDOWS_ERROR_CODES
 
 
 def rename_without_replacement(source_publish_path: Path, destination_publish_path: Path) -> None:

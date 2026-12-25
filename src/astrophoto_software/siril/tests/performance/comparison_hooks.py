@@ -78,6 +78,16 @@ class ComparisonPayload:
         """Expose the native pixel height expected by the preview route."""
         return self.height
 
+    @property
+    def packed_pixel_bytes(self) -> bytes:
+        """Expose packed response bytes through the pixel frame contract."""
+        return self.data
+
+    @property
+    def image_channel_count(self) -> int:
+        """Expose one logical channel for reduced comparison responses."""
+        return 1
+
 
 def present(image_source_path, **kwargs):
     options = case()
@@ -114,15 +124,43 @@ def present(image_source_path, **kwargs):
     return ComparisonPayload(width, height, "application/octet-stream", bytes(packet)), False
 
 
-def comparison_response(frame, headers):
-    # Only the isolated comparison presenter consumes these experimental payloads.
-    headers.pop("X-AstroPhoto-Pixel-Format", None)
-    headers["X-AstroPhoto-Width"] = str(frame.width)
-    headers["X-AstroPhoto-Height"] = str(frame.height)
-    return web.Response(body=frame.data, headers=headers, content_type=frame.mime)
+async def comparison_response(
+    incoming_http_request,
+    native_http_response,
+    pixel_frame_buffer,
+    additional_response_headers=None,
+):
+    """Prepare and send an isolated comparison payload through the native stream.
+
+    Args:
+        incoming_http_request: Current aiohttp request receiving the pixel body.
+        native_http_response: Native response context attaching correlation headers.
+        pixel_frame_buffer: Packed pixel payload and its public dimensions.
+        additional_response_headers: Optional native pixel metadata headers.
+
+    Returns:
+        Prepared stream response whose complete body has been sent.
+    """
+    pixel_response_headers = dict(additional_response_headers or {})
+    pixel_response_headers.pop("X-AstroPhoto-Pixel-Format", None)
+    pixel_response_headers["X-AstroPhoto-Width"] = str(pixel_frame_buffer.image_width_pixels)
+    pixel_response_headers["X-AstroPhoto-Height"] = str(pixel_frame_buffer.image_height_pixels)
+    pixel_response_headers["Content-Length"] = str(len(pixel_frame_buffer.packed_pixel_bytes))
+    pixel_stream_response = web.StreamResponse(
+        status=200,
+        headers=pixel_response_headers,
+    )
+    pixel_stream_response.content_type = pixel_frame_buffer.mime
+    await native_http_response.prepare_stream_response(
+        incoming_http_request,
+        pixel_stream_response,
+    )
+    await pixel_stream_response.write(pixel_frame_buffer.packed_pixel_bytes)
+    await pixel_stream_response.write_eof()
+    return pixel_stream_response
 
 
 def install():
     NodeResultStore.acquire_working_frame = cached_input
     node_preview.render_preview_pixels = present
-    node_preview.pixel_response = comparison_response
+    node_preview.write_pixel_response = comparison_response

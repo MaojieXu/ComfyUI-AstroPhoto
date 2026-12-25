@@ -1,47 +1,92 @@
+"""Contract checks for retired project tools and asset reclassification."""
+
 import asyncio
 from functools import partial
 
 from fastmcp import Client
-from tests.support.application import application
-from tests.support.mcp import failure
+from tests.support.application import open_test_application
+from tests.support.mcp import verify_tool_failure_response
 
 from astrophoto.database.models import MediaAssetRecord
-from astrophoto.mcp.registry import build_catalog
-from astrophoto.mcp.server import create_server
+from astrophoto.mcp.registry import build_operation_catalog
+from astrophoto.mcp.server import create_mcp_server
 
 
-async def invoke(client, operation, **arguments):
-    response = await client.call_tool("call_tool", {"name": operation, "arguments": arguments})
-    assert not response.is_error
-    return response.structured_content
+async def invoke_public_operation(
+    mcp_protocol_client,
+    public_operation_name,
+    **operation_input_arguments,
+):
+    """Invoke one public MCP operation and return its structured payload.
+
+    Args:
+        mcp_protocol_client: Connected FastMCP client.
+        public_operation_name: Declared public operation name.
+        operation_input_arguments: Operation arguments forwarded through call_tool.
+
+    Returns:
+        Structured content returned by the public operation.
+    """
+    tool_call_response = await mcp_protocol_client.call_tool(
+        "call_tool",
+        {
+            "name": public_operation_name,
+            "arguments": operation_input_arguments,
+        },
+    )
+    assert not tool_call_response.is_error
+    return tool_call_response.structured_content
 
 
 def test_project_operations_are_retired(tmp_path):
-    async def exercise():
+    async def verify_retired_project_operations():
         """Verify that the agent catalog omits retired project operations."""
-        async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
-            assert {tool.name for tool in await client.list_tools()} == {
+        async with (
+            open_test_application(tmp_path) as isolated_application_context,
+            Client(create_mcp_server(build_operation_catalog(isolated_application_context))) as mcp_protocol_client,
+        ):
+            assert {listed_public_tool.name for listed_public_tool in await mcp_protocol_client.list_tools()} == {
                 "usage_guide",
                 "list_tool_categories",
                 "list_category_tools",
                 "call_tool",
             }
-            result = await client.call_tool("list_tool_categories", {})
-            assert "projects" not in {row["name"] for row in result.structured_content["categories"]}
-            await failure(client, "call_tool", {"name": "project_list", "arguments": {}}, "UNKNOWN_TOOL")
-            await failure(client, "call_tool", {"name": "asset_search", "arguments": {"project_id": 1}}, "INVALID_REQUEST")
+            category_listing_response = await mcp_protocol_client.call_tool(
+                "list_tool_categories",
+                {},
+            )
+            assert "projects" not in {
+                category_description_record["name"]
+                for category_description_record in category_listing_response.structured_content["categories"]
+            }
+            await verify_tool_failure_response(
+                mcp_protocol_client,
+                "call_tool",
+                {"name": "project_list", "arguments": {}},
+                "UNKNOWN_TOOL",
+            )
+            await verify_tool_failure_response(
+                mcp_protocol_client,
+                "call_tool",
+                {"name": "asset_search", "arguments": {"project_id": 1}},
+                "INVALID_REQUEST",
+            )
 
-    asyncio.run(exercise())
+    asyncio.run(verify_retired_project_operations())
 
 
 def test_master_reclassification_moves_groups_without_changing_inventory(tmp_path):
-    async def exercise():
-        async with application(tmp_path) as app, Client(create_server(build_catalog(app))) as client:
+    async def verify_asset_group_reclassification():
+        """Verify frame-type edits move reported master groups without widening inventory."""
+        async with (
+            open_test_application(tmp_path) as isolated_application_context,
+            Client(create_mcp_server(build_operation_catalog(isolated_application_context))) as mcp_protocol_client,
+        ):
             with (
-                app.storage.acquire_library_service_binding() as binding,
-                binding.active_library_services.asset_record_service.database_transaction_manager.open_write_transaction() as tx,
+                isolated_application_context.library_storage_manager.acquire_library_service_binding() as library_service_binding,
+                library_service_binding.active_library_services.asset_record_service.database_transaction_manager.open_write_transaction() as database_write_transaction,
             ):
-                master = MediaAssetRecord(
+                master_asset_record = MediaAssetRecord(
                     media_asset_name="Master",
                     asset_name_key="master",
                     asset_media_type="image",
@@ -49,17 +94,45 @@ def test_master_reclassification_moves_groups_without_changing_inventory(tmp_pat
                     media_asset_role="master",
                     asset_frame_type="dark",
                 )
-                tx.database_write_session.add(master)
-                tx.database_write_session.flush()
-                key = master.media_asset_id
-            call = partial(invoke, client)
-            for version, frame in enumerate(("dark", "flat", "light"), start=1):
-                if version > 1:
-                    await call("asset_update", asset_id=key, expected_version=version - 1, frame_type=frame)
-                stats = await call("asset_statistics", group_by="frame_type_role", role=["master"])
-                assert stats["totals"]["asset_count"] == 1
-                assert [(g["frame_type"], g["role"], g["asset_count"]) for g in stats["groups"]] == [(frame, "master", 1)]
-                page = await call("asset_search", frame_type=["dark", "flat", "bias", "dark_flat"], role=["master", "capture"])
-                assert [item["id"] for item in page["items"]] == ([] if frame == "light" else [key])
+                database_write_transaction.database_write_session.add(master_asset_record)
+                database_write_transaction.database_write_session.flush()
+                master_asset_identifier = master_asset_record.media_asset_id
+            bound_operation_invoker = partial(
+                invoke_public_operation,
+                mcp_protocol_client,
+            )
+            for asset_version_number, frame_type_name in enumerate(
+                ("dark", "flat", "light"),
+                start=1,
+            ):
+                if asset_version_number > 1:
+                    await bound_operation_invoker(
+                        "asset_update",
+                        asset_id=master_asset_identifier,
+                        expected_version=asset_version_number - 1,
+                        frame_type=frame_type_name,
+                    )
+                asset_statistics_payload = await bound_operation_invoker(
+                    "asset_statistics",
+                    group_by="frame_type_role",
+                    role=["master"],
+                )
+                assert asset_statistics_payload["totals"]["asset_count"] == 1
+                assert [
+                    (
+                        statistics_group_record["frame_type"],
+                        statistics_group_record["role"],
+                        statistics_group_record["asset_count"],
+                    )
+                    for statistics_group_record in asset_statistics_payload["groups"]
+                ] == [(frame_type_name, "master", 1)]
+                asset_search_payload = await bound_operation_invoker(
+                    "asset_search",
+                    frame_type=["dark", "flat", "bias", "dark_flat"],
+                    role=["master", "capture"],
+                )
+                assert [search_result_record["id"] for search_result_record in asset_search_payload["items"]] == (
+                    [] if frame_type_name == "light" else [master_asset_identifier]
+                )
 
-    asyncio.run(exercise())
+    asyncio.run(verify_asset_group_reclassification())

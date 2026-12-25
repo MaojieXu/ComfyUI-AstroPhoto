@@ -1,0 +1,12 @@
+{
+  "title": "反相",
+  "description": "将图像像素改写为负片，而不是切换显示模式；32 位图像的公式为 1 - value。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {},
+  "category": "色彩"
+}

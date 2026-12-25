@@ -13,7 +13,7 @@ from ...database.models import EquipmentProfileRecord
 from ...database.repositories.assets.equipment import get_equipment_asset_reference_count, list_equipment_usage_assets
 from ...database.repositories.equipment.devices import list_device_profile_page
 from ...database.repositories.equipment.references import get_setup_reference_count, list_equipment_reference_page, list_setup_references
-from ...domain.equipment import name_key
+from ...domain.equipment import normalize_search_name_key
 from ...schemas.equipment import EquipmentCreate, EquipmentDetail, EquipmentListInput, EquipmentPage, EquipmentPatch
 from ...schemas.equipment_common import (
     DeletedResource,
@@ -122,7 +122,7 @@ class EquipmentProfileService:
         """
         equipment_profile_record = EquipmentProfileRecord(
             equipment_profile_name=equipment_create_input.name,
-            equipment_name_key=name_key(equipment_create_input.name),
+            equipment_name_key=normalize_search_name_key(equipment_create_input.name),
             equipment_profile_equipment_type=equipment_create_input.equipment_type,
             equipment_profile_product_name=equipment_create_input.product_name,
             equipment_profile_notes=equipment_create_input.notes,
@@ -191,7 +191,7 @@ class EquipmentProfileService:
             # Only explicitly writable fields participate, including for flat MCP inputs.
             if equipment_patch_input.name is not MISSING:
                 equipment_profile_record.equipment_profile_name = equipment_patch_input.name
-                equipment_profile_record.equipment_name_key = name_key(equipment_patch_input.name)
+                equipment_profile_record.equipment_name_key = normalize_search_name_key(equipment_patch_input.name)
             if equipment_patch_input.product_name is not MISSING:
                 equipment_profile_record.equipment_profile_product_name = equipment_patch_input.product_name
             if equipment_patch_input.notes is not MISSING:

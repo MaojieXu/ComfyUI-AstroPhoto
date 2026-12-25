@@ -23,29 +23,42 @@ class ChunkedBytesStream(BytesIO):
         """
         super().__init__()
         self.remaining_chunk_payloads = list(configured_chunk_payloads)
-        self.requested_read_sizes: list[int] = []
+        self.requested_read_byte_counts: list[int] = []
         self.consumed_byte_count = 0
 
     @override
     def read(self, requested_byte_count: int = -1) -> bytes:
-        """Return at most the requested size from the next non-empty chunk.
+        """Return at most the requested byte count from the current chunk, even on a short read.
 
         Args:
             requested_byte_count: Maximum bytes requested from the next chunk.
         """
-        self.requested_read_sizes.append(requested_byte_count)
+        self.requested_read_byte_counts.append(requested_byte_count)
         if not self.remaining_chunk_payloads or requested_byte_count == 0:
             return b""
-        current_chunk_payload = self.remaining_chunk_payloads[0]
-        requested_limit_bytes = len(current_chunk_payload) if requested_byte_count < 0 else requested_byte_count
-        if len(current_chunk_payload) <= requested_limit_bytes:
-            chunk_slice_payload = current_chunk_payload
+        current_chunk_bytes = self.remaining_chunk_payloads[0]
+        requested_limit_bytes = len(current_chunk_bytes) if requested_byte_count < 0 else requested_byte_count
+        if len(current_chunk_bytes) <= requested_limit_bytes:
+            returned_chunk_bytes = current_chunk_bytes
             self.remaining_chunk_payloads.pop(0)
         else:
-            chunk_slice_payload = current_chunk_payload[:requested_limit_bytes]
-            self.remaining_chunk_payloads[0] = current_chunk_payload[requested_limit_bytes:]
-        self.consumed_byte_count += len(chunk_slice_payload)
-        return chunk_slice_payload
+            returned_chunk_bytes = current_chunk_bytes[:requested_limit_bytes]
+            self.remaining_chunk_payloads[0] = current_chunk_bytes[requested_limit_bytes:]
+        self.consumed_byte_count += len(returned_chunk_bytes)
+        return returned_chunk_bytes
+
+
+def test_unreadable_directory_aborts_cleanup_before_deletion(tmp_path, monkeypatch):
+    directory_scan_error = PermissionError("Access denied")
+    remove_tree_callback = Mock()
+
+    monkeypatch.setattr(local_filesystem_operations.os, "scandir", Mock(side_effect=directory_scan_error))
+    monkeypatch.setattr(local_filesystem_operations.shutil, "rmtree", remove_tree_callback)
+    with pytest.raises(PermissionError) as captured_scan_error:
+        local_filesystem_operations.remove_directory_tree_without_links(tmp_path)
+
+    assert captured_scan_error.value is directory_scan_error
+    remove_tree_callback.assert_not_called()
 
 
 def test_file_read_rejects_numeric_overflow(tmp_path):
@@ -104,7 +117,7 @@ def test_json_read_enforces_cumulative_budget_across_short_reads(tmp_path, monke
     )
     with pytest.raises(ValueError, match="exceeds byte limit"):
         local_filesystem_operations.read_json_document(tmp_path / "oversized.json", maximum_document_bytes=8)
-    assert chunked_binary_stream.requested_read_sizes == [9, 5, 1]
+    assert chunked_binary_stream.requested_read_byte_counts == [9, 5, 1]
     assert chunked_binary_stream.consumed_byte_count == 9
 
 
@@ -117,7 +130,7 @@ def test_json_read_assembles_short_reads_within_budget(tmp_path, monkeypatch):
         lambda opened_document_path, requested_access_mode: chunked_binary_stream,
     )
     assert local_filesystem_operations.read_json_document(tmp_path / "short.json", maximum_document_bytes=8) == {"a": 1}
-    assert chunked_binary_stream.requested_read_sizes == [9, 5, 2, 1]
+    assert chunked_binary_stream.requested_read_byte_counts == [9, 5, 2, 1]
     assert chunked_binary_stream.consumed_byte_count == 8
 
 

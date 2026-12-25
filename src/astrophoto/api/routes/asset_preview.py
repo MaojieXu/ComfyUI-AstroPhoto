@@ -1,50 +1,89 @@
-"""One display-only image size for cards and details."""
+"""Stream one eight-bit display preview of a registered Asset."""
 
 from aiohttp import web
 from pydantic import field_validator
 
-from ...schemas.common import IdPath, QueryModel, ResourceId
-from ..dependencies import RequestContext, Scope, require_services
-from ..middleware.security import AccessPolicy, BrowserTarget
-from ..pixels import pixel_response
-from ..request import RequestData, invalid
-from ..router import NativeResponse, NativeRoute
-from .asset_queries import _decimal
+from ...schemas.schema_models import IdPath, QueryModel, ResourceId
+from ..dependencies import (
+    HttpRequestContext,
+    RequestStorageScope,
+    resolve_library_services,
+)
+from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
+from ..pixels import write_pixel_response
+from ..request import HttpRequestData, build_invalid_request_error
+from ..router import NativeHttpResponse, NativeHttpRouteDefinition
+from .asset_queries import parse_decimal_query_value
 
 
-class PreviewQuery(QueryModel):
+class PreviewQueryModel(QueryModel):
+    """Parse version and optional file selectors for Asset previews."""
+
     expected_version: ResourceId
     file_id: ResourceId | None = None
 
     @field_validator("expected_version", "file_id", mode="before")
     @classmethod
-    def parse_id(cls, value, info):
-        return _decimal(value, info.field_name)
+    def parse_identifier_value(cls, encoded_identifier_value, validation_field_info):
+        """Parse one canonical decimal preview selector.
+
+        Args:
+            encoded_identifier_value: Raw query-string selector to parse.
+            validation_field_info: Pydantic context naming the active field.
+
+        Returns:
+            Parsed resource identifier accepted by the declared field.
+        """
+        return parse_decimal_query_value(encoded_identifier_value, validation_field_info.field_name)
 
 
-async def preview(request: web.Request, ctx: RequestContext, response: NativeResponse) -> web.Response:
-    if request.can_read_body:
-        raise invalid("body", "unexpected")
-    data = RequestData(dict(request.match_info), tuple(request.query.items()), b"").parse(
-        path_model=IdPath, query_model=PreviewQuery, body_model=None, required=False, agent=ctx.caller.agent
+async def stream_asset_preview(
+    incoming_http_request: web.Request,
+    http_request_context: HttpRequestContext,
+    native_http_response: NativeHttpResponse,
+) -> web.StreamResponse:
+    """Render and completely stream one Asset display preview.
+
+    Args:
+        incoming_http_request: Incoming aiohttp request carrying validated selectors.
+        http_request_context: Authorized request context with active library services.
+        native_http_response: Native response context applying correlation headers.
+
+    Returns:
+        Prepared stream response containing the complete eight-bit preview body.
+    """
+    if incoming_http_request.can_read_body:
+        raise build_invalid_request_error("body", "unexpected")
+    validated_http_input = HttpRequestData(
+        dict(incoming_http_request.match_info),
+        tuple(incoming_http_request.query.items()),
+        b"",
+    ).parse_request_input(
+        path_input_model=IdPath,
+        query_input_model=PreviewQueryModel,
+        body_input_model=None,
+        is_body_required=False,
     )
-    frame = await require_services(ctx).asset_preview_service.load_asset_preview(
-        data.path.id,
-        data.query.expected_version,
-        data.query.file_id,
-        is_request_connected=lambda: request.transport is not None and not request.transport.is_closing(),
+    asset_preview_frame = await resolve_library_services(http_request_context).asset_preview_service.load_asset_preview(
+        validated_http_input.validated_path_input.id,
+        validated_http_input.validated_query_input.expected_version,
+        validated_http_input.validated_query_input.file_id,
+        is_request_connected=lambda: incoming_http_request.transport is not None and not incoming_http_request.transport.is_closing(),
     )
-    return pixel_response(frame)
+    return await write_pixel_response(incoming_http_request, native_http_response, asset_preview_frame)
 
 
-def routes() -> list[NativeRoute]:
+def build_asset_preview_routes() -> list[NativeHttpRouteDefinition]:
+    """Build the native HTTP route for streaming Asset previews."""
     return [
-        NativeRoute(
-            method="GET",
-            path="/assets/{id}/preview",
-            action=preview,
-            policy=AccessPolicy.LIBRARY,
-            target=BrowserTarget.STORAGE,
-            scope=Scope.STORAGE,
+        NativeHttpRouteDefinition(
+            http_method_name="GET",
+            route_path_template="/assets/{id}/preview",
+            route_action_callback=stream_asset_preview,
+            request_access_policy=RequestAccessPolicy.LIBRARY,
+            browser_target_kind=BrowserTargetKind.STORAGE,
+            storage_request_scope=RequestStorageScope.STORAGE,
+            path_input_model=IdPath,
+            query_input_model=PreviewQueryModel,
         )
     ]

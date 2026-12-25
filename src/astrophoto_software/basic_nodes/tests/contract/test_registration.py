@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from astrophoto.host.nodes.views import view_schema
+from astrophoto.host.nodes.localization import build_node_locale_entry
+from astrophoto.host.nodes.views import build_view_schema
 from astrophoto.nodes import (
     NumberField,
     Parameter,
@@ -122,7 +123,7 @@ def test_schema(entry):
     base_id = node.node_id.removesuffix("Batch")
     batch_source, defaults = EXPECTED[base_id]
     assert entry.bundle.id == "basic_nodes"
-    assert definitions[node.node_id] == entry.locale()
+    assert definitions[node.node_id] == build_node_locale_entry(entry)
     inputs = {
         "AstroPhotoImageCalibrationV2": ["image", "master_bias", "master_dark", "master_flat", "master_dark_flat"],
         "AstroPhotoStarAlignmentV2": ["image", "reference"],
@@ -157,7 +158,7 @@ def test_schema(entry):
         assert node.outputs[0].display_range == (0.0, 1.0)
     assert preview.default is (node.inputs[0] if any(p.geometry for p in parameters) else node.outputs[0])
 
-    layout = view_schema(entry)
+    layout = build_view_schema(entry)
     assert layout["inputs"] == [field.id for field in entry.inputs]
     expected_controls = []
     for parameter, component in zip(parameters, controls, strict=True):
@@ -176,10 +177,12 @@ def test_schema(entry):
         if group := getattr(component, "group", None):
             item["group"] = {"en": group.en, "zh": group.zh}
         if isinstance(component, Select):
-            assert len(component.labels) == len(parameter.options)
-            assert all(label.zh and label.en for label in component.labels)
+            resolved_option_labels = component.labels or parameter.option_labels
+            assert len(resolved_option_labels) == len(parameter.options)
+            assert all(label.zh and label.en for label in resolved_option_labels)
             item["optionLabels"] = [
-                {"value": value, "en": label.en, "zh": label.zh} for value, label in zip(parameter.options, component.labels, strict=True)
+                {"value": value, "en": label.en, "zh": label.zh}
+                for value, label in zip(parameter.options, resolved_option_labels, strict=True)
             ]
             if component.segmented:
                 item["segmented"] = True
@@ -193,6 +196,18 @@ def test_schema(entry):
             item["relativeTo"] = parameter.relative_to.id
         if isinstance(component, RectSelector) and component.crop_output is not None:
             item["cropOutput"] = component.crop_output.id
+        if parameter.summary:
+            item["help"] = {
+                "summary": {"en": parameter.summary.en, "zh": parameter.summary.zh},
+                "description": {
+                    "en": parameter.description.en,
+                    "zh": parameter.description.zh,
+                },
+            }
+            if parameter.tips:
+                item["help"]["tips"] = [
+                    {"en": translated_tip_value.en, "zh": translated_tip_value.zh} for translated_tip_value in parameter.tips
+                ]
         expected_controls.append(item)
     assert layout["controls"] == expected_controls
     assert layout["viewers"] == [{"id": "0", **_viewer_spec(entry, preview)}]

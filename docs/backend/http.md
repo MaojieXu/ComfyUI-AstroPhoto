@@ -6,7 +6,7 @@
 
 ## 已注册接口
 
-[根入口](../../__init__.py)通过[宿主装配](../../src/astrophoto/host/extension.py)调用 [build_routes](../../src/astrophoto/api/registry.py)。下表省略 `/astrophoto/v1`。响应字段见[状态模型](../../src/astrophoto/schemas/status.py)。
+[根入口](../../__init__.py)通过[宿主装配](../../src/astrophoto/host/extension.py)调用 [build_http_routes](../../src/astrophoto/api/registry.py)。下表省略 `/astrophoto/v1`。响应字段见[状态模型](../../src/astrophoto/schemas/status.py)。
 
 | 操作 | 身份要求 | 结果 |
 |---|---|---|
@@ -16,7 +16,7 @@
 | 已声明的存储读写 | Local、Runtime、Instance | 在取得实际租约时核对库身份。当前 Probe 只在[隔离测试](../testing/host.md#真实宿主验证)注册 |
 | [素材和媒体路由组](../../src/astrophoto/api/registry.py) | 可信回环、同源浏览器、Local、Runtime、Instance；上传使用原始字节流 | 按正式分组及状态能力调用；长任务按[原操作核账](../contracts.md#长任务核账) |
 
-Local 为 `X-AstroPhoto-Local: 1`，Runtime 和 Instance 分别为 `X-AstroPhoto-Runtime-ID` 和 `X-AstroPhoto-Instance-ID`。不要把这些头附加到宿主原生请求。浏览器目标用 BrowserTarget 显式声明。MCP 协议调用不模拟这些头。
+Local 为 `X-AstroPhoto-Local: 1`，Runtime 和 Instance 分别为 `X-AstroPhoto-Runtime-ID` 和 `X-AstroPhoto-Instance-ID`。不要把这些头附加到宿主原生请求。浏览器目标用 BrowserTargetKind 显式声明。MCP 协议调用不模拟这些头。
 
 1. 先检查可信部署、回环、来源、调用者及 Local。无权限返回 403，不泄漏目标。
 2. 缺失必需身份头返回 422 INVALID_REQUEST。重复、空值、运行时或库不匹配返回 409 TARGET_INSTANCE_MISMATCH。必需存储未打开返回 503 STORAGE_NOT_OPEN。
@@ -43,20 +43,27 @@ GET 禁止请求体，写操作必传 JSON 对象。公开冲突及回读语义�
 
 ## 10. HTTP 接入
 
-在 `api/routes/<领域>.py` 声明路由，由 [build_routes](../../src/astrophoto/api/registry.py) 显式汇总。额外注入的路由和正式路由一起预检。宿主不负责维护领域清单，不通过扫描自动注册。权限与请求日志只作用于本扩展的处理器，不向宿主安装拦截其他路由的全局中间件。
+在 `api/routes/<领域>.py` 声明路由，由 [build_http_routes](../../src/astrophoto/api/registry.py) 显式汇总。额外注入的路由和正式路由一起预检。宿主不负责维护领域清单，不通过扫描自动注册。权限与请求日志只作用于本扩展的处理器，不向宿主安装拦截其他路由的全局中间件。
 
-用 [register_routes](../../src/astrophoto/api/router.py) 将完整路由批次注册到宿主的 `web.RouteTableDef`。前缀为 `/astrophoto/v1`，由宿主添加 `/api` 别名。固定路径优先，注册前检查冲突。同一路由表重复注册相同路径集合会复用原 Runtime。
+用 [register_http_routes](../../src/astrophoto/api/router.py) 将完整路由批次注册到宿主的 `web.RouteTableDef`。前缀为 `/astrophoto/v1`，由宿主添加 `/api` 别名。固定路径优先，注册前检查冲突。同一路由表重复注册相同路径集合会复用原运行时上下文。
 
 | 环节 | 使用方式 |
 | --- | --- |
-| [权限](../../src/astrophoto/api/middleware/security.py) | 先校验可信部署、环回来源与业务域，再用可选 `caller=CallerKind.AGENT` 或 `BROWSER` 限制调用者。调用者标记不授予权限。需要浏览器同源证据时使用 `SAME_ORIGIN`。 |
-| [依赖](../../src/astrophoto/api/dependencies.py) | `Scope.RUNTIME` 不取得存储租约，`OPTIONAL` 在库已打开时持有租约，`STORAGE` 必须取得租约。Runtime ID 约束运行实例，Instance ID 与租约内的实际库核对。 |
-| [输入](../../src/astrophoto/api/request.py) | `JsonRoute` 声明路径、查询和正文模型。使用 [公共 Schema](../../src/astrophoto/schemas/common.py)，拒绝重复查询参数。JSON 以路由和宿主有效字节上限中较小者为准，宿主上限为零时只用路由预算。 |
-| [输出](../../src/astrophoto/api/response.py) | JSON 按声明模型投影，204 无正文。路由在业务确认提交后可返回 [CommittedWriteReceipt(result, reference)](../../src/astrophoto/core/receipts.py)。同步处理器不能返回协程。原生上传、二进制与 WebSocket 使用 `NativeRoute`，发送前调用 `await reply.prepare(request, stream)`。 |
+| [权限](../../src/astrophoto/api/middleware/security.py) | 先校验可信部署、环回来源与业务域，再用 `RequestAccessPolicy` 声明权限，并用可选 `CallerAccessKind.AGENT` 或 `BROWSER` 限制调用者。调用者标记不授予权限。需要浏览器同源证据时使用 `RequestAccessPolicy.SAME_ORIGIN`。 |
+| [依赖](../../src/astrophoto/api/dependencies.py) | `RequestStorageScope.RUNTIME` 不取得存储租约，`OPTIONAL` 在库已打开时持有租约，`STORAGE` 必须取得租约。Runtime ID 约束运行实例，Instance ID 与租约内的实际库核对。 |
+| [输入](../../src/astrophoto/api/request.py) | `JsonHttpRouteDefinition` 声明路径、查询和正文模型。查询串中的十进制整数只由 HTTP 适配模型解析，共享 JSON 输入模型保持严格类型，MCP 不经过这层字符串转换。使用 [公共 Schema](../../src/astrophoto/schemas/common.py)，拒绝重复查询参数。JSON 以路由和宿主有效字节上限中较小者为准，宿主上限为零时只用路由预算。 |
+| [输出](../../src/astrophoto/api/response.py) | JSON 按声明模型投影，204 无正文。路由在业务确认提交后可返回 [CommittedWriteReceipt(result, reference)](../../src/astrophoto/core/receipts.py)。同步处理器不能返回协程。原生响应见下文。 |
 | [错误](../../src/astrophoto/api/errors.py) | 按 [HTTP 公共契约](../api/README.md#新后端-http-错误契约)映射状态与响应头。输入模型校验统一为 422 `INVALID_REQUEST`，领域校验由 Service 裁决。保留宿主正文上限等原生 4xx 状态。 |
 | [日志](../../src/astrophoto/api/middleware/logging.py) | 请求编号关联工作线程及响应。`action` 由方法和路径模板生成，例如 `get_equipment_id`。事件循环筛选轮询，实际日志写入交给工作线程。 |
 
+原生上传、像素、二进制与 WebSocket 使用 [NativeHttpRouteDefinition](../../src/astrophoto/api/router.py)。处理器在 action 内通过 `NativeHttpResponse.prepare_stream_response(incoming_http_request, stream_response)` 准备响应，逐块写出并以 `write_eof()` 结束，使准入、存储租约和日志覆盖完整发送期。响应开始发送后的失败或客户端断连不再尝试第二份 HTTP 响应，而是关闭连接，待实际工作结束后排空租约与日志。
+
 同步业务在线程内获取和释放存储。异步处理器需要执行同步工作时使用 [公共执行器](../../src/astrophoto/core/concurrency.py) 的 `await run_blocking_work(work, worker_event_source="http")`。取消后跳过尚未开始的工作，已开始的工作结束后再释放外层资源，迟发错误关联原请求编号。客户端断开与服务端任务取消需分别验证。
+
+### 上传与环境偏好
+
+- `PUT /asset-uploads/{id}`（[媒体路由](../../src/astrophoto/api/routes/media.py)、[上传存储](../../src/astrophoto/storage/media/uploads.py)）的 `id` 必须是合法 UUID。非法值返回 422 `INVALID_REQUEST`；超过上传预算时，无论已声明长度还是在分块读取中确认，均返回 413；空上传返回 422；同一 UUID 重复上传返回 409 冲突。成功返回 201，按统一 JSON 响应契约复验声明字段并附带 `request_id`。断流、读取期超限或写入失败时取消并清理本次未完成暂存文件；响应与日志只保留受控错误事实和请求编号，不暴露路径、原始异常或请求内容。
+- `PATCH /settings/environment`（[环境路由](../../src/astrophoto/api/routes/environment.py)、[预览服务](../../src/astrophoto/services/assets/preview.py)）在配置提交成功后返回，不等待预览缓存锁。预览设置在下次读取预览时惰性应用；缓存刷新失败只影响预览缓存，不得伪装成配置写入失败。
 
 ### 正文读取边界
 

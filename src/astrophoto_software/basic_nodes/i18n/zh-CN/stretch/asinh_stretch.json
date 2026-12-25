@@ -1,0 +1,18 @@
+{
+  "title": "反双曲正弦拉伸",
+  "description": "直接对输入像素应用不截断的反双曲正弦曲线。",
+  "inputs": {
+    "image": "输入图像"
+  },
+  "outputs": {
+    "result": "处理结果"
+  },
+  "parameters": {
+    "strength": {
+      "label": "拉伸强度",
+      "summary": "增大可提亮暗部和微弱细节且不截断。",
+      "description": "增大可提亮暗部和微弱细节且不截断。"
+    }
+  },
+  "category": "拉伸"
+}

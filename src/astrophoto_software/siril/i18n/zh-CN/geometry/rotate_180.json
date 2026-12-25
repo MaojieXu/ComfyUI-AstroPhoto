@@ -1,0 +1,12 @@
+{
+  "title": "旋转 180°",
+  "description": "绕图像中心旋转 180 度，不改变图像尺寸。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {},
+  "category": "几何处理"
+}

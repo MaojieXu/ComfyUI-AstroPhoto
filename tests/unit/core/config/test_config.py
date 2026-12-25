@@ -7,6 +7,7 @@ from astrophoto.core.config import (
     load_mcp_settings,
     load_runtime_settings,
 )
+from astrophoto.core.config.system import RuntimePostgresSettings
 from astrophoto.core.errors.exceptions import OperationFailureEvidence, StartupConfigurationError
 
 pytestmark = pytest.mark.usefixtures("isolated_settings_home")
@@ -22,10 +23,10 @@ def test_internal_settings_do_not_read_environment_overrides(tmp_path, monkeypat
     assert loaded_runtime_settings.runtime_system_settings.logging == RuntimeLoggingSettings()
 
 
-@pytest.mark.parametrize("environment_variable_value", [None, ""])
-def test_defaults_do_not_create_storage(tmp_path, monkeypatch, environment_variable_value):
-    if environment_variable_value is not None:
-        monkeypatch.setenv("ASTROPHOTO_DATA_HOME", environment_variable_value)
+@pytest.mark.parametrize("data_home_environment_text", [None, ""])
+def test_defaults_do_not_create_storage(tmp_path, monkeypatch, data_home_environment_text):
+    if data_home_environment_text is not None:
+        monkeypatch.setenv("ASTROPHOTO_DATA_HOME", data_home_environment_text)
     monkeypatch.delenv("ASTROPHOTO_MCP_PORT", raising=False)
     loaded_runtime_settings = load_runtime_settings()
     assert loaded_runtime_settings.data_home == tmp_path / ".astrophoto"
@@ -33,7 +34,7 @@ def test_defaults_do_not_create_storage(tmp_path, monkeypatch, environment_varia
     assert load_mcp_settings().mcp_listener_url == "http://127.0.0.1:8765/mcp"
 
 
-def test_process_overrides_and_isolated_settings(tmp_path, monkeypatch):
+def test_reloading_environment_preserves_previous_settings_snapshot(tmp_path, monkeypatch):
     configured_data_home_path = tmp_path / "Test Data"
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(configured_data_home_path))
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", "9200")
@@ -67,19 +68,33 @@ def test_mcp_listener_port_accepts_boundary_values(monkeypatch, listener_port_nu
 
 
 @pytest.mark.parametrize(
-    "invalid_listener_port_value",
-    ["0", "-1", "65536", "secret", "3.14", " ", "1_000", "1.0", "１２"],
+    "invalid_port_text,expected_validation_code",
+    [
+        ("0", "greater_than_equal"),
+        ("-1", "value_error"),
+        ("65536", "less_than_equal"),
+        ("secret", "value_error"),
+        ("3.14", "value_error"),
+        (" ", "value_error"),
+        ("1_000", "value_error"),
+        ("1.0", "value_error"),
+        ("１２", "value_error"),
+    ],
 )
-def test_reject_invalid_ports_without_echoing_input(monkeypatch, invalid_listener_port_value):
-    monkeypatch.setenv("ASTROPHOTO_MCP_PORT", invalid_listener_port_value)
+def test_invalid_listener_port_exposes_only_validation_code(monkeypatch, invalid_port_text, expected_validation_code):
+    monkeypatch.setenv("ASTROPHOTO_MCP_PORT", invalid_port_text)
     with pytest.raises(StartupConfigurationError) as captured_configuration_error:
         load_mcp_settings()
     assert captured_configuration_error.value.diagnostic == OperationFailureEvidence("load_mcp_config", "invalid_settings")
-    assert captured_configuration_error.value.details["fields"]["port"] in {
-        "greater_than_equal",
-        "less_than_equal",
-        "value_error",
-    }
+    assert captured_configuration_error.value.details == {"fields": {"port": expected_validation_code}}
+
+
+def test_postgres_budget_requires_two_pools_and_five_spare_connections():
+    """Two pools of three regular and two overflow connections need fifteen slots in total."""
+    accepted_postgres_settings = RuntimePostgresSettings(pool_size=3, max_overflow=2, max_connections=15)
+    assert accepted_postgres_settings.max_connections == 15
+    with pytest.raises(ValueError, match="Insufficient PostgreSQL connection budget"):
+        RuntimePostgresSettings(pool_size=3, max_overflow=2, max_connections=14)
 
 
 def test_configuration_errors_redact_rejected_inputs(tmp_path, monkeypatch):
@@ -136,11 +151,11 @@ def test_configuration_errors_redact_rejected_inputs(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "environment_variable_name",
+    "listener_environment_key",
     ["ASTROPHOTO_MCP_PORT", "ASTROPHOTO_MCP_GRACEFUL_SHUTDOWN_SECONDS"],
 )
-def test_invalid_listener_does_not_block_application_settings(tmp_path, monkeypatch, environment_variable_name):
-    monkeypatch.setenv(environment_variable_name, "invalid")
+def test_invalid_listener_does_not_block_application_settings(tmp_path, monkeypatch, listener_environment_key):
+    monkeypatch.setenv(listener_environment_key, "invalid")
     assert load_runtime_settings().data_home == tmp_path / ".astrophoto"
     with pytest.raises(StartupConfigurationError):
         load_mcp_settings()

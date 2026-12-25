@@ -1,0 +1,23 @@
+{
+  "title": "Contrast",
+  "description": "Adjust pixel contrast around an absolute pivot.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "contrast": {
+      "label": "Contrast",
+      "summary": "Scale separation from the pivot value.",
+      "description": "Scale separation from the pivot value."
+    },
+    "pivot": {
+      "label": "Pivot",
+      "summary": "Absolute pixel value that stays unchanged.",
+      "description": "Absolute pixel value that stays unchanged."
+    }
+  },
+  "category": "Color Adjustment"
+}

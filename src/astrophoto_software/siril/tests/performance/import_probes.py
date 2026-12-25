@@ -109,9 +109,9 @@ def install(plugin, work):
     route = "api/routes/media.py"
     commit = "services/media/imports/commit.py"
     if "upload" in expanded:
-        wrap(route, "writer = await", "upload.open", "ASYNC_WAIT")
-        wrap(route, "async for chunk", "upload.stream", "ASYNC_WAIT")
-        wrap(route, "receipt = await", "upload.finish", "ASYNC_WAIT")
+        wrap(route, "upload_file_writer = await", "upload.open", "ASYNC_WAIT")
+        wrap(route, "async for upload_chunk_bytes", "upload.stream", "ASYNC_WAIT")
+        wrap(route, "upload_receipt_record = await", "upload.finish", "ASYNC_WAIT")
     if "background" in expanded:
         wrap(commit, "created_asset_count += _publish_image_batch", "background.batch", "FILE_MANAGEMENT")
         wrap(
@@ -124,10 +124,11 @@ def install(plugin, work):
     if "upload.stream" in expanded:
         wrap(
             route,
-            "await run_blocking_work(partial(writer.write_upload_chunk",
+            "await run_blocking_work(",
             "upload.stream.dispatch",
             "SCHEDULING",
-            metrics=", transfer_bytes=len(chunk)",
+            metrics=", transfer_bytes=len(upload_chunk_bytes)",
+            index=0,
         )
     if "background.batch" in expanded:
         publish = "services/media/imports/publish.py"
@@ -245,14 +246,20 @@ def install(plugin, work):
         lines.append("\nfrom import_probes import span as _perf_span\n")
         output = "".join(lines)
         if file.name == "media.py" and "upload.stream" in expanded:
-            call = "request.content.iter_chunked(1024 * 1024)"
+            call = "incoming_http_request.content.iter_chunked(_UPLOAD_CHUNK_BYTES)"
             if output.count(call) != 1:
                 raise ValueError("Missing chunk iterator")
             output = output.replace(call, "_perf_chunks(" + call + ")") + "from import_probes import chunks as _perf_chunks\n"
         if file.name == "media.py" and "upload.stream.dispatch" in expanded:
-            output = (
-                output.replace("partial(writer.write_upload_chunk, chunk)", "partial(_perf_worker, writer, chunk)")
-                + "from import_probes import worker as _perf_worker\n"
+            output, matched_worker_replacement_count = re.subn(
+                r"partial\(\s*upload_file_writer\.write_upload_chunk,\s*upload_chunk_bytes,\s*\)",
+                "partial(_perf_worker, upload_file_writer, upload_chunk_bytes)",
+                output,
             )
-        compile(output, str(file), "exec")
-        file.write_text(output, encoding="utf8")
+            if matched_worker_replacement_count != 1:
+                raise ValueError("Missing upload chunk worker callback")
+            patched_source_text = output + "from import_probes import worker as _perf_worker\n"
+        else:
+            patched_source_text = output
+        compile(patched_source_text, str(file), "exec")
+        file.write_text(patched_source_text, encoding="utf8")

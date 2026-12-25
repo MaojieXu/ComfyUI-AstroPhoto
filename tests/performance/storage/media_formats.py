@@ -493,13 +493,13 @@ def _run_format_import(
             benchmark_measurement_trial = benchmark_scenario_context.trial(
                 format_sample_record.format_display_label,
                 trial_round_index,
-                warmup=is_warmup_round,
-                load={
+                is_declared_trial_warmup=is_warmup_round,
+                declared_trial_load={
                     "media_type": format_sample_record.import_media_type,
                     "input_bytes": format_sample_record.sample_source_path.stat().st_size,
                     "product": format_sample_record.expected_product_kind,
                 },
-                database=isolated_benchmark_media.database,
+                declared_trial_database=isolated_benchmark_media.database,
             )
             measured_phase_metrics: dict[str, float | int] = {"input_bytes": format_sample_record.sample_source_path.stat().st_size}
             try:
@@ -533,7 +533,7 @@ def _run_format_import(
                     """
                     measurement_span_profiler = benchmark_measurement_trial.profiler
                     scenario_span_scope = (
-                        measurement_span_profiler.span("scenario.total", category="scenario")
+                        measurement_span_profiler.span("scenario.total", declared_span_category="scenario")
                         if measurement_span_profiler is not None
                         else nullcontext()
                     )
@@ -576,9 +576,9 @@ def _run_format_import(
 
                 benchmark_measurement_trial.measure(
                     run_format_import_round,
-                    validate=validate_format_import_receipt,
-                    check=f"{format_sample_record.format_display_label}: decoded product matches source content",
-                    metrics=measured_phase_metrics,
+                    validate_record_value_callback=validate_format_import_receipt,
+                    declared_check_record=f"{format_sample_record.format_display_label}: decoded product matches source content",
+                    collected_metric_records=measured_phase_metrics,
                 )
             finally:
                 isolated_benchmark_media.close()
@@ -606,13 +606,13 @@ def _run_rejected_format_import(
             benchmark_measurement_trial = benchmark_scenario_context.trial(
                 format_sample_record.format_display_label,
                 trial_round_index,
-                warmup=is_warmup_round,
-                load={
+                is_declared_trial_warmup=is_warmup_round,
+                declared_trial_load={
                     "media_type": format_sample_record.import_media_type,
                     "input_bytes": format_sample_record.sample_source_path.stat().st_size,
                     "expected": "blocked",
                 },
-                database=isolated_benchmark_media.database,
+                declared_trial_database=isolated_benchmark_media.database,
             )
             measured_phase_metrics: dict[str, float] = {}
             try:
@@ -662,9 +662,9 @@ def _run_rejected_format_import(
 
                 benchmark_measurement_trial.measure(
                     run_rejected_format_import,
-                    validate=validate_rejected_import_plan,
-                    check=f"{format_sample_record.format_display_label}: malformed payload is rejected during preview",
-                    metrics=measured_phase_metrics,
+                    validate_record_value_callback=validate_rejected_import_plan,
+                    declared_check_record=f"{format_sample_record.format_display_label}: malformed payload is rejected during preview",
+                    collected_metric_records=measured_phase_metrics,
                 )
             finally:
                 isolated_benchmark_media.close()

@@ -18,6 +18,15 @@ export type VisibleWhen = {
   field: string
   values: (string | boolean)[]
 }
+export type LocalizedHelpText = {
+  en: string
+  zh: string
+}
+export type ParameterHelp = {
+  summary?: LocalizedHelpText
+  description?: LocalizedHelpText
+  tips?: LocalizedHelpText[]
+}
 export type Control = {
   id: string
   kind: 'slider' | 'number' | 'toggle' | 'select' | 'rect' | 'points' | 'regions'
@@ -36,6 +45,7 @@ export type Control = {
   cropOutput?: string
   advanced?: boolean
   visibleWhen?: VisibleWhen
+  help?: ParameterHelp
 }
 export type Definition = {
   viewers: Viewer[]

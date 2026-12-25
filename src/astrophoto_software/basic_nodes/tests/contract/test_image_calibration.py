@@ -1,6 +1,7 @@
 """Check Image Calibration V2 registration and projected controls."""
 
-from astrophoto.host.nodes.views import view_schema
+from astrophoto.host.nodes.localization import build_node_locale_entry
+from astrophoto.host.nodes.views import build_view_schema
 from astrophoto.nodes import Preview, Select, Toggle, register
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
 from astrophoto_software.basic_nodes.nodes.calibration.image_calibration import (
@@ -65,10 +66,10 @@ def test_image_calibration_single_and_batch_registration():
     assert [port.kind for port in single.outputs] == ["image"]
     assert [port.kind for port in batch.outputs] == ["sequence"]
 
-    layout = view_schema(single)
+    layout = build_view_schema(single)
     assert layout["inputs"] == [field.id for field in NODE.inputs]
     assert "batch" not in layout
-    assert view_schema(batch)["batch"] == "image"
+    assert build_view_schema(batch)["batch"] == "image"
     assert layout["controls"] == [
         {
             "id": "calibration_type",
@@ -78,11 +79,31 @@ def test_image_calibration_single_and_batch_registration():
                 {"value": "light", "en": "Light", "zh": "亮场"},
                 {"value": "flat", "en": "Flat", "zh": "平场"},
             ],
+            "help": {
+                "summary": {
+                    "en": CALIBRATION_TYPE.summary.en,
+                    "zh": CALIBRATION_TYPE.summary.zh,
+                },
+                "description": {
+                    "en": CALIBRATION_TYPE.description.en,
+                    "zh": CALIBRATION_TYPE.description.zh,
+                },
+            },
         },
         {
             "id": "dark_contains_bias",
             "kind": "toggle",
             "visibleWhen": {"field": "calibration_type", "values": ["light"]},
+            "help": {
+                "summary": {
+                    "en": DARK_CONTAINS_BIAS.summary.en,
+                    "zh": DARK_CONTAINS_BIAS.summary.zh,
+                },
+                "description": {
+                    "en": DARK_CONTAINS_BIAS.description.en,
+                    "zh": DARK_CONTAINS_BIAS.description.zh,
+                },
+            },
         },
     ]
     assert layout["viewers"] == [
@@ -102,7 +123,9 @@ def test_image_calibration_single_and_batch_registration():
 
 
 def test_image_calibration_bilingual_resources():
-    locale = next(entry for entry in register(BasicNodesBundle) if entry.node.node_id == "AstroPhotoImageCalibrationV2").locale()
+    locale = build_node_locale_entry(
+        next(entry for entry in register(BasicNodesBundle) if entry.node.node_id == "AstroPhotoImageCalibrationV2")
+    )
     assert locale["display_name"] == "图像校准"
     assert locale["description"]
     assert set(locale["inputs"]) == {

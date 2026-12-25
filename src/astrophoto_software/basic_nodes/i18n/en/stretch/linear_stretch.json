@@ -1,0 +1,23 @@
+{
+  "title": "Linear Stretch",
+  "description": "Map black to zero and white to one without clipping.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "black": {
+      "label": "Black",
+      "summary": "Input value mapped to zero.",
+      "description": "Input value mapped to zero."
+    },
+    "white": {
+      "label": "White",
+      "summary": "Input value mapped to one.",
+      "description": "Input value mapped to one."
+    }
+  },
+  "category": "Stretch"
+}

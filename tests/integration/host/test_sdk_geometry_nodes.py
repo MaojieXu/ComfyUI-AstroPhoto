@@ -5,8 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tests.support.nodes.examples import examples, image, new_header, read, write
-from tests.support.nodes.geometry import geometry_examples
+from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_IMAGE_OUTPUT, fits_header_factory, fits_reader_callback, fits_writer_callback
+from tests.support.nodes.geometry import SDK_GEOMETRY_BUNDLE
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.nodes import NodeContext, NodeDefinition, Registration, Text, register
@@ -14,87 +14,188 @@ from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSn
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.results import NodeResultStore, PublishedNodeReference
 
-_label = Text("RGB fixture", "RGB 测试图")
-_rgb = np.arange(3 * 6 * 8, dtype=np.float32).reshape(3, 6, 8)
+RGB_FIXTURE_LABEL = Text("RGB fixture", "RGB 测试图")
+RGB_FIXTURE_PIXELS = np.arange(3 * 6 * 8, dtype=np.float32).reshape(3, 6, 8)
 
 
-def _generate_rgb(ctx: NodeContext) -> None:
-    header = new_header()
-    header["ROWORDER"] = "BOTTOM-UP"
-    header["CRPIX1"] = 6.5
-    header["CRPIX2"] = 4.5
-    write(ctx.output_path(image), _rgb[..., ::-1, :], header)
+def _write_rgb_fixture_image(node_execution_context: NodeContext) -> None:
+    """Write the deterministic RGB fixture image to the staged output path.
+
+    Args:
+        node_execution_context: Node context supplying the staged output path.
+    """
+    fixture_header_record = fits_header_factory()
+    fixture_header_record["ROWORDER"] = "BOTTOM-UP"
+    fixture_header_record["CRPIX1"] = 6.5
+    fixture_header_record["CRPIX2"] = 4.5
+    fits_writer_callback(
+        node_execution_context.output_path(SDK_IMAGE_OUTPUT),
+        RGB_FIXTURE_PIXELS[..., ::-1, :],
+        fixture_header_record,
+    )
 
 
-_rgb_source = NodeDefinition("AstroPhotoSdkGeometryRgbFixture", _label, (image,), _generate_rgb)
-_source, *_ = register(examples)
-_crop, _points = register(geometry_examples)
-_result = _crop.outputs[0]
+RGB_FIXTURE_DEFINITION = NodeDefinition(
+    "AstroPhotoSdkGeometryRgbFixture",
+    RGB_FIXTURE_LABEL,
+    (SDK_IMAGE_OUTPUT,),
+    _write_rgb_fixture_image,
+)
+EXAMPLE_SOURCE_REGISTRATION, *_ = register(SDK_EXAMPLE_BUNDLE)
+GEOMETRY_CROP_REGISTRATION, GEOMETRY_POINTS_REGISTRATION = register(SDK_GEOMETRY_BUNDLE)
+GEOMETRY_RESULT_PORT = GEOMETRY_CROP_REGISTRATION.outputs[0]
 
 
 @pytest.fixture
-def results(tmp_path: Path) -> Iterator[NodeResultStore]:
-    cache = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
-    definitions = (_source.node, _crop.node, _points.node, _rgb_source)
-    cache.start_canvas_cache(frozenset(node.node_id for node in definitions))
+def geometry_result_store(tmp_path: Path) -> Iterator[NodeResultStore]:
+    """Provide one isolated result store for geometry fixture nodes.
+
+    Args:
+        tmp_path: Temporary root directory for node cache files.
+    """
+    canvas_result_cache = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
+    registered_node_definitions = (
+        EXAMPLE_SOURCE_REGISTRATION.node,
+        GEOMETRY_CROP_REGISTRATION.node,
+        GEOMETRY_POINTS_REGISTRATION.node,
+        RGB_FIXTURE_DEFINITION,
+    )
+    canvas_result_cache.start_canvas_cache(
+        frozenset(registered_node_definition.node_id for registered_node_definition in registered_node_definitions)
+    )
     try:
-        cache.sync_canvas_cache(
+        canvas_result_cache.sync_canvas_cache(
             CanvasCacheSnapshotRecord(
                 canvas="SDK Geometry",
-                nodes=[CanvasCacheNodeRecord(id=str(i), name=node.title.en, type=node.node_id) for i, node in enumerate(definitions, 1)],
+                nodes=[
+                    CanvasCacheNodeRecord(
+                        id=str(canvas_node_position),
+                        name=registered_node_definition.title.en,
+                        type=registered_node_definition.node_id,
+                    )
+                    for canvas_node_position, registered_node_definition in enumerate(
+                        registered_node_definitions,
+                        1,
+                    )
+                ],
             )
         )
-        yield cache.node_result_store
+        yield canvas_result_cache.node_result_store
     finally:
-        cache.close_canvas_cache()
+        canvas_result_cache.close_canvas_cache()
 
 
-def test_formal_rgb_geometry(results: NodeResultStore) -> None:
-    source = run_node_operation(Registration(_rgb_source, examples), results, 1, "4", {}, False).resolve_output_port(image)
-    crop = run_node_operation(_crop, results, 1, "2", {"image": source, "area": "[2,1,3,2]"}, False).resolve_output_port(_result)
-    assert isinstance(crop, PublishedNodeReference)
-    with results.acquire_result_path(crop) as path:
-        pixels, header = read(path)
-    np.testing.assert_array_equal(pixels, _rgb[..., 1:3, 2:5][..., ::-1, :])
-    assert header["ROWORDER"] == "BOTTOM-UP"
-    assert (header["CRPIX1"], header["CRPIX2"]) == (4.5, 1.5)
-    assert results.read_result_metadata(crop).output_placement_rect == (2, 1, 3, 2)
-    assert results.read_result_metadata(crop).original_pixel_dimensions == (3, 2)
-
-    points = run_node_operation(_points, results, 1, "3", {"image": source, "sample_points": "[[2,1],[4,3]]"}, False).resolve_output_port(
-        _result
+def test_formal_rgb_geometry(geometry_result_store: NodeResultStore) -> None:
+    published_source_reference = run_node_operation(
+        Registration(RGB_FIXTURE_DEFINITION, SDK_EXAMPLE_BUNDLE),
+        geometry_result_store,
+        1,
+        "4",
+        {},
+        False,
+    ).resolve_output_port(SDK_IMAGE_OUTPUT)
+    published_crop_reference = run_node_operation(
+        GEOMETRY_CROP_REGISTRATION,
+        geometry_result_store,
+        1,
+        "2",
+        {"image": published_source_reference, "area": "[2,1,3,2]"},
+        False,
+    ).resolve_output_port(GEOMETRY_RESULT_PORT)
+    assert isinstance(published_crop_reference, PublishedNodeReference)
+    with geometry_result_store.acquire_result_path(published_crop_reference) as result_filesystem_path:
+        stored_pixel_values, stored_header_values = fits_reader_callback(result_filesystem_path)
+    np.testing.assert_array_equal(
+        stored_pixel_values,
+        RGB_FIXTURE_PIXELS[..., 1:3, 2:5][..., ::-1, :],
     )
-    assert isinstance(points, PublishedNodeReference)
-    with results.acquire_result_path(points) as path:
-        pixels, header = read(path)
-    expected_mean = (_rgb[:, 1, 2] + _rgb[:, 3, 4]) / 2
-    np.testing.assert_array_equal(pixels, _rgb[..., ::-1, :] - expected_mean[:, None, None])
-    assert header["ROWORDER"] == "BOTTOM-UP"
-    assert (header["CRPIX1"], header["CRPIX2"]) == (6.5, 4.5)
+    assert stored_header_values["ROWORDER"] == "BOTTOM-UP"
+    assert (stored_header_values["CRPIX1"], stored_header_values["CRPIX2"]) == (4.5, 1.5)
+    assert geometry_result_store.read_result_metadata(published_crop_reference).output_placement_rect == (2, 1, 3, 2)
+    assert geometry_result_store.read_result_metadata(published_crop_reference).original_pixel_dimensions == (3, 2)
 
-    for parameters in ({}, {"sample_points": "[]"}):
-        unchanged = run_node_operation(_points, results, 1, "3", {"image": source, **parameters}, False).resolve_output_port(_result)
-        assert isinstance(unchanged, PublishedNodeReference)
-        with results.acquire_result_path(unchanged) as path:
-            np.testing.assert_array_equal(read(path)[0], _rgb[..., ::-1, :])
-
-
-def test_trial_uses_actual_selection_in_synthetic_fits(results: NodeResultStore) -> None:
-    source = run_node_operation(_source, results, 1, "1", {}, True).resolve_output_port(image)
-    source_pixels = np.arange(1024, dtype=np.float32).reshape(32, 32) + 2
-
-    crop = run_node_operation(_crop, results, 1, "2", {"image": source, "area": "[3,5,4,4]"}, True).resolve_output_port(_result)
-    assert isinstance(crop, PublishedNodeReference)
-    with results.acquire_result_path(crop, is_formal_lease=False) as path:
-        pixels, header = read(path)
-        np.testing.assert_array_equal(pixels, source_pixels[5:9, 3:7])
-        assert header["ROWORDER"] == "TOP-DOWN"
-    assert results.read_result_metadata(crop).output_placement_rect == (3, 5, 4, 4)
-    assert results.read_result_metadata(crop).original_pixel_dimensions == (4, 4)
-
-    points = run_node_operation(_points, results, 1, "3", {"image": source, "sample_points": "[[1,1],[7,5]]"}, True).resolve_output_port(
-        _result
+    published_points_reference = run_node_operation(
+        GEOMETRY_POINTS_REGISTRATION,
+        geometry_result_store,
+        1,
+        "3",
+        {"image": published_source_reference, "sample_points": "[[2,1],[4,3]]"},
+        False,
+    ).resolve_output_port(GEOMETRY_RESULT_PORT)
+    assert isinstance(published_points_reference, PublishedNodeReference)
+    with geometry_result_store.acquire_result_path(published_points_reference) as result_filesystem_path:
+        stored_pixel_values, stored_header_values = fits_reader_callback(result_filesystem_path)
+    expected_channel_mean = (RGB_FIXTURE_PIXELS[:, 1, 2] + RGB_FIXTURE_PIXELS[:, 3, 4]) / 2
+    np.testing.assert_array_equal(
+        stored_pixel_values,
+        RGB_FIXTURE_PIXELS[..., ::-1, :] - expected_channel_mean[:, None, None],
     )
-    assert isinstance(points, PublishedNodeReference)
-    with results.acquire_result_path(points, is_formal_lease=False) as path:
-        np.testing.assert_array_equal(read(path)[0], source_pixels - (source_pixels[1, 1] + source_pixels[5, 7]) / 2)
+    assert stored_header_values["ROWORDER"] == "BOTTOM-UP"
+    assert (stored_header_values["CRPIX1"], stored_header_values["CRPIX2"]) == (6.5, 4.5)
+
+    for selection_parameter_values in ({}, {"sample_points": "[]"}):
+        unchanged_points_reference = run_node_operation(
+            GEOMETRY_POINTS_REGISTRATION,
+            geometry_result_store,
+            1,
+            "3",
+            {"image": published_source_reference, **selection_parameter_values},
+            False,
+        ).resolve_output_port(GEOMETRY_RESULT_PORT)
+        assert isinstance(unchanged_points_reference, PublishedNodeReference)
+        with geometry_result_store.acquire_result_path(unchanged_points_reference) as result_filesystem_path:
+            np.testing.assert_array_equal(
+                fits_reader_callback(result_filesystem_path)[0],
+                RGB_FIXTURE_PIXELS[..., ::-1, :],
+            )
+
+
+def test_trial_uses_actual_selection_in_synthetic_fits(
+    geometry_result_store: NodeResultStore,
+) -> None:
+    published_source_reference = run_node_operation(
+        EXAMPLE_SOURCE_REGISTRATION,
+        geometry_result_store,
+        1,
+        "1",
+        {},
+        True,
+    ).resolve_output_port(SDK_IMAGE_OUTPUT)
+    synthetic_source_pixels = np.arange(1024, dtype=np.float32).reshape(32, 32) + 2
+
+    published_crop_reference = run_node_operation(
+        GEOMETRY_CROP_REGISTRATION,
+        geometry_result_store,
+        1,
+        "2",
+        {"image": published_source_reference, "area": "[3,5,4,4]"},
+        True,
+    ).resolve_output_port(GEOMETRY_RESULT_PORT)
+    assert isinstance(published_crop_reference, PublishedNodeReference)
+    with geometry_result_store.acquire_result_path(
+        published_crop_reference,
+        is_formal_lease=False,
+    ) as result_filesystem_path:
+        stored_pixel_values, stored_header_values = fits_reader_callback(result_filesystem_path)
+        np.testing.assert_array_equal(stored_pixel_values, synthetic_source_pixels[5:9, 3:7])
+        assert stored_header_values["ROWORDER"] == "TOP-DOWN"
+    assert geometry_result_store.read_result_metadata(published_crop_reference).output_placement_rect == (3, 5, 4, 4)
+    assert geometry_result_store.read_result_metadata(published_crop_reference).original_pixel_dimensions == (4, 4)
+
+    published_points_reference = run_node_operation(
+        GEOMETRY_POINTS_REGISTRATION,
+        geometry_result_store,
+        1,
+        "3",
+        {"image": published_source_reference, "sample_points": "[[1,1],[7,5]]"},
+        True,
+    ).resolve_output_port(GEOMETRY_RESULT_PORT)
+    assert isinstance(published_points_reference, PublishedNodeReference)
+    with geometry_result_store.acquire_result_path(
+        published_points_reference,
+        is_formal_lease=False,
+    ) as result_filesystem_path:
+        np.testing.assert_array_equal(
+            fits_reader_callback(result_filesystem_path)[0],
+            synthetic_source_pixels - (synthetic_source_pixels[1, 1] + synthetic_source_pixels[5, 7]) / 2,
+        )

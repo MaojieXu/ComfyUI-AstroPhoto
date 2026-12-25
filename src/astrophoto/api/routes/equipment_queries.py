@@ -2,32 +2,42 @@
 
 from pydantic import field_validator
 
-from ...schemas.common import QueryModel
+from ...schemas.schema_models import QueryModel
 from ...schemas.equipment import EquipmentListInput
 from ...schemas.equipment_common import EquipmentUsageInput
 from ...schemas.equipment_setup import SetupListInput, SetupUsageInput
+from .asset_queries import parse_decimal_query_value
 
 
-class _HttpPage(QueryModel):
+class HttpPageQueryModel(QueryModel):
+    """Parse strict HTTP page-size query values for equipment resources."""
+
     @field_validator("limit", mode="before", check_fields=False)
     @classmethod
-    def decimal_limit(cls, value: object) -> int:
-        if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
-            raise ValueError("Expected a decimal page size")
-        return int(value)
+    def parse_page_limit(cls, encoded_limit_value: object) -> int:
+        """Parse one canonical decimal page-size query value."""
+        return parse_decimal_query_value(encoded_limit_value, "page size")
 
 
-class EquipmentListQuery(_HttpPage, EquipmentListInput):
+class EquipmentListQueryModel(HttpPageQueryModel, EquipmentListInput):
+    """Parse HTTP query parameters for equipment list requests."""
+
     pass
 
 
-class SetupListQuery(_HttpPage, SetupListInput):
+class SetupListQueryModel(HttpPageQueryModel, SetupListInput):
+    """Parse HTTP query parameters for equipment setup list requests."""
+
     pass
 
 
-class EquipmentUsageQuery(_HttpPage, EquipmentUsageInput):
+class EquipmentUsageQueryModel(HttpPageQueryModel, EquipmentUsageInput):
+    """Parse HTTP query parameters for equipment usage requests."""
+
     pass
 
 
-class SetupUsageQuery(_HttpPage, SetupUsageInput):
+class SetupUsageQueryModel(HttpPageQueryModel, SetupUsageInput):
+    """Parse HTTP query parameters for equipment setup usage requests."""
+
     pass

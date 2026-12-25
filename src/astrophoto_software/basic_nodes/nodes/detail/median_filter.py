@@ -2,19 +2,20 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, load_i18n
 
 from ...environment import Pixels, require_debayered, require_finite
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 
 SIZE = Parameter.choice(
     "size",
-    label=Text("Size", "窗口大小"),
+    localized_help_record=node_locale_catalog.parameters.size,
     default="3",
     options=("3", "5", "7"),
-    description=Text("Odd spatial window size.", "空间滤波窗口的奇数尺寸。"),
 )
 
 
@@ -35,17 +36,14 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoMedianFilter",
-    title=Text("Median Filter", "中值滤波"),
-    category=Text("Detail", "细节处理"),
-    description=Text(
-        "Replace each pixel with the median of its spatial neighborhood.",
-        "用空间邻域的中值替换每个像素。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(SIZE,),
     components=(
-        Select(SIZE, labels=(Text("3", "3"), Text("5", "5"), Text("7", "7"))),
+        Select(SIZE),
         Preview(IMAGE, RESULT, default=RESULT),
     ),
     execution=Batch(IMAGE),

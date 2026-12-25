@@ -1,0 +1,12 @@
+{
+  "title": "水平轴翻转",
+  "description": "沿水平轴翻转图像，即上下翻转。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {},
+  "category": "几何处理"
+}

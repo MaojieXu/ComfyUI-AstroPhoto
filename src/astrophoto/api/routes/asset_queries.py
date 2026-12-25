@@ -3,23 +3,42 @@
 from pydantic import field_validator
 
 from ...schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery, RelationQuery, SourceQuery
-from ...schemas.common import QueryModel
+from ...schemas.schema_models import QueryModel
 
 
-def _decimal(value: object, field: str) -> int:
-    if not isinstance(value, str) or not value.isascii() or not value.isdecimal() or value.startswith("0"):
-        raise ValueError(f"Expected a decimal {field}")
-    return int(value)
+def parse_decimal_query_value(encoded_decimal_value: object, decimal_field_name: str) -> int:
+    """Parse one ASCII decimal query value without accepting signs or leading zeroes.
+
+    Args:
+        encoded_decimal_value: Raw query-string value requiring canonical digits.
+        decimal_field_name: Public field label used in the validation message.
+
+    Returns:
+        Parsed integer value represented by the canonical ASCII decimal text.
+    """
+    if (
+        not isinstance(encoded_decimal_value, str)
+        or not encoded_decimal_value.isascii()
+        or not encoded_decimal_value.isdecimal()
+        or encoded_decimal_value.startswith("0")
+    ):
+        raise ValueError(f"Expected a decimal {decimal_field_name}")
+    return int(encoded_decimal_value)
 
 
-class PageQuery(QueryModel):
+class PageQueryModel(QueryModel):
+    """Parse strict decimal page-size query values."""
+
     @field_validator("limit", mode="before", check_fields=False)
     @classmethod
-    def parse_limit(cls, value: object) -> int:
-        return _decimal(value, "page size")
+    def parse_page_limit(cls, encoded_limit_value: object) -> int:
+        """Parse one canonical decimal page-size value."""
+        return parse_decimal_query_value(encoded_limit_value, "page size")
 
 
-class AssetFilterQuery(QueryModel):
+class AssetFilterQueryModel(QueryModel):
+    """Parse wire-format Asset filters from HTTP query strings."""
+
     @field_validator(
         "bin",
         "camera_id",
@@ -29,45 +48,75 @@ class AssetFilterQuery(QueryModel):
         check_fields=False,
     )
     @classmethod
-    def parse_resource_id(cls, value: object) -> int:
-        return _decimal(value, "resource ID")
+    def parse_resource_id(cls, encoded_resource_id: object) -> int:
+        """Parse one positive decimal resource identifier."""
+        return parse_decimal_query_value(encoded_resource_id, "resource ID")
 
     @field_validator("asset_ids", "media_type", "frame_type", "role", "calibration_state", "filter_id", mode="before", check_fields=False)
     @classmethod
-    def parse_array(cls, value: object, info) -> list[str] | list[int]:
-        if not isinstance(value, str):
+    def parse_comma_separated_array(cls, encoded_array_value: object, validation_field_info) -> list[str] | list[int]:
+        """Parse one comma-separated query array with strict identifier entries.
+
+        Args:
+            encoded_array_value: Raw query-string value containing comma-separated entries.
+            validation_field_info: Pydantic validation context naming the current field.
+
+        Returns:
+            Parsed string entries or strict resource identifiers.
+        """
+        if not isinstance(encoded_array_value, str):
             raise ValueError("Expected comma-separated values")
-        items = value.split(",")
-        if info.field_name in ("filter_id", "asset_ids"):
-            return [_decimal(item, "resource ID") for item in items]
-        return items
+        encoded_array_items = encoded_array_value.split(",")
+        if validation_field_info.field_name in ("filter_id", "asset_ids"):
+            return [parse_decimal_query_value(encoded_array_item, "resource ID") for encoded_array_item in encoded_array_items]
+        return encoded_array_items
 
     @field_validator("exposure_s", "gain", "temperature_c", mode="before", check_fields=False)
     @classmethod
-    def parse_number(cls, value: str) -> float:
-        return float(value)
+    def parse_floating_point_value(cls, encoded_number_value: str) -> float:
+        """Parse one numeric query-string value as a float."""
+        return float(encoded_number_value)
 
 
-class StatisticsQuery(AssetFilterQuery, AssetStatisticsQuery):
+class StatisticsQueryModel(AssetFilterQueryModel, AssetStatisticsQuery):
+    """Combine HTTP Asset filter parsing with statistics constraints."""
+
     pass
 
 
-class AssetListQuery(AssetFilterQuery, PageQuery, AssetQuery):
+class AssetListQueryModel(AssetFilterQueryModel, PageQueryModel, AssetQuery):
+    """Combine HTTP Asset filters and pagination with the shared query."""
+
     pass
 
 
-class AssetFilesQuery(PageQuery, FileQuery):
+class AssetFilesQueryModel(PageQueryModel, FileQuery):
+    """Parse Asset-file query parameters with a zero-based start position."""
+
     @field_validator("expected_version", "start_position", mode="before")
     @classmethod
-    def parse_integer(cls, value: object, info) -> int:
-        if info.field_name == "start_position" and value == "0":
+    def parse_strict_integer(cls, encoded_integer_value: object, validation_field_info) -> int:
+        """Parse canonical decimal integers while allowing zero start positions.
+
+        Args:
+            encoded_integer_value: Raw query-string value containing an integer.
+            validation_field_info: Pydantic validation context naming the current field.
+
+        Returns:
+            Parsed integer value accepted by the declared field constraints.
+        """
+        if validation_field_info.field_name == "start_position" and encoded_integer_value == "0":
             return 0
-        return _decimal(value, info.field_name)
+        return parse_decimal_query_value(encoded_integer_value, validation_field_info.field_name)
 
 
-class AssetRelationQuery(PageQuery, RelationQuery):
+class AssetRelationQueryModel(PageQueryModel, RelationQuery):
+    """Combine page-size parsing with Asset relation query fields."""
+
     pass
 
 
-class AssetSourceQuery(PageQuery, SourceQuery):
+class AssetSourceQueryModel(PageQueryModel, SourceQuery):
+    """Combine page-size parsing with Asset source query fields."""
+
     pass

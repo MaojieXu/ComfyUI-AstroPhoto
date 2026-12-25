@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ...database.models.assets import MediaAssetRecord
 from ...database.repositories.assets.files import load_asset_file_totals
 from ...database.repositories.assets.projections import AssetStatisticsRecord
-from ...domain.assets import sequence_exposure
+from ...domain.assets import calculate_sequence_exposure
 from ...schemas.assets import (
     AssetDetail,
     AssetSummary,
@@ -38,7 +38,7 @@ def _project_asset_summary(
         equipment_member_record["id"]: equipment_member_record["name"]
         for equipment_member_record in (managed_asset_record.media_asset_equipment_snapshot or {}).get("members", [])
     }
-    total_exposure_seconds, remaining_exposure_seconds = sequence_exposure(
+    total_exposure_seconds, remaining_exposure_seconds = calculate_sequence_exposure(
         managed_asset_record.asset_media_type,
         managed_asset_record.asset_exposure_seconds,
         registered_file_count,

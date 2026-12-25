@@ -10,13 +10,15 @@ from astrophoto.nodes import (
     NodeDefinition,
     Output,
     Preview,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "输入图像"))
-RESULT = Output.image("result", label=Text("Result", "处理结果"), display_range=(0.0, 1.0))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
 VIEW = Preview(IMAGE, RESULT, default=RESULT, linear_display=True)
 
 
@@ -42,12 +44,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoAutoStretch",
-    title=Text("Auto Stretch", "自动拉伸"),
-    category=Text("Stretch", "拉伸"),
-    description=Text(
-        "Automatically stretch a shared interval with zscale and an asinh curve.",
-        "使用 zscale 和反双曲正弦曲线自动拉伸共享区间。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(),

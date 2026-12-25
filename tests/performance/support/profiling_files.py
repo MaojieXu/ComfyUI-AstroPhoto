@@ -9,7 +9,7 @@ from collections import defaultdict
 from contextlib import ExitStack
 from typing import Any
 
-PRIMITIVE_OPERATIONS = {
+PRIMITIVE_FILE_OPERATION_CATALOG = {
     "stat": "stat",
     "lstat": "lstat",
     "fstat": "fstat",
@@ -23,80 +23,123 @@ PRIMITIVE_OPERATIONS = {
 }
 
 
-def install_file_primitives(profiler: Any, stack: ExitStack) -> None:
-    for attribute, operation in PRIMITIVE_OPERATIONS.items():
-        profiler.patch_attribute(
-            stack,
+def install_file_operation_probes(
+    active_benchmark_profiler: Any,
+    exit_stack_manager: ExitStack,
+) -> None:
+    """Install profiler probes around Python and filesystem primitives.
+
+    Args:
+        active_benchmark_profiler: Active profiler receiving span observations.
+        exit_stack_manager: Exit stack that restores patched callables.
+    """
+    for (
+        patched_attribute_name,
+        primitive_operation_name,
+    ) in PRIMITIVE_FILE_OPERATION_CATALOG.items():
+        active_benchmark_profiler.patch_attribute(
+            exit_stack_manager,
             os,
-            attribute,
-            f"file.os.{attribute}",
-            category="file",
-            static_attributes={"io_primitive": True, "operation": operation},
+            patched_attribute_name,
+            f"file.os.{patched_attribute_name}",
+            patch_attribute_category="file",
+            patch_attribute_static_attributes={
+                "io_primitive": True,
+                "operation": primitive_operation_name,
+            },
         )
-    profiler.patch_attribute(
-        stack,
+    active_benchmark_profiler.patch_attribute(
+        exit_stack_manager,
         io,
         "open",
         "file.io.open",
-        category="file",
-        static_attributes={"io_primitive": True, "operation": "open"},
+        patch_attribute_category="file",
+        patch_attribute_static_attributes={"io_primitive": True, "operation": "open"},
     )
-    profiler.patch_attribute(
-        stack,
+    active_benchmark_profiler.patch_attribute(
+        exit_stack_manager,
         builtins,
         "open",
         "file.builtins.open",
-        category="file",
-        static_attributes={"io_primitive": True, "operation": "open"},
+        patch_attribute_category="file",
+        patch_attribute_static_attributes={"io_primitive": True, "operation": "open"},
     )
 
 
-def _stage_for(span: Any) -> str:
-    stage = span.attributes.get("stage")
-    if isinstance(stage, str) and stage:
-        return stage
-    if span.name.startswith(("file.os.", "file.io.", "file.builtins.")):
+def _resolve_file_operation_stage(recorded_profile_span: Any) -> str:
+    """Resolve the file-workflow stage represented by one profile span.
+
+    Args:
+        recorded_profile_span: Recorded span whose attributes and name are classified.
+    """
+    resolved_operation_stage = recorded_profile_span.attributes.get("stage")
+    if isinstance(resolved_operation_stage, str) and resolved_operation_stage:
+        return resolved_operation_stage
+    if recorded_profile_span.name.startswith(
+        ("file.os.", "file.io.", "file.builtins.")
+    ):
         return "unspecified_primitive"
-    if span.name.startswith(("file.file_identity", "file.regular_file", "file.directory_identity", "file.checked_path")):
+    if recorded_profile_span.name.startswith(
+        (
+            "file.file_identity",
+            "file.regular_file",
+            "file.directory_identity",
+            "file.checked_path",
+        )
+    ):
         return "metadata"
-    if span.name.startswith(("file.rename", "file.move", "file.publish")):
+    if recorded_profile_span.name.startswith(
+        ("file.rename", "file.move", "file.publish")
+    ):
         return "final"
-    if span.name.startswith(("file.write_", "file.stage_")):
+    if recorded_profile_span.name.startswith(("file.write_", "file.stage_")):
         return "staging"
     return "unspecified"
 
 
-def file_operations_summary(spans: list[Any]) -> dict[str, Any]:
-    stages: dict[str, dict[str, Any]] = defaultdict(lambda: {"boundaries": {}, "primitives": {}, "logical_bytes_by_boundary": {}})
-    operations: dict[str, dict[str, Any]] = {}
-    for span in spans:
-        if span.category != "file":
+def build_file_operation_summary(
+    recorded_file_spans: list[Any],
+) -> dict[str, Any]:
+    """Aggregate recorded file spans by workflow stage and operation.
+
+    Args:
+        recorded_file_spans: File-category profile spans to aggregate.
+    """
+    file_stage_metrics_by_stage_name: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {
+            "boundaries": {},
+            "primitives": {},
+            "logical_bytes_by_boundary": {},
+        }
+    )
+    file_operation_metrics_by_span_name: dict[str, dict[str, Any]] = {}
+    for recorded_file_span in recorded_file_spans:
+        if recorded_file_span.category != "file":
             continue
-        stage = _stage_for(span)
-        measurement = "primitive" if span.attributes.get("io_primitive") else "boundary"
-        collection = "primitives" if measurement == "primitive" else "boundaries"
-        operation = str(span.attributes.get("operation") or span.name.split("file.", 1)[-1])
-        bucket = stages[stage][collection].setdefault(
-            operation,
-            {"calls": 0, "errors": 0, "total_ms": 0.0, "max_ms": 0.0, "logical_bytes": 0},
+        resolved_file_stage = _resolve_file_operation_stage(
+            recorded_file_span
         )
-        duration = span.duration_ns / 1_000_000
-        bucket["calls"] += 1
-        bucket["errors"] += int(span.error is not None)
-        bucket["total_ms"] += duration
-        bucket["max_ms"] = max(bucket["max_ms"], duration)
-        logical = span.attributes.get("logical_bytes")
-        if isinstance(logical, (int, float)):
-            bucket["logical_bytes"] += int(logical)
-            if measurement == "boundary":
-                stages[stage]["logical_bytes_by_boundary"][operation] = stages[stage]["logical_bytes_by_boundary"].get(operation, 0) + int(
-                    logical
-                )
-        aggregate = operations.setdefault(
-            span.name,
+        recording_measurement_kind = (
+            "primitive"
+            if recorded_file_span.attributes.get("io_primitive")
+            else "boundary"
+        )
+        collection_bucket_name = (
+            "primitives"
+            if recording_measurement_kind == "primitive"
+            else "boundaries"
+        )
+        primitive_operation_name = str(
+            recorded_file_span.attributes.get("operation")
+            or recorded_file_span.name.split("file.", 1)[-1]
+        )
+        operation_metric_bucket = file_stage_metrics_by_stage_name[
+            resolved_file_stage
+        ][
+            collection_bucket_name
+        ].setdefault(
+            primitive_operation_name,
             {
-                "stage": stage,
-                "measurement": measurement,
                 "calls": 0,
                 "errors": 0,
                 "total_ms": 0.0,
@@ -104,21 +147,81 @@ def file_operations_summary(spans: list[Any]) -> dict[str, Any]:
                 "logical_bytes": 0,
             },
         )
-        aggregate["calls"] += 1
-        aggregate["errors"] += int(span.error is not None)
-        aggregate["total_ms"] += duration
-        aggregate["max_ms"] = max(aggregate["max_ms"], duration)
-        if isinstance(logical, (int, float)):
-            aggregate["logical_bytes"] += int(logical)
-    for stage in stages.values():
-        for collection in ("boundaries", "primitives"):
-            for values in stage[collection].values():
-                values["total_ms"] = round(values["total_ms"], 6)
-                values["max_ms"] = round(values["max_ms"], 6)
-        if stage["logical_bytes_by_boundary"]:
-            stage["example_bytes"] = max(stage["logical_bytes_by_boundary"].values())
-        del stage["logical_bytes_by_boundary"]
-    for values in operations.values():
-        values["total_ms"] = round(values["total_ms"], 6)
-        values["max_ms"] = round(values["max_ms"], 6)
-    return {"stages": dict(sorted(stages.items())), "operations": dict(sorted(operations.items()))}
+        computed_duration_ms = recorded_file_span.duration_ns / 1_000_000
+        operation_metric_bucket["calls"] += 1
+        operation_metric_bucket["errors"] += int(
+            recorded_file_span.error is not None
+        )
+        operation_metric_bucket["total_ms"] += computed_duration_ms
+        operation_metric_bucket["max_ms"] = max(
+            operation_metric_bucket["max_ms"],
+            computed_duration_ms,
+        )
+        logical_file_bytes = recorded_file_span.attributes.get("logical_bytes")
+        if isinstance(logical_file_bytes, (int, float)):
+            operation_metric_bucket["logical_bytes"] += int(logical_file_bytes)
+            if recording_measurement_kind == "boundary":
+                file_stage_metrics_by_stage_name[resolved_file_stage][
+                    "logical_bytes_by_boundary"
+                ][primitive_operation_name] = (
+                    file_stage_metrics_by_stage_name[resolved_file_stage][
+                        "logical_bytes_by_boundary"
+                    ].get(primitive_operation_name, 0)
+                    + int(logical_file_bytes)
+                )
+        aggregate_operation_metrics = file_operation_metrics_by_span_name.setdefault(
+            recorded_file_span.name,
+            {
+                "stage": resolved_file_stage,
+                "measurement": recording_measurement_kind,
+                "calls": 0,
+                "errors": 0,
+                "total_ms": 0.0,
+                "max_ms": 0.0,
+                "logical_bytes": 0,
+            },
+        )
+        aggregate_operation_metrics["calls"] += 1
+        aggregate_operation_metrics["errors"] += int(
+            recorded_file_span.error is not None
+        )
+        aggregate_operation_metrics["total_ms"] += computed_duration_ms
+        aggregate_operation_metrics["max_ms"] = max(
+            aggregate_operation_metrics["max_ms"],
+            computed_duration_ms,
+        )
+        if isinstance(logical_file_bytes, (int, float)):
+            aggregate_operation_metrics["logical_bytes"] += int(
+                logical_file_bytes
+            )
+    for stage_summary_record in file_stage_metrics_by_stage_name.values():
+        for collection_bucket_name in ("boundaries", "primitives"):
+            for operation_metric_values in stage_summary_record[
+                collection_bucket_name
+            ].values():
+                operation_metric_values["total_ms"] = round(
+                    operation_metric_values["total_ms"],
+                    6,
+                )
+                operation_metric_values["max_ms"] = round(
+                    operation_metric_values["max_ms"],
+                    6,
+                )
+        if stage_summary_record["logical_bytes_by_boundary"]:
+            stage_summary_record["example_bytes"] = max(
+                stage_summary_record["logical_bytes_by_boundary"].values()
+            )
+        del stage_summary_record["logical_bytes_by_boundary"]
+    for operation_metric_values in file_operation_metrics_by_span_name.values():
+        operation_metric_values["total_ms"] = round(
+            operation_metric_values["total_ms"],
+            6,
+        )
+        operation_metric_values["max_ms"] = round(
+            operation_metric_values["max_ms"],
+            6,
+        )
+    return {
+        "stages": dict(sorted(file_stage_metrics_by_stage_name.items())),
+        "operations": dict(sorted(file_operation_metrics_by_span_name.items())),
+    }

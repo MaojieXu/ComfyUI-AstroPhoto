@@ -1,0 +1,12 @@
+{
+  "title": "Vertical Axis Mirror",
+  "description": "Flip FITS images about the vertical axis with Siril, mirroring left and right.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {},
+  "category": "Geometry"
+}

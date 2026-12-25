@@ -1,0 +1,23 @@
+{
+  "title": "阈值掩膜",
+  "description": "为高于阈值的单色像素创建二值掩膜，并保留 NaN。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "threshold": {
+      "label": "阈值",
+      "summary": "选择严格大于该值的像素。",
+      "description": "选择严格大于该值的像素。"
+    },
+    "invert": {
+      "label": "反转",
+      "summary": "交换有限像素的选中与未选中状态。",
+      "description": "交换有限像素的选中与未选中状态。"
+    }
+  },
+  "category": "通道与运算"
+}

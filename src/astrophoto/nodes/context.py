@@ -35,9 +35,9 @@ class NodeContext:
     region_report: list[RegionReport] = field(default_factory=list)
     sampling_size: tuple[int, int] | None = None
 
-    def __getitem__[T](self, field: Input[T] | Parameter[T]) -> T:
+    def __getitem__[T](self, declared_node_input: Input[T] | Parameter[T]) -> T:
         """Resolve an input or parameter by its declaration."""
-        return cast(T, self.values[field])
+        return cast(T, self.values[declared_node_input])
 
     def output_path(self, port: Output, index: int = 0) -> Path:
         """Return the assigned working path for one result member."""

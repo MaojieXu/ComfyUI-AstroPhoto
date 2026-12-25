@@ -1,0 +1,15 @@
+{
+  "title": "Import File",
+  "description": "Read a local file, library image or video.",
+  "inputs": {},
+  "outputs": {
+    "file_path": "Source · File path"
+  },
+  "parameters": {
+    "source": {
+      "label": "File",
+      "summary": "File",
+      "description": "File"
+    }
+  }
+}

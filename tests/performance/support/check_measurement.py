@@ -18,178 +18,203 @@ from tests.performance.support.postgres import BenchmarkDatabaseManager
 
 from astrophoto.database import DatabaseTransactionManager
 
-from .common import prepare_output
+from .benchmark_metrics import prepare_output
 from .profiler import Profiler, sql_fingerprint
 from .reporting import compare_reports, summarize_rows, summarize_values
 
 
-class _Clock:
+class ControlledClockProvider:
+    """Represent one controlled clock provider.
+    """
     def __init__(self) -> None:
-        self.now_ns = 0
+        """Initialize the fixture instance.
+        """
+        self.current_time_ns = 0
 
     def __call__(self) -> int:
-        return self.now_ns
+        """Call.
+        """
+        return self.current_time_ns
 
-    def advance_ms(self, milliseconds: float) -> None:
-        self.now_ns += int(milliseconds * 1_000_000)
+    def set_clock_milliseconds(self, advance_ms_milliseconds: float) -> None:
+        """Set clock milliseconds.
+
+        Args:
+            advance_ms_milliseconds: Value supplied as advance ms milliseconds.
+        """
+        self.current_time_ns += int(advance_ms_milliseconds * 1_000_000)
 
 
-def _nested_exclusive() -> None:
-    ticks = iter((0, 1_000_000, 2_000_000, 5_000_000, 8_000_000, 9_000_000, 12_000_000))
-    profiler = Profiler(clock=lambda: next(ticks))
-    with profiler.span("root"):
-        with profiler.span("child"):
-            with profiler.span("grandchild"):
+def measure_nested_exclusive_time() -> None:
+    """Measure nested exclusive time.
+    """
+    nested_exclusive_ticks = iter((0, 1_000_000, 2_000_000, 5_000_000, 8_000_000, 9_000_000, 12_000_000))
+    benchmark_profiler_instance = Profiler(monotonic_clock_function=lambda: next(nested_exclusive_ticks))
+    with benchmark_profiler_instance.span("root"):
+        with benchmark_profiler_instance.span("child"):
+            with benchmark_profiler_instance.span("grandchild"):
                 pass
-    summary = profiler.summary()
-    functions = summary["functions"]
-    assert functions["root"]["exclusive_ms"] == 4.0, functions
-    assert functions["child"]["exclusive_ms"] == 4.0, functions
-    assert functions["grandchild"]["exclusive_ms"] == 3.0, functions
-    assert summary["root_unaccounted_ms"] == 4.0, summary
+    aggregate_summary_record = benchmark_profiler_instance.summary()
+    nested_exclusive_functions = aggregate_summary_record["functions"]
+    assert nested_exclusive_functions["root"]["exclusive_ms"] == 4.0, nested_exclusive_functions
+    assert nested_exclusive_functions["child"]["exclusive_ms"] == 4.0, nested_exclusive_functions
+    assert nested_exclusive_functions["grandchild"]["exclusive_ms"] == 3.0, nested_exclusive_functions
+    assert aggregate_summary_record["root_unaccounted_ms"] == 4.0, aggregate_summary_record
 
 
-def _overlapping_threads() -> None:
-    profiler = Profiler()
-    barrier = threading.Barrier(3)
+def measure_overlapping_threads() -> None:
+    """Measure overlapping threads.
+    """
+    benchmark_profiler_instance = Profiler()
+    overlapping_threads_barrier = threading.Barrier(3)
 
-    def worker() -> None:
-        barrier.wait()
-        with profiler.span("worker"):
+    def run_thread_worker() -> None:
+        """Run thread worker.
+        """
+        overlapping_threads_barrier.wait()
+        with benchmark_profiler_instance.span("worker"):
             time.sleep(0.03)
 
-    with profiler.span("parallel"):
-        threads = [threading.Thread(target=worker, name=f"bench-{index}") for index in range(2)]
-        for thread in threads:
-            thread.start()
-        barrier.wait()
-        for thread in threads:
-            thread.join()
-    summary = profiler.summary()
-    assert summary["functions"]["worker"]["calls"] == 2
-    assert summary["functions"]["worker"]["inclusive_ms"] >= 20.0
-    assert len(summary["threads"]) == 3
-    assert summary["events"] == 3
+    with benchmark_profiler_instance.span("parallel"):
+        overlapping_threads_record_values = [threading.Thread(target=run_thread_worker, name=f"bench-{item_position_index}") for item_position_index in range(2)]
+        for worker_thread_handle in overlapping_threads_record_values:
+            worker_thread_handle.start()
+        overlapping_threads_barrier.wait()
+        for worker_thread_handle in overlapping_threads_record_values:
+            worker_thread_handle.join()
+    aggregate_summary_record = benchmark_profiler_instance.summary()
+    assert aggregate_summary_record["functions"]["worker"]["calls"] == 2
+    assert aggregate_summary_record["functions"]["worker"]["inclusive_ms"] >= 20.0
+    assert len(aggregate_summary_record["threads"]) == 3
+    assert aggregate_summary_record["events"] == 3
 
 
-def _async_queue_wait() -> None:
-    profiler = Profiler()
-    with profiler.active(astrophoto=False, sql=False):
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="bench-selftest") as pool:
-            with profiler.span("submit"):
-                future = pool.submit(time.sleep, 0.02)
-            future.result()
-    summary = profiler.summary()
-    assert summary["waits"]["thread.future_wait"]["calls"] >= 1
-    assert len(summary["futures"]) == 1
-    future = summary["futures"][0]
-    assert future["submitted"] and future["started"] and future["ready"]
-    assert future["execution_ms"] >= 10.0
-    assert future["wait_ms"] >= 10.0
-    assert "future.submit" in {event["name"] for event in profiler.instants}
+def measure_async_queue_wait() -> None:
+    """Measure async queue wait.
+    """
+    benchmark_profiler_instance = Profiler()
+    with benchmark_profiler_instance.active(is_declared_active_astrophoto=False, is_declared_active_sql=False):
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="bench-selftest") as queue_wait_pool:
+            with benchmark_profiler_instance.span("submit"):
+                queue_wait_future = queue_wait_pool.submit(time.sleep, 0.02)
+            queue_wait_future.result()
+    aggregate_summary_record = benchmark_profiler_instance.summary()
+    assert aggregate_summary_record["waits"]["thread.future_wait"]["calls"] >= 1
+    assert len(aggregate_summary_record["futures"]) == 1
+    queue_wait_future = aggregate_summary_record["futures"][0]
+    assert queue_wait_future["submitted"] and queue_wait_future["started"] and queue_wait_future["ready"]
+    assert queue_wait_future["execution_ms"] >= 10.0
+    assert queue_wait_future["wait_ms"] >= 10.0
+    assert "future.submit" in {recorded_event_record["name"] for recorded_event_record in benchmark_profiler_instance.instants}
 
 
-def _sql_and_result_consumption() -> None:
+def measure_sql_result_consumption() -> None:
     """Check that SQL instrumentation distinguishes execution from consuming rows."""
-    connect = psycopg.connect
-    database = BenchmarkDatabaseManager()
-    profiler = Profiler()
+    result_consumption_connect = psycopg.connect
+    result_consumption_database = BenchmarkDatabaseManager()
+    benchmark_profiler_instance = Profiler()
     try:
-        with profiler.active(database=database, futures=False, services=False):
-            with database.open_read_session() as session:
-                value = session.execute(text("SELECT 42 AS answer")).scalar_one()
-                assert value == 42
+        with benchmark_profiler_instance.active(declared_active_database=result_consumption_database, is_declared_active_futures=False, is_declared_active_services=False):
+            with result_consumption_database.open_read_session() as result_consumption_session:
+                recorded_measurement_value = result_consumption_session.execute(text("SELECT 42 AS answer")).scalar_one()
+                assert recorded_measurement_value == 42
     finally:
-        database.close_benchmark_database()
-    assert psycopg.connect is connect
-    summary = profiler.summary()
-    assert summary["sql"]["db.sql"]["calls"] >= 1, summary
-    assert summary["functions"]["db.session.execute"]["calls"] >= 1, summary
-    assert summary["functions"]["db.sql.consume"]["calls"] >= 1, summary
-    assert all("42" not in str(info) for info in summary["sql"].values())
-    assert summary["database"]["transactions"]["read"]["attempted"] >= 1
-    assert summary["database"]["statement_actions"]["SELECT"] >= 1
-    assert "storage_identity" in summary["database"]["tables"]
+        result_consumption_database.close_benchmark_database()
+    assert psycopg.connect is result_consumption_connect
+    aggregate_summary_record = benchmark_profiler_instance.summary()
+    assert aggregate_summary_record["sql"]["db.sql"]["calls"] >= 1, aggregate_summary_record
+    assert aggregate_summary_record["functions"]["db.session.execute"]["calls"] >= 1, aggregate_summary_record
+    assert aggregate_summary_record["functions"]["db.sql.consume"]["calls"] >= 1, aggregate_summary_record
+    assert all("42" not in str(result_consumption_info) for result_consumption_info in aggregate_summary_record["sql"].values())
+    assert aggregate_summary_record["database"]["transactions"]["read"]["attempted"] >= 1
+    assert aggregate_summary_record["database"]["statement_actions"]["SELECT"] >= 1
+    assert "storage_identity" in aggregate_summary_record["database"]["tables"]
 
 
 def test_profiled_descriptors_keep_the_calling_class() -> None:
     """Exercise descriptors through a subclass before and after restoring the patch."""
 
-    class Base:
+    class DescriptorOwnerRecord:
         """Provide methods with different receiver binding rules."""
 
         @classmethod
-        def owner(cls):
+        def read_descriptor_owner(cls):
             """Expose the actual class bound by the descriptor."""
             return cls
 
         @staticmethod
-        def value():
+        def read_descriptor_value():
             """Reject any accidental receiver through the empty signature."""
             return 7
 
-    class Child(Base):
+    class DescriptorChildRecord(DescriptorOwnerRecord):
         """Exercise inherited methods through a distinct type."""
 
-    profiler = Profiler()
-    with ExitStack() as stack:
-        profiler.patch_attribute(stack, Base, "owner", "test.owner")
-        profiler.patch_attribute(stack, Base, "value", "test.value")
-        assert Child.owner() is Child
-        assert Child().value() == 7
+    benchmark_profiler_instance = Profiler()
+    with ExitStack() as calling_class_stack:
+        benchmark_profiler_instance.patch_attribute(calling_class_stack, DescriptorOwnerRecord, "read_descriptor_owner", "test.owner")
+        benchmark_profiler_instance.patch_attribute(calling_class_stack, DescriptorOwnerRecord, "read_descriptor_value", "test.value")
+        assert DescriptorChildRecord.read_descriptor_owner() is DescriptorChildRecord
+        assert DescriptorChildRecord.read_descriptor_value() == 7
 
-    assert Child.owner() is Child
-    assert Child().value() == 7
+    assert DescriptorChildRecord.read_descriptor_owner() is DescriptorChildRecord
+    assert DescriptorChildRecord.read_descriptor_value() == 7
 
 
 def _restore_and_repeat() -> None:
-    original_fsync = os.fsync
-    original_read = DatabaseTransactionManager.open_read_session
-    first = Profiler()
-    second = Profiler()
-    with first.active(sql=False, futures=False):
-        assert os.fsync is not original_fsync
-    assert os.fsync is original_fsync
-    with second.active(sql=False, futures=False):
-        assert os.fsync is not original_fsync
-    assert os.fsync is original_fsync
-    assert DatabaseTransactionManager.open_read_session is original_read
+    """Restore and repeat.
+    """
+    repeat_original_fsync = os.fsync
+    repeat_original_read = DatabaseTransactionManager.open_read_session
+    repeat_first_record = Profiler()
+    repeat_second_record = Profiler()
+    with repeat_first_record.active(is_declared_active_sql=False, is_declared_active_futures=False):
+        assert os.fsync is not repeat_original_fsync
+    assert os.fsync is repeat_original_fsync
+    with repeat_second_record.active(is_declared_active_sql=False, is_declared_active_futures=False):
+        assert os.fsync is not repeat_original_fsync
+    assert os.fsync is repeat_original_fsync
+    assert DatabaseTransactionManager.open_read_session is repeat_original_read
 
-    failing = Profiler()
+    repeat_failing_record = Profiler()
     try:
-        with failing.active(sql=False, futures=False):
-            with failing.span("expected"):
+        with repeat_failing_record.active(is_declared_active_sql=False, is_declared_active_futures=False):
+            with repeat_failing_record.span("expected"):
                 raise RuntimeError("expected failure")
     except RuntimeError:
         pass
-    assert os.fsync is original_fsync
-    assert failing.summary()["functions"]["expected"]["errors"] == 1
+    assert os.fsync is repeat_original_fsync
+    assert repeat_failing_record.summary()["functions"]["expected"]["errors"] == 1
 
 
-def _trace_limit_and_zero_samples() -> None:
-    profiler = Profiler(max_events=2)
+def verify_zero_trace_sample_limit() -> None:
+    """Verify zero trace sample limit.
+    """
+    benchmark_profiler_instance = Profiler(init_max_events=2)
     for _ in range(4):
-        with profiler.span("small"):
+        with benchmark_profiler_instance.span("small"):
             pass
-    trace = profiler.trace_events()
-    assert trace["metadata"]["truncated"] is True
-    assert trace["metadata"]["dropped_events"] > 0
+    zero_samples_trace = benchmark_profiler_instance.trace_events()
+    assert zero_samples_trace["metadata"]["truncated"] is True
+    assert zero_samples_trace["metadata"]["dropped_events"] > 0
     assert summarize_values([]) == {"count": 0}
     assert summarize_rows([]) == []
 
 
-def _output_and_comparability() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        path = Path(temporary) / "exists.json"
-        path.write_text("{}", encoding="utf8")
+def verify_output_comparability() -> None:
+    """Verify output comparability.
+    """
+    with tempfile.TemporaryDirectory() as output_comparability_temporary:
+        artifact_file_path = Path(output_comparability_temporary) / "exists.json"
+        artifact_file_path.write_text("{}", encoding="utf8")
         try:
-            prepare_output(path)
+            prepare_output(artifact_file_path)
         except ValueError:
             pass
         else:
             raise AssertionError("Existing report path was accepted")
 
-    baseline = {
+    output_comparability_baseline = {
         "scenario": "a",
         "layer": "database",
         "scale": "smoke",
@@ -199,104 +224,120 @@ def _output_and_comparability() -> None:
         "protocol": {"rounds": 1, "cache_state": "warm"},
         "summary": [{"label": "main", "load": {"size": 1}, "metrics": {"wall_ms": {"median": 2.0}}}],
     }
-    candidate = {
-        **baseline,
+    output_comparability_candidate = {
+        **output_comparability_baseline,
         "mode": "profile",
         "summary": [{"label": "main", "load": {"size": 1}, "metrics": {"wall_ms": {"median": 3.0}}}],
     }
-    comparison = compare_reports(baseline, candidate)
-    assert comparison["compatible"] is False
-    assert "mode differs (instrumentation overhead comparison only)" in comparison["reasons"]
-    assert comparison["metrics"][0]["delta_pct"] == 50.0
-    same = compare_reports(baseline, baseline)
-    assert same["compatible"] is True
+    output_comparability_comparison = compare_reports(output_comparability_baseline, output_comparability_candidate)
+    assert output_comparability_comparison["compatible"] is False
+    assert "mode differs (instrumentation overhead comparison only)" in output_comparability_comparison["reasons"]
+    assert output_comparability_comparison["metrics"][0]["delta_pct"] == 50.0
+    output_comparability_same = compare_reports(output_comparability_baseline, output_comparability_baseline)
+    assert output_comparability_same["compatible"] is True
 
 
-def _sql_fingerprint() -> None:
-    value = sql_fingerprint("SELECT * FROM equipment WHERE id = 123 AND status IN (1, 2, 3)")
-    assert value == "SELECT * FROM equipment WHERE id = ? AND status IN (?)", value
+def verify_sql_fingerprint() -> None:
+    """Verify SQL fingerprint.
+    """
+    recorded_measurement_value = sql_fingerprint("SELECT * FROM equipment WHERE id = 123 AND status IN (1, 2, 3)")
+    assert recorded_measurement_value == "SELECT * FROM equipment WHERE id = ? AND status IN (?)", recorded_measurement_value
 
 
 def _stop_iteration_is_not_an_error() -> None:
-    profiler = Profiler()
-    with profiler.span("consume"):
+    """Stop iteration is not an error.
+    """
+    benchmark_profiler_instance = Profiler()
+    with benchmark_profiler_instance.span("consume"):
         try:
-            with profiler.span("next_row"):
+            with benchmark_profiler_instance.span("next_row"):
                 raise StopIteration
         except StopIteration:
             pass
-    functions = profiler.summary()["functions"]
-    assert functions["next_row"]["errors"] == 0, functions
-    assert functions["consume"]["errors"] == 0, functions
+    not_error_functions = benchmark_profiler_instance.summary()["functions"]
+    assert not_error_functions["next_row"]["errors"] == 0, not_error_functions
+    assert not_error_functions["consume"]["errors"] == 0, not_error_functions
 
 
-def _hotspot_rankings() -> None:
-    clock = _Clock()
-    profiler = Profiler(clock=clock)
-    with profiler.span("outer"):
+def verify_hotspot_rankings() -> None:
+    """Verify hotspot rankings.
+    """
+    monotonic_clock_function = ControlledClockProvider()
+    benchmark_profiler_instance = Profiler(monotonic_clock_function=monotonic_clock_function)
+    with benchmark_profiler_instance.span("outer"):
         for _ in range(3):
-            with profiler.span("fast"):
-                clock.advance_ms(1)
-        with profiler.span("slow"):
-            clock.advance_ms(10)
-    hotspots = profiler.summary()["hotspots"]
-    assert hotspots["by_calls"][0]["name"] == "fast", hotspots["by_calls"]
-    assert hotspots["by_exclusive"][0]["name"] == "slow", hotspots["by_exclusive"]
-    assert hotspots["by_inclusive"][0]["name"] == "outer", hotspots["by_inclusive"]
+            with benchmark_profiler_instance.span("fast"):
+                monotonic_clock_function.set_clock_milliseconds(1)
+        with benchmark_profiler_instance.span("slow"):
+            monotonic_clock_function.set_clock_milliseconds(10)
+    hotspot_rankings_hotspots = benchmark_profiler_instance.summary()["hotspots"]
+    assert hotspot_rankings_hotspots["by_calls"][0]["name"] == "fast", hotspot_rankings_hotspots["by_calls"]
+    assert hotspot_rankings_hotspots["by_exclusive"][0]["name"] == "slow", hotspot_rankings_hotspots["by_exclusive"]
+    assert hotspot_rankings_hotspots["by_inclusive"][0]["name"] == "outer", hotspot_rankings_hotspots["by_inclusive"]
 
 
-def _file_operation_categories() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        path = Path(temporary) / "probe.bin"
-        profiler = Profiler()
-        with profiler.active(sql=False, futures=False, services=False):
-            with profiler.span("file.write_stage", category="file", attributes={"stage": "staging"}):
-                with path.open("xb") as stream:
-                    stream.write(b"abc")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-        summary = profiler.summary()["file_operations"]
-        assert "staging" in summary["stages"], summary
-        stage = summary["stages"]["staging"]
-        assert stage["primitives"]["fsync"]["calls"] >= 1, stage
-        assert stage["boundaries"]["write_stage"]["calls"] == 1, stage
+def verify_file_operation_categories() -> None:
+    """Verify file operation categories.
+    """
+    with tempfile.TemporaryDirectory() as operation_categories_temporary:
+        artifact_file_path = Path(operation_categories_temporary) / "probe.bin"
+        benchmark_profiler_instance = Profiler()
+        with benchmark_profiler_instance.active(is_declared_active_sql=False, is_declared_active_futures=False, is_declared_active_services=False):
+            with benchmark_profiler_instance.span("file.write_stage", declared_span_category="file", declared_span_attributes={"stage": "staging"}):
+                with artifact_file_path.open("xb") as operation_categories_stream:
+                    operation_categories_stream.write(b"abc")
+                    operation_categories_stream.flush()
+                    os.fsync(operation_categories_stream.fileno())
+        aggregate_summary_record = benchmark_profiler_instance.summary()["file_operations"]
+        assert "staging" in aggregate_summary_record["stages"], aggregate_summary_record
+        workflow_stage_name = aggregate_summary_record["stages"]["staging"]
+        assert workflow_stage_name["primitives"]["fsync"]["calls"] >= 1, workflow_stage_name
+        assert workflow_stage_name["boundaries"]["write_stage"]["calls"] == 1, workflow_stage_name
 
 
-def _journey_supplemental_rounds() -> None:
+def verify_journey_supplement_rounds() -> None:
+    """Verify journey supplement rounds.
+    """
     from tests.performance.journeys import host_business
 
     from .scenario import ScenarioContext
 
-    def simulate_host(command, **kwargs):
-        runs = int(command[command.index("--runs") + 1])
-        rows = [{"trial": i, "warmup": i == 0, "total_ms": 100 + i} for i in range(runs + 1)]
-        Path(command[-1]).write_text(json.dumps({"rows": rows}), encoding="utf8")
+    def check_host_failures(subprocess_command_arguments, **simulate_host_kwargs):
+        """Check host failures.
 
-    with patch.object(host_business.subprocess, "run", side_effect=simulate_host):
-        for scenario in host_business.SCENARIOS:
-            measured = 0
-            for count in (3, 2):
-                context = ScenarioContext(scenario, "test", "benchmark", "smoke", count, 1, 1, Path(), [], {}, {})
-                scenario.runner(context)
-                measured += sum(not row["warmup"] for row in context.rows)
-            assert measured == 5
+        Args:
+            subprocess_command_arguments: Value supplied as subprocess command arguments.
+            simulate_host_kwargs: Value supplied as simulate host kwargs.
+        """
+        benchmark_run_count = int(subprocess_command_arguments[subprocess_command_arguments.index("--runs") + 1])
+        measurement_row_records = [{"trial": i, "warmup": i == 0, "total_ms": 100 + i} for i in range(benchmark_run_count + 1)]
+        Path(subprocess_command_arguments[-1]).write_text(json.dumps({"rows": measurement_row_records}), encoding="utf8")
+
+    with patch.object(host_business.subprocess, "run", side_effect=check_host_failures):
+        for supplemental_rounds_scenario in host_business.JOURNEY_HOST_SCENARIOS:
+            supplemental_rounds_measured = 0
+            for recorded_item_count in (3, 2):
+                execution_context_record = ScenarioContext(supplemental_rounds_scenario, "test", "benchmark", "smoke", recorded_item_count, 1, 1, Path(), [], {}, {})
+                supplemental_rounds_scenario.runner(execution_context_record)
+                supplemental_rounds_measured += sum(not measurement_row_record["warmup"] for measurement_row_record in execution_context_record.rows)
+            assert supplemental_rounds_measured == 5
 
 
-def test_measurement_support() -> None:
+def test_measurement_support_checks_results() -> None:
     """Exercise instrumentation without a real host or performance workload."""
-    checks = (
-        _nested_exclusive,
-        _overlapping_threads,
-        _async_queue_wait,
-        _sql_and_result_consumption,
+    measurement_support_checks = (
+        measure_nested_exclusive_time,
+        measure_overlapping_threads,
+        measure_async_queue_wait,
+        measure_sql_result_consumption,
         _restore_and_repeat,
-        _trace_limit_and_zero_samples,
-        _output_and_comparability,
-        _sql_fingerprint,
+        verify_zero_trace_sample_limit,
+        verify_output_comparability,
+        verify_sql_fingerprint,
         _stop_iteration_is_not_an_error,
-        _hotspot_rankings,
-        _file_operation_categories,
-        _journey_supplemental_rounds,
+        verify_hotspot_rankings,
+        verify_file_operation_categories,
+        verify_journey_supplement_rounds,
     )
-    for check in checks:
-        check()
+    for measurement_support_check in measurement_support_checks:
+        measurement_support_check()

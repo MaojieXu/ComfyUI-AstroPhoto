@@ -7,15 +7,13 @@ from astrophoto.nodes import (
     NodeDefinition,
     Output,
     Preview,
-    Text,
+    load_i18n,
 )
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image(
-    "result",
-    label=Text("Result", "结果"),
-    display_range=(0.0, 1.0),
-)
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
 
 
 def build_operation() -> tuple[str, ...]:
@@ -33,12 +31,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSirilNegative",
-    title=Text("Negative", "反相"),
-    category=Text("Color", "色彩"),
-    description=Text(
-        "Rewrite the image pixels as a negative rather than switching the display mode; the formula for 32-bit images is 1 - value.",
-        "将图像像素改写为负片，而不是切换显示模式；32 位图像的公式为 1 - value。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(),

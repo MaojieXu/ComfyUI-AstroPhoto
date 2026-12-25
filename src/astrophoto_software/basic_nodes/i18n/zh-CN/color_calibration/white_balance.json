@@ -1,0 +1,18 @@
+{
+  "title": "白平衡",
+  "description": "使用中性参考区域的稳健中位数，以绿色为基准缩放 RGB 通道。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "neutral_reference": {
+      "label": "中性参考",
+      "summary": "必选单个中性参考矩形，用于计算白平衡。",
+      "description": "必选单个中性参考矩形，用于计算白平衡。"
+    }
+  },
+  "category": "色彩校正"
+}

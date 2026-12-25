@@ -1,0 +1,18 @@
+{
+  "title": "TV Denoise",
+  "description": "Reduce noise with Chambolle total variation denoising.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "weight": {
+      "label": "Weight",
+      "summary": "Positive total variation weight in pixel value units.",
+      "description": "Positive total variation weight in pixel value units."
+    }
+  },
+  "category": "Detail"
+}

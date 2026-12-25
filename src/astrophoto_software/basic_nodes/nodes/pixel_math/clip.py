@@ -2,25 +2,25 @@
 
 import numpy as np
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, NumberField, Output, Parameter, Preview, Text
+from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, NumberField, Output, Parameter, Preview, load_i18n
 
 from ...environment import Pixels
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 MINIMUM = Parameter.float(
     "minimum",
-    label=Text("Minimum", "最小值"),
+    localized_help_record=node_locale_catalog.parameters.minimum,
     default=0.0,
     step=0.01,
-    description=Text("Lower bound; smaller values become this value.", "下限；更小的值变为该值。"),
 )
 MAXIMUM = Parameter.float(
     "maximum",
-    label=Text("Maximum", "最大值"),
+    localized_help_record=node_locale_catalog.parameters.maximum,
     default=1.0,
     step=0.01,
-    description=Text("Upper bound; larger values become this value.", "上限；更大的值变为该值。"),
 )
 
 
@@ -38,9 +38,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoClip",
-    title=Text("Clip", "限幅"),
-    category=Text("Channels & Math", "通道与运算"),
-    description=Text("Limit pixel values between an inclusive minimum and maximum.", "将像素值限制在包含端点的上下限之间。"),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(MINIMUM, MAXIMUM),

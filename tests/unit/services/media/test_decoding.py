@@ -12,7 +12,7 @@ import tifffile
 from astropy.io import fits
 from astropy.utils.exceptions import AstropyUserWarning
 from PIL import Image, ImageCms
-from tests.support.image_samples import write_palette_alpha_tiff, write_partial_apng, write_png16
+from tests.support.image_samples import write_palette_alpha_tiff, write_partial_apng, write_sixteen_bit_png
 
 from astrophoto.services.media.decoding import (
     MediaDecodeError,
@@ -287,7 +287,7 @@ def test_raster_conversion_from_binary_stream_leaves_caller_handle_open(tmp_path
     source_file_path = tmp_path / f"stream.{'png' if raster_format_name == 'pillow' else raster_format_name}"
     if raster_format_name == "png16":
         source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4) * 1000
-        write_png16(source_file_path, 0, source_pixel_array)
+        write_sixteen_bit_png(source_file_path, 0, source_pixel_array)
     elif raster_format_name == "tiff":
         source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4) * 1000
         tifffile.imwrite(source_file_path, source_pixel_array, photometric="minisblack")
@@ -502,10 +502,10 @@ def test_multichannel_raw_rejected_before_copy(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     import rawpy
-    from tests.support.image_samples import write_dng
+    from tests.support.image_samples import write_camera_raw_dng
 
     source_file_path = tmp_path / "multi.dng"
-    write_dng(source_file_path)
+    write_camera_raw_dng(source_file_path)
     media_probe_facts = probe_media_input(source_file_path, "image").media_probe_facts
     visible_raw_image = SimpleNamespace(ndim=3, copy=lambda: pytest.fail("Unexpected multi-channel copy"))
     monkeypatch.setattr(rawpy, "imread", lambda _: nullcontext(SimpleNamespace(raw_image_visible=visible_raw_image)))
@@ -648,7 +648,7 @@ def test_high_precision_color_png_preserves_channels_and_low_bits(tmp_path, colo
     expected_value_array = np.array([[0x1234, 0x2345, 0x3456, 0x4567], [0x1235, 0x2346, 0x3457, 0x4568]], dtype=np.uint16)[
         :, :image_channel_count
     ].reshape(1, 2, image_channel_count)
-    write_png16(media_file_path, color_model_identifier, expected_value_array)
+    write_sixteen_bit_png(media_file_path, color_model_identifier, expected_value_array)
 
     media_probe_result = probe_media_input(media_file_path, "image")
     destination_file_path = tmp_path / "precision.fits"
@@ -673,7 +673,7 @@ def test_16_bit_rgb_png_transparency_expands_to_rgba(tmp_path):
     source_file_path = tmp_path / "transparent.png"
     destination_file_path = tmp_path / "transparent.fits"
     expected_value_array = np.array([0x1234, 0x1234, 0x1234, 0x1235, 0x1234, 0x1234], dtype=np.uint16).reshape(1, 2, 3)
-    write_png16(source_file_path, 2, expected_value_array, struct.pack(">HHH", 0x1234, 0x1234, 0x1234))
+    write_sixteen_bit_png(source_file_path, 2, expected_value_array, struct.pack(">HHH", 0x1234, 0x1234, 0x1234))
 
     media_probe_result = probe_media_input(source_file_path, "image")
     convert_test_media(source_file_path, destination_file_path, max_decoded_bytes=4096)

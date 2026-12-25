@@ -12,23 +12,20 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     RectSelector,
-    Text,
+    load_i18n,
 )
-from astrophoto.nodes.fits.images import matrix_rect
 
-from ...environment import Pixels, require_debayered
+from ...environment import Pixels, require_debayered, translate_display_rectangle
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
 SKY_REGION = Parameter.rect(
     "sky_region",
-    label=Text("Sky Region", "天空区域"),
+    localized_help_record=node_locale_catalog.parameters.sky_region,
     relative_to=IMAGE,
-    description=Text(
-        "Required single sky rectangle used to estimate RGB background medians.",
-        "必选单个天空矩形，用于估计 RGB 背景中位数。",
-    ),
 )
-RESULT = Output.image("result", label=Text("Result", "结果"))
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
 VIEW = Preview(IMAGE, RESULT, default=IMAGE)
 
 
@@ -59,7 +56,7 @@ def process(
 def execute(ctx: NodeContext) -> None:
     pixels, header = ctx.env.load(ctx[IMAGE])
     require_debayered(header)
-    region = matrix_rect(ctx[SKY_REGION], pixels.shape[-2], header)
+    region = translate_display_rectangle(ctx[SKY_REGION], pixels.shape[-2], header)
     result = process(pixels, region)
     ctx.checkpoint()
     ctx.env.save(result, header, ctx.output_path(RESULT))
@@ -67,12 +64,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoBackgroundNeutralizationV2",
-    title=Text("Background Neutralization", "背景中性化"),
-    category=Text("Background", "背景"),
-    description=Text(
-        "Shift RGB channels so their sky medians match the median of the three channels.",
-        "偏移 RGB 通道，使各通道天空背景中位数一致。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(SKY_REGION,),

@@ -9,43 +9,39 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Slider,
-    Text,
+    load_i18n,
 )
 
 from ...adapter.arguments import ranged_number
 
-IMAGE = Input.image("image", label=Text("Image", "图像"))
-RESULT = Output.image("result", label=Text("Result", "结果"), display_range=(0.0, 1.0))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
 
 LOW = Parameter.float(
     "low",
-    label=Text("Low", "低场"),
+    localized_help_record=node_locale_catalog.parameters.low,
     default=0.0,
     min=0.0,
     max=1.0,
     step=0.001,
-    description=Text("Shadow clipping point.", "阴影截断点。"),
 )
 MID = Parameter.float(
     "mid",
-    label=Text("Midtones Balance", "中间调平衡"),
+    localized_help_record=node_locale_catalog.parameters.mid,
     default=0.5,
     min=0.001,
     max=0.999,
     step=0.001,
-    description=Text(
-        "Midtones balance used by the nonlinear histogram stretch.",
-        "非线性直方图拉伸使用的中间调平衡。",
-    ),
 )
 HIGH = Parameter.float(
     "high",
-    label=Text("High", "高场"),
+    localized_help_record=node_locale_catalog.parameters.high,
     default=1.0,
     min=0.0,
     max=1.0,
     step=0.001,
-    description=Text("Highlight clipping point.", "高光截断点。"),
 )
 
 
@@ -74,12 +70,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoSirilMidtoneTransfer",
-    title=Text("Midtone Transfer", "中间调变换"),
-    category=Text("Stretch", "拉伸"),
-    description=Text(
-        "Apply Siril's midtones transfer function to FITS images.",
-        "使用 Siril 的中间调传递函数处理 FITS 图像。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(LOW, MID, HIGH),

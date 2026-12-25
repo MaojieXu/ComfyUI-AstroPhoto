@@ -13,7 +13,7 @@ from unittest.mock import patch
 import psutil
 
 from astrophoto.services.media.decoding import video
-from astrophoto.services.media.imports import prepare
+from astrophoto.services.media.imports import prepare_isolated_host_fixture
 from astrophoto.storage.media import reading, staging
 
 from .import_profile import ImportBenchmarkProfile
@@ -137,15 +137,15 @@ class VideoImportProfile(ImportBenchmarkProfile):
         with ExitStack() as patch_exit_stack:
             patch_exit_stack.enter_context(super().activate_import_probes())
             for probe_owner_scope, target_attribute_name, probe_metric_name in (
-                (prepare, "convert_to_ser", "convert"),
+                (prepare_isolated_host_fixture, "convert_to_ser", "convert"),
                 (staging._StageBudgetWriter, "write", "write"),
-                (video, "write_ser", "ser_writer"),
+                (video, "write_ser_stream", "ser_writer"),
             ):
                 original_probe_callable = getattr(probe_owner_scope, target_attribute_name)
                 wrapped_probe_callable = self.wrap_callable_metric(original_probe_callable, probe_metric_name)
                 patch_exit_stack.enter_context(patch.object(probe_owner_scope, target_attribute_name, wrapped_probe_callable))
-            patch_exit_stack.enter_context(patch.object(video, "_frames", measure_video_frames))
-            patch_exit_stack.enter_context(patch.object(video, "iter_ser_frames", measure_ser_frames))
+            patch_exit_stack.enter_context(patch.object(video, "_decode_video_frames", measure_video_frames))
+            patch_exit_stack.enter_context(patch.object(video, "stream_ser_frame_views", measure_ser_frames))
             patch_exit_stack.enter_context(patch.object(reading, "open_verified_source", measure_source_context))
             yield
 

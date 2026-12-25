@@ -14,25 +14,23 @@ from astrophoto.nodes import (
     Parameter,
     Preview,
     Slider,
-    Text,
+    load_i18n,
 )
 
 from ...environment import Pixels, require_debayered
 
-IMAGE = Input.image("image", label=Text("Image", "输入图像"))
-RESULT = Output.image("result", label=Text("Result", "处理结果"), display_range=(0.0, 1.0))
+node_locale_catalog = load_i18n(__file__)
+
+IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
+RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
 
 STRENGTH = Parameter.float(
     "strength",
-    label=Text("Strength", "强度"),
+    localized_help_record=node_locale_catalog.parameters.strength,
     default=100.0,
     min=0.1,
     max=100.0,
     step=0.1,
-    description=Text(
-        "Increase to lift shadows and faint detail without clipping.",
-        "增大可提亮暗部和微弱细节且不截断。",
-    ),
 )
 
 
@@ -55,12 +53,9 @@ def execute(ctx: NodeContext) -> None:
 
 NODE = NodeDefinition(
     node_id="AstroPhotoLogStretchV2",
-    title=Text("Log Stretch", "对数拉伸"),
-    category=Text("Stretch", "拉伸"),
-    description=Text(
-        "Apply an unclipped logarithmic curve directly to the input pixels.",
-        "直接对输入像素应用不截断的对数曲线。",
-    ),
+    title=node_locale_catalog.title,
+    category=node_locale_catalog.category,
+    description=node_locale_catalog.description,
     inputs=(IMAGE,),
     outputs=(RESULT,),
     parameters=(STRENGTH,),

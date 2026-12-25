@@ -1,0 +1,23 @@
+{
+  "title": "Unsharp Mask",
+  "description": "Sharpen images with the formula input + amount * (input - blurred), using a Gaussian blur measured in full-resolution pixels.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "sigma": {
+      "label": "Sigma",
+      "summary": "Gaussian blur standard deviation in full-resolution pixels.",
+      "description": "Gaussian blur standard deviation in full-resolution pixels."
+    },
+    "amount": {
+      "label": "Amount",
+      "summary": "Strength of the detail added back to the input image.",
+      "description": "Strength of the detail added back to the input image."
+    }
+  },
+  "category": "Detail"
+}

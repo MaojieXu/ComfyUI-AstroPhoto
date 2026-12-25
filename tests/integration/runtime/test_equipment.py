@@ -6,178 +6,478 @@ from threading import Barrier
 
 import psycopg
 import pytest
-from tests.support.application import INSTANCE, RUNTIME
-from tests.support.equipment import CAMERA, call
-from tests.support.http import request
-from tests.support.mcp import failure
+from tests.support.application import (
+    INSTANCE_IDENTIFIER_HEADER,
+    RUNTIME_IDENTIFIER_HEADER,
+)
+from tests.support.equipment import CAMERA_PROFILE_PAYLOAD, invoke_equipment_operation
+from tests.support.http import send_http_test_request
+from tests.support.mcp import verify_tool_failure_response
 from tests.support.postgres import open_postgres_connection
-from tests.support.runtime_http import opened
+from tests.support.runtime_http import open_isolated_runtime
 
-from astrophoto.api.router import BASE
-from astrophoto.host.events import RESOURCE_CHANGED
+from astrophoto.api.router import HTTP_API_BASE_PATH
+from astrophoto.host.events import RESOURCE_CHANGED_EVENT
 from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 
 
 def test_bidirectional_visibility_scopes_and_confirmations(tmp_path, monkeypatch):
-    events = []
+    published_event_payloads = []
 
-    async def exercise():
-        async with opened(tmp_path, monkeypatch, lambda name, data: events.append(data) if name == RESOURCE_CHANGED else None) as (
-            http,
-            mcp,
-            h,
+    async def run_equipment_visibility_scenario():
+        """Exercise bidirectional visibility and delete confirmations across protocols."""
+        async with open_isolated_runtime(
+            tmp_path,
+            monkeypatch,
+            lambda event_name_text, event_payload_record: (
+                published_event_payloads.append(event_payload_record) if event_name_text == RESOURCE_CHANGED_EVENT else None
+            ),
+        ) as (
+            test_http_client,
+            test_mcp_client,
+            request_header_values,
         ):
-            expected = {"scope": "equipment", "runtime_id": h[RUNTIME], "instance_id": h[INSTANCE]}
-            item = await request(http, h, "POST", "/equipment", 201, json=CAMERA)
-            key = item["id"]
-            assert await call(mcp, "get", id=key) == item
-            updated = await call(mcp, "update", id=key, expected_version=1, name="Updated")
-            assert await request(http, h, "GET", "/equipment/" + str(key)) == updated
-            assert events == [expected] * 2
-            await call(mcp, "create", name="Backup", product_name="Model", equipment_type="camera")
-            page = await request(http, h, "GET", "/equipment?limit=1&sort=name&direction=asc")
-            first = await call(mcp, "list", limit=1, sort="name", direction="asc")
-            assert first["items"] == page["items"]
-            assert isinstance(page["next_cursor"], str) and type(first["next_cursor"]) is int
-            last = await call(mcp, "list", after=first["next_cursor"], sort="name", direction="asc")
-            assert last["items"][0]["id"] == key and last["next_cursor"] is None
-            group = await call(mcp, "setup_create", name="Night", camera_id=key)
-            path = "/equipment-setups/" + str(group["id"])
-            assert await request(http, h, "GET", path) == group
-            await call(mcp, "update", id=key, expected_version=2, status="inactive")
-            assert not (await request(http, h, "GET", path))["availability"]["available"]
-            await request(http, h, "PATCH", "/equipment/" + str(key), json={"expected_version": 3, "status": "active"})
-            assert (await call(mcp, "setup_get", id=group["id"]))["availability"]["available"]
-            impact = await request(http, h, "GET", path + "/deletion-impact")
-            assert isinstance(impact["confirmation"], str)
-            await request(http, h, "DELETE", path, 204, json={"expected_version": 1, "confirmation": impact["confirmation"]})
-            impact = await call(mcp, "deletion_impact", id=key)
-            assert type(impact["confirmation"]) is int
-            assert await call(mcp, "delete", id=key, expected_version=4, confirmation=impact["confirmation"]) == {"id": key}
-            assert events == [expected] * 8
-
-    asyncio.run(exercise())
-
-
-@pytest.mark.parametrize("resource", ["device", "setup", "delete"])
-def test_cross_protocol_competition(tmp_path, monkeypatch, resource):
-    events = []
-
-    async def exercise():
-        async with opened(tmp_path, monkeypatch, lambda name, data: events.append(data) if name == RESOURCE_CHANGED else None) as (
-            http,
-            mcp,
-            h,
-        ):
-            camera = await call(mcp, "create", **CAMERA)
-            data = {"expected_version": 1, "notes": "HTTP"}
-            method = "PATCH"
-            if resource == "setup":
-                item = await call(mcp, "setup_create", camera_id=camera["id"], name="Night")
-                accessory = await call(mcp, "create", name="Reducer", equipment_type="optical_accessory", product_name="Model")
-                path = "/equipment-setups/" + str(item["id"])
-                name = "equipment_setup_update"
-                args = {"id": item["id"], "expected_version": 1, "optical_accessory_ids": [accessory["id"]]}
-            else:
-                path = "/equipment/" + str(camera["id"])
-                name = "equipment_update"
-                args = {"id": camera["id"], "expected_version": 1, "notes": "MCP"}
-            if resource == "delete":
-                impact = await request(http, h, "GET", path + "/deletion-impact")
-                method = "DELETE"
-                data = {"expected_version": 1, "confirmation": impact["confirmation"]}
-                name = "equipment_setup_create"
-                args = {"name": "Night", "camera_id": camera["id"]}
-
-            barrier = Barrier(2, timeout=5)
-
-            def synchronize(cls, operation):
-                original = getattr(cls, operation)
-
-                def race(self, *args, **kwargs):
-                    barrier.wait()
-                    return original(self, *args, **kwargs)
-
-                monkeypatch.setattr(cls, operation, race)
-
-            if resource == "delete":
-                synchronize(EquipmentProfileService, "delete_equipment_profile")
-                synchronize(EquipmentSetupService, "create_setup_profile")
-            else:
-                synchronize(
-                    EquipmentSetupService if resource == "setup" else EquipmentProfileService,
-                    "update_setup_profile" if resource == "setup" else "update_equipment_profile",
-                )
-            events.clear()
-            response, result = await asyncio.gather(
-                http.request(method, BASE + path, headers=h, json=data),
-                mcp.call_tool("call_tool", {"name": name, "arguments": args}, raise_on_error=False),
+            expected_change_payload = {
+                "scope": "equipment",
+                "runtime_id": request_header_values[RUNTIME_IDENTIFIER_HEADER],
+                "instance_id": request_header_values[INSTANCE_IDENTIFIER_HEADER],
+            }
+            created_equipment_item = await send_http_test_request(
+                test_http_client,
+                request_header_values,
+                "POST",
+                "/equipment",
+                201,
+                json=CAMERA_PROFILE_PAYLOAD,
             )
-            assert len(events) == 1
-            if resource == "delete":
-                if response.status == 204:
-                    assert result.is_error and json.loads(result.content[0].text)["error"]["details"]["fields"] == {
-                        "camera_id": "missing_equipment"
-                    }
-                    assert (await call(mcp, "setup_list"))["total"] == 0
-                else:
-                    assert response.status == 409 and (await response.json())["error"]["details"] == {"reason": "in_use"}
-                    assert not result.is_error
-                    assert (await call(mcp, "get", id=camera["id"]))["usage_summary"][0]["id"] == result.structured_content["id"]
-            else:
-                assert response.status in (200, 409) and result.is_error == (response.status == 200)
-                conflict = json.loads(result.content[0].text) if result.is_error else await response.json()
-                assert conflict["error"]["code"] == "REVISION_CONFLICT" and conflict["request_id"]
-                winner = await response.json() if result.is_error else result.structured_content
-                winner.pop("request_id", None)
-                assert winner["row_version"] == 2 and await request(http, h, "GET", path) == winner
+            created_equipment_identifier = created_equipment_item["id"]
+            assert await invoke_equipment_operation(test_mcp_client, "get", id=created_equipment_identifier) == created_equipment_item
+            updated_equipment_item = await invoke_equipment_operation(
+                test_mcp_client,
+                "update",
+                id=created_equipment_identifier,
+                expected_version=1,
+                name="Updated",
+            )
+            assert (
+                await send_http_test_request(
+                    test_http_client,
+                    request_header_values,
+                    "GET",
+                    "/equipment/" + str(created_equipment_identifier),
+                )
+                == updated_equipment_item
+            )
+            assert published_event_payloads == [expected_change_payload] * 2
+            await invoke_equipment_operation(
+                test_mcp_client,
+                "create",
+                name="Backup",
+                product_name="Model",
+                equipment_type="camera",
+            )
+            http_page_result = await send_http_test_request(
+                test_http_client,
+                request_header_values,
+                "GET",
+                "/equipment?limit=1&sort=name&direction=asc",
+            )
+            first_mcp_page = await invoke_equipment_operation(
+                test_mcp_client,
+                "list",
+                limit=1,
+                sort="name",
+                direction="asc",
+            )
+            assert first_mcp_page["items"] == http_page_result["items"]
+            assert isinstance(http_page_result["next_cursor"], str) and type(first_mcp_page["next_cursor"]) is int
+            last_mcp_page = await invoke_equipment_operation(
+                test_mcp_client,
+                "list",
+                after=first_mcp_page["next_cursor"],
+                sort="name",
+                direction="asc",
+            )
+            assert last_mcp_page["items"][0]["id"] == created_equipment_identifier and last_mcp_page["next_cursor"] is None
+            created_setup_profile = await invoke_equipment_operation(
+                test_mcp_client,
+                "setup_create",
+                name="Night",
+                camera_id=created_equipment_identifier,
+            )
+            setup_resource_path = "/equipment-setups/" + str(created_setup_profile["id"])
+            assert (
+                await send_http_test_request(
+                    test_http_client,
+                    request_header_values,
+                    "GET",
+                    setup_resource_path,
+                )
+                == created_setup_profile
+            )
+            await invoke_equipment_operation(
+                test_mcp_client,
+                "update",
+                id=created_equipment_identifier,
+                expected_version=2,
+                status="inactive",
+            )
+            assert not (
+                await send_http_test_request(
+                    test_http_client,
+                    request_header_values,
+                    "GET",
+                    setup_resource_path,
+                )
+            )["availability"]["available"]
+            await send_http_test_request(
+                test_http_client,
+                request_header_values,
+                "PATCH",
+                "/equipment/" + str(created_equipment_identifier),
+                json={"expected_version": 3, "status": "active"},
+            )
+            assert (
+                await invoke_equipment_operation(
+                    test_mcp_client,
+                    "setup_get",
+                    id=created_setup_profile["id"],
+                )
+            )["availability"]["available"]
+            deletion_impact_payload = await send_http_test_request(
+                test_http_client,
+                request_header_values,
+                "GET",
+                setup_resource_path + "/deletion-impact",
+            )
+            assert isinstance(deletion_impact_payload["confirmation"], str)
+            await send_http_test_request(
+                test_http_client,
+                request_header_values,
+                "DELETE",
+                setup_resource_path,
+                204,
+                json={
+                    "expected_version": 1,
+                    "confirmation": deletion_impact_payload["confirmation"],
+                },
+            )
+            deletion_impact_payload = await invoke_equipment_operation(
+                test_mcp_client,
+                "deletion_impact",
+                id=created_equipment_identifier,
+            )
+            assert type(deletion_impact_payload["confirmation"]) is int
+            assert await invoke_equipment_operation(
+                test_mcp_client,
+                "delete",
+                id=created_equipment_identifier,
+                expected_version=4,
+                confirmation=deletion_impact_payload["confirmation"],
+            ) == {"id": created_equipment_identifier}
+            assert published_event_payloads == [expected_change_payload] * 8
 
-    asyncio.run(exercise())
+    asyncio.run(run_equipment_visibility_scenario())
+
+
+@pytest.mark.parametrize("competing_resource_name", ["device", "setup", "delete"])
+def test_cross_protocol_competition(tmp_path, monkeypatch, competing_resource_name):
+    published_event_payloads = []
+
+    async def run_competition_scenario():
+        """Exercise competing HTTP and MCP updates against one resource version."""
+        async with open_isolated_runtime(
+            tmp_path,
+            monkeypatch,
+            lambda event_name_text, event_payload_record: (
+                published_event_payloads.append(event_payload_record) if event_name_text == RESOURCE_CHANGED_EVENT else None
+            ),
+        ) as (
+            test_http_client,
+            test_mcp_client,
+            request_header_values,
+        ):
+            created_camera_item = await invoke_equipment_operation(test_mcp_client, "create", **CAMERA_PROFILE_PAYLOAD)
+            http_request_payload = {"expected_version": 1, "notes": "HTTP"}
+            http_request_method = "PATCH"
+            if competing_resource_name == "setup":
+                setup_profile_item = await invoke_equipment_operation(
+                    test_mcp_client,
+                    "setup_create",
+                    camera_id=created_camera_item["id"],
+                    name="Night",
+                )
+                created_accessory_item = await invoke_equipment_operation(
+                    test_mcp_client,
+                    "create",
+                    name="Reducer",
+                    equipment_type="optical_accessory",
+                    product_name="Model",
+                )
+                resource_request_path = "/equipment-setups/" + str(setup_profile_item["id"])
+                mcp_operation_name = "equipment_setup_update"
+                mcp_operation_arguments = {
+                    "id": setup_profile_item["id"],
+                    "expected_version": 1,
+                    "optical_accessory_ids": [created_accessory_item["id"]],
+                }
+            else:
+                resource_request_path = "/equipment/" + str(created_camera_item["id"])
+                mcp_operation_name = "equipment_update"
+                mcp_operation_arguments = {
+                    "id": created_camera_item["id"],
+                    "expected_version": 1,
+                    "notes": "MCP",
+                }
+            if competing_resource_name == "delete":
+                deletion_impact_payload = await send_http_test_request(
+                    test_http_client,
+                    request_header_values,
+                    "GET",
+                    resource_request_path + "/deletion-impact",
+                )
+                http_request_method = "DELETE"
+                http_request_payload = {
+                    "expected_version": 1,
+                    "confirmation": deletion_impact_payload["confirmation"],
+                }
+                mcp_operation_name = "equipment_setup_create"
+                mcp_operation_arguments = {
+                    "name": "Night",
+                    "camera_id": created_camera_item["id"],
+                }
+
+            protocol_competition_barrier = Barrier(2, timeout=5)
+
+            def install_competition_barrier(equipment_service_class, method_name_text):
+                """Wrap one service method with a shared race barrier.
+
+                Args:
+                    equipment_service_class: Service class whose method is replaced.
+                    method_name_text: Method name replaced on the class.
+                """
+                original_service_method = getattr(equipment_service_class, method_name_text)
+
+                def wait_through_barrier(
+                    equipment_service_instance,
+                    *profile_operation_arguments,
+                    **operation_keyword_arguments,
+                ):
+                    """Wait for the competing protocol before delegating the write.
+
+                    Args:
+                        equipment_service_instance: Service instance receiving the call.
+                        profile_operation_arguments: Positional service method arguments.
+                        operation_keyword_arguments: Keyword service method arguments.
+
+                    Returns:
+                        Result returned by the original service method.
+                    """
+                    protocol_competition_barrier.wait()
+                    return original_service_method(
+                        equipment_service_instance,
+                        *profile_operation_arguments,
+                        **operation_keyword_arguments,
+                    )
+
+                monkeypatch.setattr(equipment_service_class, method_name_text, wait_through_barrier)
+
+            if competing_resource_name == "delete":
+                install_competition_barrier(
+                    EquipmentProfileService,
+                    "delete_equipment_profile",
+                )
+                install_competition_barrier(
+                    EquipmentSetupService,
+                    "create_setup_profile",
+                )
+            else:
+                install_competition_barrier(
+                    EquipmentSetupService if competing_resource_name == "setup" else EquipmentProfileService,
+                    "update_setup_profile" if competing_resource_name == "setup" else "update_equipment_profile",
+                )
+            published_event_payloads.clear()
+            http_competition_response, mcp_competition_result = await asyncio.gather(
+                test_http_client.request(
+                    http_request_method,
+                    HTTP_API_BASE_PATH + resource_request_path,
+                    headers=request_header_values,
+                    json=http_request_payload,
+                ),
+                test_mcp_client.call_tool(
+                    "call_tool",
+                    {
+                        "name": mcp_operation_name,
+                        "arguments": mcp_operation_arguments,
+                    },
+                    raise_on_error=False,
+                ),
+            )
+            assert len(published_event_payloads) == 1
+            if competing_resource_name == "delete":
+                if http_competition_response.status == 204:
+                    assert mcp_competition_result.is_error and json.loads(mcp_competition_result.content[0].text)["error"]["details"][
+                        "fields"
+                    ] == {"camera_id": "missing_equipment"}
+                    assert (await invoke_equipment_operation(test_mcp_client, "setup_list"))["total"] == 0
+                else:
+                    assert http_competition_response.status == 409 and (await http_competition_response.json())["error"]["details"] == {
+                        "reason": "in_use"
+                    }
+                    assert not mcp_competition_result.is_error
+                    assert (
+                        await invoke_equipment_operation(
+                            test_mcp_client,
+                            "get",
+                            id=created_camera_item["id"],
+                        )
+                    )["usage_summary"][0]["id"] == mcp_competition_result.structured_content["id"]
+            else:
+                assert http_competition_response.status in (200, 409) and mcp_competition_result.is_error == (
+                    http_competition_response.status == 200
+                )
+                conflict_response_payload = (
+                    json.loads(mcp_competition_result.content[0].text)
+                    if mcp_competition_result.is_error
+                    else await http_competition_response.json()
+                )
+                assert conflict_response_payload["error"]["code"] == "REVISION_CONFLICT" and conflict_response_payload["request_id"]
+                winning_record_payload = (
+                    await http_competition_response.json() if mcp_competition_result.is_error else mcp_competition_result.structured_content
+                )
+                winning_record_payload.pop("request_id", None)
+                assert (
+                    winning_record_payload["row_version"] == 2
+                    and await send_http_test_request(
+                        test_http_client,
+                        request_header_values,
+                        "GET",
+                        resource_request_path,
+                    )
+                    == winning_record_payload
+                )
+
+    asyncio.run(run_competition_scenario())
 
 
 def test_history_conflict_matches_both_protocols(tmp_path, monkeypatch):
-    async def exercise():
+    async def run_history_conflict_scenario():
         """Exercise the same conflict through HTTP and MCP."""
-        async with opened(tmp_path, monkeypatch, lambda *_: None) as (http, mcp, h):
-            camera = await call(mcp, "create", **CAMERA)
-            other = await call(mcp, "create", **{**CAMERA, "name": "Backup"})
-            group = await call(mcp, "setup_create", camera_id=camera["id"], name="Night")
-            with open_postgres_connection(tmp_path, is_write_enabled=True) as db:
-                db.execute("UPDATE equipment_setups SET first_used_at_utc=created_at_utc WHERE equipment_profile_id=%s", (group["id"],))
-                db.commit()
-            patch = {"expected_version": 1, "camera_id": other["id"]}
-            http_error = await request(http, h, "PATCH", "/equipment-setups/" + str(group["id"]), 409, json=patch)
-            mcp_error = await failure(
-                mcp, "call_tool", {"name": "equipment_setup_update", "arguments": {**patch, "id": group["id"]}}, "REVISION_CONFLICT"
+        async with open_isolated_runtime(tmp_path, monkeypatch, lambda *_: None) as (
+            test_http_client,
+            test_mcp_client,
+            request_header_values,
+        ):
+            created_camera_item = await invoke_equipment_operation(test_mcp_client, "create", **CAMERA_PROFILE_PAYLOAD)
+            other_camera_item = await invoke_equipment_operation(
+                test_mcp_client,
+                "create",
+                **{**CAMERA_PROFILE_PAYLOAD, "name": "Backup"},
             )
-            assert http_error["code"] == mcp_error["code"]
-            assert http_error["details"] == mcp_error["details"] == {"reason": "save_as_required"}
-            assert "equipment_setup_create" in mcp_error["message"]
+            created_setup_profile = await invoke_equipment_operation(
+                test_mcp_client,
+                "setup_create",
+                camera_id=created_camera_item["id"],
+                name="Night",
+            )
+            with open_postgres_connection(
+                tmp_path,
+                is_write_enabled=True,
+            ) as write_database_connection:
+                write_database_connection.execute(
+                    "UPDATE equipment_setups SET first_used_at_utc=created_at_utc WHERE equipment_profile_id=%s",
+                    (created_setup_profile["id"],),
+                )
+                write_database_connection.commit()
+            update_request_payload = {
+                "expected_version": 1,
+                "camera_id": other_camera_item["id"],
+            }
+            http_error_payload = await send_http_test_request(
+                test_http_client,
+                request_header_values,
+                "PATCH",
+                "/equipment-setups/" + str(created_setup_profile["id"]),
+                409,
+                json=update_request_payload,
+            )
+            mcp_error_payload = await verify_tool_failure_response(
+                test_mcp_client,
+                "call_tool",
+                {
+                    "name": "equipment_setup_update",
+                    "arguments": {
+                        **update_request_payload,
+                        "id": created_setup_profile["id"],
+                    },
+                },
+                "REVISION_CONFLICT",
+            )
+            assert http_error_payload["code"] == mcp_error_payload["code"]
+            assert http_error_payload["details"] == mcp_error_payload["details"] == {"reason": "save_as_required"}
+            assert "equipment_setup_create" in mcp_error_payload["message"]
 
-    asyncio.run(exercise())
+    asyncio.run(run_history_conflict_scenario())
 
 
 def test_mcp_receipt_loss_keeps_http_lookup_id(tmp_path, monkeypatch):
-    original = EquipmentProfileService.create_equipment_profile
+    original_create_method = EquipmentProfileService.create_equipment_profile
 
-    def create(self, data):
-        def lost(connection):
-            """Simulate a missing commit receipt."""
-            connection.commit()
+    def create_equipment_with_receipt_loss(equipment_service_instance, create_profile_data):
+        """Force the commit receipt loss before creating one equipment profile.
+
+        Args:
+            equipment_service_instance: Equipment profile service instance.
+            create_profile_data: Equipment creation request payload.
+
+        Returns:
+            Result returned by the original equipment creation method.
+        """
+
+        def commit_and_lose_receipt(database_transaction_connection):
+            """Simulate a missing commit receipt.
+
+            Args:
+                database_transaction_connection: SQLAlchemy connection whose commit fails.
+            """
+            database_transaction_connection.commit()
             raise psycopg.OperationalError("lost receipt")
 
-        with monkeypatch.context() as patch:
-            patch.setattr(self.database_transaction_manager._database_write_engine.dialect, "do_commit", lost)
-            return original(self, data)
+        with monkeypatch.context() as temporary_monkeypatch_context:
+            temporary_monkeypatch_context.setattr(
+                equipment_service_instance.database_transaction_manager._database_write_engine.dialect,
+                "do_commit",
+                commit_and_lose_receipt,
+            )
+            return original_create_method(equipment_service_instance, create_profile_data)
 
-    monkeypatch.setattr(EquipmentProfileService, "create_equipment_profile", create)
+    monkeypatch.setattr(
+        EquipmentProfileService,
+        "create_equipment_profile",
+        create_equipment_with_receipt_loss,
+    )
 
-    async def exercise():
-        async with opened(tmp_path, monkeypatch, lambda *_: None) as (http, mcp, h):
-            error = await failure(mcp, "call_tool", {"name": "equipment_create", "arguments": CAMERA}, "WRITE_UNCONFIRMED")
-            assert "original instance" in error["message"] and "Do not replay" in error["message"]
-            item = await request(http, h, "GET", "/equipment/" + str(error["details"]["resource_id"]))
-            assert item["name"] == CAMERA["name"] and (await call(mcp, "list"))["total"] == 1
+    async def run_receipt_loss_scenario():
+        """Verify HTTP lookup can reconcile a lost MCP write receipt."""
+        async with open_isolated_runtime(tmp_path, monkeypatch, lambda *_: None) as (
+            test_http_client,
+            test_mcp_client,
+            request_header_values,
+        ):
+            write_unconfirmed_error = await verify_tool_failure_response(
+                test_mcp_client,
+                "call_tool",
+                {"name": "equipment_create", "arguments": CAMERA_PROFILE_PAYLOAD},
+                "WRITE_UNCONFIRMED",
+            )
+            assert "original instance" in write_unconfirmed_error["message"] and "Do not replay" in write_unconfirmed_error["message"]
+            created_equipment_item = await send_http_test_request(
+                test_http_client,
+                request_header_values,
+                "GET",
+                "/equipment/" + str(write_unconfirmed_error["details"]["resource_id"]),
+            )
+            assert created_equipment_item["name"] == CAMERA_PROFILE_PAYLOAD["name"] and (await invoke_equipment_operation(test_mcp_client, "list"))["total"] == 1
 
-    asyncio.run(exercise())
+    asyncio.run(run_receipt_loss_scenario())

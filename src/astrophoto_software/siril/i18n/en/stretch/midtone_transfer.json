@@ -1,0 +1,28 @@
+{
+  "title": "Midtone Transfer",
+  "description": "Apply Siril's midtones transfer function to FITS images.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "low": {
+      "label": "Low",
+      "summary": "Shadow clipping point.",
+      "description": "Shadow clipping point."
+    },
+    "mid": {
+      "label": "Midtones Balance",
+      "summary": "Midtones balance used by the nonlinear histogram stretch.",
+      "description": "Midtones balance used by the nonlinear histogram stretch."
+    },
+    "high": {
+      "label": "High",
+      "summary": "Highlight clipping point.",
+      "description": "Highlight clipping point."
+    }
+  },
+  "category": "Stretch"
+}

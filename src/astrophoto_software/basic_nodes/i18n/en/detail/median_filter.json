@@ -1,0 +1,23 @@
+{
+  "title": "Median Filter",
+  "description": "Replace each pixel with the median of its spatial neighborhood.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "size": {
+      "label": "Size",
+      "summary": "Odd spatial window size.",
+      "description": "Odd spatial window size.",
+      "options": {
+        "3": "3",
+        "5": "5",
+        "7": "7"
+      }
+    }
+  },
+  "category": "Detail"
+}

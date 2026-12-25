@@ -1,0 +1,23 @@
+{
+  "title": "对比度",
+  "description": "以绝对支点调整像素对比度。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "contrast": {
+      "label": "对比度",
+      "summary": "以支点值为中心缩放像素间距。",
+      "description": "以支点值为中心缩放像素间距。"
+    },
+    "pivot": {
+      "label": "支点",
+      "summary": "调整对比度时保持不变的绝对像素值。",
+      "description": "调整对比度时保持不变的绝对像素值。"
+    }
+  },
+  "category": "调色"
+}

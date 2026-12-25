@@ -5,12 +5,12 @@ from threading import Event
 from unittest.mock import patch as mocked_operation_patch
 
 from sqlalchemy import select
-from tests.support.media import create_asset_file, create_two_frame_sequence, mark_unconfirmed
+from tests.support.media import create_asset_file, create_two_frame_sequence, mark_media_operation_unconfirmed
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord, MediaAssetRecord
 from astrophoto.database.models.media_operations import MediaOperationItemRecord
-from astrophoto.domain.equipment import name_key
+from astrophoto.domain.equipment import normalize_search_name_key
 from astrophoto.schemas.assets import DeleteInput
 from astrophoto.schemas.media import (
     AppendTarget,
@@ -93,7 +93,7 @@ def test_export_verify_and_delete_cover_every_frame_after_append_exceeds_plan_li
         managed_file_path.name: managed_file_path.read_bytes() for managed_file_path in export_output_directory.iterdir()
     } == expected_output_bytes_by_name
 
-    mark_unconfirmed(media_runtime_service, accepted_export_operation.operation_id)
+    mark_media_operation_unconfirmed(media_runtime_service, accepted_export_operation.operation_id)
     renewed_export_destination = create_export_destination(media_runtime_service, asset_directory_path)
     export_verification_operation = verify_export_operation(
         media_runtime_service, accepted_export_operation.operation_id, ExportVerifyInput(destination=renewed_export_destination.destination)
@@ -355,7 +355,7 @@ def test_export_verification_rejects_identical_replacement_and_never_reexports(
     replacement_file_path = media_file_reading.read_source_fingerprint(published_output_file)
     assert replacement_file_path.storage_file_number != original_media_source.stat().st_ino
     assert replacement_file_path.media_modified_ns == original_media_source.stat().st_mtime_ns
-    mark_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
+    mark_media_operation_unconfirmed(media_runtime_service, accepted_media_operation.operation_id)
     recover_startup_operations(media_runtime_service)
     renewed_export_destination = create_export_destination(
         media_runtime_service, ExportDestinationInput(directory=str(destination_root_directory))
@@ -533,7 +533,7 @@ def test_export_ignores_deletion_reference_limit(media_runtime_factory, isolated
                 asset_media_type="image",
                 media_asset_origin="imported",
                 media_asset_name=media_asset_name,
-                asset_name_key=name_key(media_asset_name),
+                asset_name_key=normalize_search_name_key(media_asset_name),
                 asset_frame_type="light",
                 media_asset_role="capture",
                 is_asset_calibrated=False,

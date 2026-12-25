@@ -24,7 +24,7 @@ from ...schemas.media import (
     ImportUnitResult,
     OperationDetail,
     OperationError,
-    OperationListQuery,
+    OperationListInput,
     OperationPage,
     OperationSummary,
 )
@@ -242,7 +242,7 @@ def _build_import_receipt(
 
 def list_operation_receipts(
     library_media_runtime: MediaLibraryService,
-    operation_list_query: OperationListQuery,
+    operation_list_input: OperationListInput,
     *,
     operation_caller_scope: OperationCallerScope | None = "workbench",
 ) -> OperationPage:
@@ -250,17 +250,17 @@ def list_operation_receipts(
 
     Args:
         library_media_runtime: Library owning the operations.
-        operation_list_query: Filters and pagination controls.
+        operation_list_input: Filters and pagination controls.
         operation_caller_scope: Scope allowed to act on the results.
     """
-    after_page_cursor = _read_operation_cursor(operation_list_query.after)
+    after_page_cursor = _read_operation_cursor(operation_list_input.after)
     with library_media_runtime.database_transaction_manager.open_read_session() as database_read_session:
         operation_result_page = list_media_operations(
             database_read_session,
-            media_operation_kind=operation_list_query.kind,
-            operation_view_kind=operation_list_query.view,
+            media_operation_kind=operation_list_input.kind,
+            operation_view_kind=operation_list_input.view,
             after_operation_cursor=after_page_cursor,
-            maximum_item_count=operation_list_query.limit,
+            maximum_item_count=operation_list_input.limit,
         )
         return OperationPage(
             items=[

@@ -20,7 +20,7 @@ from ...database.repositories.media_operations import (
     update_media_operation,
     update_media_operation_item,
 )
-from ...domain.operations import MediaOperationKind, OperationCallerScope, OperationPhase, OperationStatus
+from ...domain.operations import MediaOperationKind, OperationCallerScope, OperationPhaseKind, OperationStatusKind
 from ...schemas.media import CancelReceipt
 from ...storage.media import MediaFileIdentity
 from .runtime import MediaLibraryService
@@ -122,7 +122,7 @@ def _finish_management_operation(
     media_runtime_service: MediaLibraryService,
     media_operation_id: int,
     *,
-    media_operation_status: OperationStatus,
+    media_operation_status: OperationStatusKind,
     operation_result_payload: dict[str, object] | None,
     operation_error_payload: dict[str, object] | None = None,
     is_cleanup_pending: bool | None = None,
@@ -188,8 +188,8 @@ def _update_operation_state(
     media_runtime_service: MediaLibraryService,
     media_operation_id: int,
     *,
-    media_operation_status: OperationStatus,
-    media_operation_phase: OperationPhase,
+    media_operation_status: OperationStatusKind,
+    media_operation_phase: OperationPhaseKind,
 ) -> None:
     """Persist an operation status and phase transition.
 

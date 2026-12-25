@@ -1,0 +1,34 @@
+{
+  "title": "Remove Green Noise",
+  "description": "Remove green tint from three-channel RGB images. Siril warns that this tool is designed for stretched, non-linear images and is best used after color balance and background correction.",
+  "inputs": {
+    "image": "Image"
+  },
+  "outputs": {
+    "result": "Result"
+  },
+  "parameters": {
+    "preserve_lightness": {
+      "label": "Preserve Lightness",
+      "summary": "Preserve image lightness while replacing green with a mix of red and blue.",
+      "description": "Preserve image lightness while replacing green with a mix of red and blue."
+    },
+    "protection": {
+      "label": "Protection Method",
+      "summary": "Method used to determine how excessive green is replaced.",
+      "description": "Method used to determine how excessive green is replaced.",
+      "options": {
+        "average_neutral": "Average Neutral",
+        "maximum_neutral": "Maximum Neutral",
+        "maximum_mask": "Maximum Mask",
+        "additive_mask": "Additive Mask"
+      }
+    },
+    "amount": {
+      "label": "Amount",
+      "summary": "Strength used only by the maximum mask and additive mask methods.",
+      "description": "Strength used only by the maximum mask and additive mask methods."
+    }
+  },
+  "category": "Color"
+}

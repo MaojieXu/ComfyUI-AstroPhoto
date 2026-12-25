@@ -18,9 +18,11 @@
 
 | 任务 | 首先查看 | 最小反例或验收 |
 | --- | --- | --- |
-| 修改节点默认值与帮助 | 对应软件的 `nodes/` 和翻译源 | 声明、帮助和实际默认值一致 |
+| 修改节点默认值与帮助 | 对应软件的 `nodes/` 和其 `i18n/` | 双语键完整，声明、帮助和实际默认值一致 |
 | 新增纯图像算法 | `basic_nodes/nodes/` | 小矩阵有独立预期，输入不被意外修改 |
 | 映射 Siril 参数 | `siril/nodes/`、`siril/adapter/` | 代表值到达指定命令，公共框架无软件分支 |
+| 修改 FITS 工作文件换算 | `services/nodes/working_fits.py` 或所属 Software 环境 | 精度、NaN、行序与边界反例保持预期 |
+| 修改共用节点声明或翻译投影 | `nodes/`、`host/nodes/` | 公共 SDK 不依赖宿主或 FITS，宿主生成资源一致 |
 | 增加用户偏好 | `core/config/`、`services/environment/` | 重开后保留值，拒绝写入系统参数 |
 | 修改素材共用规则 | `domain/assets.py` 和服务调用方 | 直接调用和协议入口都能拒绝同一非法值 |
 | 让两种协议查询同一素材 | `services/assets/`、HTTP 和 MCP 路由 | 一端写入后另一端读到同一 ID 和版本 |
@@ -49,16 +51,16 @@
 | [services/media/decoding/](../../src/astrophoto/services/media/decoding/) | 格式探测与解码 | 按格式处理输入，遵循[媒体保真](media.md)要求，不决定入库 |
 | [storage/media/](../../src/astrophoto/storage/media/) | 受管路径、文件身份、暂存、发布与清理 | 按[文件所有权](storage.md#文件所有权)操作，不裁决业务状态 |
 
-[存储运行时](../../src/astrophoto/storage/library/runtime.py)验证存储后，将同一根的 `DatabaseTransactionManager` 和 `LibraryStorageLayout` 传给服务工厂。正式装配由 [Application](../../src/astrophoto/app.py) 为 [build_library_services](../../src/astrophoto/services/__init__.py) 预绑定运行时身份和任务执行器。测试替换工厂时保留这两个位置参数 `(database, layout)`，不要另推数据根。
+[存储运行时](../../src/astrophoto/storage/library/runtime.py)验证存储后，将同一根的 `DatabaseTransactionManager` 和 `LibraryStorageLayout` 传给服务工厂。正式装配由 [AstroPhotoApplication](../../src/astrophoto/app.py) 为 [build_library_services](../../src/astrophoto/services/__init__.py) 预绑定运行时身份和任务执行器。测试替换工厂时保留这两个位置参数 `(database, layout)`，不要另推数据根。
 
 ## 接入一个同时支持 HTTP 和 MCP 的写操作
 
 1. 从[实际装配](../../src/astrophoto/host/extension.py)核对 `services`、`routes`、`catalog` 三个入口。正式业务按需接入，测试 Probe 的建表 SQL、权限开关和测试路由只允许在隔离环境中使用。
 2. 共享业务输入和输出用 [schemas/common.py](../../src/astrophoto/schemas/common.py) 提供的基类。查询字符串由 QueryModel 转换。MCP 外层调用参数、HTTP 请求头、ORM 实体各归所属层。只有共享语义才复用同一模型。
-3. HTTP 设备处理器用 [require_services(ctx)](../../src/astrophoto/api/dependencies.py) 取得已绑定的服务，不重复借库。MCP 操作在 `with app.storage.acquire_library_service_binding() as binding` 内访问 `binding.active_library_services`。不要在构造 Catalog 时持有存储。
+3. HTTP 设备处理器用 [resolve_library_services(http_request_context)](../../src/astrophoto/api/dependencies.py) 取得已绑定的服务，不重复借库。MCP 操作在 `with app.storage.acquire_library_service_binding() as binding` 内访问 `binding.active_library_services`。不要在构造 PublicOperationCatalog 时持有存储。
 4. 服务用 `with database.open_write_transaction() as tx` 划定事务，Repository 使用 `tx.database_write_session`。按[差量更新](services.md#5-创建与差量更新)在可能提前返回的分支之前登记回读依据。真实变更调用 `tx.register_change_scope(scope)`，无变化不通知。
 5. 需要回读的写操作显式返回 `CommittedWriteReceipt(result, reference)`。声明的 HTTP 响应模型及 MCP Operation.output 都指向公开结果，不能暴露包装对象。普通读取直接返回结果。只有已确认提交后的投影失败才转换为 `serialize_response / receipt_invalid`，未知提交由事务层报告。两者都禁止自动重放。
-6. MCP 业务按[领域操作接入](mcp.md#领域操作接入)经 registry 装配到 Catalog，分别设置 visible、allowed 和 read_only。公开四入口由 PublicTool 定义。read_only 用于提示，不能代替实际权限检查。HTTP 用 JsonRoute 或 NativeRoute 声明权限、目标和作用域，在 [build_routes](../../src/astrophoto/api/registry.py) 组合正式领域。
+6. MCP 业务按[领域操作接入](mcp.md#领域操作接入)经 `build_domain_catalog` 装配到 PublicOperationCatalog，分别设置 `operation_visibility_predicate`、`operation_allowed_predicate` 和 `is_read_only`。公开四入口由 PublicToolKind 与 PublicToolEntry 定义。`is_read_only` 用于提示，不能代替实际权限检查。HTTP 用 JsonHttpRouteDefinition 或 NativeHttpRouteDefinition 声明权限、目标和作用域，在 [build_http_routes](../../src/astrophoto/api/registry.py) 组合正式领域。
 
 ## 验证重点
 

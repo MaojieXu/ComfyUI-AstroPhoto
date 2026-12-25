@@ -1,0 +1,23 @@
+{
+  "title": "反锐化掩模",
+  "description": "使用反锐化掩模增强空间细节。",
+  "inputs": {
+    "image": "图像"
+  },
+  "outputs": {
+    "result": "结果"
+  },
+  "parameters": {
+    "radius": {
+      "label": "半径",
+      "summary": "全分辨率像素中的高斯模糊半径。",
+      "description": "全分辨率像素中的高斯模糊半径。"
+    },
+    "amount": {
+      "label": "强度",
+      "summary": "缩放叠加回输入图像的细节。",
+      "description": "缩放叠加回输入图像的细节。"
+    }
+  },
+  "category": "细节处理"
+}
