@@ -16,5 +16,8 @@ def test_open_folder_uses_only_the_registered_asset_directory(media_runtime_fact
 
     media_operation_result = open_asset_folder(media_runtime_service, media_asset_identifier)
 
-    assert media_operation_result.asset_id == media_asset_identifier and media_operation_result.opened
+    assert (
+        media_operation_result.asset_record_identifier == media_asset_identifier
+        and media_operation_result.is_folder_opened
+    )
     assert opened_directory_paths == [str(media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source"))]

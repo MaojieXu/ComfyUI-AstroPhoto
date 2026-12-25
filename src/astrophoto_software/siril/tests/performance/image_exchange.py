@@ -5,72 +5,160 @@ import sys
 import tempfile
 from pathlib import Path
 
-import numpy as np
+import numpy
 from astropy.io import fits
 
-from astrophoto_software.siril.adapter.driver import SirilDriver
-from astrophoto_software.siril.adapter.image_bridge import bridge
+from astrophoto_software.siril.adapter.driver import SirilCommandDriver
+from astrophoto_software.siril.adapter.image_bridge import SirilImageExchangeAdapter
 
 
-def main():
-    image = fits.getdata(Path(sys.argv[1]), ext=0).astype(np.float32)[None, ..., None]
-    source = image.copy()
-    first = None
+def run_image_exchange_benchmark():
+    """Measure live Siril exchange calls, cancellation recovery, and reference output."""
+    source_image_pixels = fits.getdata(Path(sys.argv[1]), ext=0).astype(
+        numpy.float32
+    )[None, ..., None]
+    original_source_pixels = source_image_pixels.copy()
+    first_stretched_pixels = None
+    image_exchange_adapter = SirilImageExchangeAdapter()
     try:
-        for bg in (None, 0.25, 0.35, 0.25):
-            result = bridge.run(Path(sys.argv[2]), image, shadowsclip=-2.8, targetbg=bg, linked=True, cancel=lambda: None, timeout=25)
-            trace = bridge.trace
+        for target_background_value in (None, 0.25, 0.35, 0.25):
+            stretched_result_pixels = (
+                image_exchange_adapter.run_siril_autostretch_exchange(
+                    Path(sys.argv[2]),
+                    source_image_pixels,
+                    shadows_clipping_value=-2.8,
+                    target_background_value=target_background_value,
+                    is_linked_channels=True,
+                    operation_cancellation_callback=lambda: None,
+                    operation_timeout_seconds=25,
+                )
+            )
+            exchange_trace_events = (
+                image_exchange_adapter.execution_trace_events
+            )
             print(
                 json.dumps(
                     dict(
-                        trace, bg=bg, elapsed_ms=(trace["end"] - trace["start"]) / 1e6, shape=result.shape, median=float(np.median(result))
+                        exchange_trace_events,
+                        bg=target_background_value,
+                        elapsed_ms=(
+                            exchange_trace_events["end"]
+                            - exchange_trace_events["start"]
+                        )
+                        / 1e6,
+                        shape=stretched_result_pixels.shape,
+                        median=float(numpy.median(stretched_result_pixels)),
                     )
                 ),
                 flush=True,
             )
-            np.testing.assert_array_equal(image, source)
-            if bg is None:
-                np.testing.assert_array_equal(result, image)
-                pid = trace["pid"]
+            numpy.testing.assert_array_equal(
+                source_image_pixels, original_source_pixels
+            )
+            if target_background_value is None:
+                numpy.testing.assert_array_equal(
+                    stretched_result_pixels, source_image_pixels
+                )
+                worker_host_pid = exchange_trace_events["pid"]
             else:
-                assert trace["pid"] == pid
-                assert not np.array_equal(result, image)
-                if first is None:
-                    first = result
-                elif bg == 0.35:
-                    assert not np.array_equal(result, first)
+                assert exchange_trace_events["pid"] == worker_host_pid
+                assert not numpy.array_equal(
+                    stretched_result_pixels, source_image_pixels
+                )
+                if first_stretched_pixels is None:
+                    first_stretched_pixels = stretched_result_pixels
+                elif target_background_value == 0.35:
+                    assert not numpy.array_equal(
+                        stretched_result_pixels, first_stretched_pixels
+                    )
                 else:
-                    np.testing.assert_array_equal(result, first)
+                    numpy.testing.assert_array_equal(
+                        stretched_result_pixels, first_stretched_pixels
+                    )
 
-        def interrupt():
-            if "send" in bridge.trace and bridge.seq == 5:
+        def raise_interrupting_cancellation():
+            """Raise cancellation once the request reaches sequence five."""
+            if (
+                "send" in image_exchange_adapter.execution_trace_events
+                and image_exchange_adapter.worker_request_sequence == 5
+            ):
                 raise InterruptedError
 
         try:
-            bridge.run(Path(sys.argv[2]), image, shadowsclip=-2.8, targetbg=0.35, linked=True, cancel=interrupt)
+            image_exchange_adapter.run_siril_autostretch_exchange(
+                Path(sys.argv[2]),
+                source_image_pixels,
+                shadows_clipping_value=-2.8,
+                target_background_value=0.35,
+                is_linked_channels=True,
+                operation_cancellation_callback=raise_interrupting_cancellation,
+            )
         except InterruptedError:
-            assert bridge.cli is None
+            assert image_exchange_adapter.siril_pipe_session is None
         else:
             raise AssertionError("Expected cancellation")
-        retry = bridge.run(Path(sys.argv[2]), image, shadowsclip=-2.8, targetbg=0.25, linked=True, cancel=lambda: None)
-        np.testing.assert_array_equal(first, retry)
-        print("recovered", pid, bridge.trace["pid"])
-        bridge.close()
-        with tempfile.TemporaryDirectory() as tmp:
-            reference = Path(tmp) / "reference.fit"
-            SirilDriver(Path(sys.argv[2])).autostretch(
-                Path(sys.argv[1]), reference, shadowsclip=-2.8, targetbg=0.25, linked=True, cancel=lambda: None
+        retry_result_pixels = (
+            image_exchange_adapter.run_siril_autostretch_exchange(
+            Path(sys.argv[2]),
+            source_image_pixels,
+            shadows_clipping_value=-2.8,
+            target_background_value=0.25,
+            is_linked_channels=True,
+            operation_cancellation_callback=lambda: None,
             )
-            expected = fits.getdata(reference, ext=0, memmap=False)
-            print("reference", expected.shape, np.max(np.abs(expected - first[0, :, :, 0])))
-            np.testing.assert_allclose(expected, first[0, :, :, 0], atol=1e-6, rtol=1e-6)
+        )
+        numpy.testing.assert_array_equal(
+            first_stretched_pixels, retry_result_pixels
+        )
+        print(
+            "recovered",
+            worker_host_pid,
+            image_exchange_adapter.execution_trace_events["pid"],
+        )
+        image_exchange_adapter.close_image_exchange_worker()
+        with tempfile.TemporaryDirectory() as temporary_directory_path:
+            reference_fits_file_path = (
+                Path(temporary_directory_path) / "reference.fit"
+            )
+            SirilCommandDriver(Path(sys.argv[2])).run_autostretch_operation(
+                Path(sys.argv[1]),
+                reference_fits_file_path,
+                shadows_clipping_value=-2.8,
+                target_background_value=0.25,
+                is_linked_channels=True,
+                operation_cancellation_callback=lambda: None,
+            )
+            expected_reference_pixels = fits.getdata(
+                reference_fits_file_path, ext=0, memmap=False
+            )
+            print(
+                "reference",
+                expected_reference_pixels.shape,
+                numpy.max(
+                    numpy.abs(
+                        expected_reference_pixels
+                        - first_stretched_pixels[0, :, :, 0]
+                    )
+                ),
+            )
+            numpy.testing.assert_allclose(
+                expected_reference_pixels,
+                first_stretched_pixels[0, :, :, 0],
+                atol=1e-6,
+                rtol=1e-6,
+            )
     except Exception:
-        if bridge.cli:
-            print(list(bridge.cli._lines.queue)[-12:], file=sys.stderr)
+        if image_exchange_adapter.siril_pipe_session:
+            print(
+                list(
+                    image_exchange_adapter.siril_pipe_session._response_line_queue.queue
+                )[-12:],
+                file=sys.stderr,
+            )
         raise
     finally:
-        bridge.close()
+        image_exchange_adapter.close_image_exchange_worker()
 
 
 if __name__ == "__main__":
-    main()
+    run_image_exchange_benchmark()

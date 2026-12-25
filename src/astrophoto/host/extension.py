@@ -162,7 +162,7 @@ def load_host_extension(
     )
     host_application_instance = AstroPhotoApplication(
         runtime_application_settings,
-        is_image_demo_enabled=_is_dedicated_image_demo_home(runtime_application_settings.data_home),
+        is_image_demo_enabled=_is_dedicated_image_demo_home(runtime_application_settings.library_root_path),
         environment_settings_service=environment_settings_service,
         is_trusted_local_host=is_trusted_deployment,
         library_services_factory=library_services_factory,
@@ -188,7 +188,11 @@ def load_host_extension(
             operation_catalog_factory=partial(extension_catalog_factory, host_application_instance),
             reserved_listener_port=reserved_listener_port,
             **(
-                {"configured_listener_port": (environment_settings_service.runtime_settings_manager.startup_preference_values.mcp_port)}
+                {
+                    "configured_listener_port": (
+                        environment_settings_service.runtime_settings_manager.startup_preference_values.mcp_listener_port
+                    )
+                }
                 if environment_settings_service
                 and "mcp_port" not in environment_settings_service.runtime_settings_manager.external_process_overrides
                 else {}

@@ -28,13 +28,16 @@ def isolated_settings_home(tmp_path, monkeypatch):
     monkeypatch.delenv("ASTROPHOTO_DATA_HOME", raising=False)
 
 
-@pytest.fixture
-def tmp_path(tmp_path, request):
-    """Allow the PostgreSQL child to inherit ordinary permissions in host-facing tests.
+@pytest.fixture(name="tmp_path")
+def postgres_accessible_temporary_root(tmp_path, request):
+    """Provide a temporary root that PostgreSQL child processes can access.
+
+    Integration and contract tests receive an isolated LOCALAPPDATA root with
+    ordinary permissions. Other tests keep the regular pytest temporary root.
 
     Args:
-        tmp_path: Pytest temporary directory supplied to the test.
-        request: Pytest request describing the current test path.
+        tmp_path: Built-in pytest temporary directory resolved from the parent fixture.
+        request: Current test request whose path selects host-facing isolation.
     """
     if not {"integration", "contract"}.intersection(request.path.parts):
         yield tmp_path

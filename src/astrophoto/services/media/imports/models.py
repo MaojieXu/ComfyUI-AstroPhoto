@@ -9,8 +9,8 @@ from pathlib import Path
 from ....core.config.system import RuntimeMediaSettings
 from ....domain.assets import AssetOriginKind
 from ....domain.operations import OperationCallerScope
-from ....schemas.assets import EquipmentBasis
-from ....schemas.media import ImportDefaults, ImportPlanItem, ImportPrefillSource, MediaImportInput
+from ....schemas.assets import EquipmentAssociationBasisInput
+from ....schemas.media import ImportPlanItem, ImportPrefillSnapshot, ImportPrefillSource, MediaImportInput
 from ....storage.media import MediaFileIdentity
 from .. import decoding
 
@@ -69,12 +69,12 @@ class _ImportPlanSnapshot:
     estimated_peak_bytes: int | None
     available_storage_bytes: int | None
     asset_import_origin: AssetOriginKind = "imported"
-    equipment_basis_snapshot: EquipmentBasis | None = None
+    equipment_basis_snapshot: EquipmentAssociationBasisInput | None = None
     append_target_id: int | None = None
     append_target_version: int | None = None
     append_before_count: int | None = None
     target_append_manifest: tuple[tuple[str, MediaFileIdentity], ...] = ()
-    prefilled_import_defaults: ImportDefaults | None = None
+    prefilled_import_defaults: ImportPrefillSnapshot | None = None
     prefill_asset_sources: tuple[ImportPrefillSource, ...] = ()
     consumed_operation_id: int | None = None
 

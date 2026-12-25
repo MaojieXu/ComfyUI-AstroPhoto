@@ -51,8 +51,8 @@ def _check_resource_coverage(root: Path):
                     continue
                 source_text = source_file.read_text(encoding="utf-8")
                 if not (
-                    re.search(r"(?m)^NODE\s*=\s*NodeDefinition\(", source_text)
-                    or re.search(r"(?m)^[a-z_]+\s*=\s*SoftwareBundle\(", source_text)
+                    re.search(r"(?m)^[A-Za-z_][A-Za-z0-9_]*\s*=\s*HostNodeDefinition\(", source_text)
+                    or re.search(r"(?m)^[A-Za-z_][A-Za-z0-9_]*\s*=\s*SoftwareBundleDefinition\(", source_text)
                 ):
                     continue
                 source_files.append((source_file, source_file.relative_to(nodes_directory).with_suffix(".json")))
@@ -129,12 +129,20 @@ def _python_copy(tree: ast.AST):
         name = getattr(tree.func, "id", None) or getattr(tree.func, "attr", None)
         if name in {"debug", "info", "warning", "error", "exception", "critical", "print"}:
             return
-        if name in {"Text", "pick_source", "select_host_source_path"}:
-            args = tree.args if name == "Text" else tree.args[1:]
-            literals = [*args, *(kw.value for kw in tree.keywords if kw.arg in {"en", "zh", "title"})]
+        if name in {"LocalizedTextValue", "Text", "pick_source", "select_host_source_path"}:
+            args = tree.args if name in {"LocalizedTextValue", "Text"} else tree.args[1:]
+            literals = [
+                *args,
+                *(
+                    kw.value
+                    for kw in tree.keywords
+                    if kw.arg in {"english_text_value", "chinese_text_value", "en", "zh", "title"}
+                ),
+            ]
             values = [arg.value for arg in literals if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
             if any(value.strip() for value in values):
-                yield tree.lineno, json.dumps([name, *values])
+                signature_name = "Text" if name == "LocalizedTextValue" else name
+                yield tree.lineno, json.dumps([signature_name, *values])
                 return
     if isinstance(tree, ast.Constant) and isinstance(tree.value, str) and _HAN.search(tree.value):
         yield tree.lineno, tree.value

@@ -22,7 +22,7 @@ from ....database.repositories.media_operations import (
     update_media_operation_item,
 )
 from ....domain.operations import OperationCallerScope, OperationPhaseKind, OperationStatusKind
-from ....schemas.media import AcceptedOperation
+from ....schemas.media import AcceptedMediaOperation
 from ..imports.models import _ImportEntrySnapshot, _ImportPlanSnapshot, _mark_plan_consumed
 from ..imports.prepare import open_conversion_window
 from ..imports.preview import _load_import_plan, check_import_plan_settings
@@ -43,7 +43,10 @@ def _allocate_image_stage_keys(
         media_operation_id: Identifier of the durable media operation.
         import_plan_snapshot: Immutable import plan snapshot used by the operation.
     """
-    if import_plan_snapshot.media_import_request.media_type != "image" or import_plan_snapshot.append_target_id is not None:
+    if (
+        import_plan_snapshot.media_import_request.imported_media_type != "image"
+        or import_plan_snapshot.append_target_id is not None
+    ):
         return {}
     return {
         import_entry_snapshot.import_unit_index: media_runtime_service.managed_media_paths.allocate_asset_stage_key(
@@ -60,7 +63,7 @@ def commit_import_plan(
     *,
     operation_caller_scope: OperationCallerScope = "workbench",
     operation_scheduled_callback: Callable[[Future[None]], None] | None = None,
-) -> AcceptedOperation:
+) -> AcceptedMediaOperation:
     """Create or reactivate one owned import operation and schedule its worker job.
 
     Args:
@@ -79,7 +82,9 @@ def commit_import_plan(
                 operation_idempotency_key=operation_retry_key,
             )
             if matching_operation_record is not None and matching_operation_record.media_operation_preview_id != import_preview_id:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "idempotency_key_conflict"}
+                )
             matching_operation_record = matching_operation_record or find_media_operation_by_preview(
                 database_read_session, operation_caller_scope, import_preview_id
             )
@@ -87,18 +92,22 @@ def commit_import_plan(
                 not _is_queue_unavailable(matching_operation_record)
                 or (matching_operation_record.media_operation_receipt or {}).get("pending_retry")
             ):
-                return AcceptedOperation(
-                    operation_id=matching_operation_record.media_operation_id,
-                    kind="import",
-                    status=matching_operation_record.media_operation_status,
+                return AcceptedMediaOperation(
+                    media_operation_identifier=matching_operation_record.media_operation_id,
+                    media_operation_kind="import",
+                    operation_status_kind=matching_operation_record.media_operation_status,
                 )
         import_plan_snapshot = _load_import_plan(media_runtime_service, import_preview_id)
         if import_plan_snapshot.operation_caller_scope != operation_caller_scope:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if import_plan_snapshot.media_import_request.retry_for is not None:
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "retry_plan_requires_retry"})
+        if import_plan_snapshot.media_import_request.import_retry_target is not None:
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "retry_plan_requires_retry"}
+            )
         if import_plan_snapshot.import_blocker_codes or not import_plan_snapshot.import_entry_snapshots:
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "import_plan_not_ready"})
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "import_plan_not_ready"}
+            )
         check_import_plan_settings(import_plan_snapshot, media_runtime_service.media_runtime_settings)
         recorded_plan_digest = _compute_plan_digest(import_plan_snapshot)
         should_submit_job = False
@@ -111,8 +120,10 @@ def commit_import_plan(
                 if not _is_queue_unavailable(matching_operation_record) or (matching_operation_record.media_operation_receipt or {}).get(
                     "pending_retry"
                 ):
-                    return AcceptedOperation(
-                        operation_id=media_operation_id, kind="import", status=matching_operation_record.media_operation_status
+                    return AcceptedMediaOperation(
+                        media_operation_identifier=media_operation_id,
+                        media_operation_kind="import",
+                        operation_status_kind=matching_operation_record.media_operation_status,
                     )
                 update_media_operation(
                     database_write_transaction.database_write_session,
@@ -129,7 +140,9 @@ def commit_import_plan(
                 should_submit_job = True
             else:
                 if import_plan_snapshot.consumed_operation_id is not None:
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "plan_already_consumed"})
+                    raise AstroPhotoError(
+                        ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "plan_already_consumed"}
+                    )
                 media_operation_record = create_media_operation(
                     database_write_transaction.database_write_session,
                     MediaOperationInput(
@@ -155,7 +168,9 @@ def commit_import_plan(
                             "request_metadata": import_plan_snapshot.media_import_request.model_dump(
                                 mode="json", by_alias=True, exclude_unset=True, exclude={"source"}
                             ),
-                            "equipment_basis": import_plan_snapshot.equipment_basis_snapshot.model_dump(mode="json", exclude_unset=True)
+                            "equipment_basis": import_plan_snapshot.equipment_basis_snapshot.model_dump(
+                                mode="json", exclude_unset=True, by_alias=True
+                            )
                             if import_plan_snapshot.equipment_basis_snapshot
                             else None,
                             "origin": import_plan_snapshot.asset_import_origin,
@@ -194,7 +209,7 @@ def commit_import_plan(
                                 "source_index": import_entry_snapshot.input_source_index,
                                 "asset_name": import_entry_snapshot.target_asset_name,
                                 "stored_filename": import_entry_snapshot.stored_file_name,
-                                "media_type": import_plan_snapshot.media_import_request.media_type,
+                                "media_type": import_plan_snapshot.media_import_request.imported_media_type,
                                 "source_fingerprint": _encode_fingerprint_json(import_entry_snapshot.source_file_fingerprint),
                                 "source_asset_id": import_entry_snapshot.source_asset_id,
                                 "source_file_id": import_entry_snapshot.source_file_id,
@@ -202,7 +217,9 @@ def commit_import_plan(
                                 "upload_key": f"runtime/staging/uploads/{import_entry_snapshot.browser_upload_id}.upload"
                                 if import_entry_snapshot.browser_upload_id
                                 else None,
-                                "equipment_basis": import_plan_snapshot.equipment_basis_snapshot.model_dump(mode="json", exclude_unset=True)
+                                "equipment_basis": import_plan_snapshot.equipment_basis_snapshot.model_dump(
+                                    mode="json", exclude_unset=True, by_alias=True
+                                )
                                 if import_plan_snapshot.equipment_basis_snapshot
                                 else None,
                             },
@@ -238,10 +255,18 @@ def commit_import_plan(
                         },
                     },
                 )
-            return AcceptedOperation(operation_id=media_operation_id, kind="import", status="blocked")
+            return AcceptedMediaOperation(
+                media_operation_identifier=media_operation_id,
+                media_operation_kind="import",
+                operation_status_kind="blocked",
+            )
         if operation_scheduled_callback:
             operation_scheduled_callback(media_operation_job)
-    return AcceptedOperation(operation_id=media_operation_id, kind="import", status="queued")
+    return AcceptedMediaOperation(
+        media_operation_identifier=media_operation_id,
+        media_operation_kind="import",
+        operation_status_kind="queued",
+    )
 
 
 def _run_import_operation(
@@ -277,7 +302,10 @@ def _run_import_operation(
         failed_unit_count = 0
         prefetch_import_entries = (
             ()
-            if import_plan_snapshot.media_import_request.media_type == "sequence" and import_plan_snapshot.append_target_id is None
+            if (
+                import_plan_snapshot.media_import_request.imported_media_type == "sequence"
+                and import_plan_snapshot.append_target_id is None
+            )
             else import_plan_snapshot.import_entry_snapshots
         )
         with open_conversion_window(
@@ -287,7 +315,10 @@ def _run_import_operation(
             media_runtime_settings=import_plan_snapshot.runtime_media_settings,
         ) as take_conversion_callback:
             active_import_units = list(import_entries_by_unit.items())
-            if import_plan_snapshot.media_import_request.media_type == "image" and import_plan_snapshot.append_target_id is None:
+            if (
+                import_plan_snapshot.media_import_request.imported_media_type == "image"
+                and import_plan_snapshot.append_target_id is None
+            ):
                 checkpoint_batch_count = max(1, media_runtime_service.media_runtime_settings.import_checkpoint_files)
                 for page_start_index in range(0, len(active_import_units), checkpoint_batch_count):
                     batch_import_units = active_import_units[page_start_index : page_start_index + checkpoint_batch_count]
@@ -317,7 +348,7 @@ def _run_import_operation(
                     except Exception as raised_operation_error:
                         if (
                             isinstance(raised_operation_error, AstroPhotoError)
-                            and raised_operation_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED
+                            and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
                         ):
                             return
                         for import_unit_index, unit_member_entries in batch_import_units:
@@ -363,7 +394,7 @@ def _run_import_operation(
                         )
                         return
                     except AstroPhotoError as raised_operation_error:
-                        if raised_operation_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+                        if raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED:
                             return
                         failed_unit_count += 1
                         _record_import_unit_failure(media_runtime_service, media_operation_id, unit_member_entries, raised_operation_error)
@@ -536,7 +567,7 @@ def _compute_plan_digest(import_plan_snapshot: _ImportPlanSnapshot) -> str:
     """
     operation_field_values = {
         "preview_id": import_plan_snapshot.import_preview_id,
-        "media_type": import_plan_snapshot.media_import_request.media_type,
+        "media_type": import_plan_snapshot.media_import_request.imported_media_type,
         "entries": [
             {
                 "source_index": import_entry_snapshot.input_source_index,

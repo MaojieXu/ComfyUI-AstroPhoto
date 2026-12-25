@@ -7,7 +7,7 @@ from tests.support.media import create_two_frame_sequence
 
 from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord, MediaAssetRecord
 from astrophoto.domain.equipment import normalize_search_name_key
-from astrophoto.schemas.assets import DeleteInput
+from astrophoto.schemas.assets import AssetDeletionInput
 from astrophoto.services.media.frame_deletion import delete_managed_frame, read_frame_deletion_impact
 from astrophoto.services.media.receipts import read_operation_detail
 from astrophoto.services.media.runner import MediaOperationControlState
@@ -64,9 +64,9 @@ def test_queued_frame_deletion_rejects_new_derived_result(media_runtime_factory,
         media_runtime_service,
         source_asset_id,
         source_file_id,
-        DeleteInput(
+        AssetDeletionInput(
             expected_version=expected_asset_version,
-            confirmation=frame_deletion_impact_plan.confirmation,
+        confirmation=frame_deletion_impact_plan.deletion_confirmation_token,
             idempotency_key="queued-reference",
         ),
     )
@@ -74,11 +74,11 @@ def test_queued_frame_deletion_rejects_new_derived_result(media_runtime_factory,
     derived_result_asset_id = _create_derived_result_reference(
         isolated_transaction_manager, source_asset_id, source_file_id, "Queued Reference Result"
     )
-    media_operation_runner.media_jobs_by_id[accepted_frame_delete.operation_id](MediaOperationControlState(Event(), Event()))
+    media_operation_runner.media_jobs_by_id[accepted_frame_delete.media_operation_identifier](MediaOperationControlState(Event(), Event()))
 
-    frame_delete_detail = read_operation_detail(media_runtime_service, accepted_frame_delete.operation_id)
-    assert frame_delete_detail.status == "failed"
-    assert frame_delete_detail.error.reason_code == "frame_delete_plan_changed"
+    frame_delete_detail = read_operation_detail(media_runtime_service, accepted_frame_delete.media_operation_identifier)
+    assert frame_delete_detail.operation_status_kind == "failed"
+    assert frame_delete_detail.operation_error_record.failure_reason_code == "frame_delete_plan_changed"
     assert second_frame_path.read_bytes() == b"SECOND-FRAME"
     with isolated_transaction_manager.open_read_session() as database_access_session:
         source_asset_record = database_access_session.get(MediaAssetRecord, source_asset_id)
@@ -115,9 +115,9 @@ def test_staged_frame_deletion_restores_file_after_new_reference(media_runtime_f
         media_runtime_service,
         source_asset_id,
         source_file_id,
-        DeleteInput(
+        AssetDeletionInput(
             expected_version=expected_asset_version,
-            confirmation=frame_deletion_impact_plan.confirmation,
+        confirmation=frame_deletion_impact_plan.deletion_confirmation_token,
             idempotency_key="staged-reference",
         ),
     )
@@ -138,12 +138,12 @@ def test_staged_frame_deletion_restores_file_after_new_reference(media_runtime_f
         return staged_file_record
 
     monkeypatch.setattr(media_deletion_storage, "stage_file_deletion", stage_then_add_reference)
-    media_operation_runner.media_jobs_by_id[accepted_frame_delete.operation_id](MediaOperationControlState(Event(), Event()))
+    media_operation_runner.media_jobs_by_id[accepted_frame_delete.media_operation_identifier](MediaOperationControlState(Event(), Event()))
 
-    frame_delete_detail = read_operation_detail(media_runtime_service, accepted_frame_delete.operation_id)
-    assert frame_delete_detail.status == "failed"
-    assert frame_delete_detail.error.reason_code == "frame_delete_plan_changed"
-    assert not frame_delete_detail.cleanup_pending
+    frame_delete_detail = read_operation_detail(media_runtime_service, accepted_frame_delete.media_operation_identifier)
+    assert frame_delete_detail.operation_status_kind == "failed"
+    assert frame_delete_detail.operation_error_record.failure_reason_code == "frame_delete_plan_changed"
+    assert not frame_delete_detail.is_cleanup_pending
     assert (
         media_file_reading.read_managed_file_identity(media_runtime_service.managed_media_paths, storage_relative_key)
         == original_file_identity

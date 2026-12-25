@@ -1,6 +1,6 @@
 """Run independent resource declarations in an isolated application canvas."""
 
-import numpy as np
+import numpy
 from astropy.io import fits
 
 from astrophoto.app import AstroPhotoApplication
@@ -34,7 +34,7 @@ def write_constant_fits_frame(frame_output_path, constant_pixel_value):
     """
     fits.writeto(
         frame_output_path,
-        np.full((8, 8), constant_pixel_value, dtype=np.int16),
+        numpy.full((8, 8), constant_pixel_value, dtype=numpy.int16),
     )
     return frame_output_path
 
@@ -51,7 +51,7 @@ def create_resource_test_application(
     """
     isolated_application_instance = AstroPhotoApplication[LibraryServiceRegistry](
         RuntimeAppSettings(
-            data_home=temporary_directory_path / ".astrophoto",
+            library_root_path=temporary_directory_path / ".astrophoto",
             runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0)),
         ),
         is_trusted_local_host=True,
@@ -97,8 +97,8 @@ def bind_resource_canvas_nodes(
             nodes=[
                 CanvasCacheNodeRecord(
                     id=fixture_node_location,
-                    name=resolved_registration_record.node.title.en,
-                    type=resolved_registration_record.node.node_id,
+                    name=resolved_registration_record.declared_node_definition.display_title_text.english_text_value,
+                    type=resolved_registration_record.declared_node_definition.node_type_identifier,
                 )
                 for fixture_node_location, resolved_registration_record in zip(
                     fixture_node_locations,

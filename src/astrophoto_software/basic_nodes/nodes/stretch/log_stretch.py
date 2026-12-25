@@ -2,67 +2,114 @@
 
 from math import isfinite
 
-import numpy as np
+import numpy
 from astropy.visualization import LogStretch
 
 from astrophoto.nodes import (
-    Batch,
-    Input,
-    NodeContext,
-    NodeDefinition,
-    Output,
-    Parameter,
-    Preview,
-    Slider,
-    load_i18n,
+    BatchExecutionPolicy,
+    HostNodeDefinition,
+    NodeExecutionContext,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    SliderControlComponent,
+    load_localized_node_catalog,
 )
 
-from ...environment import Pixels, require_debayered
+from ...environment import Float32ImageArray, validate_debayered_header
 
-node_locale_catalog = load_i18n(__file__)
+node_locale_catalog = load_localized_node_catalog(__file__)
 
-IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
-RESULT = Output.image("result", label=node_locale_catalog.outputs.result, display_range=(0.0, 1.0))
+LOG_SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
+    "image", port_display_label=node_locale_catalog.inputs.image
+)
+LOG_STRETCHED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
+    "result",
+    port_display_label=node_locale_catalog.outputs.result,
+    declared_display_range=(0.0, 1.0),
+)
 
-STRENGTH = Parameter.float(
+LOG_STRETCH_STRENGTH_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "strength",
     localized_help_record=node_locale_catalog.parameters.strength,
-    default=100.0,
-    min=0.1,
-    max=100.0,
-    step=0.1,
+    default_parameter_value=100.0,
+    minimum_allowed_value=0.1,
+    maximum_allowed_value=100.0,
+    parameter_step_increment=0.1,
 )
 
 
-def process(pixels: Pixels, strength: float) -> Pixels:
-    if not isfinite(strength) or strength <= 0.0:
+def stretch_log_image(
+    source_image_pixels: Float32ImageArray,
+    log_stretch_strength: float,
+) -> Float32ImageArray:
+    """Apply a logarithmic stretch to image samples.
+
+    Args:
+        source_image_pixels: Float32 image samples to stretch.
+        log_stretch_strength: Positive logarithmic stretch strength.
+
+    Returns:
+        Float32 stretched image samples.
+
+    Raises:
+        ValueError: The strength is invalid or a sample falls outside the log domain.
+    """
+    if not isfinite(log_stretch_strength) or log_stretch_strength <= 0.0:
         raise ValueError("Log Stretch requires a finite positive strength")
-    if np.any(pixels <= -1.0 / strength):
+    if numpy.any(source_image_pixels <= -1.0 / log_stretch_strength):
         raise ValueError("Log Stretch domain requires pixels greater than -1 / strength")
-    result = np.empty_like(pixels, dtype=np.float32)
-    LogStretch(a=strength)(pixels, clip=False, out=result)
-    return result
+    stretched_image_pixels = numpy.empty_like(
+        source_image_pixels, dtype=numpy.float32
+    )
+    LogStretch(a=log_stretch_strength)(
+        source_image_pixels, clip=False, out=stretched_image_pixels
+    )
+    return stretched_image_pixels
 
 
-def execute(ctx: NodeContext) -> None:
-    pixels, header = ctx.env.load(ctx[IMAGE])
-    require_debayered(header)
-    result = process(pixels, ctx[STRENGTH])
-    ctx.env.save(result, header, ctx.output_path(RESULT))
+def run_log_stretch_node(node_execution_context: NodeExecutionContext) -> None:
+    """Run logarithmic stretching and publish the generated image.
+
+    Args:
+        node_execution_context: Active node execution context with resolved inputs and outputs.
+    """
+    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
+        node_execution_context[LOG_SOURCE_IMAGE_INPUT]
+    )
+    validate_debayered_header(source_fits_header)
+    stretched_image_pixels = stretch_log_image(
+        source_image_pixels,
+        node_execution_context[LOG_STRETCH_STRENGTH_PARAMETER],
+    )
+    node_execution_context.software_environment_context.save_float32_result(
+        stretched_image_pixels,
+        source_fits_header,
+        node_execution_context.get_output_path(LOG_STRETCHED_IMAGE_OUTPUT),
+    )
 
 
-NODE = NodeDefinition(
-    node_id="AstroPhotoLogStretchV2",
-    title=node_locale_catalog.title,
-    category=node_locale_catalog.category,
-    description=node_locale_catalog.description,
-    inputs=(IMAGE,),
-    outputs=(RESULT,),
-    parameters=(STRENGTH,),
-    components=(
-        Slider(STRENGTH),
-        Preview(IMAGE, RESULT, default=RESULT, linear_display=True),
+LOG_STRETCH_NODE_PREVIEW_COMPONENT = NodePreviewComponent(
+    LOG_SOURCE_IMAGE_INPUT,
+    LOG_STRETCHED_IMAGE_OUTPUT,
+    default_preview_port=LOG_STRETCHED_IMAGE_OUTPUT,
+    is_linear_display_enabled=True,
+)
+
+
+LOG_STRETCH_NODE_DEFINITION = HostNodeDefinition(
+    node_type_identifier="AstroPhotoLogStretchV2",
+    display_title_text=node_locale_catalog.title,
+    category_label_text=node_locale_catalog.category,
+    display_description_text=node_locale_catalog.description,
+    declared_input_ports=(LOG_SOURCE_IMAGE_INPUT,),
+    declared_output_ports=(LOG_STRETCHED_IMAGE_OUTPUT,),
+    declared_parameter_descriptors=(LOG_STRETCH_STRENGTH_PARAMETER,),
+    declared_component_descriptors=(
+        SliderControlComponent(LOG_STRETCH_STRENGTH_PARAMETER),
+        LOG_STRETCH_NODE_PREVIEW_COMPONENT,
     ),
-    execution=Batch(IMAGE),
-    backend=execute,
+    batch_execution_policy=BatchExecutionPolicy(LOG_SOURCE_IMAGE_INPUT),
+    execution_backend_callback=run_log_stretch_node,
 )

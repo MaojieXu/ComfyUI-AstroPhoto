@@ -23,14 +23,14 @@ def build_zarr_array_options(
 
     _, frame_height_pixels, frame_width_pixels, matrix_channel_count = matrix_array_shape
     return {
-        "zarr_format": zarr_runtime_settings.format,
+        "zarr_format": zarr_runtime_settings.zarr_format_version,
         "chunks": (
             1,
-            min(frame_height_pixels, zarr_runtime_settings.tile),
-            min(frame_width_pixels, zarr_runtime_settings.tile),
+            min(frame_height_pixels, zarr_runtime_settings.chunk_edge_pixels),
+            min(frame_width_pixels, zarr_runtime_settings.chunk_edge_pixels),
             matrix_channel_count,
         ),
-        "compressors": [ZstdCodec(level=zarr_runtime_settings.zstd_level)],
+        "compressors": [ZstdCodec(level=zarr_runtime_settings.zstd_compression_level)],
         "config": {"write_empty_chunks": True, "read_missing_chunks": False},
         "overwrite": False,
     }

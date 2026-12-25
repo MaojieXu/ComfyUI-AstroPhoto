@@ -19,7 +19,7 @@ def test_master_import_accepts_single_image():
     """Accept a master role for a single-image import request."""
     media_import_input = _create_import_input("image")
 
-    assert (media_import_input.media_type, media_import_input.role) == ("image", "master")
+    assert (media_import_input.imported_media_type, media_import_input.asset_role_kind) == ("image", "master")
 
 
 @pytest.mark.parametrize("asset_media_type", ["sequence", "video"])

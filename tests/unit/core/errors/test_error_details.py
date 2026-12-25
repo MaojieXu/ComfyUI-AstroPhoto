@@ -3,9 +3,11 @@
 import json
 
 import pytest
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, model_validator
+from pydantic_core import PydanticCustomError
 
 from astrophoto.core.errors.catalog import ApplicationErrorCode
-from astrophoto.core.errors.details import build_public_error
+from astrophoto.core.errors.details import build_public_error, build_validation_failure
 from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureEvidence, WriteUnconfirmedError
 from astrophoto.core.logging.processors import render_log_event
 
@@ -48,7 +50,9 @@ def test_default_messages_keep_the_english_contract(application_error_code, expe
 
 def test_every_application_error_has_safe_readable_message():
     for application_error_code in ApplicationErrorCode:
-        public_error_payload = build_public_error(AstroPhotoError(application_error_code, details={"input": "private"}))
+        public_error_payload = build_public_error(
+            AstroPhotoError(application_error_code, public_error_details={"input": "private"})
+        )
         assert public_error_payload["code"] == application_error_code.value
         assert (
             isinstance(public_error_payload["message"], str)
@@ -60,8 +64,8 @@ def test_every_application_error_has_safe_readable_message():
 def test_invalid_request_filters_unknown_fields_and_diagnostics_like_logs():
     invalid_request_error = AstroPhotoError(
         ApplicationErrorCode.INVALID_REQUEST,
-        details={"field": "private", "validation_type": "missing", "input": "private"},
-        diagnostic=OperationFailureEvidence("private\nheader", "missing", {"input": "private"}),
+        public_error_details={"field": "private", "validation_type": "missing", "input": "private"},
+        failure_diagnostic_evidence=OperationFailureEvidence("private\nheader", "missing", {"input": "private"}),
     )
     public_error_response = build_public_error(invalid_request_error, frozenset({"name"}))
     assert public_error_response["details"] == {"validation_type": "missing"}
@@ -87,7 +91,7 @@ def test_ambiguous_session_exposes_only_first_ten_selector_labels():
     ]
     ambiguous_session_error = AstroPhotoError(
         ApplicationErrorCode.INVALID_REQUEST,
-        details={"reason": "ambiguous_session", "candidates": observing_session_candidates},
+        public_error_details={"reason": "ambiguous_session", "candidates": observing_session_candidates},
     )
 
     public_error_response = build_public_error(ambiguous_session_error)
@@ -109,12 +113,12 @@ def test_equipment_conflict_only_returns_declared_reasons(
 ):
     conflict_application_error = AstroPhotoError(
         ApplicationErrorCode.EQUIPMENT_CONFLICT,
-        details={"reason": declared_conflict_reason, "confirmation": "private"},
+        public_error_details={"reason": declared_conflict_reason, "confirmation": "private"},
     )
     assert build_public_error(conflict_application_error)["details"] == {"reason": declared_conflict_reason}
     undeclared_reason_error = AstroPhotoError(
         ApplicationErrorCode.EQUIPMENT_CONFLICT,
-        details={"reason": "unexpected"},
+        public_error_details={"reason": "unexpected"},
     )
     assert "details" not in build_public_error(undeclared_reason_error)
 
@@ -122,7 +126,7 @@ def test_equipment_conflict_only_returns_declared_reasons(
 def test_equipment_fields_require_declared_key_and_safe_reason():
     field_validation_error = AstroPhotoError(
         ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED,
-        details={"fields": {"name": "secret", "unknown": "required", "camera_id": "missing_equipment"}},
+        public_error_details={"fields": {"name": "secret", "unknown": "required", "camera_id": "missing_equipment"}},
     )
     assert build_public_error(field_validation_error, frozenset({"camera_id", "name"}))["details"] == {
         "fields": {"camera_id": "missing_equipment"}
@@ -131,8 +135,8 @@ def test_equipment_fields_require_declared_key_and_safe_reason():
 
 def test_receipt_invalid_message_is_localized_without_changing_stable_fields():
     unconfirmed_write_error = WriteUnconfirmedError(
-        details={"operation_id": "operation-1"},
-        diagnostic=OperationFailureEvidence("serialize_response", "receipt_invalid"),
+        public_error_details={"operation_id": "operation-1"},
+        failure_diagnostic_evidence=OperationFailureEvidence("serialize_response", "receipt_invalid"),
     )
     english_public_error = build_public_error(unconfirmed_write_error)
     chinese_public_error = build_public_error(unconfirmed_write_error, public_message_locale="zh-CN")
@@ -145,10 +149,93 @@ def test_receipt_invalid_message_is_localized_without_changing_stable_fields():
 
 
 def test_locale_selection_preserves_identifiers_and_does_not_persist():
-    conflict_application_error = AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "name_taken"})
+    conflict_application_error = AstroPhotoError(
+        ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "name_taken"}
+    )
     chinese_public_error = build_public_error(conflict_application_error, public_message_locale="zh-CN")
     english_public_error = build_public_error(conflict_application_error)
     assert chinese_public_error["message"] == "请求的更改与现有设备或其引用冲突。"
     assert chinese_public_error["code"] == english_public_error["code"] == "EQUIPMENT_CONFLICT"
     assert chinese_public_error["details"] == english_public_error["details"] == {"reason": "name_taken"}
     assert english_public_error["message"] == ("The requested change conflicts with existing equipment or its references.")
+
+
+@pytest.mark.parametrize(
+    ("invalid_input_values", "expected_validation_type", "expected_public_field"),
+    [
+        ({"id": 0}, "greater_than", "id"),
+        ({"wire_id": 0}, "greater_than", "wire_id"),
+        ({"undeclared": 1}, "extra_forbidden", None),
+    ],
+)
+def test_validation_failure_exposes_declared_alias_and_omits_undeclared_field(
+    invalid_input_values,
+    expected_validation_type,
+    expected_public_field,
+):
+    """Retain aliased public field names while rejecting undeclared input names."""
+
+    aliased_validation_input_model = create_model(
+        "AliasedValidationInput",
+        __config__=ConfigDict(extra="forbid"),
+        aliased_value=(int, Field(default=1, alias="id", gt=0)),
+        validation_aliased_value=(int, Field(default=1, validation_alias="wire_id", gt=0)),
+    )
+
+    with pytest.raises(ValidationError) as captured_validation_error:
+        aliased_validation_input_model.model_validate(invalid_input_values)
+
+    validation_failure_record = build_validation_failure(aliased_validation_input_model, captured_validation_error.value)
+
+    expected_public_details = {"validation_type": expected_validation_type}
+    if expected_public_field is not None:
+        expected_public_details["field"] = expected_public_field
+    assert validation_failure_record.public_error_details == expected_public_details
+
+
+def test_validation_failure_accepts_declared_related_field_aliases():
+    """Expose related fields when every name is a declared input alias."""
+
+    class AliasedRelatedInput(BaseModel):
+        """Reject an alias pair when both public values are present."""
+
+        first_declared_value: int = Field(alias="first")
+        second_declared_value: int = Field(validation_alias="second")
+
+        @model_validator(mode="after")
+        def validate_alias_pair_conflict(self):
+            """Raise one model-level validation error carrying related aliases."""
+            if self.first_declared_value and self.second_declared_value:
+                raise PydanticCustomError("alias_pair_conflict", "Alias pair conflict", {"related_fields": ("first", "second")})
+            return self
+
+    with pytest.raises(ValidationError) as captured_validation_error:
+        AliasedRelatedInput.model_validate({"first": 1, "second": 2})
+
+    validation_failure_record = build_validation_failure(AliasedRelatedInput, captured_validation_error.value)
+
+    assert validation_failure_record.public_error_details == {
+        "validation_type": "alias_pair_conflict",
+        "related_fields": ("first", "second"),
+    }
+
+
+def test_validation_failure_rejects_undeclared_related_fields():
+    """Omit a related-field group when any name is not declared on the model."""
+
+    class MixedRelatedInput(BaseModel):
+        """Raise a related-field error mixing one alias and one undeclared name."""
+
+        first_declared_value: int = Field(alias="first")
+
+        @model_validator(mode="after")
+        def validate_mixed_related_fields(self):
+            """Raise one model-level validation error carrying an undeclared name."""
+            raise PydanticCustomError("mixed_related_conflict", "Mixed related conflict", {"related_fields": ("first", "private")})
+
+    with pytest.raises(ValidationError) as captured_validation_error:
+        MixedRelatedInput.model_validate({"first": 1})
+
+    validation_failure_record = build_validation_failure(MixedRelatedInput, captured_validation_error.value)
+
+    assert validation_failure_record.public_error_details == {"validation_type": "mixed_related_conflict"}

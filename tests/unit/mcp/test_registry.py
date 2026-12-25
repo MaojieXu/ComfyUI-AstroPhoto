@@ -12,7 +12,7 @@ from astrophoto.mcp.registry import build_domain_catalog
 
 def test_explicit_domains_validate_ownership_without_opening_storage(tmp_path):
     application_runtime_owner = AstroPhotoApplication(
-        RuntimeAppSettings(data_home=tmp_path),
+        RuntimeAppSettings(library_root_path=tmp_path),
         is_trusted_local_host=True,
     )
 

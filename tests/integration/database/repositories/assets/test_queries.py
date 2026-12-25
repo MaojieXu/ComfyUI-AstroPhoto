@@ -12,7 +12,7 @@ from astrophoto.database.repositories.assets import (
     list_asset_items,
 )
 from astrophoto.database.repositories.assets.files import load_asset_file_totals
-from astrophoto.schemas.assets import AssetFilters
+from astrophoto.schemas.assets import AssetFilterInput
 
 
 class ExpectedRollbackError(Exception):
@@ -42,7 +42,7 @@ def test_tri_state_calibration_filter_uses_is_null(
     asset_database_catalog,
 ):
     """Treat undeclared and uncalibrated states as distinct predicates."""
-    asset_filter_query = AssetFilters(calibration_state=["uncalibrated", "undeclared"])
+    asset_filter_query = AssetFilterInput(calibration_state=["uncalibrated", "undeclared"])
     with isolated_transaction_manager.open_read_session() as database_read_session:
         filtered_asset_page = list_asset_items(
             database_read_session,
@@ -63,7 +63,7 @@ def test_file_search_is_literal_and_returns_first_matching_file(
 ):
     """Match percent characters literally and retain the earliest file."""
     with isolated_transaction_manager.open_read_session() as database_read_session:
-        search_asset_page = list_asset_items(database_read_session, AssetFilters(q="LIGHT_%1"))
+        search_asset_page = list_asset_items(database_read_session, AssetFilterInput(q="LIGHT_%1"))
         matching_asset_item = search_asset_page.page_item_records[0]
         matched_file_record = matching_asset_item.matched_file_record
         assert matched_file_record is not None
@@ -81,7 +81,7 @@ def test_asset_name_search_leaves_file_match_empty(
 ):
     """Do not report a file match when only the asset name matched."""
     with isolated_transaction_manager.open_read_session() as database_read_session:
-        search_asset_page = list_asset_items(database_read_session, AssetFilters(q="ngc 7000"))
+        search_asset_page = list_asset_items(database_read_session, AssetFilterInput(q="ngc 7000"))
         asset_record_ids = [
             selected_asset_item.selected_asset_record.media_asset_id for selected_asset_item in search_asset_page.page_item_records
         ]
@@ -98,7 +98,7 @@ def test_inventory_statistics_share_filters_and_count_excluded_files(
     with isolated_transaction_manager.open_read_session() as database_read_session:
         statistics_total_record, statistics_group_records = calculate_asset_statistics(
             database_read_session,
-            AssetFilters(),
+            AssetFilterInput(),
             statistics_group_kind="filter",
         )
     assert (
@@ -124,7 +124,7 @@ def test_statistics_unknown_state_can_be_selected_without_page_limit(
     asset_database_catalog,
 ):
     """Compute undeclared-state totals without applying a page limit."""
-    asset_filter_query = AssetFilters(calibration_state=["undeclared"])
+    asset_filter_query = AssetFilterInput(calibration_state=["undeclared"])
     with isolated_transaction_manager.open_read_session() as database_read_session:
         statistics_total_record, statistics_group_records = calculate_asset_statistics(database_read_session, asset_filter_query)
     assert (
@@ -142,7 +142,7 @@ def test_captured_time_keyset_keeps_unknown_timestamps_last(
     asset_database_catalog,
 ):
     """Continue after known capture timestamps before nullable rows."""
-    asset_filter_query = AssetFilters()
+    asset_filter_query = AssetFilterInput()
     first_page_key = AssetPageKey(
         asset_sort_value="2026-12-19T21:00:00.000000Z",
         asset_record_id=1,
@@ -186,14 +186,14 @@ def test_id_direction_breaks_name_timestamp_ties_consistently(
     with isolated_transaction_manager.open_read_session() as database_read_session:
         first_asset_page = list_asset_items(
             database_read_session,
-            AssetFilters(),
+            AssetFilterInput(),
             asset_sort_field="created",
             asset_sort_direction="desc",
             maximum_item_count=2,
         )
         second_asset_page = list_asset_items(
             database_read_session,
-            AssetFilters(),
+            AssetFilterInput(),
             asset_sort_field="created",
             asset_sort_direction="desc",
             asset_page_key=first_asset_page.next_page_cursor,
@@ -226,7 +226,7 @@ def test_unknown_capture_times_continue_in_both_directions(
             for _ in range(4):
                 asset_page_result = list_asset_items(
                     database_read_session,
-                    AssetFilters(),
+                    AssetFilterInput(),
                     asset_sort_field="captured",
                     asset_sort_direction=asset_sort_direction,
                     asset_page_key=next_asset_cursor,
@@ -248,12 +248,12 @@ def test_asset_pages_and_counts_avoid_nested_count_subqueries(
         recorded_select_statements = select_statement_recorder(database_read_session)
         first_asset_page = list_asset_items(
             database_read_session,
-            AssetFilters(),
+            AssetFilterInput(),
             maximum_item_count=2,
         )
         following_asset_page = list_asset_items(
             database_read_session,
-            AssetFilters(),
+            AssetFilterInput(),
             asset_page_key=first_asset_page.next_page_cursor,
             maximum_item_count=2,
         )
@@ -380,7 +380,7 @@ def test_asset_aggregates_match_generated_files_across_page_sizes(
             while True:
                 asset_page_result = list_asset_items(
                     aggregate_write_session,
-                    AssetFilters(),
+                    AssetFilterInput(),
                     asset_sort_field="created",
                     asset_sort_direction="desc",
                     asset_page_key=next_asset_cursor,
@@ -416,7 +416,7 @@ def test_asset_aggregates_match_generated_files_across_page_sizes(
                 assert asset_size_bytes == expected_file_facts[2]
                 assert asset_has_matrix_format == (bool(expected_file_facts[3]) and min(expected_file_facts[3]) == "npy")
 
-            statistics_total_record, statistics_group_records = calculate_asset_statistics(aggregate_write_session, AssetFilters())
+            statistics_total_record, statistics_group_records = calculate_asset_statistics(aggregate_write_session, AssetFilterInput())
             expected_total_file_count = sum(expected_file_facts[0] for expected_file_facts in expected_file_facts_by_asset.values())
             expected_excluded_file_count = sum(expected_file_facts[1] for expected_file_facts in expected_file_facts_by_asset.values())
             expected_total_size_bytes = sum(expected_file_facts[2] for expected_file_facts in expected_file_facts_by_asset.values())

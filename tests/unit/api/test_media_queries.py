@@ -13,7 +13,7 @@ from astrophoto.api.routes.media_queries import (
 def test_media_page_query_limit_parses_ascii_decimal(encoded_page_text, expected_page_count):
     """Accept canonical ASCII decimal page sizes from HTTP query strings."""
     parsed_query_model = MediaPageQueryModel.model_validate({"limit": encoded_page_text})
-    assert parsed_query_model.limit == expected_page_count
+    assert parsed_query_model.maximum_item_count == expected_page_count
 
 
 @pytest.mark.parametrize(
@@ -33,4 +33,8 @@ def test_media_page_query_limit_rejects_noncanonical_decimal(query_model_type, i
 def test_operation_list_query_filters_and_parses_page_limit():
     """Expose operation filters while sharing the strict HTTP page-size parser."""
     parsed_operation_query = OperationListQueryModel.model_validate({"kind": "import", "view": "active", "limit": "25"})
-    assert (parsed_operation_query.kind, parsed_operation_query.view, parsed_operation_query.limit) == ("import", "active", 25)
+    assert (
+        parsed_operation_query.media_operation_kind,
+        parsed_operation_query.operation_view_kind,
+        parsed_operation_query.maximum_item_count,
+    ) == ("import", "active", 25)

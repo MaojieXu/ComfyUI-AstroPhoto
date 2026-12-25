@@ -7,7 +7,7 @@ import pytest
 
 from astrophoto.core.config.preferences import RuntimeSoftwarePreferences
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.schemas.environment import EnvironmentPatch
+from astrophoto.schemas.environment import EnvironmentPreferencePatch
 from astrophoto.services.environment.service import EnvironmentSettingsService
 
 pytestmark = pytest.mark.usefixtures("isolated_settings_home")
@@ -42,7 +42,9 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
     loaded_system_settings_values = tomllib.loads(original_document_text)
     assert (
         loaded_system_settings_values
-        == runtime_environment_service.runtime_settings_manager.get_runtime_settings().runtime_system_settings.model_dump()
+        == runtime_environment_service.runtime_settings_manager.get_runtime_settings().runtime_system_settings.model_dump(
+            by_alias=True
+        )
     )
     assert loaded_system_settings_values["image"] == {
         "dtype": "float32",
@@ -62,22 +64,34 @@ def test_complete_documents_preserve_values_comments_and_revision(tmp_path, monk
     }
     assert loaded_preference_values["application"]["data_home"] == str(tmp_path)
     assert loaded_preference_values["mcp"]["port"] == 8765
-    assert runtime_environment_service.runtime_settings_manager.startup_preference_values.mcp_port == 9876
-    assert runtime_environment_service.runtime_settings_manager.current_saved_environment.software["example"].path == ""
+    assert runtime_environment_service.runtime_settings_manager.startup_preference_values.mcp_listener_port == 9876
+    assert (
+        runtime_environment_service.runtime_settings_manager.current_saved_environment.software_preferences_by_identifier[
+            "example"
+        ].executable_file_path
+        == ""
+    )
     with patch(
         "astrophoto.core.filesystem.operations.write_atomic_bytes",
         side_effect=AssertionError,
     ):
         EnvironmentSettingsService(8188, tmp_path).runtime_settings_manager.ensure_runtime_document_files()
 
-    runtime_environment_service.save_environment_preferences(EnvironmentPatch(expected_revision=7, changes={"hover_enabled": None}))
+    runtime_environment_service.save_environment_preferences(
+        EnvironmentPreferencePatch(expected_revision=7, changes={"hover_enabled": None})
+    )
     saved_preference_text = preference_document_path.read_text(encoding="utf8")
     assert "# keep me" in saved_preference_text
     assert tomllib.loads(saved_preference_text)["preview"]["hover_enabled"] is True
     assert tomllib.loads(saved_preference_text)["revision"] == 8
     assert system_settings_path.read_text(encoding="utf8") == original_document_text
     restored_environment_service = EnvironmentSettingsService(8188, tmp_path)
-    assert restored_environment_service.build_environment_snapshot().sources["hover_enabled"] == "default"
+    assert (
+        restored_environment_service.build_environment_snapshot().preference_sources_by_field_name[
+            "hover_enabled"
+        ]
+        == "default"
+    )
 
 
 def test_first_boot_writes_all_groups_and_fields(tmp_path):
@@ -89,7 +103,9 @@ def test_first_boot_writes_all_groups_and_fields(tmp_path):
     assert {configuration_file_path.name for configuration_file_path in tmp_path.iterdir()} == {"preferences.toml", "system.toml"}
     assert (
         tomllib.loads(system_settings_path.read_text(encoding="utf8"))
-        == runtime_environment_service.runtime_settings_manager.get_runtime_settings().runtime_system_settings.model_dump()
+        == runtime_environment_service.runtime_settings_manager.get_runtime_settings().runtime_system_settings.model_dump(
+            by_alias=True
+        )
     )
     assert tomllib.loads(preference_document_path.read_text(encoding="utf8")) == {
         "revision": 0,
@@ -158,7 +174,9 @@ def test_registered_defaults_keep_manual_and_unloaded_software(tmp_path):
         enabled=True
     )
     runtime_environment_service.runtime_settings_manager.ensure_runtime_document_files()
-    runtime_environment_service.save_environment_preferences(EnvironmentPatch(expected_revision=0, changes={"hover_delay_ms": 300}))
+    runtime_environment_service.save_environment_preferences(
+        EnvironmentPreferencePatch(expected_revision=0, changes={"hover_delay_ms": 300})
+    )
     loaded_preference_values = tomllib.loads(preference_document_path.read_text(encoding="utf8"))
     assert loaded_preference_values["software"] == {
         "editor": {"enabled": False, "path": ""},

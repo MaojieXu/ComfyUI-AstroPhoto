@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import BinaryIO
 
-import numpy as np
+import numpy
 
 from .models import MediaDecodeError
 
@@ -103,7 +103,7 @@ def stream_ser_frame_views(
         ser_frame_layout: Validated source frame layout.
     """
     frame_byte_buffer = bytearray(ser_frame_layout.frame_stride_bytes)
-    source_pixel_array = np.frombuffer(
+    source_pixel_array = numpy.frombuffer(
         frame_byte_buffer,
         dtype="u1" if ser_frame_layout.sample_bit_depth <= 8 else "<u2",
     )
@@ -184,11 +184,11 @@ def write_ser_stream(
             written_frame_count,
             operation_control_callback,
         ):
-            timestamp_tick_values = np.frombuffer(timestamp_chunk_bytes, dtype="<u8")
+            timestamp_tick_values = numpy.frombuffer(timestamp_chunk_bytes, dtype="<u8")
             if (
                 not timestamp_tick_values[0]
                 or int(timestamp_tick_values[0]) < last_timestamp_ticks
-                or np.any(timestamp_tick_values[1:] < timestamp_tick_values[:-1])
+                or numpy.any(timestamp_tick_values[1:] < timestamp_tick_values[:-1])
             ):
                 utc_tick_origin = 0
                 break

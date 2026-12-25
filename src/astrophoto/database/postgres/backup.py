@@ -26,7 +26,7 @@ def _run_postgres_tool(
     postgres_command_parts = [
         resolve_postgres_tools()[postgres_tool_name],
         "-h",
-        database_connection_settings.postgres_runtime_settings.host,
+        database_connection_settings.postgres_runtime_settings.listener_host_address,
         "-p",
         str(database_connection_settings.postgres_listener_port),
         "-U",
@@ -46,7 +46,7 @@ def _run_postgres_tool(
         None,
         additional_environment_map={
             "PGPASSWORD": database_connection_settings.database_login_password,
-            "PGREQUIREAUTH": database_connection_settings.postgres_runtime_settings.auth,
+            "PGREQUIREAUTH": database_connection_settings.postgres_runtime_settings.postgres_authentication_method,
             "PGSSLMODE": "disable",
         },
         is_error_output_captured=True,

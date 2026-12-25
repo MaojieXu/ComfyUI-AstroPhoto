@@ -2,22 +2,22 @@
 
 from typing import BinaryIO
 
-import numpy as np
+import numpy
 from astropy.io import fits
 
 from ...core.config.preferences import RuntimePreviewSettings
 from .pixels import PixelFrameBuffer
 
 
-def _collect_pixel_indices(source_length_pixels: int, target_length_pixels: int) -> np.ndarray:
+def _collect_pixel_indices(source_length_pixels: int, target_length_pixels: int) -> numpy.ndarray:
     """Return centered source indices for one preview sampling axis."""
-    return ((np.arange(target_length_pixels) + 0.5) * (source_length_pixels / target_length_pixels)).astype(np.intp)
+    return ((numpy.arange(target_length_pixels) + 0.5) * (source_length_pixels / target_length_pixels)).astype(numpy.intp)
 
 
 def _collect_preview_pixels(
-    source_pixel_array: np.ndarray,
+    source_pixel_array: numpy.ndarray,
     preview_edge_limit_pixels: int,
-) -> np.ndarray:
+) -> numpy.ndarray:
     """Downsample one image with bounded finite-pixel area averaging.
 
     Args:
@@ -33,8 +33,8 @@ def _collect_preview_pixels(
         raise ValueError("Unsupported primary image")
     image_height_pixels, image_width_pixels = source_pixel_array.shape[-2:]
     if preview_edge_limit_pixels == 0 or preview_edge_limit_pixels >= max(image_height_pixels, image_width_pixels):
-        full_preview_pixels = source_pixel_array.astype(np.float64)
-        return np.moveaxis(full_preview_pixels, 0, -1) if full_preview_pixels.ndim == 3 else full_preview_pixels
+        full_preview_pixels = source_pixel_array.astype(numpy.float64)
+        return numpy.moveaxis(full_preview_pixels, 0, -1) if full_preview_pixels.ndim == 3 else full_preview_pixels
     preview_scale_factor = min(
         1.0,
         preview_edge_limit_pixels / max(image_height_pixels, image_width_pixels),
@@ -56,7 +56,7 @@ def _collect_preview_pixels(
         ...,
         row_sample_indices[:, None],
         column_sample_indices,
-    ].astype(np.float64)
+    ].astype(numpy.float64)
     if sample_vertical_count * sample_horizontal_count > 1:
         sampled_pixel_blocks = sampled_pixel_blocks.reshape(
             *sampled_pixel_blocks.shape[:-2],
@@ -65,27 +65,27 @@ def _collect_preview_pixels(
             output_width_pixels,
             sample_horizontal_count,
         )
-        valid_pixel_mask = np.isfinite(sampled_pixel_blocks)
+        valid_pixel_mask = numpy.isfinite(sampled_pixel_blocks)
         valid_pixel_counts = valid_pixel_mask.sum(axis=(-1, -3))
         finite_value_sum = sampled_pixel_blocks.sum(
             axis=(-1, -3),
             where=valid_pixel_mask,
         )
-        sampled_pixel_blocks = np.divide(
+        sampled_pixel_blocks = numpy.divide(
             finite_value_sum,
             valid_pixel_counts,
-            out=np.full_like(finite_value_sum, np.nan),
+            out=numpy.full_like(finite_value_sum, numpy.nan),
             where=valid_pixel_counts > 0,
         )
     if sampled_pixel_blocks.ndim == 3:
-        return np.moveaxis(sampled_pixel_blocks, 0, -1)
+        return numpy.moveaxis(sampled_pixel_blocks, 0, -1)
     return sampled_pixel_blocks
 
 
 def _stretch_preview_pixels(
-    image_pixel_array: np.ndarray,
+    image_pixel_array: numpy.ndarray,
     runtime_preview_settings: RuntimePreviewSettings,
-) -> np.ndarray:
+) -> numpy.ndarray:
     """Apply a lossy display-only percentile and inverse-hyperbolic stretch.
 
     Args:
@@ -95,11 +95,11 @@ def _stretch_preview_pixels(
     Returns:
         Unsigned eight-bit display pixels.
     """
-    finite_pixel_mask = np.isfinite(image_pixel_array)
+    finite_pixel_mask = numpy.isfinite(image_pixel_array)
     finite_pixel_values = image_pixel_array[finite_pixel_mask]
     if not finite_pixel_values.size:
         raise ValueError("No finite pixels")
-    lower_percentile_value, upper_percentile_value = np.percentile(
+    lower_percentile_value, upper_percentile_value = numpy.percentile(
         finite_pixel_values,
         runtime_preview_settings.preview_intensity_percentiles,
     )
@@ -107,15 +107,15 @@ def _stretch_preview_pixels(
         lower_percentile_value = finite_pixel_values.min()
         upper_percentile_value = finite_pixel_values.max()
     if upper_percentile_value <= lower_percentile_value:
-        return np.zeros(image_pixel_array.shape, dtype=np.uint8)
+        return numpy.zeros(image_pixel_array.shape, dtype=numpy.uint8)
     image_pixel_array[~finite_pixel_mask] = lower_percentile_value
     image_pixel_array -= lower_percentile_value
     image_pixel_array /= upper_percentile_value - lower_percentile_value
-    np.clip(image_pixel_array, 0, 1, out=image_pixel_array)
+    numpy.clip(image_pixel_array, 0, 1, out=image_pixel_array)
     image_pixel_array *= runtime_preview_settings.preview_asinh_stretch_factor
-    np.arcsinh(image_pixel_array, out=image_pixel_array)
-    image_pixel_array *= 255 / np.arcsinh(runtime_preview_settings.preview_asinh_stretch_factor)
-    return np.rint(image_pixel_array).astype(np.uint8)
+    numpy.arcsinh(image_pixel_array, out=image_pixel_array)
+    image_pixel_array *= 255 / numpy.arcsinh(runtime_preview_settings.preview_asinh_stretch_factor)
+    return numpy.rint(image_pixel_array).astype(numpy.uint8)
 
 
 def render_matrix_preview(

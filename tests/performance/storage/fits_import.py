@@ -8,11 +8,14 @@ from functools import partial
 from operator import attrgetter
 from pathlib import Path
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from sqlalchemy import select
-from tests.performance.support.media import create_media, import_inline
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.media import create_isolated_media_environment, run_inline_media_import
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 
 from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
@@ -22,7 +25,9 @@ from astrophoto.services.media import MediaLibraryService
 from .import_profile import assert_import_plan_total
 
 
-def _build_import_variants(benchmark_scenario_context: ScenarioContext) -> list[tuple[str, str, int, int]]:
+def _build_import_variants(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> list[tuple[str, str, int, int]]:
     """Build the FITS import variants required by the active benchmark scale.
 
     Args:
@@ -31,8 +36,10 @@ def _build_import_variants(benchmark_scenario_context: ScenarioContext) -> list[
     Returns:
         Tuples containing display label, media type, conversion workers and checkpoint window.
     """
-    benchmark_scale_parameters: dict[str, object] = benchmark_scenario_context.scale_parameters
-    if benchmark_scenario_context.mode == "trace":
+    benchmark_scale_parameters: dict[str, object] = (
+        benchmark_scenario_context.scale_parameter_mapping
+    )
+    if benchmark_scenario_context.execution_mode_name == "trace":
         return [
             (
                 "image-parallel",
@@ -73,7 +80,7 @@ def _build_import_variants(benchmark_scenario_context: ScenarioContext) -> list[
             int(benchmark_scale_parameters["checkpoint"]),
         ),
     ]
-    if benchmark_scenario_context.scale != "large":
+    if benchmark_scenario_context.selected_scale_name != "large":
         for checkpoint_window_count in benchmark_scale_parameters["checkpoints"]:
             if int(checkpoint_window_count) != int(benchmark_scale_parameters["checkpoint"]):
                 import_variant_specs.append(
@@ -110,10 +117,10 @@ def _write_fits_datasets(
     source_dataset_directory.mkdir(parents=True)
     dataset_source_paths: list[Path] = []
     expected_frame_values: dict[str, int] = {}
-    pixel_random_generator = np.random.default_rng(random_seed_value)
+    pixel_random_generator = numpy.random.default_rng(random_seed_value)
     for frame_source_index in range(total_frame_count):
         frame_pixel_value = int(pixel_random_generator.integers(0, 60_000))
-        source_frame_pixels = np.full((image_height_pixels, image_width_pixels), frame_pixel_value, dtype=np.uint16)
+        source_frame_pixels = numpy.full((image_height_pixels, image_width_pixels), frame_pixel_value, dtype=numpy.uint16)
         frame_source_path = source_dataset_directory / f"frame_{frame_source_index:05d}.fits"
         fits.writeto(
             frame_source_path,
@@ -224,18 +231,22 @@ def _assert_fits_import_products(
         with fits.open(managed_file_path, memmap=False) as fits_hdu_list:
             assert len(fits_hdu_list) == 1
             assert "OBJECT" not in fits_hdu_list[0].header
-            assert fits_hdu_list[0].data.dtype == np.uint16
+            assert fits_hdu_list[0].data.dtype == numpy.uint16
             assert fits_hdu_list[0].data.shape == (image_height_pixels, image_width_pixels)
-            assert np.all(fits_hdu_list[0].data == expected_frame_values[managed_file_original_name]), managed_file_original_name
+            assert numpy.all(fits_hdu_list[0].data == expected_frame_values[managed_file_original_name]), managed_file_original_name
 
 
-def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> None:
+def run_fits_import_benchmark(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Run the detailed FITS import benchmark across serial, parallel and window cases.
 
     Args:
         benchmark_scenario_context: Scenario context providing scale, mode and trial metrics.
     """
-    benchmark_scale_parameters: dict[str, object] = benchmark_scenario_context.scale_parameters
+    benchmark_scale_parameters: dict[str, object] = (
+        benchmark_scenario_context.scale_parameter_mapping
+    )
     total_frame_count = int(benchmark_scale_parameters["count"])
     image_width_pixels = int(benchmark_scale_parameters["width"])
     image_height_pixels = int(benchmark_scale_parameters["height"])
@@ -251,7 +262,7 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
             total_frame_count,
             image_width_pixels,
             image_height_pixels,
-            benchmark_scenario_context.seed,
+            benchmark_scenario_context.random_generation_seed,
         )
         source_file_stats_by_name = {
             dataset_source_path.name: (
@@ -267,22 +278,27 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
             conversion_worker_count,
             checkpoint_window_count,
         ) in _build_import_variants(benchmark_scenario_context):
-            for trial_round_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                is_warmup_round = trial_round_index < benchmark_scenario_context.warmup
+            for trial_round_index in range(
+                benchmark_scenario_context.warmup_trial_count
+                + benchmark_scenario_context.formal_trial_count
+            ):
+                is_warmup_round = (
+                    trial_round_index < benchmark_scenario_context.warmup_trial_count
+                )
                 with tempfile.TemporaryDirectory(
                     prefix="fits-bench-run-",
                     dir=benchmark_artifact_root,
                 ) as run_temporary_directory:
                     run_root_path = Path(run_temporary_directory)
-                    isolated_benchmark_media = create_media(
+                    isolated_benchmark_media = create_isolated_media_environment(
                         run_root_path,
-                        workers=conversion_worker_count,
-                        checkpoint=checkpoint_window_count,
+                        conversion_worker_count=conversion_worker_count,
+                        import_checkpoint_file_count=checkpoint_window_count,
                     )
-                    benchmark_database_manager = isolated_benchmark_media.database
-                    media_runtime_service = isolated_benchmark_media.runtime
-                    benchmark_storage_root = isolated_benchmark_media.storage_root
-                    benchmark_measurement_trial = benchmark_scenario_context.trial(
+                    benchmark_database_manager = isolated_benchmark_media.benchmark_database_manager
+                    media_runtime_service = isolated_benchmark_media.media_runtime_service
+                    benchmark_storage_root = isolated_benchmark_media.benchmark_storage_root
+                    benchmark_measurement_trial = benchmark_scenario_context.create_trial_context(
                         variant_display_label,
                         trial_round_index,
                         is_declared_trial_warmup=is_warmup_round,
@@ -328,19 +344,21 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
                             Returns:
                                 The completed import receipt returned by the inline import helper.
                             """
-                            measurement_span_profiler = benchmark_measurement_trial.profiler
+                            measurement_span_profiler = benchmark_measurement_trial.benchmark_profiler_engine
                             scenario_span_scope = (
-                                measurement_span_profiler.span("scenario.total", declared_span_category="scenario")
+                                measurement_span_profiler.record_profile_span(
+                                    "scenario.total", declared_span_category="scenario"
+                                )
                                 if measurement_span_profiler is not None
                                 else nullcontext()
                             )
                             with scenario_span_scope:
-                                _, import_completion_receipt, _ = import_inline(
+                                _, import_completion_receipt, _ = run_inline_media_import(
                                     isolated_benchmark_media,
                                     import_media_request,
                                     f"bench-{variant_display_label}-{trial_round_index}",
                                     measured_phase_metrics,
-                                    validate_plan=partial(
+                                    validate_import_plan_callback=partial(
                                         assert_import_plan_total,
                                         expected_plan_total=total_frame_count,
                                     ),
@@ -367,20 +385,20 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
                                 media_runtime_service: Media runtime resolving managed file paths.
                                 benchmark_storage_root: Managed storage root inspected for FITS products.
                             """
-                            assert import_completion_receipt.status == "completed", str(import_completion_receipt)[:800]
-                            assert import_completion_receipt.failed_count == 0
-                            assert import_completion_receipt.remaining_count == 0
-                            assert import_completion_receipt.created_count == (total_frame_count if import_media_type == "image" else 1)
+                            assert import_completion_receipt.operation_status_kind == "completed", str(import_completion_receipt)[:800]
+                            assert import_completion_receipt.failed_unit_count == 0
+                            assert import_completion_receipt.remaining_unit_count == 0
+                            assert import_completion_receipt.created_asset_count == (total_frame_count if import_media_type == "image" else 1)
                             if import_media_type == "sequence":
-                                assert import_completion_receipt.created[0].file_count == total_frame_count
+                                assert import_completion_receipt.created_unit_results[0].asset_file_count == total_frame_count
                                 assert (
                                     media_runtime_service.asset_record_service.read_asset_detail(
-                                        import_completion_receipt.created[0].asset_id
-                                    ).file_count
+                                        import_completion_receipt.created_unit_results[0].created_asset_identifier
+                                    ).asset_file_count
                                     == total_frame_count
                                 )
                             else:
-                                assert all(created_asset_entry.file_count == 1 for created_asset_entry in import_completion_receipt.created)
+                                assert all(created_asset_entry.asset_file_count == 1 for created_asset_entry in import_completion_receipt.created_unit_results)
                             _assert_fits_import_products(
                                 benchmark_database_manager,
                                 media_runtime_service,
@@ -399,7 +417,7 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
                             }
                             assert current_file_stats_by_name == source_file_stats_by_name, "Source files changed during import"
 
-                        benchmark_measurement_trial.measure(
+                        benchmark_measurement_trial.measure_operation_call(
                             run_fits_import_round,
                             validate_record_value_callback=validate_import_receipt,
                             declared_check_record=(
@@ -412,16 +430,16 @@ def run_fits_import_benchmark(benchmark_scenario_context: ScenarioContext) -> No
 
 
 STORAGE_BENCHMARK_SCENARIOS = (
-    Scenario(
-        id="storage.fits_import",
-        layer="storage",
-        business="media_import",
-        title="FITS import: V01-V12",
-        description="Independent image versus sequence, serial/parallel conversion, checkpoint windows and detailed SQL/file/wait profiling.",
-        owner="tests/performance/storage",
-        entry="tests/performance/storage/fits_import.py",
-        runner=run_fits_import_benchmark,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="storage.fits_import",
+        scenario_layer_name="storage",
+        business_domain_name="media_import",
+        scenario_display_title="FITS import: V01-V12",
+        scenario_description_text="Independent image versus sequence, serial/parallel conversion, checkpoint windows and detailed SQL/file/wait profiling.",
+        scenario_owner_name="tests/performance/storage",
+        scenario_entry_file_path="tests/performance/storage/fits_import.py",
+        scenario_runner_callback=run_fits_import_benchmark,
+        scale_definitions_by_name={
             "smoke": {
                 "count": 3,
                 "width": 512,
@@ -455,6 +473,6 @@ STORAGE_BENCHMARK_SCENARIOS = (
                 "checkpoints": [64],
             },
         },
-        tags=("v01-v12", "fits", "import", "sql", "files", "threads"),
+        search_tag_names=("v01-v12", "fits", "import", "sql", "files", "threads"),
     ),
 )

@@ -25,6 +25,7 @@ HTTP_STATUS_BY_ERROR_CODE = {
     ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH: 503,
     ApplicationErrorCode.DATABASE_TARGET_EXISTS: 409,
 }
+WINDOWS_DISK_FULL_ERROR_CODE = 112
 
 
 def map_error_to_http_status(application_error_code: ApplicationErrorCode) -> int:
@@ -39,7 +40,7 @@ def build_internal_error(failure_observation_stage: str = "dispatch_handler") ->
     """Build an internal failure with non-public diagnostic evidence."""
     return AstroPhotoError(
         ApplicationErrorCode.INTERNAL_ERROR,
-        diagnostic=OperationFailureEvidence(failure_observation_stage, "handler_exception"),
+        failure_diagnostic_evidence=OperationFailureEvidence(failure_observation_stage, "handler_exception"),
     )
 
 
@@ -55,11 +56,12 @@ def classify_request_failure(operation_failure_error: Exception) -> AstroPhotoEr
     if isinstance(operation_failure_error, AstroPhotoError):
         return operation_failure_error
     if isinstance(operation_failure_error, OSError) and (
-        operation_failure_error.errno == errno.ENOSPC or getattr(operation_failure_error, "winerror", None) == 112
+        operation_failure_error.errno == errno.ENOSPC
+        or getattr(operation_failure_error, "winerror", None) == WINDOWS_DISK_FULL_ERROR_CODE
     ):
         return AstroPhotoError(
             ApplicationErrorCode.INSUFFICIENT_DISK_SPACE,
-            diagnostic=OperationFailureEvidence("write_file", "insufficient_disk_space"),
+            failure_diagnostic_evidence=OperationFailureEvidence("write_file", "insufficient_disk_space"),
         )
     return build_internal_error()
 
@@ -85,12 +87,14 @@ def build_error_response(
         JSON response containing only filtered public failure information.
     """
     response_status_code = (
-        http_client_error.status if http_client_error is not None else map_error_to_http_status(operation_failure_error.code)
+        http_client_error.status
+        if http_client_error is not None
+        else map_error_to_http_status(operation_failure_error.application_error_code)
     )
     public_error_payload = build_public_error(operation_failure_error, allowed_public_fields)
     error_response_headers = {"Cache-Control": "no-store", "X-Request-ID": request_correlation_id}
     if is_native_route:
-        error_response_headers["X-AstroPhoto-Error-Code"] = operation_failure_error.code.value
+        error_response_headers["X-AstroPhoto-Error-Code"] = operation_failure_error.application_error_code.value
         for header_key_name, header_suffix_text in (("stage", "Stage"), ("reason_code", "Reason")):
             public_header_value = public_error_payload.get(header_key_name)
             if isinstance(public_header_value, str):

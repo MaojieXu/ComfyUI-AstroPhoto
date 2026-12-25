@@ -5,18 +5,18 @@ from typing import TYPE_CHECKING, cast
 
 from pydantic import TypeAdapter
 
-from ...schemas.schema_models import InputModel
 from ...schemas.node_preview import (
-    CompareParameters,
-    ComparePreview,
-    CropPreview,
-    FullPreview,
-    InspectPreview,
-    NodeResultReference,
-    PreviewResult,
-    RefreshPreview,
+    ComparisonPreviewRequest,
+    CroppedPreviewRequest,
+    FullPreviewRequest,
+    ParameterComparisonRequest,
+    PreviewRenderResult,
+    PublishedResultReference,
+    RefreshPreviewRequest,
+    TiledPreviewRequest,
 )
-from ...schemas.workflow import Result
+from ...schemas.schema_models import ProtocolInputModel
+from ...schemas.workflow import WorkflowCallResult
 from ...services.nodes.preview.observation import render_published_preview
 from ...services.nodes.preview.trials import InvalidVariantParameterError, compare_node_parameters
 from ...services.nodes.results import PublishedNodeReference
@@ -28,13 +28,13 @@ if TYPE_CHECKING:
 
 OPERATION_CATEGORY_NAME = "node_preview"
 OPERATION_DESCRIPTION_TEXT = "View cached node images or explicitly request a ComfyUI preview. Find node IDs in workflow."
-_NODE_RESULT_REFERENCE_ADAPTER = TypeAdapter(list[NodeResultReference])
+_NODE_RESULT_REFERENCE_ADAPTER = TypeAdapter(list[PublishedResultReference])
 COMPARISON_STALE_MESSAGES = frozenset({"Preview changed", "Software changed", "Program or output changed"})
 
 
 def build_domain_operations(
     application_runtime_owner: "AstroPhotoApplication[LibraryServiceRegistry]",
-) -> list[PublicOperationDefinition[InputModel]]:
+) -> list[PublicOperationDefinition[ProtocolInputModel]]:
     """Declare node preview operations bound to the live workflow bridge.
 
     Args:
@@ -56,8 +56,8 @@ def build_domain_operations(
 
     def dispatch_preview_request(
         public_operation_name: str,
-        validated_operation_input: InputModel,
-    ) -> Result | PreviewResult | ToolImageResponse:
+        validated_operation_input: ProtocolInputModel,
+    ) -> WorkflowCallResult | PreviewRenderResult | ToolImageResponse:
         """Dispatch a bound preview request and report unavailable cache state.
 
         Args:
@@ -68,62 +68,69 @@ def build_domain_operations(
             Preview result or a PNG image response with public metadata.
         """
         if not application_runtime_owner.is_cache_available:
-            return PreviewResult(ok=False, error="CACHE_UNAVAILABLE")
-        public_preview_input = cast(RefreshPreview | ComparePreview, validated_operation_input)
+            return PreviewRenderResult(is_call_successful=False, failure_message_text="CACHE_UNAVAILABLE")
+        public_preview_input = cast(RefreshPreviewRequest | ComparisonPreviewRequest, validated_operation_input)
         lookup_preview_request = validated_operation_input
-        if isinstance(validated_operation_input, CompareParameters):
-            lookup_preview_request = FullPreview(**validated_operation_input.model_dump(exclude={"variants", "search"}))
+        if isinstance(validated_operation_input, ParameterComparisonRequest):
+            lookup_preview_request = FullPreviewRequest(
+                **validated_operation_input.model_dump(
+                    by_alias=True,
+                    exclude={"parameter_variant_changes", "parameter_search_options"},
+                )
+            )
             public_operation_name = "get_preview"
         resolved_workflow_result = workflow_router_service.dispatch_workflow_request(
             public_operation_name,
             lookup_preview_request,
         )
-        if not resolved_workflow_result.ok or public_operation_name == "refresh_preview":
-            return PreviewResult(
-                ok=resolved_workflow_result.ok,
-                data=resolved_workflow_result.data,
-                error=resolved_workflow_result.error,
+        if not resolved_workflow_result.is_call_successful or public_operation_name == "refresh_preview":
+            return PreviewRenderResult(
+                is_call_successful=resolved_workflow_result.is_call_successful,
+                result_payload_mapping=resolved_workflow_result.result_payload_mapping,
+                failure_message_text=resolved_workflow_result.failure_message_text,
             )
-        resolved_node_sources = _NODE_RESULT_REFERENCE_ADAPTER.validate_python(resolved_workflow_result.data.get("sources"))
+        resolved_node_sources = _NODE_RESULT_REFERENCE_ADAPTER.validate_python(
+            resolved_workflow_result.result_payload_mapping.get("sources")
+        )
         expected_preview_targets = (
-            (public_preview_input.before, public_preview_input.after)
-            if isinstance(public_preview_input, ComparePreview)
+            (public_preview_input.before_target_selector, public_preview_input.after_target_selector)
+            if isinstance(public_preview_input, ComparisonPreviewRequest)
             else (public_preview_input,)
         )
         if (
             len(resolved_node_sources) != len(expected_preview_targets)
-            or len({resolved_node_source.canvas_id for resolved_node_source in resolved_node_sources}) != 1
+            or len({resolved_node_source.target_canvas_identifier for resolved_node_source in resolved_node_sources}) != 1
         ):
-            return PreviewResult(ok=False, error="PREVIEW_UNAVAILABLE")
+            return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_UNAVAILABLE")
         if any(
-            resolved_node_source.node_id != str(expected_preview_target.node_id)
+            resolved_node_source.canvas_node_identifier != str(expected_preview_target.target_node_identifier)
             or (
-                expected_preview_target.port is not None
-                and resolved_node_source.port
+                expected_preview_target.target_output_port_name is not None
+                and resolved_node_source.target_output_port_name
                 not in (
-                    expected_preview_target.port,
-                    f"{expected_preview_target.port}.{expected_preview_target.frame}",
+                    expected_preview_target.target_output_port_name,
+                    f"{expected_preview_target.target_output_port_name}.{expected_preview_target.target_output_frame_index}",
                 )
             )
             or (
-                expected_preview_target.expected_generation is not None
-                and resolved_node_source.generation != expected_preview_target.expected_generation
+                expected_preview_target.expected_result_generation is not None
+                and resolved_node_source.result_generation_identifier != expected_preview_target.expected_result_generation
             )
             for resolved_node_source, expected_preview_target in zip(resolved_node_sources, expected_preview_targets, strict=True)
         ):
-            return PreviewResult(ok=False, error="PREVIEW_STALE")
+            return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_STALE")
         published_node_references = [
             PublishedNodeReference(
-                resolved_node_source.canvas_id,
-                resolved_node_source.node_id,
-                resolved_node_source.generation,
-                resolved_node_source.port,
+                resolved_node_source.target_canvas_identifier,
+                resolved_node_source.canvas_node_identifier,
+                resolved_node_source.result_generation_identifier,
+                resolved_node_source.target_output_port_name,
             )
             for resolved_node_source in resolved_node_sources
         ]
-        display_preview_input = cast(FullPreview | ComparePreview, validated_operation_input)
+        display_preview_input = cast(FullPreviewRequest | ComparisonPreviewRequest, validated_operation_input)
         try:
-            if isinstance(validated_operation_input, CompareParameters):
+            if isinstance(validated_operation_input, ParameterComparisonRequest):
                 try:
                     encoded_preview_png, preview_comparison_metadata = compare_node_parameters(
                         application_runtime_owner.canvas_result_cache.node_result_store,
@@ -134,23 +141,25 @@ def build_domain_operations(
                     )
                 except RuntimeError as comparison_runtime_error:
                     if str(comparison_runtime_error) in COMPARISON_STALE_MESSAGES:
-                        return PreviewResult(ok=False, error="PREVIEW_STALE")
+                        return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_STALE")
                     raise
                 latest_workflow_result = workflow_router_service.dispatch_workflow_request(
                     public_operation_name,
                     lookup_preview_request,
                 )
-                if not latest_workflow_result.ok or latest_workflow_result.data.get("sources") != resolved_workflow_result.data.get(
-                    "sources"
+                if (
+                    not latest_workflow_result.is_call_successful
+                    or latest_workflow_result.result_payload_mapping.get("sources")
+                    != resolved_workflow_result.result_payload_mapping.get("sources")
                 ):
-                    return PreviewResult(ok=False, error="PREVIEW_STALE")
+                    return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_STALE")
                 return ToolImageResponse(
                     encoded_preview_png,
-                    PreviewResult(
-                        ok=True,
-                        data=preview_comparison_metadata,
-                        stretch=validated_operation_input.stretch,
-                        stretch_scope=validated_operation_input.stretch_scope,
+                    PreviewRenderResult(
+                        is_call_successful=True,
+                        result_payload_mapping=preview_comparison_metadata,
+                        applied_stretch_mode=validated_operation_input.stretch_correction_mode,
+                        applied_stretch_scope=validated_operation_input.stretch_pairing_scope,
                     ),
                 )
             encoded_preview_png, rendered_preview_images = render_published_preview(
@@ -159,16 +168,16 @@ def build_domain_operations(
                 display_preview_input,
             )
         except InvalidVariantParameterError as invalid_parameter_error:
-            return PreviewResult(
-                ok=False,
-                error="INVALID_PARAMETER",
-                data={
+            return PreviewRenderResult(
+                is_call_successful=False,
+                failure_message_text="INVALID_PARAMETER",
+                result_payload_mapping={
                     "variant": invalid_parameter_error.variant_ordinal_index,
                     "field": invalid_parameter_error.invalid_parameter_identifier,
                 },
             )
         except (KeyError, OSError, RuntimeError):
-            return PreviewResult(ok=False, error="PREVIEW_UNAVAILABLE")
+            return PreviewRenderResult(is_call_successful=False, failure_message_text="PREVIEW_UNAVAILABLE")
         except ValueError as preview_value_error:
             preview_error_code = str(preview_value_error)
             if preview_error_code not in (
@@ -176,15 +185,19 @@ def build_domain_operations(
                 "PREVIEW_CHANNEL_MISMATCH",
             ):
                 preview_error_code = "PREVIEW_UNSUPPORTED"
-            return PreviewResult(ok=False, error=preview_error_code)
+            return PreviewRenderResult(is_call_successful=False, failure_message_text=preview_error_code)
         return ToolImageResponse(
             encoded_preview_png,
-            PreviewResult(
-                ok=True,
-                images=rendered_preview_images,
-                stretch=display_preview_input.stretch,
-                stretch_scope=display_preview_input.stretch_scope,
-                scale=(display_preview_input.scale if isinstance(display_preview_input, (ComparePreview, CropPreview)) else None),
+            PreviewRenderResult(
+                is_call_successful=True,
+                rendered_preview_images=rendered_preview_images,
+                applied_stretch_mode=display_preview_input.stretch_correction_mode,
+                applied_stretch_scope=display_preview_input.stretch_pairing_scope,
+                applied_scale_mode=(
+                    display_preview_input.pixel_scale_mode
+                    if isinstance(display_preview_input, (ComparisonPreviewRequest, CroppedPreviewRequest))
+                    else None
+                ),
             ),
         )
 
@@ -193,7 +206,7 @@ def build_domain_operations(
             public_operation_name=public_operation_name,
             operation_category_name=OPERATION_CATEGORY_NAME,
             operation_input_model=operation_input_model,
-            operation_output_model=PreviewResult,
+            operation_output_model=PreviewRenderResult,
             operation_execution_callback=partial(
                 dispatch_preview_request,
                 public_operation_name,
@@ -202,32 +215,34 @@ def build_domain_operations(
             is_read_only=public_operation_name != "refresh_preview",
             operation_visibility_predicate=is_operation_available,
             operation_allowed_predicate=is_operation_available,
-            raw_protocol_fields=(frozenset({"after"}) if operation_input_model is ComparePreview else frozenset()),
+            raw_protocol_fields=(
+                frozenset({"after"}) if operation_input_model is ComparisonPreviewRequest else frozenset()
+            ),
         )
         for public_operation_name, operation_input_model, operation_description_text in (
             (
                 "get_preview",
-                FullPreview,
+                FullPreviewRequest,
                 "View a cached output as a full PNG. Use the returned generation to pin subsequent views.",
             ),
             (
                 "crop_preview",
-                CropPreview,
+                CroppedPreviewRequest,
                 "View a rectangular region. Center is normalized from the top left. Native preserves cache pixels.",
             ),
             (
                 "inspect_preview",
-                InspectPreview,
+                TiledPreviewRequest,
                 "Inspect center and corners or a 3×3 grid from the same cached output.",
             ),
             (
                 "compare_preview",
-                ComparePreview,
+                ComparisonPreviewRequest,
                 "Compare cached outputs side by side. Matched uses the same field and display scale.",
             ),
             (
                 "refresh_preview",
-                RefreshPreview,
+                RefreshPreviewRequest,
                 "Explicitly request a preview on the active tab. Poll read operations while it runs.",
             ),
         )
@@ -237,8 +252,8 @@ def build_domain_operations(
             PublicOperationDefinition(
                 public_operation_name="compare_parameters",
                 operation_category_name=OPERATION_CATEGORY_NAME,
-                operation_input_model=CompareParameters,
-                operation_output_model=PreviewResult,
+                operation_input_model=ParameterComparisonRequest,
+                operation_output_model=PreviewRenderResult,
                 operation_execution_callback=partial(
                     dispatch_preview_request,
                     "compare_parameters",

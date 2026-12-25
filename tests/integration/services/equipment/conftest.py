@@ -5,8 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 from astrophoto.database.models import EquipmentProfileRecord
-from astrophoto.schemas.equipment import EquipmentCreate
-from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
+from astrophoto.schemas.equipment import EquipmentProfileCreateInput
+from astrophoto.schemas.equipment_setup import (
+    EquipmentSetupCreateInput,
+    EquipmentSetupPatchInput,
+)
 from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokenCodec
@@ -67,7 +70,7 @@ def primary_camera_profile(equipment_profile_service, committed_change_scopes):
         Committed camera profile detail used by dependent fixtures.
     """
     created_equipment_profile = equipment_profile_service.create_equipment_profile(
-        EquipmentCreate(
+        EquipmentProfileCreateInput(
             name="Main",
             product_name="ASI2600",
             equipment_type="camera",
@@ -107,18 +110,18 @@ def create_attached_setup(equipment_setup_service, committed_change_scopes):
             Numeric identifier of the committed setup profile.
         """
         created_setup_profile = equipment_setup_service.create_setup_profile(
-            SetupCreate(name=display_profile_name, camera_id=camera_resource_id)
+            EquipmentSetupCreateInput(name=display_profile_name, camera_id=camera_resource_id)
         ).confirmed_write_result
         if requested_profile_status == "inactive":
             equipment_setup_service.update_setup_profile(
-                created_setup_profile.id,
-                SetupPatch(
-                    expected_version=created_setup_profile.row_version,
+                created_setup_profile.equipment_profile_identifier,
+                EquipmentSetupPatchInput(
+                    expected_version=created_setup_profile.profile_row_version,
                     status=requested_profile_status,
                 ),
             )
         committed_change_scopes.clear()
-        return created_setup_profile.id
+        return created_setup_profile.equipment_profile_identifier
 
     return attach_setup_profile
 
@@ -147,16 +150,16 @@ def setup_creation_input(equipment_profile_service, primary_camera_profile, comm
             Numeric identifier of the committed equipment profile.
         """
         return equipment_profile_service.create_equipment_profile(
-            EquipmentCreate(
+            EquipmentProfileCreateInput(
                 equipment_type=created_equipment_type,
                 name=profile_display_name,
                 product_name=profile_display_name,
             )
-        ).confirmed_write_result.id
+        ).confirmed_write_result.equipment_profile_identifier
 
-    setup_profile_input = SetupCreate(
+    setup_profile_input = EquipmentSetupCreateInput(
         name="Night",
-        camera_id=primary_camera_profile.id,
+        camera_id=primary_camera_profile.equipment_profile_identifier,
         primary_optics_id=create_member_profile("primary_optics", "FRA500"),
         optical_accessory_ids=[
             create_member_profile("optical_accessory", "A"),

@@ -22,54 +22,54 @@ from astrophoto.services.media.runner import MediaOperationControlState
 from astrophoto.storage.library.layout import LibraryStorageLayout
 from astrophoto.storage.media import ManagedMediaPaths
 
-from .runtime import InlineRunner
+from .runtime import InlineMediaOperationRunner
 
 
 @dataclass(slots=True)
-class IsolatedMedia:
+class IsolatedMediaEnvironment:
     """Hold one isolated media benchmark runtime and its owned resources."""
 
-    database: BenchmarkDatabaseManager
-    runtime: MediaLibraryService
-    runner: InlineRunner
-    storage_root: Path
+    benchmark_database_manager: BenchmarkDatabaseManager
+    media_runtime_service: MediaLibraryService
+    inline_media_runner: InlineMediaOperationRunner
+    benchmark_storage_root: Path
 
-    def close(self) -> None:
+    def close_isolated_environment(self) -> None:
         """Close the isolated benchmark database."""
-        self.database.close_benchmark_database()
+        self.benchmark_database_manager.close_benchmark_database()
 
 
-def create_media(
-    root: Path,
+def create_isolated_media_environment(
+    temporary_root_path: Path,
     *,
-    workers: int = 4,
-    checkpoint: int = 64,
-    instance_id: str = "bench",
-    on_change: Callable[[DatabaseChangeScope], None] | None = None,
-) -> IsolatedMedia:
+    conversion_worker_count: int = 4,
+    import_checkpoint_file_count: int = 64,
+    library_instance_identifier: str = "bench",
+    database_change_callback: Callable[[DatabaseChangeScope], None] | None = None,
+) -> IsolatedMediaEnvironment:
     """Prepare media fixtures in a private benchmark library.
 
     Args:
-        root: Root directory hosting the temporary benchmark library.
-        workers: Number of media conversion workers enabled for the runtime.
-        checkpoint: Import checkpoint frequency in files.
-        instance_id: Stable library instance identifier assigned to the fixture.
-        on_change: Optional callback receiving database change notifications.
+        temporary_root_path: Root directory hosting the temporary benchmark library.
+        conversion_worker_count: Number of media conversion workers enabled for the runtime.
+        import_checkpoint_file_count: Import checkpoint frequency in files.
+        library_instance_identifier: Stable library instance identifier assigned to the fixture.
+        database_change_callback: Optional callback receiving database change notifications.
     """
-    root.mkdir(parents=True, exist_ok=True)
+    temporary_root_path.mkdir(parents=True, exist_ok=True)
     benchmark_database_manager = BenchmarkDatabaseManager(
-        database_change_listener=on_change
+        database_change_listener=database_change_callback
     )
-    benchmark_storage_root = root / ".astrophoto"
+    benchmark_storage_root = temporary_root_path / ".astrophoto"
     benchmark_storage_root.mkdir()
     managed_media_paths = ManagedMediaPaths(
         LibraryStorageLayout(benchmark_storage_root)
     )
     runtime_media_settings = RuntimeMediaSettings(
-        conversion_workers=workers,
-        import_checkpoint_files=checkpoint,
+        conversion_workers=conversion_worker_count,
+        import_checkpoint_files=import_checkpoint_file_count,
     )
-    inline_media_runner = InlineRunner(
+    inline_media_runner = InlineMediaOperationRunner(
         benchmark_database_manager,
         runtime_media_settings,
     )
@@ -77,7 +77,7 @@ def create_media(
         database_transaction_manager=benchmark_database_manager,
         asset_record_service=AssetLibraryService(
             benchmark_database_manager,
-            AssetTokenManager("bench", instance_id),
+            AssetTokenManager("bench", library_instance_identifier),
             managed_media_paths,
         ),
         managed_media_paths=managed_media_paths,
@@ -85,7 +85,7 @@ def create_media(
         media_runtime_settings=runtime_media_settings,
         application_runtime_id="bench",
     )
-    return IsolatedMedia(
+    return IsolatedMediaEnvironment(
         benchmark_database_manager,
         media_library_service,
         inline_media_runner,
@@ -93,36 +93,38 @@ def create_media(
     )
 
 
-def import_inline(
-    media: IsolatedMedia,
-    request: MediaImportInput,
-    idempotency_key: str,
-    phases: dict[str, float] | None = None,
+def run_inline_media_import(
+    isolated_media_environment: IsolatedMediaEnvironment,
+    media_import_request: MediaImportInput,
+    import_idempotency_key: str,
+    phase_timing_metrics: dict[str, float] | None = None,
     *,
-    validate_plan=lambda preview_plan_result: None,
+    validate_import_plan_callback=lambda preview_plan_result: None,
 ):
     """Run the real preview, commit, inline worker and receipt path with phase timings.
 
     Args:
-        media: Isolated media runtime receiving the import.
-        request: Validated media import input.
-        idempotency_key: Stable idempotency key accepted by commit.
-        phases: Optional mapping receiving phase durations in milliseconds.
-        validate_plan: Optional callback inspecting the generated preview plan.
+        isolated_media_environment: Isolated media runtime receiving the import.
+        media_import_request: Validated media import input.
+        import_idempotency_key: Stable idempotency key accepted by commit.
+        phase_timing_metrics: Optional mapping receiving phase durations in milliseconds.
+        validate_import_plan_callback: Optional callback inspecting the generated preview plan.
     """
-    recorded_phase_timings = phases if phases is not None else {}
+    recorded_phase_timings = phase_timing_metrics if phase_timing_metrics is not None else {}
     import_started_timestamp = time.perf_counter()
-    import_preview_plan = build_import_preview(media.runtime, request)
+    import_preview_plan = build_import_preview(
+        isolated_media_environment.media_runtime_service, media_import_request
+    )
     preview_completion_timestamp = time.perf_counter()
     recorded_phase_timings["preview_ms"] = round(
         (preview_completion_timestamp - import_started_timestamp) * 1000,
         6,
     )
-    validate_plan(import_preview_plan)
+    validate_import_plan_callback(import_preview_plan)
     accepted_operation_record = commit_import_plan(
-        media.runtime,
-        import_preview_plan.preview_id,
-        idempotency_key,
+        isolated_media_environment.media_runtime_service,
+        import_preview_plan.import_preview_identifier,
+        import_idempotency_key,
     )
     submission_completion_timestamp = time.perf_counter()
     recorded_phase_timings["submit_ms"] = round(
@@ -133,7 +135,9 @@ def import_inline(
         * 1000,
         6,
     )
-    queued_import_job = media.runner.jobs[accepted_operation_record.operation_id]
+    queued_import_job = isolated_media_environment.inline_media_runner.queued_media_operations[
+        accepted_operation_record.media_operation_identifier
+    ]
     execution_start_timestamp = time.perf_counter()
     recorded_phase_timings["runner_handoff_ms"] = round(
         (
@@ -154,9 +158,9 @@ def import_inline(
         6,
     )
     import_operation_receipt = read_import_receipt(
-        media.runtime,
-        accepted_operation_record.operation_id,
-        maximum_item_count=media.runtime.media_runtime_settings.max_plan_items,
+        isolated_media_environment.media_runtime_service,
+        accepted_operation_record.media_operation_identifier,
+        maximum_item_count=isolated_media_environment.media_runtime_service.media_runtime_settings.max_plan_items,
     )
     receipt_completion_timestamp = time.perf_counter()
     recorded_phase_timings["receipt_ms"] = round(
@@ -174,5 +178,5 @@ def import_inline(
     return (
         import_preview_plan,
         import_operation_receipt,
-        accepted_operation_record.operation_id,
+        accepted_operation_record.media_operation_identifier,
     )

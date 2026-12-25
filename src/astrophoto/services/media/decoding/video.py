@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import av
-import numpy as np
+import numpy
 
 from .models import (
     MediaConversionResult,
@@ -202,7 +202,7 @@ def _decode_video_frames(
         operation_control_callback()
         if _inspect_video_layout(decoded_video_frame, 0) != ser_frame_layout:
             raise MediaDecodeError("video_frame_changed")
-        source_pixel_array = np.ascontiguousarray(decoded_video_frame.to_ndarray(format=pixel_export_format))
+        source_pixel_array = numpy.ascontiguousarray(decoded_video_frame.to_ndarray(format=pixel_export_format))
         yield memoryview(source_pixel_array).cast("B")
 
 

@@ -3,10 +3,10 @@
 from collections.abc import Callable
 from math import ceil, sqrt
 
-import numpy as np
+import numpy
 from PIL import Image, ImageDraw, ImageFont
 
-from ....schemas.node_preview import CompareParameters
+from ....schemas.node_preview import ParameterComparisonRequest
 from ...software import SoftwareRegistryService
 from ..results import ImageParameterTrialRecord, NodeResultStore, PublishedNodeReference
 from .display import (
@@ -53,20 +53,27 @@ def _validate_parameter_variants(
         Complete validated parameter maps in requested order.
     """
     registered_parameters_by_identifier = {
-        registered_node_parameter.id: registered_node_parameter
-        for registered_node_parameter in image_trial_record.node_entry_registration.node.parameters
+        registered_node_parameter.declared_parameter_identifier: registered_node_parameter
+        for registered_node_parameter in image_trial_record.node_entry_registration.declared_node_definition.declared_parameter_descriptors
     }
     validated_parameter_variants = []
     for variant_ordinal_index, requested_parameter_patch in enumerate(requested_parameter_changes, 1):
         for requested_parameter_identifier, requested_parameter_value in requested_parameter_patch.items():
             declared_node_parameter = registered_parameters_by_identifier.get(requested_parameter_identifier)
             if declared_node_parameter is None or not (
-                type(requested_parameter_value) is type(declared_node_parameter.default)
-                or (type(declared_node_parameter.default) is float and type(requested_parameter_value) is int)
+                type(requested_parameter_value) is type(declared_node_parameter.default_parameter_value)
+                or (
+                    type(declared_node_parameter.default_parameter_value) is float
+                    and type(requested_parameter_value) is int
+                )
             ):
                 raise InvalidVariantParameterError(variant_ordinal_index, requested_parameter_identifier)
-            if (declared_node_parameter.min is not None and requested_parameter_value < declared_node_parameter.min) or (
-                declared_node_parameter.max is not None and requested_parameter_value > declared_node_parameter.max
+            if (
+                declared_node_parameter.minimum_allowed_value is not None
+                and requested_parameter_value < declared_node_parameter.minimum_allowed_value
+            ) or (
+                declared_node_parameter.maximum_allowed_value is not None
+                and requested_parameter_value > declared_node_parameter.maximum_allowed_value
             ):
                 raise InvalidVariantParameterError(variant_ordinal_index, requested_parameter_identifier)
         validated_parameter_variants.append(image_trial_record.selected_parameter_values | requested_parameter_patch)
@@ -77,7 +84,7 @@ def compare_node_parameters(
     node_result_store: NodeResultStore,
     software_control_service: SoftwareRegistryService,
     published_image_reference: PublishedNodeReference,
-    preview_comparison_request: CompareParameters,
+    preview_comparison_request: ParameterComparisonRequest,
     application_stopping_predicate: Callable[[], bool],
 ) -> tuple[bytes, dict]:
     """Compute transient parameter variants and render one comparison sheet.
@@ -96,18 +103,21 @@ def compare_node_parameters(
     parameter_offset_count = 0
     baseline_parameter_values = image_trial_record.selected_parameter_values
     winning_variant_index = None
-    requested_parameter_changes = preview_comparison_request.variants
-    if preview_comparison_request.search is not None:
+    requested_parameter_changes = preview_comparison_request.parameter_variant_changes
+    if preview_comparison_request.parameter_search_options is not None:
         if not {"shadowsclip", "targetbg"} <= image_trial_record.selected_parameter_values.keys():
             raise ValueError("PREVIEW_UNSUPPORTED")
         candidate_history_points = generate_parameter_candidates(
-            preview_comparison_request.search,
+            preview_comparison_request.parameter_search_options,
             image_trial_record.selected_parameter_values["shadowsclip"],
             image_trial_record.selected_parameter_values["targetbg"],
         )
         parameter_offset_count = len(candidate_history_points) - 10
         requested_parameter_changes = candidate_history_points[-10:]
-        ranking_variant_indexes = preview_comparison_request.search.finalists or preview_comparison_request.search.leaders
+        ranking_variant_indexes = (
+            preview_comparison_request.parameter_search_options.finalist_candidate_indices
+            or preview_comparison_request.parameter_search_options.leader_candidate_indices
+        )
         if ranking_variant_indexes:
             winning_variant_index = ranking_variant_indexes[0]
             baseline_parameter_values = _validate_parameter_variants(
@@ -115,8 +125,10 @@ def compare_node_parameters(
             )[0]
     assert requested_parameter_changes is not None
     validated_parameter_variants = _validate_parameter_variants(image_trial_record, requested_parameter_changes)
-    image_registered_bundle = image_trial_record.node_entry_registration.bundle
-    image_backend_callback = image_trial_record.node_entry_registration.node.image_backend
+    image_registered_bundle = image_trial_record.node_entry_registration.software_bundle_definition
+    image_backend_callback = (
+        image_trial_record.node_entry_registration.declared_node_definition.image_backend_callback
+    )
     if image_backend_callback is None or not software_control_service.is_software_enabled(image_registered_bundle):
         raise ValueError("PREVIEW_UNSUPPORTED")
     configured_external_program = software_control_service.get_software_program(image_registered_bundle)
@@ -146,8 +158,11 @@ def compare_node_parameters(
         source_pixel_planes = _read_pixel_planes(original_matrix_frame)
         source_pixel_values = source_pixel_planes.transpose(1, 2, 0)[None]
         source_height_pixels, source_width_pixels = source_pixel_values.shape[1:3]
-        panel_pixel_dimensions = compute_fitted_pixel_size((source_width_pixels, source_height_pixels), preview_comparison_request.max_edge)
-        target_midtone_level = PREVIEW_STRETCH_TARGETS.get(preview_comparison_request.stretch)
+        panel_pixel_dimensions = compute_fitted_pixel_size(
+            (source_width_pixels, source_height_pixels),
+            preview_comparison_request.preview_maximum_edge_pixels,
+        )
+        target_midtone_level = PREVIEW_STRETCH_TARGETS.get(preview_comparison_request.stretch_correction_mode)
         shared_channel_curves = None
 
         def render_trial_panel(variant_pixel_planes, display_value_bounds) -> Image.Image:
@@ -168,11 +183,11 @@ def compare_node_parameters(
                 else calculate_channel_statistics(
                     variant_pixel_planes,
                     sample_scale_value,
-                    preview_comparison_request.linked,
+                    preview_comparison_request.is_display_pair_linked,
                     target_midtone_level,
                 )
             )
-            if preview_comparison_request.stretch_scope == "shared":
+            if preview_comparison_request.stretch_pairing_scope == "shared":
                 shared_channel_curves = display_channel_stretches
             rendered_panel_pixels = render_preview_panel(
                 variant_pixel_planes,
@@ -213,7 +228,7 @@ def compare_node_parameters(
             if (
                 not configured_external_program.is_program_current()
                 or variant_output_pixels.shape != source_pixel_values.shape
-                or variant_output_pixels.dtype != np.float32
+                or variant_output_pixels.dtype != numpy.float32
             ):
                 raise RuntimeError("Program or output changed")
             return render_trial_panel(
@@ -321,7 +336,7 @@ def compare_node_parameters(
                 position=panel_offset_values,
             )
         )
-    return encode_preview_png(np.asarray(rendered_comparison_sheet)), dict(
+    return encode_preview_png(numpy.asarray(rendered_comparison_sheet)), dict(
         generation=published_image_reference.result_publication_generation,
         source_generation=image_trial_record.source_node_reference.result_publication_generation,
         original_size=[source_width_pixels, source_height_pixels],

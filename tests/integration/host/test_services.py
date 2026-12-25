@@ -82,7 +82,7 @@ def test_http_uses_bound_service_and_rejects_wrong_target(host_application_facto
                     response_json_payload = await refresh_http_response.json()
                     assert response_json_payload.pop("request_id") == refresh_http_response.headers["X-Request-ID"]
                     assert (
-                        library_service_binding.active_library_services.read_probe_record().model_dump()
+                        library_service_binding.active_library_services.read_probe_record().model_dump(by_alias=True)
                         == response_json_payload
                         == {"value": "after", "row_version": 2}
                     )
@@ -154,7 +154,7 @@ def test_drain_does_not_block_last_executor_thread(host_application_factory):
                 asyncio.to_thread(library_service_binding.active_library_services.read_probe_record),
                 2,
             )
-            assert probe_read_result.value == "before"
+            assert probe_read_result.current_probe_text == "before"
         await application_closing_task
 
     asyncio.run(run_executor_drain_scenario())

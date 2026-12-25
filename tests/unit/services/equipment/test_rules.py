@@ -8,7 +8,7 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models import EquipmentProfileRecord
 from astrophoto.database.repositories.equipment.setups import EquipmentSetupMemberRecord
 from astrophoto.schemas.equipment import EquipmentSpecificationsPatch
-from astrophoto.schemas.equipment_setup import SetupCreate, SetupPatch
+from astrophoto.schemas.equipment_setup import EquipmentSetupCreateInput, EquipmentSetupPatchInput
 from astrophoto.services.equipment.rules import (
     calculate_setup_availability,
     collect_changed_roles,
@@ -77,20 +77,20 @@ def test_non_camera_target_requires_omitted_specifications(current_equipment_typ
             {},
             equipment_specification_patch,
         )
-    assert raised_equipment_error.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
-    assert raised_equipment_error.value.details == {"fields": {"specifications": "invalid_value"}}
+    assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert raised_equipment_error.value.public_error_details == {"fields": {"specifications": "invalid_value"}}
 
 
 def test_camera_only_and_merge_keep_unspecified_roles():
     """Merge partial targets while keeping omitted member roles unchanged."""
-    original_member_map = merge_setup_members(SetupCreate(name="Main", camera_id=CAMERA_PROFILE_ID))
+    original_member_map = merge_setup_members(EquipmentSetupCreateInput(name="Main", camera_id=CAMERA_PROFILE_ID))
     camera_profile_record = EquipmentProfileRecord(
         equipment_profile_equipment_type="camera",
         equipment_profile_status="active",
     )
     validate_setup_members(original_member_map, {CAMERA_PROFILE_ID: camera_profile_record})
     added_member_map = merge_setup_members(
-        SetupPatch(
+        EquipmentSetupPatchInput(
             expected_version=1,
             primary_optics_id=OPTICS_PROFILE_ID,
             filter_ids=[FILTER_PROFILE_ID],
@@ -102,7 +102,7 @@ def test_camera_only_and_merge_keep_unspecified_roles():
         "filter": (FILTER_PROFILE_ID,),
     }
     cleared_member_map = merge_setup_members(
-        SetupPatch(
+        EquipmentSetupPatchInput(
             expected_version=2,
             primary_optics_id=None,
             filter_ids=[],
@@ -118,7 +118,7 @@ def test_camera_only_and_merge_keep_unspecified_roles():
         collect_changed_roles(
             added_member_map,
             merge_setup_members(
-                SetupPatch(expected_version=2, notes="test"),
+                EquipmentSetupPatchInput(expected_version=2, notes="test"),
                 added_member_map,
             ),
         )
@@ -183,8 +183,8 @@ def test_invalid_complete_target_reports_only_public_field_and_reason(
             {"camera": (CAMERA_PROFILE_ID,), **invalid_member_fields},
             loaded_devices_by_id,
         )
-    assert raised_equipment_error.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
-    assert raised_equipment_error.value.details == {"fields": {validation_field_name: expected_reason_code}}
+    assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
+    assert raised_equipment_error.value.public_error_details == {"fields": {validation_field_name: expected_reason_code}}
 
 
 def test_inactive_member_can_be_retained_or_removed_but_not_added_replaced_or_copied():
@@ -231,8 +231,8 @@ def test_inactive_member_can_be_retained_or_removed_but_not_added_replaced_or_co
                 loaded_devices_by_id,
                 previous_members_by_role=previous_members_by_role,
             )
-        assert raised_equipment_error.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
-        assert raised_equipment_error.value.details == {"reason": "inactive_member"}
+        assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.EQUIPMENT_CONFLICT
+        assert raised_equipment_error.value.public_error_details == {"reason": "inactive_member"}
 
 
 def test_reordering_existing_accessories_keeps_membership_but_changes_the_optical_path():
@@ -256,7 +256,7 @@ def test_reordering_existing_accessories_keeps_membership_but_changes_the_optica
         "optical_accessory": (ACCESSORY_PROFILE_ID, ALTERNATE_ACCESSORY_ID),
     }
     target_member_map = merge_setup_members(
-        SetupPatch(
+        EquipmentSetupPatchInput(
             expected_version=1,
             optical_accessory_ids=[
                 ALTERNATE_ACCESSORY_ID,
@@ -349,18 +349,18 @@ def test_all_reasons_follow_repository_order_and_warnings_do_not_block():
         ACCESSORY_PROFILE_ID,
     )
     computed_setup_availability = calculate_setup_availability("inactive", ordered_member_rows)
-    assert not computed_setup_availability.available
-    assert [blocker_issue_record.equipment_id for blocker_issue_record in computed_setup_availability.blockers] == [
+    assert not computed_setup_availability.is_setup_available
+    assert [blocker_issue_record.blocking_equipment_identifier for blocker_issue_record in computed_setup_availability.equipment_setup_blockers] == [
         None,
         CAMERA_PROFILE_ID,
         OPTICS_PROFILE_ID,
         ALTERNATE_ACCESSORY_ID,
         ACCESSORY_PROFILE_ID,
     ]
-    assert [warning_issue_record.code for warning_issue_record in computed_setup_availability.warnings] == [
+    assert [warning_issue_record.warning_reason_code for warning_issue_record in computed_setup_availability.equipment_setup_warnings] == [
         "filter_inactive",
         "other_inactive",
     ]
-    assert not calculate_setup_availability("active", ordered_member_rows).available
-    assert calculate_setup_availability("active", ordered_member_rows[-2:]).available
-    assert not calculate_setup_availability("inactive", []).available
+    assert not calculate_setup_availability("active", ordered_member_rows).is_setup_available
+    assert calculate_setup_availability("active", ordered_member_rows[-2:]).is_setup_available
+    assert not calculate_setup_availability("inactive", []).is_setup_available

@@ -70,18 +70,15 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 - 已授权在当前后端、注册或启动配置确需重载时，批次检查后集中重启一次。开发工作流、临时状态可丢弃，测试任务可中断。变更重启后核实加载。仅要求重启时不额外验证。讨论、文档、测试及纯前端不触发重启。
 - 一次性获准脚本和补丁放 .artifact/temp/，结束清理本次文件。禁止在 shell 中嵌入多行脚本。
 
-### Windows 命令执行规范
+## Windows 开发命令规范
 
-- **Windows 命名任务**（含子代理）先从扩展根执行 `.\scripts\check_semantic_rename.ps1 -Check Environment`。Python 检查和测试统一走[受保护入口](docs/development.md#命名任务的-windows-入口)，优先于通用 uv 示例。环境异常停止相关命令并报告。禁用其他 Shell 重试，禁止清理、重建或同步 `.venv`。获准的环境恢复由主 Chat 单独执行。
-- Shell 固定使用原生 PowerShell，遵循当前版本语法。禁止混用 Bash、CMD、WSL 语法，禁止未经确认使用版本限定特性。
-- 使用完整 PowerShell 命令名，不使用别名。代码检索优先用 rg，文件操作优先用专用工具。禁止假定 GNU/Linux 工具可用。
-- 优先执行简短、独立、可验证的命令。避免复杂管道、嵌套引号、多层转义、命令拼接及嵌套启动 Shell。
-- 路径优先使用工作目录下的相对路径。含空格或特殊字符的路径正确引用，PowerShell 文件操作优先使用 -LiteralPath。
-- 禁止 Bash heredoc、Shell 内嵌多行脚本及复杂 python -c。复杂逻辑使用获准的独立脚本，遵循 .artifact/temp/ 管理规则。
-- 修改源码优先使用专用编辑或补丁工具，避免通过 Shell 字符串替换或重定向重写文件，保持原有编码与换行格式。
-- 根据退出码、标准错误及实际输出判断执行结果，区分命令语法错误、环境错误、业务错误和正常空结果。
-- 命令失败后先定位原因，禁止无依据重复执行。连续两次同类命令构造失败时，改用更简单的命令或专用工具。环境异常仍按既有规则停止并报告。
-- 禁止通过切换 Shell、解释器、依赖环境或修改项目配置规避执行错误。
+- 调用带 Shell 选择的命令工具（如 `exec_command`）时，每次显式传 `"shell": "powershell"`；禁止省略，禁止改用 `bash`、`cmd`、WSL 或 Git Bash，失败也不得换壳重试。
+- 每条命令保持简短、独立、可验证，只做一件事；不要拼接复杂管道、嵌套引号或多任务长脚本，少用 .NET 方法链。不照搬 Bash 写法：环境变量用 `$env:NAME = 'value'`，路径拼接用 `Join-Path`，条件执行用独立命令或 `if`，不要用 `export`、`mkdir -p`、`rm -rf`、`/dev/null`、heredoc 或 `sed -i`。
+- 检索优先 `rg`：内容用 `rg -n`（固定串加 `-F`），枚举文件用 `rg --files`；包含隐藏文件或被忽略项时加 `--hidden --no-ignore`。读取用 `Get-Content -LiteralPath`（行范围 `Select-Object -Skip/-First`，末尾 `-Tail`）；属性和目录用 `Get-Item`、`Get-ChildItem`。
+- 修改既有代码或文档优先宿主直接提供的 `apply_patch` 等专用补丁工具；工具列表没有时，再用 PowerShell 的 `Set-Content -LiteralPath` 或 `[IO.File]::ReadAllText/WriteAllText` 精确改写并保留 UTF-8/LF。不要在 Shell 中嵌入多行补丁或整段脚本。
+- 文件操作用完整 cmdlet 名和字面路径：目录用 `New-Item -ItemType Directory -Path`（`New-Item` 不接受 `-LiteralPath`），复制/移动/重命名/判断用 `Copy-Item`、`Move-Item`、`Rename-Item`、`Test-Path`，并优先传 `-LiteralPath`。本执行器会拦截 `Remove-Item` 的 `-Force` 和 `-Recurse`；确认目标在授权临时目录后，逐个 `Remove-Item -LiteralPath` 删除文件再删空目录，或停止报告，不得绕过。
+- Python 命令统一 `uv run --no-sync`：脚本用 `uv run --no-sync python ...`，测试用 `uv run --no-sync python -m pytest ...`，Ruff 用 `uv run --no-sync python -m ruff ...`。不安装、同步、重建或删除 `.venv`，不切换 Anaconda、WSL 或系统 Python。前端在 `src/frontend` 按 `package.json` 用 `pnpm` 执行脚本，不擅自运行 `install`/`ci`。
+- 按命令行工具的实际输出和退出码判断：PowerShell 原生命令看 `$LASTEXITCODE`，cmdlet 看 `$?`。失败先定位原因，不无依据重试；连续失败改为更简单的单步命令，不通过换解释器、改配置或换 Shell 规避。
 
 ## 架构与业务边界
 

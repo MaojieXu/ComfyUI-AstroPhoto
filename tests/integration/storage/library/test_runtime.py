@@ -31,7 +31,7 @@ def build_test_application(library_root_path: Path):
         library_root_path: Temporary library root used by this integration test.
     """
     return AstroPhotoApplication(
-        RuntimeAppSettings(data_home=library_root_path),
+        RuntimeAppSettings(library_root_path=library_root_path),
         is_trusted_local_host=True,
         library_services_factory=lambda database_transaction_manager, library_storage_layout: database_transaction_manager,
     )

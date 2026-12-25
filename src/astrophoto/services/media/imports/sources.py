@@ -15,8 +15,14 @@ from ....core.filesystem.paths import resolve_checked_path
 from ....database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ....database.repositories.assets import get_asset_record
 from ....domain.assets import AssetMediaType
-from ....schemas.assets import CaptureFieldsInput, CaptureFieldsOutput
-from ....schemas.media import HostDirectorySource, HostPathsSource, ImportDefaults, ImportPrefillSource, MediaImportInput
+from ....schemas.assets import CaptureMetadataInput, CaptureMetadataRecord
+from ....schemas.media import (
+    HostDirectorySource,
+    HostPathsSource,
+    ImportPrefillSnapshot,
+    ImportPrefillSource,
+    MediaImportInput,
+)
 from ....storage.media import ManagedMediaPaths, MediaFileIdentity
 from ....storage.media import reading as media_reading_service
 from ..decoding import MediaProbeFactsRecord, MediaProbeResult
@@ -44,7 +50,7 @@ def validate_external_source_path(media_runtime_service: MediaLibraryService, op
         return source_file_path
     except (ValueError, OSError) as raised_operation_error:
         raise AstroPhotoError(
-            ApplicationErrorCode.INVALID_REQUEST, details={"reason": "invalid_external_source"}
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "invalid_external_source"}
         ) from raised_operation_error
 
 
@@ -65,15 +71,17 @@ def _resolve_import_sources(
                 None,
                 is_path_admitted=True,
             )
-            for host_source_path_value in import_source_request.paths
+            for host_source_path_value in import_source_request.host_file_paths
         ]
-    asset_storage_directory = validate_external_source_path(media_runtime_service, import_source_request.directory)
-    if not asset_storage_directory.is_dir():
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "source_directory_unavailable"})
+    source_directory_path = validate_external_source_path(media_runtime_service, import_source_request.host_directory_path)
+    if not source_directory_path.is_dir():
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "source_directory_unavailable"}
+        )
     return [
-        _ImportSourceSnapshot(directory_source_path, directory_source_path.name, None, is_path_admitted=True)
-        for directory_source_path in asset_storage_directory.iterdir()
-        if not directory_source_path.is_symlink() and directory_source_path.is_file()
+        _ImportSourceSnapshot(source_entry_path, source_entry_path.name, None, is_path_admitted=True)
+        for source_entry_path in source_directory_path.iterdir()
+        if not source_entry_path.is_symlink() and source_entry_path.is_file()
     ]
 
 
@@ -87,13 +95,13 @@ def _allocate_asset_names(
         import_source_snapshots: Resolved import source descriptions.
         append_asset_name: Existing sequence asset name that append imports must reuse.
     """
-    if media_import_request.media_type == "sequence":
+    if media_import_request.imported_media_type == "sequence":
         if append_asset_name is not None:
             requested_asset_name = append_asset_name
-        elif media_import_request.name is not None:
-            requested_asset_name = media_import_request.name
-        elif media_import_request.directory_name is not None:
-            requested_asset_name = media_import_request.directory_name
+        elif media_import_request.requested_display_name is not None:
+            requested_asset_name = media_import_request.requested_display_name
+        elif media_import_request.target_directory_name is not None:
+            requested_asset_name = media_import_request.target_directory_name
         else:
             source_parent_directories = {
                 import_source_snapshot.source_file_path.parent.name
@@ -103,12 +111,15 @@ def _allocate_asset_names(
             requested_asset_name = next(iter(source_parent_directories)) if len(source_parent_directories) == 1 else "未命名序列"
         return [requested_asset_name for _ in import_source_snapshots]
     name_overrides_by_source = {
-        source_name_override.source_index: source_name_override.name for source_name_override in (media_import_request.names or [])
+        source_name_override.selected_source_index: source_name_override.source_display_name
+        for source_name_override in (media_import_request.named_source_items or [])
     }
-    if media_import_request.name is not None:
+    if media_import_request.requested_display_name is not None:
         if len(import_source_snapshots) != 1:
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "single_name_requires_one_asset"})
-        return [media_import_request.name]
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "single_name_requires_one_asset"}
+            )
+        return [media_import_request.requested_display_name]
     return [
         name_overrides_by_source.get(
             import_source_snapshot.input_source_index if import_source_snapshot.input_source_index is not None else source_position_index,
@@ -125,15 +136,19 @@ def _load_append_target(media_runtime_service: MediaLibraryService, media_import
         media_runtime_service: Runtime service exposing media storage, settings, and database transactions.
         media_import_request: Validated import request supplied by the caller.
     """
-    if media_import_request.append_to is None:
+    if media_import_request.append_target_sequence is None:
         return None
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
-        media_asset_record = get_asset_record(database_read_session, media_import_request.append_to.asset_id)
+        media_asset_record = get_asset_record(
+            database_read_session, media_import_request.append_target_sequence.target_asset_identifier
+        )
         if media_asset_record is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if media_asset_record.asset_media_type != "sequence":
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "sequence_target_required"})
-        if media_asset_record.asset_row_version != media_import_request.append_to.expected_version:
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "sequence_target_required"}
+            )
+        if media_asset_record.asset_row_version != media_import_request.append_target_sequence.expected_asset_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         managed_file_records = list(
             database_read_session.scalars(
@@ -152,7 +167,9 @@ def _load_append_target(media_runtime_service: MediaLibraryService, media_import
             )
         )
         if actual_managed_manifest != expected_directory_manifest_by_name:
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
+            raise AstroPhotoError(
+                ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_files_changed"}
+            )
         return {
             "asset_id": media_asset_record.media_asset_id,
             "asset_name": media_asset_record.media_asset_name,
@@ -213,27 +230,29 @@ def _load_library_checks(
         .where(ManagedFileRecord.managed_file_id.in_(selected_asset_ids))
     )
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
-        managed_file_rows_by_id = {
-            media_operation_row.managed_file_id: media_operation_row
-            for media_operation_row in database_read_session.execute(executed_sql_statement)
+        managed_file_check_rows_by_id = {
+            managed_file_check_row.managed_file_id: managed_file_check_row
+            for managed_file_check_row in database_read_session.execute(executed_sql_statement)
         }
     library_source_checks_by_item = {}
     for import_entry_snapshot in import_entry_snapshots:
         if import_entry_snapshot.source_asset_id is None:
             continue
-        media_operation_row = managed_file_rows_by_id.get(import_entry_snapshot.source_file_id)
+        managed_file_check_row = managed_file_check_rows_by_id.get(import_entry_snapshot.source_file_id)
         if (
-            media_operation_row is None
-            or media_operation_row.media_asset_id != import_entry_snapshot.source_asset_id
-            or media_operation_row.asset_row_version != import_entry_snapshot.source_row_version
+            managed_file_check_row is None
+            or managed_file_check_row.media_asset_id != import_entry_snapshot.source_asset_id
+            or managed_file_check_row.asset_row_version != import_entry_snapshot.source_row_version
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         relative_storage_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
-            media_operation_row.asset_media_type, media_operation_row.media_asset_name, media_operation_row.managed_file_stored_filename
+            managed_file_check_row.asset_media_type,
+            managed_file_check_row.media_asset_name,
+            managed_file_check_row.managed_file_stored_filename,
         )
         library_source_checks_by_item[import_entry_snapshot.plan_item_index] = (
             relative_storage_key,
-            media_operation_row.managed_file_registered_fingerprint,
+            managed_file_check_row.managed_file_registered_fingerprint,
         )
     return library_source_checks_by_item
 
@@ -258,7 +277,9 @@ def _verify_library_source(
         current_file_identity != import_entry_snapshot.source_file_fingerprint
         or current_file_identity.encode_file_identity() != expected_file_identity
     ):
-        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_file_changed"}
+        )
 
 
 def _build_library_source(
@@ -282,7 +303,9 @@ def _build_library_source(
         ),
     )
     if current_file_identity.encode_file_identity() != managed_file_record.managed_file_registered_fingerprint:
-        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_changed"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_file_changed"}
+        )
     library_source_summary: dict[str, object] = {
         "asset_id": media_asset_record.media_asset_id,
         "name": media_asset_record.media_asset_name,
@@ -430,7 +453,7 @@ def _read_asset_configuration(media_asset_record: MediaAssetRecord) -> tuple[obj
     )
 
 
-def _build_shared_import_defaults(asset_source_summaries: list[dict[str, object]]) -> ImportDefaults | None:
+def _build_shared_import_defaults(asset_source_summaries: list[dict[str, object]]) -> ImportPrefillSnapshot | None:
     """Compute import defaults shared by every selected library source.
 
     Args:
@@ -484,8 +507,8 @@ def _build_shared_import_defaults(asset_source_summaries: list[dict[str, object]
         ):
             capture_field_values[capture_field_name] = field_candidate_values[0]
     if capture_field_values:
-        operation_field_values["capture_fields"] = CaptureFieldsOutput(**capture_field_values)
-    return ImportDefaults(**operation_field_values) if operation_field_values else None
+        operation_field_values["capture_fields"] = CaptureMetadataRecord(**capture_field_values)
+    return ImportPrefillSnapshot(**operation_field_values) if operation_field_values else None
 
 
 def _collect_prefill_sources(import_source_snapshots: list[_ImportSourceSnapshot]) -> tuple[ImportPrefillSource, ...]:
@@ -499,7 +522,7 @@ def _collect_prefill_sources(import_source_snapshots: list[_ImportSourceSnapshot
         if import_source_snapshot.source_asset_id is not None and import_source_snapshot.source_row_version is not None:
             unique_asset_versions[import_source_snapshot.source_asset_id] = import_source_snapshot.source_row_version
     return tuple(
-        ImportPrefillSource(asset_id=source_asset_id, row_version=source_row_version)
+        ImportPrefillSource(source_asset_identifier=source_asset_id, source_row_version=source_row_version)
         for source_asset_id, source_row_version in sorted(unique_asset_versions.items())
     )
 
@@ -529,7 +552,7 @@ def _is_known_nonmedia(source_file_name: str) -> bool:
     return guessed_mime_type is not None and not guessed_mime_type.startswith(("image/", "video/"))
 
 
-def _read_capture_value(asset_capture_fields: CaptureFieldsInput | None, capture_field_name: str):
+def _read_capture_value(asset_capture_fields: CaptureMetadataInput | None, capture_field_name: str):
     """Read an optional capture field while treating missing sentinels as None.
 
     Args:

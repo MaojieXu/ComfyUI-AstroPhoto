@@ -14,11 +14,22 @@ from tests.support.http import create_route_test_client, send_http_test_request
 from astrophoto.api.registry import build_http_routes
 from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.errors.exceptions import StartupConfigurationError
-from astrophoto.nodes import Batch, ExternalProgram, Input, NodeDefinition, Output, SoftwareBundle, Text, register
-from astrophoto.schemas.software import SaveProgram, Toggle
+from astrophoto.nodes import (
+    BatchExecutionPolicy,
+    ExternalProgramDefinition,
+    HostNodeDefinition,
+    LocalizedTextValue,
+    NodeInputPort,
+    NodeOutputPort,
+    SoftwareBundleDefinition,
+    register_software_bundles,
+)
+from astrophoto.schemas.software import SoftwareEnablementChange, SoftwareProgramPathSaveInput
 from astrophoto.services.environment.service import EnvironmentSettingsService
 
-IMAGE_SOURCE_PORT = Input.image("image", label=Text("Image", "图像"))
+IMAGE_SOURCE_PORT = NodeInputPort.create_image_input(
+    "image", port_display_label=LocalizedTextValue("Image", "图像")
+)
 
 
 def _build_fixture_software(external_program_adapter=None):
@@ -31,29 +42,43 @@ def _build_fixture_software(external_program_adapter=None):
         Software bundle containing two synthetic registered nodes.
     """
     fixture_node_definitions = (
-        NodeDefinition(
+        HostNodeDefinition(
             "FixtureNode",
-            Text("Fixture node", "测试节点"),
-            (Output.image("result", label=Text("Result", "结果")),),
+            LocalizedTextValue("Fixture node", "测试节点"),
+            (
+                NodeOutputPort.create_image_output(
+                    "result",
+                    port_display_label=LocalizedTextValue("Result", "结果"),
+                ),
+            ),
             lambda http_request_context: None,
-            description=Text("Protocol fixture node.", "协议测试节点。"),
+            display_description_text=LocalizedTextValue(
+                "Protocol fixture node.", "协议测试节点。"
+            ),
         ),
-        NodeDefinition(
+        HostNodeDefinition(
             "FixtureBatchNode",
-            Text("Fixture batch", "测试批量节点"),
-            (Output.image("result", label=Text("Result", "结果")),),
+            LocalizedTextValue("Fixture batch", "测试批量节点"),
+            (
+                NodeOutputPort.create_image_output(
+                    "result",
+                    port_display_label=LocalizedTextValue("Result", "结果"),
+                ),
+            ),
             lambda http_request_context: None,
-            description=Text("Batch protocol fixture node.", "批量协议测试节点。"),
-            inputs=(IMAGE_SOURCE_PORT,),
-            execution=Batch(IMAGE_SOURCE_PORT),
+            display_description_text=LocalizedTextValue(
+                "Batch protocol fixture node.", "批量协议测试节点。"
+            ),
+            declared_input_ports=(IMAGE_SOURCE_PORT,),
+            batch_execution_policy=BatchExecutionPolicy(IMAGE_SOURCE_PORT),
         ),
     )
-    return SoftwareBundle(
+    return SoftwareBundleDefinition(
         "fixture",
-        Text("Fixture software", "测试软件"),
-        Text("Protocol-only software fixture.", "仅用于协议测试的软件夹具。"),
+        LocalizedTextValue("Fixture software", "测试软件"),
+        LocalizedTextValue("Protocol-only software fixture.", "仅用于协议测试的软件夹具。"),
         fixture_node_definitions,
-        external=external_program_adapter,
+        external_program_definition=external_program_adapter,
     )
 
 
@@ -67,7 +92,7 @@ def test_software_runtime_switch_persists_preferences(tmp_path, monkeypatch):
         environment_settings_service=environment_settings_service,
     )
     fixture_software_bundle = _build_fixture_software()
-    registered_node_entries = register(fixture_software_bundle)
+    registered_node_entries = register_software_bundles(fixture_software_bundle)
     bound_application_instance.software_registry_service.register_software_bundles((fixture_software_bundle,), registered_node_entries)
 
     async def verify_software_runtime_switch():
@@ -90,11 +115,16 @@ def test_software_runtime_switch_persists_preferences(tmp_path, monkeypatch):
                     "/software",
                 )
                 software_summary_item = software_list_payload["items"][0]
-                assert software_summary_item["id"] == fixture_software_bundle.id and software_summary_item["enabled"]
+                assert (
+                    software_summary_item["id"]
+                    == fixture_software_bundle.registered_software_identifier
+                    and software_summary_item["enabled"]
+                )
                 assert software_summary_item["node_ids"] == [
-                    registered_node_entry.node.node_id for registered_node_entry in registered_node_entries
+                    registered_node_entry.declared_node_definition.node_type_identifier
+                    for registered_node_entry in registered_node_entries
                 ]
-                enabled_toggle_path = f"/software/{fixture_software_bundle.id}/enabled"
+                enabled_toggle_path = f"/software/{fixture_software_bundle.registered_software_identifier}/enabled"
                 toggle_request_payload = {
                     "expected_revision": 0,
                     "enabled": False,
@@ -160,8 +190,10 @@ def test_software_runtime_switch_persists_preferences(tmp_path, monkeypatch):
                 )
                 assert (
                     EnvironmentSettingsService(8188)
-                    .runtime_settings_manager.current_saved_environment.software[fixture_software_bundle.id]
-                    .enabled
+                    .runtime_settings_manager.current_saved_environment.software_preferences_by_identifier[
+                        fixture_software_bundle.registered_software_identifier
+                    ]
+                    .is_software_enabled
                     is False
                 )
                 monkeypatch.setattr(
@@ -171,8 +203,11 @@ def test_software_runtime_switch_persists_preferences(tmp_path, monkeypatch):
                 )
                 with pytest.raises(StartupConfigurationError):
                     bound_application_instance.software_registry_service.set_software_enabled(
-                        fixture_software_bundle.id,
-                        Toggle(enabled=True, expected_revision=2),
+                        fixture_software_bundle.registered_software_identifier,
+                        SoftwareEnablementChange(
+                            enabled=True,
+                            expected_revision=2,
+                        ),
                     )
                 assert not bound_application_instance.software_registry_service.is_software_enabled(fixture_software_bundle)
         finally:
@@ -208,15 +243,15 @@ def test_external_program_lifecycle(tmp_path, monkeypatch):
         return ("ready", "1.0") if program_path_text.is_file() else ("not_found", None)
 
     external_shutdown_records = []
-    external_program_adapter = ExternalProgram(
+    external_program_adapter = ExternalProgramDefinition(
         "https://example.org/",
         lambda: default_program_path,
         validate_program_path,
         str,
-        shutdown=lambda: external_shutdown_records.append(True),
+        program_shutdown_callback=lambda: external_shutdown_records.append(True),
     )
     fixture_software_bundle = _build_fixture_software(external_program_adapter=external_program_adapter)
-    registered_node_entries = register(fixture_software_bundle)
+    registered_node_entries = register_software_bundles(fixture_software_bundle)
     bound_application_instance.software_registry_service.register_software_bundles((fixture_software_bundle,), registered_node_entries)
 
     async def verify_external_program_lifecycle():
@@ -232,7 +267,7 @@ def test_external_program_lifecycle(tmp_path, monkeypatch):
                     RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
                     "Sec-Fetch-Site": "same-origin",
                 }
-                software_operation_prefix = f"/software/{fixture_software_bundle.id}/"
+                software_operation_prefix = f"/software/{fixture_software_bundle.registered_software_identifier}/"
                 software_summary_item = (
                     await send_http_test_request(
                         http_test_client,
@@ -242,7 +277,8 @@ def test_external_program_lifecycle(tmp_path, monkeypatch):
                     )
                 )["items"][0]
                 assert (
-                    software_summary_item["id"] == fixture_software_bundle.id
+                    software_summary_item["id"]
+                    == fixture_software_bundle.registered_software_identifier
                     and software_summary_item["enabled"]
                     and not software_summary_item["available"]
                 )
@@ -260,9 +296,9 @@ def test_external_program_lifecycle(tmp_path, monkeypatch):
                 )
                 assert (
                     validation_response_payload["status"] == "ready"
-                    and environment_settings_service.runtime_settings_manager.current_saved_environment.software[
-                        fixture_software_bundle.id
-                    ].path
+                    and environment_settings_service.runtime_settings_manager.current_saved_environment.software_preferences_by_identifier[
+                        fixture_software_bundle.registered_software_identifier
+                    ].executable_file_path
                     == ""
                 )
                 assert not bound_application_instance.software_registry_service.is_software_enabled(fixture_software_bundle)
@@ -292,7 +328,11 @@ def test_external_program_lifecycle(tmp_path, monkeypatch):
                 )
                 manual_program_path.write_bytes(b"changed")
                 assert not bound_application_instance.software_registry_service.is_software_enabled(fixture_software_bundle)
-                assert not (bound_application_instance.software_registry_service.build_software_snapshot().items[0].available)
+                assert not (
+                    bound_application_instance.software_registry_service.build_software_snapshot()
+                    .software_package_records[0]
+                    .is_program_available
+                )
                 with pytest.raises(RuntimeError):
                     bound_application_instance.software_registry_service.get_software_program(fixture_software_bundle)
                 default_program_path.touch()
@@ -305,9 +345,9 @@ def test_external_program_lifecycle(tmp_path, monkeypatch):
                         json={},
                     )
                 )["status"] == "ready"
-                assert environment_settings_service.runtime_settings_manager.current_saved_environment.software[
-                    fixture_software_bundle.id
-                ].path == str(manual_program_path)
+                assert environment_settings_service.runtime_settings_manager.current_saved_environment.software_preferences_by_identifier[
+                    fixture_software_bundle.registered_software_identifier
+                ].executable_file_path == str(manual_program_path)
                 assert not external_shutdown_records
                 reset_software_payload = await send_http_test_request(
                     http_test_client,
@@ -319,9 +359,9 @@ def test_external_program_lifecycle(tmp_path, monkeypatch):
                 assert len(external_shutdown_records) == 1
                 assert reset_software_payload["items"][0]["external"]["source"] == "automatic"
                 assert (
-                    environment_settings_service.runtime_settings_manager.current_saved_environment.software[
-                        fixture_software_bundle.id
-                    ].path
+                    environment_settings_service.runtime_settings_manager.current_saved_environment.software_preferences_by_identifier[
+                        fixture_software_bundle.registered_software_identifier
+                    ].executable_file_path
                     == ""
                     and bound_application_instance.software_registry_service.get_software_program(fixture_software_bundle) != first_program_handle
                 )
@@ -359,15 +399,18 @@ def test_program_notifications_cover_same_path_revalidation_and_toggle(tmp_path,
         """Return readiness for an existing program path and not-found otherwise."""
         return ("ready", "1.0") if program_path_text.is_file() else ("not_found", None)
 
-    external_program_adapter = ExternalProgram(
+    external_program_adapter = ExternalProgramDefinition(
         "https://example.org/",
         lambda: default_program_path,
         validate_program_path,
         str,
-        shutdown=lambda: external_shutdown_records.append(True),
+        program_shutdown_callback=lambda: external_shutdown_records.append(True),
     )
     fixture_software_bundle = _build_fixture_software(external_program_adapter=external_program_adapter)
-    bound_application_instance.software_registry_service.register_software_bundles((fixture_software_bundle,), register(fixture_software_bundle))
+    bound_application_instance.software_registry_service.register_software_bundles(
+        (fixture_software_bundle,),
+        register_software_bundles(fixture_software_bundle),
+    )
     recorded_software_notifications = []
     bound_application_instance.software_registry_service.software_change_listener = recorded_software_notifications.append
 
@@ -384,7 +427,7 @@ def test_program_notifications_cover_same_path_revalidation_and_toggle(tmp_path,
                     RUNTIME_IDENTIFIER_HEADER: bound_application_instance.application_runtime_context.application_runtime_identifier,
                     "Sec-Fetch-Site": "same-origin",
                 }
-                program_settings_path = f"/software/{fixture_software_bundle.id}/program"
+                program_settings_path = f"/software/{fixture_software_bundle.registered_software_identifier}/program"
                 saved_program_payload = await send_http_test_request(
                     http_test_client,
                     authorized_request_headers,
@@ -432,7 +475,7 @@ def test_program_notifications_cover_same_path_revalidation_and_toggle(tmp_path,
                     http_test_client,
                     authorized_request_headers,
                     "PUT",
-                    f"/software/{fixture_software_bundle.id}/enabled",
+                    f"/software/{fixture_software_bundle.registered_software_identifier}/enabled",
                     json={"enabled": False, "expected_revision": 1},
                 )
                 assert recorded_software_notifications == [True, True, False]
@@ -440,7 +483,7 @@ def test_program_notifications_cover_same_path_revalidation_and_toggle(tmp_path,
                     http_test_client,
                     authorized_request_headers,
                     "PUT",
-                    f"/software/{fixture_software_bundle.id}/enabled",
+                    f"/software/{fixture_software_bundle.registered_software_identifier}/enabled",
                     json={"enabled": False, "expected_revision": 2},
                 )
                 assert recorded_software_notifications == [True, True, False]
@@ -483,15 +526,18 @@ def test_waited_shutdown_does_not_replace_retry_program_state(tmp_path, monkeypa
         """Return readiness for an existing program path and not-found otherwise."""
         return ("ready", "1.0") if program_path_text.is_file() else ("not_found", None)
 
-    external_program_adapter = ExternalProgram(
+    external_program_adapter = ExternalProgramDefinition(
         "https://example.org/",
         lambda: default_program_path,
         validate_program_path,
         str,
-        shutdown=shutdown_external_program,
+        program_shutdown_callback=shutdown_external_program,
     )
     fixture_software_bundle = _build_fixture_software(external_program_adapter=external_program_adapter)
-    bound_application_instance.software_registry_service.register_software_bundles((fixture_software_bundle,), register(fixture_software_bundle))
+    bound_application_instance.software_registry_service.register_software_bundles(
+        (fixture_software_bundle,),
+        register_software_bundles(fixture_software_bundle),
+    )
 
     async def verify_retried_program_state():
         """Release the old shutdown and verify the retried state survives."""
@@ -500,27 +546,45 @@ def test_waited_shutdown_does_not_replace_retry_program_state(tmp_path, monkeypa
             with ThreadPoolExecutor(max_workers=1) as worker_thread_pool:
                 first_commit_future = worker_thread_pool.submit(
                     bound_application_instance.software_registry_service.save_software_program,
-                    fixture_software_bundle.id,
-                    SaveProgram(
+                    fixture_software_bundle.registered_software_identifier,
+                    SoftwareProgramPathSaveInput(
                         path=str(first_program_path),
                         expected_revision=0,
                     ),
                 )
                 try:
                     assert shutdown_entered_event.wait(2)
-                    assert bound_application_instance.software_registry_service.build_software_snapshot().items[0].external.path == str(first_program_path)
+                    assert (
+                        bound_application_instance.software_registry_service.build_software_snapshot()
+                        .software_package_records[0]
+                        .external_program_info.executable_file_path
+                        == str(first_program_path)
+                    )
                     retry_saved_program = bound_application_instance.software_registry_service.save_software_program(
-                        fixture_software_bundle.id,
-                        SaveProgram(
+                        fixture_software_bundle.registered_software_identifier,
+                        SoftwareProgramPathSaveInput(
                             path=str(second_program_path),
                             expected_revision=1,
                         ),
                     )
-                    assert retry_saved_program.items[0].external.path == str(second_program_path)
+                    assert (
+                        retry_saved_program.software_package_records[0]
+                        .external_program_info.executable_file_path
+                        == str(second_program_path)
+                    )
                     shutdown_release_event.set()
                     committed_program_payload = first_commit_future.result(timeout=5)
-                    assert committed_program_payload.items[0].external.path == str(first_program_path)
-                    assert bound_application_instance.software_registry_service.build_software_snapshot().items[0].external.path == str(second_program_path)
+                    assert (
+                        committed_program_payload.software_package_records[0]
+                        .external_program_info.executable_file_path
+                        == str(first_program_path)
+                    )
+                    assert (
+                        bound_application_instance.software_registry_service.build_software_snapshot()
+                        .software_package_records[0]
+                        .external_program_info.executable_file_path
+                        == str(second_program_path)
+                    )
                     assert (
                         bound_application_instance.software_registry_service.get_software_program(fixture_software_bundle).executable_file_path
                         == second_program_path

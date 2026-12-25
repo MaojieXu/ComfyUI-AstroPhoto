@@ -13,7 +13,7 @@ from ...core.config.system import RuntimeCacheSettings
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.logging import write_fallback_message
-from ...schemas.schema_models import InputModel, OutputModel
+from ...schemas.schema_models import ProtocolInputModel, ProtocolOutputModel
 from ...storage.nodes.cache import (
     encode_cache_label,
     ensure_cache_directory,
@@ -26,7 +26,7 @@ from .results import NodeResultStore
 CANVAS_DISPLAY_NAME_FIELD = Annotated[str, Field(min_length=1)]
 
 
-class CanvasCacheNodeRecord(InputModel):
+class CanvasCacheNodeRecord(ProtocolInputModel):
     """One node declared by the browser for a canvas cache snapshot."""
 
     cache_node_display_name: CANVAS_DISPLAY_NAME_FIELD = Field(alias="name")
@@ -34,7 +34,7 @@ class CanvasCacheNodeRecord(InputModel):
     cache_node_identifier: str = Field(alias="id", pattern=r"^[0-9]+(?:\.[0-9]+)*$")
 
 
-class CanvasDisplayNameRecord(InputModel):
+class CanvasDisplayNameRecord(ProtocolInputModel):
     """One canvas display title accepted by the cache control route."""
 
     canvas_display_name: CANVAS_DISPLAY_NAME_FIELD = Field(alias="canvas")
@@ -67,13 +67,13 @@ class CanvasCacheSnapshotRecord(CanvasDisplayNameRecord):
         return cache_node_records
 
 
-class CanvasResultCacheInventoryRecord(OutputModel):
+class CanvasResultCacheInventoryRecord(ProtocolOutputModel):
     """Public inventory of cache directories grouped by canvas label."""
 
     cached_canvas_entries_by_canvas_label: dict[str, dict[str, str]] = Field(alias="canvases")
 
 
-class CanvasResultScope(OutputModel):
+class CanvasResultScope(ProtocolOutputModel):
     """Public canvas cache scope identifier returned by synchronization."""
 
     scope_canvas_identifier: int | None = Field(alias="canvas_id")

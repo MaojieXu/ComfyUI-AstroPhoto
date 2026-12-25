@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class Text:
+class LocalizedTextValue:
     """Pair an English source label with its Chinese translation."""
 
-    en: str
-    zh: str
+    english_text_value: str
+    chinese_text_value: str

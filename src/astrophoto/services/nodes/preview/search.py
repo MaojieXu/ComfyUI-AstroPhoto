@@ -2,13 +2,13 @@
 
 from itertools import product
 
-from ....schemas.node_preview import ParameterSearch
+from ....schemas.node_preview import ParameterSearchOptions
 
 type SearchGridPair = tuple[int, int]
 
 
 def generate_parameter_candidates(
-    parameter_search_request: ParameterSearch,
+    parameter_search_request: ParameterSearchOptions,
     initial_shadowsclip_value: float,
     initial_target_background_value: float,
 ) -> list[dict[str, float | int | bool]]:
@@ -62,8 +62,8 @@ def generate_parameter_candidates(
     for normalized_x_value, normalized_y_value in qmc.scale(latin_hypercube_sampler.random(n=10), [-6.0, 0.10], [-0.5, 0.45]):
         record_candidate_point((round(normalized_x_value * 10), round(normalized_y_value * 100)))
 
-    if parameter_search_request.leaders:
-        best_leader_index, runner_up_leader_index = parameter_search_request.leaders
+    if parameter_search_request.leader_candidate_indices:
+        best_leader_index, runner_up_leader_index = parameter_search_request.leader_candidate_indices
         record_grid_neighbors(best_leader_index, [(5, 0), (-5, 0), (3, 4), (-3, 4), (3, -4), (-3, -4)])
         record_grid_neighbors(runner_up_leader_index, [(5, 0), (-3, 4), (-3, -4)])
         record_candidate_point(
@@ -76,8 +76,8 @@ def generate_parameter_candidates(
             )
         )
 
-    if parameter_search_request.finalists:
-        best_finalist_index, runner_up_finalist_index = parameter_search_request.finalists
+    if parameter_search_request.finalist_candidate_indices:
+        best_finalist_index, runner_up_finalist_index = parameter_search_request.finalist_candidate_indices
         record_grid_neighbors(
             best_finalist_index,
             [

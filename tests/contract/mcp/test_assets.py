@@ -106,7 +106,7 @@ def test_asset_category_uses_shared_service_and_exposes_current_contract(tmp_pat
             assert "confirmation" in repair_tool_description["inputSchema"]["properties"]
             assert {
                 output_schema_variant["$ref"].split("/")[-1] for output_schema_variant in repair_tool_description["outputSchema"]["anyOf"]
-            } == {"RepairPreview", "AcceptedOperation"}
+            } == {"AssetRepairPreviewRecord", "AcceptedMediaOperation"}
             assert set(category_tools_by_name["asset_open_folder"]["outputSchema"]["properties"]) == {"asset_id", "opened"}
             assert {
                 "asset_id",
@@ -283,7 +283,7 @@ def test_equipment_names_use_one_read_and_reject_duplicates_before_lookup(tmp_pa
     from astrophoto.database.connection.transactions import DatabaseTransactionManager
     from astrophoto.database.models import EquipmentProfileRecord, EquipmentSetupRecord
     from astrophoto.mcp.operations.media import FlatMediaImportInput
-    from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery
+    from astrophoto.schemas.assets import AssetPageQueryInput, AssetStatisticsQueryInput
 
     async def verify_name_resolution_lookup_count():
         """Verify shared equipment-name resolution performs one read session."""
@@ -357,9 +357,9 @@ def test_equipment_names_use_one_read_and_reject_duplicates_before_lookup(tmp_pa
                 resolved_asset_query = asset_operation_module.AssetSearchInput(
                     **equipment_name_arguments,
                     filters=["O3", "Ha"],
-                ).resolve_query_input(library_service_registry, AssetQuery)
+                ).resolve_query_input(library_service_registry, AssetPageQueryInput)
                 assert len(database_read_records) == 1
-                assert resolved_asset_query == AssetQuery(
+                assert resolved_asset_query == AssetPageQueryInput(
                     camera_id=1,
                     primary_optics_id=2,
                     equipment_setup_id=1,
@@ -373,12 +373,12 @@ def test_equipment_names_use_one_read_and_reject_duplicates_before_lookup(tmp_pa
                     media_type="image",
                 ).convert_to_shared_input(library_service_registry)
                 assert len(database_read_records) == 2
-                assert resolved_import_input.filter_id == 3
+                assert resolved_import_input.filter_profile_identifier == 3
                 direct_statistics_input = asset_operation_module.AssetStatisticsInput(camera_id=1)
                 assert (
                     direct_statistics_input.resolve_query_input(
                         library_service_registry,
-                        AssetStatisticsQuery,
+                        AssetStatisticsQueryInput,
                     )
                     is direct_statistics_input
                 )

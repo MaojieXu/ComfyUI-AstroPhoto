@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from astrophoto.schemas.node_preview import CompareParameters, ParameterSearch
+from astrophoto.schemas.node_preview import ParameterComparisonRequest, ParameterSearchOptions
 from astrophoto.services.nodes.preview.search import generate_parameter_candidates
 
 
@@ -16,7 +16,9 @@ def test_parameter_search_replays_deterministic_grid_and_repairs_boundaries():
         Args:
             requested_search_options: Optional leader and finalist fields for this round.
         """
-        generated_candidate_history = generate_parameter_candidates(ParameterSearch(**requested_search_options), -2.8, 0.25)
+        generated_candidate_history = generate_parameter_candidates(
+            ParameterSearchOptions(**requested_search_options), -2.8, 0.25
+        )
         assert len(generated_candidate_history) == 10 * (len(requested_search_options) + 1)
         return [
             (
@@ -77,7 +79,7 @@ def test_compare_parameters_rejects_missing_or_inconsistent_selection(
 ):
     """Reject comparison requests with missing, duplicate, or unanchored selections."""
     with pytest.raises(ValidationError):
-        CompareParameters(
+        ParameterComparisonRequest(
             canvas_id=1,
             node_id=2,
             **comparison_parameter_payload,

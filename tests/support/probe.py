@@ -9,22 +9,22 @@ from tests.support.postgres import open_postgres_connection
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.connection.transactions import DatabaseChangeScope, DatabaseTransactionManager
-from astrophoto.schemas.schema_models import InputModel, OutputModel
+from astrophoto.schemas.schema_models import ProtocolInputModel, ProtocolOutputModel
 from astrophoto.storage.library.layout import LibraryStorageLayout
 
 
-class ProbeUpdateInput(InputModel):
+class ProbeUpdateInput(ProtocolInputModel):
     """Accept one versioned update to the isolated test record."""
 
-    value: str = Field(min_length=1, max_length=80, pattern=r"\S")
-    expected_version: int = Field(gt=0)
+    probe_record_text: str = Field(min_length=1, max_length=80, pattern=r"\S", alias="value")
+    expected_probe_row_version: int = Field(gt=0, alias="expected_version")
 
 
-class ProbeRecordOutput(OutputModel):
+class ProbeRecordOutput(ProtocolOutputModel):
     """Expose the current isolated test record value and version."""
 
-    value: str
-    row_version: int
+    current_probe_text: str = Field(alias="value")
+    probe_record_row_version: int = Field(alias="row_version")
 
 
 class IsolatedProbeService:

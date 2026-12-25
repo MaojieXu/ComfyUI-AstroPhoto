@@ -13,7 +13,7 @@ from unittest.mock import patch
 import psutil
 
 from astrophoto.services.media.decoding import video
-from astrophoto.services.media.imports import prepare_isolated_host_fixture
+from astrophoto.services.media.imports import prepare as import_preparation_module
 from astrophoto.storage.media import reading, staging
 
 from .import_profile import ImportBenchmarkProfile
@@ -137,7 +137,7 @@ class VideoImportProfile(ImportBenchmarkProfile):
         with ExitStack() as patch_exit_stack:
             patch_exit_stack.enter_context(super().activate_import_probes())
             for probe_owner_scope, target_attribute_name, probe_metric_name in (
-                (prepare_isolated_host_fixture, "convert_to_ser", "convert"),
+                (import_preparation_module, "convert_to_ser", "convert"),
                 (staging._StageBudgetWriter, "write", "write"),
                 (video, "write_ser_stream", "ser_writer"),
             ):

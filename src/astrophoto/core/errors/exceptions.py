@@ -10,9 +10,9 @@ from .catalog import ApplicationErrorCode
 class OperationFailureEvidence:
     """Facts observed at the failure site. Adapters must filter fields before export."""
 
-    stage: str
-    reason_code: str
-    observed: Mapping[str, object] | None = None
+    failure_observation_stage: str
+    failure_reason_code: str
+    observed_failure_facts: Mapping[str, object] | None = None
 
 
 class AstroPhotoError(Exception):
@@ -20,24 +20,24 @@ class AstroPhotoError(Exception):
 
     def __init__(
         self,
-        code: ApplicationErrorCode,
+        application_error_code: ApplicationErrorCode,
         *,
-        details: Mapping[str, object] | None = None,
-        diagnostic: OperationFailureEvidence | None = None,
+        public_error_details: Mapping[str, object] | None = None,
+        failure_diagnostic_evidence: OperationFailureEvidence | None = None,
     ) -> None:
         """Separate the public error code from details and diagnostic evidence.
 
         Args:
-            code: Stable application error code exposed to protocol adapters.
-            details: Optional structured detail mapping exposed only after adapter filtering.
-            diagnostic: Optional internal failure evidence used for logs and approved public labels.
+            application_error_code: Stable application error code exposed to protocol adapters.
+            public_error_details: Optional structured detail mapping exposed only after adapter filtering.
+            failure_diagnostic_evidence: Optional internal failure evidence used for logs and approved public labels.
         """
-        if not isinstance(code, ApplicationErrorCode):
-            raise TypeError("code must be an ErrorCode")
-        super().__init__(code.value)
-        self.code = code
-        self.details = details
-        self.diagnostic = diagnostic
+        if not isinstance(application_error_code, ApplicationErrorCode):
+            raise TypeError("application_error_code must be an ApplicationErrorCode")
+        super().__init__(application_error_code.value)
+        self.application_error_code = application_error_code
+        self.public_error_details = public_error_details
+        self.failure_diagnostic_evidence = failure_diagnostic_evidence
 
 
 class StartupConfigurationError(AstroPhotoError):
@@ -46,11 +46,15 @@ class StartupConfigurationError(AstroPhotoError):
     def __init__(
         self,
         *,
-        details: Mapping[str, object] | None = None,
-        diagnostic: OperationFailureEvidence | None = None,
+        public_error_details: Mapping[str, object] | None = None,
+        failure_diagnostic_evidence: OperationFailureEvidence | None = None,
     ) -> None:
         """Classify a configuration failure with optional diagnostic context."""
-        super().__init__(ApplicationErrorCode.CONFIGURATION_ERROR, details=details, diagnostic=diagnostic)
+        super().__init__(
+            ApplicationErrorCode.CONFIGURATION_ERROR,
+            public_error_details=public_error_details,
+            failure_diagnostic_evidence=failure_diagnostic_evidence,
+        )
 
 
 class WriteUnconfirmedError(AstroPhotoError):
@@ -59,8 +63,12 @@ class WriteUnconfirmedError(AstroPhotoError):
     def __init__(
         self,
         *,
-        details: Mapping[str, object] | None = None,
-        diagnostic: OperationFailureEvidence | None = None,
+        public_error_details: Mapping[str, object] | None = None,
+        failure_diagnostic_evidence: OperationFailureEvidence | None = None,
     ) -> None:
         """Represent a write whose commit outcome still needs confirmation."""
-        super().__init__(ApplicationErrorCode.WRITE_UNCONFIRMED, details=details, diagnostic=diagnostic)
+        super().__init__(
+            ApplicationErrorCode.WRITE_UNCONFIRMED,
+            public_error_details=public_error_details,
+            failure_diagnostic_evidence=failure_diagnostic_evidence,
+        )

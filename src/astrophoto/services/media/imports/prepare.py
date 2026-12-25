@@ -59,7 +59,10 @@ def _measure_conversion_slots(
     )
     return min(
         len(image_import_entries),
-        max(1, media_runtime_settings.conversion_workers // media_runtime_settings.max_workers),
+        max(
+            1,
+            media_runtime_settings.conversion_worker_count // media_runtime_settings.media_worker_count,
+        ),
         max(1, media_runtime_settings.import_pixel_budget_bytes // max(1, largest_decoded_bytes)),
     )
 

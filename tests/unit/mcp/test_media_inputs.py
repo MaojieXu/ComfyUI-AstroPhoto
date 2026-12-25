@@ -9,8 +9,8 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.mcp.discovery import PublicOperationCatalog, PublicOperationDefinition
 from astrophoto.mcp.operations.media import OperationGetInput, PlanReadInput
-from astrophoto.schemas.schema_models import Empty, InputModel, QueryModel
 from astrophoto.schemas.media import MediaPageInput, OperationListInput
+from astrophoto.schemas.schema_models import EmptyInputModel, ProtocolInputModel, ProtocolQueryModel
 
 
 @pytest.mark.parametrize("invalid_limit_value", ["10", "010", True, 10.0, 0, 201])
@@ -23,13 +23,13 @@ def test_media_page_input_rejects_non_integer_limits(invalid_limit_value):
 
 def test_media_page_input_preserves_wire_fields_and_defaults():
     validated_page_input = MediaPageInput.model_validate({"after": "cursor", "limit": 10})
-    assert validated_page_input.model_dump() == {"after": "cursor", "limit": 10}
-    assert MediaPageInput().model_dump() == {"after": None, "limit": 50}
+    assert validated_page_input.model_dump(by_alias=True) == {"after": "cursor", "limit": 10}
+    assert MediaPageInput().model_dump(by_alias=True) == {"after": None, "limit": 50}
 
 
 def test_operation_list_input_preserves_kind_and_view_fields():
     validated_list_input = OperationListInput.model_validate({"after": "cursor", "limit": 25, "kind": "import", "view": "attention"})
-    assert validated_list_input.model_dump() == {
+    assert validated_list_input.model_dump(by_alias=True) == {
         "after": "cursor",
         "limit": 25,
         "kind": "import",
@@ -38,13 +38,13 @@ def test_operation_list_input_preserves_kind_and_view_fields():
 
 
 def test_media_page_input_is_strict_input_model():
-    assert issubclass(MediaPageInput, InputModel)
-    assert not issubclass(MediaPageInput, QueryModel)
+    assert issubclass(MediaPageInput, ProtocolInputModel)
+    assert not issubclass(MediaPageInput, ProtocolQueryModel)
     assert issubclass(OperationListInput, MediaPageInput)
-    assert issubclass(PlanReadInput, InputModel)
-    assert issubclass(OperationGetInput, InputModel)
-    assert not issubclass(PlanReadInput, QueryModel)
-    assert not issubclass(OperationGetInput, QueryModel)
+    assert issubclass(PlanReadInput, ProtocolInputModel)
+    assert issubclass(OperationGetInput, ProtocolInputModel)
+    assert not issubclass(PlanReadInput, ProtocolQueryModel)
+    assert not issubclass(OperationGetInput, ProtocolQueryModel)
     with pytest.raises(ValidationError):
         PlanReadInput.model_validate({"preview_id": "a" * 32, "limit": "10"})
     with pytest.raises(ValidationError):
@@ -57,8 +57,8 @@ def test_operation_list_catalog_rejects_text_limits():
         operation_category_name="assets",
         operation_description_text="List media operations.",
         operation_input_model=OperationListInput,
-        operation_output_model=Empty,
-        operation_execution_callback=lambda _: Empty(),
+        operation_output_model=EmptyInputModel,
+        operation_execution_callback=lambda _: EmptyInputModel(),
         is_read_only=True,
         operation_visibility_predicate=lambda: True,
         operation_allowed_predicate=lambda: True,
@@ -85,4 +85,4 @@ def test_operation_list_catalog_rejects_text_limits():
                 "asset_operation_list",
                 {"limit": invalid_limit_value},
             )
-        assert operation_validation_error.value.code is ApplicationErrorCode.INVALID_REQUEST
+        assert operation_validation_error.value.application_error_code is ApplicationErrorCode.INVALID_REQUEST

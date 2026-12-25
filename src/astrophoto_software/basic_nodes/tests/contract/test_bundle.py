@@ -1,32 +1,85 @@
-"""Check the installed bundle through the software management service."""
+"""Check the installed Basic Nodes bundle through the software management service."""
 
 from collections import Counter
 
-from astrophoto.nodes import register
-from astrophoto.schemas.software import Toggle
+from astrophoto.nodes import register_software_bundles
+from astrophoto.schemas.software import SoftwareEnablementChange
 from astrophoto.services.environment.service import EnvironmentSettingsService
 from astrophoto.services.software import SoftwareRegistryService
-from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-from astrophoto_software.registry import installed_bundles
+from astrophoto_software.basic_nodes.bundle import BASIC_NODES_BUNDLE
+from astrophoto_software.registry import collect_installed_bundles
 
 
-def test_software_catalog_and_switch(tmp_path, monkeypatch):
+def test_software_catalog_switch_round_trip(tmp_path, monkeypatch):
+    """Register bundles, disable Basic Nodes, and restore the original catalog."""
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path / "library"))
-    service = SoftwareRegistryService(EnvironmentSettingsService(8188))
-    bundles = installed_bundles()
-    service.register_software_bundles(bundles, register(*bundles))
-    catalog = service.build_software_snapshot()
-    item = next(item for item in catalog.items if item.id == "basic_nodes")
-    assert item.enabled and item.name == BasicNodesBundle.name
-    assert item.description == BasicNodesBundle.description
-    categories = Counter(node.category for node in BasicNodesBundle.nodes)
-    assert len(item.groups) == len(categories)
-    assert {group.name: group.count for group in item.groups} == categories
-    expected_types = [entry.node.node_id for entry in register(BasicNodesBundle)]
-    assert item.node_ids == expected_types
-    disabled = service.set_software_enabled(item.id, Toggle(enabled=False, expected_revision=catalog.revision))
-    assert not service.is_software_enabled(BasicNodesBundle)
-    assert EnvironmentSettingsService(8188).runtime_settings_manager.current_saved_environment.software[item.id].enabled is False
-    restored = service.set_software_enabled(item.id, Toggle(enabled=True, expected_revision=disabled.revision))
-    assert restored.items == catalog.items
-    assert service.is_software_enabled(BasicNodesBundle)
+    software_registry_service = SoftwareRegistryService(
+        EnvironmentSettingsService(8188)
+    )
+    installed_software_bundles = collect_installed_bundles()
+    software_registry_service.register_software_bundles(
+        installed_software_bundles,
+        register_software_bundles(*installed_software_bundles),
+    )
+    software_catalog_snapshot = software_registry_service.build_software_snapshot()
+    basic_nodes_catalog_item = next(
+        software_catalog_item
+        for software_catalog_item in software_catalog_snapshot.software_package_records
+        if software_catalog_item.registered_software_identifier == "basic_nodes"
+    )
+    assert basic_nodes_catalog_item.is_software_enabled
+    assert (
+        basic_nodes_catalog_item.software_display_name
+        == BASIC_NODES_BUNDLE.software_display_name
+    )
+    assert (
+        basic_nodes_catalog_item.software_description_text
+        == BASIC_NODES_BUNDLE.software_description_text
+    )
+    node_category_counts = Counter(
+        software_node_definition.category_label_text
+        for software_node_definition in BASIC_NODES_BUNDLE.declared_node_definitions
+    )
+    assert len(basic_nodes_catalog_item.node_group_records) == len(
+        node_category_counts
+    )
+    assert {
+        software_group_record.group_display_name: software_group_record.grouped_node_count
+        for software_group_record in basic_nodes_catalog_item.node_group_records
+    } == node_category_counts
+    expected_node_identifiers = [
+        registered_node_entry.declared_node_definition.node_type_identifier
+        for registered_node_entry in register_software_bundles(BASIC_NODES_BUNDLE)
+    ]
+    assert (
+        basic_nodes_catalog_item.registered_node_identifiers
+        == expected_node_identifiers
+    )
+    disabled_switch_result = software_registry_service.set_software_enabled(
+        basic_nodes_catalog_item.registered_software_identifier,
+        SoftwareEnablementChange(
+            enabled=False,
+            expected_revision=software_catalog_snapshot.preference_document_revision,
+        ),
+    )
+    assert not software_registry_service.is_software_enabled(BASIC_NODES_BUNDLE)
+    assert (
+        EnvironmentSettingsService(8188)
+        .runtime_settings_manager.current_saved_environment.software_preferences_by_identifier[
+            basic_nodes_catalog_item.registered_software_identifier
+        ]
+        .is_software_enabled
+        is False
+    )
+    restored_switch_result = software_registry_service.set_software_enabled(
+        basic_nodes_catalog_item.registered_software_identifier,
+        SoftwareEnablementChange(
+            enabled=True,
+            expected_revision=disabled_switch_result.preference_document_revision,
+        ),
+    )
+    assert (
+        restored_switch_result.software_package_records
+        == software_catalog_snapshot.software_package_records
+    )
+    assert software_registry_service.is_software_enabled(BASIC_NODES_BUNDLE)

@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from time import perf_counter
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from PIL import Image
 from tests.support.temp_roots import open_isolated_appdata_root
@@ -15,7 +15,7 @@ from tests.support.temp_roots import open_isolated_appdata_root
 from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.core.config.system import RuntimeCacheSettings, RuntimeSystemSettings
-from astrophoto.schemas.node_preview import CropPreview, FullPreview, InspectPreview
+from astrophoto.schemas.node_preview import CroppedPreviewRequest, FullPreviewRequest, TiledPreviewRequest
 from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord
 from astrophoto.services.nodes.preview.observation import render_published_preview
 from astrophoto.services.nodes.results import PublishedResultMetadata
@@ -44,7 +44,7 @@ async def _open_preview_benchmark_application(
     runtime_cache_settings = RuntimeCacheSettings(minimum_free_bytes=NODE_CACHE_MINIMUM_FREE_BYTES)
     runtime_system_settings = RuntimeSystemSettings(cache=runtime_cache_settings)
     runtime_application_settings = RuntimeAppSettings(
-        data_home=benchmark_data_root_path,
+        library_root_path=benchmark_data_root_path,
         runtime_system_settings=runtime_system_settings,
     )
     preview_application_instance = AstroPhotoApplication(
@@ -123,10 +123,12 @@ def _validate_rendered_preview_result(preview_png_bytes, preview_panel_entries):
     assert preview_png_bytes
     assert preview_panel_entries
     expected_canvas_width_pixels = max(
-        preview_panel_entry.position[0] + preview_panel_entry.image_size[0] for preview_panel_entry in preview_panel_entries
+        preview_panel_entry.rendered_image_position[0] + preview_panel_entry.rendered_image_dimensions[0]
+        for preview_panel_entry in preview_panel_entries
     )
     expected_canvas_height_pixels = max(
-        preview_panel_entry.position[1] + preview_panel_entry.image_size[1] for preview_panel_entry in preview_panel_entries
+        preview_panel_entry.rendered_image_position[1] + preview_panel_entry.rendered_image_dimensions[1]
+        for preview_panel_entry in preview_panel_entries
     )
     with Image.open(BytesIO(preview_png_bytes)) as decoded_preview_image:
         rendered_image_dimensions_pixels = decoded_preview_image.size
@@ -143,9 +145,9 @@ async def _measure_preview_application(benchmark_data_root_path: Path) -> None:
     Args:
         benchmark_data_root_path: Temporary data home owned by this local benchmark.
     """
-    benchmark_image_pixels = np.ascontiguousarray(
-        np.broadcast_to(
-            np.linspace(0, 1, SOURCE_IMAGE_WIDTH_PIXELS, dtype=np.float32),
+    benchmark_image_pixels = numpy.ascontiguousarray(
+        numpy.broadcast_to(
+            numpy.linspace(0, 1, SOURCE_IMAGE_WIDTH_PIXELS, dtype=numpy.float32),
             (SOURCE_IMAGE_HEIGHT_PIXELS, SOURCE_IMAGE_WIDTH_PIXELS),
         )
     )
@@ -160,9 +162,9 @@ async def _measure_preview_application(benchmark_data_root_path: Path) -> None:
             SOURCE_IMAGE_HEIGHT_PIXELS,
         )
         preview_request_payloads = (
-            FullPreview(canvas_id=target_canvas_identifier, node_id=1),
-            CropPreview(canvas_id=target_canvas_identifier, node_id=1),
-            InspectPreview(
+            FullPreviewRequest(canvas_id=target_canvas_identifier, node_id=1),
+            CroppedPreviewRequest(canvas_id=target_canvas_identifier, node_id=1),
+            TiledPreviewRequest(
                 canvas_id=target_canvas_identifier,
                 node_id=1,
                 layout="grid_3x3",
@@ -188,7 +190,7 @@ async def _measure_preview_application(benchmark_data_root_path: Path) -> None:
             print(
                 f"{type(preview_request_payload).__name__}: "
                 f"{rendered_image_dimensions_pixels[0]}x{rendered_image_dimensions_pixels[1]}, "
-                f"render_and_encode_ms={float(np.median(render_elapsed_times)):.2f}, "
+                f"render_and_encode_ms={float(numpy.median(render_elapsed_times)):.2f}, "
                 f"{len(preview_png_bytes)} bytes"
             )
 

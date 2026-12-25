@@ -307,7 +307,7 @@ class SourceInspector(ast.NodeVisitor):
                 self.report(node, name, issue)
         if isinstance(value, ast.Call):
             target = expression_name(value)
-            if target.split(".")[0] in {"Parameter", "Input", "Output"} or hint == "NodeDefinition":
+            if target.split(".")[0] in {"NodeParameterDescriptor", "NodeInputPort", "NodeOutputPort"} or hint == "HostNodeDefinition":
                 if not name.isupper():
                     self.report(node, name, ("NAM005", "Node declarations are constants"))
                 kind = "node"

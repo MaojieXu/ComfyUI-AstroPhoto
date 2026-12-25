@@ -17,7 +17,7 @@ from ....database.repositories.media_operations import get_media_operation, upda
 from ....domain.assets import AssetMediaType
 from ....domain.equipment import normalize_search_name_key
 from ....domain.operations import OperationPhaseKind
-from ....schemas.assets import AssetPatch
+from ....schemas.assets import AssetMetadataPatchInput
 from ....storage.media import MediaFileIdentity, PublishedAssetDirectoryRecord, StagedAssetDirectoryRecord
 from ....storage.media import deletions as media_deletion_service
 from ....storage.media import publication as media_publication_service
@@ -99,32 +99,52 @@ def _register_imported_asset(
             )
         )
     media_asset_record = MediaAssetRecord(
-        asset_media_type=import_plan_snapshot.media_import_request.media_type,
+        asset_media_type=import_plan_snapshot.media_import_request.imported_media_type,
         media_asset_origin=import_plan_snapshot.asset_import_origin,
         media_asset_name=first_import_item.target_asset_name,
         asset_name_key=normalize_search_name_key(first_import_item.target_asset_name),
-        media_asset_notes=import_plan_snapshot.media_import_request.notes,
-        asset_frame_type=import_plan_snapshot.media_import_request.frame_type,
-        media_asset_role=import_plan_snapshot.media_import_request.role,
+        media_asset_notes=import_plan_snapshot.media_import_request.asset_capture_notes,
+        asset_frame_type=import_plan_snapshot.media_import_request.asset_frame_type,
+        media_asset_role=import_plan_snapshot.media_import_request.asset_role_kind,
         is_asset_calibrated=(
-            import_plan_snapshot.media_import_request.is_calibrated
-            if import_plan_snapshot.media_import_request.is_calibrated is not MISSING
+            import_plan_snapshot.media_import_request.is_asset_calibrated
+            if import_plan_snapshot.media_import_request.is_asset_calibrated is not MISSING
             else True
-            if import_plan_snapshot.media_import_request.role == "master"
+            if import_plan_snapshot.media_import_request.asset_role_kind == "master"
             else False
-            if import_plan_snapshot.media_import_request.role == "capture"
+            if import_plan_snapshot.media_import_request.asset_role_kind == "capture"
             else None
         ),
-        media_asset_target=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "target"),
-        captured_at_utc=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "captured_at"),
-        asset_exposure_seconds=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "exposure_s"),
-        media_asset_gain=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "gain"),
-        media_asset_offset=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "offset"),
-        sensor_temperature_celsius=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "temperature_c"),
-        focal_length_mm=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "focal_length_mm"),
-        lens_aperture_number=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "f_number"),
-        media_asset_iso=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "iso"),
-        sensor_binning_factor=_read_capture_value(import_plan_snapshot.media_import_request.capture_fields, "bin"),
+        media_asset_target=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "capture_target_name"
+        ),
+        captured_at_utc=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "captured_at_timestamp"
+        ),
+        asset_exposure_seconds=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "exposure_duration_seconds"
+        ),
+        media_asset_gain=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "sensor_gain_value"
+        ),
+        media_asset_offset=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "sensor_offset_value"
+        ),
+        sensor_temperature_celsius=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "sensor_temperature_celsius"
+        ),
+        focal_length_mm=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "focal_length_millimeters"
+        ),
+        lens_aperture_number=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "relative_aperture_number"
+        ),
+        media_asset_iso=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "sensitivity_iso_value"
+        ),
+        sensor_binning_factor=_read_capture_value(
+            import_plan_snapshot.media_import_request.capture_metadata_input, "pixel_binning_factor"
+        ),
     )
     database_write_session.add(media_asset_record)
     database_write_session.flush()
@@ -132,13 +152,21 @@ def _register_imported_asset(
         equipment_patch_fields: dict[str, object] = {
             "expected_version": media_asset_record.asset_row_version,
             "equipment_basis": import_plan_snapshot.equipment_basis_snapshot,
-            "historical": import_plan_snapshot.media_import_request.historical,
+            "historical": import_plan_snapshot.media_import_request.is_historical_capture,
         }
-        for request_field_name in ("camera_id", "primary_optics_id", "equipment_setup_id", "filter_id"):
+        request_identifier_fields = (
+            ("camera_id", "camera_profile_identifier"),
+            ("primary_optics_id", "primary_optics_id"),
+            ("equipment_setup_id", "equipment_setup_id"),
+            ("filter_id", "filter_profile_identifier"),
+        )
+        for wire_field_name, request_field_name in request_identifier_fields:
             operation_field_value = getattr(import_plan_snapshot.media_import_request, request_field_name)
             if operation_field_value is not MISSING:
-                equipment_patch_fields[request_field_name] = operation_field_value
-        apply_equipment_change(database_write_session, media_asset_record, AssetPatch.model_validate(equipment_patch_fields))
+                equipment_patch_fields[wire_field_name] = operation_field_value
+        apply_equipment_change(
+            database_write_session, media_asset_record, AssetMetadataPatchInput.model_validate(equipment_patch_fields)
+        )
     created_asset_result = {
         "asset_id": media_asset_record.media_asset_id,
         "media_type": media_asset_record.asset_media_type,
@@ -174,7 +202,7 @@ def _register_imported_asset(
     for item_position_index, import_entry_snapshot in enumerate(import_entry_snapshots):
         stored_file_name = import_entry_snapshot.stored_file_name or import_entry_snapshot.source_file_name
         storage_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
-            import_plan_snapshot.media_import_request.media_type, first_import_item.target_asset_name, stored_file_name
+            import_plan_snapshot.media_import_request.imported_media_type, first_import_item.target_asset_name, stored_file_name
         )
         update_media_operation_item(
             database_write_session,
@@ -240,14 +268,14 @@ def _publish_import_unit(
             operation_item_intent={
                 "asset_stage_key": asset_stage_key,
                 "asset_name": first_import_item.target_asset_name,
-                "media_type": import_plan_snapshot.media_import_request.media_type,
+                "media_type": import_plan_snapshot.media_import_request.imported_media_type,
             },
         )
     staged_asset_directory = media_publication_service.create_asset_stage(
         media_runtime_service.managed_media_paths,
         media_operation_id,
         first_import_item.import_unit_index,
-        import_plan_snapshot.media_import_request.media_type,
+        import_plan_snapshot.media_import_request.imported_media_type,
         first_import_item.target_asset_name,
         requested_stage_key=asset_stage_key,
     )
@@ -316,7 +344,7 @@ def _publish_import_unit(
     except BaseException as original_operation_callable:
         if (
             not isinstance(original_operation_callable, AstroPhotoError)
-            or original_operation_callable.code != ApplicationErrorCode.WRITE_UNCONFIRMED
+            or original_operation_callable.application_error_code != ApplicationErrorCode.WRITE_UNCONFIRMED
         ):
             is_cleanup_pending = _rollback_import_asset_directory(
                 media_runtime_service,
@@ -325,7 +353,7 @@ def _publish_import_unit(
                 staged_asset_directory,
                 published_asset_directory,
                 first_import_item.target_asset_name,
-                import_plan_snapshot.media_import_request.media_type,
+                import_plan_snapshot.media_import_request.imported_media_type,
                 expected_file_identities_by_name,
             )
             if is_cleanup_pending:
@@ -389,7 +417,7 @@ def _publish_image_batch(
                 media_runtime_service.managed_media_paths,
                 media_operation_id,
                 first_import_item.import_unit_index,
-                import_plan_snapshot.media_import_request.media_type,
+                import_plan_snapshot.media_import_request.imported_media_type,
                 first_import_item.target_asset_name or "",
                 requested_stage_key=operation_stage_key,
                 is_parent_ready=True,
@@ -416,7 +444,7 @@ def _publish_image_batch(
                 operation_work_item.staged_asset_directory,
                 operation_work_item.published_asset_directory,
                 operation_work_item.staged_asset_directory.media_asset_name,
-                import_plan_snapshot.media_import_request.media_type,
+                import_plan_snapshot.media_import_request.imported_media_type,
                 operation_work_item.expected_file_identities_by_name,
             )
         if is_cleanup_pending:
@@ -445,7 +473,10 @@ def _publish_image_batch(
                     },
                 )
     except BaseException as raised_operation_error:
-        if isinstance(raised_operation_error, AstroPhotoError) and raised_operation_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+        if (
+            isinstance(raised_operation_error, AstroPhotoError)
+            and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
+        ):
             _update_operation_state(
                 media_runtime_service,
                 media_operation_id,
@@ -512,11 +543,14 @@ def _publish_image_batch(
                     },
                 )
         asset_publication_parent = media_runtime_service.managed_media_paths.resolve_asset_parent(
-            import_plan_snapshot.media_import_request.media_type
+            import_plan_snapshot.media_import_request.imported_media_type
         )
         media_runtime_service.managed_media_paths.ensure_media_directory(asset_publication_parent)
     except BaseException as raised_operation_error:
-        if isinstance(raised_operation_error, AstroPhotoError) and raised_operation_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+        if (
+            isinstance(raised_operation_error, AstroPhotoError)
+            and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
+        ):
             _update_operation_state(
                 media_runtime_service,
                 media_operation_id,
@@ -574,7 +608,7 @@ def _publish_image_batch(
                             import_unit_entries.converted_payloads_by_item,
                         )
                 except (IntegrityError, AstroPhotoError) as raised_operation_error:
-                    if isinstance(raised_operation_error, AstroPhotoError) and raised_operation_error.code not in (
+                    if isinstance(raised_operation_error, AstroPhotoError) and raised_operation_error.application_error_code not in (
                         ApplicationErrorCode.REVISION_CONFLICT,
                         ApplicationErrorCode.INVALID_REQUEST,
                         ApplicationErrorCode.RESOURCE_NOT_FOUND,
@@ -610,7 +644,10 @@ def _publish_image_batch(
             # A new session sees no state from the failed flush. Never replay file publication.
             register_published_images(is_savepoint_isolated=True)
     except BaseException as raised_operation_error:
-        if isinstance(raised_operation_error, AstroPhotoError) and raised_operation_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+        if (
+            isinstance(raised_operation_error, AstroPhotoError)
+            and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
+        ):
             _update_operation_state(
                 media_runtime_service,
                 media_operation_id,

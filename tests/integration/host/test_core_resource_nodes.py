@@ -2,7 +2,7 @@
 
 import asyncio
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from tests.support.application import (
@@ -12,7 +12,12 @@ from tests.support.application import (
     open_test_application,
 )
 from tests.support.http import create_route_test_client, send_http_test_request
-from tests.support.nodes.canvas import bind_resource_canvas_nodes, build_node_reference_payload, create_resource_test_application, write_constant_fits_frame
+from tests.support.nodes.canvas import (
+    bind_resource_canvas_nodes,
+    build_node_reference_payload,
+    create_resource_test_application,
+    write_constant_fits_frame,
+)
 from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_TRANSFORM_DEFINITION
 from tests.support.nodes.resources import (
     build_aggregate_resource_node,
@@ -26,7 +31,7 @@ from tests.support.nodes.resources import (
 from astrophoto.api.registry import build_http_routes
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.host.nodes.views import build_execution_receipt
-from astrophoto.nodes import register
+from astrophoto.nodes import register_software_bundles
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.preview.display import render_preview_pixels
 
@@ -173,7 +178,9 @@ def test_resource_nodes_keep_trial_and_formal_paths_and_http(tmp_path):
                     selection='["A_3.fit"]',
                 )
                 assert (
-                    single_member_result.resolve_output_port(resource_node_entries["TestExtractFiles"].outputs[0])
+                    single_member_result.resolve_output_port(
+                        resource_node_entries["TestExtractFiles"].registered_output_ports[0]
+                    )
                     == single_member_result.execution_result_references
                 )
                 with node_result_store.acquire_result_path(single_member_result.execution_result_references[0]) as leased_result_path:
@@ -215,8 +222,9 @@ def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path
     write_constant_fits_frame(source_directory_path / "B.fits", 12000)
     multiplier_node_registration = next(
         registered_node_entry
-        for registered_node_entry in register(SDK_EXAMPLE_BUNDLE)
-        if registered_node_entry.node is SDK_TRANSFORM_DEFINITION and not registered_node_entry.batch
+        for registered_node_entry in register_software_bundles(SDK_EXAMPLE_BUNDLE)
+        if registered_node_entry.declared_node_definition is SDK_TRANSFORM_DEFINITION
+        and not registered_node_entry.is_batch_variant
     )
 
     async def run_source_sync_scenario():
@@ -367,11 +375,11 @@ def test_sources_and_copied_directories_keep_preview_and_formal_in_sync(tmp_path
                             "TestFileSource",
                             source=str(internal_result_path),
                         )
-                    assert invalid_source_error.value.details == {"reason": "invalid_external_source"}
+                    assert invalid_source_error.value.public_error_details == {"reason": "invalid_external_source"}
 
                 fits.writeto(
                     sample_frame_path,
-                    np.zeros((64, 64), dtype=np.int16),
+                    numpy.zeros((64, 64), dtype=numpy.int16),
                     overwrite=True,
                 )
                 with pytest.raises(ValueError, match="Node source changed"):

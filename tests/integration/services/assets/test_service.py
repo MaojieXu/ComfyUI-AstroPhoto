@@ -18,16 +18,19 @@ from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecor
 from astrophoto.database.repositories.assets.equipment import list_equipment_usage_assets
 from astrophoto.database.repositories.media_operations import MediaOperationInput, MediaOperationItemInput, create_media_operation
 from astrophoto.schemas.assets import (
-    AssetPatch,
-    AssetQuery,
-    AssetStatisticsQuery,
-    EquipmentBasis,
-    EquipmentDeviceVersion,
-    FileQuery,
-    FramePatch,
+    AssetFilePageQueryInput,
+    AssetFramePatchInput,
+    AssetMetadataPatchInput,
+    AssetPageQueryInput,
+    AssetStatisticsQueryInput,
+    EquipmentAssociationBasisInput,
+    EquipmentDeviceVersionReference,
 )
-from astrophoto.schemas.equipment import EquipmentCreate, EquipmentPatch
-from astrophoto.schemas.equipment_setup import SetupCreate
+from astrophoto.schemas.equipment import (
+    EquipmentProfileCreateInput,
+    EquipmentProfilePatchInput,
+)
+from astrophoto.schemas.equipment_setup import EquipmentSetupCreateInput
 from astrophoto.services.assets.rename import (
     AssetRenameTransaction,
     recover_asset_renames,
@@ -83,27 +86,27 @@ def test_asset_numeric_pages_preserve_order_and_reject_changed_scope(
             reverse=should_sort_descending,
         )
     )
-    numeric_asset_query = AssetQuery(sort=sort_field_name, direction=requested_sort_direction, limit=7)
+    numeric_asset_query = AssetPageQueryInput(sort=sort_field_name, direction=requested_sort_direction, limit=7)
     returned_asset_page = asset_record_service.list_asset_summaries(numeric_asset_query)
     with pytest.raises(AstroPhotoError):
         asset_record_service.list_asset_summaries(
-            AssetQuery(
+            AssetPageQueryInput(
                 sort=sort_field_name,
                 direction=requested_sort_direction,
                 limit=7,
                 bin=1,
-                after=returned_asset_page.next_cursor,
+                after=returned_asset_page.next_page_cursor,
             )
         )
     observed_asset_identifiers = []
     while True:
-        assert returned_asset_page.total == 120
-        observed_asset_identifiers.extend(int(returned_asset_summary.name) for returned_asset_summary in returned_asset_page.items)
-        if not returned_asset_page.next_cursor:
+        assert returned_asset_page.total_item_count == 120
+        observed_asset_identifiers.extend(int(returned_asset_summary.asset_display_name) for returned_asset_summary in returned_asset_page.page_item_records)
+        if not returned_asset_page.next_page_cursor:
             break
         assert len(observed_asset_identifiers) < 120
         returned_asset_page = asset_record_service.list_asset_summaries(
-            numeric_asset_query.model_copy(update={"after": returned_asset_page.next_cursor})
+            numeric_asset_query.model_copy(update={"after_page_cursor": returned_asset_page.next_page_cursor})
         )
     assert observed_asset_identifiers == expected_asset_order
 
@@ -119,12 +122,12 @@ def test_update_rejects_master_role_for_non_image_assets(asset_media_type, asset
     with pytest.raises(AstroPhotoError) as invalid_role_error:
         asset_record_service.update_asset_details(
             target_asset_identifier,
-            AssetPatch(expected_version=1, role="master"),
+            AssetMetadataPatchInput(expected_version=1, role="master"),
         )
 
-    assert invalid_role_error.value.code is ApplicationErrorCode.INVALID_REQUEST
-    assert invalid_role_error.value.details == {"reason": "master_image_only"}
-    assert asset_record_service.read_asset_detail(target_asset_identifier).role == "capture"
+    assert invalid_role_error.value.application_error_code is ApplicationErrorCode.INVALID_REQUEST
+    assert invalid_role_error.value.public_error_details == {"reason": "master_image_only"}
+    assert asset_record_service.read_asset_detail(target_asset_identifier).asset_role_kind == "capture"
 
 
 def test_update_assigns_master_role_to_image(asset_record_service, asset_record_factory):
@@ -133,13 +136,13 @@ def test_update_assigns_master_role_to_image(asset_record_service, asset_record_
 
     committed_write_receipt = asset_record_service.update_asset_details(
         target_asset_identifier,
-        AssetPatch(expected_version=1, role="master", frame_type="dark"),
+        AssetMetadataPatchInput(expected_version=1, role="master", frame_type="dark"),
     )
 
     assert isinstance(committed_write_receipt, CommittedWriteReceipt)
     assert (
-        committed_write_receipt.confirmed_write_result.role,
-        committed_write_receipt.confirmed_write_result.frame_type,
+        committed_write_receipt.confirmed_write_result.asset_role_kind,
+        committed_write_receipt.confirmed_write_result.asset_frame_type,
     ) == ("master", "dark")
 
 
@@ -149,13 +152,13 @@ def test_master_role_filter_returns_matching_image(asset_record_service, asset_r
     asset_record_factory(requested_asset_name="Capture")
     asset_record_service.update_asset_details(
         master_image_identifier,
-        AssetPatch(expected_version=1, role="master", frame_type="dark"),
+        AssetMetadataPatchInput(expected_version=1, role="master", frame_type="dark"),
     )
 
-    filtered_asset_page = asset_record_service.list_asset_summaries(AssetQuery(frame_type=["dark"], role=["master"]))
+    filtered_asset_page = asset_record_service.list_asset_summaries(AssetPageQueryInput(frame_type=["dark"], role=["master"]))
 
-    assert filtered_asset_page.total == 1
-    assert [returned_asset_summary.id for returned_asset_summary in filtered_asset_page.items] == [master_image_identifier]
+    assert filtered_asset_page.total_item_count == 1
+    assert [returned_asset_summary.asset_record_identifier for returned_asset_summary in filtered_asset_page.page_item_records] == [master_image_identifier]
 
 
 def test_list_get_files_and_statistics_share_current_asset_rows(asset_record_service, asset_record_factory):
@@ -167,27 +170,27 @@ def test_list_get_files_and_statistics_share_current_asset_rows(asset_record_ser
         registered_file_count=2,
     )
 
-    matching_asset_page = asset_record_service.list_asset_summaries(AssetQuery(media_type=["sequence"], q="frame-2"))
-    assert matching_asset_page.total == 1
-    returned_asset_summary = matching_asset_page.items[0]
-    assert returned_asset_summary.id == sequence_asset_identifier
-    assert returned_asset_summary.file_count == 2
-    assert returned_asset_summary.match.name == "frame-2.fits"
+    matching_asset_page = asset_record_service.list_asset_summaries(AssetPageQueryInput(media_type=["sequence"], q="frame-2"))
+    assert matching_asset_page.total_item_count == 1
+    returned_asset_summary = matching_asset_page.page_item_records[0]
+    assert returned_asset_summary.asset_record_identifier == sequence_asset_identifier
+    assert returned_asset_summary.asset_file_count == 2
+    assert returned_asset_summary.file_match_record.matched_file_name == "frame-2.fits"
 
     asset_detail_result = asset_record_service.read_asset_detail(sequence_asset_identifier)
-    assert asset_detail_result.id == sequence_asset_identifier
-    assert asset_detail_result.read_state == "unchecked"
-    assert asset_detail_result.size_bytes == 200
+    assert asset_detail_result.asset_record_identifier == sequence_asset_identifier
+    assert asset_detail_result.file_read_state_kind == "unchecked"
+    assert asset_detail_result.total_size_bytes == 200
 
-    managed_file_page = asset_record_service.read_asset_file_page(sequence_asset_identifier, FileQuery(expected_version=1, limit=1))
-    assert managed_file_page.total == 2
-    assert managed_file_page.items[0].position == 0
-    assert managed_file_page.next_cursor
+    managed_file_page = asset_record_service.read_asset_file_page(sequence_asset_identifier, AssetFilePageQueryInput(expected_version=1, limit=1))
+    assert managed_file_page.total_file_count == 2
+    assert managed_file_page.managed_file_records[0].file_position_index == 0
+    assert managed_file_page.next_page_cursor
 
-    reported_statistics_result = asset_record_service.report_asset_statistics(AssetStatisticsQuery(media_type=["sequence"]))
-    assert reported_statistics_result.totals.asset_count == 1
-    assert reported_statistics_result.totals.file_count == 2
-    assert reported_statistics_result.totals.total_exposure_s == 60
+    reported_statistics_result = asset_record_service.report_asset_statistics(AssetStatisticsQueryInput(media_type=["sequence"]))
+    assert reported_statistics_result.statistics_totals_record.registered_asset_count == 1
+    assert reported_statistics_result.statistics_totals_record.managed_file_count == 2
+    assert reported_statistics_result.statistics_totals_record.total_exposure_seconds == 60
 
 
 def test_detail_aggregates_files_and_page_reads_parent_once(isolated_transaction_manager, asset_record_service, asset_record_factory):
@@ -197,7 +200,7 @@ def test_detail_aggregates_files_and_page_reads_parent_once(isolated_transaction
     asset_record_service.set_frame_excluded(
         target_asset_identifier,
         1,
-        FramePatch(expected_version=1, excluded=True),
+        AssetFramePatchInput(expected_version=1, excluded=True),
     )
     recorded_database_statements = []
 
@@ -233,9 +236,9 @@ def test_detail_aggregates_files_and_page_reads_parent_once(isolated_transaction
     try:
         asset_detail_result = asset_record_service.read_asset_detail(target_asset_identifier)
         assert (
-            asset_detail_result.file_count,
-            asset_detail_result.excluded_count,
-            asset_detail_result.size_bytes,
+            asset_detail_result.asset_file_count,
+            asset_detail_result.excluded_file_count,
+            asset_detail_result.total_size_bytes,
         ) == (2, 1, 200)
         assert len(recorded_database_statements) == 2
         assert "from assets " in recorded_database_statements[0]
@@ -247,13 +250,13 @@ def test_detail_aggregates_files_and_page_reads_parent_once(isolated_transaction
         recorded_database_statements.clear()
         managed_file_page = asset_record_service.read_asset_file_page(
             target_asset_identifier,
-            FileQuery(expected_version=2, start_position=0, limit=1),
+            AssetFilePageQueryInput(expected_version=2, start_position=0, limit=1),
         )
         assert (
-            managed_file_page.row_version,
-            managed_file_page.total,
-            managed_file_page.excluded_count,
-            managed_file_page.items[0].position,
+            managed_file_page.asset_row_version,
+            managed_file_page.total_file_count,
+            managed_file_page.excluded_file_count,
+            managed_file_page.managed_file_records[0].file_position_index,
         ) == (2, 2, 1, 0)
         assert sum("from assets " in recorded_sql_statement for recorded_sql_statement in recorded_database_statements) == 1
         assert sum("from managed_files " in recorded_sql_statement for recorded_sql_statement in recorded_database_statements) == 2
@@ -266,9 +269,9 @@ def test_detail_aggregates_files_and_page_reads_parent_once(isolated_transaction
 
     following_file_page = asset_record_service.read_asset_file_page(
         target_asset_identifier,
-        FileQuery(expected_version=2, after=managed_file_page.next_cursor),
+        AssetFilePageQueryInput(expected_version=2, after=managed_file_page.next_page_cursor),
     )
-    assert [returned_file_summary.position for returned_file_summary in following_file_page.items] == [1]
+    assert [returned_file_summary.file_position_index for returned_file_summary in following_file_page.managed_file_records] == [1]
 
 
 def test_empty_file_totals_and_missing_owner_are_distinct(asset_record_service, asset_record_factory):
@@ -276,19 +279,19 @@ def test_empty_file_totals_and_missing_owner_are_distinct(asset_record_service, 
     empty_asset_identifier = asset_record_factory(asset_media_type="sequence", registered_file_count=0)
     asset_detail_result = asset_record_service.read_asset_detail(empty_asset_identifier)
     assert (
-        asset_detail_result.file_count,
-        asset_detail_result.excluded_count,
-        asset_detail_result.size_bytes,
+        asset_detail_result.asset_file_count,
+        asset_detail_result.excluded_file_count,
+        asset_detail_result.total_size_bytes,
     ) == (0, 0, 0)
-    empty_file_page = asset_record_service.read_asset_file_page(empty_asset_identifier, FileQuery(expected_version=1))
+    empty_file_page = asset_record_service.read_asset_file_page(empty_asset_identifier, AssetFilePageQueryInput(expected_version=1))
     assert (
-        empty_file_page.total,
-        empty_file_page.excluded_count,
-        empty_file_page.items,
+        empty_file_page.total_file_count,
+        empty_file_page.excluded_file_count,
+        empty_file_page.managed_file_records,
     ) == (0, 0, [])
     with pytest.raises(AstroPhotoError) as missing_owner_error:
-        asset_record_service.read_asset_file_page(empty_asset_identifier + 1, FileQuery(expected_version=1))
-    assert missing_owner_error.value.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
+        asset_record_service.read_asset_file_page(empty_asset_identifier + 1, AssetFilePageQueryInput(expected_version=1))
+    assert missing_owner_error.value.application_error_code is ApplicationErrorCode.RESOURCE_NOT_FOUND
 
 
 def test_exact_name_read_reports_ambiguity_across_media_types(asset_record_service, asset_record_factory):
@@ -297,8 +300,8 @@ def test_exact_name_read_reports_ambiguity_across_media_types(asset_record_servi
     asset_record_factory(requested_asset_name="Shared", asset_media_type="sequence")
     with pytest.raises(AstroPhotoError) as ambiguous_name_error:
         asset_record_service.read_asset_detail("Shared")
-    assert ambiguous_name_error.value.code is ApplicationErrorCode.INVALID_REQUEST
-    assert ambiguous_name_error.value.details["reason"] == "ambiguous_name"
+    assert ambiguous_name_error.value.application_error_code is ApplicationErrorCode.INVALID_REQUEST
+    assert ambiguous_name_error.value.public_error_details["reason"] == "ambiguous_name"
 
 
 def test_metadata_update_is_versioned_and_notifies_after_commit(
@@ -311,18 +314,18 @@ def test_metadata_update_is_versioned_and_notifies_after_commit(
     committed_change_scopes.clear()
     committed_write_receipt = asset_record_service.update_asset_details(
         target_asset_identifier,
-        AssetPatch(expected_version=1, notes="Observed"),
+        AssetMetadataPatchInput(expected_version=1, notes="Observed"),
     )
     assert isinstance(committed_write_receipt, CommittedWriteReceipt)
-    assert committed_write_receipt.confirmed_write_result.name == "Before"
-    assert committed_write_receipt.confirmed_write_result.row_version == 2
+    assert committed_write_receipt.confirmed_write_result.asset_display_name == "Before"
+    assert committed_write_receipt.confirmed_write_result.asset_row_version == 2
     assert committed_change_scopes == [DatabaseChangeScope.LIBRARY]
 
 
 def test_capture_update_preserves_schema_utc_normalization(asset_record_service, asset_record_factory):
     """Normalize captured timestamps at the schema boundary before storing them."""
     target_asset_identifier = asset_record_factory()
-    capture_asset_patch = AssetPatch(
+    capture_asset_patch = AssetMetadataPatchInput(
         expected_version=1,
         capture_fields={"captured_at": "2026-10-01T22:00:00.123456+08:00"},
     )
@@ -331,8 +334,8 @@ def test_capture_update_preserves_schema_utc_normalization(asset_record_service,
 
     expected_utc_timestamp = "2026-10-01T14:00:00.123456Z"
     assert isinstance(committed_write_receipt, CommittedWriteReceipt)
-    assert committed_write_receipt.confirmed_write_result.capture_fields.captured_at == expected_utc_timestamp
-    assert asset_record_service.read_asset_detail(target_asset_identifier).capture_fields.captured_at == expected_utc_timestamp
+    assert committed_write_receipt.confirmed_write_result.capture_metadata_record.captured_at_timestamp == expected_utc_timestamp
+    assert asset_record_service.read_asset_detail(target_asset_identifier).capture_metadata_record.captured_at_timestamp == expected_utc_timestamp
 
 
 @pytest.fixture
@@ -375,11 +378,11 @@ def test_name_change_renames_verified_managed_directory_and_rolls_back_database_
 
     committed_change_scopes.clear()
     committed_write_receipt = asset_record_service.update_asset_details(
-        target_asset_identifier, AssetPatch(expected_version=1, name="After")
+        target_asset_identifier, AssetMetadataPatchInput(expected_version=1, name="After")
     )
     assert isinstance(committed_write_receipt, CommittedWriteReceipt)
     assert (
-        committed_write_receipt.confirmed_write_result.name == "After" and committed_write_receipt.confirmed_write_result.row_version == 2
+        committed_write_receipt.confirmed_write_result.asset_display_name == "After" and committed_write_receipt.confirmed_write_result.asset_row_version == 2
     )
     assert not managed_media_paths.resolve_asset_directory("image", "Before").exists()
     assert (managed_media_paths.resolve_asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
@@ -387,18 +390,18 @@ def test_name_change_renames_verified_managed_directory_and_rolls_back_database_
 
     asset_record_factory(requested_asset_name="Taken")
     with pytest.raises(AstroPhotoError):
-        asset_record_service.update_asset_details(target_asset_identifier, AssetPatch(expected_version=2, name="Taken"))
-    assert asset_record_service.read_asset_detail(target_asset_identifier).name == "After"
+        asset_record_service.update_asset_details(target_asset_identifier, AssetMetadataPatchInput(expected_version=2, name="Taken"))
+    assert asset_record_service.read_asset_detail(target_asset_identifier).asset_display_name == "After"
     assert (managed_media_paths.resolve_asset_directory("image", "After") / "frame-1.fits").read_bytes() == b"verified frame"
     assert not managed_media_paths.resolve_asset_directory("image", "Taken").exists()
 
     cased_committed_write_receipt = asset_record_service.update_asset_details(
-        target_asset_identifier, AssetPatch(expected_version=2, name="after")
+        target_asset_identifier, AssetMetadataPatchInput(expected_version=2, name="after")
     )
     assert isinstance(cased_committed_write_receipt, CommittedWriteReceipt)
     assert (
-        cased_committed_write_receipt.confirmed_write_result.name == "after"
-        and cased_committed_write_receipt.confirmed_write_result.row_version == 3
+        cased_committed_write_receipt.confirmed_write_result.asset_display_name == "after"
+        and cased_committed_write_receipt.confirmed_write_result.asset_row_version == 3
     )
     assert [
         storage_entry_path.name for storage_entry_path in managed_media_paths.resolve_asset_directory("image", "after").parent.iterdir()
@@ -431,7 +434,7 @@ def test_rename_recovery_follows_database_and_exact_directory_spelling(
         )
         asset_record_service.update_asset_details(
             verified_rename_asset,
-            AssetPatch(expected_version=1, name=target_asset_name),
+            AssetMetadataPatchInput(expected_version=1, name=target_asset_name),
         )
     else:
         with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
@@ -458,8 +461,8 @@ def test_rename_recovery_follows_database_and_exact_directory_spelling(
     assert (original_directory_path.with_name(expected_asset_name) / "frame-1.fits").read_bytes() == b"verified frame"
     current_asset_detail = asset_record_service.read_asset_detail(verified_rename_asset)
     assert (
-        current_asset_detail.name,
-        current_asset_detail.row_version,
+        current_asset_detail.asset_display_name,
+        current_asset_detail.asset_row_version,
     ) == (
         expected_asset_name,
         2 if recovery_stage_name == "committed" else 1,
@@ -522,8 +525,8 @@ def test_rename_recovery_preserves_conflicting_entries(
     with pytest.raises(WriteUnconfirmedError):
         asset_record_service.update_asset_details(
             verified_rename_asset,
-            AssetPatch(
-                expected_version=asset_record_service.read_asset_detail(verified_rename_asset).row_version,
+            AssetMetadataPatchInput(
+                expected_version=asset_record_service.read_asset_detail(verified_rename_asset).asset_row_version,
                 name="Next",
             ),
         )
@@ -549,7 +552,9 @@ def test_rename_recovery_logs_only_verified_marker_ids(
         managed_asset_record.asset_row_version += 1
     invalid_marker_path = asset_rename_transaction.marker_document_path.with_name(f"{verified_rename_asset + 1}.json")
     invalid_marker_path.write_bytes(asset_rename_transaction.marker_document_path.read_bytes())
-    diagnostic_log_session = configure_runtime_logging(RuntimeAppSettings(data_home=tmp_path / "diagnostics"), str(uuid4()))
+    diagnostic_log_session = configure_runtime_logging(
+        RuntimeAppSettings(library_root_path=tmp_path / "diagnostics"), str(uuid4())
+    )
 
     try:
         recover_asset_renames(isolated_transaction_manager, managed_media_paths)
@@ -599,19 +604,19 @@ def test_rename_commit_failure_checks_database_before_rollback(
         )
         if should_commit_database:
             database_commit_function(database_write_transaction)
-        raise WriteUnconfirmedError(details=database_write_transaction.write_receipt_reference)
+        raise WriteUnconfirmedError(public_error_details=database_write_transaction.write_receipt_reference)
 
     monkeypatch.setattr(transactions, "_commit_write_transaction", write_commit_failure)
     with pytest.raises(WriteUnconfirmedError):
-        asset_record_service.update_asset_details(verified_rename_asset, AssetPatch(expected_version=1, name="After"))
+        asset_record_service.update_asset_details(verified_rename_asset, AssetMetadataPatchInput(expected_version=1, name="After"))
     current_asset_detail = asset_record_service.read_asset_detail(verified_rename_asset)
     assert (
-        current_asset_detail.name,
-        current_asset_detail.row_version,
+        current_asset_detail.asset_display_name,
+        current_asset_detail.asset_row_version,
     ) == (("After", 2) if should_commit_database else ("Before", 1))
     managed_media_paths = asset_test_services.files
-    current_asset_directory = managed_media_paths.resolve_asset_directory("image", current_asset_detail.name)
-    assert [storage_entry_path.name for storage_entry_path in current_asset_directory.parent.iterdir()] == [current_asset_detail.name]
+    current_asset_directory = managed_media_paths.resolve_asset_directory("image", current_asset_detail.asset_display_name)
+    assert [storage_entry_path.name for storage_entry_path in current_asset_directory.parent.iterdir()] == [current_asset_detail.asset_display_name]
     assert not list((managed_media_paths.library_storage_root / "runtime" / "staging" / "renames").iterdir())
 
 
@@ -665,16 +670,17 @@ def test_rename_uses_outstanding_operations_only(
                 )
             ],
         )
-    requested_rename_patch = AssetPatch(expected_version=1, name="After")
+    requested_rename_patch = AssetMetadataPatchInput(expected_version=1, name="After")
     if operation_link_name in ("completed", "export", "blocked"):
         committed_write_receipt = asset_record_service.update_asset_details(verified_rename_asset, requested_rename_patch)
-        assert committed_write_receipt.confirmed_write_result.name == "After"
+        assert committed_write_receipt.confirmed_write_result.asset_display_name == "After"
     else:
         with pytest.raises(AstroPhotoError) as rename_conflict_error:
             asset_record_service.update_asset_details(verified_rename_asset, requested_rename_patch)
-        assert rename_conflict_error.value.code is ApplicationErrorCode.REVISION_CONFLICT and rename_conflict_error.value.details == {
-            "reason": "in_use"
-        }
+        assert (
+            rename_conflict_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
+            and rename_conflict_error.value.public_error_details == {"reason": "in_use"}
+        )
         managed_media_paths = asset_test_services.files
         assert managed_media_paths.resolve_asset_directory("image", "Before").is_dir()
         assert not managed_media_paths.resolve_asset_directory("image", "After").exists()
@@ -689,33 +695,33 @@ def test_setup_snapshot_reads_and_reverse_usage_include_real_members(
 ):
     """Persist ordered equipment members and report reverse usage from stored snapshots."""
     camera_profile_record = asset_test_services.equipment.create_equipment_profile(
-        EquipmentCreate(name="Camera", product_name="Model", equipment_type="camera")
+        EquipmentProfileCreateInput(name="Camera", product_name="Model", equipment_type="camera")
     ).confirmed_write_result
     optics_profile_record = asset_test_services.equipment.create_equipment_profile(
-        EquipmentCreate(name="Scope", product_name="Model", equipment_type="primary_optics")
+        EquipmentProfileCreateInput(name="Scope", product_name="Model", equipment_type="primary_optics")
     ).confirmed_write_result
     accessory_profile_record = asset_test_services.equipment.create_equipment_profile(
-        EquipmentCreate(name="Reducer", product_name="Model", equipment_type="optical_accessory")
+        EquipmentProfileCreateInput(name="Reducer", product_name="Model", equipment_type="optical_accessory")
     ).confirmed_write_result
     filter_profile_record = asset_test_services.equipment.create_equipment_profile(
-        EquipmentCreate(name="Ha", product_name="Model", equipment_type="filter")
+        EquipmentProfileCreateInput(name="Ha", product_name="Model", equipment_type="filter")
     ).confirmed_write_result
     setup_profile_record = asset_test_services.equipment_setups.create_setup_profile(
-        SetupCreate(
+        EquipmentSetupCreateInput(
             name="Night",
-            camera_id=camera_profile_record.id,
-            primary_optics_id=optics_profile_record.id,
-            optical_accessory_ids=[accessory_profile_record.id],
-            filter_ids=[filter_profile_record.id],
+            camera_id=camera_profile_record.equipment_profile_identifier,
+            primary_optics_id=optics_profile_record.equipment_profile_identifier,
+            optical_accessory_ids=[accessory_profile_record.equipment_profile_identifier],
+            filter_ids=[filter_profile_record.equipment_profile_identifier],
         )
     ).confirmed_write_result
     created_asset_identifier = asset_record_factory(requested_asset_name="Observed", registered_file_count=1)
-    equipment_basis_payload = EquipmentBasis(
-        setup_version=setup_profile_record.row_version,
+    equipment_basis_payload = EquipmentAssociationBasisInput(
+        setup_version=setup_profile_record.profile_row_version,
         devices=[
-            EquipmentDeviceVersion(
-                id=referenced_equipment_record.id,
-                row_version=referenced_equipment_record.row_version,
+            EquipmentDeviceVersionReference(
+                id=referenced_equipment_record.equipment_profile_identifier,
+                row_version=referenced_equipment_record.profile_row_version,
             )
             for referenced_equipment_record in (
                 camera_profile_record,
@@ -727,31 +733,31 @@ def test_setup_snapshot_reads_and_reverse_usage_include_real_members(
     committed_change_scopes.clear()
     committed_write_receipt = asset_record_service.update_asset_details(
         created_asset_identifier,
-        AssetPatch(
+        AssetMetadataPatchInput(
             expected_version=1,
-            equipment_setup_id=setup_profile_record.id,
+            equipment_setup_id=setup_profile_record.equipment_profile_identifier,
             equipment_basis=equipment_basis_payload,
         ),
     )
     assert isinstance(committed_write_receipt, CommittedWriteReceipt)
     asset_detail_result = asset_record_service.read_asset_detail(created_asset_identifier)
-    equipment_member_records = asset_detail_result.equipment_snapshot.members
-    assert [equipment_member_record.equipment_type for equipment_member_record in equipment_member_records] == [
+    equipment_member_records = asset_detail_result.equipment_association_snapshot.member_snapshot_records
+    assert [equipment_member_record.equipment_type_kind for equipment_member_record in equipment_member_records] == [
         "camera",
         "primary_optics",
         "optical_accessory",
     ]
     assert all(
-        equipment_member_record.position == 0 and equipment_member_record.row_version == 1
+        equipment_member_record.member_position_index == 0 and equipment_member_record.equipment_row_version == 1
         for equipment_member_record in equipment_member_records
     )
     with isolated_transaction_manager.open_read_session() as database_read_session:
-        assert list_equipment_usage_assets(database_read_session, "camera", camera_profile_record.id).matched_record_count == 1
+        assert list_equipment_usage_assets(database_read_session, "camera", camera_profile_record.equipment_profile_identifier).matched_record_count == 1
         assert (
             list_equipment_usage_assets(
                 database_read_session,
                 "primary_optics",
-                optics_profile_record.id,
+                optics_profile_record.equipment_profile_identifier,
             ).matched_record_count
             == 1
         )
@@ -759,11 +765,11 @@ def test_setup_snapshot_reads_and_reverse_usage_include_real_members(
             list_equipment_usage_assets(
                 database_read_session,
                 "optical_accessory",
-                accessory_profile_record.id,
+                accessory_profile_record.equipment_profile_identifier,
             ).matched_record_count
             == 1
         )
-        assert list_equipment_usage_assets(database_read_session, "filter", filter_profile_record.id).matched_record_count == 0
+        assert list_equipment_usage_assets(database_read_session, "filter", filter_profile_record.equipment_profile_identifier).matched_record_count == 0
 
 
 def test_same_equipment_identity_does_not_rewrite_historical_snapshot(
@@ -774,25 +780,25 @@ def test_same_equipment_identity_does_not_rewrite_historical_snapshot(
 ):
     """Keep snapshot names at capture time even when an equipment profile is renamed."""
     camera_profile_record = asset_test_services.equipment.create_equipment_profile(
-        EquipmentCreate(name="Camera", product_name="Model", equipment_type="camera")
+        EquipmentProfileCreateInput(name="Camera", product_name="Model", equipment_type="camera")
     ).confirmed_write_result
     optics_profile_record = asset_test_services.equipment.create_equipment_profile(
-        EquipmentCreate(name="Scope", product_name="Model", equipment_type="primary_optics")
+        EquipmentProfileCreateInput(name="Scope", product_name="Model", equipment_type="primary_optics")
     ).confirmed_write_result
     setup_profile_record = asset_test_services.equipment_setups.create_setup_profile(
-        SetupCreate(
+        EquipmentSetupCreateInput(
             name="Night",
-            camera_id=camera_profile_record.id,
-            primary_optics_id=optics_profile_record.id,
+            camera_id=camera_profile_record.equipment_profile_identifier,
+            primary_optics_id=optics_profile_record.equipment_profile_identifier,
         )
     ).confirmed_write_result
     created_asset_identifier = asset_record_factory(requested_asset_name="Observed", registered_file_count=1)
-    equipment_basis_payload = EquipmentBasis(
-        setup_version=setup_profile_record.row_version,
+    equipment_basis_payload = EquipmentAssociationBasisInput(
+        setup_version=setup_profile_record.profile_row_version,
         devices=[
-            EquipmentDeviceVersion(
-                id=referenced_equipment_record.id,
-                row_version=referenced_equipment_record.row_version,
+            EquipmentDeviceVersionReference(
+                id=referenced_equipment_record.equipment_profile_identifier,
+                row_version=referenced_equipment_record.profile_row_version,
             )
             for referenced_equipment_record in (
                 camera_profile_record,
@@ -802,47 +808,47 @@ def test_same_equipment_identity_does_not_rewrite_historical_snapshot(
     )
     asset_record_service.update_asset_details(
         created_asset_identifier,
-        AssetPatch(
+        AssetMetadataPatchInput(
             expected_version=1,
-            equipment_setup_id=setup_profile_record.id,
+            equipment_setup_id=setup_profile_record.equipment_profile_identifier,
             equipment_basis=equipment_basis_payload,
         ),
     )
     asset_test_services.equipment.update_equipment_profile(
-        camera_profile_record.id,
-        EquipmentPatch(expected_version=1, name="Renamed"),
+        camera_profile_record.equipment_profile_identifier,
+        EquipmentProfilePatchInput(expected_version=1, name="Renamed"),
     )
-    latest_camera_record = asset_test_services.equipment.get_equipment_profile(camera_profile_record.id)
+    latest_camera_record = asset_test_services.equipment.get_equipment_profile(camera_profile_record.equipment_profile_identifier)
     committed_change_scopes.clear()
-    same_equipment_basis = EquipmentBasis(
-        setup_version=setup_profile_record.row_version,
+    same_equipment_basis = EquipmentAssociationBasisInput(
+        setup_version=setup_profile_record.profile_row_version,
         devices=[
-            EquipmentDeviceVersion(
-                id=latest_camera_record.id,
-                row_version=latest_camera_record.row_version,
+            EquipmentDeviceVersionReference(
+                id=latest_camera_record.equipment_profile_identifier,
+                row_version=latest_camera_record.profile_row_version,
             ),
-            EquipmentDeviceVersion(
-                id=optics_profile_record.id,
-                row_version=optics_profile_record.row_version,
+            EquipmentDeviceVersionReference(
+                id=optics_profile_record.equipment_profile_identifier,
+                row_version=optics_profile_record.profile_row_version,
             ),
         ],
     )
     committed_write_receipt = asset_record_service.update_asset_details(
         created_asset_identifier,
-        AssetPatch(
+        AssetMetadataPatchInput(
             expected_version=2,
-            camera_id=camera_profile_record.id,
+            camera_id=camera_profile_record.equipment_profile_identifier,
             notes="Added note",
             equipment_basis=same_equipment_basis,
         ),
     )
     assert isinstance(committed_write_receipt, CommittedWriteReceipt)
     asset_detail_result = asset_record_service.read_asset_detail(created_asset_identifier)
-    historical_camera_snapshot = asset_detail_result.equipment_snapshot.members[0]
-    assert historical_camera_snapshot.name == "Camera"
-    assert historical_camera_snapshot.row_version == 1
-    returned_asset_summary = asset_record_service.list_asset_summaries(AssetQuery()).items[0]
-    assert asset_detail_result.camera_name == returned_asset_summary.camera_name == "Camera"
+    historical_camera_snapshot = asset_detail_result.equipment_association_snapshot.member_snapshot_records[0]
+    assert historical_camera_snapshot.equipment_display_name == "Camera"
+    assert historical_camera_snapshot.equipment_row_version == 1
+    returned_asset_summary = asset_record_service.list_asset_summaries(AssetPageQueryInput()).page_item_records[0]
+    assert asset_detail_result.camera_profile_name == returned_asset_summary.camera_profile_name == "Camera"
 
 
 def test_detach_last_camera_uses_sql_null(
@@ -853,31 +859,31 @@ def test_detach_last_camera_uses_sql_null(
 ):
     """Store SQL NULL when the final equipment attachment is removed."""
     camera_profile_record = asset_test_services.equipment.create_equipment_profile(
-        EquipmentCreate(name="Camera", product_name="Model", equipment_type="camera")
+        EquipmentProfileCreateInput(name="Camera", product_name="Model", equipment_type="camera")
     ).confirmed_write_result
     created_asset_identifier = asset_record_factory()
-    camera_only_basis = EquipmentBasis(
+    camera_only_basis = EquipmentAssociationBasisInput(
         devices=[
-            EquipmentDeviceVersion(
-                id=camera_profile_record.id,
-                row_version=camera_profile_record.row_version,
+            EquipmentDeviceVersionReference(
+                id=camera_profile_record.equipment_profile_identifier,
+                row_version=camera_profile_record.profile_row_version,
             )
         ]
     )
     asset_record_service.update_asset_details(
         created_asset_identifier,
-        AssetPatch(
+        AssetMetadataPatchInput(
             expected_version=1,
-            camera_id=camera_profile_record.id,
+            camera_id=camera_profile_record.equipment_profile_identifier,
             equipment_basis=camera_only_basis,
         ),
     )
     asset_record_service.update_asset_details(
         created_asset_identifier,
-        AssetPatch(
+        AssetMetadataPatchInput(
             expected_version=2,
             camera_id=None,
-            equipment_basis=EquipmentBasis(devices=[]),
+            equipment_basis=EquipmentAssociationBasisInput(devices=[]),
         ),
     )
     with isolated_transaction_manager.open_read_session() as database_read_session:
@@ -887,9 +893,9 @@ def test_detach_last_camera_uses_sql_null(
             )
             == created_asset_identifier
         )
-    assert asset_record_service.read_asset_detail(created_asset_identifier).camera_id is None
-    deletion_impact_result = asset_test_services.equipment.read_equipment_deletion_impact(camera_profile_record.id)
-    assert deletion_impact_result.allowed
+    assert asset_record_service.read_asset_detail(created_asset_identifier).camera_profile_identifier is None
+    deletion_impact_result = asset_test_services.equipment.read_equipment_deletion_impact(camera_profile_record.equipment_profile_identifier)
+    assert deletion_impact_result.is_deletion_allowed
 
 
 @pytest.mark.parametrize("asset_media_type", ["image", "video"])
@@ -898,13 +904,13 @@ def test_exposure_totals_are_sequence_only(asset_record_service, asset_record_fa
     created_asset_identifier = asset_record_factory(asset_media_type=asset_media_type, capture_exposure_seconds=30)
     projected_asset_values = (
         asset_record_service.read_asset_detail(created_asset_identifier),
-        asset_record_service.list_asset_summaries(AssetQuery()).items[0],
+        asset_record_service.list_asset_summaries(AssetPageQueryInput()).page_item_records[0],
     )
     for projected_asset_value in projected_asset_values:
-        assert projected_asset_value.exposure_s == 30
-        assert projected_asset_value.total_exposure_s is projected_asset_value.unexcluded_exposure_s is None
-    reported_statistics_result = asset_record_service.report_asset_statistics(AssetStatisticsQuery())
-    assert reported_statistics_result.totals.total_exposure_s == (30 if asset_media_type == "image" else None)
+        assert projected_asset_value.exposure_duration_seconds == 30
+        assert projected_asset_value.total_exposure_seconds is projected_asset_value.unexcluded_exposure_seconds is None
+    reported_statistics_result = asset_record_service.report_asset_statistics(AssetStatisticsQueryInput())
+    assert reported_statistics_result.statistics_totals_record.total_exposure_seconds == (30 if asset_media_type == "image" else None)
 
 
 def test_frame_exclusion_projection_preserves_version_and_notifies_once(
@@ -953,26 +959,26 @@ def test_frame_exclusion_projection_preserves_version_and_notifies_once(
         first_committed_result = asset_record_service.set_frame_excluded(
             target_asset_identifier,
             1,
-            FramePatch(expected_version=1, excluded=True),
+            AssetFramePatchInput(expected_version=1, excluded=True),
         )
         assert isinstance(first_committed_result, CommittedWriteReceipt)
         first_frame_detail = first_committed_result.confirmed_write_result
         asset_detail_result = asset_record_service.read_asset_detail(target_asset_identifier)
-        managed_file_page = asset_record_service.read_asset_file_page(target_asset_identifier, FileQuery(expected_version=2))
-        asset_summary_result = asset_record_service.list_asset_summaries(AssetQuery(media_type=["sequence"])).items[0]
+        managed_file_page = asset_record_service.read_asset_file_page(target_asset_identifier, AssetFilePageQueryInput(expected_version=2))
+        asset_summary_result = asset_record_service.list_asset_summaries(AssetPageQueryInput(media_type=["sequence"])).page_item_records[0]
         assert (
-            first_frame_detail.excluded_count,
-            first_frame_detail.row_version,
+            first_frame_detail.excluded_file_count,
+            first_frame_detail.asset_row_version,
         ) == (1, 2)
         assert (
-            asset_detail_result.excluded_count,
-            managed_file_page.excluded_count,
-            asset_summary_result.excluded_count,
+            asset_detail_result.excluded_file_count,
+            managed_file_page.excluded_file_count,
+            asset_summary_result.excluded_file_count,
         ) == (1, 1, 1)
         assert (
-            asset_detail_result.row_version,
-            managed_file_page.row_version,
-            asset_summary_result.row_version,
+            asset_detail_result.asset_row_version,
+            managed_file_page.asset_row_version,
+            asset_summary_result.asset_row_version,
         ) == (2, 2, 2)
         assert committed_change_scopes == [DatabaseChangeScope.LIBRARY]
         assert len(recorded_count_query_statements) == 1
@@ -981,42 +987,42 @@ def test_frame_exclusion_projection_preserves_version_and_notifies_once(
         second_committed_result = asset_record_service.set_frame_excluded(
             target_asset_identifier,
             2,
-            FramePatch(expected_version=2, excluded=True),
+            AssetFramePatchInput(expected_version=2, excluded=True),
         )
         assert isinstance(second_committed_result, CommittedWriteReceipt)
         assert (
-            second_committed_result.confirmed_write_result.excluded_count,
-            second_committed_result.confirmed_write_result.row_version,
+            second_committed_result.confirmed_write_result.excluded_file_count,
+            second_committed_result.confirmed_write_result.asset_row_version,
         ) == (2, 3)
-        assert asset_record_service.read_asset_detail(target_asset_identifier).excluded_count == 2
+        assert asset_record_service.read_asset_detail(target_asset_identifier).excluded_file_count == 2
         assert len(recorded_count_query_statements) == 2
 
         committed_change_scopes.clear()
         noop_frame_result = asset_record_service.set_frame_excluded(
             target_asset_identifier,
             2,
-            FramePatch(expected_version=3, excluded=True),
+            AssetFramePatchInput(expected_version=3, excluded=True),
         )
         assert not isinstance(noop_frame_result, CommittedWriteReceipt)
         assert (
-            noop_frame_result.excluded_count,
-            noop_frame_result.row_version,
+            noop_frame_result.excluded_file_count,
+            noop_frame_result.asset_row_version,
         ) == (2, 3)
-        assert asset_record_service.read_asset_detail(target_asset_identifier).excluded_count == 2
+        assert asset_record_service.read_asset_detail(target_asset_identifier).excluded_file_count == 2
         assert committed_change_scopes == []
         assert len(recorded_count_query_statements) == 3
 
         restored_committed_result = asset_record_service.set_frame_excluded(
             target_asset_identifier,
             1,
-            FramePatch(expected_version=3, excluded=False),
+            AssetFramePatchInput(expected_version=3, excluded=False),
         )
         assert isinstance(restored_committed_result, CommittedWriteReceipt)
         assert (
-            restored_committed_result.confirmed_write_result.excluded_count,
-            restored_committed_result.confirmed_write_result.row_version,
+            restored_committed_result.confirmed_write_result.excluded_file_count,
+            restored_committed_result.confirmed_write_result.asset_row_version,
         ) == (1, 4)
-        assert asset_record_service.read_asset_detail(target_asset_identifier).excluded_count == 1
+        assert asset_record_service.read_asset_detail(target_asset_identifier).excluded_file_count == 1
     finally:
         event.remove(
             isolated_transaction_manager._database_write_engine,
@@ -1034,24 +1040,24 @@ def test_frame_exclusion_rejects_non_sequence_assets(asset_record_service, asset
         asset_record_service.set_frame_excluded(
             created_asset_identifier,
             1,
-            FramePatch(expected_version=1, excluded=True),
+            AssetFramePatchInput(expected_version=1, excluded=True),
         )
 
-    assert raised_frame_error.value.code is ApplicationErrorCode.INVALID_REQUEST
-    assert raised_frame_error.value.details == {"reason": "sequence_required"}
-    assert asset_record_service.read_asset_detail(created_asset_identifier).row_version == 1
+    assert raised_frame_error.value.application_error_code is ApplicationErrorCode.INVALID_REQUEST
+    assert raised_frame_error.value.public_error_details == {"reason": "sequence_required"}
+    assert asset_record_service.read_asset_detail(created_asset_identifier).asset_row_version == 1
 
 
 def test_file_and_frame_writes_reject_stale_versions(asset_record_service, asset_record_factory):
     """Reject stale expected versions for file pages and frame writes alike."""
     created_asset_identifier = asset_record_factory(asset_media_type="sequence", registered_file_count=1)
     with pytest.raises(AstroPhotoError) as stale_file_error:
-        asset_record_service.read_asset_file_page(created_asset_identifier, FileQuery(expected_version=2))
-    assert stale_file_error.value.code is ApplicationErrorCode.REVISION_CONFLICT
+        asset_record_service.read_asset_file_page(created_asset_identifier, AssetFilePageQueryInput(expected_version=2))
+    assert stale_file_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
     with pytest.raises(AstroPhotoError) as stale_frame_error:
         asset_record_service.set_frame_excluded(
             created_asset_identifier,
             1,
-            FramePatch(expected_version=2, excluded=True),
+            AssetFramePatchInput(expected_version=2, excluded=True),
         )
-    assert stale_frame_error.value.code is ApplicationErrorCode.REVISION_CONFLICT
+    assert stale_frame_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT

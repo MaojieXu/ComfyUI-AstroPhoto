@@ -145,7 +145,7 @@ def test_cancelled_worker_drains_and_reports_its_source(tmp_path, worker_event_s
                 await cancelled_worker_task
         assert worker_finished_event.is_set()
 
-    runtime_app_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_app_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_app_settings, application_runtime_id)) as runtime_log_handler:
         asyncio.run(verify_cancelled_worker())
         _, encoded_session_log = read_session_snapshot(runtime_log_handler)

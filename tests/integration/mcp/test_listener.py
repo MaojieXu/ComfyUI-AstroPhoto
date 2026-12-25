@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastmcp import Client
 from tests.support.http import create_route_test_client
-from tests.support.listener import find_available_loopback_port, bind_exclusive_loopback_port
+from tests.support.listener import bind_exclusive_loopback_port, find_available_loopback_port
 
 from astrophoto.api.middleware.security import RUNTIME_IDENTIFIER_HEADER
 from astrophoto.api.registry import build_http_routes
@@ -54,9 +54,17 @@ def test_two_listeners_protocol_and_boundaries(monkeypatch):
                 first_listener_controller.retry_listener_startup(),
                 second_listener_controller.retry_listener_startup(),
             )
-            assert first_listener_controller.read_listener_details().url == f"http://127.0.0.1:{first_reserved_port}/mcp"
-            assert second_listener_controller.read_listener_details().url == f"http://127.0.0.1:{second_listener_port}/mcp"
-            async with Client(first_listener_controller.read_listener_details().url) as mcp_protocol_client:
+            assert (
+                first_listener_controller.read_listener_details().listener_service_url
+                == f"http://127.0.0.1:{first_reserved_port}/mcp"
+            )
+            assert (
+                second_listener_controller.read_listener_details().listener_service_url
+                == f"http://127.0.0.1:{second_listener_port}/mcp"
+            )
+            async with Client(
+                first_listener_controller.read_listener_details().listener_service_url
+            ) as mcp_protocol_client:
                 assert {listed_public_tool.name for listed_public_tool in await mcp_protocol_client.list_tools()} == {
                     "usage_guide",
                     "list_tool_categories",
@@ -64,7 +72,7 @@ def test_two_listeners_protocol_and_boundaries(monkeypatch):
                     "call_tool",
                 }
             async with Client(
-                first_listener_controller.read_listener_details().url,
+                first_listener_controller.read_listener_details().listener_service_url,
                 mode="legacy",
             ) as legacy_protocol_client:
                 assert legacy_protocol_client.initialize_result
@@ -86,20 +94,25 @@ def test_two_listeners_protocol_and_boundaries(monkeypatch):
                     * 2,
                 ):
                     boundary_probe_response = await http_protocol_client.post(
-                        first_listener_controller.read_listener_details().url,
+                        first_listener_controller.read_listener_details().listener_service_url,
                         headers=request_header_mapping,
                         json={},
                     )
                     assert boundary_probe_response.status_code == 403
                 boundary_probe_response = await http_protocol_client.post(
-                    first_listener_controller.read_listener_details().url,
+                    first_listener_controller.read_listener_details().listener_service_url,
                     headers={"Origin": (f"http://127.0.0.1:{first_reserved_port}")},
                     json={},
                 )
                 assert boundary_probe_response.status_code != 403
             await first_listener_controller.close_listener_controller()
-            assert first_listener_controller.read_listener_details().url is None
-            async with Client(second_listener_controller.read_listener_details().url) as second_protocol_client:
+            assert (
+                first_listener_controller.read_listener_details().listener_service_url
+                is None
+            )
+            async with Client(
+                second_listener_controller.read_listener_details().listener_service_url
+            ) as second_protocol_client:
                 assert (
                     await second_protocol_client.call_tool(
                         "list_tool_categories",
@@ -128,7 +141,7 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
         )
         monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(second_listener_port))
         isolated_application_context = AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
@@ -186,7 +199,9 @@ def test_http_collision_retry_same_port_and_database_cleanup(tmp_path, monkeypat
                         )
                     ).json()
                 )["url"] == f"http://127.0.0.1:{first_reserved_port}/mcp"
-                async with Client(mcp_listener_controller.read_listener_details().url) as sdk_protocol_client:
+                async with Client(
+                    mcp_listener_controller.read_listener_details().listener_service_url
+                ) as sdk_protocol_client:
                     assert (
                         await sdk_protocol_client.call_tool(
                             "list_tool_categories",
@@ -253,7 +268,7 @@ def test_invalid_listener_config_exposes_only_field_names_over_http(
         """Verify invalid listener configuration exposes only field names."""
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
         isolated_application_context = AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
@@ -308,7 +323,7 @@ def test_no_public_config_fields_omits_list(
 ):
     def load_invalid_configuration():
         """Raise a startup configuration failure with the parametrized fields."""
-        raise StartupConfigurationError(details={"fields": declared_configuration_fields})
+        raise StartupConfigurationError(public_error_details={"fields": declared_configuration_fields})
 
     monkeypatch.setattr(
         "astrophoto.mcp.lifecycle.load_mcp_settings",
@@ -319,7 +334,11 @@ def test_no_public_config_fields_omits_list(
         """Verify an empty public configuration field list is omitted."""
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
         await mcp_listener_controller.retry_listener_startup()
-        assert mcp_listener_controller.read_listener_details().model_dump(exclude_unset=True)["error"] == {"code": "INVALID_CONFIG"}
+        assert mcp_listener_controller.read_listener_details().model_dump(
+            mode="json",
+            by_alias=True,
+            exclude_unset=True,
+        )["error"] == {"code": "INVALID_CONFIG"}
         await mcp_listener_controller.close_listener_controller()
 
     asyncio.run(verify_configuration_error_projection())
@@ -335,9 +354,20 @@ def test_untrusted_deployment_never_listens_or_reports_config_fields(
         monkeypatch.setenv("ASTROPHOTO_MCP_PORT", configured_port_text)
         mcp_listener_controller = McpListenerController(is_trusted_local=False)
         await mcp_listener_controller.retry_listener_startup()
-        assert mcp_listener_controller.read_listener_details().url is None
-        assert mcp_listener_controller.read_listener_details().error.code == "UNTRUSTED_DEPLOYMENT"
-        assert mcp_listener_controller.read_listener_details().error.fields is None
+        assert (
+            mcp_listener_controller.read_listener_details().listener_service_url
+            is None
+        )
+        assert (
+            mcp_listener_controller.read_listener_details()
+            .listener_startup_error.listener_error_code
+            == "UNTRUSTED_DEPLOYMENT"
+        )
+        assert (
+            mcp_listener_controller.read_listener_details()
+            .listener_startup_error.invalid_configuration_fields
+            is None
+        )
         await mcp_listener_controller.close_listener_controller()
 
     asyncio.run(verify_untrusted_deployment_projection())
@@ -362,7 +392,7 @@ def test_catalog_failure_is_local_to_mcp_and_retry_reassembles(tmp_path, monkeyp
             operation_catalog_factory=build_failing_catalog,
         )
         isolated_application_context = AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
@@ -373,7 +403,10 @@ def test_catalog_failure_is_local_to_mcp_and_retry_reassembles(tmp_path, monkeyp
             try:
                 await isolated_application_context.start_application_lifecycle()
                 async with asyncio.timeout(5):
-                    while mcp_listener_controller.read_listener_summary().status == "starting":
+                    while (
+                        mcp_listener_controller.read_listener_summary().listener_lifecycle_status
+                        == "starting"
+                    ):
                         await asyncio.sleep(0.01)
                 status_response_payload = await http_protocol_client.get(
                     HTTP_API_BASE_PATH + "/status",
@@ -386,12 +419,18 @@ def test_catalog_failure_is_local_to_mcp_and_retry_reassembles(tmp_path, monkeyp
                     "status": "failed",
                     "reason_code": "startup_failed",
                 }
-                assert mcp_listener_controller.read_listener_details().url is None
+                assert (
+                    mcp_listener_controller.read_listener_details().listener_service_url
+                    is None
+                )
                 with bind_exclusive_loopback_port(mcp_listener_port):
                     pass
                 is_catalog_broken = False
                 await mcp_listener_controller.retry_listener_startup()
-                assert mcp_listener_controller.read_listener_summary().status == "running"
+                assert (
+                    mcp_listener_controller.read_listener_summary().listener_lifecycle_status
+                    == "running"
+                )
             finally:
                 await isolated_application_context.close_application_lifecycle()
 

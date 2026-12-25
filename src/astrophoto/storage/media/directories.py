@@ -23,7 +23,7 @@ from .paths import ManagedMediaPaths
 
 def rename_directory_verified(
     source_asset_dir: Path,
-    destination_file_path: Path,
+    destination_asset_directory_path: Path,
     asset_directory_identity_record: MediaDirectoryIdentity,
     expected_files_by_name: Mapping[str, MediaFileIdentity],
 ) -> None:
@@ -31,7 +31,7 @@ def rename_directory_verified(
 
     Args:
         source_asset_dir: Authorized input to read or move.
-        destination_file_path: Exclusive destination of the move.
+        destination_asset_directory_path: Exclusive asset-directory destination of the move.
         asset_directory_identity_record: Recorded directory identity to preserve across the move.
         expected_files_by_name: Registered identities indexed by exact filename.
     """
@@ -46,16 +46,18 @@ def rename_directory_verified(
         verify_directory_manifest(current_asset_dir, expected_files_by_name, expected_directory_identity=asset_directory_identity_record)
         rename_without_replacement(current_asset_dir, destination_asset_dir)
 
-    retry_file_operation(lambda: move_verified_directory(source_asset_dir, destination_file_path))
+    retry_file_operation(lambda: move_verified_directory(source_asset_dir, destination_asset_directory_path))
     try:
         verify_directory_manifest(
-            destination_file_path, expected_files_by_name, expected_directory_identity=asset_directory_identity_record
+            destination_asset_directory_path,
+            expected_files_by_name,
+            expected_directory_identity=asset_directory_identity_record,
         )
     except BaseException as operation_failure_error:
         try:
             if source_asset_dir.exists():
                 raise FileExistsError(source_asset_dir.name)
-            retry_file_operation(lambda: move_verified_directory(destination_file_path, source_asset_dir))
+            retry_file_operation(lambda: move_verified_directory(destination_asset_directory_path, source_asset_dir))
         except Exception as move_recovery_error:
             operation_failure_error.add_note(f"Directory move recovery failed: {type(move_recovery_error).__name__}")
         raise

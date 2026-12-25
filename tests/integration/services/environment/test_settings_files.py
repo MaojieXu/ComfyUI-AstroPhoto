@@ -9,7 +9,7 @@ from sqlalchemy import text
 from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import load_runtime_settings
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.schemas.environment import EnvironmentPatch
+from astrophoto.schemas.environment import EnvironmentPreferencePatch
 from astrophoto.services.environment.service import EnvironmentSettingsService
 from astrophoto.storage.matrices import build_zarr_array_options
 
@@ -54,27 +54,38 @@ minimum_free_bytes = 1234
         await configured_host_application.start_application_lifecycle()
         try:
             assert configured_host_application.library_storage_manager.library_lifecycle_status == "ready"
-            assert configured_host_application.effective_runtime_settings.runtime_system_settings.cache.minimum_free_bytes == 1234
-            assert configured_host_application.effective_runtime_settings.runtime_system_settings.logging.retained_sessions == 6
-            assert build_zarr_array_options(configured_host_application.effective_runtime_settings.runtime_system_settings.zarr, (1, 90, 150, 3))[
+            assert configured_host_application.effective_runtime_settings.runtime_system_settings.runtime_cache_settings.minimum_free_bytes == 1234
+            assert (
+                configured_host_application.effective_runtime_settings.runtime_system_settings.runtime_logging_settings.retained_session_log_count
+                == 6
+            )
+            assert build_zarr_array_options(
+                configured_host_application.effective_runtime_settings.runtime_system_settings.runtime_zarr_settings, (1, 90, 150, 3)
+            )[
                 "chunks"
             ] == (1, 64, 64, 3)
-            assert environment_settings_service.build_environment_snapshot().effective.hover_enabled is False
+            assert (
+                environment_settings_service.build_environment_snapshot().effective_preference_values.is_hover_preview_enabled
+                is False
+            )
             with configured_host_application.library_storage_manager.acquire_library_service_binding() as active_library_binding:
                 library_media_runtime = active_library_binding.active_library_services.library_media_runtime
-                assert library_media_runtime.media_runtime_settings.max_workers == 2
-                assert library_media_runtime.media_runtime_settings.conversion_workers == 3
+                assert library_media_runtime.media_runtime_settings.media_worker_count == 2
+                assert library_media_runtime.media_runtime_settings.conversion_worker_count == 3
                 with library_media_runtime.database_transaction_manager.open_read_session() as database_read_session:
                     assert database_read_session.scalar(text("SHOW max_connections")) == "28"
                     assert database_read_session.scalar(text("SHOW lock_timeout")) == "1250ms"
                     assert database_read_session.get_bind().pool.size() == 2
                 environment_settings_service.save_environment_preferences(
-                    EnvironmentPatch(
-                        expected_revision=environment_settings_service.runtime_settings_manager.current_saved_environment.revision,
+                    EnvironmentPreferencePatch(
+                        expected_revision=environment_settings_service.runtime_settings_manager.current_saved_environment.preference_document_revision,
                         changes={"hover_delay_ms": 300},
                     )
                 )
-            assert configured_host_application.effective_runtime_settings.runtime_preference_document.preview.hover_delay_ms == 300
+            assert (
+                configured_host_application.effective_runtime_settings.runtime_preference_document.runtime_preview_preferences.hover_delay_ms
+                == 300
+            )
             return configured_host_application.library_storage_manager.library_instance_identifier
         finally:
             await configured_host_application.close_application_lifecycle()
@@ -106,4 +117,4 @@ def test_stale_and_manual_edits_are_not_overwritten(tmp_path, monkeypatch):
     )
     with pytest.raises(AstroPhotoError, match="REVISION_CONFLICT"):
         first_environment_service.runtime_settings_manager.set_software_executable_path("siril", "stale", 1)
-    assert load_runtime_settings().runtime_preference_document.preview.hover_enabled is False
+    assert load_runtime_settings().runtime_preference_document.runtime_preview_preferences.is_hover_preview_enabled is False

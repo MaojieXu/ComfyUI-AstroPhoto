@@ -5,7 +5,7 @@ import base64
 from types import SimpleNamespace as StubRecordObject
 
 import imagecodecs
-import numpy as np
+import numpy
 import pytest
 from fastmcp import Client
 
@@ -13,7 +13,7 @@ from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.mcp.discovery import PublicOperationCatalog
 from astrophoto.mcp.operations.node_preview import build_domain_operations
 from astrophoto.mcp.server import create_mcp_server
-from astrophoto.schemas.workflow import Result
+from astrophoto.schemas.workflow import WorkflowCallResult
 from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
 from astrophoto.services.nodes.results import ImageParameterTrialRecord, PublishedResultMetadata
 
@@ -42,7 +42,7 @@ def parameter_grid_fixture(tmp_path, request):
     canvas_result_cache.sync_canvas_cache(CanvasCacheSnapshotRecord(canvas="grid", nodes=canvas_node_records))
     image_backend_call_records = []
     workflow_dispatch_records = []
-    source_pixel_array = np.full((1, 6, 8, 3), 0.1, np.float32)
+    source_pixel_array = numpy.full((1, 6, 8, 3), 0.1, numpy.float32)
 
     def publish_trial_image(
         canvas_node_identifier,
@@ -77,32 +77,39 @@ def parameter_grid_fixture(tmp_path, request):
     def run_image_backend(
         executable_file_path,
         source_pixel_values,
-        *,
-        source_key,
-        cancel,
-        gain,
-        linked,
+        **backend_keyword_options,
     ):
         """Run the synthetic gain-based IMAGE backend.
 
         Args:
             executable_file_path: Configured backend executable path.
             source_pixel_values: Floating-point channel-first source pixels.
-            source_key: Source publication reference used for reuse checks.
-            cancel: Callback invoked before each backend step.
-            gain: Gain multiplier applied to source pixels.
-            linked: Whether channels share one display stretch.
+            backend_keyword_options: Source key, cancellation callback, and parameter IDs.
 
         Returns:
             Scaled floating-point channel-first pixels.
         """
-        cancel()
-        image_backend_call_records.append((source_key, gain, linked))
-        return source_pixel_values * gain
+        execution_cancellation_callback = backend_keyword_options["cancel"]
+        parameter_gain_multiplier = backend_keyword_options["gain"]
+        is_linked_channels = backend_keyword_options["linked"]
+        source_generation_key = backend_keyword_options["source_key"]
+        execution_cancellation_callback()
+        image_backend_call_records.append((source_generation_key, parameter_gain_multiplier, is_linked_channels))
+        return source_pixel_values * parameter_gain_multiplier
 
     declared_parameter_records = [
-        StubRecordObject(id="gain", default=2.0, min=0, max=5),
-        StubRecordObject(id="linked", default=True, min=None, max=None),
+        StubRecordObject(
+            declared_parameter_identifier="gain",
+            default_parameter_value=2.0,
+            minimum_allowed_value=0,
+            maximum_allowed_value=5,
+        ),
+        StubRecordObject(
+            declared_parameter_identifier="linked",
+            default_parameter_value=True,
+            minimum_allowed_value=None,
+            maximum_allowed_value=None,
+        ),
     ]
     baseline_parameter_values = {"gain": 2.0, "linked": True}
     image_backend_callback = run_image_backend
@@ -114,10 +121,10 @@ def parameter_grid_fixture(tmp_path, request):
         }
         declared_parameter_records = [
             StubRecordObject(
-                id=node_parameter_name,
-                default=default_parameter_value,
-                min=None,
-                max=None,
+                declared_parameter_identifier=node_parameter_name,
+                default_parameter_value=default_parameter_value,
+                minimum_allowed_value=None,
+                maximum_allowed_value=None,
             )
             for node_parameter_name, default_parameter_value in baseline_parameter_values.items()
         ]
@@ -125,45 +132,41 @@ def parameter_grid_fixture(tmp_path, request):
         def run_search_backend(
             executable_file_path,
             source_pixel_values,
-            *,
-            source_key,
-            cancel,
-            shadowsclip,
-            targetbg,
-            linked,
+            **backend_keyword_options,
         ):
             """Run the synthetic search-based IMAGE backend.
 
             Args:
                 executable_file_path: Configured backend executable path.
                 source_pixel_values: Floating-point channel-first source pixels.
-                source_key: Source publication reference used for reuse checks.
-                cancel: Callback invoked before each backend step.
-                shadowsclip: Shadow clip parameter value.
-                targetbg: Target background parameter value.
-                linked: Whether channels share one display stretch.
+                backend_keyword_options: Source key, cancellation callback, and parameter IDs.
 
             Returns:
                 Scaled floating-point channel-first pixels.
             """
-            cancel()
+            execution_cancellation_callback = backend_keyword_options["cancel"]
+            shadows_clipping_value = backend_keyword_options["shadowsclip"]
+            target_background_value = backend_keyword_options["targetbg"]
+            is_linked_channels = backend_keyword_options["linked"]
+            source_generation_key = backend_keyword_options["source_key"]
+            execution_cancellation_callback()
             image_backend_call_records.append(
                 (
-                    source_key,
-                    shadowsclip,
-                    targetbg,
-                    linked,
+                    source_generation_key,
+                    shadows_clipping_value,
+                    target_background_value,
+                    is_linked_channels,
                 )
             )
-            return source_pixel_values * (targetbg * 10)
+            return source_pixel_values * (target_background_value * 10)
 
         image_backend_callback = run_search_backend
     node_entry_record = StubRecordObject(
-        node=StubRecordObject(
-            parameters=declared_parameter_records,
-            image_backend=image_backend_callback,
+        declared_node_definition=StubRecordObject(
+            declared_parameter_descriptors=declared_parameter_records,
+            image_backend_callback=image_backend_callback,
         ),
-        bundle=object(),
+        software_bundle_definition=object(),
     )
     parent_trial_reference = publish_trial_image("1", source_pixel_array)
     published_trial_reference = publish_trial_image(
@@ -190,9 +193,9 @@ def parameter_grid_fixture(tmp_path, request):
             Workflow result naming the published preview generation.
         """
         workflow_dispatch_records.append(public_operation_name)
-        return Result(
-            ok=True,
-            data={
+        return WorkflowCallResult(
+            is_call_successful=True,
+            result_payload_mapping={
                 "sources": [
                     dict(
                         canvas_id=1,
@@ -209,16 +212,15 @@ def parameter_grid_fixture(tmp_path, request):
         executable_file_path=tmp_path,
     )
     application_runtime_stub = StubRecordObject(
-        image_demo=True,
-        cache_available=True,
-        stopping=False,
-        node_cache=canvas_result_cache,
+        is_image_demo_enabled=True,
+        is_cache_available=True,
+        is_stopping_requests=False,
+        canvas_result_cache=canvas_result_cache,
         application_runtime_context=StubRecordObject(is_trusted_local_host=True),
-        workflow=StubRecordObject(
-            call=resolve_preview_source,
+        workflow_router_service=StubRecordObject(
             dispatch_workflow_request=resolve_preview_source,
         ),
-        software=StubRecordObject(
+        software_registry_service=StubRecordObject(
             is_software_enabled=lambda _: True,
             get_software_program=lambda _: software_program_stub,
         ),
@@ -319,7 +321,7 @@ def test_ranked_reference_uses_original_and_preserves_canvas(
     assert len(image_backend_call_records) == 32
     assert all(backend_call_record[0] == parent_trial_reference for backend_call_record in image_backend_call_records)
     assert (
-        application_runtime_stub.node_cache.node_result_store.resolve_image_trial_record(
+        application_runtime_stub.canvas_result_cache.node_result_store.resolve_image_trial_record(
             published_trial_reference
         ).selected_parameter_values["targetbg"]
         == 1.0
@@ -384,7 +386,7 @@ def test_compare_parameters_image_reply(parameter_grid_fixture):
                 strict=True,
             ):
                 panel_left_pixel, panel_top_pixel = rendered_panel_record["position"]
-                assert np.all(
+                assert numpy.all(
                     decoded_grid_image[
                         panel_top_pixel : panel_top_pixel + 6,
                         panel_left_pixel : panel_left_pixel + 8,
@@ -398,7 +400,7 @@ def test_compare_parameters_image_reply(parameter_grid_fixture):
         (parent_trial_reference, 4, False),
     ]
     assert workflow_dispatch_records == ["get_preview", "get_preview"]
-    assert application_runtime_stub.node_cache.node_result_store.resolve_image_trial_record(
+    assert application_runtime_stub.canvas_result_cache.node_result_store.resolve_image_trial_record(
         published_trial_reference
     ).selected_parameter_values == {"gain": 2.0, "linked": True}
 
@@ -455,7 +457,7 @@ def test_stale_or_unsupported_grid(parameter_grid_fixture):
         comparison_tool_arguments,
     )["ok"]
     assert not image_backend_call_records
-    application_runtime_stub.image_demo = False
+    application_runtime_stub.is_image_demo_enabled = False
     assert "compare_parameters" not in {
         declared_operation_definition.public_operation_name
         for declared_operation_definition in build_domain_operations(application_runtime_stub)
@@ -471,7 +473,7 @@ def test_discard_grid_if_user_changes_the_canvas(parameter_grid_fixture):
         _,
         _,
     ) = parameter_grid_fixture
-    resolve_original_request = application_runtime_stub.workflow.dispatch_workflow_request
+    resolve_original_request = application_runtime_stub.workflow_router_service.dispatch_workflow_request
 
     def dispatch_changed_workflow_request(
         public_operation_name,
@@ -487,13 +489,16 @@ def test_discard_grid_if_user_changes_the_canvas(parameter_grid_fixture):
             Stale failure after the first dispatch, otherwise the original result.
         """
         if workflow_dispatch_records:
-            return Result(ok=False, error="PREVIEW_STALE")
+            return WorkflowCallResult(
+                is_call_successful=False,
+                failure_message_text="PREVIEW_STALE",
+            )
         return resolve_original_request(
             public_operation_name,
             workflow_request_payload,
         )
 
-    application_runtime_stub.workflow.dispatch_workflow_request = dispatch_changed_workflow_request
+    application_runtime_stub.workflow_router_service.dispatch_workflow_request = dispatch_changed_workflow_request
     comparison_tool_arguments = dict(
         canvas_id=1,
         node_id=2,

@@ -1,18 +1,18 @@
 """Shared value vocabularies for asset records and their managed files."""
 
-from typing import Literal, TypeAlias, get_args
+from typing import Literal, get_args
 
-AssetMediaType: TypeAlias = Literal["image", "sequence", "video"]
-AssetOriginKind: TypeAlias = Literal["imported", "workflow", "library_copy"]
-FrameTypeKind: TypeAlias = Literal["light", "dark", "flat", "bias", "dark_flat", "unknown"]
-AssetRoleKind: TypeAlias = Literal["capture", "master", "intermediate", "result", "unknown"]
-PixelRepresentationKind: TypeAlias = Literal["mono", "cfa", "rgb", "other", "unknown"]
+type AssetMediaType = Literal["image", "sequence", "video"]
+type AssetOriginKind = Literal["imported", "workflow", "library_copy"]
+type FrameTypeKind = Literal["light", "dark", "flat", "bias", "dark_flat", "unknown"]
+type AssetRoleKind = Literal["capture", "master", "intermediate", "result", "unknown"]
+type PixelRepresentationKind = Literal["mono", "cfa", "rgb", "other", "unknown"]
 
-ASSET_MEDIA_TYPES = get_args(AssetMediaType)
-ASSET_ORIGIN_KINDS = get_args(AssetOriginKind)
-FRAME_TYPE_KINDS = get_args(FrameTypeKind)
-ASSET_ROLE_KINDS = get_args(AssetRoleKind)
-PIXEL_REPRESENTATION_KINDS = get_args(PixelRepresentationKind)
+ASSET_MEDIA_TYPES = get_args(AssetMediaType.__value__)
+ASSET_ORIGIN_KINDS = get_args(AssetOriginKind.__value__)
+FRAME_TYPE_KINDS = get_args(FrameTypeKind.__value__)
+ASSET_ROLE_KINDS = get_args(AssetRoleKind.__value__)
+PIXEL_REPRESENTATION_KINDS = get_args(PixelRepresentationKind.__value__)
 
 # Master eligibility is derived from an Image's role and frame type. It is not
 # persisted as a second, independently mutable classification.

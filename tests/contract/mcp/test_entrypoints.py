@@ -22,7 +22,7 @@ def test_protocol_guide_and_closed_catalog(negotiated_protocol_mode, monkeypatch
         try:
             skill_client_extensions = [SkillsClientExtension()] if negotiated_protocol_mode == "auto" else []
             async with Client(
-                mcp_listener_controller.read_listener_details().url,
+                mcp_listener_controller.read_listener_details().listener_service_url,
                 mode=negotiated_protocol_mode,
                 extensions=skill_client_extensions,
             ) as mcp_protocol_client:

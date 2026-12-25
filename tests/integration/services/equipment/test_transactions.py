@@ -9,9 +9,16 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError, WriteUnconfirmedError
 from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
-from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
-from astrophoto.schemas.equipment_common import DeleteInput
-from astrophoto.schemas.equipment_setup import SetupListInput, SetupPatch
+from astrophoto.schemas.equipment import (
+    EquipmentListInput,
+    EquipmentProfileCreateInput,
+    EquipmentProfilePatchInput,
+)
+from astrophoto.schemas.equipment_common import EquipmentDeletionInput
+from astrophoto.schemas.equipment_setup import (
+    EquipmentSetupListInput,
+    EquipmentSetupPatchInput,
+)
 from astrophoto.services.equipment.setups import EquipmentSetupService
 from astrophoto.services.equipment.tokens import EquipmentTokenCodec
 
@@ -74,13 +81,15 @@ def test_unchanged_update_preserves_lookup_key_on_lost_receipt(
     if operation_target_kind == "device":
         selected_equipment_service = equipment_profile_service
         original_profile_detail = primary_camera_profile
-        validated_equipment_patch = EquipmentPatch(expected_version=1, name=primary_camera_profile.name)
+        validated_equipment_patch = EquipmentProfilePatchInput(
+            expected_version=1, name=primary_camera_profile.profile_display_name
+        )
     else:
         selected_equipment_service = equipment_setup_service
         original_profile_detail = equipment_setup_service.create_setup_profile(setup_creation_input).confirmed_write_result
-        validated_equipment_patch = SetupPatch(
+        validated_equipment_patch = EquipmentSetupPatchInput(
             expected_version=1,
-            filter_ids=setup_creation_input.filter_ids[::-1],
+            filter_ids=setup_creation_input.filter_profile_identifiers[::-1],
         )
     committed_change_scopes.clear()
     with (
@@ -92,14 +101,20 @@ def test_unchanged_update_preserves_lookup_key_on_lost_receipt(
         pytest.raises(WriteUnconfirmedError) as raised_equipment_error,
     ):
         if operation_target_kind == "device":
-            selected_equipment_service.update_equipment_profile(original_profile_detail.id, validated_equipment_patch)
+            selected_equipment_service.update_equipment_profile(
+                original_profile_detail.equipment_profile_identifier, validated_equipment_patch
+            )
         else:
-            selected_equipment_service.update_setup_profile(original_profile_detail.id, validated_equipment_patch)
-    assert raised_equipment_error.value.details == {"resource_id": original_profile_detail.id}
+            selected_equipment_service.update_setup_profile(
+                original_profile_detail.equipment_profile_identifier, validated_equipment_patch
+            )
+    assert raised_equipment_error.value.public_error_details == {
+        "resource_id": original_profile_detail.equipment_profile_identifier
+    }
     reloaded_profile_detail = (
-        selected_equipment_service.get_equipment_profile(original_profile_detail.id)
+        selected_equipment_service.get_equipment_profile(original_profile_detail.equipment_profile_identifier)
         if operation_target_kind == "device"
-        else selected_equipment_service.get_setup_profile(original_profile_detail.id)
+        else selected_equipment_service.get_setup_profile(original_profile_detail.equipment_profile_identifier)
     )
     assert reloaded_profile_detail == original_profile_detail
     assert not committed_change_scopes
@@ -117,7 +132,9 @@ def test_lost_receipt_allows_lookup_without_replay(
 ):
     """Reconcile an uncertain commit through reads without replaying it."""
     before_operation_state = (equipment_setup_service.create_setup_profile(setup_creation_input)).confirmed_write_result
-    deletion_impact_response = equipment_setup_service.read_setup_deletion_impact(before_operation_state.id)
+    deletion_impact_response = equipment_setup_service.read_setup_deletion_impact(
+        before_operation_state.equipment_profile_identifier
+    )
     committed_change_scopes.clear()
     with (
         commit_fault_context(
@@ -129,7 +146,7 @@ def test_lost_receipt_allows_lookup_without_replay(
     ):
         if transaction_operation_name == "create":
             equipment_profile_service.create_equipment_profile(
-                EquipmentCreate(
+                EquipmentProfileCreateInput(
                     name="New",
                     product_name="New",
                     equipment_type="other",
@@ -137,37 +154,42 @@ def test_lost_receipt_allows_lookup_without_replay(
             )
         elif transaction_operation_name == "update":
             equipment_setup_service.update_setup_profile(
-                before_operation_state.id,
-                SetupPatch(expected_version=1, name="Edited", filter_ids=[]),
+                before_operation_state.equipment_profile_identifier,
+                EquipmentSetupPatchInput(expected_version=1, name="Edited", filter_ids=[]),
             )
         else:
             equipment_setup_service.delete_setup_profile(
-                before_operation_state.id,
-                DeleteInput(
+                before_operation_state.equipment_profile_identifier,
+                EquipmentDeletionInput(
                     expected_version=1,
-                    confirmation=deletion_impact_response.confirmation,
+                    confirmation=deletion_impact_response.deletion_confirmation_token,
                 ),
             )
     assert not committed_change_scopes
-    assert raised_equipment_error.value.diagnostic.reason_code == "commit_outcome_unknown"
-    target_resource_identifier = raised_equipment_error.value.details["resource_id"]
+    assert raised_equipment_error.value.failure_diagnostic_evidence.failure_reason_code == "commit_outcome_unknown"
+    target_resource_identifier = raised_equipment_error.value.public_error_details["resource_id"]
     if transaction_operation_name == "create":
-        assert equipment_profile_service.get_equipment_profile(target_resource_identifier).name == "New"
-        assert equipment_profile_service.list_equipment_profiles(EquipmentListInput(q="New")).total == 1
+        assert (
+            equipment_profile_service.get_equipment_profile(target_resource_identifier).profile_display_name
+            == "New"
+        )
+        assert equipment_profile_service.list_equipment_profiles(EquipmentListInput(q="New")).total_item_count == 1
     elif transaction_operation_name == "update":
-        assert target_resource_identifier == before_operation_state.id
+        assert target_resource_identifier == before_operation_state.equipment_profile_identifier
         affected_profile_record = equipment_setup_service.get_setup_profile(target_resource_identifier)
         assert (
-            affected_profile_record.name,
-            affected_profile_record.row_version,
-            affected_profile_record.summary.filters,
+            affected_profile_record.profile_display_name,
+            affected_profile_record.profile_row_version,
+            affected_profile_record.member_name_summary.filter_profile_names,
         ) == ("Edited", 2, [])
     else:
-        assert target_resource_identifier == before_operation_state.id
+        assert target_resource_identifier == before_operation_state.equipment_profile_identifier
         with pytest.raises(AstroPhotoError) as missing_profile_error:
             equipment_setup_service.get_setup_profile(target_resource_identifier)
-        assert missing_profile_error.value.code is ApplicationErrorCode.RESOURCE_NOT_FOUND
-        assert not equipment_profile_service.get_equipment_profile(setup_creation_input.camera_id).usage_summary
+        assert missing_profile_error.value.application_error_code is ApplicationErrorCode.RESOURCE_NOT_FOUND
+        assert not equipment_profile_service.get_equipment_profile(
+            setup_creation_input.camera_profile_identifier
+        ).equipment_usage_references
 
 
 def test_rejected_commit_rolls_back_parent_and_members_then_releases_writer(
@@ -180,10 +202,10 @@ def test_rejected_commit_rolls_back_parent_and_members_then_releases_writer(
     """Roll back parent and member changes after a rejected commit."""
     before_operation_state = (equipment_setup_service.create_setup_profile(setup_creation_input)).confirmed_write_result
     committed_change_scopes.clear()
-    validated_patch_input = SetupPatch(
+    validated_patch_input = EquipmentSetupPatchInput(
         expected_version=1,
         name="Edited",
-        optical_accessory_ids=(setup_creation_input.optical_accessory_ids[::-1]),
+        optical_accessory_ids=setup_creation_input.optical_accessory_profile_identifiers[::-1],
     )
     with (
         commit_fault_context(
@@ -193,14 +215,19 @@ def test_rejected_commit_rolls_back_parent_and_members_then_releases_writer(
         ),
         pytest.raises(AstroPhotoError) as raised_equipment_error,
     ):
-        equipment_setup_service.update_setup_profile(before_operation_state.id, validated_patch_input)
-    assert raised_equipment_error.value.code is ApplicationErrorCode.DATABASE_BUSY
-    assert raised_equipment_error.value.diagnostic.stage == "commit_database"
-    assert equipment_setup_service.get_setup_profile(before_operation_state.id) == before_operation_state
+        equipment_setup_service.update_setup_profile(
+            before_operation_state.equipment_profile_identifier, validated_patch_input
+        )
+    assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.DATABASE_BUSY
+    assert raised_equipment_error.value.failure_diagnostic_evidence.failure_observation_stage == "commit_database"
+    assert (
+        equipment_setup_service.get_setup_profile(before_operation_state.equipment_profile_identifier)
+        == before_operation_state
+    )
     assert not committed_change_scopes
     assert equipment_setup_service.update_setup_profile(
-        before_operation_state.id, validated_patch_input
-    ).confirmed_write_result.summary.accessories == ["B", "A"]
+        before_operation_state.equipment_profile_identifier, validated_patch_input
+    ).confirmed_write_result.member_name_summary.optical_accessory_profile_names == ["B", "A"]
     assert committed_change_scopes == [DatabaseChangeScope.EQUIPMENT]
 
 
@@ -232,16 +259,19 @@ def test_projection_failure_before_commit_rolls_back_all_changes(
         )
         with pytest.raises(ValueError, match="invalid projection"):
             equipment_setup_service.update_setup_profile(
-                before_operation_state.id,
-                SetupPatch(expected_version=1, name="Edited", filter_ids=[]),
+                before_operation_state.equipment_profile_identifier,
+                EquipmentSetupPatchInput(expected_version=1, name="Edited", filter_ids=[]),
             )
-    assert equipment_setup_service.get_setup_profile(before_operation_state.id) == before_operation_state
+    assert (
+        equipment_setup_service.get_setup_profile(before_operation_state.equipment_profile_identifier)
+        == before_operation_state
+    )
     assert not committed_change_scopes
     assert (
         equipment_setup_service.update_setup_profile(
-            before_operation_state.id,
-            SetupPatch(expected_version=1, notes="Recovered"),
-        ).confirmed_write_result.row_version
+            before_operation_state.equipment_profile_identifier,
+            EquipmentSetupPatchInput(expected_version=1, notes="Recovered"),
+        ).confirmed_write_result.profile_row_version
         == 2
     )
 
@@ -264,7 +294,7 @@ def test_failed_delivery_keeps_real_setup_receipt_and_visible_commit(
         observed_notification_calls.append(
             (
                 database_change_scope,
-                equipment_setup_service.get_setup_profile(before_operation_state.id),
+                equipment_setup_service.get_setup_profile(before_operation_state.equipment_profile_identifier),
             )
         )
         raise RuntimeError("delivery unavailable")
@@ -283,19 +313,21 @@ def test_failed_delivery_keeps_real_setup_receipt_and_visible_commit(
             ),
         )
         completed_operation_result = setup_profile_service.update_setup_profile(
-            before_operation_state.id,
-            SetupPatch(expected_version=1, filter_ids=[]),
+            before_operation_state.equipment_profile_identifier,
+            EquipmentSetupPatchInput(expected_version=1, filter_ids=[]),
         )
         assert isinstance(completed_operation_result, CommittedWriteReceipt)
-        assert completed_operation_result.write_lookup_reference == {"resource_id": before_operation_state.id}
+        assert completed_operation_result.write_lookup_reference == {
+            "resource_id": before_operation_state.equipment_profile_identifier
+        }
         assert observed_notification_calls == [
             (
                 DatabaseChangeScope.EQUIPMENT,
                 completed_operation_result.confirmed_write_result,
             )
         ]
-        assert completed_operation_result.confirmed_write_result.row_version == 2
-        assert completed_operation_result.confirmed_write_result.summary.filters == []
-        assert equipment_setup_service.list_setup_profiles(SetupListInput()).total == 1
+        assert completed_operation_result.confirmed_write_result.profile_row_version == 2
+        assert completed_operation_result.confirmed_write_result.member_name_summary.filter_profile_names == []
+        assert equipment_setup_service.list_setup_profiles(EquipmentSetupListInput()).total_item_count == 1
     finally:
         application_transaction_manager.close_database_engines()

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import imagecodecs
-import numpy as np
+import numpy
 import rawpy
 import tifffile
 from PIL import Image
@@ -76,7 +76,7 @@ def probe_raster_input(
             if image_channel_count in (2, 4):
                 format_feature_properties["extra_samples"] = str(tiff_page_record.extrasamples)
             storage_sample_type = sample_dtype_name.name
-            if sample_dtype_name == np.float16:
+            if sample_dtype_name == numpy.float16:
                 format_feature_properties["source_bit_depth"] = sample_bit_depth
                 format_feature_properties["source_sample_type"] = storage_sample_type
                 sample_bit_depth = 32
@@ -262,7 +262,7 @@ def _inspect_png16_image(
 def read_raster_pixels(
     media_input_stream: BinaryIO | Path,
     media_probe_facts: MediaProbeFactsRecord,
-) -> np.ndarray:
+) -> numpy.ndarray:
     """Decode raster pixels from an authorized path or verified binary stream.
 
     Args:
@@ -280,11 +280,11 @@ def read_raster_pixels(
                 return _read_palette_pixels(tiff_page_record)
             pixel_sample_array = tiff_page_record.asarray()
 
-        if pixel_sample_array.dtype == np.float16:
-            pixel_sample_array = pixel_sample_array.astype(np.float32)
+        if pixel_sample_array.dtype == numpy.float16:
+            pixel_sample_array = pixel_sample_array.astype(numpy.float32)
         tiff_axes_name = media_probe_facts.media_format_properties["axes"]
         if tiff_axes_name in {"YXS", "YXC"} and pixel_sample_array.ndim == 3:
-            pixel_sample_array = np.moveaxis(pixel_sample_array, -1, 0)
+            pixel_sample_array = numpy.moveaxis(pixel_sample_array, -1, 0)
 
     else:
         if source_file_format == "png" and media_probe_facts.media_format_properties.get("decoder") == "imagecodecs":
@@ -311,7 +311,7 @@ def read_raster_pixels(
                         media_sample_data,
                         media_probe_facts,
                     )
-            channel_pixel_planes = np.moveaxis(pixel_sample_array, -1, 0)
+            channel_pixel_planes = numpy.moveaxis(pixel_sample_array, -1, 0)
             apng_frame_rectangle = media_probe_facts.media_format_properties.get("frame_rect")
             if isinstance(apng_frame_rectangle, tuple):
                 (
@@ -320,9 +320,9 @@ def read_raster_pixels(
                     rectangle_x_offset,
                     rectangle_y_offset,
                 ) = apng_frame_rectangle
-                rgba_pixel_array = np.zeros(
+                rgba_pixel_array = numpy.zeros(
                     (4, *pixel_sample_array.shape[:2]),
-                    dtype=np.uint16,
+                    dtype=numpy.uint16,
                 )
                 rgba_pixel_array[:3] = channel_pixel_planes
                 rgba_pixel_array[
@@ -331,27 +331,27 @@ def read_raster_pixels(
                     rectangle_x_offset : rectangle_x_offset + image_width_pixels,
                 ] = 65535
                 return rgba_pixel_array
-            return np.ascontiguousarray(channel_pixel_planes)
+            return numpy.ascontiguousarray(channel_pixel_planes)
         with Image.open(media_input_stream) as pil_image_object:
             # An APNG may have a separate poster before its first animation frame.
             if source_file_format == "png" and pil_image_object.info.get("default_image"):
                 pil_image_object.seek(1)
             pillow_image_mode = media_probe_facts.media_format_properties["mode"]
-            pixel_sample_array = np.asarray(
+            pixel_sample_array = numpy.asarray(
                 pil_image_object if pil_image_object.mode == pillow_image_mode else pil_image_object.convert(pillow_image_mode)
             )
 
         if pixel_sample_array.ndim == 3:
-            pixel_sample_array = np.moveaxis(pixel_sample_array, -1, 0)
-        elif pixel_sample_array.dtype == np.bool_:
-            pixel_sample_array = pixel_sample_array.astype(np.uint8)
+            pixel_sample_array = numpy.moveaxis(pixel_sample_array, -1, 0)
+        elif pixel_sample_array.dtype == numpy.bool_:
+            pixel_sample_array = pixel_sample_array.astype(numpy.uint8)
     return pixel_sample_array
 
 
 def _decode_png_mapping(
     media_sample_data: mmap.mmap,
     media_probe_facts: MediaProbeFactsRecord,
-) -> np.ndarray:
+) -> numpy.ndarray:
     """Decode one PNG or selected APNG frame from an existing mmap.
 
     Args:
@@ -471,7 +471,7 @@ def _validate_palette_layout(
     raise MediaDecodeError("tiff_axes_not_supported")
 
 
-def _read_palette_pixels(tiff_page_record: tifffile.TiffPage) -> np.ndarray:
+def _read_palette_pixels(tiff_page_record: tifffile.TiffPage) -> numpy.ndarray:
     """Expand indexed palette values into exact sixteen-bit color pixels.
 
     Args:
@@ -480,7 +480,7 @@ def _read_palette_pixels(tiff_page_record: tifffile.TiffPage) -> np.ndarray:
     palette_color_map = tiff_page_record.colormap
     if palette_color_map is None:
         raise MediaDecodeError("pixel_mode_not_supported")
-    media_sample_data = np.asarray(tiff_page_record.asarray())
+    media_sample_data = numpy.asarray(tiff_page_record.asarray())
     extra_sample_modes = tuple(tiff_page_record.extrasamples)
     _validate_palette_layout(
         tiff_page_record.axes,
@@ -499,43 +499,43 @@ def _read_palette_pixels(tiff_page_record: tifffile.TiffPage) -> np.ndarray:
         alpha_pixel_array = None
     if pixel_index_grid.size and int(pixel_index_grid.max()) >= palette_color_map.shape[1]:
         raise MediaDecodeError("pixel_mode_not_supported")
-    expanded_palette_pixels = np.moveaxis(
-        np.take(palette_color_map, pixel_index_grid, axis=1),
+    expanded_palette_pixels = numpy.moveaxis(
+        numpy.take(palette_color_map, pixel_index_grid, axis=1),
         0,
         -1,
-    ).astype(np.uint16, copy=False)
+    ).astype(numpy.uint16, copy=False)
     if alpha_pixel_array is not None:
-        expanded_palette_pixels = np.concatenate(
+        expanded_palette_pixels = numpy.concatenate(
             (
                 expanded_palette_pixels,
-                np.asarray(alpha_pixel_array, dtype=np.uint16)[..., None],
+                numpy.asarray(alpha_pixel_array, dtype=numpy.uint16)[..., None],
             ),
             axis=-1,
         )
-    return np.ascontiguousarray(np.moveaxis(expanded_palette_pixels, -1, 0))
+    return numpy.ascontiguousarray(numpy.moveaxis(expanded_palette_pixels, -1, 0))
 
 
 def _classify_pillow_mode(
     pillow_image_mode: str,
-) -> tuple[np.dtype, int, PixelRepresentationKind]:
+) -> tuple[numpy.dtype, int, PixelRepresentationKind]:
     """Classify a Pillow image mode into storage dtype and channel count.
 
     Args:
         pillow_image_mode: Effective Pillow mode name after transparency expansion.
     """
     if pillow_image_mode in ("1", "L"):
-        return np.dtype("uint8"), 1, "mono"
+        return numpy.dtype("uint8"), 1, "mono"
     if pillow_image_mode in ("I;16", "I;16L", "I;16B"):
-        return np.dtype("uint16"), 1, "mono"
+        return numpy.dtype("uint16"), 1, "mono"
     if pillow_image_mode == "I":
-        return np.dtype("int32"), 1, "mono"
+        return numpy.dtype("int32"), 1, "mono"
     if pillow_image_mode == "F":
-        return np.dtype("float32"), 1, "mono"
+        return numpy.dtype("float32"), 1, "mono"
     if pillow_image_mode == "RGB":
-        return np.dtype("uint8"), 3, "rgb"
+        return numpy.dtype("uint8"), 3, "rgb"
     if pillow_image_mode == "YCbCr":
-        return np.dtype("uint8"), 3, "other"
+        return numpy.dtype("uint8"), 3, "other"
     if pillow_image_mode in {"LA", "RGBA", "CMYK"}:
         image_channel_count = {"LA": 2, "RGBA": 4, "CMYK": 4}[pillow_image_mode]
-        return np.dtype("uint8"), image_channel_count, "other"
+        return numpy.dtype("uint8"), image_channel_count, "other"
     raise MediaDecodeError("pixel_mode_not_supported")

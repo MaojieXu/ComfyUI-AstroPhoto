@@ -12,7 +12,7 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.mcp.discovery import PublicOperationCatalog, PublicOperationDefinition
 from astrophoto.mcp.operations.assets import AssetRepairResult
 from astrophoto.mcp.operations.media import MediaOperationResult
-from astrophoto.schemas.schema_models import OutputModel
+from astrophoto.schemas.schema_models import ProtocolOutputModel
 
 
 @pytest.mark.parametrize(
@@ -68,12 +68,12 @@ def test_visibility_and_permissions_are_evaluated_again_for_each_instance():
     runtime_permission_state["is_operation_allowed"] = False
     with pytest.raises(AstroPhotoError) as denied_error_context:
         public_operation_catalog.invoke_declared_operation("item", {})
-    assert denied_error_context.value.code is ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION
+    assert denied_error_context.value.application_error_code is ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION
     runtime_permission_state["is_operation_visible"] = False
     assert not public_operation_catalog.list_available_categories()
     with pytest.raises(AstroPhotoError) as hidden_error_context:
         public_operation_catalog.invoke_declared_operation("item", {})
-    assert hidden_error_context.value.code is ApplicationErrorCode.UNKNOWN_TOOL
+    assert hidden_error_context.value.application_error_code is ApplicationErrorCode.UNKNOWN_TOOL
     assert other_operation_catalog.invoke_declared_operation("item", {})["value"] == "item"
 
 
@@ -134,5 +134,5 @@ def test_operation_output_accepts_root_model_outputs():
     assert operation_type_hints["operation_output_model"] == type[BaseModel]
     assert issubclass(AssetRepairResult, BaseModel)
     assert issubclass(MediaOperationResult, BaseModel)
-    assert not issubclass(AssetRepairResult, OutputModel)
-    assert not issubclass(MediaOperationResult, OutputModel)
+    assert not issubclass(AssetRepairResult, ProtocolOutputModel)
+    assert not issubclass(MediaOperationResult, ProtocolOutputModel)

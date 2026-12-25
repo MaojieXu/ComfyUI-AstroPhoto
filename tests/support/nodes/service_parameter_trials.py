@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import numpy as np
+import numpy
 from numpy.typing import NDArray
 
 from astrophoto.core.config.system import RuntimeCacheSettings
@@ -24,7 +24,7 @@ def publish_native_record(
     node_result_store: Any,
     target_canvas_id: int,
     canvas_node_id: str,
-    native_tensor_values: NDArray[np.float32],
+    native_tensor_values: NDArray[numpy.float32],
     image_trial_record: ImageParameterTrialRecord | None = None,
 ) -> PublishedNodeReference:
     """Publish one native preview tensor and return its public reference.
@@ -72,17 +72,27 @@ def build_native_trial_environment(storage_root_path: Path, image_backend_callab
             ],
         )
     )
-    source_pixel_values = np.full((1, 6, 8, 3), 0.1, dtype=np.float32)
+    source_pixel_values = numpy.full((1, 6, 8, 3), 0.1, dtype=numpy.float32)
     parameter_field_records = [
-        SimpleNamespace(id="gain", default=2.0, min=1.0, max=5.0),
-        SimpleNamespace(id="linked", default=True, min=None, max=None),
+        SimpleNamespace(
+            declared_parameter_identifier="gain",
+            default_parameter_value=2.0,
+            minimum_allowed_value=1.0,
+            maximum_allowed_value=5.0,
+        ),
+        SimpleNamespace(
+            declared_parameter_identifier="linked",
+            default_parameter_value=True,
+            minimum_allowed_value=None,
+            maximum_allowed_value=None,
+        ),
     ]
     node_entry_registration = SimpleNamespace(
-        node=SimpleNamespace(
-            parameters=parameter_field_records,
-            image_backend=image_backend_callable,
+        declared_node_definition=SimpleNamespace(
+            declared_parameter_descriptors=parameter_field_records,
+            image_backend_callback=image_backend_callable,
         ),
-        bundle=object(),
+        software_bundle_definition=object(),
     )
     parent_result_reference = publish_native_record(
         canvas_cache_service.node_result_store,

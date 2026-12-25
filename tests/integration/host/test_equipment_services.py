@@ -9,9 +9,9 @@ from sqlalchemy import event
 from astrophoto.core.concurrency import run_blocking_work
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput
-from astrophoto.schemas.equipment_common import DeleteInput
-from astrophoto.schemas.equipment_setup import SetupCreate, SetupListInput
+from astrophoto.schemas.equipment import EquipmentListInput, EquipmentProfileCreateInput
+from astrophoto.schemas.equipment_common import EquipmentDeletionInput
+from astrophoto.schemas.equipment_setup import EquipmentSetupCreateInput, EquipmentSetupListInput
 from astrophoto.services import LibraryServiceRegistry
 
 
@@ -41,22 +41,43 @@ def test_default_services_share_verified_binding_and_restart_invalidates_confirm
                     == library_instance_identifier
                 )
                 equipment_page_result = equipment_device_service.list_equipment_profiles(EquipmentListInput())
-                setup_page_result = equipment_setup_service.list_setup_profiles(SetupListInput())
-                assert equipment_page_result.items == setup_page_result.items == []
-                assert equipment_page_result.next_cursor is setup_page_result.next_cursor is None
+                setup_page_result = equipment_setup_service.list_setup_profiles(EquipmentSetupListInput())
+                assert (
+                    equipment_page_result.page_item_records
+                    == setup_page_result.page_item_records
+                    == []
+                )
+                assert (
+                    equipment_page_result.next_page_cursor
+                    is setup_page_result.next_page_cursor
+                    is None
+                )
                 created_equipment_record = equipment_device_service.create_equipment_profile(
-                    EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera")
+                    EquipmentProfileCreateInput(
+                        equipment_type="camera",
+                        name="Main",
+                        product_name="ASI2600",
+                    )
                 ).confirmed_write_result
-                deletion_impact_record = equipment_device_service.read_equipment_deletion_impact(created_equipment_record.id)
-                earlier_delete_request = DeleteInput(
-                    expected_version=deletion_impact_record.row_version,
-                    confirmation=deletion_impact_record.confirmation,
+                deletion_impact_record = equipment_device_service.read_equipment_deletion_impact(
+                    created_equipment_record.equipment_profile_identifier
+                )
+                earlier_delete_request = EquipmentDeletionInput(
+                    expected_version=deletion_impact_record.resource_row_version,
+                    confirmation=deletion_impact_record.deletion_confirmation_token,
                 )
                 other_equipment_record = equipment_device_service.create_equipment_profile(
-                    EquipmentCreate(name="Backup", product_name="ASI2600", equipment_type="camera")
+                    EquipmentProfileCreateInput(
+                        equipment_type="camera",
+                        name="Backup",
+                        product_name="ASI2600",
+                    )
                 ).confirmed_write_result
                 created_setup_record = equipment_setup_service.create_setup_profile(
-                    SetupCreate(name="Night", camera_id=other_equipment_record.id)
+                    EquipmentSetupCreateInput(
+                        name="Night",
+                        camera_id=other_equipment_record.equipment_profile_identifier,
+                    )
                 ).confirmed_write_result
         finally:
             await first_application_instance.close_application_lifecycle()
@@ -68,18 +89,20 @@ def test_default_services_share_verified_binding_and_restart_invalidates_confirm
                 assert reopened_service_binding.library_instance_identifier == library_instance_identifier
                 with pytest.raises(AstroPhotoError) as raised_resource_error:
                     reopened_service_binding.active_library_services.equipment_device_service.delete_equipment_profile(
-                        created_equipment_record.id,
+                        created_equipment_record.equipment_profile_identifier,
                         earlier_delete_request,
                     )
-                assert raised_resource_error.value.details == {"reason": "confirmation_invalid"}
+                assert raised_resource_error.value.public_error_details == {"reason": "confirmation_invalid"}
                 assert (
                     reopened_service_binding.active_library_services.equipment_device_service.get_equipment_profile(
-                        created_equipment_record.id
+                        created_equipment_record.equipment_profile_identifier
                     )
                     == created_equipment_record
                 )
                 assert (
-                    reopened_service_binding.active_library_services.equipment_setup_service.get_setup_profile(created_setup_record.id)
+                    reopened_service_binding.active_library_services.equipment_setup_service.get_setup_profile(
+                        created_setup_record.equipment_profile_identifier
+                    )
                     == created_setup_record
                 )
         finally:
@@ -116,7 +139,11 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(host_applica
             with host_application_instance.library_storage_manager.acquire_library_service_binding() as current_service_binding:
                 try:
                     return current_service_binding.active_library_services.equipment_device_service.create_equipment_profile(
-                        EquipmentCreate(name="Main", product_name="ASI2600", equipment_type="camera")
+                        EquipmentProfileCreateInput(
+                            equipment_type="camera",
+                            name="Main",
+                            product_name="ASI2600",
+                        )
                     )
                 finally:
                     write_exited_event.set()
@@ -134,7 +161,9 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(host_applica
         background_write_task = asyncio.create_task(run_blocking_work(commit_equipment_profile))
         try:
             assert await asyncio.to_thread(write_entered_event.wait, 3)
-            assert (await asyncio.wait_for(run_blocking_work(read_equipment_profiles), 3)).total == 0
+            assert (
+                await asyncio.wait_for(run_blocking_work(read_equipment_profiles), 3)
+            ).total_item_count == 0
             application_closing_task = asyncio.create_task(host_application_instance.close_application_lifecycle())
             await asyncio.sleep(0)
             assert host_application_instance.is_stopping_requests and not application_closing_task.done() and not write_exited_event.is_set()
@@ -143,7 +172,7 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(host_applica
                 host_application_instance.library_storage_manager.acquire_library_service_binding(),
             ):
                 pytest.fail("Storage accepted a lease during shutdown")
-            assert raised_storage_error.value.code is ApplicationErrorCode.STORAGE_NOT_OPEN
+            assert raised_storage_error.value.application_error_code is ApplicationErrorCode.STORAGE_NOT_OPEN
         finally:
             write_release_event.set()
             try:
@@ -165,7 +194,7 @@ def test_shutdown_waits_for_equipment_writer_then_reopens_same_data(host_applica
                 assert reopened_service_binding.library_instance_identifier == initial_service_binding.library_instance_identifier
                 assert (
                     reopened_service_binding.active_library_services.equipment_device_service.get_equipment_profile(
-                        confirmed_equipment_result.confirmed_write_result.id
+                        confirmed_equipment_result.confirmed_write_result.equipment_profile_identifier
                     )
                     == confirmed_equipment_result.confirmed_write_result
                 )

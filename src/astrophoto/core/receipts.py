@@ -16,5 +16,6 @@ class CommittedWriteReceipt:
     def build_receipt_error(self) -> WriteUnconfirmedError:
         """Preserve the lookup reference when serialization fails after commit."""
         return WriteUnconfirmedError(
-            details=self.write_lookup_reference, diagnostic=OperationFailureEvidence("serialize_response", "receipt_invalid")
+            public_error_details=self.write_lookup_reference,
+            failure_diagnostic_evidence=OperationFailureEvidence("serialize_response", "receipt_invalid"),
         )

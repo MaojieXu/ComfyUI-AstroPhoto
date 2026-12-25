@@ -9,6 +9,8 @@ from typing import Any
 from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.exceptions import AstroPhotoError
 
+MINIMUM_SHORT_REFERENCE_IDENTIFIER = 1
+MAXIMUM_SHORT_REFERENCE_IDENTIFIER = 99_999_999
 MAX_MCP_REFERENCES = 8192
 mcp_session_scope: ContextVar[str | None] = ContextVar("mcp_session", default=None)
 REFERENCE_INPUT_FIELD_NAMES = ("preview_id", "destination", "confirmation", "after")
@@ -39,7 +41,7 @@ def project_reference_schema(
             if protocol_field_name not in schema_properties_mapping or protocol_field_name in raw_protocol_fields:
                 continue
             original_field_schema = schema_properties_mapping[protocol_field_name]
-            integer_reference_schema = {"type": "integer", "minimum": 1}
+            integer_reference_schema = {"type": "integer", "minimum": MINIMUM_SHORT_REFERENCE_IDENTIFIER}
             if {"type": "null"} in original_field_schema.get("anyOf", []):
                 schema_properties_mapping[protocol_field_name] = {"anyOf": [integer_reference_schema, {"type": "null"}]}
                 if "default" in original_field_schema:
@@ -83,9 +85,11 @@ class WireReferenceRegistry:
             with self._reference_state_lock:
                 numeric_reference_key = self._reference_ids_by_identity.get(reference_identity_tuple)
                 if numeric_reference_key is None:
-                    numeric_reference_key = 1 + randbelow(99_999_999)
+                    numeric_reference_key = MINIMUM_SHORT_REFERENCE_IDENTIFIER + randbelow(MAXIMUM_SHORT_REFERENCE_IDENTIFIER)
                     while numeric_reference_key in self._reference_values_by_id:
-                        numeric_reference_key = 1 + randbelow(99_999_999)
+                        numeric_reference_key = MINIMUM_SHORT_REFERENCE_IDENTIFIER + randbelow(
+                            MAXIMUM_SHORT_REFERENCE_IDENTIFIER
+                        )
                     if len(self._reference_values_by_id) >= MAX_MCP_REFERENCES:
                         _, expired_reference_key = self._reference_values_by_id.popitem(last=False)
                         del self._reference_ids_by_identity[expired_reference_key]
@@ -134,6 +138,6 @@ class WireReferenceRegistry:
                         continue
             raise AstroPhotoError(
                 ApplicationErrorCode.INVALID_REQUEST,
-                details={"field": reference_field_name, "validation_type": "invalid_reference"},
+                public_error_details={"field": reference_field_name, "validation_type": "invalid_reference"},
             )
         return decoded_argument_mapping

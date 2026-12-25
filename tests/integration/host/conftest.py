@@ -24,7 +24,7 @@ def host_application_factory(tmp_path):
             Newly constructed AstroPhoto application instance.
         """
         return AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             library_services_factory=library_services_factory,
         )

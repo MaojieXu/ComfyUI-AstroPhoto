@@ -11,24 +11,24 @@ from ...core.concurrency import run_blocking_work
 from ...core.constants import MAX_MEDIA_PLAN_ITEMS
 from ...core.logging import write_fallback_message
 from ...domain.operations import OperationCallerScope
-from ...schemas.schema_models import Empty, IdPath, InputModel
 from ...schemas.media import (
-    AcceptedOperation,
-    AppendReceipt,
-    CancelReceipt,
+    AcceptedMediaOperation,
+    AssetImportPlanRecord,
+    AssetImportReceiptRecord,
     ImportCommitInput,
-    ImportPlan,
-    ImportReceipt,
-    MediaCapabilities,
+    ImportPreviewId,
+    MediaConversionCapabilityCatalog,
     MediaImportInput,
-    OperationDetail,
+    MediaOperationDetailRecord,
+    MediaOperationPageResponse,
+    OperationCancellationReceipt,
     OperationLookupInput,
-    OperationPage,
-    PreviewId,
     RetryImportInput,
-    UploadId,
-    UploadReceipt,
+    SequenceAppendReceiptRecord,
+    TemporaryUploadId,
+    TemporaryUploadReceipt,
 )
+from ...schemas.schema_models import EmptyInputModel, IdentifierPathInput, ProtocolInputModel
 from ...services.media.access import list_media_capabilities
 from ...services.media.imports.commit import commit_import_plan
 from ...services.media.imports.preview import (
@@ -73,25 +73,29 @@ library_media_route_factory = partial(
     browser_target_kind=BrowserTargetKind.STORAGE,
     storage_request_scope=RequestStorageScope.STORAGE,
 )
-_upload_receipt_adapter = TypeAdapter(UploadReceipt)
+_upload_receipt_adapter = TypeAdapter(TemporaryUploadReceipt)
 
 
-class UploadPathInput(InputModel):
+class UploadPathInput(ProtocolInputModel):
     """Validate the upload identifier supplied in the request path."""
 
-    id: UploadId
+    browser_upload_identifier: TemporaryUploadId = Field(alias="id")
 
 
-class PreviewPathInput(InputModel):
+class PreviewPathInput(ProtocolInputModel):
     """Validate the import-preview identifier supplied in the request path."""
 
-    id: PreviewId
+    import_preview_identifier: ImportPreviewId = Field(alias="id")
 
 
-class UploadReleaseInput(InputModel):
+class UploadReleaseInput(ProtocolInputModel):
     """Declare upload identifiers eligible for explicit unclaimed release."""
 
-    upload_ids: list[UploadId] = Field(min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
+    browser_upload_identifiers: list[TemporaryUploadId] = Field(
+        min_length=1,
+        max_length=MAX_MEDIA_PLAN_ITEMS,
+        alias="upload_ids",
+    )
 
 
 def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefinition]:
@@ -122,7 +126,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             body_input_model=None,
             is_body_required=False,
         )
-        browser_upload_identifier = validated_http_input.validated_path_input.id
+        browser_upload_identifier = validated_http_input.validated_path_input.browser_upload_identifier
         active_library_services = resolve_library_services(http_request_context)
         if incoming_http_request.content_type != "application/octet-stream":
             raise web.HTTPUnsupportedMediaType()
@@ -207,7 +211,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             http_method_name="GET",
             route_path_template="/media/capabilities",
             maximum_body_byte_count=0,
-            response_output_model=MediaCapabilities,
+            response_output_model=MediaConversionCapabilityCatalog,
             route_action_callback=lambda _http_request_context, _validated_http_input: list_media_capabilities(),
         ),
         NativeHttpRouteDefinition(
@@ -229,7 +233,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             success_status_code=204,
             route_action_callback=lambda http_request_context, validated_http_input: release_unclaimed_uploads(
                 resolve_library_services(http_request_context).library_media_runtime,
-                set(validated_http_input.validated_body_input.upload_ids),
+                set(validated_http_input.validated_body_input.browser_upload_identifiers),
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),
@@ -239,7 +243,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             body_input_model=MediaImportInput,
             maximum_body_byte_count=MEDIA_MANIFEST_JSON_LIMIT_BYTES,
             is_body_required=True,
-            response_output_model=ImportPlan,
+            response_output_model=AssetImportPlanRecord,
             success_status_code=200,
             route_action_callback=lambda http_request_context, validated_http_input: build_import_preview(
                 resolve_library_services(http_request_context).library_media_runtime,
@@ -253,12 +257,12 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             path_input_model=PreviewPathInput,
             query_input_model=MediaPageQueryModel,
             maximum_body_byte_count=0,
-            response_output_model=ImportPlan,
+            response_output_model=AssetImportPlanRecord,
             route_action_callback=lambda http_request_context, validated_http_input: read_import_plan(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_path_input.id,
-                operation_page_cursor=validated_http_input.validated_query_input.after,
-                maximum_page_import_item_count=validated_http_input.validated_query_input.limit,
+                validated_http_input.validated_path_input.import_preview_identifier,
+                operation_page_cursor=validated_http_input.validated_query_input.after_page_cursor,
+                maximum_page_import_item_count=validated_http_input.validated_query_input.maximum_item_count,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),
@@ -271,7 +275,7 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             success_status_code=204,
             route_action_callback=lambda http_request_context, validated_http_input: cancel_import_plan(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.import_preview_identifier,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),
@@ -280,42 +284,42 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
             route_path_template="/asset-imports",
             body_input_model=ImportCommitInput,
             is_body_required=True,
-            response_output_model=AcceptedOperation,
+            response_output_model=AcceptedMediaOperation,
             success_status_code=202,
             route_action_callback=lambda http_request_context, validated_http_input: commit_import_plan(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_body_input.preview_id,
-                validated_http_input.validated_body_input.idempotency_key,
+                validated_http_input.validated_body_input.import_preview_identifier,
+                validated_http_input.validated_body_input.operation_idempotency_key,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),
         library_media_route_factory(
             http_method_name="GET",
             route_path_template="/asset-imports/{id}",
-            path_input_model=IdPath,
+            path_input_model=IdentifierPathInput,
             query_input_model=MediaPageQueryModel,
             maximum_body_byte_count=0,
-            response_output_model=ImportReceipt | AppendReceipt,
+            response_output_model=AssetImportReceiptRecord | SequenceAppendReceiptRecord,
             route_action_callback=lambda http_request_context, validated_http_input: read_import_receipt(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_path_input.id,
-                after_page_cursor=validated_http_input.validated_query_input.after,
-                maximum_item_count=validated_http_input.validated_query_input.limit,
+                validated_http_input.validated_path_input.path_resource_identifier,
+                after_page_cursor=validated_http_input.validated_query_input.after_page_cursor,
+                maximum_item_count=validated_http_input.validated_query_input.maximum_item_count,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),
         library_media_route_factory(
             http_method_name="POST",
             route_path_template="/asset-imports/{id}/retry",
-            path_input_model=IdPath,
+            path_input_model=IdentifierPathInput,
             body_input_model=RetryImportInput,
             maximum_body_byte_count=MEDIA_MANIFEST_JSON_LIMIT_BYTES,
             is_body_required=True,
-            response_output_model=AcceptedOperation,
+            response_output_model=AcceptedMediaOperation,
             success_status_code=202,
             route_action_callback=lambda http_request_context, validated_http_input: retry_import_operation(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.path_resource_identifier,
                 validated_http_input.validated_body_input,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
@@ -323,14 +327,14 @@ def build_import_routes() -> list[JsonHttpRouteDefinition | NativeHttpRouteDefin
         library_media_route_factory(
             http_method_name="POST",
             route_path_template="/asset-imports/{id}/cancel",
-            path_input_model=IdPath,
-            body_input_model=Empty,
+            path_input_model=IdentifierPathInput,
+            body_input_model=EmptyInputModel,
             is_body_required=True,
-            response_output_model=CancelReceipt,
+            response_output_model=OperationCancellationReceipt,
             success_status_code=202,
             route_action_callback=lambda http_request_context, validated_http_input: cancel_media_operation(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.path_resource_identifier,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
                 media_operation_kind="import",
             ),
@@ -346,7 +350,7 @@ def build_task_routes() -> list[JsonHttpRouteDefinition]:
             route_path_template="/storage/operations",
             query_input_model=OperationListQueryModel,
             maximum_body_byte_count=0,
-            response_output_model=OperationPage,
+            response_output_model=MediaOperationPageResponse,
             route_action_callback=lambda http_request_context, validated_http_input: list_operation_receipts(
                 resolve_library_services(http_request_context).library_media_runtime,
                 validated_http_input.validated_query_input,
@@ -356,12 +360,12 @@ def build_task_routes() -> list[JsonHttpRouteDefinition]:
         library_media_route_factory(
             http_method_name="GET",
             route_path_template="/storage/operations/{id}",
-            path_input_model=IdPath,
+            path_input_model=IdentifierPathInput,
             maximum_body_byte_count=0,
-            response_output_model=OperationDetail,
+            response_output_model=MediaOperationDetailRecord,
             route_action_callback=lambda http_request_context, validated_http_input: read_operation_detail(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_path_input.id,
+                validated_http_input.validated_path_input.path_resource_identifier,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
             ),
         ),
@@ -370,11 +374,11 @@ def build_task_routes() -> list[JsonHttpRouteDefinition]:
             route_path_template="/storage/operations/lookup",
             body_input_model=OperationLookupInput,
             is_body_required=True,
-            response_output_model=OperationDetail,
+            response_output_model=MediaOperationDetailRecord,
             route_action_callback=lambda http_request_context, validated_http_input: lookup_operation_receipt(
                 resolve_library_services(http_request_context).library_media_runtime,
-                validated_http_input.validated_body_input.kind,
-                validated_http_input.validated_body_input.idempotency_key,
+                validated_http_input.validated_body_input.media_operation_kind,
+                validated_http_input.validated_body_input.operation_idempotency_key,
                 operation_caller_scope=WORKBENCH_CALLER_SCOPE,
                 original_operation_id=validated_http_input.validated_body_input.original_operation_id,
             ),

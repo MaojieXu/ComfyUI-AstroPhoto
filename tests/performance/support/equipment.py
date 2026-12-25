@@ -11,21 +11,21 @@ from astrophoto.schemas.equipment import EquipmentListInput
 
 
 @dataclass(frozen=True, slots=True)
-class EquipmentScenario:
+class EquipmentQueryScenarioRecord:
     """Describe one deterministic equipment-list benchmark query and expected page."""
 
-    name: str
-    params: dict[str, object]
-    total: int
-    item_ids: tuple[int, ...]
+    query_case_name: str
+    query_parameter_mapping: dict[str, object]
+    expected_total_count: int
+    expected_item_identifiers: tuple[int, ...]
 
 
-def seed_equipment(database, count: int) -> None:
+def create_benchmark_equipment_profiles(benchmark_database_manager, profile_record_count: int) -> None:
     """Seed deterministic equipment profiles for benchmark queries.
 
     Args:
-        database: Benchmark database manager receiving the seed transaction.
-        count: Number of equipment profile records to create.
+        benchmark_database_manager: Benchmark database manager receiving the seed transaction.
+        profile_record_count: Number of equipment profile records to create.
     """
     base_timestamp_value = datetime(2026, 12, 19, tzinfo=UTC)
     sample_product_names = (
@@ -36,7 +36,7 @@ def seed_equipment(database, count: int) -> None:
         "Guider",
     )
     equipment_profile_records = []
-    for record_position_index in range(count):
+    for record_position_index in range(profile_record_count):
         equipment_type_kind_value = EQUIPMENT_TYPE_KINDS[
             record_position_index % len(EQUIPMENT_TYPE_KINDS)
         ]
@@ -68,7 +68,7 @@ def seed_equipment(database, count: int) -> None:
                 updated_at_utc=created_timestamp_text,
             )
         )
-    with database.open_write_transaction() as database_write_transaction:
+    with benchmark_database_manager.open_write_transaction() as database_write_transaction:
         database_write_transaction.database_write_session.add_all(
             equipment_profile_records
         )
@@ -96,20 +96,22 @@ def _find_last_page_cursor(
                 EquipmentListInput.model_validate(list_query_payload)
             )
         )
-        if equipment_page_result.next_cursor is None:
+        if equipment_page_result.next_page_cursor is None:
             return continuation_cursor_token
-        continuation_cursor_token = equipment_page_result.next_cursor
+        continuation_cursor_token = equipment_page_result.next_page_cursor
 
 
-def build_scenarios(service, limit: int) -> list[EquipmentScenario]:
+def build_equipment_query_scenarios(
+    equipment_profile_service, maximum_page_item_count: int
+) -> list[EquipmentQueryScenarioRecord]:
     """Build deterministic equipment-list query scenarios.
 
     Args:
-        service: Equipment service producing deterministic profile pages.
-        limit: Page size limit applied to every generated query.
+        equipment_profile_service: Equipment service producing deterministic profile pages.
+        maximum_page_item_count: Maximum item count applied to every generated query.
     """
-    default_page_result = service.list_equipment_profiles(
-        EquipmentListInput(limit=limit)
+    default_page_result = equipment_profile_service.list_equipment_profiles(
+        EquipmentListInput(limit=maximum_page_item_count)
     )
     scenario_definition_items: list[tuple[str, dict[str, object]]] = [
         ("default", {}),
@@ -119,14 +121,14 @@ def build_scenarios(service, limit: int) -> list[EquipmentScenario]:
         ("type_camera", {"type": "camera"}),
         ("sort_name", {"sort": "name", "direction": "asc"}),
     ]
-    if default_page_result.items:
+    if default_page_result.page_item_records:
         scenario_definition_items.append(
             (
                 "exact_name",
-                {"exact_name": default_page_result.items[0].name},
+                {"exact_name": default_page_result.page_item_records[0].profile_display_name},
             )
         )
-    last_page_cursor_value = _find_last_page_cursor(service, limit)
+    last_page_cursor_value = _find_last_page_cursor(equipment_profile_service, maximum_page_item_count)
     if last_page_cursor_value is not None:
         scenario_definition_items.append(
             ("last_page", {"after": last_page_cursor_value})
@@ -134,60 +136,62 @@ def build_scenarios(service, limit: int) -> list[EquipmentScenario]:
     built_equipment_scenarios = []
     for benchmark_scenario_name, query_override_fields in scenario_definition_items:
         validated_query_payload = {
-            "limit": limit,
+            "limit": maximum_page_item_count,
             **query_override_fields,
         }
-        equipment_page_record = service.list_equipment_profiles(
+        equipment_page_record = equipment_profile_service.list_equipment_profiles(
             EquipmentListInput.model_validate(validated_query_payload)
         )
         built_equipment_scenarios.append(
-            EquipmentScenario(
+            EquipmentQueryScenarioRecord(
                 benchmark_scenario_name,
                 validated_query_payload,
-                equipment_page_record.total,
+                equipment_page_record.total_item_count,
                 tuple(
-                    equipment_item_record.id
-                    for equipment_item_record in equipment_page_record.items
+                    equipment_item_record.equipment_profile_identifier
+                    for equipment_item_record in equipment_page_record.page_item_records
                 ),
             )
         )
     return built_equipment_scenarios
 
 
-def validate_page(page, scenario: EquipmentScenario) -> None:
+def validate_equipment_page(
+    equipment_page_result, equipment_query_scenario: EquipmentQueryScenarioRecord
+) -> None:
     """Validate one returned equipment page against deterministic scenario data.
 
     Args:
-        page: Service result or serialized page payload to inspect.
-        scenario: Deterministic query scenario supplying expected totals and IDs.
+        equipment_page_result: Service result or serialized page payload to inspect.
+        equipment_query_scenario: Deterministic query scenario supplying expected totals and IDs.
     """
-    if isinstance(page, dict):
-        returned_total_count = page["total"]
-        returned_item_records = page["items"]
+    if isinstance(equipment_page_result, dict):
+        returned_total_count = equipment_page_result["total"]
+        returned_item_records = equipment_page_result["items"]
     else:
-        returned_total_count = page.total
-        returned_item_records = page.items
-    if returned_total_count != scenario.total:
+        returned_total_count = equipment_page_result.total_item_count
+        returned_item_records = equipment_page_result.page_item_records
+    if returned_total_count != equipment_query_scenario.expected_total_count:
         raise AssertionError(
             (
-                scenario.name,
+                equipment_query_scenario.query_case_name,
                 "total",
                 returned_total_count,
-                scenario.total,
+                equipment_query_scenario.expected_total_count,
             )
         )
     returned_identifier_values = tuple(
-        returned_item_record.id
-        if hasattr(returned_item_record, "id")
+        returned_item_record.equipment_profile_identifier
+        if hasattr(returned_item_record, "equipment_profile_identifier")
         else returned_item_record["id"]
         for returned_item_record in returned_item_records
     )
-    if returned_identifier_values != scenario.item_ids:
+    if returned_identifier_values != equipment_query_scenario.expected_item_identifiers:
         raise AssertionError(
             (
-                scenario.name,
+                equipment_query_scenario.query_case_name,
                 "ids",
                 returned_identifier_values,
-                scenario.item_ids,
+                equipment_query_scenario.expected_item_identifiers,
             )
         )

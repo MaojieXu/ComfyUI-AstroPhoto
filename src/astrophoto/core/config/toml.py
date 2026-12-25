@@ -62,7 +62,9 @@ def load_runtime_file_settings(
         return validated_system_settings, validated_preference_document
     except (ValueError, OSError, RecursionError) as configuration_validation_error:
         raise StartupConfigurationError(
-            diagnostic=OperationFailureEvidence("load_config", f"invalid_{Path(current_document_filename).stem}")
+            failure_diagnostic_evidence=OperationFailureEvidence(
+                "load_config", f"invalid_{Path(current_document_filename).stem}"
+            )
         ) from configuration_validation_error
 
 
@@ -75,18 +77,27 @@ def _complete_runtime_document_fields(
 
     Args:
         runtime_document_table: Editable TOML document or nested table.
-        declared_field_values: Complete validated values to write into the table.
+        declared_field_values: Complete validated values keyed by their declared TOML names.
         settings_model_type: Model declaring field descriptions, or None for software tables.
     """
+    model_fields_by_document_name = {}
+    if settings_model_type is not None:
+        for declared_field_name, model_field_definition in settings_model_type.model_fields.items():
+            document_field_name = (
+                model_field_definition.alias if isinstance(model_field_definition.alias, str) else declared_field_name
+            )
+            model_fields_by_document_name[document_field_name] = model_field_definition
     for document_field_name, document_field_value in declared_field_values.items():
         if isinstance(document_field_value, dict):
             if document_field_name not in runtime_document_table:
                 runtime_document_table[document_field_name] = table()
-            nested_model_type = (
-                RuntimeSoftwarePreferences
-                if settings_model_type is None
-                else settings_model_type.model_fields[document_field_name].annotation
-            )
+            if settings_model_type is None:
+                nested_model_type = RuntimeSoftwarePreferences
+            else:
+                nested_model_definition = model_fields_by_document_name.get(document_field_name)
+                if nested_model_definition is None:
+                    raise ValueError(f"Unknown setting field: {document_field_name}")
+                nested_model_type = nested_model_definition.annotation
             _complete_runtime_document_fields(
                 runtime_document_table[document_field_name],
                 document_field_value,
@@ -99,7 +110,9 @@ def _complete_runtime_document_fields(
             runtime_document_table if isinstance(runtime_document_table, InlineTable) else runtime_document_table.item(document_field_name)
         )
         previous_field_comment = document_field_item.trivia.comment
-        if settings_model_type is None or not (field_description_text := settings_model_type.model_fields[document_field_name].description):
+        model_field_definition = model_fields_by_document_name.get(document_field_name)
+        field_description_text = model_field_definition.description if model_field_definition is not None else None
+        if settings_model_type is None or not field_description_text:
             raise ValueError(f"Missing setting description: {document_field_name}")
         if field_description_text not in previous_field_comment:
             document_field_item.comment(
@@ -200,18 +213,20 @@ def complete_runtime_document_files(
             _publish_runtime_document(
                 configuration_root_directory / RUNTIME_SYSTEM_FILENAME,
                 original_system_document_bytes,
-                validated_system_settings.model_dump(),
+                validated_system_settings.model_dump(by_alias=True),
                 RuntimeSystemSettings,
             )
             _publish_runtime_document(
                 configuration_root_directory / RUNTIME_PREFERENCES_FILENAME,
                 original_preference_document_bytes,
-                validated_preference_document.model_dump(exclude_none=True),
+                validated_preference_document.model_dump(by_alias=True, exclude_none=True),
                 RuntimePreferenceFile,
             )
             return validated_preference_document
     except (ValueError, OSError, RecursionError, TOMLKitError) as runtime_document_error:
-        raise StartupConfigurationError(diagnostic=OperationFailureEvidence("environment", "create_failed")) from runtime_document_error
+        raise StartupConfigurationError(
+            failure_diagnostic_evidence=OperationFailureEvidence("environment", "create_failed")
+        ) from runtime_document_error
 
 
 def save_preference_document(
@@ -232,7 +247,7 @@ def save_preference_document(
             _publish_runtime_document(
                 preference_document_path,
                 original_document_bytes,
-                updated_preference_document.model_dump(exclude_none=True),
+                updated_preference_document.model_dump(by_alias=True, exclude_none=True),
                 RuntimePreferenceFile,
             )
     except (RecursionError, TOMLKitError) as document_serialization_error:

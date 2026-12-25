@@ -5,7 +5,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
 from ...schemas import workflow as workflow_schema_module
-from ...schemas.schema_models import InputModel
+from ...schemas.schema_models import ProtocolInputModel
 from ...services.nodes.resources import resolve_asset_node_source
 from ..discovery import PublicOperationDefinition
 
@@ -39,7 +39,9 @@ def build_domain_operations(
             and not application_runtime_owner.is_stopping_requests
         )
 
-    def add_asset_node(asset_node_input: workflow_schema_module.AddAsset) -> workflow_schema_module.Result:
+    def add_asset_node(
+        asset_node_input: workflow_schema_module.AddWorkflowAssetCommand,
+    ) -> workflow_schema_module.WorkflowCallResult:
         """Resolve one library asset and add it to the selected live canvas.
 
         Args:
@@ -54,45 +56,48 @@ def build_domain_operations(
                     "LibraryServiceRegistry",
                     library_service_binding.active_library_services,
                 ).library_media_runtime,
-                asset_node_input.asset_id,
-                asset_node_input.file_id,
+                asset_node_input.target_asset_identifier,
+                asset_node_input.target_file_identifier,
             )
             workflow_add_result = workflow_router_service.dispatch_workflow_request(
                 "add_node",
-                workflow_schema_module.Add(
-                    canvas_id=asset_node_input.canvas_id,
-                    client_id=asset_node_input.client_id,
+                workflow_schema_module.AddWorkflowNodeCommand(
+                    client_id=asset_node_input.selected_page_identifier,
+                    canvas_id=asset_node_input.selected_canvas_identifier,
                     type=resolved_asset_source.registered_node_type,
                     title=resolved_asset_source.source_display_title,
-                    position=asset_node_input.position,
+                    position=asset_node_input.canvas_position_point,
                     parameters={"source": resolved_asset_source.source_input_locator},
                 ),
             )
-        if not workflow_add_result.ok:
+        if not workflow_add_result.is_call_successful:
             return workflow_add_result
-        created_node_identifier = workflow_add_result.data.get("node_id")
+        created_node_identifier = workflow_add_result.result_payload_mapping.get("node_id")
         if type(created_node_identifier) is not int:
-            return workflow_schema_module.Result(ok=False, error="RESULT_UNCONFIRMED")
-        node_add_result = workflow_schema_module.Result(
-            ok=True,
-            data={
+            return workflow_schema_module.WorkflowCallResult(
+                is_call_successful=False,
+                failure_message_text="RESULT_UNCONFIRMED",
+            )
+        node_add_result = workflow_schema_module.WorkflowCallResult(
+            is_call_successful=True,
+            result_payload_mapping={
                 "node_id": created_node_identifier,
                 "node_type": resolved_asset_source.registered_node_type,
                 "title": resolved_asset_source.source_display_title,
-                "asset_id": asset_node_input.asset_id,
+                "asset_id": asset_node_input.target_asset_identifier,
             },
         )
-        if asset_node_input.file_id is not None:
-            node_add_result.data["file_id"] = asset_node_input.file_id
+        if asset_node_input.target_file_identifier is not None:
+            node_add_result.result_payload_mapping["file_id"] = asset_node_input.target_file_identifier
         return node_add_result
 
-    def construct_workflow_operation[T: InputModel](
+    def construct_workflow_operation[T: ProtocolInputModel](
         public_operation_name: str,
         operation_input_model: type[T],
         operation_description_text: str,
         *,
         is_read_only: bool = False,
-        operation_execution_callback: Callable[[T], workflow_schema_module.Result] | None = None,
+        operation_execution_callback: Callable[[T], workflow_schema_module.WorkflowCallResult] | None = None,
     ) -> PublicOperationDefinition[T]:
         """Construct one workflow operation declaration with shared availability checks.
 
@@ -111,7 +116,7 @@ def build_domain_operations(
             operation_category_name=OPERATION_CATEGORY_NAME,
             operation_input_model=operation_input_model,
             operation_description_text=operation_description_text,
-            operation_output_model=workflow_schema_module.Result,
+            operation_output_model=workflow_schema_module.WorkflowCallResult,
             operation_execution_callback=operation_execution_callback
             or partial(workflow_router_service.dispatch_workflow_request, public_operation_name),
             is_read_only=is_read_only,
@@ -122,103 +127,107 @@ def build_domain_operations(
     return [
         construct_workflow_operation(
             "list_canvas",
-            workflow_schema_module.Page,
+            workflow_schema_module.WorkflowPageSelector,
             "List open tabs by short canvas_id. On SELECT_CLIENT retry with a returned integer client_id.",
             is_read_only=True,
         ),
         construct_workflow_operation(
             "get_workflow",
-            workflow_schema_module.Canvas,
+            workflow_schema_module.WorkflowCanvasReference,
             "Read the official workflow JSON including unsaved edits.",
             is_read_only=True,
         ),
         construct_workflow_operation(
             "create_workflow",
-            workflow_schema_module.Create,
+            workflow_schema_module.CreateWorkflowCommand,
             "Open a new temporary workflow, optionally from official JSON.",
         ),
         construct_workflow_operation(
             "activate_workflow",
-            workflow_schema_module.Canvas,
+            workflow_schema_module.WorkflowCanvasReference,
             "Show a tab by canvas_id.",
         ),
         construct_workflow_operation(
             "update_workflow",
-            workflow_schema_module.Update,
+            workflow_schema_module.UpdateWorkflowCommand,
             "Rename a temporary tab OR replace the graph with official JSON.",
         ),
         construct_workflow_operation(
             "close_workflow",
-            workflow_schema_module.Close,
+            workflow_schema_module.CloseWorkflowCommand,
             "Close a tab. Confirm discard_changes for unsaved work. Never deletes a file.",
         ),
         construct_workflow_operation(
             "list_node",
-            workflow_schema_module.Types,
+            workflow_schema_module.SearchNodeTypesCommand,
             "Search registered node types, paged. Returns total matches.",
             is_read_only=True,
         ),
         construct_workflow_operation(
             "get_node_definition",
-            workflow_schema_module.Definition,
+            workflow_schema_module.ReadNodeDefinitionCommand,
             "Inspect ports and named widgets before adding a node.",
             is_read_only=True,
         ),
         construct_workflow_operation(
             "list_workflow_nodes",
-            workflow_schema_module.Canvas,
+            workflow_schema_module.WorkflowCanvasReference,
             "List root graph instances and native IDs.",
             is_read_only=True,
         ),
         construct_workflow_operation(
             "get_node",
-            workflow_schema_module.Node,
+            workflow_schema_module.WorkflowNodeTarget,
             "Read a node by native ID and its serialized widgets.",
             is_read_only=True,
         ),
         construct_workflow_operation(
             "add_node",
-            workflow_schema_module.Add,
+            workflow_schema_module.AddWorkflowNodeCommand,
             "Activate the tab and add a registered node. Supply parameters by widget name.",
         ),
         construct_workflow_operation(
             "add_asset_node",
-            workflow_schema_module.AddAsset,
+            workflow_schema_module.AddWorkflowAssetCommand,
             "Add a library asset to an open canvas by asset_id. For one sequence image, pass file_id from asset_files or a search match.",
             operation_execution_callback=add_asset_node,
         ),
         construct_workflow_operation(
             "update_node",
-            workflow_schema_module.Change,
+            workflow_schema_module.ChangeWorkflowNodeCommand,
             "Activate and change only specified title, position, size or named widgets.",
         ),
         construct_workflow_operation(
             "delete_node",
-            workflow_schema_module.Node,
+            workflow_schema_module.WorkflowNodeTarget,
             "Remove a node and attached links from the target graph.",
         ),
         construct_workflow_operation(
             "list_links",
-            workflow_schema_module.Canvas,
+            workflow_schema_module.WorkflowCanvasReference,
             "Read official root graph links.",
             is_read_only=True,
         ),
         construct_workflow_operation(
             "connect_nodes",
-            workflow_schema_module.Connect,
+            workflow_schema_module.ConnectWorkflowNodesCommand,
             "Connect zero-based slots on two nodes. Disconnect occupied inputs first.",
         ),
         construct_workflow_operation(
             "disconnect_nodes",
-            workflow_schema_module.Disconnect,
+            workflow_schema_module.DisconnectWorkflowNodesCommand,
             "Remove the given native link.",
         ),
         construct_workflow_operation(
             "edit_workflow",
-            workflow_schema_module.Batch,
+            workflow_schema_module.BatchWorkflowOperationsCommand,
             "Edit in order. Use prior ref or ID in endpoints. Stops on error, retains completed edits.",
         ),
-        construct_workflow_operation("undo", workflow_schema_module.Canvas, "Undo the last host edit."),
-        construct_workflow_operation("redo", workflow_schema_module.Canvas, "Redo the last host edit."),
-        construct_workflow_operation("fit_view", workflow_schema_module.Canvas, "Fit graph nodes in the viewport."),
+        construct_workflow_operation("undo", workflow_schema_module.WorkflowCanvasReference, "Undo the last host edit."),
+        construct_workflow_operation("redo", workflow_schema_module.WorkflowCanvasReference, "Redo the last host edit."),
+        construct_workflow_operation(
+            "fit_view",
+            workflow_schema_module.WorkflowCanvasReference,
+            "Fit graph nodes in the viewport.",
+        ),
     ]

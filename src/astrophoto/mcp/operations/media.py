@@ -5,44 +5,44 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
-from pydantic import MISSING, ConfigDict, NonNegativeInt, RootModel, model_validator
+from pydantic import MISSING, Field, NonNegativeInt, RootModel, model_validator
 
 from ...domain.assets import AssetMediaType, AssetRoleKind, FrameTypeKind
-from ...schemas.assets import CaptureFieldsInput, Notes
-from ...schemas.schema_models import Empty, InputModel, ResourceId
-from ...schemas.equipment_common import ProfileName
+from ...schemas.assets import CaptureMetadataInput
+from ...schemas.equipment_common import EquipmentNotesValue, EquipmentProfileNameValue
 from ...schemas.media import (
-    AcceptedOperation,
-    AppendReceipt,
-    AppendTarget,
-    CancelReceipt,
-    DisplayName,
-    ExportDestination,
+    AcceptedMediaOperation,
+    AssetExportReceiptRecord,
+    AssetImportPlanRecord,
+    AssetImportReceiptRecord,
+    DisplayNameValue,
     ExportDestinationInput,
-    ExportReceipt,
-    ExportVerifyInput,
+    ExportDestinationRecord,
+    ExportVerificationRequestInput,
     HostDirectorySource,
     HostPathsSource,
-    IdempotencyKey,
-    ImportPlan,
-    ImportReceipt,
+    ImportPreviewId,
+    ImportRetryTarget,
     LibraryAssetInput,
     LibraryImagesSource,
-    MediaCapabilities,
+    MediaConversionCapabilityCatalog,
     MediaImportInput,
+    MediaOperationDetailRecord,
     MediaOperationKind,
+    MediaOperationPageResponse,
     MediaPageInput,
     NamedSourceItem,
-    OperationDetail,
+    OperationCancellationReceipt,
+    OperationIdempotencyKey,
     OperationListInput,
-    OperationPage,
     PlanSelectionSource,
-    PreviewId,
     RetryImportInput,
-    RetryTarget,
+    SequenceAppendReceiptRecord,
+    SequenceAppendTarget,
     SequenceFrameSource,
-    SourcePath,
+    SourcePathValue,
 )
+from ...schemas.schema_models import EmptyInputModel, ProtocolInputModel, ResourceIdentifierValue
 from ...services import LibraryServiceRegistry
 from ...services.media.access import list_media_capabilities
 from ...services.media.exports.export import create_export_destination, schedule_asset_export
@@ -71,109 +71,123 @@ OPERATION_CATEGORY_NAME = "assets"
 class PlanReadInput(MediaPageInput):
     """MCP input for reading one import preview."""
 
-    preview_id: str
+    import_preview_identifier: str = Field(alias="preview_id")
 
 
 class OperationGetInput(MediaPageInput):
     """MCP input for reading one media operation."""
 
-    operation_id: int
+    media_operation_identifier: int = Field(alias="operation_id")
 
 
-class OperationCancelInput(InputModel):
+class OperationCancelInput(ProtocolInputModel):
     """MCP input for requesting one media operation cancellation."""
 
-    operation_id: int
+    media_operation_identifier: int = Field(alias="operation_id")
 
 
-class ExportVerificationInput(ExportVerifyInput):
+class ExportVerificationInput(ExportVerificationRequestInput):
     """MCP arguments for verifying one export operation."""
 
-    operation_id: ResourceId
+    media_operation_identifier: ResourceIdentifierValue = Field(alias="operation_id")
 
 
 class MediaImportRetryInput(RetryImportInput):
     """MCP arguments for retrying one import operation."""
 
-    operation_id: ResourceId
+    media_operation_identifier: ResourceIdentifierValue = Field(alias="operation_id")
 
 
-class AssetImportCommitInput(InputModel):
+class AssetImportCommitInput(ProtocolInputModel):
     """MCP arguments for committing one ready import preview."""
 
-    preview_id: PreviewId
+    import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
 
 
-class AssetOperationLookupInput(InputModel):
+class AssetOperationLookupInput(
+    ProtocolInputModel,
+    json_schema_extra={"oneOf": [{"required": ["preview_id"]}, {"required": ["kind", "idempotency_key"]}]},
+):
     """MCP arguments for locating one media operation."""
 
-    model_config = ConfigDict(json_schema_extra={"oneOf": [{"required": ["preview_id"]}, {"required": ["kind", "idempotency_key"]}]})
-    preview_id: PreviewId | None = None
-    kind: MediaOperationKind | None = None
-    idempotency_key: IdempotencyKey | None = None
+    import_preview_identifier: ImportPreviewId | None = Field(default=None, alias="preview_id")
+    media_operation_kind: MediaOperationKind | None = Field(default=None, alias="kind")
+    operation_idempotency_key: OperationIdempotencyKey | None = Field(default=None, alias="idempotency_key")
 
     @model_validator(mode="after")
     def validate_lookup_selector(self):
         """Require exactly one preview identifier or idempotency lookup selector."""
-        has_preview_identifier = self.preview_id is not None
-        has_idempotency_selector = self.kind is not None and self.idempotency_key is not None
-        if has_preview_identifier == has_idempotency_selector or ((self.kind is None) != (self.idempotency_key is None)):
+        has_preview_identifier = self.import_preview_identifier is not None
+        has_idempotency_selector = self.media_operation_kind is not None and self.operation_idempotency_key is not None
+        if has_preview_identifier == has_idempotency_selector or (
+            (self.media_operation_kind is None) != (self.operation_idempotency_key is None)
+        ):
             raise ValueError("Provide preview_id or kind and idempotency_key")
         return self
 
 
-class MediaOperationResult(RootModel[ImportReceipt | AppendReceipt | ExportReceipt | OperationDetail]):
+class MediaOperationResult(
+    RootModel[AssetImportReceiptRecord | SequenceAppendReceiptRecord | AssetExportReceiptRecord | MediaOperationDetailRecord]
+):
     """Preserve the operation-specific receipt shape or return operation detail."""
 
 
-class FlatMediaImportInput(InputModel):
+class FlatMediaImportInput(ProtocolInputModel):
     """Flat MCP arguments translated to the shared HTTP-neutral import model."""
 
-    retry_for: RetryTarget | None = None
-    media_type: AssetMediaType
-    paths: list[SourcePath] | None = None
-    directory: SourcePath | None = None
-    images: list[LibraryAssetInput] | None = None
-    sequence_frame: SequenceFrameSource | None = None
-    preview_id: PreviewId | None = None
-    indices: list[NonNegativeInt] | None = None
-    name: DisplayName | None = None
-    names: list[NamedSourceItem] | None = None
-    directory_name: DisplayName | None = None
-    order: Literal["natural", "explicit"] = "natural"
-    keep_duplicates: bool = False
-    frame_type: FrameTypeKind | None = None
-    role: AssetRoleKind = "unknown"
-    is_calibrated: bool | None | MISSING = MISSING
-    notes: Notes = None
-    capture_fields: CaptureFieldsInput | None = None
-    camera_id: ResourceId | None = None
-    camera: ProfileName | MISSING = MISSING
-    primary_optics_id: ResourceId | None = None
-    primary_optics: ProfileName | None | MISSING = MISSING
-    equipment_setup_id: ResourceId | None = None
-    equipment_setup: ProfileName | MISSING = MISSING
-    filter_id: ResourceId | None = None
-    filter: ProfileName | MISSING = MISSING
-    historical: bool = False
-    append_to: AppendTarget | None = None
+    retry_target_input: ImportRetryTarget | None = Field(default=None, alias="retry_for")
+    asset_media_type: AssetMediaType = Field(alias="media_type")
+    source_file_paths: list[SourcePathValue] | None = Field(default=None, alias="paths")
+    source_directory_path: SourcePathValue | None = Field(default=None, alias="directory")
+    library_image_inputs: list[LibraryAssetInput] | None = Field(default=None, alias="images")
+    sequence_frame_source: SequenceFrameSource | None = Field(default=None, alias="sequence_frame")
+    import_preview_identifier: ImportPreviewId | None = Field(default=None, alias="preview_id")
+    selected_plan_indices: list[NonNegativeInt] | None = Field(default=None, alias="indices")
+    requested_display_name: DisplayNameValue | None = Field(default=None, alias="name")
+    named_source_items: list[NamedSourceItem] | None = Field(default=None, alias="names")
+    target_directory_name: DisplayNameValue | None = Field(default=None, alias="directory_name")
+    source_order_mode: Literal["natural", "explicit"] = Field(default="natural", alias="order")
+    should_keep_duplicates: bool = Field(default=False, alias="keep_duplicates")
+    asset_frame_type: FrameTypeKind | None = Field(default=None, alias="frame_type")
+    asset_role_kind: AssetRoleKind = Field(default="unknown", alias="role")
+    is_asset_calibrated: bool | None | MISSING = Field(default=MISSING, alias="is_calibrated")
+    asset_capture_notes: EquipmentNotesValue = Field(default=None, alias="notes")
+    capture_metadata_input: CaptureMetadataInput | None = Field(default=None, alias="capture_fields")
+    camera_profile_identifier: ResourceIdentifierValue | None = Field(default=None, alias="camera_id")
+    camera_profile_name: EquipmentProfileNameValue | MISSING = Field(default=MISSING, alias="camera")
+    primary_optics_identifier: ResourceIdentifierValue | None = Field(default=None, alias="primary_optics_id")
+    primary_optics_name: EquipmentProfileNameValue | None | MISSING = Field(default=MISSING, alias="primary_optics")
+    equipment_setup_identifier: ResourceIdentifierValue | None = Field(default=None, alias="equipment_setup_id")
+    equipment_setup_name: EquipmentProfileNameValue | MISSING = Field(default=MISSING, alias="equipment_setup")
+    filter_profile_identifier: ResourceIdentifierValue | None = Field(default=None, alias="filter_id")
+    filter_profile_name: EquipmentProfileNameValue | MISSING = Field(default=MISSING, alias="filter")
+    is_historical_capture: bool = Field(default=False, alias="historical")
+    append_target_sequence: SequenceAppendTarget | None = Field(default=None, alias="append_to")
 
     @model_validator(mode="after")
     def validate_source_selection(self):
         """Require exactly one source and reject conflicting equipment selectors."""
         selected_source_flags = [
-            self.paths is not None,
-            self.directory is not None,
-            self.images is not None,
-            self.sequence_frame is not None,
-            self.preview_id is not None,
+            self.source_file_paths is not None,
+            self.source_directory_path is not None,
+            self.library_image_inputs is not None,
+            self.sequence_frame_source is not None,
+            self.import_preview_identifier is not None,
         ]
-        if sum(selected_source_flags) != 1 or ((self.preview_id is None) != (self.indices is None)):
+        if sum(selected_source_flags) != 1 or (
+            (self.import_preview_identifier is None) != (self.selected_plan_indices is None)
+        ):
             raise ValueError("Provide exactly one source; plan selections require preview_id and indices")
-        for selector_field_name in ("camera", "primary_optics", "equipment_setup", "filter"):
+        selector_field_pairs = (
+            ("camera_profile_name", "camera_profile_identifier", "camera", "camera_id"),
+            ("primary_optics_name", "primary_optics_identifier", "primary_optics", "primary_optics_id"),
+            ("equipment_setup_name", "equipment_setup_identifier", "equipment_setup", "equipment_setup_id"),
+            ("filter_profile_name", "filter_profile_identifier", "filter", "filter_id"),
+        )
+        for selector_field_name, identifier_field_name, selector_public_name, identifier_public_name in selector_field_pairs:
             selector_field_value = getattr(self, selector_field_name)
-            if selector_field_value is not MISSING and selector_field_name + "_id" in self.model_fields_set:
-                raise ValueError(f"Provide {selector_field_name} or {selector_field_name}_id, not both")
+            if selector_field_value is not MISSING and identifier_field_name in self.model_fields_set:
+                raise ValueError(f"Provide {selector_public_name} or {identifier_public_name}, not both")
         return self
 
     def convert_to_shared_input(self, library_service_registry: LibraryServiceRegistry) -> MediaImportInput:
@@ -185,50 +199,55 @@ class FlatMediaImportInput(InputModel):
         Returns:
             Validated shared media import input.
         """
-        if self.paths is not None:
+        if self.source_file_paths is not None:
             validated_media_source = validate_input_model(
                 HostPathsSource,
-                {"kind": "host_paths", "paths": self.paths},
+                {"kind": "host_paths", "paths": self.source_file_paths},
             )
-        elif self.directory is not None:
+        elif self.source_directory_path is not None:
             validated_media_source = validate_input_model(
                 HostDirectorySource,
-                {"kind": "host_directory", "directory": self.directory},
+                {"kind": "host_directory", "directory": self.source_directory_path},
             )
-        elif self.images is not None:
+        elif self.library_image_inputs is not None:
             validated_media_source = validate_input_model(
                 LibraryImagesSource,
-                {"kind": "images", "items": self.images},
+                {"kind": "images", "items": self.library_image_inputs},
             )
-        elif self.sequence_frame is not None:
-            validated_media_source = self.sequence_frame
+        elif self.sequence_frame_source is not None:
+            validated_media_source = self.sequence_frame_source
         else:
             validated_media_source = validate_input_model(
                 PlanSelectionSource,
-                {"kind": "plan", "preview_id": self.preview_id, "indices": self.indices},
+                {
+                    "kind": "plan",
+                    "preview_id": self.import_preview_identifier,
+                    "indices": self.selected_plan_indices,
+                },
             )
         shared_input_fields = self.model_dump(
             mode="python",
+            by_alias=True,
             exclude={
-                "paths",
-                "directory",
-                "images",
-                "sequence_frame",
-                "preview_id",
-                "indices",
-                "camera",
-                "primary_optics",
-                "equipment_setup",
-                "filter",
+                "source_file_paths",
+                "source_directory_path",
+                "library_image_inputs",
+                "sequence_frame_source",
+                "import_preview_identifier",
+                "selected_plan_indices",
+                "camera_profile_name",
+                "primary_optics_name",
+                "equipment_setup_name",
+                "filter_profile_name",
             },
             exclude_unset=True,
         )
         resolved_equipment_identifiers = resolve_equipment_selector_names(
             library_service_registry.asset_record_service.database_transaction_manager,
-            camera_profile_name=self.camera,
-            primary_optics_name=self.primary_optics,
-            equipment_setup_name=self.equipment_setup,
-            filter_profile_names=self.filter,
+            camera_profile_name=self.camera_profile_name,
+            primary_optics_name=self.primary_optics_name,
+            equipment_setup_name=self.equipment_setup_name,
+            filter_profile_names=self.filter_profile_name,
             filter_public_field_name="filter",
         )
         shared_input_fields.update(resolved_equipment_identifiers)
@@ -267,9 +286,9 @@ def build_media_operations(
         """Read one operation receipt or public operation detail."""
         return read_operation_receipt(
             library_service_registry.library_media_runtime,
-            operation_get_input.operation_id,
-            after_page_cursor=operation_get_input.after,
-            maximum_item_count=operation_get_input.limit,
+            operation_get_input.media_operation_identifier,
+            after_page_cursor=operation_get_input.after_page_cursor,
+            maximum_item_count=operation_get_input.maximum_item_count,
             operation_caller_scope="agent",
         )
 
@@ -277,8 +296,8 @@ def build_media_operations(
         construct_domain_operation(
             storage_operation_name="media_capabilities",
             storage_operation_description="Read supported media probing and import capabilities.",
-            storage_operation_model=Empty,
-            operation_output_model=MediaCapabilities,
+            storage_operation_model=EmptyInputModel,
+            operation_output_model=MediaConversionCapabilityCatalog,
             storage_domain_action=lambda library_service_registry, validated_operation_input: list_media_capabilities(),
             is_read_only=True,
         ),
@@ -288,7 +307,7 @@ def build_media_operations(
                 "Check selected sources. For replacement, bind retry_for to one failed operation_id and unit_index. Review ignored data and order before submitting."
             ),
             storage_operation_model=FlatMediaImportInput,
-            operation_output_model=ImportPlan,
+            operation_output_model=AssetImportPlanRecord,
             storage_domain_action=lambda library_service_registry, validated_operation_input: build_import_preview(
                 library_service_registry.library_media_runtime,
                 validated_operation_input.convert_to_shared_input(library_service_registry),
@@ -300,12 +319,12 @@ def build_media_operations(
             storage_operation_name="asset_import_plan",
             storage_operation_description="Refresh or page an import preview by preview ID.",
             storage_operation_model=PlanReadInput,
-            operation_output_model=ImportPlan,
+            operation_output_model=AssetImportPlanRecord,
             storage_domain_action=lambda library_service_registry, validated_operation_input: read_import_plan(
                 library_service_registry.library_media_runtime,
-                validated_operation_input.preview_id,
-                operation_page_cursor=validated_operation_input.after,
-                maximum_page_import_item_count=validated_operation_input.limit,
+                validated_operation_input.import_preview_identifier,
+                operation_page_cursor=validated_operation_input.after_page_cursor,
+                maximum_page_import_item_count=validated_operation_input.maximum_item_count,
                 operation_caller_scope="agent",
             ),
             is_read_only=True,
@@ -314,10 +333,10 @@ def build_media_operations(
             storage_operation_name="asset_import_commit",
             storage_operation_description="Submit a ready import preview.",
             storage_operation_model=AssetImportCommitInput,
-            operation_output_model=AcceptedOperation,
+            operation_output_model=AcceptedMediaOperation,
             storage_domain_action=lambda library_service_registry, validated_operation_input: commit_import_plan(
                 library_service_registry.library_media_runtime,
-                validated_operation_input.preview_id,
+                validated_operation_input.import_preview_identifier,
                 str(uuid4()),
                 operation_caller_scope="agent",
             ),
@@ -329,10 +348,10 @@ def build_media_operations(
                 "Retry unfinished units. For a changed source use a preview bound to one failed unit, after the user confirms the replacement."
             ),
             storage_operation_model=MediaImportRetryInput,
-            operation_output_model=AcceptedOperation,
+            operation_output_model=AcceptedMediaOperation,
             storage_domain_action=lambda library_service_registry, validated_operation_input: retry_import_operation(
                 library_service_registry.library_media_runtime,
-                validated_operation_input.operation_id,
+                validated_operation_input.media_operation_identifier,
                 validated_operation_input,
                 operation_caller_scope="agent",
             ),
@@ -342,7 +361,7 @@ def build_media_operations(
             storage_operation_name="asset_operation_list",
             storage_operation_description="List media operations by kind and state view.",
             storage_operation_model=OperationListInput,
-            operation_output_model=OperationPage,
+            operation_output_model=MediaOperationPageResponse,
             storage_domain_action=lambda library_service_registry, validated_operation_input: list_operation_receipts(
                 library_service_registry.library_media_runtime,
                 validated_operation_input,
@@ -364,18 +383,18 @@ def build_media_operations(
             storage_operation_name="asset_operation_lookup",
             storage_operation_description="Find an operation by preview ID or kind and idempotency key.",
             storage_operation_model=AssetOperationLookupInput,
-            operation_output_model=OperationDetail,
+            operation_output_model=MediaOperationDetailRecord,
             storage_domain_action=lambda library_service_registry, validated_operation_input: (
                 lookup_preview_operation(
                     library_service_registry.library_media_runtime,
-                    validated_operation_input.preview_id,
+                    validated_operation_input.import_preview_identifier,
                     operation_caller_scope="agent",
                 )
-                if validated_operation_input.preview_id is not None
+                if validated_operation_input.import_preview_identifier is not None
                 else lookup_operation_receipt(
                     library_service_registry.library_media_runtime,
-                    validated_operation_input.kind,
-                    validated_operation_input.idempotency_key,
+                    validated_operation_input.media_operation_kind,
+                    validated_operation_input.operation_idempotency_key,
                     operation_caller_scope="agent",
                 )
             ),
@@ -385,10 +404,10 @@ def build_media_operations(
             storage_operation_name="asset_operation_cancel",
             storage_operation_description="Request cancellation of an active import or export.",
             storage_operation_model=OperationCancelInput,
-            operation_output_model=CancelReceipt,
+            operation_output_model=OperationCancellationReceipt,
             storage_domain_action=lambda library_service_registry, validated_operation_input: cancel_media_operation(
                 library_service_registry.library_media_runtime,
-                validated_operation_input.operation_id,
+                validated_operation_input.media_operation_identifier,
                 operation_caller_scope="agent",
             ),
             is_read_only=False,
@@ -399,7 +418,7 @@ def build_media_operations(
                 "Authorize only the export directory explicitly supplied by the user in this request. The result contains no path."
             ),
             storage_operation_model=ExportDestinationInput,
-            operation_output_model=ExportDestination,
+            operation_output_model=ExportDestinationRecord,
             storage_domain_action=lambda library_service_registry, validated_operation_input: create_export_destination(
                 library_service_registry.library_media_runtime,
                 validated_operation_input,
@@ -413,10 +432,10 @@ def build_media_operations(
                 "Export all registered files for the selected asset, including excluded sequence frames, to a currently authorized destination."
             ),
             storage_operation_model=AssetExportInput,
-            operation_output_model=AcceptedOperation,
+            operation_output_model=AcceptedMediaOperation,
             storage_domain_action=lambda library_service_registry, validated_operation_input: schedule_asset_export(
                 library_service_registry.library_media_runtime,
-                validated_operation_input.asset_id,
+                validated_operation_input.target_asset_identifier,
                 validated_operation_input,
                 operation_caller_scope="agent",
             ),
@@ -428,10 +447,10 @@ def build_media_operations(
                 "Verify the original export output after the user reselects its directory. This never copies or repeats the export."
             ),
             storage_operation_model=ExportVerificationInput,
-            operation_output_model=AcceptedOperation,
+            operation_output_model=AcceptedMediaOperation,
             storage_domain_action=lambda library_service_registry, validated_operation_input: verify_export_operation(
                 library_service_registry.library_media_runtime,
-                validated_operation_input.operation_id,
+                validated_operation_input.media_operation_identifier,
                 validated_operation_input,
                 operation_caller_scope="agent",
             ),

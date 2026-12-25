@@ -43,7 +43,7 @@ def test_posix_listener_bind_conflict_maps_to_port_in_use(monkeypatch):
         )
         try:
             await mcp_listener_controller.retry_listener_startup()
-            assert mcp_listener_controller.read_listener_details().error.code == "PORT_IN_USE"
+            assert mcp_listener_controller.read_listener_details().listener_startup_error.listener_error_code == "PORT_IN_USE"
             assert "private-value" not in str(mcp_listener_controller.read_listener_details())
         finally:
             await mcp_listener_controller.close_listener_controller()

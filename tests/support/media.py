@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.domain.equipment import normalize_search_name_key
-from astrophoto.schemas.media import MediaImportInput, UploadSource, UploadSourceItem
+from astrophoto.schemas.media import MediaImportInput, UploadedFileSource, UploadSourceItem
 from astrophoto.services.media.imports.uploads import begin_media_upload, finish_media_upload
 from astrophoto.services.media.operations import _update_operation_state
 from astrophoto.services.media.receipts import read_operation_detail
@@ -212,8 +212,8 @@ def mark_media_operation_unconfirmed(
         media_library_service,
         media_operation_identifier,
     )
-    assert operation_detail_record.status == "unconfirmed"
-    assert not operation_detail_record.cleanup_pending
+    assert operation_detail_record.operation_status_kind == "unconfirmed"
+    assert not operation_detail_record.is_cleanup_pending
 
 
 def prepare_uploaded_media_input(
@@ -243,5 +243,5 @@ def prepare_uploaded_media_input(
         )
     return MediaImportInput(
         media_type="image",
-        source=UploadSource(kind="uploads", items=uploaded_source_items),
+        source=UploadedFileSource(kind="uploads", items=uploaded_source_items),
     )

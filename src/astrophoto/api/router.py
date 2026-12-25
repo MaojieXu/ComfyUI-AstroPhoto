@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 from ..core.concurrency import run_blocking_work
 from ..core.constants import DEFAULT_JSON_LIMIT_BYTES, HTTP_API_VERSION
 from ..runtime import ApplicationRuntimeContext
-from ..schemas.schema_models import InputModel, OutputModel, QueryModel
+from ..schemas.schema_models import ProtocolInputModel, ProtocolOutputModel, ProtocolQueryModel, collect_declared_public_field_names
 from .dependencies import (
     HttpRequestContext,
     RequestStorageScope,
@@ -49,14 +49,14 @@ class JsonHttpRouteDefinition:
     route_path_template: str
     route_action_callback: Callable[[HttpRequestContext, ValidatedHttpInput], object]
     request_access_policy: RequestAccessPolicy
-    response_output_model: type[OutputModel] | UnionType | None
+    response_output_model: type[ProtocolOutputModel] | UnionType | None
     browser_target_kind: BrowserTargetKind | None = None
     storage_request_scope: RequestStorageScope = RequestStorageScope.STORAGE
     caller_access_kind: CallerAccessKind | None = None
     success_status_code: ResponseStatusSelector = 200
-    path_input_model: type[InputModel] | None = None
-    query_input_model: type[QueryModel] | None = None
-    body_input_model: type[InputModel] | None = None
+    path_input_model: type[ProtocolInputModel] | None = None
+    query_input_model: type[ProtocolQueryModel] | None = None
+    body_input_model: type[ProtocolInputModel] | None = None
     is_body_required: bool = False
     maximum_body_byte_count: int = DEFAULT_JSON_LIMIT_BYTES
     is_poll_request: bool = False
@@ -102,9 +102,9 @@ class NativeHttpRouteDefinition:
     browser_target_kind: BrowserTargetKind | None = None
     caller_access_kind: CallerAccessKind | None = None
     is_poll_request: bool = False
-    path_input_model: type[InputModel] | None = None
-    query_input_model: type[QueryModel] | None = None
-    body_input_model: type[InputModel] | None = None
+    path_input_model: type[ProtocolInputModel] | None = None
+    query_input_model: type[ProtocolQueryModel] | None = None
+    body_input_model: type[ProtocolInputModel] | None = None
 
 
 type HttpRouteDefinition = JsonHttpRouteDefinition | NativeHttpRouteDefinition
@@ -264,7 +264,7 @@ def _build_route_handler(
         public_field_name
         for input_model_type in declared_input_models
         if input_model_type is not None
-        for public_field_name in input_model_type.model_fields
+        for public_field_name in collect_declared_public_field_names(input_model_type)
     )
 
     async def dispatch_http_request(incoming_http_request: web.Request) -> web.StreamResponse:

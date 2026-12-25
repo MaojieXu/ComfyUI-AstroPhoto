@@ -28,13 +28,17 @@ def test_historical_project_import_receipt_is_readable_but_cannot_retry_to_retir
     source_file_path.write_bytes(b"FITS-CONTENT")
     media_runtime_service, media_operation_runner = media_runtime_factory()
     media_import_request = MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)]))
+    import_preview_plan = build_import_preview(media_runtime_service, media_import_request)
     accepted_operation_receipt = commit_import_plan(
-        media_runtime_service, build_import_preview(media_runtime_service, media_import_request).preview_id, "historic-import"
+        media_runtime_service, import_preview_plan.import_preview_identifier, "historic-import"
     )
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         media_operation_record = get_media_operation(
-            database_write_transaction.database_write_session, accepted_operation_receipt.operation_id
+            database_write_transaction.database_write_session,
+            accepted_operation_receipt.media_operation_identifier,
         )
         saved_media_receipt = dict(media_operation_record.media_operation_receipt)
         saved_media_receipt["request_metadata"] = {
@@ -42,23 +46,34 @@ def test_historical_project_import_receipt_is_readable_but_cannot_retry_to_retir
             "project_target": {"project_id": 1, "folder_id": 2},
         }
         media_operation_record.media_operation_receipt = saved_media_receipt
-    stale_operation_receipt = read_import_receipt(media_runtime_service, accepted_operation_receipt.operation_id)
-    assert stale_operation_receipt.status == "completed" and stale_operation_receipt.created_count == 1
-    assert media_runtime_service.asset_record_service.read_asset_detail(stale_operation_receipt.created[0].asset_id).name == "Light"
+    stale_operation_receipt = read_import_receipt(
+        media_runtime_service, accepted_operation_receipt.media_operation_identifier
+    )
+    assert (
+        stale_operation_receipt.operation_status_kind == "completed"
+        and stale_operation_receipt.created_asset_count == 1
+    )
+    assert (
+        media_runtime_service.asset_record_service.read_asset_detail(
+            stale_operation_receipt.created_unit_results[0].created_asset_identifier
+        ).asset_display_name
+        == "Light"
+    )
 
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         media_operation_record = get_media_operation(
-            database_write_transaction.database_write_session, accepted_operation_receipt.operation_id
+            database_write_transaction.database_write_session,
+            accepted_operation_receipt.media_operation_identifier,
         )
         media_operation_record.media_operation_status = "failed"
     with pytest.raises(AstroPhotoError) as retry_import_request:
         retry_import_operation(
             media_runtime_service,
-            accepted_operation_receipt.operation_id,
+            accepted_operation_receipt.media_operation_identifier,
             RetryImportInput(unit_indices=[0], idempotency_key="retired-target"),
             operation_caller_scope="workbench",
         )
-    assert retry_import_request.value.details == {"reason": "project_target_retired"}
+    assert retry_import_request.value.public_error_details == {"reason": "project_target_retired"}
 
 
 def test_simultaneous_same_preview_commit_returns_one_operation(media_runtime_factory, tmp_path, fixture_fits_probe, monkeypatch):
@@ -90,17 +105,29 @@ def test_simultaneous_same_preview_commit_returns_one_operation(media_runtime_fa
     def submit_same_import_preview():
         """Synchronize two threads committing the same import preview."""
         operation_start_barrier.wait(timeout=2)
-        return commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "same-action")
+        return commit_import_plan(
+            library_media_runtime, import_plan_snapshot.import_preview_identifier, "same-action"
+        )
 
     with ThreadPoolExecutor(max_workers=2) as operation_job_executor:
         first_accepted_operation, second_accepted_operation = list(
             operation_job_executor.map(lambda _worker_slot_index: submit_same_import_preview(), range(2))
         )
 
-    assert second_accepted_operation.operation_id == first_accepted_operation.operation_id
-    assert recorded_job_submissions == [first_accepted_operation.operation_id]
-    media_operation_runner.media_jobs_by_id[first_accepted_operation.operation_id](MediaOperationControlState(Event(), Event()))
-    assert read_import_receipt(library_media_runtime, second_accepted_operation.operation_id).created_count == 1
+    assert (
+        second_accepted_operation.media_operation_identifier
+        == first_accepted_operation.media_operation_identifier
+    )
+    assert recorded_job_submissions == [first_accepted_operation.media_operation_identifier]
+    media_operation_runner.media_jobs_by_id[first_accepted_operation.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    assert (
+        read_import_receipt(
+            library_media_runtime, second_accepted_operation.media_operation_identifier
+        ).created_asset_count
+        == 1
+    )
 
 
 @pytest.fixture
@@ -154,7 +181,9 @@ def test_failed_import_unit_can_retry_and_receipt_replaces_stale_failure(
         library_media_runtime,
         MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)])),
     )
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "retryable-import")
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "retryable-import"
+    )
     publication_stage_function = media_publication_service.publish_asset_stage
     publication_attempt_count = 0
 
@@ -172,54 +201,67 @@ def test_failed_import_unit_can_retry_and_receipt_replaces_stale_failure(
         return publication_stage_function(*publish_positional_arguments, **publish_keyword_arguments)
 
     monkeypatch.setattr(media_publication_service, "publish_asset_stage", publish_then_fail_first_attempt)
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
     observed_item_queries.clear()
-    failed_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert len(observed_item_queries) == 1 and failed_operation_receipt.retryable_units == [0]
-    assert failed_operation_receipt.status == "failed"
-    assert failed_operation_receipt.failed_count == 1
+    failed_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert len(observed_item_queries) == 1 and failed_operation_receipt.retryable_unit_indices == [0]
+    assert failed_operation_receipt.operation_status_kind == "failed"
+    assert failed_operation_receipt.failed_unit_count == 1
     assert read_operation_detail(
-        library_media_runtime, accepted_operation_receipt.operation_id, operation_caller_scope="workbench"
-    ).retryable_units == [0]
+        library_media_runtime,
+        accepted_operation_receipt.media_operation_identifier,
+        operation_caller_scope="workbench",
+    ).retryable_unit_indices == [0]
 
     observed_item_queries.clear()
     retry_import_request = retry_import_operation(
         library_media_runtime,
-        accepted_operation_receipt.operation_id,
+        accepted_operation_receipt.media_operation_identifier,
         RetryImportInput(unit_indices=[0], idempotency_key="retry-once"),
         operation_caller_scope="workbench",
     )
-    assert retry_import_request.operation_id == accepted_operation_receipt.operation_id
+    assert (
+        retry_import_request.media_operation_identifier
+        == accepted_operation_receipt.media_operation_identifier
+    )
     assert [database_sql_engine for database_sql_engine, _ in observed_item_queries] == [
         library_media_runtime.database_transaction_manager._database_read_engine,
         library_media_runtime.database_transaction_manager._database_write_engine,
     ]
     assert all("unit_index IN" in executed_sql_statement for _, executed_sql_statement in observed_item_queries)
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
 
-    completed_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert completed_operation_receipt.status == "completed"
-    assert completed_operation_receipt.created_count == 1
-    assert completed_operation_receipt.failed_count == 0
-    assert completed_operation_receipt.remaining == []
+    completed_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert completed_operation_receipt.operation_status_kind == "completed"
+    assert completed_operation_receipt.created_asset_count == 1
+    assert completed_operation_receipt.failed_unit_count == 0
+    assert completed_operation_receipt.remaining_unit_indices == []
     assert (
         lookup_operation_receipt(
             library_media_runtime,
             "import",
             "retry-once",
-            original_operation_id=accepted_operation_receipt.operation_id,
+            original_operation_id=accepted_operation_receipt.media_operation_identifier,
             operation_caller_scope="workbench",
-        ).operation_id
-        == accepted_operation_receipt.operation_id
+        ).media_operation_identifier
+        == accepted_operation_receipt.media_operation_identifier
     )
     observed_item_queries.clear()
     assert (
         retry_import_operation(
             library_media_runtime,
-            accepted_operation_receipt.operation_id,
+            accepted_operation_receipt.media_operation_identifier,
             RetryImportInput(unit_indices=[0], idempotency_key="retry-once"),
             operation_caller_scope="workbench",
-        ).status
+        ).operation_status_kind
         == "completed"
     )
     assert not observed_item_queries
@@ -237,7 +279,9 @@ def test_retry_rechecks_all_sequence_members_at_write(media_runtime_factory, tmp
     import_plan_snapshot = build_import_preview(
         library_media_runtime, MediaImportInput(media_type="sequence", name="Lights", source=host_paths_source)
     )
-    media_operation_id = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "sequence").operation_id
+    media_operation_id = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "sequence"
+    ).media_operation_identifier
 
     def publish_with_failure(*publication_positional_arguments, **publication_keyword_arguments):
         """Fail publication immediately to force a retryable import unit.
@@ -250,7 +294,7 @@ def test_retry_rechecks_all_sequence_members_at_write(media_runtime_factory, tmp
 
     monkeypatch.setattr(media_publication_service, "publish_asset_stage", publish_with_failure)
     media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
-    assert read_import_receipt(library_media_runtime, media_operation_id).retryable_units == [0]
+    assert read_import_receipt(library_media_runtime, media_operation_id).retryable_unit_indices == [0]
     load_plan_function = import_retry_service._load_import_plan
 
     def record_second_member_result(*second_member_arguments):
@@ -269,9 +313,9 @@ def test_retry_rechecks_all_sequence_members_at_write(media_runtime_factory, tmp
     retry_import_request = RetryImportInput(unit_indices=[0], idempotency_key="retry-sequence")
     with pytest.raises(AstroPhotoError) as raised_operation_error:
         retry_import_operation(library_media_runtime, media_operation_id, retry_import_request, operation_caller_scope="workbench")
-    assert raised_operation_error.value.code == "REVISION_CONFLICT"
+    assert raised_operation_error.value.application_error_code == "REVISION_CONFLICT"
     assert not media_operation_runner.media_jobs_by_id
-    assert read_operation_detail(library_media_runtime, media_operation_id).retryable_units == []
+    assert read_operation_detail(library_media_runtime, media_operation_id).retryable_unit_indices == []
 
 
 def test_retryable_import_failure_does_not_reserve_completed_sibling(media_runtime_factory, tmp_path, monkeypatch, fixture_fits_probe):
@@ -282,7 +326,9 @@ def test_retryable_import_failure_does_not_reserve_completed_sibling(media_runti
         source_file_path.write_bytes(b"FITS-CONTENT")
     host_paths_source = HostPathsSource(kind="host_paths", paths=[str(source_file_path) for source_file_path in source_file_paths])
     import_plan_snapshot = build_import_preview(library_media_runtime, MediaImportInput(media_type="image", source=host_paths_source))
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "partial-import")
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "partial-import"
+    )
     publication_stage_function = media_publication_service.publish_asset_stage
     publication_attempt_count = 0
 
@@ -300,16 +346,22 @@ def test_retryable_import_failure_does_not_reserve_completed_sibling(media_runti
         return publication_stage_function(*publish_positional_arguments, **publish_keyword_arguments)
 
     monkeypatch.setattr(media_publication_service, "publish_asset_stage", publish_then_fail_second_attempt)
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert media_operation_receipt.status == "partial"
-    assert media_operation_receipt.created_count == media_operation_receipt.failed_count == 1
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert media_operation_receipt.operation_status_kind == "partial"
+    assert media_operation_receipt.created_asset_count == media_operation_receipt.failed_unit_count == 1
     assert read_operation_detail(
-        library_media_runtime, accepted_operation_receipt.operation_id, operation_caller_scope="workbench"
-    ).retryable_units == [1]
-    media_asset_id = media_operation_receipt.created[0].asset_id
-    assert library_media_runtime.asset_record_service.read_asset_detail(media_asset_id).name == "A"
-    assert read_asset_deletion_impact(library_media_runtime, media_asset_id).allowed
+        library_media_runtime,
+        accepted_operation_receipt.media_operation_identifier,
+        operation_caller_scope="workbench",
+    ).retryable_unit_indices == [1]
+    media_asset_id = media_operation_receipt.created_unit_results[0].created_asset_identifier
+    assert library_media_runtime.asset_record_service.read_asset_detail(media_asset_id).asset_display_name == "A"
+    assert read_asset_deletion_impact(library_media_runtime, media_asset_id).is_deletion_allowed
     original_submit_callback = media_operation_runner.submit_media_operation
 
     def submit_operation_to_full_queue(*publish_positional_arguments):
@@ -325,26 +377,41 @@ def test_retryable_import_failure_does_not_reserve_completed_sibling(media_runti
     assert (
         retry_import_operation(
             library_media_runtime,
-            accepted_operation_receipt.operation_id,
+            accepted_operation_receipt.media_operation_identifier,
             retry_import_request,
             operation_caller_scope="workbench",
-        ).status
+        ).operation_status_kind
         == "blocked"
     )
     media_operation_runner.media_jobs_by_id.clear()
     monkeypatch.setattr(media_operation_runner, "submit_media_operation", original_submit_callback)
-    assert commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "partial-import").status == "blocked"
+    assert (
+        commit_import_plan(
+            library_media_runtime, import_plan_snapshot.import_preview_identifier, "partial-import"
+        ).operation_status_kind
+        == "blocked"
+    )
     assert not media_operation_runner.media_jobs_by_id
     retry_import_operation(
         library_media_runtime,
-        accepted_operation_receipt.operation_id,
+        accepted_operation_receipt.media_operation_identifier,
         retry_import_request,
         operation_caller_scope="workbench",
     )
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    completed_import_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert completed_import_receipt.status == "completed" and completed_import_receipt.created_count == 2
-    assert completed_import_receipt.created[0].asset_id == media_asset_id and publication_attempt_count == 3
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    completed_import_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert (
+        completed_import_receipt.operation_status_kind == "completed"
+        and completed_import_receipt.created_asset_count == 2
+    )
+    assert (
+        completed_import_receipt.created_unit_results[0].created_asset_identifier == media_asset_id
+        and publication_attempt_count == 3
+    )
 
 
 def test_import_receipt_pages_units_and_keeps_global_counts(media_runtime_factory, tmp_path, fixture_fits_probe):
@@ -360,21 +427,34 @@ def test_import_receipt_pages_units_and_keeps_global_counts(media_runtime_factor
             media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(red_source_file_path), str(blue_source_file_path)])
         ),
     )
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "paged-import")
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "paged-import"
+    )
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
 
-    first_receipt_page = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id, maximum_item_count=1)
+    first_receipt_page = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier, maximum_item_count=1
+    )
     second_receipt_page = read_import_receipt(
         library_media_runtime,
-        accepted_operation_receipt.operation_id,
-        after_page_cursor=first_receipt_page.next_cursor,
+        accepted_operation_receipt.media_operation_identifier,
+        after_page_cursor=first_receipt_page.next_page_cursor,
         maximum_item_count=1,
     )
 
-    assert first_receipt_page.created_count == second_receipt_page.created_count == 2
-    assert len(first_receipt_page.created) == len(second_receipt_page.created) == 1
-    assert first_receipt_page.created[0].unit_index != second_receipt_page.created[0].unit_index
-    assert second_receipt_page.next_cursor is None
+    assert first_receipt_page.created_asset_count == second_receipt_page.created_asset_count == 2
+    assert (
+        len(first_receipt_page.created_unit_results)
+        == len(second_receipt_page.created_unit_results)
+        == 1
+    )
+    assert (
+        first_receipt_page.created_unit_results[0].operation_unit_index
+        != second_receipt_page.created_unit_results[0].operation_unit_index
+    )
+    assert second_receipt_page.next_page_cursor is None
 
 
 def test_reselection_replaces_changed_source_only_after_bound_preview(media_runtime_factory, tmp_path, fixture_fits_probe, monkeypatch):
@@ -396,7 +476,9 @@ def test_reselection_replaces_changed_source_only_after_bound_preview(media_runt
     original_source_file_path = tmp_path / "A.fit"
     original_source_file_path.write_bytes(b"original")
     original_import_plan = build_scanned_preview(original_source_file_path, notes="keep this")
-    media_operation_id = commit_import_plan(media_runtime_service, original_import_plan.preview_id, "first").operation_id
+    media_operation_id = commit_import_plan(
+        media_runtime_service, original_import_plan.import_preview_identifier, "first"
+    ).media_operation_identifier
 
     def retry_import_request(upload_mapping_key, bound_import_plan=None):
         """Submit a retry for the current test operation with the supplied preview binding.
@@ -407,7 +489,7 @@ def test_reselection_replaces_changed_source_only_after_bound_preview(media_runt
         """
         retry_request_payload = RetryImportInput(
             unit_indices=[0],
-            preview_id=bound_import_plan.preview_id if bound_import_plan else None,
+            preview_id=bound_import_plan.import_preview_identifier if bound_import_plan else None,
             idempotency_key=upload_mapping_key,
         )
         return retry_import_operation(media_runtime_service, media_operation_id, retry_request_payload, operation_caller_scope="workbench")
@@ -428,7 +510,7 @@ def test_reselection_replaces_changed_source_only_after_bound_preview(media_runt
         original_source_file_path.write_bytes(b"changed source")
         with pytest.raises(AstroPhotoError) as raised_operation_error:
             retry_import_request("stale")
-        assert raised_operation_error.value.details["reason"] == "retry_source_reselection_required"
+        assert raised_operation_error.value.public_error_details["reason"] == "retry_source_reselection_required"
         media_runtime_service._import_plans_by_id.clear()
         alternate_upload_path = tmp_path / "B.fit"
         alternate_upload_path.write_bytes(b"replacement")
@@ -439,18 +521,22 @@ def test_reselection_replaces_changed_source_only_after_bound_preview(media_runt
             alternate_upload_path, retry_for={"operation_id": media_operation_id, "unit_index": 0}
         )
         with pytest.raises(AstroPhotoError):
-            commit_import_plan(media_runtime_service, replacement_import_plan.preview_id, "ordinary")
+            commit_import_plan(
+                media_runtime_service, replacement_import_plan.import_preview_identifier, "ordinary"
+            )
         retry_import_request("confirmed", replacement_import_plan)
         media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
-        assert read_import_receipt(media_runtime_service, media_operation_id).failed_count == 1
+        assert read_import_receipt(media_runtime_service, media_operation_id).failed_unit_count == 1
     retry_import_request("again")
     media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_id)
-    assert media_operation_receipt.created_count == 1
-    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
-    assert media_asset_record.name == "B" and media_asset_record.notes == "keep this"
+    assert media_operation_receipt.created_asset_count == 1
+    media_asset_record = media_runtime_service.asset_record_service.read_asset_detail(
+        media_operation_receipt.created_unit_results[0].created_asset_identifier
+    )
+    assert media_asset_record.asset_display_name == "B" and media_asset_record.asset_notes_text == "keep this"
     assert (media_runtime_service.managed_media_paths.resolve_asset_directory("image", "B") / "B.fit").read_bytes() == b"replacement"
-    assert retry_import_request("confirmed", replacement_import_plan).status == "completed"
+    assert retry_import_request("confirmed", replacement_import_plan).operation_status_kind == "completed"
     assert not media_operation_runner.media_jobs_by_id
 
 
@@ -499,7 +585,9 @@ def test_reselection_keeps_unit_mapping_and_manifest_order(
         ["A.fit", "B.fit"],
         asset_display_name="Lights" if is_sequence_case else None,
     )
-    media_operation_id = commit_import_plan(media_runtime_service, original_import_plan.preview_id, "start").operation_id
+    media_operation_id = commit_import_plan(
+        media_runtime_service, original_import_plan.import_preview_identifier, "start"
+    ).media_operation_identifier
     selected_unit_index = 0 if is_sequence_case else 1
     preview_retry_binding = {"operation_id": media_operation_id, "unit_index": selected_unit_index}
     with monkeypatch.context() as test_monkeypatch_scope:
@@ -513,14 +601,18 @@ def test_reselection_keeps_unit_mapping_and_manifest_order(
         if not is_sequence_case:
             for source_indices_by_item in ([0], [0, 1]):
                 invalid_retry_selection = RetryImportInput(
-                    unit_indices=source_indices_by_item, preview_id=replacement_import_plan.preview_id, idempotency_key="wrong"
+                    unit_indices=source_indices_by_item,
+                    preview_id=replacement_import_plan.import_preview_identifier,
+                    idempotency_key="wrong",
                 )
                 with pytest.raises(AstroPhotoError):
                     retry_import_operation(
                         media_runtime_service, media_operation_id, invalid_retry_selection, operation_caller_scope="workbench"
                     )
         retry_import_request_payload = RetryImportInput(
-            unit_indices=[selected_unit_index], preview_id=replacement_import_plan.preview_id, idempotency_key="replace"
+            unit_indices=[selected_unit_index],
+            preview_id=replacement_import_plan.import_preview_identifier,
+            idempotency_key="replace",
         )
         retry_import_operation(media_runtime_service, media_operation_id, retry_import_request_payload, operation_caller_scope="workbench")
         media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
@@ -528,8 +620,8 @@ def test_reselection_keeps_unit_mapping_and_manifest_order(
     retry_import_operation(media_runtime_service, media_operation_id, direct_retry_request, operation_caller_scope="workbench")
     media_operation_runner.media_jobs_by_id.pop(media_operation_id)(MediaOperationControlState(Event(), Event()))
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_id)
-    assert media_operation_receipt.status == "completed"
-    assert media_operation_receipt.created_count == (1 if is_sequence_case else 2)
+    assert media_operation_receipt.operation_status_kind == "completed"
+    assert media_operation_receipt.created_asset_count == (1 if is_sequence_case else 2)
     with isolated_transaction_manager.open_read_session() as database_read_session:
         stored_original_filenames = list(
             database_read_session.scalars(
@@ -561,7 +653,9 @@ def test_retry_cannot_replace_library_reference_with_same_named_file(media_runti
     original_import_plan = build_import_preview(
         media_runtime_service, MediaImportInput(media_type="sequence", source=build_library_source("First"), name="Lights")
     )
-    media_operation_id = commit_import_plan(media_runtime_service, original_import_plan.preview_id, "library").operation_id
+    media_operation_id = commit_import_plan(
+        media_runtime_service, original_import_plan.import_preview_identifier, "library"
+    ).media_operation_identifier
 
     def emit_publication_interrupt(*publish_positional_arguments, **publish_keyword_arguments):
         """Delegate publication and then raise the interruption selected by the test.
@@ -582,7 +676,7 @@ def test_retry_cannot_replace_library_reference_with_same_named_file(media_runti
     )
     retry_import_request = RetryImportInput(
         unit_indices=[0],
-        preview_id=replacement_import_plan.preview_id,
+        preview_id=replacement_import_plan.import_preview_identifier,
         idempotency_key="switch",
     )
     with pytest.raises(AstroPhotoError) as raised_operation_error:
@@ -592,7 +686,7 @@ def test_retry_cannot_replace_library_reference_with_same_named_file(media_runti
             retry_import_request,
             operation_caller_scope="workbench",
         )
-    assert raised_operation_error.value.details["reason"] == "retry_library_source_changed"
+    assert raised_operation_error.value.public_error_details["reason"] == "retry_library_source_changed"
     assert not media_operation_runner.media_jobs_by_id
 
 
@@ -600,7 +694,7 @@ def test_retry_cannot_redirect_new_import_to_same_named_sequence(
     media_runtime_factory, isolated_transaction_manager, tmp_path, fixture_fits_probe, monkeypatch
 ):
     """Verify that retry cannot redirect new import to same named sequence."""
-    from astrophoto.schemas.media import AppendTarget
+    from astrophoto.schemas.media import SequenceAppendTarget
 
     media_runtime_service, media_operation_runner = media_runtime_factory()
     source_file_path = tmp_path / "Light.fit"
@@ -609,7 +703,9 @@ def test_retry_cannot_redirect_new_import_to_same_named_sequence(
     original_import_plan = build_import_preview(
         media_runtime_service, MediaImportInput(media_type="sequence", name="Ha", source=host_paths_source)
     )
-    media_operation_id = commit_import_plan(media_runtime_service, original_import_plan.preview_id, "new").operation_id
+    media_operation_id = commit_import_plan(
+        media_runtime_service, original_import_plan.import_preview_identifier, "new"
+    ).media_operation_identifier
     with monkeypatch.context() as test_monkeypatch_scope:
 
         def emit_publication_interrupt(*publish_positional_arguments, **publish_keyword_arguments):
@@ -632,12 +728,12 @@ def test_retry_cannot_redirect_new_import_to_same_named_sequence(
             MediaImportInput(
                 media_type="sequence",
                 source=host_paths_source,
-                append_to=AppendTarget(asset_id=target_asset_path, expected_version=asset_row_version),
+                append_to=SequenceAppendTarget(asset_id=target_asset_path, expected_version=asset_row_version),
                 retry_for={"operation_id": media_operation_id, "unit_index": 0},
             ),
         )
-    assert raised_operation_error.value.details["reason"] == "retry_target_changed"
+    assert raised_operation_error.value.public_error_details["reason"] == "retry_target_changed"
     assert (
         not media_operation_runner.media_jobs_by_id
-        and media_runtime_service.asset_record_service.read_asset_detail(target_asset_path).file_count == 1
+        and media_runtime_service.asset_record_service.read_asset_detail(target_asset_path).asset_file_count == 1
     )

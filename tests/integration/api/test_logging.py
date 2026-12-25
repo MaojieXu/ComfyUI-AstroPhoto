@@ -17,7 +17,7 @@ from astrophoto.api.router import HTTP_API_BASE_PATH, JsonHttpRouteDefinition
 from astrophoto.core.config import RuntimeAppSettings, RuntimeLoggingSettings
 from astrophoto.core.logging import configure_runtime_logging, get_module_logger
 from astrophoto.runtime import ApplicationRuntimeContext
-from astrophoto.schemas.schema_models import InputModel
+from astrophoto.schemas.schema_models import ProtocolInputModel
 
 
 def test_log_io_does_not_block_event_loop(monkeypatch):
@@ -70,7 +70,7 @@ def test_log_io_does_not_block_event_loop(monkeypatch):
 def test_same_callable_has_distinct_template_labels_without_actual_path_values(tmp_path):
     """Derive distinct route log actions from templates without logging path values."""
 
-    class ResourcePathInput(InputModel):
+    class ResourcePathInput(ProtocolInputModel):
         """Declare one string path field used only to distinguish route templates."""
 
         resource_path_identifier: str
@@ -102,7 +102,7 @@ def test_same_callable_has_distinct_template_labels_without_actual_path_values(t
             ):
                 assert (await http_test_client.get(HTTP_API_BASE_PATH + request_route_path + "/private-id")).status == 200
 
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
         asyncio.run(verify_template_action_labels())
         raw_session_log = read_session_snapshot(runtime_log_handler)[1]
@@ -164,7 +164,7 @@ def test_concurrent_requests_correlate_worker_and_http_logs_without_raw_input(tm
                 invalid_http_response.headers["X-Request-ID"],
             )
 
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
         (
             trace_ids_by_request_id,
@@ -216,7 +216,7 @@ def test_poll_logging_keeps_denials_and_slow_responses(tmp_path):
         application_runtime_context = ApplicationRuntimeContext(
             "runtime",
             True,
-            logging=RuntimeLoggingSettings(slow_background_request_ms=0),
+            runtime_logging_settings=RuntimeLoggingSettings(slow_background_request_ms=0),
         )
         async with create_route_test_client(
             poll_http_route_definition,
@@ -224,7 +224,7 @@ def test_poll_logging_keeps_denials_and_slow_responses(tmp_path):
         ) as http_test_client:
             assert (await http_test_client.get(HTTP_API_BASE_PATH + "/poll")).status == 200
 
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
         asyncio.run(verify_poll_logging_outcomes())
         parsed_log_row_attributes = [

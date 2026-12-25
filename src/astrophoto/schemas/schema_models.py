@@ -2,50 +2,64 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
-SortDirection = Literal["asc", "desc"]
+type SortDirectionValue = Literal["asc", "desc"]
 
 
-class InputModel(BaseModel):
+class ProtocolInputModel(BaseModel, extra="forbid", strict=True, allow_inf_nan=False):
     """Base model for strict JSON request bodies."""
 
-    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
-
-class QueryModel(BaseModel):
+class ProtocolQueryModel(BaseModel, extra="forbid", allow_inf_nan=False):
     """Query values arrive as strings. Fields specify their accepted wire format."""
 
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-
-class OutputModel(BaseModel):
+class ProtocolOutputModel(
+    BaseModel,
+    extra="ignore",
+    strict=True,
+    allow_inf_nan=False,
+    revalidate_instances="always",
+    validate_by_alias=True,
+    validate_by_name=True,
+):
     """Base model for strict public response projections."""
 
-    model_config = ConfigDict(
-        extra="ignore",
-        strict=True,
-        allow_inf_nan=False,
-        revalidate_instances="always",
-        validate_by_alias=True,
-        validate_by_name=True,
-    )
+
+def collect_declared_public_field_names(input_model_type: type[BaseModel]) -> frozenset[str]:
+    """Return declared wire field names accepted by one public input model.
+
+    Args:
+        input_model_type: Pydantic input model whose declared names form the public contract.
+
+    Returns:
+        Declared Python field names and string aliases accepted from public callers.
+    """
+    declared_public_field_names: set[str] = set()
+    for declared_field_name, declared_field_metadata in input_model_type.model_fields.items():
+        declared_public_field_names.add(declared_field_name)
+        if isinstance(declared_field_metadata.alias, str):
+            declared_public_field_names.add(declared_field_metadata.alias)
+        if isinstance(declared_field_metadata.validation_alias, str):
+            declared_public_field_names.add(declared_field_metadata.validation_alias)
+    return frozenset(declared_public_field_names)
 
 
-class Empty(InputModel):
+class EmptyInputModel(ProtocolInputModel):
     """An empty JSON object."""
 
 
 # JSON consumers must be able to round-trip identifiers exactly.
-ResourceId = Annotated[int, Field(strict=True, gt=0, le=9_007_199_254_740_991)]
+type ResourceIdentifierValue = Annotated[int, Field(strict=True, gt=0, le=9_007_199_254_740_991)]
 
 
-class IdPath(InputModel):
+class IdentifierPathInput(ProtocolInputModel):
     """Validate a positive decimal resource identifier from a URL path."""
 
-    id: ResourceId
+    path_resource_identifier: ResourceIdentifierValue = Field(alias="id")
 
-    @field_validator("id", mode="before")
+    @field_validator("path_resource_identifier", mode="before")
     @classmethod
     def validate_decimal_path(cls, raw_path_identifier: object) -> int:
         """Parse one canonical positive decimal path identifier.

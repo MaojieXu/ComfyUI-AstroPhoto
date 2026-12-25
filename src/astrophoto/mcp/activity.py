@@ -9,7 +9,7 @@ from threading import Lock
 from fastmcp.server.middleware import Middleware
 
 from ..core.logging import write_fallback_message
-from ..schemas.status import ClientActivity
+from ..schemas.status import McpClientActivityRecord
 
 MCP_ACTIVITY_RETENTION = timedelta(minutes=30)
 MAX_DISPLAY_CLIENTS = 10
@@ -48,15 +48,15 @@ class ClientActivityRegistry(Middleware):
             ):
                 del self._recent_activity_by_client[client_display_name]
 
-    def read_activity_snapshot(self) -> list[ClientActivity]:
+    def read_activity_snapshot(self) -> list[McpClientActivityRecord]:
         """Return recent client display groups in reverse observation order."""
         with self._activity_state_lock:
             self._prune_expired_activities(datetime.now(UTC))
             return [
-                ClientActivity(
-                    name=client_display_name,
-                    last_seen=recent_activity_record.last_seen_at_utc,
-                    active=recent_activity_record.active_call_count > 0,
+                McpClientActivityRecord(
+                    client_display_name=client_display_name,
+                    recent_activity_timestamp=recent_activity_record.last_seen_at_utc,
+                    is_client_active=recent_activity_record.active_call_count > 0,
                 )
                 for client_display_name, recent_activity_record in reversed(self._recent_activity_by_client.items())
             ]
@@ -79,7 +79,7 @@ class ClientActivityRegistry(Middleware):
             except Exception:
                 write_fallback_message("stage=mcp_activity_notify reason=callback_failed")
 
-    def _acquire_client_display_slot(self) -> bool:
+    def _ensure_client_display_slot_available(self) -> bool:
         """Evict the oldest idle group when the locked display list is full."""
         if len(self._recent_activity_by_client) < MAX_DISPLAY_CLIENTS:
             return True
@@ -106,7 +106,7 @@ class ClientActivityRegistry(Middleware):
             self._prune_expired_activities(current_timestamp_utc)
             recent_activity_record = self._recent_activity_by_client.pop(client_display_name, None)
             if recent_activity_record is None:
-                if call_count_delta < 0 or not self._acquire_client_display_slot():
+                if call_count_delta < 0 or not self._ensure_client_display_slot_available():
                     return False
                 recent_activity_record = _TrackedActivityRecord(current_timestamp_utc)
             recent_activity_record.active_call_count += call_count_delta
@@ -131,9 +131,9 @@ class ClientActivityRegistry(Middleware):
         client_parameters_record = request_context_record.session.client_params if request_context_record is not None else None
         # Names are display groups only, never identities for authorization.
         client_display_name = client_parameters_record.client_info.name.strip() or None if client_parameters_record else None
-        is_activity_tracked = self._update_activity_count(client_display_name, 1)
+        was_activity_recorded = self._update_activity_count(client_display_name, 1)
         try:
             return await call_next(context)
         finally:
-            if is_activity_tracked:
+            if was_activity_recorded:
                 self._update_activity_count(client_display_name, -1)

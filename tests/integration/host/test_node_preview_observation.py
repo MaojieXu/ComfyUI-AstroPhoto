@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from io import BytesIO
 
 import imagecodecs
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from PIL import Image
@@ -14,7 +14,12 @@ from PIL import Image
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.mcp.discovery import ToolImageResponse
 from astrophoto.mcp.entrypoints import PublicToolEntry
-from astrophoto.schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview
+from astrophoto.schemas.node_preview import (
+    ComparisonPreviewRequest,
+    CroppedPreviewRequest,
+    FullPreviewRequest,
+    TiledPreviewRequest,
+)
 from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
 from astrophoto.services.nodes.preview.frames import open_fits_image
 from astrophoto.services.nodes.preview.observation import ObservedPreviewFrameRecord, _render_observed_preview, render_published_preview
@@ -41,12 +46,16 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
                     "image",
                     "frame.fits",
                 ),
-                np.array([[0, 1], [1, 1 / 65535]], dtype=np.float32),
+                numpy.array([[0, 1], [1, 1 / 65535]], dtype=numpy.float32),
             )
         encoded_png_bytes, preview_panel_records = render_published_preview(
             canvas_result_cache.node_result_store,
             [result_execution_session.create_node_reference("image")],
-            FullPreview(canvas_id=canvas_scope_identifier, node_id=1, stretch="none"),
+            FullPreviewRequest(
+                canvas_id=canvas_scope_identifier,
+                node_id=1,
+                stretch="none",
+            ),
         )
         mcp_tool_entry = PublicToolEntry(
             name="call_tool",
@@ -54,7 +63,11 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
             parameter_field_provider=lambda _: frozenset(),
             request_handler_callback=lambda _: ToolImageResponse(
                 encoded_png_bytes,
-                {"generation": preview_panel_records[0].generation},
+                {
+                    "generation": preview_panel_records[
+                        0
+                    ].result_generation_identifier
+                },
             ),
         )
         mcp_tool_reply = asyncio.run(mcp_tool_entry.run({}))
@@ -65,8 +78,8 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
         assert image_content_record.type == "image" and image_content_record.mime_type == "image/png"
         with Image.open(BytesIO(b64decode(image_content_record.data))) as decoded_png_image:
             assert decoded_png_image.format == "PNG" and encoded_png_bytes[24] == 16
-            np.testing.assert_array_equal(
-                np.asarray(decoded_png_image),
+            numpy.testing.assert_array_equal(
+                numpy.asarray(decoded_png_image),
                 [[65535, 1], [0, 65535]],
             )
     finally:
@@ -74,7 +87,7 @@ def test_mcp_keeps_png_pixels_and_metadata(tmp_path):
 
 
 def test_preview_panel_geometry_and_pixels(tmp_path):
-    source_pixel_array = np.arange(64, dtype=np.float32).reshape(8, 8) / 63
+    source_pixel_array = numpy.arange(64, dtype=numpy.float32).reshape(8, 8) / 63
     preview_source_paths = [tmp_path / preview_source_filename for preview_source_filename in ("before.fits", "after.fits")]
     fits.writeto(preview_source_paths[0], source_pixel_array[::-1])
     fits.writeto(preview_source_paths[1], source_pixel_array[::-1])
@@ -93,17 +106,23 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
         ]
         rendered_preview_image, rendered_panel_records = _render_observed_preview(
             observed_preview_frames[:1],
-            CropPreview(canvas_id=1, node_id=1, center=[0, 0], size=[4, 4], stretch="none"),
+            CroppedPreviewRequest(
+                canvas_id=1,
+                node_id=1,
+                center=[0, 0],
+                size=[4, 4],
+                stretch="none",
+            ),
         )
-        assert rendered_panel_records[0].region == (0, 0, 4, 4)
-        np.testing.assert_array_equal(
-            np.asarray(rendered_preview_image),
-            np.rint(source_pixel_array[:4, :4].astype(np.float64) * 65535).astype(np.uint16),
+        assert rendered_panel_records[0].render_region_bounds == (0, 0, 4, 4)
+        numpy.testing.assert_array_equal(
+            numpy.asarray(rendered_preview_image),
+            numpy.rint(source_pixel_array[:4, :4].astype(numpy.float64) * 65535).astype(numpy.uint16),
         )
         for comparison_scale_name in ("native", "matched"):
             rendered_preview_image, rendered_panel_records = _render_observed_preview(
                 observed_preview_frames,
-                ComparePreview(
+                ComparisonPreviewRequest(
                     canvas_id=1,
                     before={"node_id": 1},
                     after={"node_id": 2},
@@ -113,36 +132,50 @@ def test_preview_panel_geometry_and_pixels(tmp_path):
                 ),
             )
             assert rendered_preview_image.shape[1::-1] == (8, 4)
-            assert [observed_panel_record.panel for observed_panel_record in rendered_panel_records] == ["before", "after"]
+            assert [
+                observed_panel_record.comparison_panel_name
+                for observed_panel_record in rendered_panel_records
+            ] == ["before", "after"]
         rendered_preview_image, rendered_panel_records = _render_observed_preview(
             observed_preview_frames[:1],
-            InspectPreview(canvas_id=1, node_id=1, tile_size=2, layout="grid_3x3"),
+            TiledPreviewRequest(
+                canvas_id=1,
+                node_id=1,
+                tile_size=2,
+                layout="grid_3x3",
+            ),
         )
         assert rendered_preview_image.shape[1::-1] == (6, 6)
-        assert rendered_panel_records[-1].region == (6, 6, 2, 2)
+        assert rendered_panel_records[-1].render_region_bounds == (6, 6, 2, 2)
 
 
 def test_compare_defaults_to_independent_curves():
-    compare_preview_request = ComparePreview(
+    compare_preview_request = ComparisonPreviewRequest(
         canvas_id=1,
         before={"node_id": 1},
         after={"node_id": 2},
     )
-    assert compare_preview_request.stretch_scope == "independent"
-    assert InspectPreview(canvas_id=1, node_id=2).stretch_scope == "shared"
+    assert compare_preview_request.stretch_pairing_scope == "independent"
+    assert (
+        TiledPreviewRequest(
+            canvas_id=1,
+            node_id=2,
+        ).stretch_pairing_scope
+        == "shared"
+    )
 
 
 @pytest.mark.parametrize("stretch_mode_name", ["none", "normal", "strong"])
 def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch_mode_name):
-    integer_pixel_values = np.array(
+    integer_pixel_values = numpy.array(
         [[0, 8192, 32768, 65535], [0, 4096, 16384, 49152]],
-        dtype=np.uint16,
+        dtype=numpy.uint16,
     )
     frame_file_paths = [tmp_path / frame_source_filename for frame_source_filename in ("raw.fits", "normalized.fits")]
     fits.writeto(frame_file_paths[0], integer_pixel_values)
     fits.writeto(
         frame_file_paths[1],
-        (integer_pixel_values / 65535).astype(np.float32),
+        (integer_pixel_values / 65535).astype(numpy.float32),
     )
     with ExitStack() as resource_exit_stack:
         observed_preview_frames = [
@@ -159,7 +192,7 @@ def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch_mode_name
         ]
         rendered_preview_image, _ = _render_observed_preview(
             observed_preview_frames,
-            ComparePreview(
+            ComparisonPreviewRequest(
                 canvas_id=1,
                 before={"node_id": 1},
                 after={"node_id": 2},
@@ -168,12 +201,12 @@ def test_shared_curve_uses_each_frames_display_range(tmp_path, stretch_mode_name
                 stretch=stretch_mode_name,
             ),
         )
-        left_half_pixels, right_half_pixels = np.split(
-            np.asarray(rendered_preview_image),
+        left_half_pixels, right_half_pixels = numpy.split(
+            numpy.asarray(rendered_preview_image),
             2,
             axis=1,
         )
-        np.testing.assert_allclose(left_half_pixels, right_half_pixels, atol=1)
+        numpy.testing.assert_allclose(left_half_pixels, right_half_pixels, atol=1)
         assert right_half_pixels.max() == 65535
 
 
@@ -182,7 +215,7 @@ def test_matched_crop_returns_actual_pixels_and_public_sequence_port(
     tmp_path,
     crop_origin_coordinate,
 ):
-    source_pixel_values = np.arange(64, dtype=np.float32).reshape(8, 8) / 64
+    source_pixel_values = numpy.arange(64, dtype=numpy.float32).reshape(8, 8) / 64
     frame_fits_path = tmp_path / "frame.fits"
     fits.writeto(frame_fits_path, source_pixel_values[::-1])
     with open_fits_image(frame_fits_path) as opened_fits_hdu:
@@ -194,7 +227,7 @@ def test_matched_crop_returns_actual_pixels_and_public_sequence_port(
         )
         cropped_preview_image, rendered_panel_records = _render_observed_preview(
             [observed_frame_record],
-            CropPreview(
+            CroppedPreviewRequest(
                 canvas_id=1,
                 node_id=1,
                 center=[(crop_origin_coordinate + 0.5) / 8] * 2,
@@ -203,14 +236,17 @@ def test_matched_crop_returns_actual_pixels_and_public_sequence_port(
                 stretch="none",
             ),
         )
-        assert rendered_panel_records[0].region == (
+        assert rendered_panel_records[0].render_region_bounds == (
             crop_origin_coordinate,
             crop_origin_coordinate,
             1,
             1,
         )
-        assert rendered_panel_records[0].port == "result" and rendered_panel_records[0].frame == 2
-        assert rendered_panel_records[0].generation == 5
+        assert (
+            rendered_panel_records[0].output_port_name == "result"
+            and rendered_panel_records[0].output_frame_index == 2
+        )
+        assert rendered_panel_records[0].result_generation_identifier == 5
         assert cropped_preview_image[0, 0] == round(float(source_pixel_values[crop_origin_coordinate, crop_origin_coordinate]) * 65535)
 
 
@@ -219,9 +255,9 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, is_rgb_
     from astrophoto.services.nodes.results import NodeResultStore
 
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
-    base_pixel_values = np.arange(36, dtype=np.uint16).reshape(6, 6) + 12345
+    base_pixel_values = numpy.arange(36, dtype=numpy.uint16).reshape(6, 6) + 12345
     if is_rgb_image:
-        observed_pixel_values = np.stack(
+        observed_pixel_values = numpy.stack(
             [base_pixel_values, base_pixel_values + 5000, base_pixel_values + 10000],
             axis=-1,
         )
@@ -248,13 +284,13 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, is_rgb_
             0,
             registered_node_type="Test",
         ) as result_execution_session:
-            float_preview_values = observed_pixel_values[::-1, :frame_width_pixels].astype(np.float32) / 65535
+            float_preview_values = observed_pixel_values[::-1, :frame_width_pixels].astype(numpy.float32) / 65535
             fits.writeto(
                 result_execution_session.staged_result_store.allocate_output_file_path(
                     "image",
                     "image.fits",
                 ),
-                np.moveaxis(float_preview_values, -1, 0) if is_rgb_image else float_preview_values,
+                numpy.moveaxis(float_preview_values, -1, 0) if is_rgb_image else float_preview_values,
             )
             result_execution_session.result_metadata_by_port["image"] = PublishedResultMetadata(
                 (frame_width_pixels, 6),
@@ -262,8 +298,12 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, is_rgb_
             )
         published_result_references.append(result_execution_session.create_node_reference("image"))
 
-    preview_target_options = dict(canvas_id=1, node_id=1, stretch="none")
-    compare_preview_request = ComparePreview(
+    preview_target_options = dict(
+        canvas_id=1,
+        node_id=1,
+        stretch="none",
+    )
+    compare_preview_request = ComparisonPreviewRequest(
         canvas_id=1,
         before={"node_id": 1},
         after={"node_id": 2},
@@ -271,9 +311,16 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, is_rgb_
         scale="matched",
     )
     for preview_render_request, selected_target_references in [
-        (FullPreview(**preview_target_options), published_result_references[:1]),
         (
-            InspectPreview(**preview_target_options, layout="grid_3x3", tile_size=2),
+            FullPreviewRequest(**preview_target_options),
+            published_result_references[:1],
+        ),
+        (
+            TiledPreviewRequest(
+                **preview_target_options,
+                layout="grid_3x3",
+                tile_size=2,
+            ),
             published_result_references[:1],
         ),
         (compare_preview_request, published_result_references[:2]),
@@ -284,21 +331,28 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, is_rgb_
             preview_render_request,
         )
         decoded_png_image = imagecodecs.png_decode(encoded_png_bytes)
-        assert decoded_png_image.dtype == np.uint16 and encoded_png_bytes[24] == 16
+        assert decoded_png_image.dtype == numpy.uint16 and encoded_png_bytes[24] == 16
         for rendered_panel_record in rendered_panel_records:
             (
                 region_x_pixels,
                 region_y_pixels,
                 region_width_pixels,
                 region_height_pixels,
-            ) = rendered_panel_record.region
-            placed_left_pixels, placed_top_pixels = rendered_panel_record.position
-            assert rendered_panel_record.original_size == rendered_panel_record.source_size == (6, 6)
-            assert rendered_panel_record.image_size == (
+            ) = rendered_panel_record.render_region_bounds
+            (
+                placed_left_pixels,
+                placed_top_pixels,
+            ) = rendered_panel_record.rendered_image_position
+            assert (
+                rendered_panel_record.original_pixel_dimensions
+                == rendered_panel_record.source_pixel_dimensions
+                == (6, 6)
+            )
+            assert rendered_panel_record.rendered_image_dimensions == (
                 region_width_pixels,
                 region_height_pixels,
             )
-            np.testing.assert_array_equal(
+            numpy.testing.assert_array_equal(
                 decoded_png_image[
                     placed_top_pixels : placed_top_pixels + region_height_pixels,
                     placed_left_pixels : placed_left_pixels + region_width_pixels,
@@ -318,7 +372,14 @@ def test_observation_png16_retains_panel_samples_and_placement(tmp_path, is_rgb_
     _, small_preview_panels = render_published_preview(
         node_result_store,
         published_result_references[:1],
-        FullPreview(**preview_target_options, max_edge=3),
+        FullPreviewRequest(
+            **preview_target_options,
+            max_edge=3,
+        ),
     )
-    assert small_preview_panels[0].image_size == (3, 3) and small_preview_panels[0].source_size == (6, 6)
-    assert small_preview_panels[0].generation == published_result_references[0].result_publication_generation
+    assert small_preview_panels[0].rendered_image_dimensions == (3, 3)
+    assert small_preview_panels[0].source_pixel_dimensions == (6, 6)
+    assert (
+        small_preview_panels[0].result_generation_identifier
+        == published_result_references[0].result_publication_generation
+    )

@@ -15,7 +15,7 @@ from tests.support.media import create_asset_file, create_two_frame_sequence
 from astrophoto.api.registry import build_http_routes
 from astrophoto.mcp.registry import build_operation_catalog
 from astrophoto.mcp.server import create_mcp_server
-from astrophoto.schemas.workflow import Reply
+from astrophoto.schemas.workflow import WorkflowReplyDocument
 from astrophoto.services.workflow import WorkflowClientRouterService
 
 
@@ -193,7 +193,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     {"workflows": [{"canvas_id": 7}]} if workflow_message_payload["operation"] == "list_canvas" else {"node_id": 0}
                 )
                 workflow_router_service.receive_workflow_reply(
-                    Reply.model_validate(
+                    WorkflowReplyDocument.model_validate(
                         {
                             "client_id": workflow_session_identifier,
                             "request_id": workflow_message_payload["request_id"],
@@ -217,7 +217,7 @@ def test_add_asset_node_resolves_selection_before_dispatch(tmp_path):
                     """Call one public MCP operation and return its structured payload.
 
                     Args:
-                        public_operation_name: Public operation name.
+                        public_operation_name: Public operation name forwarded as the MCP tool call's name.
                         operation_input_arguments: Arguments for the declared operation.
 
                     Returns:

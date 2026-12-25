@@ -5,69 +5,188 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import numpy as np
+import numpy
 import tifffile
 from astropy.io import fits
 
 
-def write_xisf(path, planes):
+def write_xisf_file(xisf_file_path, channel_image_planes):
+    """Write a small planar Float32 RGB image as an XISF file.
+
+    Args:
+        xisf_file_path: Destination path for the generated XISF file.
+        channel_image_planes: Float32 image planes with shape (3, height, width).
+    """
     import struct
 
-    channels, height, width = planes.shape
-    xml = (
+    image_channel_count, image_height_pixels, image_width_pixels = (
+        channel_image_planes.shape
+    )
+    xisf_xml_header_bytes = (
         f'<xisf version="1.0" xmlns="http://www.pixinsight.com/xisf">'
-        f'<Image geometry="{width}:{height}:{channels}" sampleFormat="Float32" colorSpace="RGB" '
-        f'pixelStorage="Planar" bounds="0:1" location="attachment:4096:{planes.nbytes}"/></xisf>'
+        f'<Image geometry="{image_width_pixels}:{image_height_pixels}:{image_channel_count}" sampleFormat="Float32" colorSpace="RGB" '
+        f'pixelStorage="Planar" bounds="0:1" location="attachment:4096:{channel_image_planes.nbytes}"/></xisf>'
     ).encode()
-    with path.open("xb") as stream:
-        stream.write((b"XISF0100" + struct.pack("<II", len(xml), 0) + xml).ljust(4096, b"\0"))
-        np.ascontiguousarray(planes, dtype="<f4").tofile(stream)
+    with xisf_file_path.open("xb") as xisf_output_stream:
+        xisf_output_stream.write(
+            (
+                b"XISF0100"
+                + struct.pack("<II", len(xisf_xml_header_bytes), 0)
+                + xisf_xml_header_bytes
+            ).ljust(4096, b"\0")
+        )
+        numpy.ascontiguousarray(
+            channel_image_planes, dtype="<f4"
+        ).tofile(xisf_output_stream)
 
 
-def check(root):
-    a = np.random.default_rng(42).random((3, 40, 60), dtype=np.float32)
-    a[0, 0, :2] = [-0.1, 1.2]
-    fits.writeto(root / "src.fit", a)
-    tifffile.imwrite(root / "src.tif", a.transpose(1, 2, 0), photometric="rgb", metadata=None)
-    write_xisf(root / "src.xisf", a)
-    config = root / "siril.ini"
-    config.write_text("[core]\nforce_16bit=false\n")
-    env = os.environ.copy()
-    for name in ("TEMP", "TMP", "APPDATA", "USERPROFILE", "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
-        env[name] = str(root)
-    for ext in ("fit", "tif", "xisf"):
-        script = root / "check.ssf"
-        script.write_text(f"requires 1.4.0\nload src.{ext}\nsave from{ext}\nsavetif32 to{ext}\nclose\n")
-        p = subprocess.run(
-            [r"C:\Program Files\Siril\bin\siril-cli.exe", "--offline", "--initfile", str(config), "-s", str(script)],
-            env=env,
-            cwd=root,
+def check_exchange_formats(temporary_workspace_path):
+    """Check Siril format load and save round trips in an isolated workspace.
+
+    Args:
+        temporary_workspace_path: Isolated workspace directory holding check files.
+    """
+    reference_rgb_pixels = numpy.random.default_rng(42).random(
+        (3, 40, 60), dtype=numpy.float32
+    )
+    reference_rgb_pixels[0, 0, :2] = [-0.1, 1.2]
+    fits.writeto(
+        temporary_workspace_path / "src.fit", reference_rgb_pixels
+    )
+    tifffile.imwrite(
+        temporary_workspace_path / "src.tif",
+        reference_rgb_pixels.transpose(1, 2, 0),
+        photometric="rgb",
+        metadata=None,
+    )
+    write_xisf_file(
+        temporary_workspace_path / "src.xisf", reference_rgb_pixels
+    )
+    siril_initialization_file_path = temporary_workspace_path / "siril.ini"
+    siril_initialization_file_path.write_text(
+        "[core]\nforce_16bit=false\n"
+    )
+    isolated_environment_values = os.environ.copy()
+    for environment_variable_name in (
+        "TEMP",
+        "TMP",
+        "APPDATA",
+        "USERPROFILE",
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+    ):
+        isolated_environment_values[environment_variable_name] = str(
+            temporary_workspace_path
+        )
+    for source_format_extension in ("fit", "tif", "xisf"):
+        siril_script_file_path = temporary_workspace_path / "check.ssf"
+        siril_script_file_path.write_text(
+            f"requires 1.4.0\nload src.{source_format_extension}\n"
+            f"save from{source_format_extension}\n"
+            f"savetif32 to{source_format_extension}\nclose\n"
+        )
+        siril_process_result = subprocess.run(
+            [
+                r"C:\Program Files\Siril\bin\siril-cli.exe",
+                "--offline",
+                "--initfile",
+                str(siril_initialization_file_path),
+                "-s",
+                str(siril_script_file_path),
+            ],
+            env=isolated_environment_values,
+            cwd=temporary_workspace_path,
             capture_output=True,
             timeout=20,
         )
-        if p.returncode:
-            print(ext, p.stdout[-450:], p.stderr[-350:])
+        if siril_process_result.returncode:
+            print(
+                source_format_extension,
+                siril_process_result.stdout[-450:],
+                siril_process_result.stderr[-350:],
+            )
             continue
-        x = fits.getdata(next(root.glob(f"from{ext}.fit*")))
-        y = tifffile.memmap(root / f"to{ext}.tif", mode="r")
-        for k, b in (("read", x), ("roundtrip", y.transpose(2, 0, 1))):
-            print(ext, k, b.shape, b.dtype, b.min(), b.max(), [np.count_nonzero(v != a) for v in (b, b[:, ::-1])])
-        del y, b
-    script.write_text("requires 1.4.0\nload src.fit\nsavejxl probe -quality=10.0\nload probe.jxl\nsave fromjxl\nclose\n")
-    p = subprocess.run(
-        [r"C:\Program Files\Siril\bin\siril-cli.exe", "--offline", "--initfile", str(config), "-s", str(script)],
-        env=env,
-        cwd=root,
+        saved_fits_pixels = fits.getdata(
+            next(
+                temporary_workspace_path.glob(
+                    f"from{source_format_extension}.fit*"
+                )
+            )
+        )
+        saved_tiff_pixels = tifffile.memmap(
+            temporary_workspace_path / f"to{source_format_extension}.tif",
+            mode="r",
+        )
+        for comparison_result_label, compared_image_pixels in (
+            ("read", saved_fits_pixels),
+            ("roundtrip", saved_tiff_pixels.transpose(2, 0, 1)),
+        ):
+            print(
+                source_format_extension,
+                comparison_result_label,
+                compared_image_pixels.shape,
+                compared_image_pixels.dtype,
+                compared_image_pixels.min(),
+                compared_image_pixels.max(),
+                [
+                    numpy.count_nonzero(
+                        compared_variant_pixels != reference_rgb_pixels
+                    )
+                    for compared_variant_pixels in (
+                        compared_image_pixels,
+                        compared_image_pixels[:, ::-1],
+                    )
+                ],
+            )
+        del saved_tiff_pixels, compared_image_pixels
+    siril_script_file_path.write_text(
+        "requires 1.4.0\nload src.fit\nsavejxl probe -quality=10.0\n"
+        "load probe.jxl\nsave fromjxl\nclose\n"
+    )
+    siril_process_result = subprocess.run(
+        [
+            r"C:\Program Files\Siril\bin\siril-cli.exe",
+            "--offline",
+            "--initfile",
+            str(siril_initialization_file_path),
+            "-s",
+            str(siril_script_file_path),
+        ],
+        env=isolated_environment_values,
+        cwd=temporary_workspace_path,
         capture_output=True,
         timeout=20,
     )
-    if p.returncode:
-        print("jxl", p.stdout[-450:], p.stderr[-350:])
+    if siril_process_result.returncode:
+        print(
+            "jxl",
+            siril_process_result.stdout[-450:],
+            siril_process_result.stderr[-350:],
+        )
     else:
-        j = fits.getdata(next(root.glob("fromjxl.fit*")))
-        print("jxl", j.dtype, j.min(), j.max(), [np.count_nonzero(v != a) for v in (j, j[:, ::-1])])
+        jxl_fits_pixels = fits.getdata(
+            next(temporary_workspace_path.glob("fromjxl.fit*"))
+        )
+        print(
+            "jxl",
+            jxl_fits_pixels.dtype,
+            jxl_fits_pixels.min(),
+            jxl_fits_pixels.max(),
+            [
+                numpy.count_nonzero(
+                    compared_variant_pixels != reference_rgb_pixels
+                )
+                for compared_variant_pixels in (
+                    jxl_fits_pixels,
+                    jxl_fits_pixels[:, ::-1],
+                )
+            ],
+        )
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[5] / ".artifact/temp") as folder:
-        check(Path(folder))
+    with tempfile.TemporaryDirectory(
+        dir=Path(__file__).resolve().parents[5] / ".artifact/temp"
+    ) as temporary_directory_path:
+        check_exchange_formats(Path(temporary_directory_path))

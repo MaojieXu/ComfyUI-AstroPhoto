@@ -11,55 +11,59 @@ from typing import Any
 from unittest.mock import patch
 
 
-def callable_name(recorded_measurement_value: Any) -> str:
-    """Callable name.
+def format_callable_name(captured_callable_target: Any) -> str:
+    """Return a qualified display name for one recorded callable.
 
     Args:
-        recorded_measurement_value: Value supplied as recorded measurement value.
+        captured_callable_target: Callable whose module and qualified name are reported.
     """
-    imported_module_name = getattr(recorded_measurement_value, "__module__", None)
-    descriptive_name_text = getattr(recorded_measurement_value, "__qualname__", getattr(recorded_measurement_value, "__name__", type(recorded_measurement_value).__name__))
+    imported_module_name = getattr(captured_callable_target, "__module__", None)
+    descriptive_name_text = getattr(
+        captured_callable_target,
+        "__qualname__",
+        getattr(captured_callable_target, "__name__", type(captured_callable_target).__name__),
+    )
     return f"{imported_module_name}.{descriptive_name_text}" if imported_module_name else descriptive_name_text
 
 
-class FutureInstrumentation:
+class FutureExecutionInstrumentationEngine:
     """Represent one future instrumentation.
     """
     def __init__(self, benchmark_profiler_instance: Any) -> None:
-        """Initialize the fixture instance.
+        """Initialize future tracking state for one benchmark profiler.
 
         Args:
-            benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+            benchmark_profiler_instance: Profiler receiving future spans and instant events.
         """
-        self.profiler = benchmark_profiler_instance
-        self._lock = threading.Lock()
-        self._futures: dict[int, dict[str, Any]] = {}
-        self._early_starts: dict[int, int] = {}
+        self.benchmark_profiler_engine = benchmark_profiler_instance
+        self._future_state_lock = threading.Lock()
+        self._future_records_by_identifier: dict[int, dict[str, Any]] = {}
+        self._early_start_mapping: dict[int, int] = {}
 
-    def note_submit(
+    def record_future_submit(
         self,
-        note_submit_future: Future[Any],
-        descriptive_name_text: str,
+        submitted_future_handle: Future[Any],
+        future_display_name: str,
         parent_span_identifier: int | None,
         *,
-        note_submit_submitted_ns: int,
+        submission_timestamp_ns: int,
     ) -> None:
-        """Note submit.
+        """Record submission metadata and an instant event for one future.
 
         Args:
-            note_submit_future: Value supplied as note submit future.
-            descriptive_name_text: Value supplied as descriptive name text.
-            parent_span_identifier: Value supplied as parent span identifier.
-            note_submit_submitted_ns: Value supplied as note submit submitted ns.
+            submitted_future_handle: Future returned by the thread-pool submission.
+            future_display_name: Qualified name of the submitted callable.
+            parent_span_identifier: Active parent span identifier when submission occurred.
+            submission_timestamp_ns: Submission timestamp in monotonic nanoseconds.
         """
-        lookup_key_name = id(note_submit_future)
-        with self._lock:
-            note_submit_started_ns = self._early_starts.pop(lookup_key_name, None)
-            self._futures[lookup_key_name] = {
+        lookup_key_name = id(submitted_future_handle)
+        with self._future_state_lock:
+            note_submit_started_ns = self._early_start_mapping.pop(lookup_key_name, None)
+            self._future_records_by_identifier[lookup_key_name] = {
                 "future_id": lookup_key_name,
-                "name": descriptive_name_text,
+                "name": future_display_name,
                 "parent_span_id": parent_span_identifier,
-                "submitted_ns": note_submit_submitted_ns,
+                "submitted_ns": submission_timestamp_ns,
                 "started_ns": note_submit_started_ns,
                 "ready_ns": None,
                 "wait_calls": 0,
@@ -67,159 +71,205 @@ class FutureInstrumentation:
                 "waited_before_ready": False,
                 "cancelled": False,
             }
-        self.profiler.instant(
+        self.benchmark_profiler_engine.record_profile_instant(
             "future.submit",
-            {"future_id": lookup_key_name, "name": descriptive_name_text, "parent_span_id": parent_span_identifier},
-            instant_timestamp_ns=note_submit_submitted_ns,
+            {"future_id": lookup_key_name, "name": future_display_name, "parent_span_id": parent_span_identifier},
+            instant_timestamp_ns=submission_timestamp_ns,
         )
 
-    def note_started(self, note_started_future: Future[Any]) -> None:
-        """Note started.
+    def record_future_start(self, started_future_handle: Future[Any]) -> None:
+        """Record the execution start timestamp for one future.
 
         Args:
-            note_started_future: Value supplied as note started future.
+            started_future_handle: Future transitioning to the running state.
         """
-        current_timestamp_value = self.profiler.clock()
-        with self._lock:
-            persisted_record_value = self._futures.get(id(note_started_future))
-            if persisted_record_value is not None and persisted_record_value["started_ns"] is None:
-                persisted_record_value["started_ns"] = current_timestamp_value
-            elif persisted_record_value is None:
-                self._early_starts[id(note_started_future)] = current_timestamp_value
-        self.profiler.instant("future.start", {"future_id": id(note_started_future)}, instant_timestamp_ns=current_timestamp_value)
-
-    def note_ready(self, note_ready_future: Future[Any]) -> None:
-        """Note ready.
-
-        Args:
-            note_ready_future: Value supplied as note ready future.
-        """
-        current_timestamp_value = self.profiler.clock()
-        with self._lock:
-            persisted_record_value = self._futures.get(id(note_ready_future))
-            if persisted_record_value is not None and persisted_record_value["ready_ns"] is None:
-                persisted_record_value["ready_ns"] = current_timestamp_value
-                persisted_record_value["cancelled"] = note_ready_future.cancelled()
-        self.profiler.instant(
-            "future.ready",
-            {"future_id": id(note_ready_future), "cancelled": note_ready_future.cancelled()},
+        current_timestamp_value = self.benchmark_profiler_engine.monotonic_clock_function()
+        with self._future_state_lock:
+            persisted_future_record = self._future_records_by_identifier.get(id(started_future_handle))
+            if persisted_future_record is not None and persisted_future_record["started_ns"] is None:
+                persisted_future_record["started_ns"] = current_timestamp_value
+            elif persisted_future_record is None:
+                self._early_start_mapping[id(started_future_handle)] = current_timestamp_value
+        self.benchmark_profiler_engine.record_profile_instant(
+            "future.start",
+            {"future_id": id(started_future_handle)},
             instant_timestamp_ns=current_timestamp_value,
         )
 
-    def note_wait(self, note_wait_future: Future[Any], note_wait_started_ns: int, note_wait_ended_ns: int, is_note_wait_already_done: bool) -> None:
-        """Note wait.
+    def record_future_ready(self, completed_future_handle: Future[Any]) -> None:
+        """Record the ready timestamp and cancellation state for one future.
 
         Args:
-            note_wait_future: Value supplied as note wait future.
-            note_wait_started_ns: Value supplied as note wait started ns.
-            note_wait_ended_ns: Value supplied as note wait ended ns.
-            is_note_wait_already_done: Whether note wait already done.
+            completed_future_handle: Future that reached a terminal state.
         """
-        with self._lock:
-            persisted_record_value = self._futures.get(id(note_wait_future))
-            if persisted_record_value is None:
-                return
-            persisted_record_value["wait_calls"] += 1
-            persisted_record_value["waited_ns"] += max(0, note_wait_ended_ns - note_wait_started_ns)
-            persisted_record_value["waited_before_ready"] = persisted_record_value["waited_before_ready"] or (not is_note_wait_already_done)
+        current_timestamp_value = self.benchmark_profiler_engine.monotonic_clock_function()
+        with self._future_state_lock:
+            persisted_future_record = self._future_records_by_identifier.get(id(completed_future_handle))
+            if persisted_future_record is not None and persisted_future_record["ready_ns"] is None:
+                persisted_future_record["ready_ns"] = current_timestamp_value
+                persisted_future_record["cancelled"] = completed_future_handle.cancelled()
+        self.benchmark_profiler_engine.record_profile_instant(
+            "future.ready",
+            {"future_id": id(completed_future_handle), "cancelled": completed_future_handle.cancelled()},
+            instant_timestamp_ns=current_timestamp_value,
+        )
 
-    def summary(self) -> list[dict[str, Any]]:
-        """Summary.
+    def record_future_wait(
+        self,
+        waited_future_handle: Future[Any],
+        wait_start_timestamp_ns: int,
+        wait_end_timestamp_ns: int,
+        is_future_already_done: bool,
+    ) -> None:
+        """Record result-wait calls and waited duration for one future.
+
+        Args:
+            waited_future_handle: Future whose result method was called.
+            wait_start_timestamp_ns: Wait start timestamp in monotonic nanoseconds.
+            wait_end_timestamp_ns: Wait end timestamp in monotonic nanoseconds.
+            is_future_already_done: Whether the future was complete before waiting.
+        """
+        with self._future_state_lock:
+            persisted_future_record = self._future_records_by_identifier.get(id(waited_future_handle))
+            if persisted_future_record is None:
+                return
+            persisted_future_record["wait_calls"] += 1
+            persisted_future_record["waited_ns"] += max(
+                0, wait_end_timestamp_ns - wait_start_timestamp_ns
+            )
+            persisted_future_record["waited_before_ready"] = persisted_future_record[
+                "waited_before_ready"
+            ] or (not is_future_already_done)
+
+    def build_future_summary(self) -> list[dict[str, Any]]:
+        """Build sorted per-future timing and lifecycle report rows.
         """
         measurement_row_records: list[dict[str, Any]] = []
-        with self._lock:
-            summary_records_record_values = [dict(recorded_measurement_value) for recorded_measurement_value in self._futures.values()]
-        for persisted_record_value in summary_records_record_values:
-            summary_submitted_record = persisted_record_value["submitted_ns"]
-            phase_start_timestamp = persisted_record_value["started_ns"]
-            is_readiness_success_state = persisted_record_value["ready_ns"]
+        with self._future_state_lock:
+            future_record_snapshots = [
+                dict(recorded_future_record)
+                for recorded_future_record in self._future_records_by_identifier.values()
+            ]
+        for persisted_future_record in future_record_snapshots:
+            summary_submitted_record = persisted_future_record["submitted_ns"]
+            phase_start_timestamp = persisted_future_record["started_ns"]
+            is_readiness_success_state = persisted_future_record["ready_ns"]
             measurement_row_records.append(
                 {
-                    "future_id": persisted_record_value["future_id"],
-                    "name": persisted_record_value["name"],
-                    "parent_span_id": persisted_record_value["parent_span_id"],
+                    "future_id": persisted_future_record["future_id"],
+                    "name": persisted_future_record["name"],
+                    "parent_span_id": persisted_future_record["parent_span_id"],
                     "submitted": summary_submitted_record is not None,
                     "started": phase_start_timestamp is not None,
                     "ready": is_readiness_success_state is not None,
-                    "cancelled": persisted_record_value["cancelled"],
+                    "cancelled": persisted_future_record["cancelled"],
                     "queue_ms": None if phase_start_timestamp is None else round(max(0, phase_start_timestamp - summary_submitted_record) / 1_000_000, 6),
                     "execution_ms": (None if phase_start_timestamp is None or is_readiness_success_state is None else round(max(0, is_readiness_success_state - phase_start_timestamp) / 1_000_000, 6)),
-                    "wait_ms": round(max(0, persisted_record_value["waited_ns"]) / 1_000_000, 6),
-                    "waited_before_ready": persisted_record_value["waited_before_ready"],
+                    "wait_ms": round(max(0, persisted_future_record["waited_ns"]) / 1_000_000, 6),
+                    "waited_before_ready": persisted_future_record["waited_before_ready"],
                 }
             )
         measurement_row_records.sort(key=lambda measurement_row_record: (measurement_row_record["queue_ms"] is None, measurement_row_record["queue_ms"] or 0.0, measurement_row_record["future_id"]))
         return measurement_row_records
 
     @contextmanager
-    def active(self, benchmark_profiler_instance: Any) -> Iterator[None]:
-        """Active.
+    def activate_future_probes(self, benchmark_profiler_instance: Any) -> Iterator[None]:
+        """Install thread-pool and future probes for one measured scope.
 
         Args:
-            benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+            benchmark_profiler_instance: Profiler receiving future spans and instant events.
         """
         active_original_submit = ThreadPoolExecutor.submit
         active_original_start = Future.set_running_or_notify_cancel
         active_original_result = Future.result
 
         @functools.wraps(active_original_submit)
-        def submit(declared_self_record_executor: ThreadPoolExecutor, function_record_value_callback: Callable[..., Any], /, *parsed_argument_values: Any, **declared_kwargs_record: Any) -> Future[Any]:
-            """Submit.
+        def submit_instrumented_future(
+            target_thread_executor: ThreadPoolExecutor,
+            submitted_callable_function: Callable[..., Any],
+            /,
+            *parsed_argument_values: Any,
+            **submitted_keyword_arguments: Any,
+        ) -> Future[Any]:
+            """Submit one future and record its parent span metadata.
 
             Args:
-                declared_self_record_executor: Value supplied as declared self record executor.
-                function_record_value_callback: Value supplied as function record value callback.
-                parsed_argument_values: Value supplied as parsed argument values.
-                declared_kwargs_record: Value supplied as declared kwargs record.
+                target_thread_executor: Executor receiving the submitted callable.
+                submitted_callable_function: Callable scheduled for execution.
+                parsed_argument_values: Positional arguments forwarded to the executor.
+                submitted_keyword_arguments: Keyword arguments forwarded to the executor.
             """
-            parent_record_value = benchmark_profiler_instance.current_span()
-            submitted_ns_record = benchmark_profiler_instance.clock()
-            future_record_value = active_original_submit(declared_self_record_executor, function_record_value_callback, *parsed_argument_values, **declared_kwargs_record)
-            active_self_instrument.note_submit(
-                future_record_value,
-                callable_name(function_record_value_callback),
-                parent_record_value.span_id if parent_record_value else None,
-                note_submit_submitted_ns=submitted_ns_record,
+            parent_profile_span = benchmark_profiler_instance.get_current_span()
+            submitted_ns_record = benchmark_profiler_instance.monotonic_clock_function()
+            submitted_future_handle = active_original_submit(
+                target_thread_executor,
+                submitted_callable_function,
+                *parsed_argument_values,
+                **submitted_keyword_arguments,
             )
-            future_record_value.add_done_callback(active_self_instrument.note_ready)
-            return future_record_value
+            active_self_instrument.record_future_submit(
+                submitted_future_handle,
+                format_callable_name(submitted_callable_function),
+                parent_profile_span.profiler_span_identifier if parent_profile_span else None,
+                submission_timestamp_ns=submitted_ns_record,
+            )
+            submitted_future_handle.add_done_callback(active_self_instrument.record_future_ready)
+            return submitted_future_handle
 
         @functools.wraps(active_original_start)
-        def set_running_or_notify_cancel(notify_cancel_self: Future[Any]) -> bool:
-            """Set running or notify cancel.
+        def set_running_or_notify_cancel(cancelled_future_handle: Future[Any]) -> bool:
+            """Mark a future running and record its start timestamp when accepted.
 
             Args:
-                notify_cancel_self: Value supplied as notify cancel self.
+                cancelled_future_handle: Future whose running state is being decided.
             """
-            phase_start_timestamp = active_original_start(notify_cancel_self)
+            phase_start_timestamp = active_original_start(cancelled_future_handle)
             if phase_start_timestamp:
-                active_self_instrument.note_started(notify_cancel_self)
+                active_self_instrument.record_future_start(cancelled_future_handle)
             return phase_start_timestamp
 
         @functools.wraps(active_original_result)
-        def result(declared_result_self: Future[Any], *parsed_argument_values: Any, **declared_result_kwargs: Any) -> Any:
-            """Result.
+        def resolve_future_result(
+            resolved_future_handle: Future[Any],
+            *parsed_argument_values: Any,
+            **result_keyword_arguments: Any,
+        ) -> Any:
+            """Wait for one future result while recording a timed wait span.
 
             Args:
-                declared_result_self: Value supplied as declared result self.
-                parsed_argument_values: Value supplied as parsed argument values.
-                declared_result_kwargs: Value supplied as declared result kwargs.
+                resolved_future_handle: Future whose result is being collected.
+                parsed_argument_values: Positional arguments forwarded to Future.result.
+                result_keyword_arguments: Keyword arguments forwarded to Future.result.
             """
-            is_result_waited_record = not declared_result_self.done()
-            phase_start_timestamp = benchmark_profiler_instance.clock()
+            is_result_waited = not resolved_future_handle.done()
+            phase_start_timestamp = benchmark_profiler_instance.monotonic_clock_function()
             try:
-                with benchmark_profiler_instance.span(
+                with benchmark_profiler_instance.record_profile_span(
                     "thread.future_wait",
                     declared_span_category="wait",
-                    declared_span_attributes={"future_id": id(declared_result_self), "waited": is_result_waited_record},
+                    declared_span_attributes={
+                        "future_id": id(resolved_future_handle),
+                        "waited": is_result_waited,
+                    },
                 ):
-                    return active_original_result(declared_result_self, *parsed_argument_values, **declared_result_kwargs)
+                    return active_original_result(
+                        resolved_future_handle,
+                        *parsed_argument_values,
+                        **result_keyword_arguments,
+                    )
             finally:
-                active_self_instrument.note_wait(declared_result_self, phase_start_timestamp, benchmark_profiler_instance.clock(), not is_result_waited_record)
+                active_self_instrument.record_future_wait(
+                    resolved_future_handle,
+                    phase_start_timestamp,
+                    benchmark_profiler_instance.monotonic_clock_function(),
+                    not is_result_waited,
+                )
 
         active_self_instrument = self
         with ExitStack() as active_stack_record:
-            active_stack_record.enter_context(patch.object(ThreadPoolExecutor, "submit", submit))
+            active_stack_record.enter_context(
+                patch.object(ThreadPoolExecutor, "submit", submit_instrumented_future)
+            )
             active_stack_record.enter_context(patch.object(Future, "set_running_or_notify_cancel", set_running_or_notify_cancel))
-            active_stack_record.enter_context(patch.object(Future, "result", result))
+            active_stack_record.enter_context(patch.object(Future, "result", resolve_future_result))
             yield

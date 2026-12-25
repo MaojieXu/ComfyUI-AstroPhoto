@@ -6,12 +6,12 @@ from pathlib import Path
 from tests.support.nodes.declarations import DECLARATION_EXAMPLE_BUNDLE
 
 from astrophoto.host.nodes.localization import build_node_locale_entry, export_node_locales
-from astrophoto.nodes import register
+from astrophoto.nodes import register_software_bundles
 
 
 def test_locale_projection_uses_summary_tooltip_and_field_names():
     """Project declared labels and short help without touching ComfyUI itself."""
-    registered_declaration_entries = register(DECLARATION_EXAMPLE_BUNDLE)
+    registered_declaration_entries = register_software_bundles(DECLARATION_EXAMPLE_BUNDLE)
     translated_node_entry = build_node_locale_entry(registered_declaration_entries[1])
     projected_input_fields = translated_node_entry["inputs"]
 

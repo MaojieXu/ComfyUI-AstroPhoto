@@ -1,3 +1,5 @@
+"""Future native IMAGE auto-stretch node template excluded from the shipped catalog."""
+
 from astrophoto.nodes import (
     IMAGE,
     NodeDefinition,
@@ -11,7 +13,7 @@ from ...adapter.driver import Siril
 node_locale_catalog = load_i18n(__file__)
 
 
-SHADOWSCLIP = Parameter.float(
+SHADOWS_CLIPPING_PARAMETER = Parameter.float(
     "shadowsclip",
     localized_help_record=node_locale_catalog.parameters.shadowsclip,
     default=-2.8,
@@ -20,7 +22,7 @@ SHADOWSCLIP = Parameter.float(
     step=0.1,
 )
 
-TARGETBG = Parameter.float(
+TARGET_BACKGROUND_PARAMETER = Parameter.float(
     "targetbg",
     localized_help_record=node_locale_catalog.parameters.targetbg,
     default=0.25,
@@ -29,46 +31,50 @@ TARGETBG = Parameter.float(
     step=0.01,
 )
 
-LINKED = Parameter.boolean(
+LINKED_CHANNELS_PARAMETER = Parameter.boolean(
     "linked",
     localized_help_record=node_locale_catalog.parameters.linked,
     default=True,
 )
 
 
-def execute(
-    image: IMAGE,
-    shadowsclip: float,
-    targetbg: float,
-    linked: bool,
+def run_siril_auto_stretch_node(
+    source_image_pixels: IMAGE,
+    shadows_clipping_value: float,
+    target_background_value: float,
+    is_linked_channels: bool,
 ) -> IMAGE:
     """Apply Siril automatic stretching to a full-resolution image.
 
     Args:
-        image: Full-resolution Float32 image in BHWC format.
-        shadowsclip: Black point offset in sigma units.
-        targetbg: Target background brightness between 0 and 1.
-        linked: Whether RGB channels share a stretch curve.
+        source_image_pixels: Full-resolution Float32 image in BHWC format.
+        shadows_clipping_value: Black point offset in sigma units.
+        target_background_value: Target background brightness between 0 and 1.
+        is_linked_channels: Whether RGB channels share a stretch curve.
 
     Returns:
         A stretched image with the original dimensions and channels.
     """
     return Siril.autostretch(
-        image,
-        shadowsclip=shadowsclip,
-        targetbg=targetbg,
-        linked=linked,
+        source_image_pixels,
+        shadowsclip=shadows_clipping_value,
+        targetbg=target_background_value,
+        linked=is_linked_channels,
     )
 
 
-NODE = NodeDefinition(
+SIRIL_AUTO_STRETCH_NODE_DEFINITION = NodeDefinition(
     node_id="AstroPhotoSirilImageAutoStretch",
     title=node_locale_catalog.title,
     category=node_locale_catalog.category,
     description=node_locale_catalog.description,
     inputs={"image": IMAGE},
     outputs={"result": IMAGE},
-    parameters=(SHADOWSCLIP, TARGETBG, LINKED),
-    backend=execute,
+    parameters=(
+        SHADOWS_CLIPPING_PARAMETER,
+        TARGET_BACKGROUND_PARAMETER,
+        LINKED_CHANNELS_PARAMETER,
+    ),
+    backend=run_siril_auto_stretch_node,
     preview=Preview(stretch="none"),
 )

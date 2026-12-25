@@ -20,14 +20,14 @@ def delivery_project_root(tmp_path, monkeypatch):
     """
     project_root_path = tmp_path / "project"
     project_root_path.mkdir()
-    project_required_record_values = {
+    required_project_file_paths = {
         "__init__.py",
         "pyproject.toml",
         "requirements.txt",
         "locales/en/main.json",
         "src/astrophoto/__init__.py",
     }
-    monkeypatch.setattr(release, "REQUIRED_FILES", project_required_record_values)
+    monkeypatch.setattr(release, "REQUIRED_FILES", required_project_file_paths)
     runtime_configuration_mapping = {
         "project": {"name": "sample", "version": "1.2.3", "dependencies": ["sample-lib==1.0"]},
         "tool": {"comfy": {"includes": ["locales"]}},
@@ -142,22 +142,22 @@ def test_filter_false_exclusion_reports_pack001_for_runtime_file(delivery_projec
 
 
 @pytest.mark.parametrize(
-    "missing_record_value",
+    "missing_file_path",
     [
         "locales/en/main.json",
         "src/astrophoto_software/example/nodes/example.py",
     ],
 )
-def test_check_registry_reports_pack001_for_missing_file(delivery_project_root, tmp_path, missing_record_value):
+def test_check_registry_reports_pack001_for_missing_file(delivery_project_root, tmp_path, missing_file_path):
     descriptive_name_values = release.registry_files(delivery_project_root)
-    descriptive_name_values.remove(missing_record_value)
+    descriptive_name_values.remove(missing_file_path)
     missing_file_archive = write_registry_archive(delivery_project_root, tmp_path / "missing.zip", descriptive_name_values)
 
     with pytest.raises(ValueError) as raised_error_value:
         release.check_registry(missing_file_archive, release.check_versions(delivery_project_root), delivery_project_root)
 
     assert "PACK001" in str(raised_error_value.value)
-    assert missing_record_value in str(raised_error_value.value)
+    assert missing_file_path in str(raised_error_value.value)
 
 
 @pytest.mark.parametrize(
@@ -189,9 +189,11 @@ def test_check_registry_reports_pack002_for_out_of_bounds_entry(delivery_project
 def test_check_registry_reports_pack002_for_duplicate_and_symlink_entries(delivery_project_root, tmp_path):
     descriptive_name_values = release.registry_files(delivery_project_root)
     with pytest.warns(UserWarning, match="Duplicate name"):
-        duplicate_record_value = write_registry_archive(delivery_project_root, tmp_path / "duplicate.zip", [*descriptive_name_values, "src/astrophoto/runtime.py"])
+        duplicate_archive_path = write_registry_archive(
+            delivery_project_root, tmp_path / "duplicate.zip", [*descriptive_name_values, "src/astrophoto/runtime.py"]
+        )
     with pytest.raises(ValueError) as raised_error_value:
-        release.check_registry(duplicate_record_value, release.check_versions(delivery_project_root), delivery_project_root)
+        release.check_registry(duplicate_archive_path, release.check_versions(delivery_project_root), delivery_project_root)
     assert "PACK002" in str(raised_error_value.value)
     assert "src/astrophoto/runtime.py" in str(raised_error_value.value)
 

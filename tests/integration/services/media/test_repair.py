@@ -3,7 +3,7 @@
 from threading import Event
 from unittest.mock import patch as mocked_operation_patch
 
-import numpy as np
+import numpy
 import pytest
 import tifffile
 from astropy.io import fits
@@ -12,7 +12,7 @@ from tests.support.media import create_asset_file, create_two_frame_sequence
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.database.models.media_operations import MediaOperationItemRecord, MediaOperationRecord
-from astrophoto.schemas.media import HostPathsSource, RepairInput
+from astrophoto.schemas.media import AssetRepairInput, HostPathsSource
 from astrophoto.services.media import repair
 from astrophoto.services.media.decoding.ser import SER_HEADER_FORMAT, SER_MAGIC_SIGNATURE
 from astrophoto.services.media.receipts import read_operation_detail
@@ -32,7 +32,7 @@ def _create_repair_input(expected_asset_version, managed_file_path):
     Returns:
         Unconfirmed repair request with a stable idempotency key.
     """
-    return RepairInput(
+    return AssetRepairInput(
         expected_version=expected_asset_version,
         source=HostPathsSource(kind="host_paths", paths=[str(managed_file_path)]),
         idempotency_key="repair",
@@ -52,7 +52,9 @@ def _submit_repair_request(media_runtime_service, media_asset_id, managed_file_i
         Accepted repair operation returned after confirmation.
     """
     repair_preview_result = restore_managed_media_file(media_runtime_service, media_asset_id, managed_file_id, repair_request_data)
-    confirmed_repair_request = repair_request_data.model_copy(update={"confirmation": repair_preview_result.confirmation})
+    confirmed_repair_request = repair_request_data.model_copy(
+        update={"repair_confirmation_token": repair_preview_result.repair_confirmation_token}
+    )
     return restore_managed_media_file(media_runtime_service, media_asset_id, managed_file_id, confirmed_repair_request)
 
 
@@ -64,14 +66,14 @@ def test_repair_converts_different_source_and_preserves_file_identity(media_runt
     managed_file_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
     managed_file_path.unlink()
     source_backup_path = tmp_path / "different.tiff"
-    expected_image_pixels = np.arange(4, dtype=np.int16).reshape(2, 2)
+    expected_image_pixels = numpy.arange(4, dtype=numpy.int16).reshape(2, 2)
     tifffile.imwrite(source_backup_path, expected_image_pixels)
     original_source_bytes = source_backup_path.read_bytes()
     accepted_repair_operation = _submit_repair_request(
         media_runtime_service,
         media_asset_id,
         managed_file_id,
-        RepairInput(
+        AssetRepairInput(
             expected_version=expected_asset_version,
             source=HostPathsSource(kind="host_paths", paths=[str(source_backup_path)]),
             idempotency_key="repair-file",
@@ -83,7 +85,9 @@ def test_repair_converts_different_source_and_preserves_file_identity(media_runt
         "open_write_transaction",
         wraps=media_runtime_service.database_transaction_manager.open_write_transaction,
     ) as write_transaction_calls:
-        media_operation_runner.media_jobs_by_id[accepted_repair_operation.operation_id](MediaOperationControlState(Event(), Event()))
+        media_operation_runner.media_jobs_by_id[accepted_repair_operation.media_operation_identifier](
+            MediaOperationControlState(Event(), Event())
+        )
     assert write_transaction_calls.call_count == 5  # Staging, staged, published, business commit, completion.
 
     with isolated_transaction_manager.open_read_session() as database_access_session:
@@ -94,7 +98,7 @@ def test_repair_converts_different_source_and_preserves_file_identity(media_runt
         assert managed_file_record.managed_file_size_bytes == managed_file_path.stat().st_size
         assert managed_file_record.managed_file_conversion["source_format"] == "tiff"
         assert managed_file_record.managed_file_media_properties == {"array_shape": [2, 2]}
-    np.testing.assert_array_equal(fits.getdata(managed_file_path), expected_image_pixels)
+    numpy.testing.assert_array_equal(fits.getdata(managed_file_path), expected_image_pixels)
     assert source_backup_path.read_bytes() == original_source_bytes
     assert (
         registered_file_fingerprint
@@ -104,7 +108,10 @@ def test_repair_converts_different_source_and_preserves_file_identity(media_runt
         ).encode_file_identity()
     )
     assert asset_row_version == expected_asset_version + 1
-    assert read_operation_detail(media_runtime_service, accepted_repair_operation.operation_id).status == "completed"
+    assert (
+        read_operation_detail(media_runtime_service, accepted_repair_operation.media_operation_identifier).operation_status_kind
+        == "completed"
+    )
 
 
 def test_repair_recreates_missing_asset_directory(media_runtime_factory, isolated_transaction_manager, tmp_path):
@@ -116,22 +123,27 @@ def test_repair_recreates_missing_asset_directory(media_runtime_factory, isolate
     (asset_directory_path / "source.fit").unlink()
     asset_directory_path.rmdir()
     source_backup_path = tmp_path / "backup-directory.fit"
-    fits.writeto(source_backup_path, np.arange(4, dtype=np.int16).reshape(2, 2))
+    fits.writeto(source_backup_path, numpy.arange(4, dtype=numpy.int16).reshape(2, 2))
     accepted_repair_operation = _submit_repair_request(
         media_runtime_service,
         media_asset_id,
         managed_file_id,
-        RepairInput(
+        AssetRepairInput(
             expected_version=expected_asset_version,
             source=HostPathsSource(kind="host_paths", paths=[str(source_backup_path)]),
             idempotency_key="repair-missing-directory",
         ),
     )
 
-    media_operation_runner.media_jobs_by_id[accepted_repair_operation.operation_id](MediaOperationControlState(Event(), Event()))
+    media_operation_runner.media_jobs_by_id[accepted_repair_operation.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
 
-    np.testing.assert_array_equal(fits.getdata(asset_directory_path / "source.fit"), fits.getdata(source_backup_path))
-    assert read_operation_detail(media_runtime_service, accepted_repair_operation.operation_id).status == "completed"
+    numpy.testing.assert_array_equal(fits.getdata(asset_directory_path / "source.fit"), fits.getdata(source_backup_path))
+    assert (
+        read_operation_detail(media_runtime_service, accepted_repair_operation.media_operation_identifier).operation_status_kind
+        == "completed"
+    )
 
 
 @pytest.mark.parametrize("interruption_stage_name", ["staged", "published", "committing", "committed"])
@@ -150,17 +162,17 @@ def test_real_repair_intent_survives_worker_interruption(
     managed_file_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
     managed_file_path.unlink()
     source_backup_path = tmp_path / "original.fit"
-    fits.writeto(source_backup_path, np.arange(4, dtype=np.int16).reshape(2, 2))
+    fits.writeto(source_backup_path, numpy.arange(4, dtype=numpy.int16).reshape(2, 2))
     media_operation_id = _submit_repair_request(
         media_runtime_service,
         media_asset_id,
         managed_file_id,
-        RepairInput(
+        AssetRepairInput(
             expected_version=expected_asset_version,
             source=HostPathsSource(kind="host_paths", paths=[str(source_backup_path)]),
             idempotency_key="repair",
         ),
-    ).operation_id
+    ).media_operation_identifier
 
     def stop_repair_worker(*operation_call_arguments, **operation_call_keywords):
         """Raise at the configured persistence boundary."""
@@ -210,9 +222,11 @@ def test_real_repair_intent_survives_worker_interruption(
     monkeypatch.undo()
     recover_startup_operations(media_runtime_service)
     operation_receipt_record = read_operation_detail(media_runtime_service, media_operation_id)
-    assert not operation_receipt_record.cleanup_pending
-    assert operation_receipt_record.status == ("blocked" if interruption_stage_name == "staged" else "completed")
-    assert media_runtime_service.asset_record_service.read_asset_detail(media_asset_id).row_version == expected_asset_version + (
+    assert not operation_receipt_record.is_cleanup_pending
+    assert operation_receipt_record.operation_status_kind == (
+        "blocked" if interruption_stage_name == "staged" else "completed"
+    )
+    assert media_runtime_service.asset_record_service.read_asset_detail(media_asset_id).asset_row_version == expected_asset_version + (
         interruption_stage_name != "staged"
     )
     assert managed_file_path.exists() == (interruption_stage_name != "staged")
@@ -237,7 +251,7 @@ def test_repair_rejects_layout_mismatch(
     )
     (media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit").unlink()
     repair_source_path = tmp_path / "wrong.fits"
-    fits.writeto(repair_source_path, np.zeros(expected_array_shape, dtype=expected_array_dtype))
+    fits.writeto(repair_source_path, numpy.zeros(expected_array_shape, dtype=expected_array_dtype))
     with pytest.raises(AstroPhotoError) as caught_operation_failure:
         restore_managed_media_file(
             media_runtime_service,
@@ -245,7 +259,7 @@ def test_repair_rejects_layout_mismatch(
             managed_file_id,
             _create_repair_input(expected_asset_version, repair_source_path),
         )
-    assert caught_operation_failure.value.details["reason"] == "repair_source_layout_mismatch"
+    assert caught_operation_failure.value.public_error_details["reason"] == "repair_source_layout_mismatch"
     assert not media_operation_runner.media_jobs_by_id
 
 
@@ -258,15 +272,17 @@ def test_repair_requires_missing_target_and_confirmation_bound_to_caller_and_sou
     )
     managed_file_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
     repair_source_path = tmp_path / "new.fits"
-    fits.writeto(repair_source_path, np.ones((2, 2), dtype=np.int16))
+    fits.writeto(repair_source_path, numpy.ones((2, 2), dtype=numpy.int16))
     repair_request_data = _create_repair_input(expected_asset_version, repair_source_path)
     with pytest.raises(AstroPhotoError) as caught_operation_failure:
         restore_managed_media_file(media_runtime_service, media_asset_id, managed_file_id, repair_request_data)
-    assert caught_operation_failure.value.details["reason"] == "repair_target_not_missing"
+    assert caught_operation_failure.value.public_error_details["reason"] == "repair_target_not_missing"
     managed_file_path.unlink()
     repair_preview_result = restore_managed_media_file(media_runtime_service, media_asset_id, managed_file_id, repair_request_data)
-    assert repair_preview_result.filename == "source.fit" and not managed_file_path.exists()
-    confirmed_repair_request = repair_request_data.model_copy(update={"confirmation": repair_preview_result.confirmation})
+    assert repair_preview_result.managed_file_name == "source.fit" and not managed_file_path.exists()
+    confirmed_repair_request = repair_request_data.model_copy(
+        update={"repair_confirmation_token": repair_preview_result.repair_confirmation_token}
+    )
     with pytest.raises(AstroPhotoError) as caught_operation_failure:
         restore_managed_media_file(
             media_runtime_service,
@@ -275,11 +291,11 @@ def test_repair_requires_missing_target_and_confirmation_bound_to_caller_and_sou
             confirmed_repair_request,
             operation_caller_scope="agent",
         )
-    assert caught_operation_failure.value.details["reason"] == "confirmation_invalid"
+    assert caught_operation_failure.value.public_error_details["reason"] == "confirmation_invalid"
     repair_source_path.write_bytes(b"changed")
     with pytest.raises(AstroPhotoError) as caught_operation_failure:
         restore_managed_media_file(media_runtime_service, media_asset_id, managed_file_id, confirmed_repair_request)
-    assert caught_operation_failure.value.details["reason"] == "confirmation_invalid"
+    assert caught_operation_failure.value.public_error_details["reason"] == "confirmation_invalid"
     assert not media_operation_runner.media_jobs_by_id
 
 
@@ -304,10 +320,15 @@ def test_repair_normalizes_ser_and_checks_frame_count(media_runtime_factory, iso
         if matching_file_count == 1:
             with pytest.raises(AstroPhotoError) as caught_operation_failure:
                 restore_managed_media_file(media_runtime_service, media_asset_id, managed_file_id, repair_request_data)
-            assert caught_operation_failure.value.details["reason"] == "repair_source_layout_mismatch"
+            assert caught_operation_failure.value.public_error_details["reason"] == "repair_source_layout_mismatch"
     media_operation_id = _submit_repair_request(media_runtime_service, media_asset_id, managed_file_id, repair_request_data)
-    media_operation_runner.media_jobs_by_id[media_operation_id.operation_id](MediaOperationControlState(Event(), Event()))
-    assert read_operation_detail(media_runtime_service, media_operation_id.operation_id).status == "completed"
+    media_operation_runner.media_jobs_by_id[media_operation_id.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    assert (
+        read_operation_detail(media_runtime_service, media_operation_id.media_operation_identifier).operation_status_kind
+        == "completed"
+    )
     assert b"observer" not in managed_file_path.read_bytes() and b"observer" in repair_source_path.read_bytes()
     assert managed_file_path.read_bytes()[SER_HEADER_FORMAT.size :] == bytes(range(8))
 
@@ -321,15 +342,20 @@ def test_repair_preserves_sequence_position_and_exclusion(media_runtime_factory,
         database_write_transaction.database_write_session.get(ManagedFileRecord, second_frame_file_id).is_file_excluded = True
     managed_file_path.unlink()
     repair_source_path = tmp_path / "frame.fit"
-    fits.writeto(repair_source_path, np.ones((2, 2), dtype=np.int16))
+    fits.writeto(repair_source_path, numpy.ones((2, 2), dtype=numpy.int16))
     media_operation_id = _submit_repair_request(
         media_runtime_service,
         media_asset_id,
         second_frame_file_id,
         _create_repair_input(expected_asset_version, repair_source_path),
     )
-    media_operation_runner.media_jobs_by_id[media_operation_id.operation_id](MediaOperationControlState(Event(), Event()))
-    assert read_operation_detail(media_runtime_service, media_operation_id.operation_id).status == "completed"
+    media_operation_runner.media_jobs_by_id[media_operation_id.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    assert (
+        read_operation_detail(media_runtime_service, media_operation_id.media_operation_identifier).operation_status_kind
+        == "completed"
+    )
     with isolated_transaction_manager.open_read_session() as database_access_session:
         managed_file_row = database_access_session.get(ManagedFileRecord, second_frame_file_id)
         assert (
@@ -351,7 +377,7 @@ def test_repair_does_not_accept_changed_source_or_overwrite_another_file(
     managed_file_path = media_runtime_service.managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
     managed_file_path.unlink()
     repair_source_path = tmp_path / "new.fit"
-    fits.writeto(repair_source_path, np.ones((2, 2), dtype=np.int16))
+    fits.writeto(repair_source_path, numpy.ones((2, 2), dtype=numpy.int16))
     media_operation_id = _submit_repair_request(
         media_runtime_service,
         media_asset_id,
@@ -363,14 +389,23 @@ def test_repair_does_not_accept_changed_source_or_overwrite_another_file(
             mocked_operation_patch.object(repair, "_commit_repair_record", side_effect=KeyboardInterrupt),
             pytest.raises(KeyboardInterrupt),
         ):
-            media_operation_runner.media_jobs_by_id[media_operation_id.operation_id](MediaOperationControlState(Event(), Event()))
+            media_operation_runner.media_jobs_by_id[media_operation_id.media_operation_identifier](
+                MediaOperationControlState(Event(), Event())
+            )
         managed_file_path.write_bytes(b"unrelated")
         recover_startup_operations(media_runtime_service)
     else:
         (repair_source_path if change_scenario_name == "source" else managed_file_path).write_bytes(b"unrelated")
-        media_operation_runner.media_jobs_by_id[media_operation_id.operation_id](MediaOperationControlState(Event(), Event()))
-    assert read_operation_detail(media_runtime_service, media_operation_id.operation_id).status in ("blocked", "failed")
-    assert media_runtime_service.asset_record_service.read_asset_detail(media_asset_id).row_version == expected_asset_version
+        media_operation_runner.media_jobs_by_id[media_operation_id.media_operation_identifier](
+            MediaOperationControlState(Event(), Event())
+        )
+    assert read_operation_detail(
+        media_runtime_service, media_operation_id.media_operation_identifier
+    ).operation_status_kind in ("blocked", "failed")
+    assert (
+        media_runtime_service.asset_record_service.read_asset_detail(media_asset_id).asset_row_version
+        == expected_asset_version
+    )
     if change_scenario_name == "source":
         assert not managed_file_path.exists()
     else:

@@ -104,17 +104,21 @@ def _build_trace_summary(trace_file_path: Path) -> dict[str, Any]:
     }
 
 
-def compare_trace_files(output_dir: Path, scenario: str, filenames: list[str]) -> dict[str, Any]:
+def compare_trace_files(
+    output_directory_path: Path,
+    benchmark_scenario_name: str,
+    compared_trace_filenames: list[str],
+) -> dict[str, Any]:
     """Compare representative trace summaries and report label-specific differences.
 
     Args:
-        output_dir: Directory containing trace JSON files.
-        scenario: Benchmark scenario name included in the comparison report.
-        filenames: Trace filenames to summarize and compare.
+        output_directory_path: Directory containing trace JSON files.
+        benchmark_scenario_name: Benchmark scenario name included in the comparison report.
+        compared_trace_filenames: Trace filenames to summarize and compare.
     """
     trace_document_summaries = [
-        _build_trace_summary(output_dir / compared_trace_filename)
-        for compared_trace_filename in filenames
+        _build_trace_summary(output_directory_path / compared_trace_filename)
+        for compared_trace_filename in compared_trace_filenames
     ]
     measured_span_differences: list[dict[str, Any]] = []
     compared_span_names = sorted(
@@ -163,7 +167,7 @@ def compare_trace_files(output_dir: Path, scenario: str, filenames: list[str]) -
         )
     )
     comparison_report_payload = {
-        "scenario": scenario,
+        "scenario": benchmark_scenario_name,
         "traces": trace_document_summaries,
         "differences": measured_span_differences[:40],
         "comparable": len(trace_document_summaries) >= 2
@@ -180,19 +184,19 @@ def compare_trace_files(output_dir: Path, scenario: str, filenames: list[str]) -
     return comparison_report_payload
 
 
-def trace_comparison_markdown(report: dict[str, Any]) -> str:
+def render_trace_comparison_markdown(trace_comparison_report: dict[str, Any]) -> str:
     """Render one trace comparison report as a Markdown summary.
 
     Args:
-        report: Comparison report returned by compare_trace_files.
+        trace_comparison_report: Comparison report returned by compare_trace_files.
     """
     markdown_output_lines = [
-        f"# Trace comparison: {report['scenario']}",
+        f"# Trace comparison: {trace_comparison_report['scenario']}",
         "",
         "| Label | Events | Threads | Future count | Queue ms | Execution ms | Wait ms | Max end ms | Truncated |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
-    for trace_summary_record in report["traces"]:
+    for trace_summary_record in trace_comparison_report["traces"]:
         markdown_output_lines.append(
             f"| {trace_summary_record['label']} | {trace_summary_record['event_count']} | {trace_summary_record['thread_count']} | {trace_summary_record['future_count']} | "
             f"{trace_summary_record['future_queue_ms']} | {trace_summary_record['future_execution_ms']} | {trace_summary_record['future_wait_ms']} | "
@@ -207,7 +211,7 @@ def trace_comparison_markdown(report: dict[str, Any]) -> str:
             "| --- | --- | ---: |",
         ]
     )
-    for difference_record_entry in report["differences"]:
+    for difference_record_entry in trace_comparison_report["differences"]:
         rendered_label_values = ", ".join(
             f"{trace_label_name}={inclusive_ms_value:.6g}"
             for trace_label_name, inclusive_ms_value in sorted(

@@ -10,7 +10,7 @@ from pydantic import MISSING, BaseModel
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 from ...core.receipts import CommittedWriteReceipt
-from ...schemas.schema_models import InputModel
+from ...schemas.schema_models import ProtocolInputModel
 from ...services.assets.equipment import resolve_equipment_names
 from ..discovery import PublicOperationDefinition
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 NAME_RESOLUTION_FAILURES = frozenset({"equipment_name_not_found", "setup_name_not_found"})
 
 
-def construct_storage_operation[T: InputModel](
+def construct_storage_operation[T: ProtocolInputModel](
     application_runtime_owner: AstroPhotoApplication[LibraryServiceRegistry],
     *,
     storage_operation_name: str,
@@ -113,11 +113,11 @@ def resolve_equipment_selector_names(
             filter_profile_names=filter_profile_names,
         )
     except AstroPhotoError as equipment_resolution_error:
-        equipment_error_details = equipment_resolution_error.details or {}
+        equipment_error_details = equipment_resolution_error.public_error_details or {}
         equipment_error_reason = equipment_error_details.get("reason")
         failed_role_name = equipment_error_details.get("field")
         if (
-            equipment_resolution_error.code is not ApplicationErrorCode.INVALID_REQUEST
+            equipment_resolution_error.application_error_code is not ApplicationErrorCode.INVALID_REQUEST
             or equipment_error_reason not in NAME_RESOLUTION_FAILURES
             or failed_role_name not in {"camera", "primary_optics", "equipment_setup", "filter"}
         ):
@@ -125,6 +125,6 @@ def resolve_equipment_selector_names(
         public_field_name = filter_public_field_name if failed_role_name == "filter" else failed_role_name
         raise AstroPhotoError(
             ApplicationErrorCode.INVALID_REQUEST,
-            details={"field": public_field_name, "validation_type": equipment_error_reason},
-            diagnostic=OperationFailureEvidence("resolve_equipment_names", equipment_error_reason),
+            public_error_details={"field": public_field_name, "validation_type": equipment_error_reason},
+            failure_diagnostic_evidence=OperationFailureEvidence("resolve_equipment_names", equipment_error_reason),
         ) from equipment_resolution_error

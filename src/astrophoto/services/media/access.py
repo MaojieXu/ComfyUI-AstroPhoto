@@ -11,26 +11,26 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.models.assets import ManagedFileRecord
 from ...database.repositories.assets import get_asset_record
-from ...schemas.assets import OpenFolderResult, ResolvedFile, ResolvedFiles
-from ...schemas.media import MediaCapabilities, MediaCapability
+from ...schemas.assets import OpenFolderResult, ResolvedAssetFilesRecord, ResolvedManagedFileRecord
+from ...schemas.media import MediaConversionCapabilityCatalog, MediaConversionCapabilityRecord
 from ...storage.media import reading as media_file_reading
 from . import decoding
 from .runtime import MediaLibraryService
 
 
-def list_media_capabilities() -> MediaCapabilities:
+def list_media_capabilities() -> MediaConversionCapabilityCatalog:
     """Project decoder capabilities into the public media capability schema."""
     media_capability_records = decoding.list_decoder_capabilities()
-    return MediaCapabilities(
-        items=[
-            MediaCapability(
-                source_format=media_capability_record.source_file_format,
-                media_type=media_capability_record.asset_media_type,
-                probe=media_capability_record.can_probe_media,
-                internal_format=media_capability_record.internal_file_format,
-                representations=list(media_capability_record.supported_pixel_representations),
-                limitations=list(media_capability_record.media_decoder_limitations),
-                import_=media_capability_record.import_support_status,
+    return MediaConversionCapabilityCatalog(
+        conversion_capability_items=[
+            MediaConversionCapabilityRecord(
+                source_file_format=media_capability_record.source_file_format,
+                supported_media_type=media_capability_record.asset_media_type,
+                is_probe_supported=media_capability_record.can_probe_media,
+                internal_storage_format=media_capability_record.internal_file_format,
+                supported_pixel_representations=list(media_capability_record.supported_pixel_representations),
+                conversion_limitation_messages=list(media_capability_record.media_decoder_limitations),
+                is_import_supported=media_capability_record.import_support_status,
             )
             for media_capability_record in media_capability_records
         ]
@@ -41,7 +41,7 @@ def resolve_media_files(
     media_runtime_service: MediaLibraryService,
     media_asset_identifier: int,
     managed_file_identifier: int | None = None,
-) -> ResolvedFiles:
+) -> ResolvedAssetFilesRecord:
     """Resolve registered managed files after rechecking their physical identities.
 
     Args:
@@ -64,10 +64,10 @@ def resolve_media_files(
             asset_query_statement = asset_query_statement.where(ManagedFileRecord.managed_file_id == managed_file_identifier)
         resolved_file_entries = [
             (
-                ResolvedFile(
-                    file_id=managed_file_record.managed_file_id,
-                    position=managed_file_record.managed_file_position,
-                    filename=managed_file_record.managed_file_stored_filename,
+                ResolvedManagedFileRecord(
+                    managed_file_identifier=managed_file_record.managed_file_id,
+                    file_position_index=managed_file_record.managed_file_position,
+                    file_name_text=managed_file_record.managed_file_stored_filename,
                 ),
                 managed_file_record.managed_file_registered_fingerprint,
             )
@@ -85,7 +85,7 @@ def resolve_media_files(
             storage_relative_key = media_runtime_service.managed_media_paths.build_asset_relative_key(
                 asset_media_type,
                 asset_directory_name,
-                resolved_file_entry.filename,
+                resolved_file_entry.file_name_text,
             )
             current_file_identity = media_file_reading.read_managed_file_identity(
                 media_runtime_service.managed_media_paths,
@@ -94,18 +94,18 @@ def resolve_media_files(
             if current_file_identity.encode_file_identity() != registered_file_identity:
                 raise AstroPhotoError(
                     ApplicationErrorCode.ASSET_FILE_UNAVAILABLE,
-                    details={
+                    public_error_details={
                         "reason": "changed",
-                        "file_id": resolved_file_entry.file_id,
+                        "file_id": resolved_file_entry.managed_file_identifier,
                     },
                 )
         except (OSError, ValueError) as file_storage_failure:
             unavailable_reason_code = "missing" if isinstance(file_storage_failure, FileNotFoundError) else "unavailable"
             raise AstroPhotoError(
                 ApplicationErrorCode.ASSET_FILE_UNAVAILABLE,
-                details={
+                public_error_details={
                     "reason": unavailable_reason_code,
-                    "file_id": resolved_file_entry.file_id,
+                    "file_id": resolved_file_entry.managed_file_identifier,
                 },
             ) from file_storage_failure
     asset_directory_path = media_runtime_service.managed_media_paths.resolve_asset_directory(
@@ -119,11 +119,11 @@ def resolve_media_files(
         )
         if current_asset_record is None or current_asset_record.asset_row_version != asset_row_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
-    return ResolvedFiles(
-        asset_id=media_asset_identifier,
-        row_version=asset_row_version,
-        directory=str(asset_directory_path),
-        files=[resolved_file_entry for resolved_file_entry, _ in resolved_file_entries],
+    return ResolvedAssetFilesRecord(
+        asset_record_identifier=media_asset_identifier,
+        asset_row_version=asset_row_version,
+        resolved_directory_path=str(asset_directory_path),
+        resolved_file_records=[resolved_file_entry for resolved_file_entry, _ in resolved_file_entries],
     )
 
 
@@ -154,14 +154,14 @@ def open_asset_folder(
     if directory_file_entries is None:
         raise AstroPhotoError(
             ApplicationErrorCode.RESOURCE_NOT_FOUND,
-            details={"reason": "asset_directory_missing"},
+            public_error_details={"reason": "asset_directory_missing"},
         )
     asset_directory_path = media_runtime_service.managed_media_paths.resolve_asset_directory(
         asset_media_type,
         asset_directory_name,
     )
     open_filesystem_directory(asset_directory_path)
-    return OpenFolderResult(asset_id=media_asset_identifier, opened=True)
+    return OpenFolderResult(asset_record_identifier=media_asset_identifier, is_folder_opened=True)
 
 
 def open_filesystem_directory(asset_directory_path: Path) -> None:
@@ -174,12 +174,12 @@ def open_filesystem_directory(asset_directory_path: Path) -> None:
     if platform_directory_opener is None:
         raise AstroPhotoError(
             ApplicationErrorCode.INVALID_REQUEST,
-            details={"reason": "folder_open_unavailable"},
+            public_error_details={"reason": "folder_open_unavailable"},
         )
     try:
         platform_directory_opener(str(asset_directory_path))
     except OSError as directory_open_failure:
         raise AstroPhotoError(
             ApplicationErrorCode.INVALID_REQUEST,
-            details={"reason": "folder_open_failed"},
+            public_error_details={"reason": "folder_open_failed"},
         ) from directory_open_failure

@@ -2,10 +2,8 @@
 
 from contextlib import asynccontextmanager
 
-from astrophoto.api.middleware.security import (
-    INSTANCE_IDENTIFIER_HEADER,
-    RUNTIME_IDENTIFIER_HEADER,
-)
+from astrophoto.api.middleware.security import INSTANCE_IDENTIFIER_HEADER as INSTANCE_IDENTIFIER_HEADER
+from astrophoto.api.middleware.security import RUNTIME_IDENTIFIER_HEADER as RUNTIME_IDENTIFIER_HEADER
 
 LOCAL_AUTHENTICATION_HEADERS = {"X-AstroPhoto-Local": "1"}
 
@@ -21,7 +19,7 @@ async def open_test_application(application_data_root_path):
     from astrophoto.core.config import RuntimeAppSettings
 
     isolated_application_instance = AstroPhotoApplication(
-        RuntimeAppSettings(data_home=application_data_root_path),
+        RuntimeAppSettings(library_root_path=application_data_root_path),
         is_trusted_local_host=True,
     )
     await isolated_application_instance.start_application_lifecycle()

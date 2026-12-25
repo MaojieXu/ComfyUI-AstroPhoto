@@ -6,7 +6,7 @@ import logging
 import fastmcp
 import httpx
 from fastmcp.server.mixins import transport
-from tests.support.listener import find_available_loopback_port, bind_exclusive_loopback_port
+from tests.support.listener import bind_exclusive_loopback_port, find_available_loopback_port
 
 from astrophoto.core.config import RuntimeMcpSettings
 from astrophoto.mcp import server
@@ -33,12 +33,20 @@ def test_invalid_guide_releases_socket_and_reloads(tmp_path, monkeypatch):
                 if invalid_guide_bytes:
                     management_guide_path.write_bytes(invalid_guide_bytes)
                 await mcp_listener_controller.retry_listener_startup()
-                assert mcp_listener_controller.read_listener_details().error.code == "GUIDE_INVALID"
+                assert (
+                    mcp_listener_controller.read_listener_details()
+                    .listener_startup_error.listener_error_code
+                    == "GUIDE_INVALID"
+                )
                 with bind_exclusive_loopback_port(mcp_listener_port):
                     pass
             management_guide_path.write_bytes(guide_source_bytes)
             await mcp_listener_controller.retry_listener_startup()
-            assert mcp_listener_controller.read_listener_details().status == "running"
+            assert (
+                mcp_listener_controller.read_listener_details()
+                .listener_lifecycle_status
+                == "running"
+            )
         finally:
             await mcp_listener_controller.close_listener_controller()
 
@@ -61,7 +69,11 @@ def test_empty_asset_guide_reports_guide_invalid(tmp_path, monkeypatch):
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
         try:
             await mcp_listener_controller.retry_listener_startup()
-            assert mcp_listener_controller.read_listener_details().error.code == "GUIDE_INVALID"
+            assert (
+                mcp_listener_controller.read_listener_details()
+                .listener_startup_error.listener_error_code
+                == "GUIDE_INVALID"
+            )
             with bind_exclusive_loopback_port(mcp_listener_port):
                 pass
         finally:
@@ -74,7 +86,7 @@ def test_default_http_authority_in_memory():
     async def verify_default_http_authority():
         """Verify default-port authority handling for in-memory MCP requests."""
         embedded_server_instance, sdk_lifespan_context = server.build_listener_runtime(
-            RuntimeMcpSettings(port=80, graceful_shutdown_seconds=9),
+            RuntimeMcpSettings.model_validate({"ASTROPHOTO_MCP_PORT": 80, "graceful_shutdown_seconds": 9}),
             lambda: None,
         )
         assert embedded_server_instance.config.timeout_graceful_shutdown == 9
@@ -136,10 +148,16 @@ def test_uvicorn_access_logger_survives_retry_and_close(monkeypatch):
         try:
             with bind_exclusive_loopback_port(mcp_listener_port):
                 await mcp_listener_controller.retry_listener_startup()
-                assert mcp_listener_controller.read_listener_summary().status == "failed"
+                assert (
+                    mcp_listener_controller.read_listener_summary()
+                    .listener_lifecycle_status
+                    == "failed"
+                )
             await mcp_listener_controller.retry_listener_startup()
             check_logger_configuration_preserved()
-            listener_endpoint_url = mcp_listener_controller.read_listener_details().url
+            listener_endpoint_url = (
+                mcp_listener_controller.read_listener_details().listener_service_url
+            )
             async with httpx.AsyncClient(trust_env=False) as http_protocol_client:
                 boundary_probe_response = await http_protocol_client.get(
                     listener_endpoint_url + "?marker=private-path",
@@ -182,7 +200,7 @@ def test_sdk_defaults_cannot_enable_debug_or_override_transport(monkeypatch):
     async def verify_sdk_default_isolation():
         """Verify local SDK overrides ignore process-wide FastMCP defaults."""
         embedded_server_instance, sdk_lifespan_context = server.build_listener_runtime(
-            RuntimeMcpSettings(port=18766),
+            RuntimeMcpSettings.model_validate({"ASTROPHOTO_MCP_PORT": 18766}),
             lambda: None,
         )
         assert not embedded_server_instance.local_request_filter.downstream_asgi_app.debug

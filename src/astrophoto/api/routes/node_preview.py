@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from aiohttp import web
+from pydantic import Field
 
 from ...core.concurrency import run_blocking_work
 from ...core.constants import DEFAULT_JSON_LIMIT_BYTES
@@ -13,8 +14,8 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...core.i18n import translate_public_message
 from ...host.source_dialog import select_host_source_path
-from ...schemas.schema_models import InputModel, OutputModel
-from ...schemas.node_preview import NodeRenderRequest, NodeResultReference
+from ...schemas.node_preview import NodeResultRenderRequest, PublishedResultReference
+from ...schemas.schema_models import ProtocolInputModel, ProtocolOutputModel
 from ...services.media.pixels import PixelFrameBuffer
 from ...services.nodes.cache import CanvasResultCache
 from ...services.nodes.preview.display import render_preview_pixels
@@ -39,24 +40,24 @@ from ..router import (
 )
 
 
-class MemberNamesOutput(OutputModel):
+class MemberNamesOutput(ProtocolOutputModel):
     """Expose the ordered member filenames of one published result."""
 
-    names: list[str]
+    published_member_filenames: list[str] = Field(alias="names")
 
 
-class SourcePickerInput(InputModel):
+class SourcePickerInput(ProtocolInputModel):
     """Declare the localized host source-picker request."""
 
-    kind: Literal["file", "folder", "program"]
-    language: Literal["zh", "en"] = "en"
+    requested_source_kind: Literal["file", "folder", "program"] = Field(alias="kind")
+    dialog_language_code: Literal["zh", "en"] = Field(default="en", alias="language")
 
 
-class SourcePickedOutput(OutputModel):
+class SourcePickedOutput(ProtocolOutputModel):
     """Expose the host source-picker outcome and optional selected path."""
 
-    status: Literal["selected", "cancelled", "busy", "unavailable"]
-    path: str | None
+    source_pick_status: Literal["selected", "cancelled", "busy", "unavailable"] = Field(alias="status")
+    selected_source_path: str | None = Field(alias="path")
 
 
 def _resolve_source_selection(
@@ -70,20 +71,20 @@ def _resolve_source_selection(
     Returns:
         Host picker outcome mapping with a safe optional selected path.
     """
-    if source_picker_input.kind == "program":
+    if source_picker_input.requested_source_kind == "program":
         return select_host_source_path(
             "file",
-            translate_public_message("dialogs.select_program", source_picker_input.language),
+            translate_public_message("dialogs.select_program", source_picker_input.dialog_language_code),
         )
     return select_host_source_path(
-        source_picker_input.kind,
-        translate_public_message("dialogs.select_source", source_picker_input.language),
+        source_picker_input.requested_source_kind,
+        translate_public_message("dialogs.select_source", source_picker_input.dialog_language_code),
     )
 
 
 def _acquire_published_image(
     node_result_store: NodeResultStore,
-    node_result_reference: NodeResultReference,
+    node_result_reference: PublishedResultReference,
     publication_lease_stack: ExitStack,
 ) -> tuple[Path | PublishedMatrixFrameRecord, PublishedResultMetadata]:
     """Acquire one published image lease through the request-owned exit stack.
@@ -97,10 +98,10 @@ def _acquire_published_image(
         Published image source and its immutable result metadata.
     """
     published_node_reference = PublishedNodeReference(
-        node_result_reference.canvas_id,
-        node_result_reference.node_id,
-        node_result_reference.generation,
-        node_result_reference.port,
+        node_result_reference.target_canvas_identifier,
+        node_result_reference.canvas_node_identifier,
+        node_result_reference.result_generation_identifier,
+        node_result_reference.target_output_port_name,
     )
     (
         published_image_path,
@@ -112,7 +113,7 @@ def _acquire_published_image(
 
 def _render_node_preview(
     canvas_result_cache: CanvasResultCache,
-    node_render_request: NodeRenderRequest,
+    node_render_request: NodeResultRenderRequest,
 ) -> tuple[PixelFrameBuffer, dict[str, str]]:
     """Render one published node result and build its native pixel metadata headers.
 
@@ -127,8 +128,8 @@ def _render_node_preview(
         raise AstroPhotoError(ApplicationErrorCode.CACHE_UNAVAILABLE)
     node_result_store = canvas_result_cache.node_result_store
     with ExitStack() as publication_lease_stack:
-        baseline_source_reference = None
-        baseline_display_bounds = None
+        baseline_source_path = None
+        baseline_display_value_bounds = None
         # Snapshot metadata and pin both publications before releasing the cache lock.
         with node_result_store.state_condition_lock:
             try:
@@ -137,33 +138,33 @@ def _render_node_preview(
                     published_result_metadata,
                 ) = _acquire_published_image(
                     node_result_store,
-                    node_render_request.source,
+                    node_render_request.source_result_reference,
                     publication_lease_stack,
                 )
-                if node_render_request.baseline is not None:
+                if node_render_request.baseline_result_reference is not None:
                     (
-                        baseline_source_reference,
+                        baseline_source_path,
                         baseline_result_metadata,
                     ) = _acquire_published_image(
                         node_result_store,
-                        node_render_request.baseline,
+                        node_render_request.baseline_result_reference,
                         publication_lease_stack,
                     )
-                    baseline_display_bounds = baseline_result_metadata.display_value_bounds
+                    baseline_display_value_bounds = baseline_result_metadata.display_value_bounds
             except (FileNotFoundError, KeyError, RuntimeError) as published_metadata_error:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND) from published_metadata_error
         original_pixel_shape = (
             published_image_source.matrix_pixel_shape[-2:] if isinstance(published_image_source, PublishedMatrixFrameRecord) else None
         )
         raw_sample_values = None
-        if node_render_request.viewport and len(node_render_request.viewport) == 4:
+        if node_render_request.viewport_bounds_pixels and len(node_render_request.viewport_bounds_pixels) == 4:
             (
                 viewport_left_pixels,
                 viewport_top_pixels,
                 viewport_width_pixels,
                 viewport_height_pixels,
-            ) = node_render_request.viewport
-            pyramid_step_pixels = 1 << node_render_request.level
+            ) = node_render_request.viewport_bounds_pixels
+            pyramid_step_pixels = 1 << node_render_request.pyramid_level_index
             if (
                 not original_pixel_shape
                 or (viewport_left_pixels + viewport_width_pixels - 1) * pyramid_step_pixels >= original_pixel_shape[1]
@@ -171,7 +172,7 @@ def _render_node_preview(
             ):
                 raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST)
             if (
-                not node_render_request.level
+                not node_render_request.pyramid_level_index
                 and viewport_width_pixels == viewport_height_pixels == 1
                 and isinstance(published_image_source, PublishedMatrixFrameRecord)
             ):
@@ -183,13 +184,13 @@ def _render_node_preview(
                 )
         preview_pixel_frame, has_independent_channels = render_preview_pixels(
             published_image_source,
-            pyramid_level_index=node_render_request.level,
-            viewport_pixel_bounds=node_render_request.viewport,
-            requested_stretch_mode=node_render_request.mode,
-            is_channel_linked=node_render_request.linked,
-            baseline_source_path=baseline_source_reference,
+            pyramid_level_index=node_render_request.pyramid_level_index,
+            viewport_pixel_bounds=node_render_request.viewport_bounds_pixels,
+            requested_stretch_mode=node_render_request.stretch_correction_mode,
+            is_channel_linked=node_render_request.is_display_pair_linked,
+            baseline_source_path=baseline_source_path,
             display_value_bounds=published_result_metadata.display_value_bounds,
-            baseline_value_bounds=baseline_display_bounds,
+            baseline_value_bounds=baseline_display_value_bounds,
         )
     pixel_metadata_headers = {
         "X-AstroPhoto-Pixel-Format": "uint16le" if isinstance(published_image_source, Path) else "uint8",
@@ -226,7 +227,7 @@ async def render_node_preview_pixels(
     ).parse_request_input(
         path_input_model=None,
         query_input_model=None,
-        body_input_model=NodeRenderRequest,
+        body_input_model=NodeResultRenderRequest,
         is_body_required=True,
     )
     preview_pixel_frame, pixel_metadata_headers = await run_blocking_work(
@@ -234,7 +235,7 @@ async def render_node_preview_pixels(
             _render_node_preview,
             resolve_library_services(http_request_context).canvas_result_cache,
             cast(
-                NodeRenderRequest,
+                NodeResultRenderRequest,
                 validated_http_input.validated_body_input,
             ),
         ),
@@ -250,7 +251,7 @@ async def render_node_preview_pixels(
 
 def _read_member_names(
     canvas_result_cache: CanvasResultCache,
-    node_result_reference: NodeResultReference,
+    node_result_reference: PublishedResultReference,
 ) -> MemberNamesOutput:
     """Read ordered member filenames for one borrowed published result.
 
@@ -265,12 +266,12 @@ def _read_member_names(
         raise AstroPhotoError(ApplicationErrorCode.CACHE_UNAVAILABLE)
     try:
         return MemberNamesOutput(
-            names=canvas_result_cache.node_result_store.list_member_filenames(
+            published_member_filenames=canvas_result_cache.node_result_store.list_member_filenames(
                 PublishedNodeReference(
-                    node_result_reference.canvas_id,
-                    node_result_reference.node_id,
-                    node_result_reference.generation,
-                    node_result_reference.port,
+                    node_result_reference.target_canvas_identifier,
+                    node_result_reference.canvas_node_identifier,
+                    node_result_reference.result_generation_identifier,
+                    node_result_reference.target_output_port_name,
                 )
             )
         )
@@ -288,12 +289,12 @@ def build_node_preview_routes() -> list[NativeHttpRouteDefinition | JsonHttpRout
             request_access_policy=RequestAccessPolicy.LIBRARY,
             browser_target_kind=BrowserTargetKind.STORAGE,
             storage_request_scope=RequestStorageScope.STORAGE,
-            body_input_model=NodeRenderRequest,
+            body_input_model=NodeResultRenderRequest,
         ),
         JsonHttpRouteDefinition(
             http_method_name="POST",
             route_path_template="/nodes/members",
-            body_input_model=NodeResultReference,
+            body_input_model=PublishedResultReference,
             is_body_required=True,
             request_access_policy=RequestAccessPolicy.LIBRARY,
             browser_target_kind=BrowserTargetKind.STORAGE,
@@ -302,7 +303,7 @@ def build_node_preview_routes() -> list[NativeHttpRouteDefinition | JsonHttpRout
             route_action_callback=lambda http_request_context, validated_http_input: _read_member_names(
                 resolve_library_services(http_request_context).canvas_result_cache,
                 cast(
-                    NodeResultReference,
+                    PublishedResultReference,
                     validated_http_input.validated_body_input,
                 ),
             ),

@@ -3,8 +3,12 @@
 from functools import partial
 
 from ...core.concurrency import run_blocking_work
-from ...schemas.schema_models import Empty
-from ...schemas.environment import EnvironmentDetails, EnvironmentPatch, EnvironmentResult
+from ...schemas.environment import (
+    EnvironmentDiagnosticResponse,
+    EnvironmentPreferencePatch,
+    EnvironmentPreferencesResponse,
+)
+from ...schemas.schema_models import EmptyInputModel
 from ...services.environment.service import EnvironmentSettingsService
 from ...services.media.access import open_filesystem_directory
 from ..dependencies import RequestStorageScope, resolve_library_services
@@ -25,7 +29,7 @@ def build_environment_routes(
     """
     environment_settings_path = "/settings/environment"
 
-    async def load_environment_details(http_request_context, validated_http_input) -> EnvironmentDetails:
+    async def load_environment_details(http_request_context, validated_http_input) -> EnvironmentDiagnosticResponse:
         """Keep local package and storage checks off the HTTP event loop.
 
         Args:
@@ -46,7 +50,7 @@ def build_environment_routes(
             worker_event_source="http",
         )
 
-    async def save_environment_preferences(http_request_context, validated_http_input) -> EnvironmentResult:
+    async def save_environment_preferences(http_request_context, validated_http_input) -> EnvironmentPreferencesResponse:
         """Commit preferences off-loop; preview loads refresh lazily.
 
         Args:
@@ -72,7 +76,7 @@ def build_environment_routes(
             request_access_policy=RequestAccessPolicy.LOCAL,
             browser_target_kind=BrowserTargetKind.RUNTIME,
             storage_request_scope=RequestStorageScope.OPTIONAL,
-            response_output_model=EnvironmentDetails,
+            response_output_model=EnvironmentDiagnosticResponse,
             maximum_body_byte_count=0,
         ),
         JsonHttpRouteDefinition(
@@ -82,8 +86,8 @@ def build_environment_routes(
             request_access_policy=RequestAccessPolicy.LIBRARY,
             browser_target_kind=BrowserTargetKind.RUNTIME,
             storage_request_scope=RequestStorageScope.OPTIONAL,
-            response_output_model=EnvironmentResult,
-            body_input_model=EnvironmentPatch,
+            response_output_model=EnvironmentPreferencesResponse,
+            body_input_model=EnvironmentPreferencePatch,
             is_body_required=True,
         ),
         JsonHttpRouteDefinition(
@@ -97,7 +101,7 @@ def build_environment_routes(
             storage_request_scope=RequestStorageScope.STORAGE,
             response_output_model=None,
             success_status_code=204,
-            body_input_model=Empty,
+            body_input_model=EmptyInputModel,
             is_body_required=True,
         ),
     ]

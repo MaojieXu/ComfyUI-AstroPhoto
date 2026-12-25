@@ -3,15 +3,23 @@
 from dataclasses import replace
 
 import pytest
-from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_FRAMES_OUTPUT, SDK_IMAGE_OUTPUT, fits_reader_callback, SDK_RESULT_OUTPUT, SDK_SOURCE_DEFINITION, SDK_TRANSFORM_DEFINITION
+from tests.support.nodes.examples import (
+    SDK_EXAMPLE_BUNDLE,
+    SDK_FRAMES_OUTPUT,
+    SDK_IMAGE_OUTPUT,
+    SDK_RESULT_OUTPUT,
+    SDK_SOURCE_DEFINITION,
+    SDK_TRANSFORM_DEFINITION,
+    fits_reader_callback,
+)
 
 from astrophoto.core.config.system import RuntimeCacheSettings
-from astrophoto.nodes import NodeDefinition, register
+from astrophoto.nodes import HostNodeDefinition, register_software_bundles
 from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSnapshotRecord, CanvasResultCache
 from astrophoto.services.nodes.execution import PublishedNodeExecutionResult, run_node_operation
 from astrophoto.services.nodes.results import PublishedNodeReference
 
-registered_example_entries = register(SDK_EXAMPLE_BUNDLE)
+registered_example_entries = register_software_bundles(SDK_EXAMPLE_BUNDLE)
 
 
 @pytest.fixture
@@ -23,7 +31,10 @@ def node_result_store(tmp_path):
     """
     canvas_result_cache = CanvasResultCache(tmp_path, RuntimeCacheSettings(minimum_free_bytes=0))
     canvas_result_cache.start_canvas_cache(
-        frozenset(registered_node_entry.node.node_id for registered_node_entry in registered_example_entries)
+        frozenset(
+            registered_node_entry.declared_node_definition.node_type_identifier
+            for registered_node_entry in registered_example_entries
+        )
     )
     canvas_result_cache.sync_canvas_cache(
         CanvasCacheSnapshotRecord(
@@ -32,7 +43,7 @@ def node_result_store(tmp_path):
                 CanvasCacheNodeRecord(
                     id=str(canvas_node_position),
                     name="Test",
-                    type=registered_node_entry.node.node_id,
+                    type=registered_node_entry.declared_node_definition.node_type_identifier,
                 )
                 for canvas_node_position, registered_node_entry in enumerate(
                     (*registered_example_entries, registered_example_entries[1]),
@@ -127,7 +138,9 @@ def test_trial_chain_formal_reuse_and_batch(node_result_store):
         False,
         image=formal_source_result.resolve_output_port(SDK_FRAMES_OUTPUT),
     )
-    published_sequence_references = formal_batch_result.resolve_output_port(registered_example_entries[2].outputs[0])
+    published_sequence_references = formal_batch_result.resolve_output_port(
+        registered_example_entries[2].registered_output_ports[0]
+    )
     assert isinstance(published_sequence_references, tuple) and len(published_sequence_references) == 2
     for member_ordinal_index, published_member_reference in enumerate(published_sequence_references):
         with node_result_store.acquire_result_path(published_member_reference) as leased_result_path:
@@ -160,12 +173,17 @@ def test_trial_and_formal_execute_independently_on_same_grid(node_result_store):
         Args:
             node_execution_context: Node context supplied to the backend call.
         """
-        recorded_backend_inputs.append(node_execution_context[SDK_TRANSFORM_DEFINITION.inputs[0]])
-        SDK_TRANSFORM_DEFINITION.backend(node_execution_context)
+        recorded_backend_inputs.append(
+            node_execution_context[SDK_TRANSFORM_DEFINITION.declared_input_ports[0]]
+        )
+        SDK_TRANSFORM_DEFINITION.execution_backend_callback(node_execution_context)
 
     recorded_node_registration = replace(
         transform_node_registration,
-        node=replace(SDK_TRANSFORM_DEFINITION, backend=record_transform_backend),
+        declared_node_definition=replace(
+            SDK_TRANSFORM_DEFINITION,
+            execution_backend_callback=record_transform_backend,
+        ),
     )
     trial_execution_result = run_node_operation(
         recorded_node_registration,
@@ -243,13 +261,13 @@ def test_failed_batch_keeps_complete_generation(node_result_store):
         backend_call_count += 1
         if backend_call_count == 2:
             raise RuntimeError("second member")
-        SDK_TRANSFORM_DEFINITION.backend(node_execution_context)
+        SDK_TRANSFORM_DEFINITION.execution_backend_callback(node_execution_context)
 
     failing_batch_registration = replace(
         registered_example_entries[2],
-        node=replace(
-            registered_example_entries[2].node,
-            backend=report_second_frame_error,
+        declared_node_definition=replace(
+            registered_example_entries[2].declared_node_definition,
+            execution_backend_callback=report_second_frame_error,
         ),
     )
     with pytest.raises(RuntimeError, match="second member"):
@@ -288,7 +306,7 @@ def test_trial_invalidated_when_reused_formal_disappears(node_result_store):
         "1",
         "preview",
         (2,),
-        registered_node_type=SDK_SOURCE_DEFINITION.node_id,
+        registered_node_type=SDK_SOURCE_DEFINITION.node_type_identifier,
     )
     with node_result_store.acquire_result_path(formal_source_result.resolve_output_port(SDK_IMAGE_OUTPUT)) as leased_result_path:
         pass
@@ -299,7 +317,7 @@ def test_trial_invalidated_when_reused_formal_disappears(node_result_store):
             "1",
             "preview",
             (2,),
-            registered_node_type=SDK_SOURCE_DEFINITION.node_id,
+            registered_node_type=SDK_SOURCE_DEFINITION.node_type_identifier,
         )
         != cached_fingerprint_stamp
     )
@@ -356,10 +374,13 @@ def test_queued_source_cannot_replace_another_type(tmp_path):
         RuntimeCacheSettings(minimum_free_bytes=0),
     )
     canvas_result_cache.start_canvas_cache(
-        frozenset(registered_node_entry.node.node_id for registered_node_entry in registered_example_entries)
+        frozenset(
+            registered_node_entry.declared_node_definition.node_type_identifier
+            for registered_node_entry in registered_example_entries
+        )
     )
 
-    def apply_canvas_node_type(candidate_node_definition: NodeDefinition) -> int | None:
+    def apply_canvas_node_type(candidate_node_definition: HostNodeDefinition) -> int | None:
         """Synchronize one candidate node type into the canvas cache snapshot.
 
         Args:
@@ -375,9 +396,13 @@ def test_queued_source_cannot_replace_another_type(tmp_path):
                     CanvasCacheNodeRecord(
                         id="1",
                         name="Same",
-                        type=candidate_node_definition.node_id,
+                        type=candidate_node_definition.node_type_identifier,
                     ),
-                    CanvasCacheNodeRecord(id="2", name="Source", type=SDK_SOURCE_DEFINITION.node_id),
+                    CanvasCacheNodeRecord(
+                        id="2",
+                        name="Source",
+                        type=SDK_SOURCE_DEFINITION.node_type_identifier,
+                    ),
                 ],
             )
         ).scope_canvas_identifier
@@ -419,7 +444,7 @@ def test_queued_source_cannot_replace_another_type(tmp_path):
                 "output",
                 (),
                 0,
-                registered_node_type=SDK_SOURCE_DEFINITION.node_id,
+                registered_node_type=SDK_SOURCE_DEFINITION.node_type_identifier,
             ):
                 pytest.fail("Stale writer admitted")
         assert node_result_store.used_cache_bytes == used_cache_byte_count

@@ -9,7 +9,7 @@ from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.details import build_validation_failure
 from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 from ..core.json_codec import JsonObjectRequiredError, decode_json_object
-from ..schemas.schema_models import InputModel, QueryModel
+from ..schemas.schema_models import ProtocolInputModel, ProtocolQueryModel
 
 HTTP_BODY_CHUNK_BYTES = 8192
 
@@ -30,8 +30,8 @@ def build_invalid_request_error(validation_location_name: str, validation_reason
     }
     return AstroPhotoError(
         ApplicationErrorCode.INVALID_REQUEST,
-        details=public_error_details,
-        diagnostic=OperationFailureEvidence("validate_input", validation_reason_code),
+        public_error_details=public_error_details,
+        failure_diagnostic_evidence=OperationFailureEvidence("validate_input", validation_reason_code),
     )
 
 
@@ -145,9 +145,9 @@ def _validate_input_model[T: BaseModel](
 class ValidatedHttpInput:
     """Store validated path, query, and body inputs for one HTTP request."""
 
-    validated_path_input: InputModel | None
-    validated_query_input: QueryModel | None
-    validated_body_input: InputModel | None
+    validated_path_input: ProtocolInputModel | None
+    validated_query_input: ProtocolQueryModel | None
+    validated_body_input: ProtocolInputModel | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,9 +161,9 @@ class HttpRequestData:
     def parse_request_input(
         self,
         *,
-        path_input_model: type[InputModel] | None,
-        query_input_model: type[QueryModel] | None,
-        body_input_model: type[InputModel] | None,
+        path_input_model: type[ProtocolInputModel] | None,
+        query_input_model: type[ProtocolQueryModel] | None,
+        body_input_model: type[ProtocolInputModel] | None,
         is_body_required: bool,
     ) -> ValidatedHttpInput:
         """Validate detached path, query, and body inputs without leaking values.

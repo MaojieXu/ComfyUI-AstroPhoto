@@ -4,32 +4,55 @@ import json
 import subprocess
 import sys
 
-import numpy as np
+import numpy
 from astropy.io import fits
-from import_flow import here, launch, root, workspace
+from import_flow import (
+    launch_isolated_session,
+    performance_test_directory_path,
+    repository_root_path,
+    resolve_workspace_directory,
+)
 from perf_tree import cli, read, save
 from PIL import Image
-from tests.support.postgres import open_postgres_connection as inspect_library
+from tests.support.postgres import open_postgres_connection
 
-name = "siril-rgb-tune"
-objectives = {"latency"}
-source = root / ".artifact/dev-home/.astrophoto/storage/images/NGC7000_RGB/result.fits"
-shape = [1, 5008, 6652, 3]
+TUNING_SCENARIO_NAME = "siril-rgb-tune"
+TUNING_PERFORMANCE_OBJECTIVES = {"latency"}
+TUNING_SOURCE_IMAGE_PATH = (
+    repository_root_path
+    / ".artifact/dev-home/.astrophoto/storage/images/NGC7000_RGB/result.fits"
+)
+TUNING_IMAGE_TENSOR_DIMENSIONS = [1, 5008, 6652, 3]
 
 
-def contract():
-    s = source.stat()
+def build_tuning_contract():
+    """Build the source identity, target values, and completion contract.
+
+    Returns:
+        Contract dictionary describing the tuning input and expected end state.
+    """
+    source_stat_result = TUNING_SOURCE_IMAGE_PATH.stat()
     return dict(
-        identity=[s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino],
-        shape=shape,
+        identity=[
+            source_stat_result.st_size,
+            source_stat_result.st_mtime_ns,
+            source_stat_result.st_dev,
+            source_stat_result.st_ino,
+        ],
+        shape=TUNING_IMAGE_TENSOR_DIMENSIONS,
         dtype="float32",
         target=[0.25, 0.29],
         end="second animation frame after final canvas write",
     )
 
 
-def preflight(expanded):
-    supported = {
+def check_tuning_preflight(expanded_plan_entries):
+    """Validate requested expansion boundaries and check the browser script syntax.
+
+    Args:
+        expanded_plan_entries: Expansion boundary names requested for this run.
+    """
+    supported_entry_names = {
         "compute",
         "render",
         "compute.bridge",
@@ -41,212 +64,658 @@ def preflight(expanded):
         "render.server.panel",
         "render.receive",
     }
-    if missing := set(expanded) - supported:
-        raise ValueError(sorted(missing))
-    subprocess.run(["node", "--check", here / "image_atoms.mjs"], check=True)
+    if unsupported_entry_names := set(expanded_plan_entries) - supported_entry_names:
+        raise ValueError(sorted(unsupported_entry_names))
+    subprocess.run(
+        ["node", "--check", performance_test_directory_path / "image_atoms.mjs"],
+        check=True,
+    )
 
 
-def run(folder, expanded):
-    launch(folder, source, "tune")
-    recover(folder, expanded)
+def run_tuning_scenario(experiment_folder_path, expanded_plan_entries):
+    """Run one warm tuning session and recover its timeline.
+
+    Args:
+        experiment_folder_path: Experiment epoch folder that receives recorded evidence.
+        expanded_plan_entries: Expansion boundary names requested for this run.
+    """
+    launch_isolated_session(
+        experiment_folder_path, TUNING_SOURCE_IMAGE_PATH, "tune"
+    )
+    recover_tuning_scenario(experiment_folder_path, expanded_plan_entries)
 
 
-def recover(folder, expanded):
-    """Reconstruct one warm parameter change from the recorded trace."""
-    work = workspace(folder)
-    b = read(work / "browser.json")
-    origin, calls = read(work / "bridge.json")
-    (cold, initial), (trace, target) = calls
-    c = read(folder.parent / "contract.json")
-    t = b["timing"]
-    if [initial, target] != c["target"] or t["previous"] != initial or trace["seq"] != 2 or cold["pid"] != trace["pid"]:
+def recover_tuning_scenario(experiment_folder_path, expanded_plan_entries):
+    """Reconstruct one warm parameter change from the recorded trace.
+
+    Args:
+        experiment_folder_path: Experiment epoch folder containing recorded run evidence.
+        expanded_plan_entries: Expansion boundary names requested for this run.
+    """
+    workspace_directory_path = resolve_workspace_directory(experiment_folder_path)
+    browser_trace_record = read(workspace_directory_path / "browser.json")
+    time_origin_ns, recorded_bridge_calls = read(
+        workspace_directory_path / "bridge.json"
+    )
+    (cold_call_record, initial_target_value), (
+        bridge_trace_record,
+        final_target_value,
+    ) = recorded_bridge_calls
+    source_contract_record = read(experiment_folder_path.parent / "contract.json")
+    browser_timing_record = browser_trace_record["timing"]
+    if (
+        [initial_target_value, final_target_value] != source_contract_record["target"]
+        or browser_timing_record["previous"] != initial_target_value
+        or bridge_trace_record["seq"] != 2
+        or cold_call_record["pid"] != bridge_trace_record["pid"]
+    ):
         raise ValueError("Expected a single warm edit")
-    first, frame = t["frames"]
-    start, end = t["edit"], frame["end"]
-    requests = [x for x in t["calls"] if start <= x["start"] <= end]
-    (prompt,) = [x for x in requests if x["path"].endswith("/prompt")]
-    (render,) = [x for x in requests if x["path"].endswith("nodes/render")]
-    height, width = frame["height"], frame["width"]
-    if b["errors"] or first["end"] > start or render["status"] != 200 or prompt["status"] != 200:
-        raise ValueError((b["errors"], render))
-    if not (0 < height <= shape[1] and 0 < width <= shape[2]) or render["bytes"] != width * height * shape[3]:
+    first_frame_record, second_frame_record = browser_timing_record["frames"]
+    edit_start_ns = browser_timing_record["edit"]
+    edit_end_ns = second_frame_record["end"]
+    edit_range_request_records = [
+        request_call_record
+        for request_call_record in browser_timing_record["calls"]
+        if edit_start_ns
+        <= request_call_record["start"]
+        <= edit_end_ns
+    ]
+    (prompt_request_record,) = [
+        request_call_record
+        for request_call_record in edit_range_request_records
+        if request_call_record["path"].endswith("/prompt")
+    ]
+    (render_request_record,) = [
+        request_call_record
+        for request_call_record in edit_range_request_records
+        if request_call_record["path"].endswith("nodes/render")
+    ]
+    frame_height_pixels = second_frame_record["height"]
+    frame_width_pixels = second_frame_record["width"]
+    if (
+        browser_trace_record["errors"]
+        or first_frame_record["end"] > edit_start_ns
+        or render_request_record["status"] != 200
+        or prompt_request_record["status"] != 200
+    ):
+        raise ValueError(
+            (browser_trace_record["errors"], render_request_record)
+        )
+    if not (
+        0 < frame_height_pixels <= TUNING_IMAGE_TENSOR_DIMENSIONS[1]
+        and 0 < frame_width_pixels <= TUNING_IMAGE_TENSOR_DIMENSIONS[2]
+    ) or render_request_record["bytes"] != (
+        frame_width_pixels
+        * frame_height_pixels
+        * TUNING_IMAGE_TENSOR_DIMENSIONS[3]
+    ):
         raise ValueError("Wrong display dimensions")
-    reduced = [height, width] != shape[1:3]
-    if reduced and render.get("original") != shape[1:3]:
+    is_reduced_display_shape = [
+        frame_height_pixels,
+        frame_width_pixels,
+    ] != TUNING_IMAGE_TENSOR_DIMENSIONS[1:3]
+    if (
+        is_reduced_display_shape
+        and render_request_record.get("original")
+        != TUNING_IMAGE_TENSOR_DIMENSIONS[1:3]
+    ):
         raise ValueError("Wrong original dimensions")
-    if canvas := b["steps"].get("canvas"):
-        if canvas != dict(components=render["bytes"], different=0, max=0, alpha=0):
+    if canvas_state_record := browser_trace_record["steps"].get("canvas"):
+        if canvas_state_record != dict(
+            components=render_request_record["bytes"],
+            different=0,
+            max=0,
+            alpha=0,
+        ):
             raise ValueError("Canvas changed display pixels")
-    data = work / "custom_nodes" / root.name / ".artifact/image-demo/.astrophoto"
-    with inspect_library(data) as db:
-        count = db.execute("select count(*) from assets").fetchone()[0]
-        status = db.execute("select media_operation_status from asset_operations where media_operation_kind='import'").fetchall()
+    library_directory_path = (
+        workspace_directory_path
+        / "custom_nodes"
+        / repository_root_path.name
+        / ".artifact/image-demo/.astrophoto"
+    )
+    with open_postgres_connection(
+        library_directory_path
+    ) as library_database_connection:
+        recorded_asset_count = library_database_connection.execute(
+            "select count(*) from assets"
+        ).fetchone()[0]
+        import_operation_statuses = library_database_connection.execute(
+            "select media_operation_status from asset_operations where media_operation_kind='import'"
+        ).fetchall()
 
-    (matrix,) = data.rglob("*.npy")
-    raw = np.load(matrix, mmap_mode="r")
-    out = np.load(work / "output.npy", mmap_mode="r")
-    if list(out.shape) != shape or raw.dtype != out.dtype or out.dtype != np.float32:
+    (matrix_file_path,) = library_directory_path.rglob("*.npy")
+    source_matrix_pixels = numpy.load(matrix_file_path, mmap_mode="r")
+    output_image_pixels = numpy.load(
+        workspace_directory_path / "output.npy", mmap_mode="r"
+    )
+    if (
+        list(output_image_pixels.shape) != TUNING_IMAGE_TENSOR_DIMENSIONS
+        or source_matrix_pixels.dtype != output_image_pixels.dtype
+        or output_image_pixels.dtype != numpy.float32
+    ):
         raise ValueError("Wrong IMAGE")
-    base = folder.parent / "epoch-000"
-    if ref := read(folder.parent / "state.json").get("baseline"):
-        base = folder.parent.parent / ref["name"] / f"epoch-{ref['epoch']:03d}"
-    reference = np.load(workspace(base) / "output.npy", mmap_mode="r")
-    with fits.open(source, memmap=True) as hdus:
-        for i in range(0, shape[1], 128):
-            rows = slice(i, i + 128)
-            np.testing.assert_array_equal(raw[0, rows], hdus[0].data[:, rows].transpose(1, 2, 0))
-            np.testing.assert_array_equal(out[0, rows], reference[0, rows])
-    if np.array_equal(raw, out) or not np.isfinite(out).all():
+    baseline_folder_path = experiment_folder_path.parent / "epoch-000"
+    if baseline_reference_record := read(
+        experiment_folder_path.parent / "state.json"
+    ).get("baseline"):
+        baseline_folder_path = (
+            experiment_folder_path.parent.parent
+            / baseline_reference_record["name"]
+            / f"epoch-{baseline_reference_record['epoch']:03d}"
+        )
+    reference_output_pixels = numpy.load(
+        resolve_workspace_directory(baseline_folder_path) / "output.npy",
+        mmap_mode="r",
+    )
+    with fits.open(TUNING_SOURCE_IMAGE_PATH, memmap=True) as opened_fits_hdus:
+        for row_start_index in range(
+            0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 128
+        ):
+            pixel_row_slice = slice(row_start_index, row_start_index + 128)
+            numpy.testing.assert_array_equal(
+                source_matrix_pixels[0, pixel_row_slice],
+                opened_fits_hdus[0].data[:, pixel_row_slice].transpose(1, 2, 0),
+            )
+            numpy.testing.assert_array_equal(
+                output_image_pixels[0, pixel_row_slice],
+                reference_output_pixels[0, pixel_row_slice],
+            )
+    if (
+        numpy.array_equal(source_matrix_pixels, output_image_pixels)
+        or not numpy.isfinite(output_image_pixels).all()
+    ):
         raise ValueError("Invalid stretch")
     save(
-        folder / "validation.json",
+        experiment_folder_path / "validation.json",
         dict(
-            visible=(work / "last.png").exists(),
-            display_shape=[height, width, shape[3]],
+            visible=(workspace_directory_path / "last.png").exists(),
+            display_shape=[
+                frame_height_pixels,
+                frame_width_pixels,
+                TUNING_IMAGE_TENSOR_DIMENSIONS[3],
+            ],
             precision=True,
-            database=count == 1 and status == [("completed",)],
-            source_unchanged=contract() == c,
-            shape=shape,
-            assets=count,
-            status=status,
-            output_bytes=out.nbytes,
-            format=render["format"],
-            center=b["steps"]["centervalue"],
+            database=recorded_asset_count == 1
+            and import_operation_statuses == [("completed",)],
+            source_unchanged=build_tuning_contract() == source_contract_record,
+            shape=TUNING_IMAGE_TENSOR_DIMENSIONS,
+            assets=recorded_asset_count,
+            status=import_operation_statuses,
+            output_bytes=output_image_pixels.nbytes,
+            format=render_request_record["format"],
+            center=browser_trace_record["steps"]["centervalue"],
         ),
     )
-    events = []
+    recorded_timeline_events = []
 
-    def ns(ms):
-        return round(ms * 1e6)
+    def convert_milliseconds_to_nanoseconds(
+        timestamp_milliseconds_value,
+    ):
+        """Convert a millisecond timestamp to rounded integer nanoseconds.
 
-    def add(key, a, z, kind, loc, status="expandable"):
-        if z < a:
-            raise ValueError((key, a, z))
-        events.append(dict(id=key, start=a, end=z, type=kind, location=loc, status=status))
+        Args:
+            timestamp_milliseconds_value: Timestamp value expressed in milliseconds.
 
-    ui = "src/frontend/src"
-    preview = "src/astrophoto/services/nodes/preview"
-    add("edit", ns(start), ns(prompt["start"]), "UI", ui)
-    add("compute", ns(prompt["start"]), ns(render["start"]), "EXEC", "src/astrophoto/host/nodes/image.py")
-    add("render", ns(render["start"]), ns(render["end"]), "HTTP", preview)
-    add("paint", ns(render["end"]), ns(frame["drawn"]), "UI", ui)
-    add("frames", ns(frame["drawn"]), ns(end), "RAF", ui, "external")
-    bridge = "src/astrophoto_software/siril/adapter/image_bridge.py"
-    if "compute" in expanded:
-        a, z = origin + trace["start"], origin + trace["end"]
-        add("compute.before", ns(prompt["start"]), a, "QUEUE", ui)
-        add("compute.bridge", a, z, "EXCHANGE", bridge)
-        add("compute.after", z, ns(render["start"]), "RESULT", ui)
-    if "compute.after" in expanded:
-        host = "src/astrophoto/host/nodes/image.py"
-        marks = [origin + value for value in read(work / "publication.json")[-5:]]
-        bounds = [origin + trace["end"], *marks, ns(render["start"])]
-        for name, left, right in zip(
-            ("check", "tensor", "info", "publish", "receipt", "until_render"), bounds[:-1], bounds[1:], strict=True
+        Returns:
+            Rounded integer timestamp in nanoseconds.
+        """
+        return round(timestamp_milliseconds_value * 1e6)
+
+    def append_timeline_event(
+        timeline_event_identifier,
+        event_start_ns,
+        event_end_ns,
+        event_type_name,
+        event_location_path,
+        timeline_event_status="expandable",
+    ):
+        """Append one validated timeline event to the collected event list.
+
+        Args:
+            timeline_event_identifier: Stable timeline event identifier.
+            event_start_ns: Event start timestamp in nanoseconds.
+            event_end_ns: Event end timestamp in nanoseconds.
+            event_type_name: Timeline event category name.
+            event_location_path: Source location associated with the event.
+            timeline_event_status: Expansion status assigned to the event.
+        """
+        if event_end_ns < event_start_ns:
+            raise ValueError(
+                (timeline_event_identifier, event_start_ns, event_end_ns)
+            )
+        recorded_timeline_events.append(
+            dict(
+                id=timeline_event_identifier,
+                start=event_start_ns,
+                end=event_end_ns,
+                type=event_type_name,
+                location=event_location_path,
+                status=timeline_event_status,
+            )
+        )
+
+    ui_source_prefix = "src/frontend/src"
+    preview_source_prefix = "src/astrophoto/services/nodes/preview"
+    append_timeline_event(
+        "edit",
+        convert_milliseconds_to_nanoseconds(edit_start_ns),
+        convert_milliseconds_to_nanoseconds(prompt_request_record["start"]),
+        "UI",
+        ui_source_prefix,
+    )
+    append_timeline_event(
+        "compute",
+        convert_milliseconds_to_nanoseconds(prompt_request_record["start"]),
+        convert_milliseconds_to_nanoseconds(render_request_record["start"]),
+        "EXEC",
+        "src/astrophoto/host/nodes/image.py",
+    )
+    append_timeline_event(
+        "render",
+        convert_milliseconds_to_nanoseconds(render_request_record["start"]),
+        convert_milliseconds_to_nanoseconds(render_request_record["end"]),
+        "HTTP",
+        preview_source_prefix,
+    )
+    append_timeline_event(
+        "paint",
+        convert_milliseconds_to_nanoseconds(render_request_record["end"]),
+        convert_milliseconds_to_nanoseconds(second_frame_record["drawn"]),
+        "UI",
+        ui_source_prefix,
+    )
+    append_timeline_event(
+        "frames",
+        convert_milliseconds_to_nanoseconds(second_frame_record["drawn"]),
+        convert_milliseconds_to_nanoseconds(edit_end_ns),
+        "RAF",
+        ui_source_prefix,
+        "external",
+    )
+    image_bridge_source_path = (
+        "src/astrophoto_software/siril/adapter/image_bridge.py"
+    )
+    if "compute" in expanded_plan_entries:
+        bridge_start_ns = time_origin_ns + bridge_trace_record["start"]
+        bridge_end_ns = time_origin_ns + bridge_trace_record["end"]
+        append_timeline_event(
+            "compute.before",
+            convert_milliseconds_to_nanoseconds(prompt_request_record["start"]),
+            bridge_start_ns,
+            "QUEUE",
+            ui_source_prefix,
+        )
+        append_timeline_event(
+            "compute.bridge",
+            bridge_start_ns,
+            bridge_end_ns,
+            "EXCHANGE",
+            image_bridge_source_path,
+        )
+        append_timeline_event(
+            "compute.after",
+            bridge_end_ns,
+            convert_milliseconds_to_nanoseconds(render_request_record["start"]),
+            "RESULT",
+            ui_source_prefix,
+        )
+    if "compute.after" in expanded_plan_entries:
+        image_node_source_path = "src/astrophoto/host/nodes/image.py"
+        publication_timestamp_values = [
+            time_origin_ns + publication_timestamp_value
+            for publication_timestamp_value in read(
+                workspace_directory_path / "publication.json"
+            )[-5:]
+        ]
+        publication_stage_bounds = [
+            time_origin_ns + bridge_trace_record["end"],
+            *publication_timestamp_values,
+            convert_milliseconds_to_nanoseconds(render_request_record["start"]),
+        ]
+        for (
+            publication_stage_name,
+            publication_stage_start_ns,
+            publication_stage_end_ns,
+        ) in zip(
+            ("check", "tensor", "info", "publish", "receipt", "until_render"),
+            publication_stage_bounds[:-1],
+            publication_stage_bounds[1:],
+            strict=True,
         ):
-            status = {"tensor": "external", "until_render": "unresolved"}.get(name, "expandable")
-            add("compute.after." + name, left, right, "RESULT", ui if name == "until_render" else host, status)
-    if "render" in expanded:
-        add("render.server", ns(render["start"]), ns(render["headers"]), "HTTP", preview)
-        add("render.receive", ns(render["headers"]), ns(render["end"]), "TRANSFER", ui)
-    if "compute.bridge" in expanded:
-        for key, left, right, kind, status in (
+            publication_stage_status = {
+                "tensor": "external",
+                "until_render": "unresolved",
+            }.get(publication_stage_name, "expandable")
+            append_timeline_event(
+                "compute.after." + publication_stage_name,
+                publication_stage_start_ns,
+                publication_stage_end_ns,
+                "RESULT",
+                ui_source_prefix
+                if publication_stage_name == "until_render"
+                else image_node_source_path,
+                publication_stage_status,
+            )
+    if "render" in expanded_plan_entries:
+        append_timeline_event(
+            "render.server",
+            convert_milliseconds_to_nanoseconds(render_request_record["start"]),
+            convert_milliseconds_to_nanoseconds(render_request_record["headers"]),
+            "HTTP",
+            preview_source_prefix,
+        )
+        append_timeline_event(
+            "render.receive",
+            convert_milliseconds_to_nanoseconds(render_request_record["headers"]),
+            convert_milliseconds_to_nanoseconds(render_request_record["end"]),
+            "TRANSFER",
+            ui_source_prefix,
+        )
+    if "compute.bridge" in expanded_plan_entries:
+        for (
+            bridge_stage_name,
+            bridge_start_key,
+            bridge_end_key,
+            bridge_stage_kind,
+            bridge_stage_status,
+        ) in (
             ("prepare", "start", "mapped", "IPC", "expandable"),
             ("input", "mapped", "send", "XISF", "external"),
             ("worker", "send", "received", "IPC", "expandable"),
             ("return", "received", "end", "MAP", "expandable"),
         ):
-            add("compute.bridge." + key, origin + trace[left], origin + trace[right], kind, bridge, status)
-    if "render.server" in expanded:
-        a, z, w = read(work / "panels.json")[-1]
-        add("render.server.before", ns(render["start"]), a, "HTTP", preview)
-        add("render.server.panel", a, z, "MAP", preview + "/stretch.py")
-        if (work / "packing.json").exists():
-            packing = read(work / "packing.json")[-1]
-            add("render.server.release", z, packing, "RELEASE", preview + "/display.py", "atomic")
-            z = packing
-        add("render.server.pack", z, w, "PACK", preview + "/display.py")
-        add("render.server.headers", w, ns(render["headers"]), "HTTP", preview)
-    if "paint" in expanded:
-        canvas = ui + "/shared/components/image/PixelCanvas.vue"
-        add("paint.prepare", ns(render["end"]), ns(frame["start"]), "UI", canvas)
-        add("paint.allocate", ns(frame["start"]), ns(frame["made"]), "ALLOC", canvas, "external")
-        last = frame["made"]
-        for a, z in frame["strips"]:
-            add("paint.convert", ns(last), ns(a), "RGBA", canvas, "atomic")
-            add("paint.put", ns(a), ns(z), "CANVAS", canvas, "external")
-            last = z
-    if "compute.bridge.worker" in expanded:
-        bounds = [trace["send"], *trace["stages"], trace["received"]]
-        labels = ("send", "load", "algorithm", "save", "reply")
-        for key, left, r in zip(labels, bounds[:-1], bounds[1:], strict=True):
-            add(
-                "compute.bridge.worker." + key,
-                origin + left,
-                origin + r,
+            append_timeline_event(
+                "compute.bridge." + bridge_stage_name,
+                time_origin_ns + bridge_trace_record[bridge_start_key],
+                time_origin_ns + bridge_trace_record[bridge_end_key],
+                bridge_stage_kind,
+                image_bridge_source_path,
+                bridge_stage_status,
+            )
+    if "render.server" in expanded_plan_entries:
+        panel_start_ns, panel_end_ns, panel_ready_ns = read(
+            workspace_directory_path / "panels.json"
+        )[-1]
+        append_timeline_event(
+            "render.server.before",
+            convert_milliseconds_to_nanoseconds(render_request_record["start"]),
+            panel_start_ns,
+            "HTTP",
+            preview_source_prefix,
+        )
+        append_timeline_event(
+            "render.server.panel",
+            panel_start_ns,
+            panel_end_ns,
+            "MAP",
+            preview_source_prefix + "/stretch.py",
+        )
+        if (workspace_directory_path / "packing.json").exists():
+            packing_timestamp_ns = read(
+                workspace_directory_path / "packing.json"
+            )[-1]
+            append_timeline_event(
+                "render.server.release",
+                panel_end_ns,
+                packing_timestamp_ns,
+                "RELEASE",
+                preview_source_prefix + "/display.py",
+                "atomic",
+            )
+            panel_end_ns = packing_timestamp_ns
+        append_timeline_event(
+            "render.server.pack",
+            panel_end_ns,
+            panel_ready_ns,
+            "PACK",
+            preview_source_prefix + "/display.py",
+        )
+        append_timeline_event(
+            "render.server.headers",
+            panel_ready_ns,
+            convert_milliseconds_to_nanoseconds(render_request_record["headers"]),
+            "HTTP",
+            preview_source_prefix,
+        )
+    if "paint" in expanded_plan_entries:
+        canvas_source_path = (
+            ui_source_prefix + "/shared/components/image/PixelCanvas.vue"
+        )
+        append_timeline_event(
+            "paint.prepare",
+            convert_milliseconds_to_nanoseconds(render_request_record["end"]),
+            convert_milliseconds_to_nanoseconds(second_frame_record["start"]),
+            "UI",
+            canvas_source_path,
+        )
+        append_timeline_event(
+            "paint.allocate",
+            convert_milliseconds_to_nanoseconds(second_frame_record["start"]),
+            convert_milliseconds_to_nanoseconds(second_frame_record["made"]),
+            "ALLOC",
+            canvas_source_path,
+            "external",
+        )
+        previous_strip_end_ns = second_frame_record["made"]
+        for strip_start_ns, strip_end_ns in second_frame_record["strips"]:
+            append_timeline_event(
+                "paint.convert",
+                convert_milliseconds_to_nanoseconds(previous_strip_end_ns),
+                convert_milliseconds_to_nanoseconds(strip_start_ns),
+                "RGBA",
+                canvas_source_path,
+                "atomic",
+            )
+            append_timeline_event(
+                "paint.put",
+                convert_milliseconds_to_nanoseconds(strip_start_ns),
+                convert_milliseconds_to_nanoseconds(strip_end_ns),
+                "CANVAS",
+                canvas_source_path,
+                "external",
+            )
+            previous_strip_end_ns = strip_end_ns
+    if "compute.bridge.worker" in expanded_plan_entries:
+        worker_stage_bounds = [
+            bridge_trace_record["send"],
+            *bridge_trace_record["stages"],
+            bridge_trace_record["received"],
+        ]
+        worker_stage_labels = ("send", "load", "algorithm", "save", "reply")
+        for (
+            worker_stage_name,
+            worker_stage_start,
+            worker_stage_stop,
+        ) in zip(
+            worker_stage_labels,
+            worker_stage_bounds[:-1],
+            worker_stage_bounds[1:],
+            strict=True,
+        ):
+            append_timeline_event(
+                "compute.bridge.worker." + worker_stage_name,
+                time_origin_ns + worker_stage_start,
+                time_origin_ns + worker_stage_stop,
                 "SIRIL",
                 "src/astrophoto_software/siril/adapter/image_worker.py",
                 "external",
             )
-    if "compute.bridge.return" in expanded:
-        keys = ["received", "map_start", "map_end", "end"]
-        for key, left, r in zip(["check", "mapping", "finish"], keys[:-1], keys[1:], strict=True):
-            add(
-                "compute.bridge.return." + key,
-                origin + trace[left],
-                origin + trace[r],
+    if "compute.bridge.return" in expanded_plan_entries:
+        return_trace_keys = ["received", "map_start", "map_end", "end"]
+        for return_stage_name, return_start_key, return_end_key in zip(
+            ["check", "mapping", "finish"],
+            return_trace_keys[:-1],
+            return_trace_keys[1:],
+            strict=True,
+        ):
+            append_timeline_event(
+                "compute.bridge.return." + return_stage_name,
+                time_origin_ns + bridge_trace_record[return_start_key],
+                time_origin_ns + bridge_trace_record[return_end_key],
                 "MAP",
-                bridge,
-                "external" if key == "mapping" else "atomic",
+                image_bridge_source_path,
+                "external" if return_stage_name == "mapping" else "atomic",
             )
-    if "render.server.panel" in expanded:
-        split = read(work / "layout.json")[-1][0]
-        add("render.server.panel.allocate", read(work / "panels.json")[-1][0], split, "ALLOC", preview, "external")
-        end_panel = read(work / "panels.json")[-1][1]
-        if (work / "parallel.json").exists():
-            bounds = [split, *read(work / "parallel.json")[-4:], end_panel]
-            for name, left, right in zip(("layout", "pool", "map", "join", "finish"), bounds[:-1], bounds[1:], strict=True):
-                add("render.server.panel." + name, left, right, "MAP", preview + "/stretch.py", "expandable" if name == "map" else "atomic")
+    if "render.server.panel" in expanded_plan_entries:
+        split_timestamp_ns = read(workspace_directory_path / "layout.json")[-1][0]
+        append_timeline_event(
+            "render.server.panel.allocate",
+            read(workspace_directory_path / "panels.json")[-1][0],
+            split_timestamp_ns,
+            "ALLOC",
+            preview_source_prefix,
+            "external",
+        )
+        panel_end_timestamp_ns = read(
+            workspace_directory_path / "panels.json"
+        )[-1][1]
+        if (workspace_directory_path / "parallel.json").exists():
+            parallel_stage_bounds = [
+                split_timestamp_ns,
+                *read(workspace_directory_path / "parallel.json")[-4:],
+                panel_end_timestamp_ns,
+            ]
+            for (
+                parallel_stage_name,
+                parallel_stage_start_ns,
+                parallel_stage_end_ns,
+            ) in zip(
+                ("layout", "pool", "map", "join", "finish"),
+                parallel_stage_bounds[:-1],
+                parallel_stage_bounds[1:],
+                strict=True,
+            ):
+                append_timeline_event(
+                    "render.server.panel." + parallel_stage_name,
+                    parallel_stage_start_ns,
+                    parallel_stage_end_ns,
+                    "MAP",
+                    preview_source_prefix + "/stretch.py",
+                    "expandable" if parallel_stage_name == "map" else "atomic",
+                )
         else:
-            add("render.server.panel.map", split, end_panel, "MAP", preview + "/stretch.py")
-        pixels = np.memmap(work / "pixels.bin", dtype=np.uint8, mode="r")
-        if pixels.size != render["bytes"]:
+            append_timeline_event(
+                "render.server.panel.map",
+                split_timestamp_ns,
+                panel_end_timestamp_ns,
+                "MAP",
+                preview_source_prefix + "/stretch.py",
+            )
+        display_pixel_bytes = numpy.memmap(
+            workspace_directory_path / "pixels.bin", dtype=numpy.uint8, mode="r"
+        )
+        if display_pixel_bytes.size != render_request_record["bytes"]:
             raise ValueError("Missing pixels")
-        if reduced:
-            expected_rgb = np.empty(shape[1:], dtype=np.uint8)
-            for i in range(0, shape[1], 128):
-                rows = slice(i, i + 128)
-                expected_rgb[rows] = np.rint(np.clip(out[0, rows].astype(np.float64), 0, 1) * 255)
-            scaled = Image.fromarray(expected_rgb).resize((width, height), Image.Resampling.BOX)
-            np.testing.assert_array_equal(pixels.reshape(height, width, 3), np.asarray(scaled))
-        elif ref:
-            np.testing.assert_array_equal(pixels, np.memmap(workspace(base) / "pixels.bin", dtype=np.uint8, mode="r"))
+        if is_reduced_display_shape:
+            expected_rgb_pixels = numpy.empty(
+                TUNING_IMAGE_TENSOR_DIMENSIONS[1:], dtype=numpy.uint8
+            )
+            for row_start_index in range(
+                0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 128
+            ):
+                pixel_row_slice = slice(row_start_index, row_start_index + 128)
+                expected_rgb_pixels[pixel_row_slice] = numpy.rint(
+                    numpy.clip(
+                        output_image_pixels[0, pixel_row_slice].astype(
+                            numpy.float64
+                        ),
+                        0,
+                        1,
+                    )
+                    * 255
+                )
+            scaled_display_image = Image.fromarray(expected_rgb_pixels).resize(
+                (frame_width_pixels, frame_height_pixels), Image.Resampling.BOX
+            )
+            numpy.testing.assert_array_equal(
+                display_pixel_bytes.reshape(
+                    frame_height_pixels, frame_width_pixels, 3
+                ),
+                numpy.asarray(scaled_display_image),
+            )
+        elif baseline_reference_record:
+            numpy.testing.assert_array_equal(
+                display_pixel_bytes,
+                numpy.memmap(
+                    resolve_workspace_directory(baseline_folder_path)
+                    / "pixels.bin",
+                    dtype=numpy.uint8,
+                    mode="r",
+                ),
+            )
         else:
-            rgb = pixels.reshape(shape)
-            for i in range(0, shape[1], 128):
-                rows = slice(i, i + 128)
-                expected = np.rint(np.clip(out[0, rows].astype(np.float64), 0, 1) * 255)
-                np.testing.assert_array_equal(rgb[0, rows], expected)
-    if "render.receive" in expanded:
-        add("render.receive.dispatch", ns(render["headers"]), ns(render["read"]), "UI", ui)
-        add("render.receive.buffer", ns(render["read"]), ns(render["end"]), "TRANSFER", ui, "external")
+            full_display_pixels = display_pixel_bytes.reshape(
+                TUNING_IMAGE_TENSOR_DIMENSIONS
+            )
+            for row_start_index in range(
+                0, TUNING_IMAGE_TENSOR_DIMENSIONS[1], 128
+            ):
+                pixel_row_slice = slice(row_start_index, row_start_index + 128)
+                expected_row_pixels = numpy.rint(
+                    numpy.clip(
+                        output_image_pixels[0, pixel_row_slice].astype(
+                            numpy.float64
+                        ),
+                        0,
+                        1,
+                    )
+                    * 255
+                )
+                numpy.testing.assert_array_equal(
+                    full_display_pixels[0, pixel_row_slice], expected_row_pixels
+                )
+    if "render.receive" in expanded_plan_entries:
+        append_timeline_event(
+            "render.receive.dispatch",
+            convert_milliseconds_to_nanoseconds(render_request_record["headers"]),
+            convert_milliseconds_to_nanoseconds(render_request_record["read"]),
+            "UI",
+            ui_source_prefix,
+        )
+        append_timeline_event(
+            "render.receive.buffer",
+            convert_milliseconds_to_nanoseconds(render_request_record["read"]),
+            convert_milliseconds_to_nanoseconds(render_request_record["end"]),
+            "TRANSFER",
+            ui_source_prefix,
+            "external",
+        )
     save(
-        folder / "epoch.json",
+        experiment_folder_path / "epoch.json",
         dict(
-            begin=ns(start),
-            end=ns(end),
-            wall_ms=end - start,
+            begin=convert_milliseconds_to_nanoseconds(edit_start_ns),
+            end=convert_milliseconds_to_nanoseconds(edit_end_ns),
+            wall_ms=edit_end_ns - edit_start_ns,
             automation_ms=0,
-            remaining_ms=end - start,
-            requests=len(requests),
-            conditions=dict(browser=b["version"], format=render["format"]),
+            remaining_ms=edit_end_ns - edit_start_ns,
+            requests=len(edit_range_request_records),
+            conditions=dict(
+                browser=browser_trace_record["version"],
+                format=render_request_record["format"],
+            ),
             platform=sys.platform,
             python=sys.version,
             sample_interval_ms=10,
         ),
     )
-    (folder / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf8")
+    (experiment_folder_path / "events.jsonl").write_text(
+        "".join(
+            json.dumps(recorded_timeline_event) + "\n"
+            for recorded_timeline_event in recorded_timeline_events
+        ),
+        encoding="utf8",
+    )
+
+
+SCENARIO_PROTOCOL_MODULE = sys.modules[__name__]
+SCENARIO_PROTOCOL_MODULE.name = TUNING_SCENARIO_NAME
+SCENARIO_PROTOCOL_MODULE.objectives = TUNING_PERFORMANCE_OBJECTIVES
+SCENARIO_PROTOCOL_MODULE.contract = build_tuning_contract
+SCENARIO_PROTOCOL_MODULE.preflight = check_tuning_preflight
+SCENARIO_PROTOCOL_MODULE.run = run_tuning_scenario
+SCENARIO_PROTOCOL_MODULE.recover = recover_tuning_scenario
 
 
 if __name__ == "__main__":
-    cli(root, sys.modules[__name__])
+    cli(repository_root_path, SCENARIO_PROTOCOL_MODULE)

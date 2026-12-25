@@ -10,7 +10,7 @@ from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.database.models.media_operations import MediaOperationItemRecord
-from astrophoto.schemas.media import AppendTarget, HostPathsSource, MediaImportInput
+from astrophoto.schemas.media import HostPathsSource, MediaImportInput, SequenceAppendTarget
 from astrophoto.services.media.imports import append
 from astrophoto.services.media.imports.commit import commit_import_plan
 from astrophoto.services.media.imports.preview import build_import_preview
@@ -46,11 +46,11 @@ def queued_append_scenario(media_runtime_factory, isolated_transaction_manager, 
         MediaImportInput(
             media_type="sequence",
             source=HostPathsSource(kind="host_paths", paths=[str(source_file_path) for source_file_path in source_file_paths]),
-            append_to=AppendTarget(asset_id=media_asset_id, expected_version=asset_row_version),
+            append_to=SequenceAppendTarget(asset_id=media_asset_id, expected_version=asset_row_version),
             order="explicit",
         ),
     )
-    media_operation_id = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "checkpoint-append").operation_id
+    media_operation_id = commit_import_plan(library_media_runtime, import_plan_snapshot.import_preview_identifier, "checkpoint-append").media_operation_identifier
     return (
         library_media_runtime,
         media_operation_runner.media_jobs_by_id[media_operation_id],
@@ -78,9 +78,9 @@ def test_append_writes_three_checkpoints_per_batch_and_registers_once(
     ):
         media_operation_job(MediaOperationControlState(Event(), Event()))
     media_operation_receipt = read_import_receipt(library_media_runtime, media_operation_id)
-    assert media_operation_receipt.added_count == item_record_count
-    assert media_operation_receipt.file_count == item_record_count + 1
-    assert library_media_runtime.asset_record_service.read_asset_detail(media_asset_id).row_version == asset_row_version + 1
+    assert media_operation_receipt.added_file_count == item_record_count
+    assert media_operation_receipt.asset_file_count == item_record_count + 1
+    assert library_media_runtime.asset_record_service.read_asset_detail(media_asset_id).asset_row_version == asset_row_version + 1
     assert recorded_write_transactions.call_count == 3 * checkpoint_batch_count + 2  # Atomic registration and task completion.
     assert recorded_manifest_scans.call_count == 2
 
@@ -91,10 +91,10 @@ def test_registration_failure_after_flush_rolls_back_all_batches(queued_append_s
     with patch.object(append, "append_asset_sources", side_effect=ValueError("registration failed")) as register_published_images:
         media_operation_job(MediaOperationControlState(Event(), Event()))
     register_published_images.assert_called_once()
-    assert read_import_receipt(library_media_runtime, media_operation_id).status == "failed"
-    assert not read_operation_detail(library_media_runtime, media_operation_id).cleanup_pending
+    assert read_import_receipt(library_media_runtime, media_operation_id).operation_status_kind == "failed"
+    assert not read_operation_detail(library_media_runtime, media_operation_id).is_cleanup_pending
     asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(media_asset_id)
-    assert asset_detail_snapshot.file_count == 1 and asset_detail_snapshot.row_version == asset_row_version
+    assert asset_detail_snapshot.asset_file_count == 1 and asset_detail_snapshot.asset_row_version == asset_row_version
     assert {
         stored_file_path.name
         for stored_file_path in library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", "Source").iterdir()
@@ -143,14 +143,14 @@ def test_failure_after_rename_before_publication_checkpoint(queued_append_scenar
             replacement_file_path.write_bytes(b"replacement")
             expected_directory_names.add(replacement_file_path.name)
         recover_startup_operations(library_media_runtime)
-        assert read_operation_detail(library_media_runtime, media_operation_id).cleanup_pending == (failure_scenario_kind == "replacement")
+        assert read_operation_detail(library_media_runtime, media_operation_id).is_cleanup_pending == (failure_scenario_kind == "replacement")
         if failure_scenario_kind == "replacement":
             assert replacement_file_path.read_bytes() == b"replacement"
     else:
-        assert read_import_receipt(library_media_runtime, media_operation_id).status == "failed"
+        assert read_import_receipt(library_media_runtime, media_operation_id).operation_status_kind == "failed"
     assert {directory_entry_path.name for directory_entry_path in asset_storage_directory.iterdir()} == expected_directory_names
     asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(media_asset_id)
-    assert asset_detail_snapshot.file_count == 1 and asset_detail_snapshot.row_version == asset_row_version
+    assert asset_detail_snapshot.asset_file_count == 1 and asset_detail_snapshot.asset_row_version == asset_row_version
 
 
 def test_recovery_preserves_stage_without_checkpointed_identity(queued_append_scenario):
@@ -172,7 +172,7 @@ def test_recovery_preserves_stage_without_checkpointed_identity(queued_append_sc
     with patch.object(append, "prepare_import_file", emit_interrupt_after_prepare):
         media_operation_job(MediaOperationControlState(Event(), Event()))
     recover_startup_operations(library_media_runtime)
-    assert read_operation_detail(library_media_runtime, media_operation_id).cleanup_pending
+    assert read_operation_detail(library_media_runtime, media_operation_id).is_cleanup_pending
     assert (
         library_media_runtime.managed_media_paths.resolve_operation_stage_path(
             staged_media_file_records[0].storage_relative_key

@@ -6,7 +6,7 @@ from ....core.errors.catalog import ApplicationErrorCode
 from ....core.errors.exceptions import AstroPhotoError
 from ....database.repositories.media_operations import get_media_operation, update_media_operation, update_media_operation_item
 from ....domain.operations import OperationCallerScope
-from ....schemas.media import AcceptedOperation, ExportVerifyInput
+from ....schemas.media import AcceptedMediaOperation, ExportVerificationRequestInput
 from ....storage.media import MediaFileIdentity
 from ....storage.media import reading as media_file_reading
 from ..exports.export import _assert_export_target, _get_export_target
@@ -19,10 +19,10 @@ from ..runtime import MediaLibraryService
 def verify_export_operation(
     media_runtime_service: MediaLibraryService,
     media_operation_id: int,
-    operation_request_payload: ExportVerifyInput,
+    operation_request_payload: ExportVerificationRequestInput,
     *,
     operation_caller_scope: OperationCallerScope = "workbench",
-) -> AcceptedOperation:
+) -> AcceptedMediaOperation:
     """Queue verification for an unconfirmed published export.
 
     Args:
@@ -37,7 +37,9 @@ def verify_export_operation(
     Raises:
         AstroPhotoError: If the operation is not an unconfirmed export or cannot be verified.
     """
-    operation_target_value = _get_export_target(media_runtime_service, operation_request_payload.destination, operation_caller_scope)
+    operation_target_value = _get_export_target(
+        media_runtime_service, operation_request_payload.export_destination_path, operation_caller_scope
+    )
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         media_operation_record = get_media_operation(database_write_transaction.database_write_session, media_operation_id)
         if (
@@ -47,17 +49,21 @@ def verify_export_operation(
         ):
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if media_operation_record.media_operation_status == "completed":
-            return AcceptedOperation(operation_id=media_operation_record.media_operation_id, kind="export", status="completed")
+            return AcceptedMediaOperation(
+                media_operation_identifier=media_operation_record.media_operation_id,
+                media_operation_kind="export",
+                operation_status_kind="completed",
+            )
         if media_operation_record.media_operation_status in ("queued", "running"):
             if media_operation_record.media_operation_phase == "verifying":
-                return AcceptedOperation(
-                    operation_id=media_operation_record.media_operation_id,
-                    kind="export",
-                    status=media_operation_record.media_operation_status,
+                return AcceptedMediaOperation(
+                    media_operation_identifier=media_operation_record.media_operation_id,
+                    media_operation_kind="export",
+                    operation_status_kind=media_operation_record.media_operation_status,
                 )
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_still_running"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "export_still_running"})
         if media_operation_record.media_operation_status != "unconfirmed":
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_not_verifiable"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "export_not_verifiable"})
         update_media_operation(
             database_write_transaction.database_write_session,
             media_operation_id,
@@ -87,11 +93,19 @@ def verify_export_operation(
                 "request_id": None,
             },
         )
-        return AcceptedOperation(operation_id=media_operation_id, kind="export", status="unconfirmed")
+        return AcceptedMediaOperation(
+            media_operation_identifier=media_operation_id,
+            media_operation_kind="export",
+            operation_status_kind="unconfirmed",
+        )
     else:
         with media_runtime_service._media_state_lock:
-            media_runtime_service._export_targets_by_token.pop(operation_request_payload.destination, None)
-    return AcceptedOperation(operation_id=media_operation_id, kind="export", status="queued")
+            media_runtime_service._export_targets_by_token.pop(operation_request_payload.export_destination_path, None)
+    return AcceptedMediaOperation(
+        media_operation_identifier=media_operation_id,
+        media_operation_kind="export",
+        operation_status_kind="queued",
+    )
 
 
 def _run_export_verification(
@@ -251,7 +265,10 @@ def _run_export_verification(
                     or current_operation_record.media_operation_status != "running"
                     or current_operation_record.media_operation_phase != "verifying"
                 ):
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "export_verification_state_changed"})
+                    raise AstroPhotoError(
+                        ApplicationErrorCode.REVISION_CONFLICT,
+                        public_error_details={"reason": "export_verification_state_changed"},
+                    )
                 for operation_item_record in operation_item_records:
                     operation_item_receipt = {**(operation_item_record.operation_result_payload or {}), "verified_after_restart": True}
                     update_media_operation_item(
@@ -279,9 +296,11 @@ def _run_export_verification(
             media_operation_status="unconfirmed",
             operation_result_payload=None,
             operation_error_payload={
-                "code": caught_operation_failure.code.value,
+                        "code": caught_operation_failure.application_error_code.value,
                 "stage": "verification",
-                "reason_code": str((caught_operation_failure.details or {}).get("reason", "export_verification_failed")),
+                        "reason_code": str(
+                            (caught_operation_failure.public_error_details or {}).get("reason", "export_verification_failed")
+                        ),
                 "request_id": None,
             },
         )

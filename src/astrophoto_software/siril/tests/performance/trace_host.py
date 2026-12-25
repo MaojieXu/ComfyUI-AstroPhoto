@@ -13,8 +13,8 @@ from pathlib import Path
 from threading import local
 from typing import Any
 
-root = Path(__file__).resolve().parents[5]
-MONITORED = frozenset(
+repository_root_path = Path(__file__).resolve().parents[5]
+MONITORED_CALLABLE_NAMES = frozenset(
     {
         "execute_node",
         "inspect_input",
@@ -37,157 +37,337 @@ MONITORED = frozenset(
 
 
 @dataclass
-class _PendingInput:
-    started: int
-    state: str = "direct"
+class PendingWorkingFrameProbe:
+    """Track one in-flight working-frame acquisition until the probe observes it."""
+
+    started_time_ns: int
+    working_frame_state: str = "direct"
 
 
-class WorkingProbe:
-    def __init__(self, emit: Callable[[str, float], None]) -> None:
-        self.emit = emit
-        self._local = local()
+class WorkingFrameProbe:
+    """Record working-frame cache state when the trace observes a yield."""
 
-    def _pending(self) -> _PendingInput | None:
-        return getattr(self._local, "pending", None)
+    def __init__(self, trace_event_callback: Callable[[str, float], None]) -> None:
+        """Initialize the probe with its trace output callback.
 
-    def started(self) -> None:
-        self._local.pending = _PendingInput(time.perf_counter_ns())
+        Args:
+            trace_event_callback: Receives the event label and elapsed milliseconds.
+        """
+        self.trace_event_callback = trace_event_callback
+        self.thread_local_state = local()
 
-    def state(self, state: str) -> None:
-        pending = self._pending()
-        if pending:
-            pending.state = state
+    def read_pending_acquisition(self) -> PendingWorkingFrameProbe | None:
+        """Return the pending acquisition stored for the current thread."""
+        return getattr(self.thread_local_state, "pending_acquisition", None)
 
-    def yielded(self) -> None:
-        pending = self._pending()
-        if not pending:
-            return
-        self._local.pending = None
-        self.emit(
-            f"working {pending.state}",
-            (time.perf_counter_ns() - pending.started) / 1e6,
+    def start_working_frame_acquisition(self) -> None:
+        """Start timing one working-frame acquisition on the current thread."""
+        self.thread_local_state.pending_acquisition = PendingWorkingFrameProbe(
+            time.perf_counter_ns()
         )
 
-    def closed(self) -> None:
-        self._local.pending = None
+    def set_working_frame_state(self, working_frame_state: str) -> None:
+        """Set the cache state of the pending working-frame acquisition.
+
+        Args:
+            working_frame_state: Probe state observed before the frame yields.
+        """
+        pending_working_frame_acquisition = self.read_pending_acquisition()
+        if pending_working_frame_acquisition:
+            pending_working_frame_acquisition.working_frame_state = (
+                working_frame_state
+            )
+
+    def finish_yielded_acquisition(self) -> None:
+        """Emit the pending working-frame state when the acquisition yields."""
+        pending_working_frame_acquisition = self.read_pending_acquisition()
+        if not pending_working_frame_acquisition:
+            return
+        self.thread_local_state.pending_acquisition = None
+        self.trace_event_callback(
+            f"working {pending_working_frame_acquisition.working_frame_state}",
+            (
+                time.perf_counter_ns()
+                - pending_working_frame_acquisition.started_time_ns
+            )
+            / 1e6,
+        )
+
+    def clear_pending_acquisition(self) -> None:
+        """Clear the pending working-frame acquisition on the current thread."""
+        self.thread_local_state.pending_acquisition = None
 
 
-def build_callbacks(
-    mon: Any,
-    tool: int,
-    names: frozenset[str],
-    probe: WorkingProbe,
-    mark: Callable[..., None],
+def build_monitoring_callbacks(
+    python_monitoring_module: Any,
+    monitoring_tool_id: int,
+    monitored_callable_names: frozenset[str],
+    working_frame_probe: WorkingFrameProbe,
+    trace_event_callback: Callable[..., None],
 ) -> tuple[Callable[..., Any], Callable[..., None], Callable[..., None]]:
-    def start(code: Any, offset: int) -> Any:
-        """Start the trace host with the selected callbacks."""
-        if code.co_name not in names:
-            return mon.DISABLE
-        file = code.co_filename.replace("\\", "/")
-        if not ("/astrophoto/" in file or "/siril/" in file or file.endswith(("/execution.py", "/server.py"))):
-            return mon.DISABLE
-        if code.co_name == "acquire_working":
-            probe.started()
-            mon.set_local_events(tool, code, mon.events.PY_YIELD | mon.events.PY_RETURN)
+    """Build Python monitoring callbacks for selected benchmark callable names.
+
+    Args:
+        python_monitoring_module: Active sys.monitoring module.
+        monitoring_tool_id: Registered monitoring tool identifier.
+        monitored_callable_names: Code object names selected for tracing.
+        working_frame_probe: Probe recording working-frame cache state.
+        trace_event_callback: Callback receiving trace labels and elapsed time.
+
+    Returns:
+        Start, yield, and return callbacks registered with sys.monitoring.
+    """
+
+    def start_callable_trace(
+        callable_code_object: Any,
+        instruction_byte_offset: int,
+    ) -> Any:
+        """Enable local monitoring for one selected callable start.
+
+        Args:
+            callable_code_object: Code object entering execution.
+            instruction_byte_offset: Bytecode offset at callable start.
+        """
+        if callable_code_object.co_name not in monitored_callable_names:
+            return python_monitoring_module.DISABLE
+        callable_filename_text = callable_code_object.co_filename.replace("\\", "/")
+        if not (
+            "/astrophoto/" in callable_filename_text
+            or "/siril/" in callable_filename_text
+            or callable_filename_text.endswith(("/execution.py", "/server.py"))
+        ):
+            return python_monitoring_module.DISABLE
+        if callable_code_object.co_name == "acquire_working":
+            working_frame_probe.start_working_frame_acquisition()
+            python_monitoring_module.set_local_events(
+                monitoring_tool_id,
+                callable_code_object,
+                python_monitoring_module.events.PY_YIELD
+                | python_monitoring_module.events.PY_RETURN,
+            )
             return None
-        if code.co_name == "convert_fits":
-            probe.state("miss")
-        if file.endswith("/siril/adapter/session.py") and code.co_name == "_run_command":
-            command = sys._getframe(1).f_locals["command"]
-            mark("command " + command.split()[0])
-            if command.startswith("autostretch "):
-                mark(command)
+        if callable_code_object.co_name == "convert_fits":
+            working_frame_probe.set_working_frame_state("miss")
+        if (
+            callable_filename_text.endswith("/siril/adapter/session.py")
+            and callable_code_object.co_name == "_run_command"
+        ):
+            command_line_text = sys._getframe(1).f_locals["command"]
+            trace_event_callback("command " + command_line_text.split()[0])
+            if command_line_text.startswith("autostretch "):
+                trace_event_callback(command_line_text)
             return None
-        mon.set_local_events(tool, code, mon.events.PY_RETURN)
-        if code.co_name == "_read_line":
+        python_monitoring_module.set_local_events(
+            monitoring_tool_id,
+            callable_code_object,
+            python_monitoring_module.events.PY_RETURN,
+        )
+        if callable_code_object.co_name == "_read_line":
             return None
-        mark("start " + code.co_qualname)
+        trace_event_callback("start " + callable_code_object.co_qualname)
         return None
 
-    def yielded(code: Any, offset: int, value: object) -> None:
-        if code.co_name == "acquire_working":
-            probe.yielded()
+    def record_callable_yield(
+        callable_code_object: Any,
+        instruction_byte_offset: int,
+        callable_yielded_value: object,
+    ) -> None:
+        """Handle one monitored yield from a selected callable.
 
-    def end(code: Any, offset: int, value: object) -> None:
-        if code.co_name == "acquire_working":
-            probe.closed()
+        Args:
+            callable_code_object: Code object yielding control.
+            instruction_byte_offset: Bytecode offset of the yield instruction.
+            callable_yielded_value: Value yielded by the callable.
+        """
+        if callable_code_object.co_name == "acquire_working":
+            working_frame_probe.finish_yielded_acquisition()
+
+    def return_callable_trace(
+        callable_code_object: Any,
+        instruction_byte_offset: int,
+        callable_return_value: object,
+    ) -> None:
+        """Handle one monitored return from a selected callable.
+
+        Args:
+            callable_code_object: Code object returning control.
+            instruction_byte_offset: Bytecode offset of the return instruction.
+            callable_return_value: Value produced by the callable.
+        """
+        if callable_code_object.co_name == "acquire_working":
+            working_frame_probe.clear_pending_acquisition()
             return
-        if code.co_name == "inspect_input" and isinstance(value, tuple) and value[1]:
-            probe.state("hit")
-        if code.co_name == "_read_line":
-            if isinstance(value, str) and "Reading FITS:" in value:
-                mark(value)
+        if (
+            callable_code_object.co_name == "inspect_input"
+            and isinstance(callable_return_value, tuple)
+            and callable_return_value[1]
+        ):
+            working_frame_probe.set_working_frame_state("hit")
+        if callable_code_object.co_name == "_read_line":
+            if (
+                isinstance(callable_return_value, str)
+                and "Reading FITS:" in callable_return_value
+            ):
+                trace_event_callback(callable_return_value)
             return
-        mark("end " + code.co_qualname)
+        trace_event_callback("end " + callable_code_object.co_qualname)
 
-    return start, yielded, end
+    return start_callable_trace, record_callable_yield, return_callable_trace
 
 
-def main() -> None:
+def run_trace_host() -> None:
     """Start tracing inside the selected performance workspace."""
-    host = root.parents[1]
-    work = Path(sys.argv[1]).resolve()
-    compare = sys.argv[2:] == ["--compare"]
-    if work.parent != root / ".artifact/performance":
+    comfyui_root_path = repository_root_path.parents[1]
+    performance_workspace_path = Path(sys.argv[1]).resolve()
+    is_comparison_enabled = sys.argv[2:] == ["--compare"]
+    if performance_workspace_path.parent != repository_root_path / ".artifact/performance":
         raise ValueError("Expected a dedicated performance directory")
-    work.mkdir(parents=True, exist_ok=True)
-    source = Path(os.environ.get("ASTROPHOTO_BENCH_SOURCE", root)).resolve()
-    plugin = work / "custom_nodes" / root.name
-    plugin.mkdir(parents=True)
-    shutil.copy(source / "__init__.py", plugin)
-    for sub in ("src/astrophoto", "src/astrophoto_software", "js", "locales"):
-        shutil.copytree(source / sub, plugin / sub, ignore=shutil.ignore_patterns("__pycache__", "tests"))
-    if compare:
-        os.environ["SIRIL_COMPARISON"] = str(work)
-        shutil.copy(Path(__file__).with_name("comparison_hooks.py"), plugin / "comparison_hooks.py")
-        entry = plugin / "__init__.py"
-        text = entry.read_text(encoding="utf8")
-        marker = "self._registered_node_types = load_host_node_types(load_host_extension())"
-        assert text.count(marker) == 1
-        entry.write_text(
-            text.replace(
-                marker,
-                marker + "\n        from . import comparison_hooks\n        comparison_hooks.install()",
+    performance_workspace_path.mkdir(parents=True, exist_ok=True)
+    source_repository_path = Path(
+        os.environ.get("ASTROPHOTO_BENCH_SOURCE", repository_root_path)
+    ).resolve()
+    plugin_directory_path = (
+        performance_workspace_path / "custom_nodes" / repository_root_path.name
+    )
+    plugin_directory_path.mkdir(parents=True)
+    shutil.copy(source_repository_path / "__init__.py", plugin_directory_path)
+    for copied_directory_name in (
+        "src/astrophoto",
+        "src/astrophoto_software",
+        "js",
+        "locales",
+    ):
+        shutil.copytree(
+            source_repository_path / copied_directory_name,
+            plugin_directory_path / copied_directory_name,
+            ignore=shutil.ignore_patterns("__pycache__", "tests"),
+        )
+    if is_comparison_enabled:
+        os.environ["ASTROPHOTO_SIRIL_COMPARISON"] = str(performance_workspace_path)
+        shutil.copy(
+            Path(__file__).with_name("comparison_hooks.py"),
+            plugin_directory_path / "comparison_hooks.py",
+        )
+        entrypoint_file_path = plugin_directory_path / "__init__.py"
+        entrypoint_source_text = entrypoint_file_path.read_text(encoding="utf8")
+        registration_marker_text = (
+            "self._registered_node_types = load_host_node_types(load_host_extension())"
+        )
+        assert entrypoint_source_text.count(registration_marker_text) == 1
+        entrypoint_file_path.write_text(
+            entrypoint_source_text.replace(
+                registration_marker_text,
+                registration_marker_text
+                + "\n        from . import comparison_hooks\n"
+                + "        comparison_hooks.install_comparison_hooks()",
             ),
             encoding="utf8",
         )
     os.environ.update(
-        ASTROPHOTO_DATA_HOME=str(plugin / ".artifact/dev-home/.astrophoto"),
+        ASTROPHOTO_DATA_HOME=str(
+            plugin_directory_path / ".artifact/dev-home/.astrophoto"
+        ),
         ASTROPHOTO_MCP_PORT="18766",
         DBUS_SESSION_BUS_ADDRESS="disabled:",
     )
-    os.chdir(host)
-    sys.path.insert(0, str(host))
-    sys.argv = ["main.py", "--cpu", "--port", "18189", "--disable-auto-launch", "--base-directory", str(work)]
-    stream = (work / "host.jsonl").open("w", encoding="utf8", buffering=1)
+    os.chdir(comfyui_root_path)
+    sys.path.insert(0, str(comfyui_root_path))
+    sys.argv = [
+        "main.py",
+        "--cpu",
+        "--port",
+        "18189",
+        "--disable-auto-launch",
+        "--base-directory",
+        str(performance_workspace_path),
+    ]
+    host_trace_log_stream = (
+        performance_workspace_path / "host.jsonl"
+    ).open("w", encoding="utf8", buffering=1)
 
-    def mark(name: str, elapsed_ms: float | None = None) -> None:
-        item: list[object] = [time.time_ns() / 1e6, name]
-        if elapsed_ms is not None:
-            item.append(round(elapsed_ms, 3))
-        stream.write(json.dumps(item) + "\n")
+    def record_trace_event(
+        event_name_text: str,
+        elapsed_duration_ms: float | None = None,
+    ) -> None:
+        """Append one timestamped trace event to the host JSONL stream.
 
-    class TimedProcess(subprocess.Popen):
-        def __init__(self, args, *a, **kw):
-            trace = isinstance(args, list) and "--pipe" in args and "siril-cli" in str(args[0]).lower()
-            if trace:
-                mark("spawn")
-            super().__init__(args, *a, **kw)
-            if trace:
-                mark("spawned")
+        Args:
+            event_name_text: Observed trace event label.
+            elapsed_duration_ms: Optional elapsed duration in milliseconds.
+        """
+        trace_event_entries: list[object] = [time.time_ns() / 1e6, event_name_text]
+        if elapsed_duration_ms is not None:
+            trace_event_entries.append(round(elapsed_duration_ms, 3))
+        host_trace_log_stream.write(json.dumps(trace_event_entries) + "\n")
 
-    subprocess.Popen = TimedProcess
-    mon = sys.monitoring
-    tool = mon.PROFILER_ID
-    mon.use_tool_id(tool, "siril test")
-    probe = WorkingProbe(lambda name, elapsed: mark(name, elapsed))
-    start, yielded, end = build_callbacks(mon, tool, MONITORED, probe, mark)
-    mon.register_callback(tool, mon.events.PY_START, start)
-    mon.register_callback(tool, mon.events.PY_YIELD, yielded)
-    mon.register_callback(tool, mon.events.PY_RETURN, end)
-    mon.set_events(tool, mon.events.PY_START)
+    class TimedSirilProcessWrapper(subprocess.Popen):
+        """Record timestamps around traced Siril CLI subprocess launches."""
+
+        def __init__(
+            self,
+            launch_command_arguments,
+            *additional_process_arguments,
+            **additional_keyword_arguments,
+        ):
+            """Initialize the subprocess and emit launch markers when traced.
+
+            Args:
+                launch_command_arguments: Command argument sequence passed to Popen.
+                additional_process_arguments: Additional positional Popen arguments.
+                additional_keyword_arguments: Additional keyword Popen arguments.
+            """
+            is_siril_cli_launch = (
+                isinstance(launch_command_arguments, list)
+                and "--pipe" in launch_command_arguments
+                and "siril-cli" in str(launch_command_arguments[0]).lower()
+            )
+            if is_siril_cli_launch:
+                record_trace_event("spawn")
+            super().__init__(
+                launch_command_arguments,
+                *additional_process_arguments,
+                **additional_keyword_arguments,
+            )
+            if is_siril_cli_launch:
+                record_trace_event("spawned")
+
+    subprocess.Popen = TimedSirilProcessWrapper
+    python_monitoring_module = sys.monitoring
+    monitoring_tool_id = python_monitoring_module.PROFILER_ID
+    python_monitoring_module.use_tool_id(monitoring_tool_id, "siril test")
+    working_frame_probe = WorkingFrameProbe(record_trace_event)
+    (
+        start_monitoring_callback,
+        yield_monitoring_callback,
+        return_monitoring_callback,
+    ) = build_monitoring_callbacks(
+        python_monitoring_module,
+        monitoring_tool_id,
+        MONITORED_CALLABLE_NAMES,
+        working_frame_probe,
+        record_trace_event,
+    )
+    python_monitoring_module.register_callback(
+        monitoring_tool_id,
+        python_monitoring_module.events.PY_START,
+        start_monitoring_callback,
+    )
+    python_monitoring_module.register_callback(
+        monitoring_tool_id,
+        python_monitoring_module.events.PY_YIELD,
+        yield_monitoring_callback,
+    )
+    python_monitoring_module.register_callback(
+        monitoring_tool_id,
+        python_monitoring_module.events.PY_RETURN,
+        return_monitoring_callback,
+    )
+    python_monitoring_module.set_events(
+        monitoring_tool_id,
+        python_monitoring_module.events.PY_START,
+    )
     runpy.run_path("main.py", run_name="__main__")
 
 
 if __name__ == "__main__":
-    main()
+    run_trace_host()

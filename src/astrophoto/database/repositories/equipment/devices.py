@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ....core.constants import DEFAULT_PAGE_ITEM_COUNT
 from ....domain.equipment import EquipmentSortField, EquipmentTypeKind, ProfileStatusKind, normalize_search_name_key
-from ....schemas.schema_models import SortDirection
+from ....schemas.schema_models import SortDirectionValue
 from ...models import EquipmentProfileRecord
 from ..pagination import RepositoryPageResult
 from .queries import EquipmentPageCursor, build_device_search_predicate, load_profile_page
@@ -21,7 +21,7 @@ def list_device_profile_page(
     device_equipment_type: EquipmentTypeKind | None = None,
     profile_status_filter: ProfileStatusKind | None = "active",
     profile_sort_field: EquipmentSortField = "created",
-    profile_sort_direction: SortDirection = "desc",
+    profile_sort_direction: SortDirectionValue = "desc",
     after_page_cursor: EquipmentPageCursor | None = None,
     requested_page_item_count: int = DEFAULT_PAGE_ITEM_COUNT,
 ) -> RepositoryPageResult[EquipmentProfileRecord, EquipmentPageCursor]:

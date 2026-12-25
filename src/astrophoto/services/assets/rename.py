@@ -19,7 +19,7 @@ from ...database.connection.transactions import DatabaseTransactionManager
 from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ...database.repositories.assets import get_asset_record
 from ...domain.assets import AssetMediaType
-from ...schemas.schema_models import InputModel, ResourceId
+from ...schemas.schema_models import ProtocolInputModel, ResourceIdentifierValue
 from ...storage.media import ManagedMediaPaths, MediaDirectoryIdentity, MediaFileIdentity
 from ...storage.media import directories as managed_directory_operations
 from ...storage.media import reading as managed_file_reader
@@ -29,12 +29,12 @@ asset_rename_logger = get_module_logger(__name__)
 MAX_RENAME_INTENT_DOCUMENT_BYTES = 4096
 
 
-class _RenameIntentDocument(InputModel):
+class _RenameIntentDocument(ProtocolInputModel):
     """Persist one owned directory rename intent for commit reconciliation."""
 
     library_instance_identifier: str = Field(alias="instance_id")
-    target_asset_identifier: ResourceId = Field(alias="asset_id")
-    expected_asset_version: ResourceId = Field(alias="version")
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    expected_asset_version: ResourceIdentifierValue = Field(alias="version")
     asset_media_type: AssetMediaType = Field(alias="media_type")
     previous_asset_name: str = Field(alias="old_name")
     requested_asset_name: str = Field(alias="new_name")
@@ -44,7 +44,7 @@ class _RenameIntentDocument(InputModel):
     registered_manifest_digest: str = Field(alias="manifest_digest")
 
     @property
-    def build_directory_identity(self) -> MediaDirectoryIdentity:
+    def recorded_directory_identity(self) -> MediaDirectoryIdentity:
         """Build the recorded directory identity for manifest verification."""
         return MediaDirectoryIdentity(self.directory_storage_device, self.directory_file_number)
 
@@ -124,13 +124,13 @@ class AssetRenameTransaction:
             WriteUnconfirmedError: If another rename already owns the marker path.
         """
         if is_asset_operation_active(database_write_session, managed_asset_record.media_asset_id):
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "in_use"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "in_use"})
         marker_document_path = resolve_checked_path(
             _resolve_rename_marker_directory(managed_media_paths) / f"{managed_asset_record.media_asset_id}.json"
         )
         if marker_document_path.exists():
             raise WriteUnconfirmedError(
-                details={
+                public_error_details={
                     "resource_id": managed_asset_record.media_asset_id,
                     "reason": "asset_rename_pending",
                 }
@@ -148,7 +148,9 @@ class AssetRenameTransaction:
             target_directory_path = managed_media_paths.resolve_asset_directory(managed_asset_record.asset_media_type, requested_asset_name)
             is_case_only_rename = managed_asset_record.media_asset_name.casefold() == requested_asset_name.casefold()
             if target_directory_path.exists() and not is_case_only_rename:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_name_conflict"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "asset_name_conflict"}
+                )
             actual_files_by_name = managed_file_reader.inspect_asset_entries(
                 managed_media_paths,
                 managed_asset_record.asset_media_type,
@@ -159,7 +161,7 @@ class AssetRenameTransaction:
         except (ValueError, OSError) as rename_check_error:
             raise AstroPhotoError(
                 ApplicationErrorCode.REVISION_CONFLICT,
-                details={"reason": "managed_files_changed"},
+                public_error_details={"reason": "managed_files_changed"},
             ) from rename_check_error
         rename_intent_document = _RenameIntentDocument.model_validate(
             {
@@ -231,7 +233,7 @@ class AssetRenameTransaction:
                 rename_intent_document.previous_asset_name,
                 rename_intent_document.requested_asset_name,
                 expected_files_by_name=registered_files_by_name,
-                expected_directory_identity=rename_intent_document.build_directory_identity,
+                expected_directory_identity=rename_intent_document.recorded_directory_identity,
                 temporary_directory_name=rename_intent_document.temporary_directory_name,
             )
         except (ValueError, OSError) as rename_operation_error:
@@ -242,7 +244,7 @@ class AssetRenameTransaction:
                 conflict_reason_code = "asset_name_conflict"
             raise AstroPhotoError(
                 ApplicationErrorCode.REVISION_CONFLICT,
-                details={"reason": conflict_reason_code},
+                public_error_details={"reason": conflict_reason_code},
             ) from rename_operation_error
 
     def finish_rename_intent(self) -> None:
@@ -328,7 +330,7 @@ class AssetRenameTransaction:
                         candidate_directory_names[0],
                         managed_asset_record.media_asset_name,
                         expected_files_by_name=registered_files_by_name,
-                        expected_directory_identity=rename_intent_document.build_directory_identity,
+                        expected_directory_identity=rename_intent_document.recorded_directory_identity,
                         temporary_directory_name=rename_intent_document.temporary_directory_name,
                     )
             elif (
@@ -345,7 +347,7 @@ class AssetRenameTransaction:
                     managed_asset_record.asset_media_type,
                     managed_asset_record.media_asset_name,
                 )
-                != rename_intent_document.build_directory_identity
+                != rename_intent_document.recorded_directory_identity
             ):
                 raise ValueError("Asset directory was replaced")
             if (

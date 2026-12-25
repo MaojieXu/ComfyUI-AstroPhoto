@@ -39,7 +39,7 @@ def test_invalid_settings_never_replaced(tmp_path, settings_file_name, settings_
     settings_file_path.write_text(settings_document_text, encoding="utf8")
     with pytest.raises(StartupConfigurationError) as configuration_load_error:
         load_runtime_settings(tmp_path)
-    assert configuration_load_error.value.code is ApplicationErrorCode.CONFIGURATION_ERROR
-    assert configuration_load_error.value.diagnostic.reason_code == f"invalid_{settings_file_name[:-5]}"
+    assert configuration_load_error.value.application_error_code is ApplicationErrorCode.CONFIGURATION_ERROR
+    assert configuration_load_error.value.failure_diagnostic_evidence.failure_reason_code == f"invalid_{settings_file_name[:-5]}"
     assert settings_file_path.read_text(encoding="utf8") == settings_document_text
     assert list(tmp_path.iterdir()) == [settings_file_path]

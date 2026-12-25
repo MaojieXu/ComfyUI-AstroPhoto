@@ -9,7 +9,11 @@ from tests.support.nodes.geometry import SDK_GEOMETRY_BUNDLE
 
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.host.nodes.views import build_execution_receipt, build_view_schema
-from astrophoto.nodes import Output, Text, register
+from astrophoto.nodes import (
+    LocalizedTextValue,
+    NodeOutputPort,
+    register_software_bundles,
+)
 from astrophoto.services.nodes.execution import PublishedNodeExecutionResult, run_node_operation
 from astrophoto.services.nodes.results import NodeResultStore, PublishedResultMetadata
 
@@ -41,7 +45,7 @@ def publish_receipt_output(
         target_canvas_identifier,
         cache_node_identifier,
         node_cache_directory,
-        node_registration_entry.node.node_id,
+        node_registration_entry.declared_node_definition.node_type_identifier,
     )
     with node_result_store.begin_result_stage(
         target_canvas_identifier,
@@ -49,7 +53,7 @@ def publish_receipt_output(
         "output",
         (),
         0,
-        registered_node_type=node_registration_entry.node.node_id,
+        registered_node_type=node_registration_entry.declared_node_definition.node_type_identifier,
     ) as result_execution_session:
         for output_port_identifier, published_result_metadata in result_metadata_by_port.items():
             staged_output_path = result_execution_session.staged_result_store.allocate_output_file_path(
@@ -71,7 +75,7 @@ def test_component_projection_preserves_directions_and_field_names():
         batch_node_registration,
         crop_node_registration,
         points_node_registration,
-    ) = register(SDK_EXAMPLE_BUNDLE, SDK_GEOMETRY_BUNDLE)
+    ) = register_software_bundles(SDK_EXAMPLE_BUNDLE, SDK_GEOMETRY_BUNDLE)
     projected_view_layout = build_view_schema(source_node_registration)
     assert [source_projection_record["sequence"] for source_projection_record in projected_view_layout["viewers"][0]["sources"]] == [
         False,
@@ -94,7 +98,7 @@ def test_component_projection_preserves_directions_and_field_names():
 
 
 def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
-    source_node_registration, _, batch_node_registration = register(SDK_EXAMPLE_BUNDLE)
+    source_node_registration, _, batch_node_registration = register_software_bundles(SDK_EXAMPLE_BUNDLE)
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     for node_position_index, registered_node_entry in enumerate(
         (source_node_registration, batch_node_registration),
@@ -106,7 +110,7 @@ def test_receipt_has_original_frame_id_and_exact_parent(tmp_path: Path):
             1,
             str(node_position_index),
             node_cache_directory,
-            registered_node_entry.node.node_id,
+            registered_node_entry.declared_node_definition.node_type_identifier,
         )
     first_execution_result = run_node_operation(
         source_node_registration,
@@ -214,13 +218,23 @@ def test_receipt_marks_ser_output_not_previewable(
     else:
         result_metadata_by_port = {"image": PublishedResultMetadata(display_file_name=member_filename_values[0])}
     receipt_node_registration = SimpleNamespace(
-        node=SimpleNamespace(node_id="AstroPhotoSdkReceiptFixture", parameters=()),
-        outputs=(
-            Output("folder_path", Text("Folder", "目录"), "folder")
-            if is_sequence_output
-            else Output.image("image", label=Text("Image", "图像")),
+        declared_node_definition=SimpleNamespace(
+            node_type_identifier="AstroPhotoSdkReceiptFixture",
+            declared_parameter_descriptors=(),
         ),
-        inputs=(),
+        registered_output_ports=(
+            NodeOutputPort(
+                "folder_path",
+                LocalizedTextValue("Folder", "目录"),
+                "folder",
+            )
+            if is_sequence_output
+            else NodeOutputPort.create_image_output(
+                "image",
+                port_display_label=LocalizedTextValue("Image", "图像"),
+            ),
+        ),
+        registered_input_ports=(),
     )
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     published_execution_result = publish_receipt_output(

@@ -5,14 +5,14 @@ import asyncio
 import pytest
 from fastmcp import Client
 from pydantic import field_serializer
-from tests.support.mcp import verify_tool_failure_response, build_sample_operation
+from tests.support.mcp import build_sample_operation, verify_tool_failure_response
 from tests.support.probe import ProbeRecordOutput
 
 from astrophoto.core.errors.exceptions import OperationFailureEvidence, WriteUnconfirmedError
 from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.mcp import server
 from astrophoto.mcp.discovery import PublicOperationCatalog, PublicOperationDefinition
-from astrophoto.schemas.schema_models import Empty
+from astrophoto.schemas.schema_models import EmptyInputModel
 
 
 def test_uncertain_commit_and_internal_failure_are_not_replayed(caplog, capsys):
@@ -26,8 +26,8 @@ def test_uncertain_commit_and_internal_failure_are_not_replayed(caplog, capsys):
         """
         execution_call_records.append("write")
         raise WriteUnconfirmedError(
-            details={"record_id": 7, "operation_id": "op-1", "resource_id": "C:/private-value", "secret": "private-value"},
-            diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
+            public_error_details={"record_id": 7, "operation_id": "op-1", "resource_id": "C:/private-value", "secret": "private-value"},
+            failure_diagnostic_evidence=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
         )
 
     def dispatch_unexpected_failure(ignored_operation_input):
@@ -90,7 +90,7 @@ def test_output_failure_after_acknowledged_write(synthetic_failure_mode):
     class AcknowledgedReceiptRecord(ProbeRecordOutput):
         """Record a successful write with a configurable serialization failure."""
 
-        @field_serializer("value")
+        @field_serializer("current_probe_text")
         def serialize_receipt_value(self, stored_receipt_value: str) -> str:
             """Raise during serialization only in the configured failure mode.
 
@@ -104,20 +104,20 @@ def test_output_failure_after_acknowledged_write(synthetic_failure_mode):
                 raise ValueError("private-value")
             return stored_receipt_value
 
-    def dispatch_projection_case(validated_operation_input):
+    def dispatch_projection_case(ignored_operation_input):
         """Return the result shape selected by the synthetic failure mode.
 
         Args:
-            validated_operation_input: Validated operation input.
+            ignored_operation_input: Validated operation input unused by this synthetic action.
 
         Returns:
             Empty or receipt record, optionally wrapped as a committed write.
         """
         execution_call_records.append(1)
         if synthetic_failure_mode == "read":
-            return Empty()
+            return EmptyInputModel()
         operation_projection_result = (
-            Empty() if synthetic_failure_mode == "validation" else AcknowledgedReceiptRecord(value="stored", row_version=2)
+            EmptyInputModel() if synthetic_failure_mode == "validation" else AcknowledgedReceiptRecord(value="stored", row_version=2)
         )
         return CommittedWriteReceipt(
             operation_projection_result,
@@ -130,7 +130,7 @@ def test_output_failure_after_acknowledged_write(synthetic_failure_mode):
             public_operation_name="action",
             operation_category_name="example",
             operation_description_text="Project a result.",
-            operation_input_model=Empty,
+            operation_input_model=EmptyInputModel,
             operation_output_model=AcknowledgedReceiptRecord,
             operation_execution_callback=dispatch_projection_case,
             is_read_only=synthetic_failure_mode == "read",

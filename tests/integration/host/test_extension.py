@@ -107,7 +107,7 @@ def test_shutdown_rejects_new_requests_and_drains_real_http(host_application_fac
         host_web_application.add_routes(host_route_table)
         async with TestClient(TestServer(host_web_application)) as http_test_client:
             await host_application_instance.start_application_lifecycle()
-            active_http_request = asyncio.create_task(http_test_client.get(HTTP_API_BASE_PATH + "/check"))
+            active_http_request_task = asyncio.create_task(http_test_client.get(HTTP_API_BASE_PATH + "/check"))
             try:
                 assert await asyncio.to_thread(request_entered_event.wait, 3)
                 await host_web_application.shutdown()
@@ -118,7 +118,7 @@ def test_shutdown_rejects_new_requests_and_drains_real_http(host_application_fac
                 request_release_event.set()
             await asyncio.wait_for(application_closing_task, 3)
             assert request_exited_event.is_set()
-            assert (await active_http_request).status == 204
+            assert (await active_http_request_task).status == 204
         await host_application_instance.close_application_lifecycle()
         with pytest.raises(RuntimeError, match="restart"):
             await host_application_instance.start_application_lifecycle()

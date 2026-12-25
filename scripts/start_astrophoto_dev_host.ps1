@@ -20,7 +20,7 @@ if (!$PSBoundParameters.ContainsKey('McpPort')) {
     Push-Location -LiteralPath (Join-Path $project 'src')
     try {
         # Keep Python string literals intact on both Windows PowerShell and pwsh.
-        $resolvedPort = & $Python -c "import os, sys; from pathlib import Path; from astrophoto.core.config import load_runtime_settings, load_mcp_settings; print(load_mcp_settings(None if os.getenv('ASTROPHOTO_MCP_PORT') else load_runtime_settings(Path(sys.argv[1])).runtime_preference_document.mcp.port).port)" $dataRoot
+        $resolvedPort = & $Python -c "import os, sys; from pathlib import Path; from astrophoto.core.config import load_runtime_settings, load_mcp_settings; print(load_mcp_settings(None if os.getenv('ASTROPHOTO_MCP_PORT') else load_runtime_settings(Path(sys.argv[1])).runtime_preference_document.runtime_mcp_preferences.mcp_listener_port).mcp_listener_port)" $dataRoot
         if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the MCP port' }
         $McpPort = [int]$resolvedPort
     } finally {

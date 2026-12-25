@@ -14,6 +14,23 @@ from astrophoto.mcp.registry import build_operation_catalog
 from astrophoto.mcp.server import create_mcp_server
 
 
+def resolve_input_property_schema(operation_input_schema, declared_property_name):
+    """Resolve one tool property through its local JSON-schema reference.
+
+    Args:
+        operation_input_schema: Tool input schema containing properties and definitions.
+        declared_property_name: Wire property name to resolve from the input schema.
+
+    Returns:
+        Resolved schema mapping for the requested input property.
+    """
+    resolved_property_schema = operation_input_schema["properties"][declared_property_name]
+    while "$ref" in resolved_property_schema:
+        referenced_schema_name = resolved_property_schema["$ref"].rsplit("/", 1)[-1]
+        resolved_property_schema = operation_input_schema["$defs"][referenced_schema_name]
+    return resolved_property_schema
+
+
 async def request_equipment_call_error(
     mcp_protocol_client,
     equipment_operation_suffix,
@@ -97,7 +114,7 @@ def test_official_discovery_and_strict_arguments(tmp_path):
                             {"required": ["name"]},
                         ]
                     if operation_suffix_name not in {"create", "list"}:
-                        assert operation_input_schema["properties"]["id"]["type"] == "integer"
+                        assert resolve_input_property_schema(operation_input_schema, "id")["type"] == "integer"
                     await verify_tool_failure_response(
                         mcp_protocol_client,
                         equipment_operation_prefix + operation_suffix_name,
@@ -109,8 +126,8 @@ def test_official_discovery_and_strict_arguments(tmp_path):
                     "id",
                     "expected_version",
                 }
-                assert update_input_schema["properties"]["name"]["type"] == "string"
-                assert {"type": "null"} in update_input_schema["properties"]["notes"]["anyOf"]
+                assert resolve_input_property_schema(update_input_schema, "name")["type"] == "string"
+                assert {"type": "null"} in resolve_input_property_schema(update_input_schema, "notes")["anyOf"]
                 assert ("relation" in category_tools_by_name[equipment_operation_prefix + "usage"]["inputSchema"]["properties"]) == (
                     equipment_operation_prefix == "equipment_"
                 )

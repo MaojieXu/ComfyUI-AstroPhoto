@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from astrophoto.nodes import Parameter, Text, load_i18n
+from astrophoto.nodes import (
+    LocalizedTextValue,
+    NodeParameterDescriptor,
+    load_localized_node_catalog,
+)
 
 
 def write_bilingual_resource_pair(
@@ -32,6 +36,20 @@ def write_bilingual_resource_pair(
             json.dumps(localized_resource_document, ensure_ascii=False),
             encoding="utf-8",
         )
+
+
+def create_localized_choice_parameter(localized_choice_help):
+    """Create the choice parameter used to verify localized help wiring.
+
+    Args:
+        localized_choice_help: Loaded localized help record for the choice parameter.
+    """
+    return NodeParameterDescriptor.create_choice_parameter(
+        "mode",
+        localized_help_record=localized_choice_help,
+        default_parameter_value="first",
+        choice_option_values=("first", "second"),
+    )
 
 
 def test_loader_builds_node_catalog_and_parameter_help(tmp_path: Path):
@@ -76,22 +94,26 @@ def test_loader_builds_node_catalog_and_parameter_help(tmp_path: Path):
         },
     )
 
-    loaded_node_catalog = load_i18n(node_module_path)
+    loaded_node_catalog = load_localized_node_catalog(node_module_path)
     parameter_help_record = loaded_node_catalog.parameters.mode
-    DECLARED_CHOICE_PARAMETER = Parameter.choice(  # noqa: N806 - naming checker reserves declaration constants
-        "mode",
-        localized_help_record=parameter_help_record,
-        default="first",
-        options=("first", "second"),
-    )
+    declared_choice_parameter = create_localized_choice_parameter(parameter_help_record)
 
-    assert loaded_node_catalog.title == Text("Stretch Example", "拉伸示例")
-    assert loaded_node_catalog.inputs.image == Text("Image", "图像")
-    assert DECLARED_CHOICE_PARAMETER.label == Text("Mode", "模式")
-    assert DECLARED_CHOICE_PARAMETER.summary == Text("Choose one mode.", "选择一种模式。")
-    assert DECLARED_CHOICE_PARAMETER.description == Text("Detailed mode help.", "模式详细说明。")
-    assert DECLARED_CHOICE_PARAMETER.tips == (Text("Compare both modes.", "比较两种模式。"),)
-    assert DECLARED_CHOICE_PARAMETER.option_labels == (Text("First", "第一"), Text("Second", "第二"))
+    assert loaded_node_catalog.title == LocalizedTextValue("Stretch Example", "拉伸示例")
+    assert loaded_node_catalog.inputs.image == LocalizedTextValue("Image", "图像")
+    assert declared_choice_parameter.parameter_display_label == LocalizedTextValue("Mode", "模式")
+    assert declared_choice_parameter.parameter_summary_text == LocalizedTextValue(
+        "Choose one mode.", "选择一种模式。"
+    )
+    assert declared_choice_parameter.parameter_description_text == LocalizedTextValue(
+        "Detailed mode help.", "模式详细说明。"
+    )
+    assert declared_choice_parameter.parameter_tip_texts == (
+        LocalizedTextValue("Compare both modes.", "比较两种模式。"),
+    )
+    assert declared_choice_parameter.option_display_labels == (
+        LocalizedTextValue("First", "第一"),
+        LocalizedTextValue("Second", "第二"),
+    )
 
 
 def test_loader_reads_bundle_resource_from_software_root(tmp_path: Path):
@@ -105,10 +127,10 @@ def test_loader_reads_bundle_resource_from_software_root(tmp_path: Path):
         {"name": "示例", "description": "示例软件。"},
     )
 
-    loaded_bundle_catalog = load_i18n(bundle_module_path)
+    loaded_bundle_catalog = load_localized_node_catalog(bundle_module_path)
 
-    assert loaded_bundle_catalog.name == Text("Example", "示例")
-    assert loaded_bundle_catalog.description == Text("Example software.", "示例软件。")
+    assert loaded_bundle_catalog.name == LocalizedTextValue("Example", "示例")
+    assert loaded_bundle_catalog.description == LocalizedTextValue("Example software.", "示例软件。")
 
 
 def test_loader_rejects_missing_chinese_resource(tmp_path: Path):
@@ -121,7 +143,7 @@ def test_loader_rejects_missing_chinese_resource(tmp_path: Path):
     english_resource_path.write_text('{"title":"Example"}', encoding="utf-8")
 
     with pytest.raises(ValueError, match="Missing translation resource"):
-        load_i18n(node_module_path)
+        load_localized_node_catalog(node_module_path)
 
 
 def test_loader_rejects_language_key_mismatch(tmp_path: Path):
@@ -137,7 +159,7 @@ def test_loader_rejects_language_key_mismatch(tmp_path: Path):
     )
 
     with pytest.raises(ValueError, match="Translation key mismatch"):
-        load_i18n(node_module_path)
+        load_localized_node_catalog(node_module_path)
 
 
 def test_loader_rejects_duplicate_json_key(tmp_path: Path):
@@ -152,7 +174,7 @@ def test_loader_rejects_duplicate_json_key(tmp_path: Path):
         resource_file_path.write_text(raw_resource_text, encoding="utf-8")
 
     with pytest.raises(ValueError, match="Duplicate translation key"):
-        load_i18n(node_module_path)
+        load_localized_node_catalog(node_module_path)
 
 
 def test_loader_rejects_unknown_resource_field(tmp_path: Path):
@@ -176,4 +198,4 @@ def test_loader_rejects_unknown_resource_field(tmp_path: Path):
     )
 
     with pytest.raises(ValueError, match="Invalid node resource fields"):
-        load_i18n(node_module_path)
+        load_localized_node_catalog(node_module_path)

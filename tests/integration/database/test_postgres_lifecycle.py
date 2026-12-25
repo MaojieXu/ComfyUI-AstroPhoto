@@ -147,7 +147,7 @@ def verify_database_engine(postgres_listener_port, postgres_login_password):
     try:
         with database_connection_engine.connect() as postgres_database_connection:
             assert postgres_database_connection.scalar(text("SELECT current_user")) == "astrophoto"
-            assert database_connection_engine.pool.size() == RUNTIME_DEFAULT_POSTGRES_SETTINGS.pool_size
+            assert database_connection_engine.pool.size() == RUNTIME_DEFAULT_POSTGRES_SETTINGS.connection_pool_count
     finally:
         database_connection_engine.dispose()
 
@@ -156,7 +156,7 @@ def test_host_lifecycle_and_offline_checks(isolated_home_root):
     """Run normal host startup and shutdown, then verify offline checks."""
     postgres_database_runtime = create_isolated_runtime(isolated_home_root)
     host_runtime_application = AstroPhotoApplication(
-        RuntimeAppSettings(data_home=postgres_database_runtime.library_storage_layout.library_root_path),
+        RuntimeAppSettings(library_root_path=postgres_database_runtime.library_storage_layout.library_root_path),
         is_trusted_local_host=True,
         library_services_factory=lambda database_service_instance, library_storage_layout: database_service_instance,
     )
@@ -350,7 +350,7 @@ def test_late_stop_completion(isolated_home_root, monkeypatch):
         assert (
             real_command_runner(
                 recorded_stop_commands[0],
-                RUNTIME_DEFAULT_POSTGRES_SETTINGS.shutdown_seconds,
+                RUNTIME_DEFAULT_POSTGRES_SETTINGS.shutdown_timeout_seconds,
             )
             == 0
         )

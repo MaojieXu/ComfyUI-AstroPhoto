@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from numpy.typing import NDArray
@@ -12,22 +12,22 @@ from numpy.typing import NDArray
 from astrophoto.core.config.system import RuntimeCacheSettings
 from astrophoto.host.nodes.views import build_execution_receipt
 from astrophoto.nodes import (
-    Batch,
-    Input,
-    NodeContext,
-    NodeDefinition,
-    Output,
-    Parameter,
-    Preview,
-    RectSelector,
-    Region,
-    RegionsSelector,
-    SoftwareBundle,
-    Text,
-    Toggle,
-    register,
+    BatchExecutionPolicy,
+    HostNodeDefinition,
+    LocalizedTextValue,
+    NodeExecutionContext,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    RectangleSelectorControl,
+    RegionGroupSelectorControl,
+    SampleRegionRecord,
+    SoftwareBundleDefinition,
+    ToggleControlComponent,
+    register_software_bundles,
 )
-from astrophoto.nodes.context import RegionReport
+from astrophoto.nodes.context import RegionStatisticsRecord
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.preview.frames import open_fits_image
 from astrophoto.services.nodes.results import (
@@ -38,28 +38,53 @@ from astrophoto.services.nodes.results import (
 )
 from astrophoto.storage.media.reading import read_source_fingerprint
 
-NODE_IMAGE_LABEL = Text("Image", "图像")
-FRAME_SEQUENCE_OUTPUT = Output.sequence("frames", label=NODE_IMAGE_LABEL, members=3, display_range=(0.0, 10.0))
-IMAGE_SOURCE_INPUT = Input.image("image", label=NODE_IMAGE_LABEL)
-RESULT_IMAGE_OUTPUT = Output.image("result", label=NODE_IMAGE_LABEL)
-RECT_GEOMETRY_PARAMETER = Parameter.rect("rect", label=NODE_IMAGE_LABEL, relative_to=IMAGE_SOURCE_INPUT)
-POINTS_GEOMETRY_PARAMETER = Parameter.points("points", label=NODE_IMAGE_LABEL, relative_to=IMAGE_SOURCE_INPUT)
-AUTOMATIC_FILTER_PARAMETER = Parameter.boolean("automatic", label=NODE_IMAGE_LABEL, default=True)
-REGIONS_SELECTION_PARAMETER = Parameter.regions("regions", label=NODE_IMAGE_LABEL, relative_to=IMAGE_SOURCE_INPUT)
-read_fits_pixels_callback: Callable[[Path], NDArray[np.float32]] = fits.getdata
+NODE_IMAGE_LABEL = LocalizedTextValue("Image", "图像")
+FRAME_SEQUENCE_OUTPUT = NodeOutputPort.create_sequence_output(
+    "frames",
+    port_display_label=NODE_IMAGE_LABEL,
+    sequence_member_count=3,
+    declared_display_range=(0.0, 10.0),
+)
+IMAGE_SOURCE_INPUT = NodeInputPort.create_image_input(
+    "image", port_display_label=NODE_IMAGE_LABEL
+)
+RESULT_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
+    "result", port_display_label=NODE_IMAGE_LABEL
+)
+RECT_GEOMETRY_PARAMETER = NodeParameterDescriptor.create_rectangle_parameter(
+    "rect",
+    parameter_display_label=NODE_IMAGE_LABEL,
+    relative_input_port=IMAGE_SOURCE_INPUT,
+)
+POINTS_GEOMETRY_PARAMETER = NodeParameterDescriptor.create_points_parameter(
+    "points",
+    parameter_display_label=NODE_IMAGE_LABEL,
+    relative_input_port=IMAGE_SOURCE_INPUT,
+)
+AUTOMATIC_FILTER_PARAMETER = NodeParameterDescriptor.create_boolean_parameter(
+    "automatic",
+    parameter_display_label=NODE_IMAGE_LABEL,
+    is_default_parameter_value=True,
+)
+REGIONS_SELECTION_PARAMETER = NodeParameterDescriptor.create_regions_parameter(
+    "regions",
+    parameter_display_label=NODE_IMAGE_LABEL,
+    relative_input_port=IMAGE_SOURCE_INPUT,
+)
+read_fits_pixels_callback: Callable[[Path], NDArray[numpy.float32]] = fits.getdata
 write_fits_pixels_callback: Callable[..., None] = fits.writeto
 
 
-def generate_preview_frames(execution_node_context: NodeContext) -> None:
+def generate_preview_frames(execution_node_context: NodeExecutionContext) -> None:
     """Write three synthetic top-down frames with distinct constant values.
 
     Args:
         execution_node_context: Node execution context receiving staged outputs.
     """
-    for frame_ordinal_index in range(FRAME_SEQUENCE_OUTPUT.members):
-        frame_pixel_values = np.full((7, 9), frame_ordinal_index, dtype=np.float32)
+    for frame_ordinal_index in range(FRAME_SEQUENCE_OUTPUT.sequence_member_count):
+        frame_pixel_values = numpy.full((7, 9), frame_ordinal_index, dtype=numpy.float32)
         write_fits_pixels_callback(
-            execution_node_context.output_path(FRAME_SEQUENCE_OUTPUT, frame_ordinal_index),
+            execution_node_context.get_output_path(FRAME_SEQUENCE_OUTPUT, frame_ordinal_index),
             frame_pixel_values,
         )
 
@@ -74,7 +99,7 @@ def node_geometry_fixture(tmp_path: Path):
     backend_call_ordinals: list[int] = []
     rectangle_selection_records = []
 
-    def copy_frame_pixels(execution_node_context: NodeContext) -> None:
+    def copy_frame_pixels(execution_node_context: NodeExecutionContext) -> None:
         """Copy one input frame while recording its first pixel sample.
 
         Args:
@@ -83,11 +108,11 @@ def node_geometry_fixture(tmp_path: Path):
         source_pixel_values = read_fits_pixels_callback(execution_node_context[IMAGE_SOURCE_INPUT])
         backend_call_ordinals.append(int(source_pixel_values[0, 0]))
         write_fits_pixels_callback(
-            execution_node_context.output_path(RESULT_IMAGE_OUTPUT),
+            execution_node_context.get_output_path(RESULT_IMAGE_OUTPUT),
             source_pixel_values,
         )
 
-    def crop_frame_pixels(execution_node_context: NodeContext) -> None:
+    def crop_frame_pixels(execution_node_context: NodeExecutionContext) -> None:
         """Record crop selections and apply an optional rectangle crop.
 
         Args:
@@ -99,7 +124,7 @@ def node_geometry_fixture(tmp_path: Path):
             (
                 selected_rectangle_bounds,
                 execution_node_context[POINTS_GEOMETRY_PARAMETER],
-                execution_node_context.input_sizes[IMAGE_SOURCE_INPUT],
+                execution_node_context.input_sizes_by_port[IMAGE_SOURCE_INPUT],
             )
         )
         if selected_rectangle_bounds is not None:
@@ -114,52 +139,52 @@ def node_geometry_fixture(tmp_path: Path):
                 rectangle_left_pixels : rectangle_left_pixels + rectangle_width_pixels,
             ]
         write_fits_pixels_callback(
-            execution_node_context.output_path(RESULT_IMAGE_OUTPUT),
+            execution_node_context.get_output_path(RESULT_IMAGE_OUTPUT),
             source_pixel_values,
         )
 
-    shared_preview_component = Preview(IMAGE_SOURCE_INPUT, RESULT_IMAGE_OUTPUT)
+    shared_preview_component = NodePreviewComponent(IMAGE_SOURCE_INPUT, RESULT_IMAGE_OUTPUT)
     (
         source_node_registration,
         _,
         batch_node_registration,
         crop_node_registration,
-    ) = register(
-        SoftwareBundle(
+    ) = register_software_bundles(
+        SoftwareBundleDefinition(
             "test",
             NODE_IMAGE_LABEL,
             NODE_IMAGE_LABEL,
             (
-                NodeDefinition(
+                HostNodeDefinition(
                     "Source",
                     NODE_IMAGE_LABEL,
                     (FRAME_SEQUENCE_OUTPUT,),
                     generate_preview_frames,
                 ),
-                NodeDefinition(
+                HostNodeDefinition(
                     "Copy",
                     NODE_IMAGE_LABEL,
                     (RESULT_IMAGE_OUTPUT,),
                     copy_frame_pixels,
-                    inputs=(IMAGE_SOURCE_INPUT,),
-                    execution=Batch(IMAGE_SOURCE_INPUT),
+                    declared_input_ports=(IMAGE_SOURCE_INPUT,),
+                    batch_execution_policy=BatchExecutionPolicy(IMAGE_SOURCE_INPUT),
                 ),
-                NodeDefinition(
+                HostNodeDefinition(
                     "Crop",
                     NODE_IMAGE_LABEL,
                     (RESULT_IMAGE_OUTPUT,),
                     crop_frame_pixels,
-                    inputs=(IMAGE_SOURCE_INPUT,),
-                    parameters=(
+                    declared_input_ports=(IMAGE_SOURCE_INPUT,),
+                    declared_parameter_descriptors=(
                         RECT_GEOMETRY_PARAMETER,
                         POINTS_GEOMETRY_PARAMETER,
                     ),
-                    components=(
+                    declared_component_descriptors=(
                         shared_preview_component,
-                        RectSelector(
+                        RectangleSelectorControl(
                             shared_preview_component,
                             RECT_GEOMETRY_PARAMETER,
-                            RESULT_IMAGE_OUTPUT,
+                            crop_output_port=RESULT_IMAGE_OUTPUT,
                         ),
                     ),
                 ),
@@ -179,7 +204,7 @@ def node_geometry_fixture(tmp_path: Path):
             1,
             canvas_node_identifier,
             node_cache_directory,
-            current_node_registration.node.node_id,
+            current_node_registration.declared_node_definition.node_type_identifier,
         )
     return (
         node_result_store,
@@ -195,8 +220,8 @@ def node_geometry_fixture(tmp_path: Path):
 @pytest.mark.parametrize(
     "source_pixel_dtype,source_sample_value,expected_normalized_value",
     [
-        (np.uint16, 32768, 32768 / 65535),
-        (np.uint8, 128, 128 / 255),
+        (numpy.uint16, 32768, 32768 / 65535),
+        (numpy.uint8, 128, 128 / 255),
     ],
 )
 def test_unsigned_fits_samples_enter_nodes_as_float32(
@@ -219,7 +244,7 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
     unsigned_fits_path = tmp_path / "unsigned.fits"
     write_fits_pixels_callback(
         unsigned_fits_path,
-        np.full((8, 8), source_sample_value, dtype=source_pixel_dtype),
+        numpy.full((8, 8), source_sample_value, dtype=source_pixel_dtype),
     )
     original_fits_bytes = unsigned_fits_path.read_bytes()
     _, published_source_references = node_result_store.publish_node_references(
@@ -233,33 +258,36 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
             )
         },
         {},
-        registered_node_type=source_node_registration.node.node_id,
+        registered_node_type=source_node_registration.declared_node_definition.node_type_identifier,
     )
     observed_normalized_values = []
 
-    def copy_normalized_frame(execution_node_context: NodeContext) -> None:
+    def copy_normalized_frame(execution_node_context: NodeExecutionContext) -> None:
         """Verify normalized input metadata and values before copying.
 
         Args:
             execution_node_context: Node execution context carrying normalized pixels.
         """
-        assert execution_node_context.input_ranges[IMAGE_SOURCE_INPUT] == (
+        assert execution_node_context.input_ranges_by_port[IMAGE_SOURCE_INPUT] == (
             0.0,
             1.0,
         )
-        assert execution_node_context.input_sizes[IMAGE_SOURCE_INPUT] == (8, 8)
+        assert execution_node_context.input_sizes_by_port[IMAGE_SOURCE_INPUT] == (8, 8)
         normalized_pixel_values = read_fits_pixels_callback(execution_node_context[IMAGE_SOURCE_INPUT])
         assert normalized_pixel_values.dtype.kind == "f" and normalized_pixel_values.dtype.itemsize == 4
-        np.testing.assert_allclose(normalized_pixel_values, expected_normalized_value, rtol=1e-6)
+        numpy.testing.assert_allclose(normalized_pixel_values, expected_normalized_value, rtol=1e-6)
         observed_normalized_values.append(normalized_pixel_values)
         write_fits_pixels_callback(
-            execution_node_context.output_path(RESULT_IMAGE_OUTPUT),
+            execution_node_context.get_output_path(RESULT_IMAGE_OUTPUT),
             normalized_pixel_values,
         )
 
     registered_copy_node = replace(
         crop_node_registration,
-        node=replace(crop_node_registration.node, backend=copy_normalized_frame),
+        declared_node_definition=replace(
+            crop_node_registration.declared_node_definition,
+            execution_backend_callback=copy_normalized_frame,
+        ),
     )
     upstream_result_reference = published_source_references[0]
     for canvas_node_identifier in ("4", "5", "6"):
@@ -270,7 +298,7 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
                 1,
                 canvas_node_identifier,
                 node_cache_root,
-                registered_copy_node.node.node_id,
+                registered_copy_node.declared_node_definition.node_type_identifier,
             )
         supplied_parameter_values = {
             "image": (upstream_result_reference if canvas_node_identifier == "6" else published_source_references[0])
@@ -285,10 +313,10 @@ def test_unsigned_fits_samples_enter_nodes_as_float32(
         )
         if canvas_node_identifier == "4":
             upstream_result_reference = published_execution_result.execution_result_references[0]
-    np.testing.assert_array_equal(observed_normalized_values[0], observed_normalized_values[1])
-    np.testing.assert_array_equal(observed_normalized_values[0], observed_normalized_values[2])
+    numpy.testing.assert_array_equal(observed_normalized_values[0], observed_normalized_values[1])
+    numpy.testing.assert_array_equal(observed_normalized_values[0], observed_normalized_values[2])
     for observed_normalized_value in observed_normalized_values:
-        np.testing.assert_allclose(observed_normalized_value, expected_normalized_value, rtol=1e-6)
+        numpy.testing.assert_allclose(observed_normalized_value, expected_normalized_value, rtol=1e-6)
     assert unsigned_fits_path.read_bytes() == original_fits_bytes
 
 
@@ -305,21 +333,24 @@ def test_node_output_with_integer_sample_dtype_is_rejected(
         _,
     ) = node_geometry_fixture
 
-    def write_integer_frame(execution_node_context: NodeContext) -> None:
+    def write_integer_frame(execution_node_context: NodeExecutionContext) -> None:
         """Write uint16 frames to exercise staged output validation.
 
         Args:
             execution_node_context: Node execution context receiving staged outputs.
         """
-        for frame_ordinal_index in range(FRAME_SEQUENCE_OUTPUT.members):
+        for frame_ordinal_index in range(FRAME_SEQUENCE_OUTPUT.sequence_member_count):
             write_fits_pixels_callback(
-                execution_node_context.output_path(FRAME_SEQUENCE_OUTPUT, frame_ordinal_index),
-                np.ones((4, 4), dtype=np.uint16),
+                execution_node_context.get_output_path(FRAME_SEQUENCE_OUTPUT, frame_ordinal_index),
+                numpy.ones((4, 4), dtype=numpy.uint16),
             )
 
     integer_output_registration = replace(
         source_node_registration,
-        node=replace(source_node_registration.node, backend=write_integer_frame),
+        declared_node_definition=replace(
+            source_node_registration.declared_node_definition,
+            execution_backend_callback=write_integer_frame,
+        ),
     )
     with pytest.raises(ValueError, match="float32"):
         run_node_operation(
@@ -671,29 +702,29 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
     observed_region_selections = []
 
     region_report_records = [
-        RegionReport(
-            index=0,
-            total=6,
-            valid=[5],
-            levels=[1.0],
-            dispersion=[0.2],
-            residual_sigma=[1.4],
-            accepted=[True],
-            reason="accepted",
+        RegionStatisticsRecord(
+            source_region_index=0,
+            total_region_count=6,
+            valid_pixel_counts=[5],
+            channel_level_values=[1.0],
+            channel_dispersion_values=[0.2],
+            residual_sigma_values=[1.4],
+            accepted_region_flags=[True],
+            rejection_reason_text="accepted",
         ),
-        RegionReport(
-            index=1,
-            total=0,
-            valid=[0],
-            levels=[None],
-            dispersion=[None],
-            residual_sigma=[None],
-            accepted=[False],
-            reason="disabled",
+        RegionStatisticsRecord(
+            source_region_index=1,
+            total_region_count=0,
+            valid_pixel_counts=[0],
+            channel_level_values=[None],
+            channel_dispersion_values=[None],
+            residual_sigma_values=[None],
+            accepted_region_flags=[False],
+            rejection_reason_text="disabled",
         ),
     ]
 
-    def select_region_frame(execution_node_context: NodeContext) -> None:
+    def select_region_frame(execution_node_context: NodeExecutionContext) -> None:
         """Record region input parsing and attach synthetic region reports.
 
         Args:
@@ -703,42 +734,44 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         observed_region_selections.append(
             (
                 execution_node_context[REGIONS_SELECTION_PARAMETER],
-                execution_node_context.input_sizes[IMAGE_SOURCE_INPUT],
+                execution_node_context.input_sizes_by_port[IMAGE_SOURCE_INPUT],
             )
         )
-        execution_node_context.sampling_size = execution_node_context.input_sizes[IMAGE_SOURCE_INPUT]
+        execution_node_context.sampling_dimension_size = (
+            execution_node_context.input_sizes_by_port[IMAGE_SOURCE_INPUT]
+        )
         if execution_node_context[REGIONS_SELECTION_PARAMETER] is not None:
-            execution_node_context.region_report.extend(region_report_records)
+            execution_node_context.region_statistics_records.extend(region_report_records)
         write_fits_pixels_callback(
-            execution_node_context.output_path(RESULT_IMAGE_OUTPUT),
+            execution_node_context.get_output_path(RESULT_IMAGE_OUTPUT),
             frame_pixel_values,
         )
 
-    shared_region_preview = Preview(IMAGE_SOURCE_INPUT, RESULT_IMAGE_OUTPUT)
-    region_single_registration, region_batch_registration = register(
-        SoftwareBundle(
+    shared_region_preview = NodePreviewComponent(IMAGE_SOURCE_INPUT, RESULT_IMAGE_OUTPUT)
+    region_single_registration, region_batch_registration = register_software_bundles(
+        SoftwareBundleDefinition(
             "region-test",
             NODE_IMAGE_LABEL,
             NODE_IMAGE_LABEL,
             (
-                NodeDefinition(
+                HostNodeDefinition(
                     "Regions",
                     NODE_IMAGE_LABEL,
                     (RESULT_IMAGE_OUTPUT,),
                     select_region_frame,
-                    inputs=(IMAGE_SOURCE_INPUT,),
-                    parameters=(
+                    declared_input_ports=(IMAGE_SOURCE_INPUT,),
+                    declared_parameter_descriptors=(
                         REGIONS_SELECTION_PARAMETER,
                         AUTOMATIC_FILTER_PARAMETER,
                     ),
-                    execution=Batch(IMAGE_SOURCE_INPUT),
-                    components=(
+                    batch_execution_policy=BatchExecutionPolicy(IMAGE_SOURCE_INPUT),
+                    declared_component_descriptors=(
                         shared_region_preview,
-                        Toggle(AUTOMATIC_FILTER_PARAMETER),
-                        RegionsSelector(
+                        ToggleControlComponent(AUTOMATIC_FILTER_PARAMETER),
+                        RegionGroupSelectorControl(
                             shared_region_preview,
                             REGIONS_SELECTION_PARAMETER,
-                            auto_filter=AUTOMATIC_FILTER_PARAMETER,
+                            automatic_filter_parameter=AUTOMATIC_FILTER_PARAMETER,
                         ),
                     ),
                 ),
@@ -755,7 +788,7 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
             1,
             canvas_node_identifier,
             node_cache_directory,
-            current_node_registration.node.node_id,
+            current_node_registration.declared_node_definition.node_type_identifier,
         )
 
     region_payload_json = (
@@ -766,8 +799,8 @@ def test_regions_preserve_input_selection_and_single_frame_report(node_geometry_
         "regions": region_payload_json,
     }
     original_region_values = (
-        Region(2, 1, 3, 2, override={"sigma_high": 1.8}),
-        Region(7, 6, 2, 1, enabled=False),
+        SampleRegionRecord(2, 1, 3, 2, parameter_override_map={"sigma_high": 1.8}),
+        SampleRegionRecord(7, 6, 2, 1, is_region_enabled=False),
     )
     expected_region_selection = (original_region_values, (9, 7))
 

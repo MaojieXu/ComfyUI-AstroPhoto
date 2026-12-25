@@ -8,7 +8,7 @@ from typing import Any, cast
 from comfy_api.latest import io
 
 from ...app import AstroPhotoApplication
-from ...nodes import Input, Parameter, Registration
+from ...nodes import NodeInputPort, NodeParameterDescriptor, NodeRegistrationRecord
 from ...services import LibraryServiceRegistry
 from ...services.nodes.execution import run_node_operation
 from ...services.nodes.resources import run_resource_operation
@@ -16,7 +16,7 @@ from .identifiers import convert_execution_to_cache_node_identifier
 from .views import RESOURCE_CONTROL_KINDS, build_execution_receipt, build_view_schema
 
 
-def _build_parameter_widget(declared_node_parameter: Parameter[Any], parameter_control_kind: str) -> io.Input:
+def _build_parameter_widget(declared_node_parameter: NodeParameterDescriptor[Any], parameter_control_kind: str) -> io.Input:
     """Build the native ComfyUI widget for one classified parameter.
 
     Args:
@@ -27,37 +27,46 @@ def _build_parameter_widget(declared_node_parameter: Parameter[Any], parameter_c
         Native ComfyUI input widget descriptor for the parameter.
     """
     parameter_widget_options: dict[str, Any] = {
-        "display_name": declared_node_parameter.label.en,
-        "default": declared_node_parameter.default,
+        "display_name": declared_node_parameter.parameter_display_label.english_text_value,
+        "default": declared_node_parameter.default_parameter_value,
         "socketless": True,
     }
-    if declared_node_parameter.summary or declared_node_parameter.description:
-        parameter_widget_options["tooltip"] = (declared_node_parameter.summary or declared_node_parameter.description).en
+    if declared_node_parameter.parameter_summary_text or declared_node_parameter.parameter_description_text:
+        parameter_widget_options["tooltip"] = (
+            declared_node_parameter.parameter_summary_text
+            or declared_node_parameter.parameter_description_text
+        ).english_text_value
     if parameter_control_kind in ("rect", "points", "regions"):
-        parameter_widget_options["default"] = json.dumps(declared_node_parameter.default, separators=(",", ":"))
-        return io.String.Input(declared_node_parameter.id, **parameter_widget_options)
+        parameter_widget_options["default"] = json.dumps(
+            declared_node_parameter.default_parameter_value,
+            separators=(",", ":"),
+        )
+        return io.String.Input(declared_node_parameter.declared_parameter_identifier, **parameter_widget_options)
     if parameter_control_kind in RESOURCE_CONTROL_KINDS:
-        return io.String.Input(declared_node_parameter.id, **parameter_widget_options)
+        return io.String.Input(declared_node_parameter.declared_parameter_identifier, **parameter_widget_options)
     if parameter_control_kind == "select":
         return io.Combo.Input(
-            declared_node_parameter.id,
-            options=list(declared_node_parameter.options),
+            declared_node_parameter.declared_parameter_identifier,
+            options=list(declared_node_parameter.choice_option_values),
             **parameter_widget_options,
         )
     if parameter_control_kind == "toggle":
-        return io.Boolean.Input(declared_node_parameter.id, **parameter_widget_options)
+        return io.Boolean.Input(declared_node_parameter.declared_parameter_identifier, **parameter_widget_options)
     if parameter_control_kind == "slider":
         parameter_widget_options["display_mode"] = io.NumberDisplay.slider
-    numeric_input_class = io.Int if isinstance(declared_node_parameter.default, int) else io.Float
+    numeric_input_class = io.Int if isinstance(declared_node_parameter.default_parameter_value, int) else io.Float
     parameter_widget_options.update(
-        min=declared_node_parameter.min,
-        max=declared_node_parameter.max,
-        step=declared_node_parameter.step,
+        min=declared_node_parameter.minimum_allowed_value,
+        max=declared_node_parameter.maximum_allowed_value,
+        step=declared_node_parameter.parameter_step_increment,
     )
-    return numeric_input_class.Input(declared_node_parameter.id, **parameter_widget_options)
+    return numeric_input_class.Input(
+        declared_node_parameter.declared_parameter_identifier,
+        **parameter_widget_options,
+    )
 
 
-def _build_input_port(declared_node_input: Input[Any], is_legacy_port_enabled: bool) -> io.Input:
+def _build_input_port(declared_node_input: NodeInputPort[Any], is_legacy_port_enabled: bool) -> io.Input:
     """Build the native ComfyUI input port accepting legacy and modern file types.
 
     Args:
@@ -67,35 +76,39 @@ def _build_input_port(declared_node_input: Input[Any], is_legacy_port_enabled: b
     Returns:
         Native ComfyUI input descriptor accepting both host interface variants.
     """
-    is_image_input_port = declared_node_input.kind == "image"
+    is_image_input_port = declared_node_input.port_media_kind == "image"
     legacy_input_port_type = io.Custom("IMAGE_PATH" if is_image_input_port else "FOLDER_PATH")
     modern_input_port_type = io.Custom("ASTROPHOTO_IMAGE" if is_image_input_port else "ASTROPHOTO_SEQUENCE")
     port_type_options = (
         (legacy_input_port_type, modern_input_port_type) if is_legacy_port_enabled else (modern_input_port_type, legacy_input_port_type)
     )
-    if declared_node_input.prefix:
+    if declared_node_input.dynamic_port_prefix:
         prefix_port_template = io.MultiType.Input(
-            declared_node_input.prefix,
+            declared_node_input.dynamic_port_prefix,
             list(port_type_options),
             optional=True,
-            display_name=declared_node_input.label.en,
+            display_name=declared_node_input.port_display_label.english_text_value,
         )
         return io.Autogrow.Input(
-            declared_node_input.id,
-            io.Autogrow.TemplatePrefix(prefix_port_template, prefix=declared_node_input.prefix, max=100),
-            display_name=declared_node_input.label.en,
+            declared_node_input.node_port_identifier,
+            io.Autogrow.TemplatePrefix(
+                prefix_port_template,
+                prefix=declared_node_input.dynamic_port_prefix,
+                max=100,
+            ),
+            display_name=declared_node_input.port_display_label.english_text_value,
         )
     return io.MultiType.Input(
-        declared_node_input.id,
+        declared_node_input.node_port_identifier,
         list(port_type_options),
-        display_name=declared_node_input.label.en,
-        optional=declared_node_input.optional,
+        display_name=declared_node_input.port_display_label.english_text_value,
+        optional=declared_node_input.is_port_optional,
     )
 
 
 def build_host_node_adapter(
     bound_application_instance: AstroPhotoApplication[object],
-    node_registration_entry: Registration,
+    node_registration_entry: NodeRegistrationRecord,
 ) -> type[io.ComfyNode]:
     """Adapt one registered node declaration to a native ComfyUI V3 node class.
 
@@ -106,11 +119,14 @@ def build_host_node_adapter(
     Returns:
         Native ComfyUI node class bound to the application.
     """
-    declared_node_definition = node_registration_entry.node
-    registered_output_ports = node_registration_entry.outputs
+    declared_node_definition = node_registration_entry.declared_node_definition
+    registered_output_ports = node_registration_entry.registered_output_ports
     component_layout_schema = build_view_schema(node_registration_entry)
-    is_resource_node = declared_node_definition.resource is not None
-    is_native_image_node = declared_node_definition.resource == "matrix" or declared_node_definition.image_backend is not None
+    is_resource_node = declared_node_definition.resource_action_kind is not None
+    is_native_image_node = (
+        declared_node_definition.resource_action_kind == "matrix"
+        or declared_node_definition.image_backend_callback is not None
+    )
 
     # ComfyUI skips native widget checks for every argument accepted by **kwargs.
     def is_software_execution_available(node_class_type: type[io.ComfyNode], astrophoto_canvas_id: int = 0) -> bool | str:
@@ -125,9 +141,9 @@ def build_host_node_adapter(
         """
         return (
             bound_application_instance.software_registry_service.is_software_enabled(
-                node_registration_entry.bundle
+                node_registration_entry.software_bundle_definition
             )
-            or f"Software disabled or unavailable: {node_registration_entry.bundle.id}. Check Settings > Software."
+            or f"Software disabled or unavailable: {node_registration_entry.software_bundle_definition.registered_software_identifier}. Check Settings > Software."
         )
 
     class DeclaredHostNode(io.ComfyNode):
@@ -138,19 +154,22 @@ def build_host_node_adapter(
             """Declare the native ComfyUI schema for the registered node."""
             component_schema_metadata = {
                 **component_layout_schema,
-                "managedSoftware": node_registration_entry.bundle.id
+                "managedSoftware": node_registration_entry.software_bundle_definition.registered_software_identifier
                 in bound_application_instance.software_registry_service.software_items_by_id,
             }
             schema_input_descriptors = [
-                io.Image.Input(declared_node_input.id, display_name=declared_node_input.label.en)
+                io.Image.Input(
+                    declared_node_input.node_port_identifier,
+                    display_name=declared_node_input.port_display_label.english_text_value,
+                )
                 if is_native_image_node
                 else _build_input_port(declared_node_input, is_resource_node)
-                for declared_node_input in node_registration_entry.inputs
+                for declared_node_input in node_registration_entry.registered_input_ports
             ]
             schema_input_descriptors.extend(
                 _build_parameter_widget(declared_node_parameter, control_schema_spec["kind"])
                 for declared_node_parameter, control_schema_spec in zip(
-                    declared_node_definition.parameters,
+                    declared_node_definition.declared_parameter_descriptors,
                     component_layout_schema["controls"],
                     strict=True,
                 )
@@ -167,33 +186,40 @@ def build_host_node_adapter(
                     ),
                 ]
             )
-            if node_registration_entry.batch:
+            if node_registration_entry.is_batch_variant:
                 schema_input_descriptors.append(io.Int.Input("astrophoto_frame", default=-1, min=-1, optional=True, socketless=True))
             if not is_resource_node:
                 schema_input_descriptors.append(io.Boolean.Input("astrophoto_readonly", default=False, optional=True, socketless=True))
             return io.Schema(
-                node_id=declared_node_definition.node_id,
+                node_id=declared_node_definition.node_type_identifier,
                 has_intermediate_output=True,
-                is_output_node=declared_node_definition.terminal,
-                display_name=declared_node_definition.title.en,
+                is_output_node=declared_node_definition.is_terminal_node,
+                display_name=declared_node_definition.display_title_text.english_text_value,
                 category="/".join(
-                    ["AstroPhoto", node_registration_entry.bundle.name.en]
-                    + ([declared_node_definition.category.en] if declared_node_definition.category else [])
+                    ["AstroPhoto", node_registration_entry.software_bundle_definition.software_display_name.english_text_value]
+                    + (
+                        [declared_node_definition.category_label_text.english_text_value]
+                        if declared_node_definition.category_label_text
+                        else []
+                    )
                 ),
-                description=declared_node_definition.description.en,
+                description=declared_node_definition.display_description_text.english_text_value,
                 inputs=schema_input_descriptors,
                 hidden=[io.Hidden.unique_id, io.Hidden.prompt] if is_native_image_node else [io.Hidden.unique_id],
-                search_aliases=[declared_node_definition.title.zh],
+                search_aliases=[declared_node_definition.display_title_text.chinese_text_value],
                 outputs=[
-                    io.Image.Output(id=declared_output_port.id, display_name=declared_output_port.label.en)
+                    io.Image.Output(
+                        id=declared_output_port.node_port_identifier,
+                        display_name=declared_output_port.port_display_label.english_text_value,
+                    )
                     if is_native_image_node
                     else io.Custom(
-                        ("FOLDER_PATH" if declared_output_port.kind == "folder" else "IMAGE_PATH")
+                        ("FOLDER_PATH" if declared_output_port.port_media_kind == "folder" else "IMAGE_PATH")
                         if is_resource_node
-                        else "ASTROPHOTO_" + declared_output_port.kind.upper()
+                        else "ASTROPHOTO_" + declared_output_port.port_media_kind.upper()
                     ).Output(
-                        id=declared_output_port.id,
-                        display_name=declared_output_port.label.en,
+                        id=declared_output_port.node_port_identifier,
+                        display_name=declared_output_port.port_display_label.english_text_value,
                     )
                     for declared_output_port in registered_output_ports
                 ],
@@ -212,24 +238,32 @@ def build_host_node_adapter(
             return is_software_execution_available(cls, astrophoto_canvas_id)
 
         @classmethod
-        def fingerprint_inputs(cls, **kwargs: Any) -> int | str | None:
+        def fingerprint_inputs(cls, **node_input_values: Any) -> int | str | None:
             """Compute the host input fingerprint for one node execution.
 
             Args:
-                kwargs: Native host arguments supplied for the node execution.
+                node_input_values: Native host arguments supplied for the node execution.
 
             Returns:
                 Stable host input fingerprint or prompt identifier.
             """
-            if declared_node_definition.resource in ("file", "folder", "collect_image", "collect_folder"):
+            if declared_node_definition.resource_action_kind in (
+                "file",
+                "folder",
+                "collect_image",
+                "collect_folder",
+            ):
                 from comfy_execution.utils import current_prompt_id
 
                 return current_prompt_id.get()
             cache_input_parameters = tuple(
-                kwargs.get(declared_node_parameter.id, declared_node_parameter.default)
-                for declared_node_parameter in declared_node_definition.parameters
+                node_input_values.get(
+                    declared_node_parameter.declared_parameter_identifier,
+                    declared_node_parameter.default_parameter_value,
+                )
+                for declared_node_parameter in declared_node_definition.declared_parameter_descriptors
             )
-            if declared_node_definition.resource == "matrix":
+            if declared_node_definition.resource_action_kind == "matrix":
                 from .image import resolve_source_signature
 
                 with bound_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
@@ -238,34 +272,34 @@ def build_host_node_adapter(
                             LibraryServiceRegistry,
                             library_service_binding.active_library_services,
                         ).library_media_runtime,
-                        kwargs["source"],
+                        node_input_values["source"],
                     )
-            if node_registration_entry.bundle.external:
+            if node_registration_entry.software_bundle_definition.external_program_definition:
                 cache_input_parameters += (
                     bound_application_instance.software_registry_service.get_software_program(
-                        node_registration_entry.bundle
+                        node_registration_entry.software_bundle_definition
                     ),
                 )
-            if kwargs.get("astrophoto_readonly"):
+            if node_input_values.get("astrophoto_readonly"):
                 cache_input_parameters += ("readonly",)
-            if kwargs.get("astrophoto_preview") and node_registration_entry.batch:
-                cache_input_parameters += (kwargs.get("astrophoto_frame", -1),)
+            if node_input_values.get("astrophoto_preview") and node_registration_entry.is_batch_variant:
+                cache_input_parameters += (node_input_values.get("astrophoto_frame", -1),)
             execution_node_identifier = cls.hidden.unique_id
             cache_node_identifier = convert_execution_to_cache_node_identifier(execution_node_identifier)
             return bound_application_instance.canvas_result_cache.node_result_store.calculate_input_fingerprint(
-                kwargs["astrophoto_canvas_id"],
+                node_input_values["astrophoto_canvas_id"],
                 cache_node_identifier,
-                "preview" if kwargs.get("astrophoto_preview") else "output",
+                "preview" if node_input_values.get("astrophoto_preview") else "output",
                 cache_input_parameters,
-                registered_node_type=declared_node_definition.node_id,
+                registered_node_type=declared_node_definition.node_type_identifier,
             )
 
         @classmethod
-        def execute(cls, **kwargs: Any) -> io.NodeOutput:
+        def execute(cls, **node_input_values: Any) -> io.NodeOutput:
             """Execute one native node operation through the AstroPhoto host boundary.
 
             Args:
-                kwargs: Native host arguments supplied for the node execution.
+                node_input_values: Native host arguments supplied for the node execution.
 
             Returns:
                 Native node outputs and compact AstroPhoto UI payloads.
@@ -273,13 +307,15 @@ def build_host_node_adapter(
             from comfy.model_management import throw_exception_if_processing_interrupted
 
             if not bound_application_instance.software_registry_service.is_software_enabled(
-                node_registration_entry.bundle
+                node_registration_entry.software_bundle_definition
             ):
-                raise RuntimeError(f"Software disabled or unavailable: {node_registration_entry.bundle.id}. Check Settings > Software.")
+                raise RuntimeError(
+                    f"Software disabled or unavailable: {node_registration_entry.software_bundle_definition.registered_software_identifier}. Check Settings > Software."
+                )
             execution_node_identifier = cls.hidden.unique_id
             cache_node_identifier = convert_execution_to_cache_node_identifier(execution_node_identifier)
-            target_canvas_identifier = kwargs["astrophoto_canvas_id"]
-            is_preview_execution = kwargs.get("astrophoto_preview", False)
+            target_canvas_identifier = node_input_values["astrophoto_canvas_id"]
+            is_preview_execution = node_input_values.get("astrophoto_preview", False)
             with bound_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
                 active_library_services = cast(LibraryServiceRegistry, library_service_binding.active_library_services)
                 media_library_runtime = active_library_services.library_media_runtime
@@ -295,7 +331,7 @@ def build_host_node_adapter(
                         execution_node_identifier,
                         cache_node_identifier,
                         is_preview_execution,
-                        kwargs,
+                        node_input_values,
                         cls.hidden.prompt,
                         throw_exception_if_processing_interrupted,
                     )
@@ -310,7 +346,7 @@ def build_host_node_adapter(
                         media_library_runtime,
                         target_canvas_identifier,
                         cache_node_identifier,
-                        kwargs,
+                        node_input_values,
                         is_preview_execution,
                         throw_exception_if_processing_interrupted,
                         current_prompt_id.get(),
@@ -333,20 +369,22 @@ def build_host_node_adapter(
                         node_result_store,
                         target_canvas_identifier,
                         cache_node_identifier,
-                        kwargs,
+                        node_input_values,
                         is_preview_execution,
                         throw_exception_if_processing_interrupted,
                         media_library_runtime,
-                        is_readonly_execution=bool(is_preview_execution and kwargs.get("astrophoto_readonly")),
-                        configured_external_program=bound_application_instance.software_registry_service.get_software_program(node_registration_entry.bundle)
-                        if node_registration_entry.bundle.external
+                        is_readonly_execution=bool(is_preview_execution and node_input_values.get("astrophoto_readonly")),
+                        configured_external_program=bound_application_instance.software_registry_service.get_software_program(
+                            node_registration_entry.software_bundle_definition
+                        )
+                        if node_registration_entry.software_bundle_definition.external_program_definition
                         else None,
                     )
                 execution_receipt_payload = build_execution_receipt(
                     node_registration_entry,
                     node_result_store,
                     node_operation_result,
-                    kwargs,
+                    node_input_values,
                     execution_node_identifier=execution_node_identifier,
                 )
             return io.NodeOutput(
@@ -354,5 +392,5 @@ def build_host_node_adapter(
                 ui={"astrophoto_result": [execution_receipt_payload]},
             )
 
-    DeclaredHostNode.__name__ = declared_node_definition.node_id
+    DeclaredHostNode.__name__ = declared_node_definition.node_type_identifier
     return DeclaredHostNode

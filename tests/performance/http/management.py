@@ -11,7 +11,10 @@ from pathlib import Path
 
 from tests.performance.support.async_bridge import BenchmarkEventLoopRunner
 from tests.performance.support.protocol import run_http_application
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 from tests.performance.support.sources import create_fits_sources
 from tests.support.temp_roots import open_isolated_appdata_root
 
@@ -36,9 +39,11 @@ def _build_trial_profiler_span(benchmark_trial_context):
     Returns:
         A profiler span context or a no-op context.
     """
-    if benchmark_trial_context.profiler is None:
+    if benchmark_trial_context.benchmark_profiler_engine is None:
         return nullcontext()
-    return benchmark_trial_context.profiler.span("scenario.total", declared_span_category="scenario")
+    return benchmark_trial_context.benchmark_profiler_engine.record_profile_span(
+        "scenario.total", declared_span_category="scenario"
+    )
 
 
 def _collect_fits_file_paths(tree_root_path: Path) -> list[Path]:
@@ -755,13 +760,15 @@ def _validate_http_delete_outcome(
     assert len(_collect_fits_file_paths(managed_storage_root_path)) == 0
 
 
-def measure_http_management_workflows(benchmark_scenario_context: ScenarioContext) -> None:
+def measure_http_management_workflows(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure isolated HTTP import, export, repair and deletion workflows.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and results.
     """
-    scenario_scale_parameters = benchmark_scenario_context.scale_parameters
+    scenario_scale_parameters = benchmark_scenario_context.scale_parameter_mapping
     sequence_frame_count = int(scenario_scale_parameters["frames"])
     image_width_pixels = int(scenario_scale_parameters["width"])
     image_height_pixels = int(scenario_scale_parameters["height"])
@@ -777,20 +784,27 @@ def measure_http_management_workflows(benchmark_scenario_context: ScenarioContex
             sequence_frame_count,
             image_width_pixels=image_width_pixels,
             image_height_pixels=image_height_pixels,
-            random_generation_seed=benchmark_scenario_context.seed,
+            random_generation_seed=benchmark_scenario_context.random_generation_seed,
         )
         replacement_source_paths = create_fits_sources(
             dataset_root_path / "replacement",
             1,
             image_width_pixels=image_width_pixels,
             image_height_pixels=image_height_pixels,
-            random_generation_seed=benchmark_scenario_context.seed + 997,
+            random_generation_seed=benchmark_scenario_context.random_generation_seed
+            + 997,
         )
         replacement_source_path = replacement_source_paths[0]
         sequence_asset_name = "HTTP Management Sequence"
         for management_workflow_label in MANAGEMENT_WORKFLOW_LABELS:
-            for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                is_warmup_trial = benchmark_trial_index < benchmark_scenario_context.warmup
+            for benchmark_trial_index in range(
+                benchmark_scenario_context.warmup_trial_count
+                + benchmark_scenario_context.formal_trial_count
+            ):
+                is_warmup_trial = (
+                    benchmark_trial_index
+                    < benchmark_scenario_context.warmup_trial_count
+                )
                 with open_isolated_appdata_root() as application_work_path:
                     benchmark_temporary_root_path = application_work_path / "data"
                     export_directory_path = application_work_path / "exports"
@@ -814,7 +828,7 @@ def measure_http_management_workflows(benchmark_scenario_context: ScenarioContex
                                 database_transaction_manager = library_media_runtime.database_transaction_manager
                                 managed_media_paths = library_media_runtime.managed_media_paths
                                 managed_storage_root_path = managed_media_paths.library_storage_root
-                            benchmark_trial_context = benchmark_scenario_context.trial(
+                            benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                                 f"http-{management_workflow_label}",
                                 benchmark_trial_index,
                                 is_declared_trial_warmup=is_warmup_trial,
@@ -985,7 +999,7 @@ def measure_http_management_workflows(benchmark_scenario_context: ScenarioContex
                                         setup_file_page_payload["items"][0]["file_id"],
                                     )
 
-                            benchmark_trial_context.measure(
+                            benchmark_trial_context.measure_operation_call(
                                 measure_selected_workflow,
                                 validate_record_value_callback=validate_selected_outcome,
                                 declared_check_record=f"{management_workflow_label}: HTTP workflow completes with verified output and cleanup",
@@ -996,16 +1010,16 @@ def measure_http_management_workflows(benchmark_scenario_context: ScenarioContex
 
 
 HTTP_MANAGEMENT_SCENARIOS = (
-    Scenario(
-        id="http.management",
-        layer="http",
-        business="management_workflows",
-        title="HTTP import, export, repair and deletion workflows",
-        description="Isolated real-scale FITS workflows through official HTTP routes with exact status/error checks and export/storage verification.",
-        owner="tests/performance/http",
-        entry="tests/performance/http/management.py",
-        runner=measure_http_management_workflows,
-        scales=MANAGEMENT_BENCHMARK_SCALES,
-        tags=("http", "management", "import", "export", "repair", "delete"),
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="http.management",
+        scenario_layer_name="http",
+        business_domain_name="management_workflows",
+        scenario_display_title="HTTP import, export, repair and deletion workflows",
+        scenario_description_text="Isolated real-scale FITS workflows through official HTTP routes with exact status/error checks and export/storage verification.",
+        scenario_owner_name="tests/performance/http",
+        scenario_entry_file_path="tests/performance/http/management.py",
+        scenario_runner_callback=measure_http_management_workflows,
+        scale_definitions_by_name=MANAGEMENT_BENCHMARK_SCALES,
+        search_tag_names=("http", "management", "import", "export", "repair", "delete"),
     ),
 )

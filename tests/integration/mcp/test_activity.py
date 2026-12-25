@@ -57,7 +57,7 @@ def test_unnamed_requests_pass_through_and_failures_are_released():
             Args:
                 tool_middleware_context: Middleware context for one synthetic call.
             """
-            assert client_activity_registry.read_activity_snapshot()[0].active
+            assert client_activity_registry.read_activity_snapshot()[0].is_client_active
             return "ok"
 
         for middleware_context_record in (
@@ -79,7 +79,7 @@ def test_unnamed_requests_pass_through_and_failures_are_released():
             Args:
                 tool_middleware_context: Middleware context for one synthetic call.
             """
-            assert client_activity_registry.read_activity_snapshot()[0].name == "Example"
+            assert client_activity_registry.read_activity_snapshot()[0].client_display_name == "Example"
             raise RuntimeError("operation failed")
 
         with pytest.raises(RuntimeError, match="operation failed"):
@@ -87,11 +87,11 @@ def test_unnamed_requests_pass_through_and_failures_are_released():
                 build_activity_context(client_version_text=""),
                 dispatch_operation_failure,
             )
-        assert [activity_snapshot_record.name for activity_snapshot_record in client_activity_registry.read_activity_snapshot()] == [
+        assert [activity_snapshot_record.client_display_name for activity_snapshot_record in client_activity_registry.read_activity_snapshot()] == [
             "Example",
             None,
         ]
-        assert not any(activity_snapshot_record.active for activity_snapshot_record in client_activity_registry.read_activity_snapshot())
+        assert not any(activity_snapshot_record.is_client_active for activity_snapshot_record in client_activity_registry.read_activity_snapshot())
 
     asyncio.run(verify_unnamed_activity_requests())
 
@@ -172,13 +172,15 @@ def test_two_real_clients_share_display_name_and_remain_recent(
         monkeypatch.setattr(PublicToolEntry, "run", wait_public_tool_execution)
         mcp_listener_controller = McpListenerController(is_trusted_local=True)
         isolated_application_context = AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             mcp_listener_instance=mcp_listener_controller,
         )
         await isolated_application_context.start_application_lifecycle()
         await mcp_listener_controller.retry_listener_startup()
-        listener_endpoint_url = mcp_listener_controller.read_listener_details().url
+        listener_endpoint_url = (
+            mcp_listener_controller.read_listener_details().listener_service_url
+        )
         assert listener_endpoint_url == f"http://127.0.0.1:{mcp_listener_port}/mcp"
         runtime_request_headers = {
             "X-AstroPhoto-Local": "1",
@@ -261,7 +263,7 @@ def test_two_real_clients_share_display_name_and_remain_recent(
                         )
         finally:
             await isolated_application_context.close_application_lifecycle()
-        assert not mcp_listener_controller.read_listener_details().recent_clients
+        assert not mcp_listener_controller.read_listener_details().recent_client_activities
 
     asyncio.run(verify_shared_client_activity())
 
@@ -297,6 +299,6 @@ def test_recent_activity_is_bounded_and_expires(monkeypatch):
     asyncio.run(verify_activity_retention_bounds())
     activity_snapshot_records = client_activity_registry.read_activity_snapshot()
     assert len(activity_snapshot_records) == 10
-    assert activity_snapshot_records[0].name == "4"
+    assert activity_snapshot_records[0].client_display_name == "4"
     current_timestamp_utc += timedelta(minutes=30)
     assert not client_activity_registry.read_activity_snapshot()

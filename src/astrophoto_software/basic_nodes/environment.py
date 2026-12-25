@@ -4,17 +4,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from astropy.io.fits.hdu.hdulist import fitsopen
 from astropy.io.fits.header import Header
 from numpy.typing import NDArray
 
-from astrophoto.nodes import Rect
+from astrophoto.nodes import RectangleGeometryValue
 
-type Pixels = NDArray[np.float32]
-open_fits: Callable[..., Any] = fitsopen
-write: Callable[..., None] = fits.writeto
+type Float32ImageArray = NDArray[numpy.float32]
+open_fits_image_function: Callable[..., Any] = fitsopen
+write_fits_image_function: Callable[..., None] = fits.writeto
 
 
 def select_primary_image_hdu(fits_hdu_sequence: Any) -> Any:
@@ -37,10 +37,10 @@ def select_primary_image_hdu(fits_hdu_sequence: Any) -> Any:
 
 
 def translate_display_rectangle(
-    display_rectangle_bounds: Rect | None,
+    display_rectangle_bounds: RectangleGeometryValue | None,
     image_height_pixels: int,
     fits_header_values: Header,
-) -> Rect | None:
+) -> RectangleGeometryValue | None:
     """Translate a displayed selection into FITS storage row coordinates.
 
     Args:
@@ -67,35 +67,92 @@ def translate_display_rectangle(
     )
 
 
-def require_finite(pixels: Pixels) -> None:
-    if not np.isfinite(pixels).all():
+def validate_finite_pixels(pixel_sample_values: Float32ImageArray) -> None:
+    """Reject image samples that contain non-finite values.
+
+    Args:
+        pixel_sample_values: Float32 image samples to validate.
+
+    Raises:
+        ValueError: The image contains NaN or infinite sample values.
+    """
+    if not numpy.isfinite(pixel_sample_values).all():
         raise ValueError("This operation requires finite pixels. Crop invalid borders or correct the source first.")
 
 
-def require_debayered(header: Header) -> None:
-    if str(header.get("BAYERPAT", "")).strip():
+def validate_debayered_header(fits_header_values: Header) -> None:
+    """Reject a Bayer mosaic before color operations require reconstructed pixels.
+
+    Args:
+        fits_header_values: FITS header inspected for the Bayer pattern card.
+
+    Raises:
+        ValueError: The header identifies an undebayered Bayer mosaic.
+    """
+    if str(fits_header_values.get("BAYERPAT", "")).strip():
         raise ValueError("Process the Bayer mosaic with Debayer first.")
 
 
 class BasicNodesEnvironment:
-    def load(self, source: Path) -> tuple[Pixels, Header]:
-        with open_fits(source, memmap=False) as hdus:
-            image = select_primary_image_hdu(hdus)
-            return np.asarray(image.data, dtype=np.float32), image.header.copy()
+    """Load working FITS images and publish generated float32 results."""
 
-    def grid_header(self, source: Header, *, reference: Header | None = None) -> Header:
-        """Keep acquisition facts on a new grid without claiming the original spatial calibration."""
-        header = Header()
-        for key in ("EXPTIME", "EXPOSURE", "DATE-OBS", "FILTER", "GAIN", "BUNIT", "INSTRUME", "OBJECT", "CTYPE3"):
-            if key in source:
-                header[key] = source[key]
-        grid = reference if reference is not None else source
-        if "ROWORDER" in grid:
-            header["ROWORDER"] = grid["ROWORDER"]
-        return header
+    def load_working_image(self, source_image_path: Path) -> tuple[Float32ImageArray, Header]:
+        """Load the first supported image HDU as unscaled float32 samples.
 
-    def save(self, pixels: Pixels, header: Header, destination: Path) -> None:
-        remove: Callable[..., None] = header.remove
-        for key in ("CHECKSUM", "DATASUM", "BSCALE", "BZERO", "BLANK"):
-            remove(key, ignore_missing=True)
-        write(destination, np.asarray(pixels, dtype=np.float32), header=header)
+        Args:
+            source_image_path: Working FITS image path to read.
+
+        Returns:
+            Float32 image samples and an independent copy of their FITS header.
+        """
+        with open_fits_image_function(source_image_path, memmap=False) as opened_fits_hdus:
+            selected_image_hdu = select_primary_image_hdu(opened_fits_hdus)
+            return (
+                numpy.asarray(selected_image_hdu.data, dtype=numpy.float32),
+                selected_image_hdu.header.copy(),
+            )
+
+    def create_grid_header(
+        self,
+        source_fits_header: Header,
+        *,
+        reference_fits_header: Header | None = None,
+    ) -> Header:
+        """Keep acquisition facts on a new grid without claiming the original spatial calibration.
+
+        Args:
+            source_fits_header: Header supplying acquisition metadata.
+            reference_fits_header: Optional header whose row order governs the output grid.
+
+        Returns:
+            New header containing retained acquisition cards and the effective row order.
+        """
+        generated_grid_header = Header()
+        for header_keyword_name in ("EXPTIME", "EXPOSURE", "DATE-OBS", "FILTER", "GAIN", "BUNIT", "INSTRUME", "OBJECT", "CTYPE3"):
+            if header_keyword_name in source_fits_header:
+                generated_grid_header[header_keyword_name] = source_fits_header[header_keyword_name]
+        row_order_source_header = reference_fits_header if reference_fits_header is not None else source_fits_header
+        if "ROWORDER" in row_order_source_header:
+            generated_grid_header["ROWORDER"] = row_order_source_header["ROWORDER"]
+        return generated_grid_header
+
+    def save_float32_result(
+        self,
+        result_image_pixels: Float32ImageArray,
+        fits_header_values: Header,
+        destination_file_path: Path,
+    ) -> None:
+        """Write generated float32 image samples as an unscaled FITS result.
+
+        Args:
+            result_image_pixels: Float32 samples produced by the node algorithm.
+            fits_header_values: Header to sanitize and attach to the result.
+            destination_file_path: Destination FITS path for the generated result.
+        """
+        for header_keyword_name in ("CHECKSUM", "DATASUM", "BSCALE", "BZERO", "BLANK"):
+            fits_header_values.remove(header_keyword_name, ignore_missing=True)
+        write_fits_image_function(
+            destination_file_path,
+            numpy.asarray(result_image_pixels, dtype=numpy.float32),
+            header=fits_header_values,
+        )

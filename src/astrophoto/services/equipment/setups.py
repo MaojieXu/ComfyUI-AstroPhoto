@@ -21,16 +21,22 @@ from ...database.repositories.equipment.setups import (
     replace_setup_members,
 )
 from ...domain.equipment import normalize_search_name_key
-from ...schemas.equipment_common import DeletedResource, DeleteInput, DeletionImpact, UsageItem, UsagePage
+from ...schemas.equipment_common import (
+    DeletedEquipmentResource,
+    EquipmentDeletionImpactRecord,
+    EquipmentDeletionInput,
+    EquipmentUsagePage,
+    EquipmentUsageRecord,
+)
 from ...schemas.equipment_setup import (
-    SetupCreate,
-    SetupCreateSelection,
-    SetupDetail,
-    SetupListInput,
-    SetupPage,
-    SetupPatch,
-    SetupSelection,
-    SetupUsageInput,
+    EquipmentSetupCreateInput,
+    EquipmentSetupCreateSelectionInput,
+    EquipmentSetupDetailRecord,
+    EquipmentSetupListInput,
+    EquipmentSetupMemberSelectionInput,
+    EquipmentSetupPageResponse,
+    EquipmentSetupPatchInput,
+    EquipmentSetupUsageInput,
 )
 from .persistence import flush_equipment_profile, load_required_profile
 from .projections import project_setup_detail, project_setup_summary
@@ -49,7 +55,7 @@ from .tokens import EquipmentDeletionScope, EquipmentTokenCodec
 
 def _resolve_setup_members(
     database_write_session: Session,
-    setup_mutation_input: SetupCreate | SetupCreateSelection | SetupPatch,
+    setup_mutation_input: EquipmentSetupCreateInput | EquipmentSetupCreateSelectionInput | EquipmentSetupPatchInput,
     existing_member_rows: Sequence[EquipmentSetupMemberRecord] = (),
     *,
     previous_members_by_role: EquipmentMemberMap | None = None,
@@ -79,7 +85,11 @@ def _resolve_setup_members(
         loaded_devices_by_id.update(get_devices_by_ids(database_write_session, added_member_ids))
 
     # Resolve under the same write lock as version, role and history checks.
-    named_member_names = collect_named_members(setup_mutation_input) if isinstance(setup_mutation_input, SetupSelection) else {}
+    named_member_names = (
+        collect_named_members(setup_mutation_input)
+        if isinstance(setup_mutation_input, EquipmentSetupMemberSelectionInput)
+        else {}
+    )
     if named_member_names:
         member_name_keys_by_role = {
             member_equipment_role: tuple(normalize_search_name_key(member_display_name) for member_display_name in role_member_names)
@@ -101,7 +111,7 @@ def _resolve_setup_members(
         if missing_member_fields_by_role:
             raise AstroPhotoError(
                 ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED,
-                details={"fields": missing_member_fields_by_role},
+                public_error_details={"fields": missing_member_fields_by_role},
             )
         for member_equipment_role, role_name_keys in member_name_keys_by_role.items():
             resolved_members_by_role[member_equipment_role] = tuple(
@@ -144,7 +154,7 @@ class EquipmentSetupService:
     database_transaction_manager: DatabaseTransactionManager
     equipment_token_codec: EquipmentTokenCodec
 
-    def list_setup_profiles(self, setup_list_query: SetupListInput) -> SetupPage:
+    def list_setup_profiles(self, setup_list_query: EquipmentSetupListInput) -> EquipmentSetupPageResponse:
         """List setup profiles and their ordered members from one snapshot.
 
         Args:
@@ -157,31 +167,38 @@ class EquipmentSetupService:
         with self.database_transaction_manager.open_read_session() as database_read_session:
             setup_profile_page = list_setup_profile_page(
                 database_read_session,
-                search_keyword_text=setup_list_query.q,
-                exact_profile_name=None if setup_list_query.exact_name is MISSING else setup_list_query.exact_name,
-                profile_status_filter=None if setup_list_query.status == "all" else setup_list_query.status,
-                profile_sort_field=setup_list_query.sort,
-                profile_sort_direction=setup_list_query.direction,
+                search_keyword_text=setup_list_query.search_query_text,
+                exact_profile_name=(
+                    None if setup_list_query.exact_profile_name is MISSING else setup_list_query.exact_profile_name
+                ),
+                profile_status_filter=(
+                    None if setup_list_query.profile_status_filter == "all" else setup_list_query.profile_status_filter
+                ),
+                profile_sort_field=setup_list_query.sort_field_name,
+                profile_sort_direction=setup_list_query.sort_direction_value,
                 after_page_cursor=page_cursor_key,
-                requested_page_item_count=setup_list_query.limit,
+                requested_page_item_count=setup_list_query.maximum_item_count,
             )
             setup_members_by_profile_id = load_setup_members(
                 database_read_session,
                 [listed_setup_profile.equipment_profile_id for listed_setup_profile in setup_profile_page.page_item_records],
             )
-            return SetupPage(
-                items=[
+            return EquipmentSetupPageResponse(
+                page_item_records=[
                     project_setup_summary(
                         listed_setup_profile,
                         setup_members_by_profile_id[listed_setup_profile.equipment_profile_id],
                     )
                     for listed_setup_profile in setup_profile_page.page_item_records
                 ],
-                total=setup_profile_page.matched_record_count,
-                next_cursor=self.equipment_token_codec.encode_list_cursor(setup_list_query, setup_profile_page.next_page_cursor),
+                total_item_count=setup_profile_page.matched_record_count,
+                next_page_cursor=self.equipment_token_codec.encode_list_cursor(
+                    setup_list_query,
+                    setup_profile_page.next_page_cursor,
+                ),
             )
 
-    def get_setup_profile(self, setup_lookup_identifier: int | str) -> SetupDetail:
+    def get_setup_profile(self, setup_lookup_identifier: int | str) -> EquipmentSetupDetailRecord:
         """Return one setup profile with ordered component details.
 
         Args:
@@ -204,7 +221,10 @@ class EquipmentSetupService:
                 )[setup_profile_record.equipment_profile_id],
             )
 
-    def create_setup_profile(self, setup_create_input: SetupCreate | SetupCreateSelection) -> CommittedWriteReceipt:
+    def create_setup_profile(
+        self,
+        setup_create_input: EquipmentSetupCreateInput | EquipmentSetupCreateSelectionInput,
+    ) -> CommittedWriteReceipt:
         """Create one setup profile and its resolved ordered members atomically.
 
         Args:
@@ -214,9 +234,9 @@ class EquipmentSetupService:
             A receipt carrying the committed setup details.
         """
         setup_profile_record = EquipmentSetupRecord(
-            equipment_profile_name=setup_create_input.name,
-            equipment_name_key=normalize_search_name_key(setup_create_input.name),
-            equipment_profile_notes=setup_create_input.notes,
+            equipment_profile_name=setup_create_input.profile_display_name,
+            equipment_name_key=normalize_search_name_key(setup_create_input.profile_display_name),
+            equipment_profile_notes=setup_create_input.profile_notes_text,
         )
         with self.database_transaction_manager.open_write_transaction() as database_write_transaction:
             resolved_members_by_role = _resolve_setup_members(database_write_transaction.database_write_session, setup_create_input)
@@ -247,8 +267,8 @@ class EquipmentSetupService:
     def update_setup_profile(
         self,
         setup_resource_id: int,
-        setup_patch_input: SetupPatch,
-    ) -> SetupDetail | CommittedWriteReceipt:
+        setup_patch_input: EquipmentSetupPatchInput,
+    ) -> EquipmentSetupDetailRecord | CommittedWriteReceipt:
         """Update setup fields and members under one shared profile revision.
 
         Args:
@@ -263,7 +283,7 @@ class EquipmentSetupService:
                 database_write_transaction.database_write_session,
                 EquipmentSetupRecord,
                 setup_resource_id,
-                expected_row_version=setup_patch_input.expected_version,
+                expected_row_version=setup_patch_input.expected_profile_version,
             )
             database_write_transaction.write_receipt_reference = {"resource_id": setup_resource_id}
             existing_member_rows = load_setup_members(
@@ -282,15 +302,19 @@ class EquipmentSetupService:
                 changed_member_roles,
                 has_capture_history=setup_profile_record.first_used_at_utc is not None,
             ):
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "save_as_required"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "save_as_required"}
+                )
 
-            if setup_patch_input.name is not MISSING:
-                setup_profile_record.equipment_profile_name = setup_patch_input.name
-                setup_profile_record.equipment_name_key = normalize_search_name_key(setup_patch_input.name)
-            if setup_patch_input.notes is not MISSING:
-                setup_profile_record.equipment_profile_notes = setup_patch_input.notes
-            if setup_patch_input.status is not MISSING:
-                setup_profile_record.equipment_profile_status = setup_patch_input.status
+            if setup_patch_input.profile_display_name is not MISSING:
+                setup_profile_record.equipment_profile_name = setup_patch_input.profile_display_name
+                setup_profile_record.equipment_name_key = normalize_search_name_key(
+                    setup_patch_input.profile_display_name
+                )
+            if setup_patch_input.profile_notes_text is not MISSING:
+                setup_profile_record.equipment_profile_notes = setup_patch_input.profile_notes_text
+            if setup_patch_input.profile_status_kind is not MISSING:
+                setup_profile_record.equipment_profile_status = setup_patch_input.profile_status_kind
             if not changed_member_roles and not database_write_transaction.database_write_session.is_modified(
                 setup_profile_record, include_collections=False
             ):
@@ -322,8 +346,8 @@ class EquipmentSetupService:
     def list_setup_usage_assets(
         self,
         setup_lookup_identifier: int | str,
-        setup_usage_query: SetupUsageInput,
-    ) -> UsagePage:
+        setup_usage_query: EquipmentSetupUsageInput,
+    ) -> EquipmentUsagePage:
         """List assets referencing one setup through the authenticated cursor.
 
         Args:
@@ -345,26 +369,30 @@ class EquipmentSetupService:
                 "equipment_setup",
                 setup_profile_record.equipment_profile_id,
                 after_asset_id=usage_cursor_key if isinstance(usage_cursor_key, int) else None,
-                maximum_item_count=setup_usage_query.limit,
+                maximum_item_count=setup_usage_query.maximum_item_count,
             )
-            return UsagePage(
-                counts={"asset": asset_usage_page.matched_record_count} if asset_usage_page.matched_record_count else {},
-                items=[
-                    UsageItem(
-                        relation="asset",
-                        id=asset_usage_record.media_asset_id,
-                        name=asset_usage_record.media_asset_name,
+            return EquipmentUsagePage(
+                usage_counts_by_relation={
+                    "asset": asset_usage_page.matched_record_count
+                }
+                if asset_usage_page.matched_record_count
+                else {},
+                usage_item_records=[
+                    EquipmentUsageRecord(
+                        usage_relationship_kind="asset",
+                        referencing_resource_identifier=asset_usage_record.media_asset_id,
+                        referencing_resource_name=asset_usage_record.media_asset_name,
                     )
                     for asset_usage_record in asset_usage_page.page_item_records
                 ],
-                next_cursor=self.equipment_token_codec.encode_usage_cursor(
+                next_page_cursor=self.equipment_token_codec.encode_usage_cursor(
                     setup_profile_record.equipment_profile_id,
                     setup_usage_query,
                     asset_usage_page.next_page_cursor,
                 ),
             )
 
-    def read_setup_deletion_impact(self, setup_lookup_identifier: int | str) -> DeletionImpact:
+    def read_setup_deletion_impact(self, setup_lookup_identifier: int | str) -> EquipmentDeletionImpactRecord:
         """Report asset blockers and issue a member-scoped deletion confirmation.
 
         Args:
@@ -385,16 +413,16 @@ class EquipmentSetupService:
                 setup_profile_record.equipment_profile_id,
             )
             deletion_blocker_kinds = ["asset"] if asset_reference_count else []
-            return DeletionImpact(
-                id=setup_profile_record.equipment_profile_id,
-                row_version=setup_profile_record.profile_row_version,
-                allowed=not deletion_blocker_kinds,
-                blockers=deletion_blocker_kinds,
-                counts={
+            return EquipmentDeletionImpactRecord(
+                target_resource_identifier=setup_profile_record.equipment_profile_id,
+                resource_row_version=setup_profile_record.profile_row_version,
+                is_deletion_allowed=not deletion_blocker_kinds,
+                deletion_blocker_kinds=deletion_blocker_kinds,
+                usage_counts_by_relation={
                     "equipment_setup": 0,
                     "asset": asset_reference_count,
                 },
-                confirmation=MISSING
+                deletion_confirmation_token=MISSING
                 if deletion_blocker_kinds
                 else self.equipment_token_codec.create_deletion_confirmation(
                     _build_deletion_scope(database_read_session, setup_profile_record)
@@ -404,7 +432,7 @@ class EquipmentSetupService:
     def delete_setup_profile(
         self,
         setup_resource_id: int,
-        setup_delete_input: DeleteInput,
+        setup_delete_input: EquipmentDeletionInput,
     ) -> CommittedWriteReceipt:
         """Delete one unreferenced setup after rechecking dependencies and scope.
 
@@ -420,24 +448,24 @@ class EquipmentSetupService:
                 database_write_transaction.database_write_session,
                 EquipmentSetupRecord,
                 setup_resource_id,
-                expected_row_version=setup_delete_input.expected_version,
+                expected_row_version=setup_delete_input.expected_profile_version,
             )
             if get_equipment_asset_reference_count(
                 database_write_transaction.database_write_session,
                 "equipment_setup",
                 setup_profile_record.equipment_profile_id,
             ):
-                raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, details={"reason": "in_use"})
+                raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT, public_error_details={"reason": "in_use"})
             self.equipment_token_codec.verify_deletion_confirmation(
                 _build_deletion_scope(
                     database_write_transaction.database_write_session,
                     setup_profile_record,
                 ),
-                setup_delete_input.confirmation,
+                setup_delete_input.deletion_confirmation_token,
             )
             database_write_transaction.database_write_session.delete(setup_profile_record)
             database_write_transaction.database_write_session.flush()
-            deleted_setup_resource = DeletedResource(id=setup_resource_id)
+            deleted_setup_resource = DeletedEquipmentResource(deleted_resource_identifier=setup_resource_id)
             database_write_transaction.write_receipt_reference = {"resource_id": setup_resource_id}
             database_write_transaction.register_change_scope(DatabaseChangeScope.EQUIPMENT)
         return CommittedWriteReceipt(

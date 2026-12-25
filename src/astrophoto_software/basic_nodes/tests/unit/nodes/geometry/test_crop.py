@@ -1,14 +1,23 @@
 """Check crop coordinates and channel behaviour."""
 
-import numpy as np
+import numpy
 import pytest
 
-from astrophoto_software.basic_nodes.nodes.geometry.crop import process
+from astrophoto_software.basic_nodes.nodes.geometry.crop import crop_image_rectangle
 
 
 def test_crop_uses_xy_coordinates_on_the_last_two_axes():
-    image = np.arange(3 * 5 * 8, dtype=np.float32).reshape(3, 5, 8)
-    np.testing.assert_array_equal(process(image, (3, 1, 4, 2)), image[:, 1:3, 3:7])
-    np.testing.assert_array_equal(process(image, None), image)
+    """Crop last spatial axes without changing channel count or values."""
+    source_image_pixels = numpy.arange(
+        3 * 5 * 8, dtype=numpy.float32
+    ).reshape(3, 5, 8)
+    numpy.testing.assert_array_equal(
+        crop_image_rectangle(source_image_pixels, (3, 1, 4, 2)),
+        source_image_pixels[:, 1:3, 3:7],
+    )
+    numpy.testing.assert_array_equal(
+        crop_image_rectangle(source_image_pixels, None),
+        source_image_pixels,
+    )
     with pytest.raises(ValueError, match="exceeds"):
-        process(image, (5, 1, 4, 2))
+        crop_image_rectangle(source_image_pixels, (5, 1, 4, 2))

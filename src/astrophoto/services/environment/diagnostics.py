@@ -4,7 +4,7 @@ import shutil
 from importlib import import_module, metadata
 
 from ...database.postgres.platform import resolve_postgres_tools
-from ...schemas.environment import DependencyCheck, StorageDiagnostics
+from ...schemas.environment import LibraryStorageDiagnosticsRecord, RuntimeDependencyStatus
 from ...storage.library.layout import LibraryStorageLayout
 
 _dependency_versions_by_name = {
@@ -31,7 +31,7 @@ def read_storage_capacity(library_storage_layout: LibraryStorageLayout | None) -
     return {"total": volume_disk_usage.total, "free": volume_disk_usage.free}
 
 
-def _check_runtime_dependency(dependency_package_name: str, expected_dependency_version: str | None) -> DependencyCheck:
+def _check_runtime_dependency(dependency_package_name: str, expected_dependency_version: str | None) -> RuntimeDependencyStatus:
     """Check installed metadata and loadability without exposing local paths.
 
     Args:
@@ -42,7 +42,11 @@ def _check_runtime_dependency(dependency_package_name: str, expected_dependency_
     try:
         installed_package_version = metadata.version(dependency_package_name)
         if expected_dependency_version and installed_package_version != expected_dependency_version:
-            return DependencyCheck(name=dependency_package_name, version=installed_package_version, status="incompatible")
+            return RuntimeDependencyStatus(
+                dependency_package_name=dependency_package_name,
+                installed_package_version=installed_package_version,
+                dependency_health_status="incompatible",
+            )
         if dependency_package_name == "embedded-postgres":
             resolve_postgres_tools()
         elif dependency_package_name == "psycopg-binary":
@@ -50,26 +54,39 @@ def _check_runtime_dependency(dependency_package_name: str, expected_dependency_
         else:
             import_module(dependency_package_name)
     except metadata.PackageNotFoundError:
-        return DependencyCheck(name=dependency_package_name, status="missing")
+        return RuntimeDependencyStatus(
+            dependency_package_name=dependency_package_name,
+            dependency_health_status="missing",
+        )
     except Exception:
         # Native loaders and optional modules can raise package-specific errors.
-        return DependencyCheck(name=dependency_package_name, version=installed_package_version, status="broken")
-    return DependencyCheck(name=dependency_package_name, version=installed_package_version, status="ready")
+        return RuntimeDependencyStatus(
+            dependency_package_name=dependency_package_name,
+            installed_package_version=installed_package_version,
+            dependency_health_status="broken",
+        )
+    return RuntimeDependencyStatus(
+        dependency_package_name=dependency_package_name,
+        installed_package_version=installed_package_version,
+        dependency_health_status="ready",
+    )
 
 
 def inspect_storage_dependencies(
     library_storage_layout: LibraryStorageLayout | None, *, postgres_server_metrics=None
-) -> StorageDiagnostics:
+) -> LibraryStorageDiagnosticsRecord:
     """Keep active library health independent of the staged backend dependencies."""
-    return StorageDiagnostics(
-        database="PostgreSQL",
-        postgres_connected=postgres_server_metrics is not None,
-        zarr_connected=False,
-        available=postgres_server_metrics is not None,
-        version=postgres_server_metrics[0] if postgres_server_metrics else None,
-        database_bytes=postgres_server_metrics[1] if postgres_server_metrics else None,
-        media_path=str(library_storage_layout.library_root_path / "storage") if library_storage_layout else None,
-        dependencies=[
+    return LibraryStorageDiagnosticsRecord(
+        database_engine_name="PostgreSQL",
+        is_postgres_connected=postgres_server_metrics is not None,
+        is_zarr_connected=False,
+        is_database_available=postgres_server_metrics is not None,
+        postgres_server_version=postgres_server_metrics[0] if postgres_server_metrics else None,
+        database_size_bytes=postgres_server_metrics[1] if postgres_server_metrics else None,
+        managed_media_directory_path=(
+            str(library_storage_layout.library_root_path / "storage") if library_storage_layout else None
+        ),
+        runtime_dependency_statuses=[
             _check_runtime_dependency(dependency_package_name, expected_dependency_version)
             for dependency_package_name, expected_dependency_version in _dependency_versions_by_name.items()
         ],

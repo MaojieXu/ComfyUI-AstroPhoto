@@ -4,7 +4,7 @@ import asyncio
 from contextlib import nullcontext
 from threading import Event
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from tests.support.media import create_asset_file
@@ -12,7 +12,7 @@ from tests.support.media import create_asset_file
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.schemas.media import ExportDestinationInput, ExportInput, HostPathsSource, MediaImportInput, RepairInput
+from astrophoto.schemas.media import AssetExportRequestInput, AssetRepairInput, ExportDestinationInput, HostPathsSource, MediaImportInput
 from astrophoto.services.media import MediaLibraryService
 from astrophoto.services.media.exports.export import create_export_destination, schedule_asset_export
 from astrophoto.services.media.imports.commit import commit_import_plan
@@ -65,7 +65,11 @@ def build_export_request(library_media_runtime, export_target_dir, asset_row_ver
     """
     export_target_dir.mkdir()
     export_target_token = create_export_destination(library_media_runtime, ExportDestinationInput(directory=str(export_target_dir)))
-    return ExportInput(expected_version=asset_row_version, destination=export_target_token.destination, idempotency_key="queue-export")
+    return AssetExportRequestInput(
+        expected_version=asset_row_version,
+        destination=export_target_token.export_destination_path,
+        idempotency_key="queue-export",
+    )
 
 
 def test_executor_rejection_blocks_receipt_and_releases_slot(bounded_media_queue, tmp_path, monkeypatch, fixture_fits_probe):
@@ -89,14 +93,19 @@ def test_executor_rejection_blocks_receipt_and_releases_slot(bounded_media_queue
 
     with monkeypatch.context() as executor_failure_patch:
         executor_failure_patch.setattr(bounded_media_queue.media_operation_runner._media_worker_executor, "submit", submit_rejected_job)
-        blocked_import_receipt = commit_import_plan(bounded_media_queue, source_import_plan.preview_id, "executor-rejection")
+        blocked_import_receipt = commit_import_plan(
+            bounded_media_queue, source_import_plan.import_preview_identifier, "executor-rejection"
+        )
 
-    assert blocked_import_receipt.status == "blocked"
+    assert blocked_import_receipt.operation_status_kind == "blocked"
     assert bounded_media_queue.media_operation_runner.submit_media_operation(-1, lambda _: 42).result(timeout=5) == 42
     with pytest.raises(MediaRunnerStoppedError):
         queued_worker_callbacks[0]()
     assert (
-        read_operation_detail(bounded_media_queue, blocked_import_receipt.operation_id).error.reason_code == "operation_queue_unavailable"
+        read_operation_detail(
+            bounded_media_queue, blocked_import_receipt.media_operation_identifier
+        ).operation_error_record.failure_reason_code
+        == "operation_queue_unavailable"
     )
 
 
@@ -115,14 +124,16 @@ def test_full_queue_replays_original_operation_once(
     else:
         backup_file_path = tmp_path / "backup.fit"
         managed_file_path.unlink()
-        fits.writeto(backup_file_path, np.arange(4, dtype=np.int16).reshape(2, 2))
-        operation_request_model = RepairInput(
+        fits.writeto(backup_file_path, numpy.arange(4, dtype=numpy.int16).reshape(2, 2))
+        operation_request_model = AssetRepairInput(
             expected_version=asset_row_version,
             source=HostPathsSource(kind="host_paths", paths=[str(backup_file_path)]),
             idempotency_key="queue-repair",
         )
         repair_impact_report = restore_managed_media_file(library_media_runtime, source_asset_id, managed_file_id, operation_request_model)
-        operation_request_model = operation_request_model.model_copy(update={"confirmation": repair_impact_report.confirmation})
+        operation_request_model = operation_request_model.model_copy(
+            update={"repair_confirmation_token": repair_impact_report.repair_confirmation_token}
+        )
 
     def submit_management_request(management_request_model):
         """Submit the same management request for each idempotency check.
@@ -142,14 +153,18 @@ def test_full_queue_replays_original_operation_once(
     blocked_worker_future.add_done_callback(lambda _: worker_slot_ready_event.set())
     try:
         blocked_operation_receipt = submit_management_request(operation_request_model)
-        assert blocked_operation_receipt.status == "blocked"
-        media_operation_detail = read_operation_detail(library_media_runtime, blocked_operation_receipt.operation_id)
-        assert media_operation_detail.status == "blocked"
-        assert media_operation_detail.error.reason_code == "operation_queue_unavailable"
+        assert blocked_operation_receipt.operation_status_kind == "blocked"
+        media_operation_detail = read_operation_detail(
+            library_media_runtime, blocked_operation_receipt.media_operation_identifier
+        )
+        assert media_operation_detail.operation_status_kind == "blocked"
+        assert media_operation_detail.operation_error_record.failure_reason_code == "operation_queue_unavailable"
         assert submit_management_request(operation_request_model) == blocked_operation_receipt
         with pytest.raises(AstroPhotoError) as operation_conflict_error:
-            submit_management_request(operation_request_model.model_copy(update={"expected_version": asset_row_version + 1}))
-        assert operation_conflict_error.value.code == ApplicationErrorCode.REVISION_CONFLICT
+            submit_management_request(
+                operation_request_model.model_copy(update={"expected_asset_version": asset_row_version + 1})
+            )
+        assert operation_conflict_error.value.application_error_code == ApplicationErrorCode.REVISION_CONFLICT
     finally:
         worker_release_event.set()
     assert worker_slot_ready_event.wait(timeout=10)
@@ -170,19 +185,26 @@ def test_full_queue_replays_original_operation_once(
 
     monkeypatch.setattr(library_media_runtime.media_operation_runner, "submit_media_operation", record_submitted_job)
     replayed_operation_receipt = submit_management_request(operation_request_model)
-    assert replayed_operation_receipt.operation_id == blocked_operation_receipt.operation_id
-    assert replayed_operation_receipt.status == "queued"
+    assert replayed_operation_receipt.media_operation_identifier == blocked_operation_receipt.media_operation_identifier
+    assert replayed_operation_receipt.operation_status_kind == "queued"
     submitted_worker_futures[0].result(timeout=10)
     completed_operation_receipt = submit_management_request(operation_request_model)
-    assert completed_operation_receipt.operation_id == blocked_operation_receipt.operation_id
-    assert completed_operation_receipt.status == "completed"
+    assert completed_operation_receipt.media_operation_identifier == blocked_operation_receipt.media_operation_identifier
+    assert completed_operation_receipt.operation_status_kind == "completed"
     assert len(submitted_worker_futures) == 1
     if media_operation_kind == "export":
-        exported_file_path = export_target_dir / f"Source ({blocked_operation_receipt.operation_id})" / "source.fit"
+        exported_file_path = (
+            export_target_dir
+            / f"Source ({blocked_operation_receipt.media_operation_identifier})"
+            / "source.fit"
+        )
         assert exported_file_path.read_bytes() == managed_file_path.read_bytes()
     else:
-        np.testing.assert_array_equal(fits.getdata(managed_file_path), fits.getdata(backup_file_path))
-        assert library_media_runtime.asset_record_service.read_asset_detail(source_asset_id).row_version == asset_row_version + 1
+        numpy.testing.assert_array_equal(fits.getdata(managed_file_path), fits.getdata(backup_file_path))
+        assert (
+            library_media_runtime.asset_record_service.read_asset_detail(source_asset_id).asset_row_version
+            == asset_row_version + 1
+        )
 
 
 @pytest.mark.parametrize("media_operation_kind", ["import", "export"])
@@ -203,7 +225,7 @@ def test_cancel_after_commit_before_runner_registration(
         cancellation_receipt_model = cancel_media_operation(
             library_media_runtime, media_operation_id, operation_caller_scope="workbench", media_operation_kind=media_operation_kind
         )
-        assert cancellation_receipt_model.cancel_requested
+        assert cancellation_receipt_model.is_cancellation_requested
         submitted_worker_future = original_submit_callback(media_operation_id, media_work_callback)
         submitted_worker_futures.append(submitted_worker_future)
         return submitted_worker_future
@@ -216,7 +238,9 @@ def test_cancel_after_commit_before_runner_registration(
             library_media_runtime,
             MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)])),
         )
-        accepted_operation_receipt = commit_import_plan(library_media_runtime, media_import_plan.preview_id, "cancel-before-import")
+        accepted_operation_receipt = commit_import_plan(
+            library_media_runtime, media_import_plan.import_preview_identifier, "cancel-before-import"
+        )
     else:
         source_asset_id, _, asset_row_version = create_asset_file(isolated_transaction_manager, library_media_runtime.managed_media_paths)
         export_target_dir = tmp_path / "exported"
@@ -224,13 +248,22 @@ def test_cancel_after_commit_before_runner_registration(
             library_media_runtime, source_asset_id, build_export_request(library_media_runtime, export_target_dir, asset_row_version)
         )
     submitted_worker_futures[0].result(timeout=10)
-    media_operation_detail = read_operation_detail(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert media_operation_detail.status == "cancelled"
-    assert media_operation_detail.cancel_requested
+    media_operation_detail = read_operation_detail(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert media_operation_detail.operation_status_kind == "cancelled"
+    assert media_operation_detail.is_cancellation_requested
     if media_operation_kind == "import":
-        import_result_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-        assert import_result_receipt.created_count == 0
-        assert import_result_receipt.remaining == [0]
+        import_result_receipt = read_import_receipt(
+            library_media_runtime, accepted_operation_receipt.media_operation_identifier
+        )
+        assert import_result_receipt.created_asset_count == 0
+        assert import_result_receipt.remaining_unit_indices == [0]
     else:
-        assert read_export_receipt(library_media_runtime, accepted_operation_receipt.operation_id).copied_count == 0
+        assert (
+            read_export_receipt(
+                library_media_runtime, accepted_operation_receipt.media_operation_identifier
+            ).copied_file_count
+            == 0
+        )
         assert list(export_target_dir.iterdir()) == []

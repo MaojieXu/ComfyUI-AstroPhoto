@@ -17,15 +17,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import httpx
 import psutil
 from fastmcp import Client
-from tests.performance.support.benchmark_metrics import environment, prepare_output, summarize, write_report
+from tests.performance.support.benchmark_metrics import (
+    calculate_metric_summary,
+    capture_environment_metadata,
+    prepare_benchmark_output_path,
+    write_benchmark_report,
+)
 from tests.support.host.environment import (
-    HTTP_LISTENER_ADDRESS,
     END_TO_END_ARTIFACT_ROOT,
+    HTTP_LISTENER_ADDRESS,
     HTTP_LISTENER_PORT,
     MCP_LISTENER_URL,
-    validate_loopback_port_available,
     build_lifecycle_child_command,
     prepare_isolated_host_fixture,
+    validate_loopback_port_available,
 )
 
 API_BASE_PATH = "/api/astrophoto/v1"
@@ -192,7 +197,7 @@ async def measure_equipment_journey(
 def run_equipment_journey_cli() -> int:
     """Run the isolated host equipment journey and write its report."""
     parsed_benchmark_arguments = parse_benchmark_arguments()
-    report_output_path = prepare_output(parsed_benchmark_arguments.output)
+    report_output_path = prepare_benchmark_output_path(parsed_benchmark_arguments.output)
     validate_loopback_port_available(HTTP_LISTENER_ADDRESS)
     validate_loopback_port_available(("127.0.0.1", 8766))
     artifact_run_directory = END_TO_END_ARTIFACT_ROOT / f"benchmark-equipment-{uuid4().hex[:10]}"
@@ -236,13 +241,13 @@ def run_equipment_journey_cli() -> int:
         )
         benchmark_report_payload = {
             "config": vars(parsed_benchmark_arguments).copy(),
-            "environment": environment("fastmcp", "httpx", "psutil"),
+            "environment": capture_environment_metadata("fastmcp", "httpx", "psutil"),
             "host": host_application_evidence,
             "rows": measured_journey_rows,
             "summary": [
                 {
                     "metric": summary_metric_name,
-                    **summarize(
+                    **calculate_metric_summary(
                         [
                             measurement_row_result
                             for measurement_row_result in measured_journey_rows
@@ -265,7 +270,7 @@ def run_equipment_journey_cli() -> int:
                 f"{metric_summary_record['metric']:10s} median={metric_summary_record.get('median', 0):8.3f}ms p95={metric_summary_record.get('p95', 0):8.3f}ms",
                 flush=True,
             )
-        write_report(report_output_path, benchmark_report_payload)
+        write_benchmark_report(report_output_path, benchmark_report_payload)
         print(f"report: {report_output_path}")
         return 0
     finally:

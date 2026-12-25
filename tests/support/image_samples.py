@@ -4,7 +4,7 @@ import struct
 import zlib
 from pathlib import Path
 
-import numpy as np
+import numpy
 import tifffile
 
 
@@ -32,7 +32,7 @@ def _encode_png_chunk(
 def write_sixteen_bit_png(
     png_output_path: Path,
     png_color_type: int,
-    unsigned_pixel_values: np.ndarray,
+    unsigned_pixel_values: numpy.ndarray,
     transparency_chunk_bytes: bytes | None = None,
 ) -> None:
     """Write a fixture RGB or grayscale 16-bit PNG image.
@@ -74,8 +74,8 @@ def write_sixteen_bit_png(
 
 def write_palette_alpha_tiff(
     tiff_output_path: Path,
-    tiff_colormap_values: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
+    tiff_colormap_values: numpy.ndarray,
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     """Write a palette-color TIFF with an alpha channel and return its samples.
 
     Args:
@@ -83,9 +83,9 @@ def write_palette_alpha_tiff(
         tiff_colormap_values: Gradients stored in the TIFF color-map tag.
     """
     image_width_pixels = image_height_pixels = 2
-    palette_index_values = np.array([[0, 1], [2, 3]], dtype=np.uint8)
-    alpha_channel_values = np.array([[255, 128], [64, 32]], dtype=np.uint8)
-    palette_pixel_bytes = np.dstack(
+    palette_index_values = numpy.array([[0, 1], [2, 3]], dtype=numpy.uint8)
+    alpha_channel_values = numpy.array([[255, 128], [64, 32]], dtype=numpy.uint8)
+    palette_pixel_bytes = numpy.dstack(
         (palette_index_values, alpha_channel_values)
     ).tobytes()
     ifd_byte_offset = 8
@@ -145,17 +145,17 @@ def write_palette_alpha_tiff(
     return palette_index_values, alpha_channel_values
 
 
-def write_camera_raw_dng(dng_output_path: Path) -> np.ndarray:
+def write_camera_raw_dng(dng_output_path: Path) -> numpy.ndarray:
     """Write a deterministic camera-raw DNG fixture and return its samples.
 
     Args:
         dng_output_path: Destination DNG file path.
     """
-    synthetic_dng_pixels = np.random.default_rng(42).integers(
+    synthetic_dng_pixels = numpy.random.default_rng(42).integers(
         0,
         16384,
         (256, 384),
-        dtype=np.uint16,
+        dtype=numpy.uint16,
     )
     tifffile.imwrite(
         dng_output_path,

@@ -37,11 +37,12 @@ def test_recognized_postgres_failures_map_to_application_error_codes(
 ):
     with pytest.raises(AstroPhotoError) as mapped_database_failure, translate_database_errors("read_database"):
         raise postgres_error_type("private")
-    assert mapped_database_failure.value.code == expected_application_code
-    assert mapped_database_failure.value.diagnostic.stage == "read_database"
-    assert mapped_database_failure.value.diagnostic.reason_code == "postgres_error"
-    assert mapped_database_failure.value.diagnostic.observed == {"sqlstate": expected_sqlstate_code}
-    assert "private" not in repr(mapped_database_failure.value.diagnostic)
+    assert mapped_database_failure.value.application_error_code == expected_application_code
+    mapped_failure_evidence = mapped_database_failure.value.failure_diagnostic_evidence
+    assert mapped_failure_evidence.failure_observation_stage == "read_database"
+    assert mapped_failure_evidence.failure_reason_code == "postgres_error"
+    assert mapped_failure_evidence.observed_failure_facts == {"sqlstate": expected_sqlstate_code}
+    assert "private" not in repr(mapped_failure_evidence)
 
 
 @pytest.mark.parametrize(
@@ -64,11 +65,12 @@ def test_sqlalchemy_wrapped_postgres_errors_keep_sqlstate_mapping(
     )
     with pytest.raises(AstroPhotoError) as mapped_database_failure, translate_database_errors("read_database"):
         raise wrapped_database_error
-    assert mapped_database_failure.value.code == expected_application_code
-    assert mapped_database_failure.value.diagnostic.stage == "read_database"
-    assert mapped_database_failure.value.diagnostic.reason_code == "postgres_error"
+    assert mapped_database_failure.value.application_error_code == expected_application_code
+    mapped_failure_evidence = mapped_database_failure.value.failure_diagnostic_evidence
+    assert mapped_failure_evidence.failure_observation_stage == "read_database"
+    assert mapped_failure_evidence.failure_reason_code == "postgres_error"
     assert "private" not in repr(mapped_database_failure.value)
-    assert "private" not in repr(mapped_database_failure.value.diagnostic)
+    assert "private" not in repr(mapped_failure_evidence)
 
 
 @pytest.mark.parametrize(

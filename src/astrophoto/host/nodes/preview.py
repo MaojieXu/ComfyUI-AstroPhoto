@@ -36,21 +36,21 @@ def build_preview_target_node(bound_application_instance=None) -> type[io.ComfyN
             )
 
         @classmethod
-        def execute(cls, **kwargs: Any) -> io.NodeOutput:
+        def execute(cls, **native_node_input_values: Any) -> io.NodeOutput:
             """Resolve the upstream execution node and publish its preview generation.
 
             Args:
-                kwargs: Native IMAGE input and target canvas identifier supplied by ComfyUI.
+                native_node_input_values: Native IMAGE input and target canvas identifier supplied by ComfyUI.
 
             Returns:
                 Node output carrying the resolved preview generation.
             """
-            input_image_value = kwargs["image"]
+            input_image_value = native_node_input_values["image"]
             if bound_application_instance:
                 upstream_execution_node_identifier, input_slot_index = cls.hidden.prompt[cls.hidden.unique_id]["inputs"]["image"]
                 upstream_cache_node_identifier = convert_execution_to_cache_node_identifier(str(upstream_execution_node_identifier))
                 preview_result_reference = bound_application_instance.canvas_result_cache.node_result_store.create_native_image_reference(
-                    kwargs["canvas_id"],
+                    native_node_input_values["canvas_id"],
                     upstream_cache_node_identifier,
                     input_slot_index,
                     input_image_value,
@@ -62,7 +62,7 @@ def build_preview_target_node(bound_application_instance=None) -> type[io.ComfyN
             )
             if (
                 not isinstance(published_result_reference, PublishedNodeReference)
-                or published_result_reference.target_canvas_identifier != kwargs["canvas_id"]
+                or published_result_reference.target_canvas_identifier != native_node_input_values["canvas_id"]
             ):
                 raise ValueError("Invalid preview reference")
             return io.NodeOutput(ui={"generation": [published_result_reference.result_publication_generation]})

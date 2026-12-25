@@ -17,7 +17,7 @@ from ..core.concurrency import run_blocking_work
 from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.exceptions import AstroPhotoError, OperationFailureEvidence
 from ..core.logging import bind_log_context, get_current_request_id, get_module_logger, write_fallback_message
-from ..schemas.schema_models import Empty, InputModel
+from ..schemas.schema_models import EmptyInputModel, ProtocolInputModel
 from .discovery import (
     RESERVED_PUBLIC_TOOL_NAMES,
     PublicOperationCatalog,
@@ -29,29 +29,33 @@ from .recovery import format_tool_error
 from .references import mcp_session_scope
 
 
-class ToolCategoryRequest(InputModel):
+class ToolCategoryRequest(ProtocolInputModel):
     """Describe the category tool-list request payload."""
 
-    category: str = Field(pattern=r"\S")
-    names: list[Annotated[str, Field(pattern=r"\S")]] | None = Field(default=None, min_length=1)
-    include_output: bool = False
+    operation_category_name: str = Field(pattern=r"\S", alias="category")
+    requested_operation_names: list[Annotated[str, Field(pattern=r"\S")]] | None = Field(
+        default=None,
+        min_length=1,
+        alias="names",
+    )
+    should_include_output_schema: bool = Field(default=False, alias="include_output")
 
     @model_validator(mode="after")
     def validate_category_selection(self) -> Self:
         """Require names for output schemas and reject duplicate names."""
-        if self.names is None:
-            if self.include_output:
+        if self.requested_operation_names is None:
+            if self.should_include_output_schema:
                 raise PydanticCustomError("names_required", "Output schemas require operation names")
-        elif len(set(self.names)) != len(self.names):
+        elif len(set(self.requested_operation_names)) != len(self.requested_operation_names):
             raise PydanticCustomError("duplicate_names", "Operation names must be unique")
         return self
 
 
-class ToolCallRequest(InputModel):
+class ToolCallRequest(ProtocolInputModel):
     """Describe one public call_tool request payload."""
 
-    name: str = Field(pattern=r"\S")
-    arguments: dict[str, object] = Field(default_factory=dict)
+    public_operation_name: str = Field(pattern=r"\S", alias="name")
+    public_operation_arguments: dict[str, object] = Field(default_factory=dict, alias="arguments")
 
 
 async def format_tool_failure_result(
@@ -155,7 +159,7 @@ class PublicToolEntry(Tool):
             declared_public_fields = (
                 self.parameter_field_provider(requested_tool_name) if isinstance(requested_tool_name, str) else frozenset()
             )
-            if application_failure_error.code == ApplicationErrorCode.INVALID_REQUEST:
+            if application_failure_error.application_error_code == ApplicationErrorCode.INVALID_REQUEST:
                 declared_public_fields = declared_public_fields.union(self.parameters["properties"])
             return await format_tool_failure_result(
                 application_failure_error,
@@ -166,7 +170,7 @@ class PublicToolEntry(Tool):
             return await format_tool_failure_result(
                 AstroPhotoError(
                     ApplicationErrorCode.INTERNAL_ERROR,
-                    diagnostic=OperationFailureEvidence("execute_tool", "unexpected_exception"),
+                    failure_diagnostic_evidence=OperationFailureEvidence("execute_tool", "unexpected_exception"),
                 )
             )
 
@@ -194,7 +198,7 @@ def register_public_entrypoints(
         Returns:
             Management guide text with current category names.
         """
-        validate_input_model(Empty, raw_operation_arguments)
+        validate_input_model(EmptyInputModel, raw_operation_arguments)
         visible_category_records = public_operation_catalog.list_available_categories()
         available_categories_text = ", ".join(
             category_description_record["name"] for category_description_record in visible_category_records
@@ -218,7 +222,7 @@ def register_public_entrypoints(
         Returns:
             Mapped visible category descriptions.
         """
-        validate_input_model(Empty, raw_operation_arguments)
+        validate_input_model(EmptyInputModel, raw_operation_arguments)
         return {"categories": public_operation_catalog.list_available_categories()}
 
     def describe_category_tools(raw_operation_arguments: dict[str, object]) -> dict[str, object]:
@@ -232,9 +236,9 @@ def register_public_entrypoints(
         """
         category_operation_request = validate_input_model(ToolCategoryRequest, raw_operation_arguments)
         return public_operation_catalog.describe_category_operations(
-            category_operation_request.category,
-            category_operation_request.names,
-            should_include_output_schema=category_operation_request.include_output,
+            category_operation_request.operation_category_name,
+            category_operation_request.requested_operation_names,
+            should_include_output_schema=category_operation_request.should_include_output_schema,
         )
 
     def invoke_catalog_operation(raw_operation_arguments: dict[str, object]) -> dict[str, object] | ToolImageResponse:
@@ -248,21 +252,21 @@ def register_public_entrypoints(
         """
         tool_call_request = validate_input_model(ToolCallRequest, raw_operation_arguments)
         return public_operation_catalog.invoke_declared_operation(
-            tool_call_request.name,
-            tool_call_request.arguments,
+            tool_call_request.public_operation_name,
+            tool_call_request.public_operation_arguments,
         )
 
     for public_tool_kind, tool_description_text, tool_input_model, tool_action_handler in (
         (
             PublicToolKind.GUIDE,
             "Read the guide and current categories.",
-            Empty,
+            EmptyInputModel,
             read_usage_guide,
         ),
         (
             PublicToolKind.CATEGORIES,
             "List available operation categories.",
-            Empty,
+            EmptyInputModel,
             list_operation_categories,
         ),
         (

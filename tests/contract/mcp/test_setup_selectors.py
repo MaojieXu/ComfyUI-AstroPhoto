@@ -12,7 +12,7 @@ from tests.support.mcp import fetch_category_definitions, verify_tool_failure_re
 from astrophoto.mcp.operations.equipment_inputs import SetupUpdateInput
 from astrophoto.mcp.registry import build_operation_catalog
 from astrophoto.mcp.server import create_mcp_server
-from astrophoto.schemas.equipment_setup import SetupCreateSelection
+from astrophoto.schemas.equipment_setup import EquipmentSetupCreateSelectionInput
 
 TEST_RESOURCE_ID = 1
 
@@ -29,7 +29,7 @@ TEST_RESOURCE_ID = 1
 )
 def test_exclusive_roles_even_when_empty(exclusive_role_pair):
     with pytest.raises(ValidationError):
-        SetupCreateSelection.model_validate({"name": "Night", "camera": "Main", **exclusive_role_pair})
+        EquipmentSetupCreateSelectionInput.model_validate({"name": "Night", "camera": "Main", **exclusive_role_pair})
     with pytest.raises(ValidationError):
         SetupUpdateInput.model_validate({"id": TEST_RESOURCE_ID, "expected_version": 1, **exclusive_role_pair})
 
@@ -47,7 +47,7 @@ def test_exclusive_roles_even_when_empty(exclusive_role_pair):
 )
 def test_missing_camera_and_invalid_values(invalid_camera_payload):
     with pytest.raises(ValidationError):
-        SetupCreateSelection.model_validate({"name": "Night", **invalid_camera_payload})
+        EquipmentSetupCreateSelectionInput.model_validate({"name": "Night", **invalid_camera_payload})
 
 
 def test_progressive_discovery_and_real_mcp_writes(tmp_path):

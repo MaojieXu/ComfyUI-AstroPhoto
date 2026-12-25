@@ -11,7 +11,7 @@ from ..core.errors.catalog import ApplicationErrorCode
 from ..core.errors.details import build_validation_failure
 from ..core.errors.exceptions import AstroPhotoError
 from ..core.receipts import CommittedWriteReceipt
-from ..schemas.schema_models import InputModel
+from ..schemas.schema_models import ProtocolInputModel, collect_declared_public_field_names
 from .references import WireReferenceRegistry, project_reference_schema
 
 
@@ -36,7 +36,7 @@ class ToolImageResponse:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class PublicOperationDefinition[T: InputModel]:
+class PublicOperationDefinition[T: ProtocolInputModel]:
     """Declare one discoverable MCP operation and its public schema."""
 
     public_operation_name: str
@@ -166,7 +166,7 @@ class PublicOperationCatalog:
         """
         declared_operation_definition = self._operation_definitions_by_name.get(public_tool_name)
         return (
-            frozenset(declared_operation_definition.operation_input_model.model_fields)
+            collect_declared_public_field_names(declared_operation_definition.operation_input_model)
             if declared_operation_definition is not None
             else frozenset()
         )
@@ -228,7 +228,7 @@ class PublicOperationCatalog:
             raise
 
 
-def validate_input_model[T: InputModel](input_model_type: type[T], raw_input_mapping: dict[str, object]) -> T:
+def validate_input_model[T: ProtocolInputModel](input_model_type: type[T], raw_input_mapping: dict[str, object]) -> T:
     """Validate raw MCP arguments against one declared input model.
 
     Args:

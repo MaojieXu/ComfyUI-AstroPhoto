@@ -6,8 +6,8 @@ from itertools import count
 from secrets import randbits
 from threading import Lock
 
-from ..schemas.schema_models import InputModel
-from ..schemas.workflow import Reply, Result
+from ..schemas.schema_models import ProtocolInputModel
+from ..schemas.workflow import WorkflowCallResult, WorkflowReplyDocument
 
 WORKFLOW_TIMEOUT_SECONDS = 15
 
@@ -31,7 +31,7 @@ class WorkflowClientRouterService:
         self._public_identifier_sequence = count(1 + randbits(26))
         self._canvas_bindings_by_id: dict[int, tuple[str, int]] = {}
         self._request_id_sequence = count(1)
-        self._pending_requests_by_id: dict[int, tuple[str, Future[Result]]] = {}
+        self._pending_requests_by_id: dict[int, tuple[str, Future[WorkflowCallResult]]] = {}
         self._workflow_state_lock = Lock()
         self._is_bridge_closed = False
 
@@ -49,7 +49,12 @@ class WorkflowClientRouterService:
             ):
                 self._page_ids_by_client[workflow_client_id] = next(self._public_identifier_sequence)
 
-    def _project_canvas_identifiers(self, target_client_id: str, workflow_operation_name: str, workflow_call_result: Result) -> Result:
+    def _project_canvas_identifiers(
+        self,
+        target_client_id: str,
+        workflow_operation_name: str,
+        workflow_call_result: WorkflowCallResult,
+    ) -> WorkflowCallResult:
         # Keep host graph JSON opaque. Only the tab summaries carry bridge IDs.
         """Translate canvas identifiers while leaving the graph payload opaque.
 
@@ -58,9 +63,9 @@ class WorkflowClientRouterService:
             workflow_operation_name: Operation that determines the response shape.
             workflow_call_result: Reply received from the selected frontend.
         """
-        if not workflow_call_result.ok:
+        if not workflow_call_result.is_call_successful:
             return workflow_call_result
-        workflow_response_payload = workflow_call_result.data
+        workflow_response_payload = workflow_call_result.result_payload_mapping
         canvas_summary_rows = (
             workflow_response_payload.get("workflows") if workflow_operation_name == "list_canvas" else [workflow_response_payload]
         )
@@ -90,22 +95,26 @@ class WorkflowClientRouterService:
                 del self._canvas_bindings_by_id[stale_canvas_id]
         return workflow_call_result
 
-    def receive_workflow_reply(self, client_workflow_reply: Reply) -> None:
+    def receive_workflow_reply(self, client_workflow_reply: WorkflowReplyDocument) -> None:
         """Accept a reply only from the client that owns the outstanding request.
 
         Args:
             client_workflow_reply: Validated reply with request and client identities.
         """
         with self._workflow_state_lock:
-            pending_workflow_request = self._pending_requests_by_id.get(client_workflow_reply.request_id)
+            pending_workflow_request = self._pending_requests_by_id.get(client_workflow_reply.workflow_request_id)
             if (
                 pending_workflow_request
-                and pending_workflow_request[0] == client_workflow_reply.client_id
+                and pending_workflow_request[0] == client_workflow_reply.browser_client_identifier
                 and not pending_workflow_request[1].done()
             ):
-                pending_workflow_request[1].set_result(client_workflow_reply.result)
+                pending_workflow_request[1].set_result(client_workflow_reply.workflow_call_result)
 
-    def dispatch_workflow_request(self, workflow_operation_name: str, workflow_request_model: InputModel) -> Result:
+    def dispatch_workflow_request(
+        self,
+        workflow_operation_name: str,
+        workflow_request_model: ProtocolInputModel,
+    ) -> WorkflowCallResult:
         """Dispatch once and report an unknown outcome when the client times out.
 
         Args:
@@ -114,7 +123,7 @@ class WorkflowClientRouterService:
         """
         workflow_request_arguments = workflow_request_model.model_dump(mode="json", by_alias=True, exclude_unset=True)
         selected_page_id = workflow_request_arguments.pop("client_id", None)
-        workflow_reply_future: Future[Result] = Future()
+        workflow_reply_future: Future[WorkflowCallResult] = Future()
         with self._workflow_state_lock:
             for registered_client_id in list(self._page_ids_by_client):
                 if not self._client_online_predicate(registered_client_id):
@@ -125,7 +134,7 @@ class WorkflowClientRouterService:
                         if known_canvas_binding[0] != registered_client_id
                     }
             if self._is_bridge_closed or not self._page_ids_by_client:
-                return Result(ok=False, error="FRONTEND_OFFLINE")
+                return WorkflowCallResult(is_call_successful=False, failure_message_text="FRONTEND_OFFLINE")
             if selected_page_id is None and len(self._page_ids_by_client) == 1:
                 selected_page_id = next(iter(self._page_ids_by_client.values()))
             target_client_id = next(
@@ -137,11 +146,15 @@ class WorkflowClientRouterService:
                 None,
             )
             if target_client_id is None:
-                return Result(ok=False, error="SELECT_CLIENT", data={"clients": list(self._page_ids_by_client.values())})
+                return WorkflowCallResult(
+                    is_call_successful=False,
+                    failure_message_text="SELECT_CLIENT",
+                    result_payload_mapping={"clients": list(self._page_ids_by_client.values())},
+                )
             if "canvas_id" in workflow_request_arguments:
                 target_canvas_binding = self._canvas_bindings_by_id.get(workflow_request_arguments["canvas_id"])
                 if target_canvas_binding is None or target_canvas_binding[0] != target_client_id:
-                    return Result(ok=False, error="CANVAS_NOT_FOUND")
+                    return WorkflowCallResult(is_call_successful=False, failure_message_text="CANVAS_NOT_FOUND")
                 workflow_request_arguments["canvas_id"] = target_canvas_binding[1]
             workflow_request_id = next(self._request_id_sequence)
             self._pending_requests_by_id[workflow_request_id] = (target_client_id, workflow_reply_future)
@@ -155,7 +168,7 @@ class WorkflowClientRouterService:
             with self._workflow_state_lock:
                 return self._project_canvas_identifiers(target_client_id, workflow_operation_name, workflow_call_result)
         except TimeoutError:
-            return Result(ok=False, error="RESULT_UNCONFIRMED")
+            return WorkflowCallResult(is_call_successful=False, failure_message_text="RESULT_UNCONFIRMED")
         finally:
             with self._workflow_state_lock:
                 del self._pending_requests_by_id[workflow_request_id]
@@ -166,4 +179,6 @@ class WorkflowClientRouterService:
             self._is_bridge_closed = True
             for _, workflow_reply_future in self._pending_requests_by_id.values():
                 if not workflow_reply_future.done():
-                    workflow_reply_future.set_result(Result(ok=False, error="RESULT_UNCONFIRMED"))
+                    workflow_reply_future.set_result(
+                        WorkflowCallResult(is_call_successful=False, failure_message_text="RESULT_UNCONFIRMED")
+                    )

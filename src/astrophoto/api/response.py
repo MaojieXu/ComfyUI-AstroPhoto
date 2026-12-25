@@ -7,7 +7,7 @@ from aiohttp import web
 from pydantic import TypeAdapter
 
 from ..core.receipts import CommittedWriteReceipt
-from ..schemas.schema_models import OutputModel
+from ..schemas.schema_models import ProtocolOutputModel
 from .errors import build_internal_error
 
 type ResponseStatusSelector = int | Callable[[dict[str, object]], int]
@@ -15,7 +15,7 @@ type ResponseStatusSelector = int | Callable[[dict[str, object]], int]
 
 def encode_json_result(
     candidate_response_payload: object,
-    response_model_adapter: TypeAdapter[OutputModel] | None,
+    response_model_adapter: TypeAdapter[ProtocolOutputModel] | None,
     response_status_selector: ResponseStatusSelector,
     request_correlation_id: str,
 ) -> tuple[int, bytes]:

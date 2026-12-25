@@ -8,7 +8,7 @@ from tests.support.media import create_two_frame_sequence
 from astrophoto.core.config.preferences import RuntimePreviewSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
-from astrophoto.schemas.assets import AssetPatch
+from astrophoto.schemas.assets import AssetMetadataPatchInput
 from astrophoto.services.assets import preview
 from astrophoto.services.media.pixels import PixelFrameBuffer
 
@@ -84,8 +84,8 @@ def test_frame_selection_eviction_and_cancel(media_runtime_factory, monkeypatch)
         second_frame_file_path.write_bytes(b"changed")
         with pytest.raises(AstroPhotoError) as unavailable_preview_error:
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, second_file_identifier)
-        assert unavailable_preview_error.value.code is ApplicationErrorCode.ASSET_FILE_UNAVAILABLE
-        assert unavailable_preview_error.value.details == {
+        assert unavailable_preview_error.value.application_error_code is ApplicationErrorCode.ASSET_FILE_UNAVAILABLE
+        assert unavailable_preview_error.value.public_error_details == {
             "file_id": second_file_identifier,
             "reason": "unavailable",
         }
@@ -93,8 +93,8 @@ def test_frame_selection_eviction_and_cancel(media_runtime_factory, monkeypatch)
         second_frame_file_path.unlink()
         with pytest.raises(AstroPhotoError) as missing_preview_error:
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, second_file_identifier)
-        assert missing_preview_error.value.code is ApplicationErrorCode.ASSET_FILE_UNAVAILABLE
-        assert missing_preview_error.value.details == {
+        assert missing_preview_error.value.application_error_code is ApplicationErrorCode.ASSET_FILE_UNAVAILABLE
+        assert missing_preview_error.value.public_error_details == {
             "file_id": second_file_identifier,
             "reason": "missing",
         }
@@ -205,16 +205,16 @@ def test_preview_version_checks_protect_cached_frames(media_runtime_factory, ass
         )
         updated_write_receipt = asset_record_service.update_asset_details(
             target_asset_identifier,
-            AssetPatch(expected_version=parent_asset_version, notes="Updated"),
+            AssetMetadataPatchInput(expected_version=parent_asset_version, notes="Updated"),
         )
         with pytest.raises(AstroPhotoError) as stale_preview_error:
             await asset_preview_service.load_asset_preview(target_asset_identifier, parent_asset_version, first_file_identifier)
         refreshed_preview_frame = await asset_preview_service.load_asset_preview(
             target_asset_identifier,
-            updated_write_receipt.confirmed_write_result.row_version,
+            updated_write_receipt.confirmed_write_result.asset_row_version,
             first_file_identifier,
         )
-        assert stale_preview_error.value.code is ApplicationErrorCode.REVISION_CONFLICT
+        assert stale_preview_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
         assert refreshed_preview_frame == cached_preview_frame
         assert len(decoded_file_names) == 1
 

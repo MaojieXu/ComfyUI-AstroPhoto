@@ -2,7 +2,7 @@
 
 import asyncio
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from fastmcp import Client
@@ -25,7 +25,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
         """Complete replacement, missing-file repair, and version checks over one protocol."""
         source_frame_path = tmp_path / "first.fit"
         changed_frame_path = tmp_path / "another.fit"
-        source_pixel_array = np.arange(12, dtype=np.uint16).reshape(3, 4)
+        source_pixel_array = numpy.arange(12, dtype=numpy.uint16).reshape(3, 4)
         fits.writeto(source_frame_path, source_pixel_array)
         fits.writeto(changed_frame_path, source_pixel_array + 1)
         async with open_test_application(tmp_path / "data") as started_application_instance:
@@ -215,7 +215,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                         )
                         / managed_file_summary["stored_filename"]
                     )
-                np.testing.assert_array_equal(fits.getdata(managed_file_path), source_pixel_array + 1)
+                numpy.testing.assert_array_equal(fits.getdata(managed_file_path), source_pixel_array + 1)
                 managed_file_path.unlink()
                 fits.writeto(source_frame_path, source_pixel_array)
                 repair_request_body = {
@@ -262,7 +262,7 @@ def test_replacement_scopes_failed_unit_then_repairs_missing_file(tmp_path, use_
                 assert type(repair_impact_response["confirmation"]) is (int if use_agent_client else str)
                 queued_repair_response = await request_managed_file_repair(202)
                 await wait_for_operation_completion(queued_repair_response["operation_id"], "completed")
-                np.testing.assert_array_equal(fits.getdata(managed_file_path), source_pixel_array)
+                numpy.testing.assert_array_equal(fits.getdata(managed_file_path), source_pixel_array)
                 repaired_files_response = await send_http_test_request(
                     http_test_client,
                     protocol_request_headers,

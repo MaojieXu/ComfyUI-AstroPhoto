@@ -12,7 +12,7 @@ ISOLATED_HOST_TEST_ROOT_PATH = Path(extension.__file__).parents[3] / ".artifact/
 
 # ComfyUI reads this module attribute before calling on_load().
 if os.environ.get("ASTROPHOTO_TEST_WEB") == "1":
-    WEB_DIRECTORY = "./web"
+    globals()["WEB_DIRECTORY"] = "./web"
 
 
 class IsolatedTestHostExtension(ComfyExtension):
@@ -37,7 +37,7 @@ class IsolatedTestHostExtension(ComfyExtension):
                 raise RuntimeError("Expected dedicated listener port")
             if os.environ.get("ASTROPHOTO_TEST_PROBE") == "1":
                 from tests.support.probe import IsolatedProbeService
-                from tests.support.probe_adapters import build_probe_operation_catalog, build_probe_http_routes
+                from tests.support.probe_adapters import build_probe_http_routes, build_probe_operation_catalog
 
                 extension.load_host_extension(
                     library_services_factory=IsolatedProbeService,
@@ -54,6 +54,10 @@ class IsolatedTestHostExtension(ComfyExtension):
         return []
 
 
-async def comfy_entrypoint() -> ComfyExtension:
+async def create_isolated_test_extension() -> ComfyExtension:
     """Create the isolated test extension entry point."""
     return IsolatedTestHostExtension()
+
+
+# ComfyUI discovers this exact module attribute when loading the isolated extension.
+globals()["comfy_entrypoint"] = create_isolated_test_extension

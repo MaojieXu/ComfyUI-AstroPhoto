@@ -28,11 +28,11 @@ from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.database import DatabaseChangeScope, DatabaseTransactionManager
 from astrophoto.runtime import ApplicationRuntimeContext
-from astrophoto.schemas.schema_models import InputModel
+from astrophoto.schemas.schema_models import ProtocolInputModel
 from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
-class SampleValueInput(InputModel):
+class SampleValueInput(ProtocolInputModel):
     """Declare one strict integer body field for dispatch tests."""
 
     sample_value_count: int
@@ -578,7 +578,7 @@ def test_body_budget_stops_before_consuming_oversized_buffer(
         maximum_body_byte_count = 1024
         with pytest.raises(AstroPhotoError) as budget_error_context:
             await read_json_body(mocked_http_request, maximum_body_byte_count)
-        assert budget_error_context.value.details["validation_type"] == "body_too_large"
+        assert budget_error_context.value.public_error_details["validation_type"] == "body_too_large"
         consumed_byte_count = len(oversized_body_bytes) - len(await request_payload_stream.read())
         if has_declared_body_byte_count:
             assert consumed_byte_count == 0

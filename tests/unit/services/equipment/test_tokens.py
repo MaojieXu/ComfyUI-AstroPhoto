@@ -11,7 +11,7 @@ from astrophoto.core.errors.catalog import ApplicationErrorCode
 from astrophoto.core.errors.exceptions import AstroPhotoError
 from astrophoto.schemas.equipment import EquipmentListInput
 from astrophoto.schemas.equipment_common import EquipmentUsageInput
-from astrophoto.schemas.equipment_setup import SetupListInput
+from astrophoto.schemas.equipment_setup import EquipmentSetupListInput
 from astrophoto.services.equipment.tokens import (
     MAX_EQUIPMENT_TOKEN_CHARACTERS,
     EquipmentDeletionScope,
@@ -65,16 +65,16 @@ def test_normalized_filter_and_position_are_bound_but_page_size_can_change(
     )
     assert equipment_token_codec.decode_list_cursor(equivalent_list_query) == SAMPLE_CURSOR_KEY
     for scope_field_update in (
-        {"type": "filter"},
-        {"status": "all"},
-        {"sort": "created"},
-        {"direction": "desc"},
-        {"q": "x"},
+        {"equipment_type_filter": "filter"},
+        {"profile_status_filter": "all"},
+        {"sort_field_name": "created"},
+        {"sort_direction_value": "desc"},
+        {"search_query_text": "x"},
     ):
         with pytest.raises(AstroPhotoError) as raised_equipment_error:
             equipment_token_codec.decode_list_cursor(equivalent_list_query.model_copy(update=scope_field_update))
-        assert raised_equipment_error.value.code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
-        assert raised_equipment_error.value.details == {"fields": {"after": "invalid_cursor"}}
+        assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED
+        assert raised_equipment_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
 
 
 def test_usage_cursor_binds_target_and_relation(equipment_token_codec):
@@ -103,14 +103,14 @@ def test_resource_and_purpose_separation(equipment_token_codec):
     list_cursor_token = equipment_token_codec.encode_list_cursor(EquipmentListInput(), SAMPLE_CURSOR_KEY)
     deletion_confirmation_token = equipment_token_codec.create_deletion_confirmation(SAMPLE_DELETION_SCOPE)
     with pytest.raises(AstroPhotoError):
-        equipment_token_codec.decode_list_cursor(SetupListInput(after=list_cursor_token))
+        equipment_token_codec.decode_list_cursor(EquipmentSetupListInput(after=list_cursor_token))
     with pytest.raises(AstroPhotoError):
         equipment_token_codec.decode_usage_cursor(PRIMARY_RESOURCE_ID, EquipmentUsageInput(after=list_cursor_token))
     with pytest.raises(AstroPhotoError):
         equipment_token_codec.decode_list_cursor(EquipmentListInput(after=deletion_confirmation_token))
     with pytest.raises(AstroPhotoError) as raised_equipment_error:
         equipment_token_codec.verify_deletion_confirmation(SAMPLE_DELETION_SCOPE, list_cursor_token)
-    assert raised_equipment_error.value.details == {"reason": "confirmation_invalid"}
+    assert raised_equipment_error.value.public_error_details == {"reason": "confirmation_invalid"}
 
 
 def test_shared_key_cannot_cross_runtime_or_database(equipment_token_codec):
@@ -143,8 +143,8 @@ def test_confirmation_requires_same_deletion_facts(equipment_token_codec):
     ):
         with pytest.raises(AstroPhotoError) as raised_equipment_error:
             equipment_token_codec.verify_deletion_confirmation(changed_deletion_scope, deletion_confirmation_token)
-        assert raised_equipment_error.value.code is ApplicationErrorCode.EQUIPMENT_CONFLICT
-        assert raised_equipment_error.value.details == {"reason": "confirmation_invalid"}
+        assert raised_equipment_error.value.application_error_code is ApplicationErrorCode.EQUIPMENT_CONFLICT
+        assert raised_equipment_error.value.public_error_details == {"reason": "confirmation_invalid"}
 
 
 def test_expiry_boundary_uses_monotonic_nanoseconds():
@@ -163,11 +163,11 @@ def test_signed_position_rejects_malformed_target_identifier(
     equipment_token_codec,
 ):
     """Reject an authenticated cursor whose decoded key shape is invalid."""
-    setup_list_query = SetupListInput()
+    setup_list_query = EquipmentSetupListInput()
     list_cursor_token = equipment_token_codec.encode_list_cursor(setup_list_query, ("night", "malformed"))
     with pytest.raises(AstroPhotoError) as raised_equipment_error:
-        equipment_token_codec.decode_list_cursor(SetupListInput(after=list_cursor_token))
-    assert raised_equipment_error.value.details == {"fields": {"after": "invalid_cursor"}}
+        equipment_token_codec.decode_list_cursor(EquipmentSetupListInput(after=list_cursor_token))
+    assert raised_equipment_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
 
 
 def test_malformed_or_modified_tokens_do_not_echo_input(
@@ -185,10 +185,10 @@ def test_malformed_or_modified_tokens_do_not_echo_input(
     ):
         with pytest.raises(AstroPhotoError) as rejected_cursor_error:
             equipment_token_codec.decode_list_cursor(EquipmentListInput(after=malformed_token_text))
-        assert rejected_cursor_error.value.details == {"fields": {"after": "invalid_cursor"}}
+        assert rejected_cursor_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
         with pytest.raises(AstroPhotoError) as rejected_confirmation_error:
             equipment_token_codec.verify_deletion_confirmation(SAMPLE_DELETION_SCOPE, malformed_token_text)
-        assert rejected_confirmation_error.value.details == {"reason": "confirmation_invalid"}
+        assert rejected_confirmation_error.value.public_error_details == {"reason": "confirmation_invalid"}
         assert malformed_token_text not in str(rejected_confirmation_error.value)
 
 
@@ -203,12 +203,15 @@ def test_unicode_list_filters_bind_normalized_cursor_scope(equipment_token_codec
     padded_filter_query = EquipmentListInput(q=f"  {unicode_search_text}  ")
     list_cursor_token = equipment_token_codec.encode_list_cursor(unicode_filter_query, SAMPLE_CURSOR_KEY)
     assert (
-        equipment_token_codec.decode_list_cursor(padded_filter_query.model_copy(update={"after": list_cursor_token})) == SAMPLE_CURSOR_KEY
+        equipment_token_codec.decode_list_cursor(padded_filter_query.model_copy(update={"after_page_cursor": list_cursor_token}))
+        == SAMPLE_CURSOR_KEY
     )
-    altered_filter_query = padded_filter_query.model_copy(update={"after": list_cursor_token, "type": "camera"})
+    altered_filter_query = padded_filter_query.model_copy(
+        update={"after_page_cursor": list_cursor_token, "equipment_type_filter": "camera"}
+    )
     with pytest.raises(AstroPhotoError) as raised_equipment_error:
         equipment_token_codec.decode_list_cursor(altered_filter_query)
-    assert raised_equipment_error.value.details == {"fields": {"after": "invalid_cursor"}}
+    assert raised_equipment_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
 
 
 @settings(max_examples=24, derandomize=True, deadline=None)
@@ -217,8 +220,8 @@ def test_non_ascii_tokens_never_become_valid_or_echoed(equipment_token_codec, no
     """Reject arbitrary non-ASCII token text without echoing caller input."""
     with pytest.raises(AstroPhotoError) as rejected_cursor_error:
         equipment_token_codec.decode_list_cursor(EquipmentListInput(after=non_ascii_token_text))
-    assert rejected_cursor_error.value.details == {"fields": {"after": "invalid_cursor"}}
+    assert rejected_cursor_error.value.public_error_details == {"fields": {"after": "invalid_cursor"}}
     with pytest.raises(AstroPhotoError) as rejected_confirmation_error:
         equipment_token_codec.verify_deletion_confirmation(SAMPLE_DELETION_SCOPE, non_ascii_token_text)
-    assert rejected_confirmation_error.value.details == {"reason": "confirmation_invalid"}
+    assert rejected_confirmation_error.value.public_error_details == {"reason": "confirmation_invalid"}
     assert non_ascii_token_text not in str(rejected_confirmation_error.value)

@@ -111,7 +111,7 @@ class LibraryStorageLifecycleManager[T]:
         except Timeout:
             self.library_unavailable_reason = "storage_in_use"
         except AstroPhotoError as storage_operation_error:
-            self.library_unavailable_reason = storage_operation_error.code.value
+            self.library_unavailable_reason = storage_operation_error.application_error_code.value
         except (OSError, ValueError, SQLAlchemyError, psycopg_error_type, RuntimeError) as storage_runtime_error:
             self.library_unavailable_reason = type(storage_runtime_error).__name__
         except BaseException:
@@ -157,7 +157,8 @@ class LibraryStorageLifecycleManager[T]:
         with self.request_library_service_binding() as active_service_binding:
             if active_service_binding is None:
                 raise AstroPhotoError(
-                    ApplicationErrorCode.STORAGE_NOT_OPEN, diagnostic=OperationFailureEvidence("acquire_storage", "not_ready")
+                    ApplicationErrorCode.STORAGE_NOT_OPEN,
+                    failure_diagnostic_evidence=OperationFailureEvidence("acquire_storage", "not_ready"),
                 )
             yield active_service_binding
 

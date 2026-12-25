@@ -5,8 +5,8 @@ import json
 import logging
 
 from fastmcp import Client
-from tests.support.mcp import verify_tool_failure_response, build_sample_operation
-from tests.support.probe import IsolatedProbeService, ProbeUpdateInput, ProbeRecordOutput
+from tests.support.mcp import build_sample_operation, verify_tool_failure_response
+from tests.support.probe import IsolatedProbeService, ProbeRecordOutput, ProbeUpdateInput
 from tests.support.probe_adapters import build_probe_operations
 
 from astrophoto.app import AstroPhotoApplication
@@ -19,7 +19,7 @@ def test_visibility_and_input_safety(tmp_path, caplog, capsys):
     async def verify_visibility_and_input_safety():
         """Verify public discovery, permissions, input errors and log sanitization."""
         application_runtime_owner = AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             library_services_factory=IsolatedProbeService,
         )
@@ -179,7 +179,7 @@ def test_discovery_tracks_visibility_without_open_storage(tmp_path):
         """Verify discovery reflects visibility without requiring open storage."""
         (tmp_path / "foreign").touch()
         application_runtime_owner = AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
             library_services_factory=IsolatedProbeService,
         )

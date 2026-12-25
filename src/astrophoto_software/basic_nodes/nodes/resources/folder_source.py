@@ -1,27 +1,29 @@
 """Declare the resource node that resolves a library sequence."""
 
-from astrophoto.nodes import NodeDefinition, Output, Parameter, Preview, load_i18n
+from astrophoto.nodes import HostNodeDefinition, NodeOutputPort, NodeParameterDescriptor, NodePreviewComponent, load_localized_node_catalog
 
-node_locale_catalog = load_i18n(__file__)
+node_locale_catalog = load_localized_node_catalog(__file__)
 
-folder_path = Output("folder_path", node_locale_catalog.outputs.folder_path, "folder")
+SOURCE_FOLDER_OUTPUT = NodeOutputPort(
+    "folder_path", node_locale_catalog.outputs.folder_path, "folder"
+)
 
-NODE = NodeDefinition(
+FOLDER_SOURCE_NODE_DEFINITION = HostNodeDefinition(
     "AstroPhotoFolderSource",
     node_locale_catalog.title,
-    (folder_path,),
+    (SOURCE_FOLDER_OUTPUT,),
     None,
     node_locale_catalog.description,
-    parameters=(
-        Parameter(
+    declared_parameter_descriptors=(
+        NodeParameterDescriptor(
             "source",
             node_locale_catalog.parameters.source.label,
             "",
-            resource="folder-source",
-            summary=node_locale_catalog.parameters.source.summary,
-            description=node_locale_catalog.parameters.source.description,
+            resource_control_kind="folder-source",
+            parameter_summary_text=node_locale_catalog.parameters.source.summary,
+            parameter_description_text=node_locale_catalog.parameters.source.description,
         ),
     ),
-    components=(Preview(folder_path),),
-    resource="folder",
+    declared_component_descriptors=(NodePreviewComponent(SOURCE_FOLDER_OUTPUT),),
+    resource_action_kind="folder",
 )

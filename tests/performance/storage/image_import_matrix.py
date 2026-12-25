@@ -9,14 +9,21 @@ from functools import partial
 from operator import attrgetter, itemgetter
 from pathlib import Path
 
-import numpy as np
+import numpy
 import rawpy
 import tifffile
 from astropy.io import fits
 from PIL import Image
 from sqlalchemy import select
-from tests.performance.support.media import IsolatedMedia, create_media, import_inline
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.media import (
+    IsolatedMediaEnvironment,
+    create_isolated_media_environment,
+    run_inline_media_import,
+)
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 
 from astrophoto.database.models import ManagedFileRecord, MediaAssetRecord
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
@@ -85,7 +92,7 @@ def _calculate_fits_size_bytes(image_width_pixels: int, image_height_pixels: int
     return 2880 * (1 + (raw_pixel_bytes + 2879) // 2880)
 
 
-def _calculate_expected_frame_pixels(base_frame_pixels: np.ndarray, frame_source_index: int) -> np.ndarray:
+def _calculate_expected_frame_pixels(base_frame_pixels: numpy.ndarray, frame_source_index: int) -> numpy.ndarray:
     """Produce expected uint16 pixels by varying the first two flat samples.
 
     Args:
@@ -101,7 +108,7 @@ def _calculate_expected_frame_pixels(base_frame_pixels: np.ndarray, frame_source
     return expected_frame_pixels
 
 
-def _write_dng_frame_file(target_frame_path: Path, frame_pixel_samples: np.ndarray) -> None:
+def _write_dng_frame_file(target_frame_path: Path, frame_pixel_samples: numpy.ndarray) -> None:
     """Write one synthetic Bayer DNG frame with minimal camera metadata.
 
     Args:
@@ -143,7 +150,7 @@ def _write_import_matrix_dataset(
     random_seed_value: int,
     *,
     is_clean_fits_input: bool,
-) -> tuple[list[Path], np.ndarray, int, dict[str, tuple[int, int]]]:
+) -> tuple[list[Path], numpy.ndarray, int, dict[str, tuple[int, int]]]:
     """Generate representative source files for one 16-bit image format.
 
     Args:
@@ -158,12 +165,12 @@ def _write_import_matrix_dataset(
     Returns:
         Sorted source paths, base pixels, total input bytes and file stats by filename.
     """
-    pixel_random_generator = np.random.default_rng(random_seed_value)
+    pixel_random_generator = numpy.random.default_rng(random_seed_value)
     base_frame_pixels = pixel_random_generator.integers(
         0,
         60_000,
         (image_height_pixels, image_width_pixels),
-        dtype=np.uint16,
+        dtype=numpy.uint16,
     )
     frame_file_extension = _IMAGE_FORMAT_EXTENSIONS[image_format_label]
     dataset_source_paths: list[Path] = []
@@ -181,7 +188,7 @@ def _write_import_matrix_dataset(
             _write_dng_frame_file(frame_source_path, expected_frame_pixels)
             if frame_source_index == 0:
                 with rawpy.imread(str(frame_source_path)) as raw_image_reader:
-                    assert np.array_equal(raw_image_reader.raw_image_visible, expected_frame_pixels)
+                    assert numpy.array_equal(raw_image_reader.raw_image_visible, expected_frame_pixels)
         elif image_format_label == "tiff-uint16":
             tifffile.imwrite(frame_source_path, expected_frame_pixels)
         else:
@@ -203,7 +210,7 @@ def _write_import_matrix_dataset(
     )
 
 
-def _read_import_product_rows(isolated_benchmark_media: IsolatedMedia) -> list[tuple[object, ...]]:
+def _read_import_product_rows(isolated_benchmark_media: IsolatedMediaEnvironment) -> list[tuple[object, ...]]:
     """Read joined asset and managed-file product rows in publication order.
 
     Args:
@@ -212,7 +219,7 @@ def _read_import_product_rows(isolated_benchmark_media: IsolatedMedia) -> list[t
     Returns:
         Product rows ordered by asset ID, position and managed file ID.
     """
-    with isolated_benchmark_media.database.open_read_session() as database_read_session:
+    with isolated_benchmark_media.benchmark_database_manager.open_read_session() as database_read_session:
         return [
             (
                 media_asset_record.media_asset_id,
@@ -242,11 +249,11 @@ def _read_import_product_rows(isolated_benchmark_media: IsolatedMedia) -> list[t
 
 
 def _verify_fits_import_products(
-    isolated_benchmark_media: IsolatedMedia,
+    isolated_benchmark_media: IsolatedMediaEnvironment,
     *,
     import_media_type: str,
     dataset_source_paths: list[Path],
-    base_frame_pixels: np.ndarray,
+    base_frame_pixels: numpy.ndarray,
     image_width_pixels: int,
     image_height_pixels: int,
     is_full_pixel_check: bool,
@@ -263,7 +270,7 @@ def _verify_fits_import_products(
         is_full_pixel_check: Whether decoded FITS pixels are compared sample by sample.
     """
     total_frame_count = len(dataset_source_paths)
-    published_fits_paths = list(isolated_benchmark_media.storage_root.rglob("*.fits"))
+    published_fits_paths = list(isolated_benchmark_media.benchmark_storage_root.rglob("*.fits"))
     assert len(published_fits_paths) == total_frame_count, (len(published_fits_paths), total_frame_count)
     import_product_rows = _read_import_product_rows(isolated_benchmark_media)
     assert len(import_product_rows) == total_frame_count, (len(import_product_rows), total_frame_count)
@@ -305,12 +312,12 @@ def _verify_fits_import_products(
         assert managed_file_bit_depth == 16
         assert managed_file_sample_type == "uint16"
         assert managed_file_size_bytes == expected_fits_file_bytes
-        managed_relative_key = isolated_benchmark_media.runtime.managed_media_paths.build_asset_relative_key(
+        managed_relative_key = isolated_benchmark_media.media_runtime_service.managed_media_paths.build_asset_relative_key(
             media_asset_type,
             media_asset_name,
             managed_file_stored_name,
         )
-        managed_file_path = isolated_benchmark_media.runtime.managed_media_paths.resolve_managed_file_path(managed_relative_key)
+        managed_file_path = isolated_benchmark_media.media_runtime_service.managed_media_paths.resolve_managed_file_path(managed_relative_key)
         assert managed_file_path.stat().st_size == expected_fits_file_bytes
         if not is_full_pixel_check:
             continue
@@ -321,13 +328,13 @@ def _verify_fits_import_products(
         with fits.open(managed_file_path, memmap=False) as fits_hdu_list:
             assert len(fits_hdu_list) == 1
             assert "OBJECT" not in fits_hdu_list[0].header
-            assert fits_hdu_list[0].data.dtype == np.uint16
+            assert fits_hdu_list[0].data.dtype == numpy.uint16
             assert fits_hdu_list[0].data.shape == (image_height_pixels, image_width_pixels)
-            assert np.array_equal(fits_hdu_list[0].data, expected_frame_pixels)
+            assert numpy.array_equal(fits_hdu_list[0].data, expected_frame_pixels)
 
 
 def _validate_stage_profile(
-    benchmark_scenario_context: ScenarioContext,
+    benchmark_scenario_context: BenchmarkScenarioContext,
     variant_display_label: str,
     image_format_label: str,
 ) -> None:
@@ -338,9 +345,9 @@ def _validate_stage_profile(
         variant_display_label: Display label identifying the import variant.
         image_format_label: Benchmark format label selecting required format stages.
     """
-    if benchmark_scenario_context.mode != "profile":
+    if benchmark_scenario_context.execution_mode_name != "profile":
         return
-    profile_result_row = benchmark_scenario_context.rows[-1]
+    profile_result_row = benchmark_scenario_context.measurement_row_records[-1]
     if profile_result_row.get("warmup"):
         return
     profiler_summary_record = profile_result_row.get("profile")
@@ -355,7 +362,7 @@ def _validate_stage_profile(
         _FORMAT_STAGE_NODES[image_format_label],
         {expected_workflow_node},
     )
-    if benchmark_scenario_context.scale_parameters.get("clean_fits"):
+    if benchmark_scenario_context.scale_parameter_mapping.get("clean_fits"):
         conversion_profile_nodes = {
             profile_node_name for profile_node_name in required_profile_nodes if profile_node_name.startswith("media.")
         }
@@ -366,14 +373,14 @@ def _validate_stage_profile(
 
 
 def _run_matrix_import_trial(
-    benchmark_scenario_context: ScenarioContext,
+    benchmark_scenario_context: BenchmarkScenarioContext,
     benchmark_artifact_root: Path,
     *,
     variant_display_label: str,
     import_media_type: str,
     image_format_label: str,
     dataset_source_paths: list[Path],
-    base_frame_pixels: np.ndarray,
+    base_frame_pixels: numpy.ndarray,
     input_payload_bytes: int,
     source_file_stats_by_name: dict[str, tuple[int, int]],
     image_width_pixels: int,
@@ -407,13 +414,13 @@ def _run_matrix_import_trial(
         prefix="image-matrix-run-",
         dir=benchmark_artifact_root,
     ) as trial_temporary_directory:
-        isolated_benchmark_media = create_media(
+        isolated_benchmark_media = create_isolated_media_environment(
             Path(trial_temporary_directory),
-            workers=conversion_worker_count,
-            checkpoint=checkpoint_window_count,
+            conversion_worker_count=conversion_worker_count,
+            import_checkpoint_file_count=checkpoint_window_count,
         )
         try:
-            benchmark_measurement_trial = benchmark_scenario_context.trial(
+            benchmark_measurement_trial = benchmark_scenario_context.create_trial_context(
                 variant_display_label,
                 trial_round_index,
                 is_declared_trial_warmup=is_warmup_round,
@@ -427,7 +434,7 @@ def _run_matrix_import_trial(
                     "checkpoint": checkpoint_window_count,
                     "input_bytes": input_payload_bytes,
                 },
-                declared_trial_database=isolated_benchmark_media.database,
+                declared_trial_database=isolated_benchmark_media.benchmark_database_manager,
             )
             measured_phase_metrics = {
                 "input_bytes": input_payload_bytes,
@@ -443,19 +450,21 @@ def _run_matrix_import_trial(
 
             def run_matrix_import_round():
                 """Run one matrix import operation under the trial profiler."""
-                measurement_span_profiler = benchmark_measurement_trial.profiler
+                measurement_span_profiler = benchmark_measurement_trial.benchmark_profiler_engine
                 scenario_span_scope = (
-                    measurement_span_profiler.span("scenario.total", declared_span_category="scenario")
+                    measurement_span_profiler.record_profile_span(
+                        "scenario.total", declared_span_category="scenario"
+                    )
                     if measurement_span_profiler is not None
                     else nullcontext()
                 )
                 with scenario_span_scope:
-                    return import_inline(
+                    return run_inline_media_import(
                         isolated_benchmark_media,
                         import_media_request,
                         f"matrix-{variant_display_label}-{trial_round_index}",
                         measured_phase_metrics,
-                        validate_plan=partial(
+                        validate_import_plan_callback=partial(
                             assert_import_plan_total,
                             expected_plan_total=total_frame_count,
                         ),
@@ -468,15 +477,18 @@ def _run_matrix_import_trial(
                     matrix_import_result: Tuple returned by the timed inline import operation.
                 """
                 _, import_completion_receipt, _ = matrix_import_result
-                assert import_completion_receipt.status == "completed", str(import_completion_receipt)[:800]
-                assert import_completion_receipt.failed_count == 0
-                assert import_completion_receipt.remaining_count == 0
+                assert import_completion_receipt.operation_status_kind == "completed", str(import_completion_receipt)[:800]
+                assert import_completion_receipt.failed_unit_count == 0
+                assert import_completion_receipt.remaining_unit_count == 0
                 if import_media_type == "sequence":
-                    assert import_completion_receipt.created_count == 1
-                    assert import_completion_receipt.created[0].file_count == total_frame_count
+                    assert import_completion_receipt.created_asset_count == 1
+                    assert import_completion_receipt.created_unit_results[0].asset_file_count == total_frame_count
                 else:
-                    assert import_completion_receipt.created_count == total_frame_count
-                    assert all(created_asset_entry.file_count == 1 for created_asset_entry in import_completion_receipt.created)
+                    assert import_completion_receipt.created_asset_count == total_frame_count
+                    assert all(
+                        created_asset_entry.asset_file_count == 1
+                        for created_asset_entry in import_completion_receipt.created_unit_results
+                    )
                 _verify_fits_import_products(
                     isolated_benchmark_media,
                     import_media_type=import_media_type,
@@ -495,7 +507,7 @@ def _run_matrix_import_trial(
                 }
                 assert current_file_stats_by_name == source_file_stats_by_name, "Source files changed during import"
 
-            benchmark_measurement_trial.measure(
+            benchmark_measurement_trial.measure_operation_call(
                 run_matrix_import_round,
                 validate_record_value_callback=validate_matrix_import_result,
                 declared_check_record=f"{variant_display_label}: {total_frame_count} outputs match pixels, type, order and registration",
@@ -507,16 +519,20 @@ def _run_matrix_import_trial(
                 image_format_label,
             )
         finally:
-            isolated_benchmark_media.close()
+            isolated_benchmark_media.close_isolated_environment()
 
 
-def run_matrix_import_benchmark(benchmark_scenario_context: ScenarioContext) -> None:
+def run_matrix_import_benchmark(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Run the four-format image import matrix across images and sequences.
 
     Args:
         benchmark_scenario_context: Scenario context providing scale, seed and mode.
     """
-    benchmark_scale_parameters: dict[str, object] = benchmark_scenario_context.scale_parameters
+    benchmark_scale_parameters: dict[str, object] = (
+        benchmark_scenario_context.scale_parameter_mapping
+    )
     total_frame_count = int(benchmark_scale_parameters["count"])
     image_width_pixels = int(benchmark_scale_parameters["width"])
     image_height_pixels = int(benchmark_scale_parameters["height"])
@@ -545,12 +561,15 @@ def run_matrix_import_benchmark(benchmark_scenario_context: ScenarioContext) -> 
                 total_frame_count,
                 image_width_pixels,
                 image_height_pixels,
-                benchmark_scenario_context.seed,
+                benchmark_scenario_context.random_generation_seed,
                 is_clean_fits_input=is_clean_fits_mode,
             )
             for import_media_type in ("image", "sequence"):
                 variant_display_label = f"{image_format_label}-{import_media_type}"
-                for trial_round_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
+                for trial_round_index in range(
+                    benchmark_scenario_context.warmup_trial_count
+                    + benchmark_scenario_context.formal_trial_count
+                ):
                     _run_matrix_import_trial(
                         benchmark_scenario_context,
                         benchmark_artifact_root,
@@ -566,21 +585,22 @@ def run_matrix_import_benchmark(benchmark_scenario_context: ScenarioContext) -> 
                         conversion_worker_count=conversion_worker_count,
                         checkpoint_window_count=checkpoint_window_count,
                         trial_round_index=trial_round_index,
-                        is_warmup_round=trial_round_index < benchmark_scenario_context.warmup,
+                        is_warmup_round=trial_round_index
+                        < benchmark_scenario_context.warmup_trial_count,
                     )
 
 
 STORAGE_BENCHMARK_SCENARIOS = (
-    Scenario(
-        id="storage.image_import_matrix",
-        layer="storage",
-        business="media_import",
-        title="Four-format image import matrix",
-        description="FITS, DNG, TIFF and PNG uint16 imports for large and small batches as independent Images and Sequences.",
-        owner="tests/performance/storage",
-        entry="tests/performance/storage/image_import_matrix.py",
-        runner=run_matrix_import_benchmark,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="storage.image_import_matrix",
+        scenario_layer_name="storage",
+        business_domain_name="media_import",
+        scenario_display_title="Four-format image import matrix",
+        scenario_description_text="FITS, DNG, TIFF and PNG uint16 imports for large and small batches as independent Images and Sequences.",
+        scenario_owner_name="tests/performance/storage",
+        scenario_entry_file_path="tests/performance/storage/image_import_matrix.py",
+        scenario_runner_callback=run_matrix_import_benchmark,
+        scale_definitions_by_name={
             "smoke": {"count": 2, "width": 128, "height": 128, "workers": 4, "checkpoint": 64},
             "large-3": {"count": 3, "width": 6000, "height": 4000, "workers": 4, "checkpoint": 64},
             "small-100": {"count": 100, "width": 512, "height": 512, "workers": 4, "checkpoint": 64},
@@ -595,8 +615,8 @@ STORAGE_BENCHMARK_SCENARIOS = (
             "large-30": {"count": 30, "width": 6000, "height": 4000, "workers": 4, "checkpoint": 64},
             "small-1000": {"count": 1000, "width": 512, "height": 512, "workers": 4, "checkpoint": 64},
         },
-        default_scale="smoke",
-        modes=("benchmark", "profile"),
-        tags=("media", "fits", "dng", "tiff", "png", "import", "matrix", "stages", "profile"),
+        default_scale_name="smoke",
+        supported_execution_modes=("benchmark", "profile"),
+        search_tag_names=("media", "fits", "dng", "tiff", "png", "import", "matrix", "stages", "profile"),
     ),
 )

@@ -87,7 +87,7 @@ def test_read_rejects_pending_orm_writes(isolated_transaction_manager):
         isolated_transaction_manager.open_read_session() as read_database_session,
     ):
         read_database_session.add(TransactionSampleRecord(sample_record_identifier=1))
-    assert application_read_failure.value.code is ApplicationErrorCode.DATABASE_READ_ONLY
+    assert application_read_failure.value.application_error_code is ApplicationErrorCode.DATABASE_READ_ONLY
     assert read_sample_record_identifiers(isolated_transaction_manager) == []
 
 
@@ -126,9 +126,9 @@ def test_writer_lock_precedes_business_code_and_releases_after_exit(isolated_tra
         isolated_transaction_manager.open_write_transaction(),
     ):
         pytest.fail("Competing writer entered business code")
-    assert writer_lock_failure.value.code is ApplicationErrorCode.DATABASE_BUSY
-    assert writer_lock_failure.value.diagnostic.stage == "begin_write"
-    assert writer_lock_failure.value.diagnostic.observed["sqlstate"] == "55P03"
+    assert writer_lock_failure.value.application_error_code is ApplicationErrorCode.DATABASE_BUSY
+    assert writer_lock_failure.value.failure_diagnostic_evidence.failure_observation_stage == "begin_write"
+    assert writer_lock_failure.value.failure_diagnostic_evidence.observed_failure_facts["sqlstate"] == "55P03"
     with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
         database_write_transaction.database_write_session.add(TransactionSampleRecord(sample_record_identifier=1))
     assert read_sample_record_identifiers(isolated_transaction_manager) == [1]
@@ -209,8 +209,8 @@ def test_driver_rejects_commit_while_transaction_is_still_open(isolated_transact
             rollback_pending_write_commit,
         )
         database_write_transaction.database_write_session.add(TransactionSampleRecord(sample_record_identifier=1))
-    assert commit_rejection_failure.value.code is ApplicationErrorCode.DATABASE_BUSY
-    assert commit_rejection_failure.value.diagnostic.stage == "commit_database"
+    assert commit_rejection_failure.value.application_error_code is ApplicationErrorCode.DATABASE_BUSY
+    assert commit_rejection_failure.value.failure_diagnostic_evidence.failure_observation_stage == "commit_database"
     assert read_sample_record_identifiers(isolated_transaction_manager) == []
 
 
@@ -243,8 +243,8 @@ def test_lost_commit_receipt_keeps_lookup_key_and_never_replays(
         database_write_transaction.database_write_session.add(TransactionSampleRecord(sample_record_identifier=1))
         database_write_transaction.write_receipt_reference = {"record_id": 1}
         database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY)
-    assert unconfirmed_commit_failure.value.details == {"record_id": 1}
-    assert unconfirmed_commit_failure.value.diagnostic.reason_code == "commit_outcome_unknown"
+    assert unconfirmed_commit_failure.value.public_error_details == {"record_id": 1}
+    assert unconfirmed_commit_failure.value.failure_diagnostic_evidence.failure_reason_code == "commit_outcome_unknown"
     assert commit_attempt_names == ["commit"]
     assert read_sample_record_identifiers(isolated_transaction_manager) == [1]
     assert committed_change_scopes == []
@@ -270,8 +270,8 @@ def test_disconnected_driver_cannot_prove_the_commit_outcome(isolated_transactio
             close_database_connection_during_commit,
         )
         database_write_transaction.database_write_session.add(TransactionSampleRecord(sample_record_identifier=1))
-    assert disconnected_commit_failure.value.diagnostic.stage == "commit_database"
-    assert disconnected_commit_failure.value.details is None
+    assert disconnected_commit_failure.value.failure_diagnostic_evidence.failure_observation_stage == "commit_database"
+    assert disconnected_commit_failure.value.public_error_details is None
     assert read_sample_record_identifiers(isolated_transaction_manager) == []
 
 

@@ -63,7 +63,7 @@ def validate_library_postgres_layout(
     postgres_control_path = resolve_checked_path(library_storage_layout.postgres_data_directory / "global" / "pg_control")
     if not resolve_checked_path(library_storage_layout.postgres_logs_directory).is_dir() or not postgres_control_path.is_file():
         raise ValueError("Invalid PostgreSQL layout")
-    if postgres_version_path.read_bytes().strip() != str(postgres_runtime_settings.major).encode():
+    if postgres_version_path.read_bytes().strip() != str(postgres_runtime_settings.postgres_major_version).encode():
         raise ValueError("Unsupported PostgreSQL version")
     return library_instance_identifier
 

@@ -30,7 +30,7 @@ def test_rollback_and_commits_during_drain_do_not_dispatch(tmp_path):
         publish_resource_change,
         lambda event_name_text, event_payload_record: published_event_payloads.append((event_name_text, event_payload_record)),
     )
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     host_application_instance = AstroPhotoApplication(
         runtime_application_settings,
         is_trusted_local_host=True,

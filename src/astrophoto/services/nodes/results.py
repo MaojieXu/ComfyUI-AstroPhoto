@@ -14,8 +14,8 @@ from typing import Literal
 from ...core.config.system import RuntimeCacheSettings
 from ...core.filesystem.paths import resolve_checked_path
 from ...core.logging import write_fallback_message
-from ...nodes import Registration
-from ...nodes.context import RegionReport
+from ...nodes import NodeRegistrationRecord
+from ...nodes.context import RegionStatisticsRecord
 from ...storage.media import MediaFileIdentity
 from ...storage.media.reading import read_authorized_source_identity
 from ...storage.nodes.cache import remove_cache_tree
@@ -44,7 +44,7 @@ class PublishedNodeReference:
 class ImageParameterTrialRecord:
     """Native IMAGE trial recipe attached to one published preview."""
 
-    node_entry_registration: Registration
+    node_entry_registration: NodeRegistrationRecord
     source_node_reference: PublishedNodeReference
     selected_parameter_values: dict[str, float | int | bool]
 
@@ -79,7 +79,7 @@ class PublishedResultMetadata:
     display_file_name: str | None = None
     source_origin_reference_path: Path | PublishedNodeReference | None = None
     is_unscaled_source: bool = False
-    measured_region_reports: tuple[RegionReport, ...] = ()
+    measured_region_reports: tuple[RegionStatisticsRecord, ...] = ()
     sampling_pixel_dimensions: tuple[int, int] | None = None
 
 

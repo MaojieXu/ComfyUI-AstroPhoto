@@ -102,7 +102,11 @@ class RuntimeLogHandler(logging.Handler):
         if not self.is_session_available:
             return
         try:
-            _prune_closed_logs(self.session_log_path.parent, self.session_log_path, self._runtime_log_settings.retained_sessions)
+            _prune_closed_logs(
+                self.session_log_path.parent,
+                self.session_log_path,
+                self._runtime_log_settings.retained_session_log_count,
+            )
         except (OSError, NotImplementedError) as session_pruning_error:
             write_fallback_message(f"stage=prune_sessions exception={type(session_pruning_error).__name__}")
 

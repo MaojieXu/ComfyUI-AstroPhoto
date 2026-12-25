@@ -32,8 +32,8 @@ def test_error_projection_omits_private_facts_and_unsafe_headers():
     """Hide private diagnostic text and unsafe header labels from error responses."""
     operation_failure_error = AstroPhotoError(
         ApplicationErrorCode.INTERNAL_ERROR,
-        details={"token": "secret"},
-        diagnostic=OperationFailureEvidence("secret\nheader", "failed", {"path": "secret"}),
+        public_error_details={"token": "secret"},
+        failure_diagnostic_evidence=OperationFailureEvidence("secret\nheader", "failed", {"path": "secret"}),
     )
     error_http_response = build_error_response(operation_failure_error, "id", is_native_route=True)
     assert b"secret" not in error_http_response.body
@@ -44,7 +44,9 @@ def test_error_projection_omits_private_facts_and_unsafe_headers():
 def test_uncertain_response_only_exposes_lookup_keys():
     """Expose only approved lookup identifiers for an uncertain write response."""
     uncertain_error_response = build_error_response(
-        WriteUnconfirmedError(details={"record_id": 7, "operation_id": "op-1", "name": "private"}),
+        WriteUnconfirmedError(
+            public_error_details={"record_id": 7, "operation_id": "op-1", "name": "private"}
+        ),
         "id",
     )
     assert json.loads(uncertain_error_response.body)["error"]["details"] == {

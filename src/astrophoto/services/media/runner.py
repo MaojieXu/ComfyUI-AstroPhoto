@@ -46,10 +46,12 @@ class AssetOperationRunner:
         """
         self.media_runtime_settings = media_runtime_settings
         self._media_worker_executor = ThreadPoolExecutor(
-            max_workers=media_runtime_settings.max_workers,
+            max_workers=media_runtime_settings.media_worker_count,
             thread_name_prefix="astrophoto-media",
         )
-        self._available_job_slots = BoundedSemaphore(media_runtime_settings.max_workers + media_runtime_settings.max_pending)
+        self._available_job_slots = BoundedSemaphore(
+            media_runtime_settings.media_worker_count + media_runtime_settings.maximum_pending_operation_count
+        )
         self._admission_state_lock = Lock()
         self._is_accepting_jobs = True
         self._media_jobs_by_id: dict[int, tuple[Future[object], MediaOperationControlState]] = {}

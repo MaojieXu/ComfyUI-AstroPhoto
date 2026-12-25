@@ -8,13 +8,13 @@ from tests.support.media import create_asset_file
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models.assets import AssetSourceRecord, ManagedFileRecord
-from astrophoto.schemas.assets import CaptureFieldsInput
+from astrophoto.schemas.assets import CaptureMetadataInput
 from astrophoto.schemas.media import (
-    AppendTarget,
     HostPathsSource,
     LibraryImagesSource,
     MediaImportInput,
     PlanSelectionSource,
+    SequenceAppendTarget,
     SequenceFrameSource,
 )
 from astrophoto.services.media.imports.commit import commit_import_plan
@@ -35,26 +35,34 @@ def test_fits_preflight_commit_and_task_receipt_create_one_managed_asset(media_r
         library_media_runtime,
         MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)])),
     )
-    assert import_plan_snapshot.state == "ready"
-    assert import_plan_snapshot.allowed
+    assert import_plan_snapshot.import_plan_state == "ready"
+    assert import_plan_snapshot.is_import_allowed
     assert import_plan_snapshot.planned_asset_count == 1
-    assert import_plan_snapshot.items[0].stored_filename == "M 31.fit"
+    assert import_plan_snapshot.import_plan_item_records[0].stored_file_name == "M 31.fit"
 
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "import-m31")
-    assert accepted_operation_receipt.status == "queued"
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "import-m31"
+    )
+    assert accepted_operation_receipt.operation_status_kind == "queued"
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
 
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert media_operation_receipt.status == "completed"
-    assert media_operation_receipt.created_count == 1
-    assert media_operation_receipt.failed_count == 0
-    assert media_operation_receipt.remaining == []
-    assert media_operation_receipt.created[0].media_type == "image"
-    assert media_operation_receipt.created[0].file_count == 1
-    asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
-    assert asset_detail_snapshot.name == "M 31"
-    assert asset_detail_snapshot.file_count == 1
-    assert asset_detail_snapshot.origin == "imported"
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert media_operation_receipt.operation_status_kind == "completed"
+    assert media_operation_receipt.created_asset_count == 1
+    assert media_operation_receipt.failed_unit_count == 0
+    assert media_operation_receipt.remaining_unit_indices == []
+    assert media_operation_receipt.created_unit_results[0].asset_media_type == "image"
+    assert media_operation_receipt.created_unit_results[0].asset_file_count == 1
+    asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(
+        media_operation_receipt.created_unit_results[0].created_asset_identifier
+    )
+    assert asset_detail_snapshot.asset_display_name == "M 31"
+    assert asset_detail_snapshot.asset_file_count == 1
+    assert asset_detail_snapshot.asset_origin_kind == "imported"
 
 
 def test_sequence_import_preserves_one_asset_with_ordered_file_identities(
@@ -72,14 +80,20 @@ def test_sequence_import_preserves_one_asset_with_ordered_file_identities(
             media_type="sequence",
             source=HostPathsSource(kind="host_paths", paths=[str(first_source_file_path), str(second_source_file_path)]),
             name="Ordered Lights",
-            capture_fields=CaptureFieldsInput(captured_at="2026-12-01T23:45:00.123456+08:00"),
+            capture_fields=CaptureMetadataInput(captured_at="2026-12-01T23:45:00.123456+08:00"),
             order="explicit",
         ),
     )
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "ordered-sequence")
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    media_asset_id = media_operation_receipt.created[0].asset_id
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "ordered-sequence"
+    )
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    media_asset_id = media_operation_receipt.created_unit_results[0].created_asset_identifier
 
     with isolated_transaction_manager.open_read_session() as database_read_session:
         managed_operation_rows = list(
@@ -100,26 +114,45 @@ def test_sequence_import_preserves_one_asset_with_ordered_file_identities(
             for managed_file_record in managed_operation_rows
         ]
     asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(media_asset_id)
-    assert media_operation_receipt.created_count == 1
-    assert media_operation_receipt.created[0].media_type == "sequence"
+    assert media_operation_receipt.created_asset_count == 1
+    assert media_operation_receipt.created_unit_results[0].asset_media_type == "sequence"
     sequence_frame_source = SequenceFrameSource(
-        kind="sequence_frame", asset_id=media_asset_id, expected_version=asset_detail_snapshot.row_version, file_id=managed_frame_id
+        kind="sequence_frame",
+        asset_id=media_asset_id,
+        expected_version=asset_detail_snapshot.asset_row_version,
+        file_id=managed_frame_id,
     )
     copied_import_plan = build_import_preview(library_media_runtime, MediaImportInput(media_type="image", source=sequence_frame_source))
-    assert "captured_at" not in copied_import_plan.initial_values.model_dump(exclude_unset=True).get("capture_fields", {})
+    assert "captured_at" not in copied_import_plan.prefill_initial_values.model_dump(
+        by_alias=True, exclude_unset=True
+    ).get("capture_fields", {})
     revised_import_plan = build_import_preview(
         library_media_runtime,
         MediaImportInput(
             media_type="image",
             source=sequence_frame_source,
-            capture_fields=CaptureFieldsInput(captured_at="2026-12-02T00:45:00.654321+08:00"),
+            capture_fields=CaptureMetadataInput(captured_at="2026-12-02T00:45:00.654321+08:00"),
         ),
     )
-    copied_operation_receipt = commit_import_plan(library_media_runtime, revised_import_plan.preview_id, "copy-with-offset")
-    media_operation_runner.media_jobs_by_id[copied_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    copied_asset_id = read_import_receipt(library_media_runtime, copied_operation_receipt.operation_id).created[0].asset_id
-    assert library_media_runtime.asset_record_service.read_asset_detail(copied_asset_id).captured_at == "2026-12-01T16:45:00.654321Z"
-    assert media_operation_receipt.created[0].file_count == asset_detail_snapshot.file_count == len(managed_operation_rows) == 2
+    copied_operation_receipt = commit_import_plan(
+        library_media_runtime, revised_import_plan.import_preview_identifier, "copy-with-offset"
+    )
+    media_operation_runner.media_jobs_by_id[copied_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    copied_asset_id = read_import_receipt(
+        library_media_runtime, copied_operation_receipt.media_operation_identifier
+    ).created_unit_results[0].created_asset_identifier
+    assert (
+        library_media_runtime.asset_record_service.read_asset_detail(copied_asset_id).captured_at_timestamp
+        == "2026-12-01T16:45:00.654321Z"
+    )
+    assert (
+        media_operation_receipt.created_unit_results[0].asset_file_count
+        == asset_detail_snapshot.asset_file_count
+        == len(managed_operation_rows)
+        == 2
+    )
     assert [managed_file_position for managed_file_position, _, _, _ in managed_file_row_records] == [0, 1]
     assert [managed_file_original_filename for _, managed_file_original_filename, _, _ in managed_file_row_records] == [
         "Light_1.fit",
@@ -157,15 +190,29 @@ def test_video_ser_import_registers_one_standardized_file(media_runtime_factory,
             name="Raw Capture",
         ),
     )
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "raw-video")
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    media_asset_id = media_operation_receipt.created[0].asset_id
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "raw-video"
+    )
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    media_asset_id = media_operation_receipt.created_unit_results[0].created_asset_identifier
     asset_detail_snapshot = library_media_runtime.asset_record_service.read_asset_detail(media_asset_id)
 
-    assert media_operation_receipt.created_count == 1
-    assert media_operation_receipt.created[0].media_type == asset_detail_snapshot.media_type == "video"
-    assert media_operation_receipt.created[0].file_count == asset_detail_snapshot.file_count == 1
+    assert media_operation_receipt.created_asset_count == 1
+    assert (
+        media_operation_receipt.created_unit_results[0].asset_media_type
+        == asset_detail_snapshot.asset_media_type
+        == "video"
+    )
+    assert (
+        media_operation_receipt.created_unit_results[0].asset_file_count
+        == asset_detail_snapshot.asset_file_count
+        == 1
+    )
     stored_asset_bytes = (
         library_media_runtime.managed_media_paths.resolve_asset_directory("video", "Raw Capture") / "capture.ser"
     ).read_bytes()
@@ -182,16 +229,22 @@ def test_preflight_rejects_source_changed_before_publication(media_runtime_facto
         library_media_runtime,
         MediaImportInput(media_type="image", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)])),
     )
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "changed-source")
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "changed-source"
+    )
     source_file_path.write_bytes(b"replacement")
 
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
 
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert media_operation_receipt.status == "failed"
-    assert media_operation_receipt.created_count == 0
-    assert media_operation_receipt.failed_count == 1
-    assert media_operation_receipt.remaining == []
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert media_operation_receipt.operation_status_kind == "failed"
+    assert media_operation_receipt.created_asset_count == 0
+    assert media_operation_receipt.failed_unit_count == 1
+    assert media_operation_receipt.remaining_unit_indices == []
 
 
 def test_library_images_copy_prefills_defaults_and_records_provenance(
@@ -215,16 +268,25 @@ def test_library_images_copy_prefills_defaults_and_records_provenance(
         ),
     )
 
-    assert import_plan_snapshot.allowed
-    assert import_plan_snapshot.initial_values is not None
-    assert import_plan_snapshot.initial_values.frame_type == "light"
-    assert import_plan_snapshot.initial_values.capture_fields.exposure_s == 300
-    assert import_plan_snapshot.prefill_sources[0].asset_id == source_asset_id
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "library-copy")
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    copied_asset_id = media_operation_receipt.created[0].asset_id
-    assert library_media_runtime.asset_record_service.read_asset_detail(copied_asset_id).origin == "library_copy"
+    assert import_plan_snapshot.is_import_allowed
+    assert import_plan_snapshot.prefill_initial_values is not None
+    assert import_plan_snapshot.prefill_initial_values.default_frame_type == "light"
+    assert import_plan_snapshot.prefill_initial_values.default_capture_metadata.exposure_duration_seconds == 300
+    assert import_plan_snapshot.prefill_source_records[0].source_asset_identifier == source_asset_id
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "library-copy"
+    )
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    copied_asset_id = media_operation_receipt.created_unit_results[0].created_asset_identifier
+    assert (
+        library_media_runtime.asset_record_service.read_asset_detail(copied_asset_id).asset_origin_kind
+        == "library_copy"
+    )
     with isolated_transaction_manager.open_read_session() as database_read_session:
         asset_provenance_inputs = list(
             database_read_session.scalars(select(AssetSourceRecord).where(AssetSourceRecord.result_asset_id == copied_asset_id))
@@ -252,8 +314,10 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(
         import_plan_snapshot = build_import_preview(
             library_media_runtime, MediaImportInput(media_type="sequence", source=library_images_source, name=source_file_name)
         )
-        assert import_plan_snapshot.allowed
-        media_operation_id = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, source_file_name).operation_id
+        assert import_plan_snapshot.is_import_allowed
+        media_operation_id = commit_import_plan(
+            library_media_runtime, import_plan_snapshot.import_preview_identifier, source_file_name
+        ).media_operation_identifier
         if source_file_name == "Replaced":
             (library_media_runtime.managed_media_paths.resolve_asset_directory("image", "Image3") / "file3.fit").write_bytes(
                 b"wrong pixels"
@@ -266,9 +330,9 @@ def test_library_copy_reads_once_per_checkpoint_and_checks_each_file(
         if source_file_name == "Original":
             # One cancellation read, three bounded source snapshots and no completion reread.
             assert recorded_read_sessions.call_count <= 4
-            assert operation_result_payload.created[0].file_count == 5
+            assert operation_result_payload.created_unit_results[0].asset_file_count == 5
         else:
-            assert operation_result_payload.status == "failed"
+            assert operation_result_payload.operation_status_kind == "failed"
             assert not library_media_runtime.managed_media_paths.resolve_asset_directory("sequence", source_file_name).exists()
 
 
@@ -291,31 +355,39 @@ def test_sequence_append_adds_files_to_existing_asset_once(
         MediaImportInput(
             media_type="sequence",
             source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)]),
-            append_to=AppendTarget(asset_id=sequence_asset_id, expected_version=asset_row_version),
+            append_to=SequenceAppendTarget(asset_id=sequence_asset_id, expected_version=asset_row_version),
         ),
     )
 
-    assert import_plan_snapshot.allowed
+    assert import_plan_snapshot.is_import_allowed
     assert import_plan_snapshot.planned_asset_count == 0
-    assert import_plan_snapshot.append_to == {
+    assert import_plan_snapshot.sequence_append_target == {
         "asset_id": sequence_asset_id,
         "expected_version": asset_row_version,
         "before_count": 1,
         "added_count": 1,
         "after_count": 2,
     }
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "append-ha")
-    pending_append_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert pending_append_receipt.expected_version == asset_row_version
-    assert pending_append_receipt.added_count is None
-    assert pending_append_receipt.file_count is None
-    assert pending_append_receipt.row_version is None
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
-    assert media_operation_receipt.added_count == 1
-    assert media_operation_receipt.file_count == 2
-    assert media_operation_receipt.row_version == asset_row_version + 1
-    assert library_media_runtime.asset_record_service.read_asset_detail(sequence_asset_id).file_count == 2
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "append-ha"
+    )
+    pending_append_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert pending_append_receipt.expected_asset_version == asset_row_version
+    assert pending_append_receipt.added_file_count is None
+    assert pending_append_receipt.asset_file_count is None
+    assert pending_append_receipt.asset_row_version is None
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
+    assert media_operation_receipt.added_file_count == 1
+    assert media_operation_receipt.asset_file_count == 2
+    assert media_operation_receipt.asset_row_version == asset_row_version + 1
+    assert library_media_runtime.asset_record_service.read_asset_detail(sequence_asset_id).asset_file_count == 2
 
 
 def test_plan_selection_rechecks_only_selected_original_sources(media_runtime_factory, tmp_path, fixture_fits_probe):
@@ -338,14 +410,16 @@ def test_plan_selection_rechecks_only_selected_original_sources(media_runtime_fa
         library_media_runtime,
         MediaImportInput(
             media_type="sequence",
-            source=PlanSelectionSource(kind="plan", preview_id=original_import_plan.preview_id, indices=[1]),
+            source=PlanSelectionSource(
+                kind="plan", preview_id=original_import_plan.import_preview_identifier, indices=[1]
+            ),
             order="explicit",
         ),
     )
 
-    assert revised_import_plan.allowed
+    assert revised_import_plan.is_import_allowed
     assert revised_import_plan.input_file_count == 1
-    assert revised_import_plan.items[0].name == "Light_2.fit"
+    assert revised_import_plan.import_plan_item_records[0].source_display_name == "Light_2.fit"
 
 
 def test_append_rollback_keeps_replaced_file(
@@ -364,7 +438,7 @@ def test_append_rollback_keeps_replaced_file(
         MediaImportInput(
             media_type="sequence",
             source=HostPathsSource(kind="host_paths", paths=[str(source_file_path) for source_file_path in source_file_paths]),
-            append_to=AppendTarget(asset_id=media_asset_id, expected_version=asset_row_version),
+            append_to=SequenceAppendTarget(asset_id=media_asset_id, expected_version=asset_row_version),
         ),
     )
     publication_stage_function = media_publication_service.publish_staged_file
@@ -383,7 +457,13 @@ def test_append_rollback_keeps_replaced_file(
         return publication_stage_function(*publish_positional_arguments, **publish_keyword_arguments)
 
     monkeypatch.setattr(media_publication_service, "publish_staged_file", publish_second_with_replacement)
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "append-replacement")
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "append-replacement"
+    )
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
     assert replaced_target_path.read_bytes() == b"externally replaced"
-    assert read_operation_detail(library_media_runtime, accepted_operation_receipt.operation_id).cleanup_pending
+    assert read_operation_detail(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    ).is_cleanup_pending

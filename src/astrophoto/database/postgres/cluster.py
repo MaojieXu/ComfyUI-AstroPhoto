@@ -70,10 +70,10 @@ class PostgresServerController:
                 "-U",
                 "postgres",
                 "--encoding=UTF8",
-                f"--auth={self.postgres_runtime_settings.auth}",
+                f"--auth={self.postgres_runtime_settings.postgres_authentication_method}",
                 "--pwprompt",
             ],
-            self.postgres_runtime_settings.startup_seconds,
+            self.postgres_runtime_settings.startup_timeout_seconds,
             stdin_prompt_bytes=(postgres_administrator_password + "\n").encode() * 2,
         )
         if process_return_code:
@@ -114,9 +114,9 @@ class PostgresServerController:
         """
         postgres_runtime_policy = self.postgres_runtime_settings
         postgres_server_options = (
-            f"-h {postgres_runtime_policy.host} -p {postgres_listener_port} "
-            f"-c cluster_name=ap_{postgres_launch_token} -c max_connections={postgres_runtime_policy.max_connections} "
-            f"-c fsync=on -c synchronous_commit=on -c password_encryption={postgres_runtime_policy.auth}"
+            f"-h {postgres_runtime_policy.listener_host_address} -p {postgres_listener_port} "
+            f"-c cluster_name=ap_{postgres_launch_token} -c max_connections={postgres_runtime_policy.maximum_server_connection_count} "
+            f"-c fsync=on -c synchronous_commit=on -c password_encryption={postgres_runtime_policy.postgres_authentication_method}"
         )
         write_atomic_bytes(
             resolve_checked_path(self.postgres_data_directory.parent / "launch"),
@@ -137,14 +137,14 @@ class PostgresServerController:
                 self.postgres_data_directory,
                 "-w",
                 "-t",
-                str(postgres_runtime_policy.startup_seconds),
+                str(postgres_runtime_policy.startup_timeout_seconds),
                 "-l",
                 postgres_log_path,
                 "-o",
                 postgres_server_options,
                 "start",
             ],
-            postgres_runtime_policy.startup_seconds,
+            postgres_runtime_policy.startup_timeout_seconds,
         )
 
     def start_postgres_server(self) -> PostgresProcessRecord:
@@ -158,8 +158,8 @@ class PostgresServerController:
         """
         if self.postgres_process_handle or self.read_postgres_process_status():
             raise RuntimeError("Cluster already running")
-        for _ in range(self.postgres_runtime_settings.port_attempts):
-            selected_listener_port = _select_postgres_listener_port(self.postgres_runtime_settings.host)
+        for _ in range(self.postgres_runtime_settings.listener_port_attempt_count):
+            selected_listener_port = _select_postgres_listener_port(self.postgres_runtime_settings.listener_host_address)
             generated_launch_token = uuid4().hex
             try:
                 startup_return_code = self._launch_postgres_process(selected_listener_port, generated_launch_token)
@@ -193,7 +193,7 @@ class PostgresServerController:
             return
         if live_process_handle != self.postgres_process_handle:
             raise RuntimeError("PostgreSQL ownership changed")
-        shutdown_timeout_seconds = self.postgres_runtime_settings.shutdown_seconds
+        shutdown_timeout_seconds = self.postgres_runtime_settings.shutdown_timeout_seconds
         try:
             run_postgres_command(
                 [
@@ -242,15 +242,15 @@ class PostgresServerController:
             raise RuntimeError("PostgreSQL is not running")
         database_login_name = "postgres" if is_administrator_login else "astrophoto"
         postgres_database_connection = psycopg.connect(
-            host=self.postgres_runtime_settings.host,
-            hostaddr=self.postgres_runtime_settings.host,
+            host=self.postgres_runtime_settings.listener_host_address,
+            hostaddr=self.postgres_runtime_settings.listener_host_address,
             port=live_process_handle.postgres_listener_port,
             user=database_login_name,
             dbname=target_database_name or database_login_name,
             password=postgres_login_password,
-            connect_timeout=self.postgres_runtime_settings.connect_seconds,
+            connect_timeout=self.postgres_runtime_settings.connection_timeout_seconds,
             autocommit=True,
-            require_auth=self.postgres_runtime_settings.auth,
+            require_auth=self.postgres_runtime_settings.postgres_authentication_method,
             sslmode="disable",
             gssencmode="disable",
         )
@@ -275,7 +275,7 @@ class PostgresServerController:
             encrypted_password_verifier = administrator_database_connection.pgconn.encrypt_password(
                 postgres_login_credentials.database_application_password.encode(),
                 b"astrophoto",
-                self.postgres_runtime_settings.auth.encode("ascii"),
+                self.postgres_runtime_settings.postgres_authentication_method.encode("ascii"),
             )
             administrator_database_connection.execute(
                 sql.SQL("CREATE ROLE astrophoto LOGIN PASSWORD {}").format(encrypted_password_verifier.decode())

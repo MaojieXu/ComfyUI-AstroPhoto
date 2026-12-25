@@ -1,14 +1,14 @@
 """A setup role is the type of the physical device occupying it."""
 
-from typing import Literal, TypeAlias, get_args
+from typing import Literal, get_args
 
-EquipmentTypeKind: TypeAlias = Literal["camera", "primary_optics", "optical_accessory", "filter", "other"]
-ProfileStatusKind: TypeAlias = Literal["active", "inactive"]
-EquipmentSortField: TypeAlias = Literal["created", "name"]
+type EquipmentTypeKind = Literal["camera", "primary_optics", "optical_accessory", "filter", "other"]
+type ProfileStatusKind = Literal["active", "inactive"]
+type EquipmentSortField = Literal["created", "name"]
 
 # Declaration order is the display order for setup members and availability reasons.
-EQUIPMENT_TYPE_KINDS = get_args(EquipmentTypeKind)
-PROFILE_STATUS_KINDS = get_args(ProfileStatusKind)
+EQUIPMENT_TYPE_KINDS = get_args(EquipmentTypeKind.__value__)
+PROFILE_STATUS_KINDS = get_args(ProfileStatusKind.__value__)
 
 
 def normalize_search_name_key(declared_name_value: str) -> str:

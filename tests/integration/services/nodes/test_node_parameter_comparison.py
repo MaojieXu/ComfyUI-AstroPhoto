@@ -6,7 +6,7 @@ from tests.support.nodes.service_parameter_trials import (
     publish_native_record,
 )
 
-from astrophoto.schemas.node_preview import CompareParameters
+from astrophoto.schemas.node_preview import ParameterComparisonRequest
 from astrophoto.services.nodes.preview.trials import compare_node_parameters
 
 
@@ -29,7 +29,7 @@ def test_parameter_comparison_disabled_software_aborts_cleanly(tmp_path):
 
     native_trial_environment = build_native_trial_environment(tmp_path, calculate_variant_pixels)
     try:
-        parameter_comparison_request = CompareParameters(
+        parameter_comparison_request = ParameterComparisonRequest(
             canvas_id=1,
             node_id=2,
             variants=[{"gain": 3}, {"gain": 4}],
@@ -86,7 +86,7 @@ def test_parameter_comparison_replaced_generation_aborts_cleanly(tmp_path):
 
     native_trial_environment = build_native_trial_environment(tmp_path, calculate_variant_pixels)
     try:
-        parameter_comparison_request = CompareParameters(
+        parameter_comparison_request = ParameterComparisonRequest(
             canvas_id=1,
             node_id=2,
             variants=[{"gain": 3}, {"gain": 4}],

@@ -59,7 +59,7 @@ def collect_naming_codes(python_source_text, module_relative_path="src/astrophot
         ("asset_file_ready: Callable", "NAM035"),
         ("asset_file_change = Event()", "NAM036"),
         ("asset_file_handle = Session()", "NAM042"),
-        ("INPUT_IMAGE = Input.image('image')", "NAM037"),
+        ("INPUT_IMAGE = NodeInputPort.create_image_input('image')", "NAM037"),
         ("print(os.getenv('DB_PORT'))", "NAM020"),
         ("logging.getLogger('x')", "NAM019"),
         ("load_image_callback=lambda session: None", "NAM004"),
@@ -91,7 +91,7 @@ def test_invalid_identifier_reports_rule(python_source_text, expected_rule_code)
         "asset_import_callback: Callable",
         "MAX_DOCUMENT_BYTES = 65_536",
         "asset_upload_timeout_seconds: float",
-        "ASSET_IMAGE_INPUT = Input.image('image')",
+        "ASSET_IMAGE_INPUT = NodeInputPort.create_image_input('image')",
         "import logging\nclass RuntimeLogHandler(logging.Handler):\n    def emit(self,record): pass",
         "from typing import override\nfrom io import BytesIO\nclass AssetImageReader(BytesIO):\n    @override\n    def read(self): pass",
         "def save_asset_image():\n    for x,y in coordinates: pass",
@@ -166,7 +166,7 @@ def test_project_callback_registration_preserves_checks():
     node_module_path = "src/astrophoto_software/siril/nodes/stretch.py"
     node_source_text = "def execute(): pass"
     assert collect_naming_codes(node_source_text, node_module_path)
-    assert collect_naming_codes(node_source_text + "\nAUTO_STRETCH_DEFINITION=NodeDefinition(backend=execute)", node_module_path) == [
+    assert collect_naming_codes(node_source_text + "\nAUTO_STRETCH_DEFINITION=HostNodeDefinition(backend=execute)", node_module_path) == [
         "NAM024"
     ]
 

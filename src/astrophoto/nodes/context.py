@@ -5,40 +5,40 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
-from .declarations.parameters import Parameter
-from .declarations.ports import Input, Output
+from .declarations.parameters import NodeParameterDescriptor
+from .declarations.ports import NodeInputPort, NodeOutputPort
 
 
-class RegionReport(TypedDict):
+class RegionStatisticsRecord(TypedDict):
     """One entry per source region, with channels in storage order."""
 
-    index: int
-    total: int
-    valid: list[int]
-    levels: list[float | None]
-    dispersion: list[float | None]
-    residual_sigma: list[float | None]
-    accepted: list[bool]
-    reason: str
+    source_region_index: int
+    total_region_count: int
+    valid_pixel_counts: list[int]
+    channel_level_values: list[float | None]
+    channel_dispersion_values: list[float | None]
+    residual_sigma_values: list[float | None]
+    accepted_region_flags: list[bool]
+    rejection_reason_text: str
 
 
 @dataclass
-class NodeContext:
+class NodeExecutionContext:
     """Image inputs and outputs use unscaled float32 FITS. Working values may extend beyond [0, 1]."""
 
-    values: Mapping[Input[Any] | Parameter[Any], object]
-    paths: Mapping[Output, tuple[Path, ...]]
-    env: Any
-    checkpoint: Callable[[], None]
-    input_sizes: dict[Input[Any], tuple[int, int]] = field(default_factory=dict)
-    input_ranges: dict[Input[Any], tuple[float, float]] = field(default_factory=dict)
-    region_report: list[RegionReport] = field(default_factory=list)
-    sampling_size: tuple[int, int] | None = None
+    declared_input_value_map: Mapping[NodeInputPort[Any] | NodeParameterDescriptor[Any], object]
+    output_paths_by_port: Mapping[NodeOutputPort, tuple[Path, ...]]
+    software_environment_context: Any
+    execution_checkpoint_callback: Callable[[], None]
+    input_sizes_by_port: dict[NodeInputPort[Any], tuple[int, int]] = field(default_factory=dict)
+    input_ranges_by_port: dict[NodeInputPort[Any], tuple[float, float]] = field(default_factory=dict)
+    region_statistics_records: list[RegionStatisticsRecord] = field(default_factory=list)
+    sampling_dimension_size: tuple[int, int] | None = None
 
-    def __getitem__[T](self, declared_node_input: Input[T] | Parameter[T]) -> T:
+    def __getitem__[T](self, declared_node_input: NodeInputPort[T] | NodeParameterDescriptor[T]) -> T:
         """Resolve an input or parameter by its declaration."""
-        return cast(T, self.values[declared_node_input])
+        return cast(T, self.declared_input_value_map[declared_node_input])
 
-    def output_path(self, port: Output, index: int = 0) -> Path:
+    def get_output_path(self, declared_output_port: NodeOutputPort, member_position_index: int = 0) -> Path:
         """Return the assigned working path for one result member."""
-        return self.paths[port][index]
+        return self.output_paths_by_port[declared_output_port][member_position_index]

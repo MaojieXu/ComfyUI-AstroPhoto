@@ -211,7 +211,7 @@ def _read_identity_header(incoming_http_request: web.Request, identity_header_na
     if len(identity_header_values) != 1 or not identity_header_values[0]:
         raise AstroPhotoError(
             ApplicationErrorCode.TARGET_INSTANCE_MISMATCH,
-            diagnostic=OperationFailureEvidence("check_identity", "invalid_header"),
+            failure_diagnostic_evidence=OperationFailureEvidence("check_identity", "invalid_header"),
         )
     return identity_header_values[0]
 
@@ -261,7 +261,7 @@ def check_http_request_access(
                 request_access_policy,
                 ApplicationErrorCode.UNAUTHORIZED_STORAGE_OPERATION,
             ),
-            diagnostic=OperationFailureEvidence("authorize", "denied"),
+            failure_diagnostic_evidence=OperationFailureEvidence("authorize", "denied"),
         )
     expected_runtime_identifier = _read_identity_header(incoming_http_request, RUNTIME_IDENTIFIER_HEADER)
     if target_kind_requirement in (BrowserTargetKind.RUNTIME, BrowserTargetKind.STORAGE) and expected_runtime_identifier is None:
@@ -269,7 +269,7 @@ def check_http_request_access(
     if expected_runtime_identifier is not None and expected_runtime_identifier != application_runtime_id:
         raise AstroPhotoError(
             ApplicationErrorCode.TARGET_INSTANCE_MISMATCH,
-            diagnostic=OperationFailureEvidence("check_runtime", "runtime_mismatch"),
+            failure_diagnostic_evidence=OperationFailureEvidence("check_runtime", "runtime_mismatch"),
         )
     requested_instance_identifier = _read_identity_header(incoming_http_request, INSTANCE_IDENTIFIER_HEADER)
     if target_kind_requirement == BrowserTargetKind.STORAGE and requested_instance_identifier is None:

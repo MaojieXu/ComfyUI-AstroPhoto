@@ -32,11 +32,12 @@ def test_demo_upload_is_session_scoped_and_regular_upload_stays_durable(media_ru
     restarted_media_runtime, _ = media_runtime_factory()
     restarted_media_runtime.is_image_demo_enabled = True
     assert media_upload_storage.resolve_upload_path(
-        restarted_media_runtime.managed_media_paths, media_import_request.source.items[0].upload_id
+        restarted_media_runtime.managed_media_paths,
+        media_import_request.import_source_spec.uploaded_file_items[0].source_upload_id,
     ).exists()
     with pytest.raises(AstroPhotoError) as operation_error_payload:
         build_import_preview(restarted_media_runtime, media_import_request)
-    assert operation_error_payload.value.details["reason"] == "upload_expired_or_unavailable"
+    assert operation_error_payload.value.public_error_details["reason"] == "upload_expired_or_unavailable"
 
 
 @pytest.mark.parametrize("item_record_count", [1, 8])
@@ -47,12 +48,20 @@ def test_completed_upload_release_queries(
     library_media_runtime, media_operation_runner = media_runtime_factory()
     media_import_request = prepare_uploaded_media_input(library_media_runtime, item_record_count)
     import_plan_snapshot = build_import_preview(library_media_runtime, media_import_request)
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "upload-series")
-    media_operation_id = accepted_operation_receipt.operation_id
-    assert read_operation_detail(library_media_runtime, media_operation_id, operation_caller_scope="workbench").cancellable
-    assert not read_operation_detail(library_media_runtime, media_operation_id, operation_caller_scope="agent").cancellable
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "upload-series"
+    )
+    media_operation_id = accepted_operation_receipt.media_operation_identifier
+    assert read_operation_detail(
+        library_media_runtime, media_operation_id, operation_caller_scope="workbench"
+    ).is_operation_cancellable
+    assert not read_operation_detail(
+        library_media_runtime, media_operation_id, operation_caller_scope="agent"
+    ).is_operation_cancellable
     with pytest.raises(AstroPhotoError):
-        cancel_import_plan(library_media_runtime, import_plan_snapshot.preview_id, operation_caller_scope="workbench")
+        cancel_import_plan(
+            library_media_runtime, import_plan_snapshot.import_preview_identifier, operation_caller_scope="workbench"
+        )
     recorded_sql_statements = []
 
     def record_database_query(
@@ -97,31 +106,42 @@ def test_completed_upload_release_queries(
     monkeypatch.setattr(import_commit_service, "_release_completed_uploads", measure_upload_release)
     media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
     assert len(recorded_sql_statements) == 1
-    assert read_import_receipt(library_media_runtime, media_operation_id).created_count == item_record_count
+    assert read_import_receipt(library_media_runtime, media_operation_id).created_asset_count == item_record_count
     assert not library_media_runtime._browser_uploads_by_id
-    assert import_plan_snapshot.preview_id not in library_media_runtime._import_plans_by_id
-    assert commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "upload-series").operation_id == media_operation_id
+    assert import_plan_snapshot.import_preview_identifier not in library_media_runtime._import_plans_by_id
+    assert (
+        commit_import_plan(
+            library_media_runtime, import_plan_snapshot.import_preview_identifier, "upload-series"
+        ).media_operation_identifier
+        == media_operation_id
+    )
     operation_result_payload = lookup_operation_receipt(
         library_media_runtime, "import", "upload-series", operation_caller_scope="workbench"
     )
-    assert "request_metadata" not in operation_result_payload.result
+    assert "request_metadata" not in operation_result_payload.operation_result_payload
 
 
 def test_cancel_previews_preserves_shared_upload(media_runtime_factory, tmp_path, fixture_fits_probe):
     """Verify that cancel previews preserves shared upload."""
     library_media_runtime, _ = media_runtime_factory()
     media_import_request = prepare_uploaded_media_input(library_media_runtime, 1)
-    browser_upload_id = media_import_request.source.items[0].upload_id
+    browser_upload_id = media_import_request.import_source_spec.uploaded_file_items[0].source_upload_id
     first_import_item = build_import_preview(library_media_runtime, media_import_request)
     second_import_plan = build_import_preview(library_media_runtime, media_import_request)
     with pytest.raises(AstroPhotoError):
-        cancel_import_plan(library_media_runtime, first_import_item.preview_id, operation_caller_scope="agent")
-    cancel_import_plan(library_media_runtime, first_import_item.preview_id, operation_caller_scope="workbench")
+        cancel_import_plan(
+            library_media_runtime, first_import_item.import_preview_identifier, operation_caller_scope="agent"
+        )
+    cancel_import_plan(
+        library_media_runtime, first_import_item.import_preview_identifier, operation_caller_scope="workbench"
+    )
     with pytest.raises(AstroPhotoError):
-        commit_import_plan(library_media_runtime, first_import_item.preview_id, "revoked")
+        commit_import_plan(library_media_runtime, first_import_item.import_preview_identifier, "revoked")
     release_unclaimed_uploads(library_media_runtime, {browser_upload_id}, operation_caller_scope="workbench")
     assert browser_upload_id in library_media_runtime._browser_uploads_by_id
-    cancel_import_plan(library_media_runtime, second_import_plan.preview_id, operation_caller_scope="workbench")
+    cancel_import_plan(
+        library_media_runtime, second_import_plan.import_preview_identifier, operation_caller_scope="workbench"
+    )
     release_unclaimed_uploads(library_media_runtime, {browser_upload_id}, operation_caller_scope="workbench")
     assert not list(tmp_path.rglob("*.upload"))
 
@@ -132,7 +152,10 @@ def test_batch_release_checks_owners_before_cleanup_and_reads_protection_once(
     """Verify that batch release checks owners before cleanup and reads protection once."""
     library_media_runtime, _ = media_runtime_factory()
     media_import_request = prepare_uploaded_media_input(library_media_runtime, 8)
-    selected_upload_ids = {operation_work_item.upload_id for operation_work_item in media_import_request.source.items}
+    selected_upload_ids = {
+        operation_work_item.source_upload_id
+        for operation_work_item in media_import_request.import_source_spec.uploaded_file_items
+    }
     with pytest.raises(AstroPhotoError):
         release_unclaimed_uploads(library_media_runtime, selected_upload_ids, operation_caller_scope="agent")
     assert set(library_media_runtime._browser_uploads_by_id) == selected_upload_ids

@@ -4,167 +4,200 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from .schema_models import InputModel, OutputModel, ResourceId
-from .workflow import Canvas, NodeId, Result, Slot
+from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue
+from .workflow import PortSlotIndex, WorkflowCallResult, WorkflowCanvasReference, WorkflowNodeId
 
-Coordinate = Annotated[float, Field(ge=0, le=1)]
-Extent = Annotated[int, Field(ge=1, le=2048)]
-Center = Annotated[list[Coordinate], Field(min_length=2, max_length=2)]
-Size = Annotated[list[Extent], Field(min_length=2, max_length=2)]
+type NormalizedCoordinateValue = Annotated[float, Field(ge=0, le=1)]
+type PreviewPixelExtentValue = Annotated[int, Field(ge=1, le=2048)]
+type NormalizedCenterCoordinatePair = Annotated[list[NormalizedCoordinateValue], Field(min_length=2, max_length=2)]
+type PreviewRegionSizePair = Annotated[list[PreviewPixelExtentValue], Field(min_length=2, max_length=2)]
 
 
-class PreviewTarget(InputModel):
+class PreviewTargetSelector(ProtocolInputModel):
     """Identify one node result port and frame for preview rendering."""
 
-    node_id: NodeId
-    port: str | None = Field(None, min_length=1)
-    frame: Slot = 0
-    expected_generation: ResourceId | None = None
+    target_node_identifier: WorkflowNodeId = Field(alias="node_id")
+    target_output_port_name: str | None = Field(default=None, min_length=1, alias="port")
+    target_output_frame_index: PortSlotIndex = Field(default=0, alias="frame")
+    expected_result_generation: ResourceIdentifierValue | None = Field(default=None, alias="expected_generation")
 
 
-class RefreshPreview(Canvas, PreviewTarget):
+class RefreshPreviewRequest(WorkflowCanvasReference, PreviewTargetSelector):
     """Refresh one preview target on its owning canvas."""
 
     pass
 
 
-class PreviewDisplay(InputModel):
+class PreviewDisplaySettings(ProtocolInputModel):
     """Configure display stretching and preview extent."""
 
-    stretch: Literal["none", "normal", "strong"] = "normal"
-    stretch_scope: Literal["shared", "independent"] = "shared"
-    linked: bool = True
-    max_edge: Extent = 1024
+    stretch_correction_mode: Literal["none", "normal", "strong"] = Field(default="normal", alias="stretch")
+    stretch_pairing_scope: Literal["shared", "independent"] = Field(default="shared", alias="stretch_scope")
+    is_display_pair_linked: bool = Field(default=True, alias="linked")
+    preview_maximum_edge_pixels: PreviewPixelExtentValue = Field(default=1024, alias="max_edge")
 
 
-class FullPreview(RefreshPreview, PreviewDisplay):
+class FullPreviewRequest(RefreshPreviewRequest, PreviewDisplaySettings):
     """Combine preview target selection with display settings."""
 
     pass
 
 
-class ParameterSearch(InputModel):
+class ParameterSearchOptions(ProtocolInputModel):
     """Select candidate parameter indices for a guided comparison."""
 
-    leaders: list[Annotated[int, Field(ge=1, le=10)]] | None = Field(None, min_length=2, max_length=2)
-    finalists: list[Annotated[int, Field(ge=1, le=20)]] | None = Field(None, min_length=2, max_length=2)
+    leader_candidate_indices: list[Annotated[int, Field(ge=1, le=10)]] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=2,
+        alias="leaders",
+    )
+    finalist_candidate_indices: list[Annotated[int, Field(ge=1, le=20)]] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=2,
+        alias="finalists",
+    )
 
     @model_validator(mode="after")
     def validate_ranked_candidates(self) -> Self:
         """Validate follow-up finalists and distinct candidate selections."""
-        if self.finalists and not self.leaders:
+        if self.finalist_candidate_indices and not self.leader_candidate_indices:
             raise ValueError("Finalists require first-round leaders")
-        for candidate_index_pair in (self.leaders, self.finalists):
+        for candidate_index_pair in (self.leader_candidate_indices, self.finalist_candidate_indices):
             if candidate_index_pair and candidate_index_pair[0] == candidate_index_pair[1]:
                 raise ValueError("Choose two distinct candidates")
         return self
 
 
-class CompareParameters(FullPreview):
+class ParameterComparisonRequest(FullPreviewRequest):
     """Configure a multi-variant parameter comparison request."""
 
-    variants: list[Annotated[dict[str, bool | int | float], Field(min_length=1)]] | None = Field(
-        None, min_length=1, max_length=10, description="Ordered changes relative to current parameters."
+    parameter_variant_changes: list[Annotated[dict[str, bool | int | float], Field(min_length=1)]] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=10,
+        alias="variants",
+        description="Ordered changes relative to current parameters.",
     )
-    search: ParameterSearch | None = None
-    max_edge: Annotated[int, Field(ge=128, le=1024)] = 512
-    stretch: Literal["none", "normal", "strong"] = "none"
-    stretch_scope: Literal["shared", "independent"] = "independent"
+    parameter_search_options: ParameterSearchOptions | None = Field(default=None, alias="search")
+    preview_maximum_edge_pixels: Annotated[int, Field(ge=128, le=1024)] = Field(default=512, alias="max_edge")
+    stretch_correction_mode: Literal["none", "normal", "strong"] = Field(default="none", alias="stretch")
+    stretch_pairing_scope: Literal["shared", "independent"] = Field(default="independent", alias="stretch_scope")
 
     @model_validator(mode="after")
     def validate_comparison_mode(self) -> Self:
         """Require exactly one explicit or searched comparison mode."""
-        if (self.variants is None) == (self.search is None):
+        if (self.parameter_variant_changes is None) == (self.parameter_search_options is None):
             raise ValueError("Provide either variants or search")
-        if self.search and self.search.leaders and self.expected_generation is None:
+        if (
+            self.parameter_search_options
+            and self.parameter_search_options.leader_candidate_indices
+            and self.expected_result_generation is None
+        ):
             raise ValueError("Pin the original preview generation for follow-up rounds")
         return self
 
 
-class Region(InputModel):
+class PreviewRegionSettings(ProtocolInputModel):
     """Select a normalized preview region and coordinate scale."""
 
-    center: Center = Field(default_factory=lambda: [0.5, 0.5])
-    size: Size = Field(default_factory=lambda: [512, 512])
-    scale: Literal["native", "matched"] = "native"
+    normalized_region_center: NormalizedCenterCoordinatePair = Field(
+        default_factory=lambda: [0.5, 0.5],
+        alias="center",
+    )
+    region_size_pixels: PreviewRegionSizePair = Field(
+        default_factory=lambda: [512, 512],
+        alias="size",
+    )
+    pixel_scale_mode: Literal["native", "matched"] = Field(default="native", alias="scale")
 
 
-class CropPreview(FullPreview, Region):
+class CroppedPreviewRequest(FullPreviewRequest, PreviewRegionSettings):
     """Request a cropped preview of one region."""
 
     pass
 
 
-class InspectPreview(FullPreview):
+class TiledPreviewRequest(FullPreviewRequest):
     """Request tiled high-resolution inspection of a preview."""
 
-    layout: Literal["corners_center", "grid_3x3"] = "corners_center"
-    tile_size: Annotated[int, Field(ge=1, le=512)] = 384
+    inspection_grid_layout: Literal["corners_center", "grid_3x3"] = Field(default="corners_center", alias="layout")
+    inspection_tile_edge_pixels: Annotated[int, Field(ge=1, le=512)] = Field(default=384, alias="tile_size")
 
 
-class ComparePreview(Canvas, PreviewDisplay, Region):
+class ComparisonPreviewRequest(WorkflowCanvasReference, PreviewDisplaySettings, PreviewRegionSettings):
     """Compare two preview targets over the same display region."""
 
-    stretch_scope: Literal["shared", "independent"] = "independent"
-    before: PreviewTarget
-    after: PreviewTarget
-    scale: Literal["native", "matched"] = "matched"
+    stretch_pairing_scope: Literal["shared", "independent"] = Field(default="independent", alias="stretch_scope")
+    before_target_selector: PreviewTargetSelector = Field(alias="before")
+    after_target_selector: PreviewTargetSelector = Field(alias="after")
+    pixel_scale_mode: Literal["native", "matched"] = Field(default="matched", alias="scale")
 
 
-class PreviewImage(OutputModel):
+class RenderedPreviewImageRecord(ProtocolOutputModel):
     """Describe one rendered preview image and its placement."""
 
-    node_id: int
-    port: str
-    frame: Slot
-    generation: ResourceId
-    kind: Literal["preview", "output"]
-    original_size: tuple[int, int]
-    source_size: tuple[int, int]
-    region: tuple[int, int, int, int]
-    image_size: tuple[int, int]
-    panel: str
-    position: tuple[int, int]
+    canvas_node_identifier: int = Field(alias="node_id")
+    output_port_name: str = Field(alias="port")
+    output_frame_index: PortSlotIndex = Field(alias="frame")
+    result_generation_identifier: ResourceIdentifierValue = Field(alias="generation")
+    image_publication_kind: Literal["preview", "output"] = Field(alias="kind")
+    original_pixel_dimensions: tuple[int, int] = Field(alias="original_size")
+    source_pixel_dimensions: tuple[int, int] = Field(alias="source_size")
+    render_region_bounds: tuple[int, int, int, int] = Field(alias="region")
+    rendered_image_dimensions: tuple[int, int] = Field(alias="image_size")
+    comparison_panel_name: str = Field(alias="panel")
+    rendered_image_position: tuple[int, int] = Field(alias="position")
 
 
-class PreviewResult(Result):
+class PreviewRenderResult(WorkflowCallResult):
     """Return rendered preview images and effective display settings."""
 
-    images: list[PreviewImage] = Field(default_factory=list)
-    stretch: str | None = None
-    stretch_scope: str | None = None
-    scale: str | None = None
+    rendered_preview_images: list[RenderedPreviewImageRecord] = Field(default_factory=list, alias="images")
+    applied_stretch_mode: str | None = Field(default=None, alias="stretch")
+    applied_stretch_scope: str | None = Field(default=None, alias="stretch_scope")
+    applied_scale_mode: str | None = Field(default=None, alias="scale")
 
 
-class NodeResultReference(InputModel):
+class PublishedResultReference(ProtocolInputModel):
     """Reference one published result generation on a canvas node."""
 
-    canvas_id: ResourceId
-    node_id: str = Field(pattern=r"^[0-9]+(?:\.[0-9]+)*$")
-    generation: ResourceId
-    port: str = Field(min_length=1)
+    target_canvas_identifier: ResourceIdentifierValue = Field(alias="canvas_id")
+    canvas_node_identifier: str = Field(pattern=r"^[0-9]+(?:\.[0-9]+)*$", alias="node_id")
+    result_generation_identifier: ResourceIdentifierValue = Field(alias="generation")
+    target_output_port_name: str = Field(min_length=1, alias="port")
 
 
-PixelCoordinate = Annotated[int, Field(ge=0, le=9_007_199_254_740_991)]
+type PixelCoordinateIndexValue = Annotated[int, Field(ge=0, le=9_007_199_254_740_991)]
 
 
-class NodeRenderRequest(InputModel):
+class NodeResultRenderRequest(ProtocolInputModel):
     """Describe a request to render an existing node result."""
 
-    level: Annotated[int, Field(ge=0, le=6)] = 0
-    viewport: Annotated[list[PixelCoordinate], Field(min_length=2, max_length=4)] | None = None
-    source: NodeResultReference
-    baseline: NodeResultReference | None = None
-    mode: Literal["none", "normal", "strong"]
-    linked: bool
+    pyramid_level_index: Annotated[int, Field(ge=0, le=6)] = Field(default=0, alias="level")
+    viewport_bounds_pixels: Annotated[list[PixelCoordinateIndexValue], Field(min_length=2, max_length=4)] | None = Field(
+        default=None,
+        alias="viewport",
+    )
+    source_result_reference: PublishedResultReference = Field(alias="source")
+    baseline_result_reference: PublishedResultReference | None = Field(default=None, alias="baseline")
+    stretch_correction_mode: Literal["none", "normal", "strong"] = Field(alias="mode")
+    is_display_pair_linked: bool = Field(alias="linked")
 
     @model_validator(mode="after")
     def validate_canvas_reference(self) -> Self:
         """Keep optional baseline references on the source canvas."""
-        if self.level and (not self.viewport or len(self.viewport) != 4):
+        if self.pyramid_level_index and (not self.viewport_bounds_pixels or len(self.viewport_bounds_pixels) != 4):
             raise ValueError("Pyramid tiles require a rectangle")
-        if self.viewport and (len(self.viewport) == 3 or min(self.viewport[-2:]) <= 0):
+        if self.viewport_bounds_pixels and (
+            len(self.viewport_bounds_pixels) == 3 or min(self.viewport_bounds_pixels[-2:]) <= 0
+        ):
             raise ValueError("Expected positive dimensions, optionally preceded by a pixel origin")
-        if self.baseline is not None and self.baseline.canvas_id != self.source.canvas_id:
+        if (
+            self.baseline_result_reference is not None
+            and self.baseline_result_reference.target_canvas_identifier
+            != self.source_result_reference.target_canvas_identifier
+        ):
             raise ValueError("Baseline must belong to the source canvas")
         return self

@@ -1,9 +1,9 @@
 """Stream one eight-bit display preview of a registered Asset."""
 
 from aiohttp import web
-from pydantic import field_validator
+from pydantic import Field, field_validator
 
-from ...schemas.schema_models import IdPath, QueryModel, ResourceId
+from ...schemas.schema_models import IdentifierPathInput, ProtocolQueryModel, ResourceIdentifierValue
 from ..dependencies import (
     HttpRequestContext,
     RequestStorageScope,
@@ -16,13 +16,13 @@ from ..router import NativeHttpResponse, NativeHttpRouteDefinition
 from .asset_queries import parse_decimal_query_value
 
 
-class PreviewQueryModel(QueryModel):
+class PreviewQueryModel(ProtocolQueryModel):
     """Parse version and optional file selectors for Asset previews."""
 
-    expected_version: ResourceId
-    file_id: ResourceId | None = None
+    expected_asset_version: ResourceIdentifierValue = Field(alias="expected_version")
+    target_file_identifier: ResourceIdentifierValue | None = Field(default=None, alias="file_id")
 
-    @field_validator("expected_version", "file_id", mode="before")
+    @field_validator("expected_asset_version", "target_file_identifier", mode="before")
     @classmethod
     def parse_identifier_value(cls, encoded_identifier_value, validation_field_info):
         """Parse one canonical decimal preview selector.
@@ -59,15 +59,15 @@ async def stream_asset_preview(
         tuple(incoming_http_request.query.items()),
         b"",
     ).parse_request_input(
-        path_input_model=IdPath,
+        path_input_model=IdentifierPathInput,
         query_input_model=PreviewQueryModel,
         body_input_model=None,
         is_body_required=False,
     )
     asset_preview_frame = await resolve_library_services(http_request_context).asset_preview_service.load_asset_preview(
-        validated_http_input.validated_path_input.id,
-        validated_http_input.validated_query_input.expected_version,
-        validated_http_input.validated_query_input.file_id,
+        validated_http_input.validated_path_input.path_resource_identifier,
+        validated_http_input.validated_query_input.expected_asset_version,
+        validated_http_input.validated_query_input.target_file_identifier,
         is_request_connected=lambda: incoming_http_request.transport is not None and not incoming_http_request.transport.is_closing(),
     )
     return await write_pixel_response(incoming_http_request, native_http_response, asset_preview_frame)
@@ -83,7 +83,7 @@ def build_asset_preview_routes() -> list[NativeHttpRouteDefinition]:
             request_access_policy=RequestAccessPolicy.LIBRARY,
             browser_target_kind=BrowserTargetKind.STORAGE,
             storage_request_scope=RequestStorageScope.STORAGE,
-            path_input_model=IdPath,
+            path_input_model=IdentifierPathInput,
             query_input_model=PreviewQueryModel,
         )
     ]

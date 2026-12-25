@@ -2,8 +2,20 @@
 
 from typing import Any
 
-from ...nodes import Input, NumberField, Output, Parameter, PointsSelector, Preview, RectSelector, RegionsSelector, Registration, Slider
-from ...nodes.declarations.components import Control, Select
+from ...nodes import (
+    ChoiceSelectControl,
+    NodeControlComponent,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    NodeRegistrationRecord,
+    NumberFieldControlComponent,
+    PointSelectorControl,
+    RectangleSelectorControl,
+    RegionGroupSelectorControl,
+    SliderControlComponent,
+)
 from ...services.nodes.execution import PublishedNodeExecutionResult
 from ...services.nodes.results import NodeResultStore, PublishedNodeReference
 from .identifiers import convert_cache_to_execution_node_identifier
@@ -14,8 +26,8 @@ RESOURCE_CONTROL_KINDS: frozenset[str] = frozenset(
 
 
 def classify_parameter_control(
-    declared_node_parameter: Parameter[Any],
-    bound_parameter_control: Control | None,
+    declared_node_parameter: NodeParameterDescriptor[Any],
+    bound_parameter_control: NodeControlComponent | None,
 ) -> str:
     """Classify one declared parameter into its native host control kind.
 
@@ -26,24 +38,24 @@ def classify_parameter_control(
     Returns:
         Host control kind consumed by both view projection and widget creation.
     """
-    if declared_node_parameter.resource:
-        return declared_node_parameter.resource
-    if declared_node_parameter.geometry:
-        return declared_node_parameter.geometry
-    if declared_node_parameter.options:
+    if declared_node_parameter.resource_control_kind:
+        return declared_node_parameter.resource_control_kind
+    if declared_node_parameter.geometry_selection_kind:
+        return declared_node_parameter.geometry_selection_kind
+    if declared_node_parameter.choice_option_values:
         return "select"
-    if isinstance(declared_node_parameter.default, bool):
+    if isinstance(declared_node_parameter.default_parameter_value, bool):
         return "toggle"
-    if isinstance(bound_parameter_control, Slider) or (
-        not isinstance(bound_parameter_control, NumberField)
-        and declared_node_parameter.min is not None
-        and declared_node_parameter.max is not None
+    if isinstance(bound_parameter_control, SliderControlComponent) or (
+        not isinstance(bound_parameter_control, NumberFieldControlComponent)
+        and declared_node_parameter.minimum_allowed_value is not None
+        and declared_node_parameter.maximum_allowed_value is not None
     ):
         return "slider"
     return "number"
 
 
-def build_view_schema(node_registration_entry: Registration) -> dict[str, Any]:
+def build_view_schema(node_registration_entry: NodeRegistrationRecord) -> dict[str, Any]:
     """Project one node registration into the frontend view layout.
 
     Args:
@@ -52,22 +64,22 @@ def build_view_schema(node_registration_entry: Registration) -> dict[str, Any]:
     Returns:
         Serialized viewer, control, input, and batch layout metadata.
     """
-    declared_node_definition = node_registration_entry.node
-    registered_input_ports = node_registration_entry.inputs
-    registered_output_ports = node_registration_entry.outputs
-    registered_component_entries = node_registration_entry.components
+    declared_node_definition = node_registration_entry.declared_node_definition
+    registered_input_ports = node_registration_entry.registered_input_ports
+    registered_output_ports = node_registration_entry.registered_output_ports
+    registered_component_entries = node_registration_entry.resolved_component_descriptors
     registered_preview_components = [
         registered_component_entry
         for registered_component_entry in registered_component_entries
-        if isinstance(registered_component_entry, Preview)
+        if isinstance(registered_component_entry, NodePreviewComponent)
     ]
     control_bindings_by_parameter = {
-        registered_component_entry.bind: registered_component_entry
+        registered_component_entry.bound_parameter_descriptor: registered_component_entry
         for registered_component_entry in registered_component_entries
-        if not isinstance(registered_component_entry, Preview)
+        if not isinstance(registered_component_entry, NodePreviewComponent)
     }
 
-    def build_source_projection(declared_node_port: Input[Any] | Output) -> dict[str, Any]:
+    def build_source_projection(declared_node_port: NodeInputPort[Any] | NodeOutputPort) -> dict[str, Any]:
         """Project one declared port into a viewer source record.
 
         Args:
@@ -76,17 +88,17 @@ def build_view_schema(node_registration_entry: Registration) -> dict[str, Any]:
         Returns:
             Source direction, port name, slot index, and sequence flag.
         """
-        if isinstance(declared_node_port, Input):
-            declared_port_index = declared_node_definition.inputs.index(declared_node_port)
-            port_kind_name = registered_input_ports[declared_port_index].kind
+        if isinstance(declared_node_port, NodeInputPort):
+            declared_port_index = declared_node_definition.declared_input_ports.index(declared_node_port)
+            port_kind_name = registered_input_ports[declared_port_index].port_media_kind
             port_direction_name = "input"
         else:
-            declared_port_index = declared_node_definition.outputs.index(declared_node_port)
-            port_kind_name = registered_output_ports[declared_port_index].kind
+            declared_port_index = declared_node_definition.declared_output_ports.index(declared_node_port)
+            port_kind_name = registered_output_ports[declared_port_index].port_media_kind
             port_direction_name = "output"
         return {
             "direction": port_direction_name,
-            "port": declared_node_port.id,
+            "port": declared_node_port.node_port_identifier,
             "slot": declared_port_index,
             "sequence": port_kind_name in ("sequence", "folder"),
         }
@@ -94,8 +106,13 @@ def build_view_schema(node_registration_entry: Registration) -> dict[str, Any]:
     projected_viewer_specs = [
         {
             "id": str(viewer_ordinal_index),
-            "sources": [build_source_projection(declared_viewer_port) for declared_viewer_port in registered_preview_component.sources],
-            "default": registered_preview_component.sources.index(registered_preview_component.default),
+            "sources": [
+                build_source_projection(declared_viewer_port)
+                for declared_viewer_port in registered_preview_component.preview_source_ports
+            ],
+            "default": registered_preview_component.preview_source_ports.index(
+                registered_preview_component.default_preview_port
+            ),
         }
         for viewer_ordinal_index, registered_preview_component in enumerate(registered_preview_components)
     ]
@@ -104,106 +121,135 @@ def build_view_schema(node_registration_entry: Registration) -> dict[str, Any]:
         projected_viewer_specs,
         strict=True,
     ):
-        if registered_preview_component.linear_display:
+        if registered_preview_component.is_linear_display_enabled:
             projected_viewer_spec["linearDisplay"] = True
-    if declared_node_definition.resource == "select":
+    if declared_node_definition.resource_action_kind == "select":
         for projected_viewer_spec in projected_viewer_specs:
             projected_viewer_spec["compareInputs"] = False
     projected_control_specs: list[dict[str, Any]] = []
-    for declared_node_parameter in declared_node_definition.parameters:
+    for declared_node_parameter in declared_node_definition.declared_parameter_descriptors:
         bound_parameter_control = control_bindings_by_parameter.get(declared_node_parameter)
         parameter_control_kind = classify_parameter_control(declared_node_parameter, bound_parameter_control)
         projected_control_spec: dict[str, Any] = {
-            "id": declared_node_parameter.id,
+            "id": declared_node_parameter.declared_parameter_identifier,
             "kind": parameter_control_kind,
         }
-        if isinstance(bound_parameter_control, Control):
-            if bound_parameter_control.group:
+        if isinstance(bound_parameter_control, NodeControlComponent):
+            if bound_parameter_control.control_group_label:
                 projected_control_spec["group"] = {
-                    "en": bound_parameter_control.group.en,
-                    "zh": bound_parameter_control.group.zh,
+                    "en": bound_parameter_control.control_group_label.english_text_value,
+                    "zh": bound_parameter_control.control_group_label.chinese_text_value,
                 }
-            if isinstance(bound_parameter_control, Select):
-                resolved_option_labels = bound_parameter_control.labels or declared_node_parameter.option_labels
+            if isinstance(bound_parameter_control, ChoiceSelectControl):
+                resolved_option_labels = (
+                    bound_parameter_control.option_display_labels
+                    or declared_node_parameter.option_display_labels
+                )
                 if resolved_option_labels:
                     projected_control_spec["optionLabels"] = [
                         {
                             "value": option_value_text,
-                            "en": translated_label_record.en,
-                            "zh": translated_label_record.zh,
+                            "en": translated_label_record.english_text_value,
+                            "zh": translated_label_record.chinese_text_value,
                         }
                         for option_value_text, translated_label_record in zip(
-                            declared_node_parameter.options,
+                            declared_node_parameter.choice_option_values,
                             resolved_option_labels,
                             strict=True,
                         )
                     ]
-                if bound_parameter_control.segmented:
+                if bound_parameter_control.is_segmented_selection:
                     projected_control_spec["segmented"] = True
-            if bound_parameter_control.advanced:
+            if bound_parameter_control.is_advanced_control:
                 projected_control_spec["advanced"] = True
-            if bound_parameter_control.visible_when:
-                visibility_selector_parameter, visibility_option_values = bound_parameter_control.visible_when
+            if bound_parameter_control.control_visibility_condition:
+                visibility_selector_parameter, visibility_option_values = (
+                    bound_parameter_control.control_visibility_condition
+                )
                 projected_control_spec["visibleWhen"] = {
-                    "field": visibility_selector_parameter.id,
+                    "field": visibility_selector_parameter.declared_parameter_identifier,
                     "values": list(visibility_option_values),
                 }
-        if declared_node_parameter.resource and declared_node_parameter.relative_to:
-            projected_control_spec["relativeTo"] = declared_node_parameter.relative_to.id
-        if isinstance(bound_parameter_control, (RectSelector, PointsSelector, RegionsSelector)) and declared_node_parameter.relative_to:
+        if declared_node_parameter.resource_control_kind and declared_node_parameter.relative_input_port:
+            projected_control_spec["relativeTo"] = declared_node_parameter.relative_input_port.node_port_identifier
+        if isinstance(
+            bound_parameter_control,
+            (RectangleSelectorControl, PointSelectorControl, RegionGroupSelectorControl),
+        ) and declared_node_parameter.relative_input_port:
             projected_control_spec.update(
-                view=str(registered_preview_components.index(bound_parameter_control.view)),
-                relativeTo=declared_node_parameter.relative_to.id,
+                view=str(registered_preview_components.index(bound_parameter_control.target_preview_component)),
+                relativeTo=declared_node_parameter.relative_input_port.node_port_identifier,
             )
-            if isinstance(bound_parameter_control, RegionsSelector):
+            if isinstance(bound_parameter_control, RegionGroupSelectorControl):
                 projected_control_spec["regions"] = {
-                    "grid": bound_parameter_control.grid.id if bound_parameter_control.grid else None,
-                    "defaultSize": list(bound_parameter_control.default_size),
+                    "grid": (
+                        bound_parameter_control.grid_parameter_descriptor.declared_parameter_identifier
+                        if bound_parameter_control.grid_parameter_descriptor
+                        else None
+                    ),
+                    "defaultSize": list(bound_parameter_control.default_region_size),
                     "overrides": {
-                        override_parameter_id: override_field_definition.id
-                        for override_parameter_id, override_field_definition in bound_parameter_control.overrides
+                        override_parameter_id: override_field_definition.declared_parameter_identifier
+                        for override_parameter_id, override_field_definition in bound_parameter_control.parameter_override_records
                     },
-                    "indicators": [indicator_field_definition.id for indicator_field_definition in bound_parameter_control.indicators],
+                    "indicators": [
+                        indicator_field_definition.declared_parameter_identifier
+                        for indicator_field_definition in bound_parameter_control.indicator_parameter_descriptors
+                    ],
                 }
-                if bound_parameter_control.auto_filter:
-                    projected_control_spec["regions"]["autoFilter"] = bound_parameter_control.auto_filter.id
-            if isinstance(bound_parameter_control, RectSelector) and bound_parameter_control.crop_output:
-                projected_control_spec["cropOutput"] = bound_parameter_control.crop_output.id
-        if declared_node_parameter.summary or declared_node_parameter.tips:
+                if bound_parameter_control.automatic_filter_parameter:
+                    projected_control_spec["regions"]["autoFilter"] = (
+                        bound_parameter_control.automatic_filter_parameter.declared_parameter_identifier
+                    )
+            if (
+                isinstance(bound_parameter_control, RectangleSelectorControl)
+                and bound_parameter_control.crop_output_port
+            ):
+                projected_control_spec["cropOutput"] = bound_parameter_control.crop_output_port.node_port_identifier
+        if declared_node_parameter.parameter_summary_text or declared_node_parameter.parameter_tip_texts:
             projected_help_record: dict[str, object] = {}
-            if declared_node_parameter.summary:
+            if declared_node_parameter.parameter_summary_text:
                 projected_help_record["summary"] = {
-                    "en": declared_node_parameter.summary.en,
-                    "zh": declared_node_parameter.summary.zh,
+                    "en": declared_node_parameter.parameter_summary_text.english_text_value,
+                    "zh": declared_node_parameter.parameter_summary_text.chinese_text_value,
                 }
-            if declared_node_parameter.description:
+            if declared_node_parameter.parameter_description_text:
                 projected_help_record["description"] = {
-                    "en": declared_node_parameter.description.en,
-                    "zh": declared_node_parameter.description.zh,
+                    "en": declared_node_parameter.parameter_description_text.english_text_value,
+                    "zh": declared_node_parameter.parameter_description_text.chinese_text_value,
                 }
-            if declared_node_parameter.tips:
+            if declared_node_parameter.parameter_tip_texts:
                 projected_help_record["tips"] = [
-                    {"en": translated_tip_value.en, "zh": translated_tip_value.zh} for translated_tip_value in declared_node_parameter.tips
+                    {
+                        "en": translated_tip_value.english_text_value,
+                        "zh": translated_tip_value.chinese_text_value,
+                    }
+                    for translated_tip_value in declared_node_parameter.parameter_tip_texts
                 ]
             projected_control_spec["help"] = projected_help_record
         projected_control_specs.append(projected_control_spec)
     view_layout_payload: dict[str, Any] = {
         "viewers": projected_viewer_specs,
         "controls": projected_control_specs,
-        "inputs": [declared_input_port.id for declared_input_port in registered_input_ports],
+        "inputs": [declared_input_port.node_port_identifier for declared_input_port in registered_input_ports],
     }
-    if declared_node_definition.resource:
+    if declared_node_definition.resource_action_kind:
         view_layout_payload["dynamicInputs"] = [
-            declared_input_port.id for declared_input_port in registered_input_ports if declared_input_port.prefix
+            declared_input_port.node_port_identifier
+            for declared_input_port in registered_input_ports
+            if declared_input_port.dynamic_port_prefix
         ]
-        view_layout_payload["importSink"] = declared_node_definition.resource in ("collect_image", "collect_folder")
-    if node_registration_entry.batch and declared_node_definition.execution:
-        view_layout_payload["batch"] = declared_node_definition.execution.source.id
+        view_layout_payload["importSink"] = declared_node_definition.resource_action_kind in (
+            "collect_image",
+            "collect_folder",
+        )
+    if node_registration_entry.is_batch_variant and declared_node_definition.batch_execution_policy:
+        view_layout_payload["batch"] = declared_node_definition.batch_execution_policy.batch_source_input.node_port_identifier
     return view_layout_payload
 
 
 def build_execution_receipt(
-    node_registration_entry: Registration,
+    node_registration_entry: NodeRegistrationRecord,
     result_node_store: NodeResultStore,
     published_execution_result: PublishedNodeExecutionResult,
     supplied_parameter_values: dict[str, Any],
@@ -230,7 +276,7 @@ def build_execution_receipt(
         else convert_cache_to_execution_node_identifier(primary_result_reference.canvas_node_identifier)
     )
     projected_port_records = []
-    for declared_output_port in node_registration_entry.outputs:
+    for declared_output_port in node_registration_entry.registered_output_ports:
         resolved_port_value = published_execution_result.resolve_output_port(declared_output_port)
         is_sequence_output = isinstance(resolved_port_value, tuple)
         first_port_reference = resolved_port_value[0] if is_sequence_output else resolved_port_value
@@ -241,7 +287,7 @@ def build_execution_receipt(
         )
         reported_member_count = first_port_metadata.member_frame_count if is_sequence_output else 1
         projected_port_slot: dict[str, Any] = {
-            "id": declared_output_port.id,
+            "id": declared_output_port.node_port_identifier,
             "count": reported_member_count,
             "sequence": is_sequence_output,
         }
@@ -252,17 +298,17 @@ def build_execution_receipt(
         projected_port_records.append(projected_port_slot)
     projected_parent_links_by_input: dict[str, list[object]] = {}
     input_slot_values: dict[str, Any] = {}
-    for declared_input_field in node_registration_entry.inputs:
-        supplied_field_value = supplied_parameter_values.get(declared_input_field.id)
-        if declared_input_field.prefix and isinstance(supplied_field_value, dict):
+    for declared_input_field in node_registration_entry.registered_input_ports:
+        supplied_field_value = supplied_parameter_values.get(declared_input_field.node_port_identifier)
+        if declared_input_field.dynamic_port_prefix and isinstance(supplied_field_value, dict):
             input_slot_values.update(
                 {
-                    f"{declared_input_field.id}.{dynamic_input_key}": dynamic_input_value
+                    f"{declared_input_field.node_port_identifier}.{dynamic_input_key}": dynamic_input_value
                     for dynamic_input_key, dynamic_input_value in supplied_field_value.items()
                 }
             )
         else:
-            input_slot_values[declared_input_field.id] = supplied_field_value
+            input_slot_values[declared_input_field.node_port_identifier] = supplied_field_value
     for input_field_identifier, slot_field_value in input_slot_values.items():
         first_slot_member = slot_field_value[0] if isinstance(slot_field_value, tuple) else slot_field_value
         if isinstance(first_slot_member, PublishedNodeReference):
@@ -277,15 +323,15 @@ def build_execution_receipt(
         "generation": primary_result_reference.result_publication_generation,
         "kind": published_execution_result.result_publication_kind,
         "trial": supplied_parameter_values.get("astrophoto_preview", False),
-        "type": node_registration_entry.node.node_id,
+        "type": node_registration_entry.declared_node_definition.node_type_identifier,
         "ports": projected_port_records,
         "parents": projected_parent_links_by_input,
         "parameters": {
-            declared_node_parameter.id: supplied_parameter_values.get(
-                declared_node_parameter.id,
-                declared_node_parameter.default,
+            declared_node_parameter.declared_parameter_identifier: supplied_parameter_values.get(
+                declared_node_parameter.declared_parameter_identifier,
+                declared_node_parameter.default_parameter_value,
             )
-            for declared_node_parameter in node_registration_entry.node.parameters
+            for declared_node_parameter in node_registration_entry.declared_node_definition.declared_parameter_descriptors
         },
     }
     if primary_result_metadata.measured_region_reports:

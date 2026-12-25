@@ -5,20 +5,25 @@ from __future__ import annotations
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import MISSING, AfterValidator, ConfigDict, Field, NonNegativeInt, StringConstraints, model_validator
+from pydantic import MISSING, AfterValidator, Field, NonNegativeInt, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
 from ..core.constants import MAX_MEDIA_PLAN_ITEMS
 from ..domain.assets import AssetMediaType, AssetRoleKind, FrameTypeKind, PixelRepresentationKind, is_master_role_allowed
 from ..domain.operations import MediaOperationKind, OperationPhaseKind, OperationStatusKind
-from .assets import CaptureFieldsInput, CaptureFieldsOutput, Confirmation, Notes
-from .schema_models import InputModel, OutputModel, ResourceId
+from .assets import (
+    CaptureMetadataInput,
+    CaptureMetadataRecord,
+    ConfirmationTokenValue,
+    EquipmentNotesValue,
+)
+from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue
 
-SourceFilename = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
-SourcePath = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=32767)]
-PreviewId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
-IdempotencyKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
+type SourceFilenameValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+type DisplayNameValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+type SourcePathValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=32767)]
+type ImportPreviewId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+type OperationIdempotencyKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
 
 
 def _validate_upload_identifier(declared_upload_identifier: str) -> str:
@@ -32,472 +37,513 @@ def _validate_upload_identifier(declared_upload_identifier: str) -> str:
     return declared_upload_identifier.lower()
 
 
-UploadId = Annotated[str, AfterValidator(_validate_upload_identifier)]
+type TemporaryUploadId = Annotated[str, AfterValidator(_validate_upload_identifier)]
 
 
-class UploadSourceItem(InputModel):
+class UploadSourceItem(ProtocolInputModel):
     """Reference one uploaded file and its original display name."""
 
-    upload_id: UploadId
-    name: SourceFilename
+    source_upload_id: TemporaryUploadId = Field(alias="upload_id")
+    source_display_name: SourceFilenameValue = Field(alias="name")
 
 
-class UploadSource(InputModel):
+class UploadedFileSource(ProtocolInputModel):
     """Import media from one or more uploaded temporary files."""
 
-    kind: Literal["uploads"]
-    items: list[UploadSourceItem] = Field(min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
+    media_source_kind: Literal["uploads"] = Field(alias="kind")
+    uploaded_file_items: list[UploadSourceItem] = Field(
+        min_length=1,
+        max_length=MAX_MEDIA_PLAN_ITEMS,
+        alias="items",
+    )
 
 
-class HostPathsSource(InputModel):
+class HostPathsSource(ProtocolInputModel):
     """Import media from selected host filesystem paths."""
 
-    kind: Literal["host_paths"]
-    paths: list[SourcePath] = Field(min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
+    media_source_kind: Literal["host_paths"] = Field(alias="kind")
+    host_file_paths: list[SourcePathValue] = Field(
+        min_length=1,
+        max_length=MAX_MEDIA_PLAN_ITEMS,
+        alias="paths",
+    )
 
 
-class HostDirectorySource(InputModel):
+class HostDirectorySource(ProtocolInputModel):
     """Import every supported media file in one host directory."""
 
-    kind: Literal["host_directory"]
-    directory: SourcePath
+    media_source_kind: Literal["host_directory"] = Field(alias="kind")
+    host_directory_path: SourcePathValue = Field(alias="directory")
 
 
-class LibraryImagesSource(InputModel):
+class LibraryImagesSource(ProtocolInputModel):
     """Compose a sequence from registered library images."""
 
-    kind: Literal["images"]
-    items: list[LibraryAssetInput] = Field(min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
+    media_source_kind: Literal["images"] = Field(alias="kind")
+    library_image_items: list[LibraryAssetInput] = Field(
+        min_length=1,
+        max_length=MAX_MEDIA_PLAN_ITEMS,
+        alias="items",
+    )
 
 
-class LibraryAssetInput(InputModel):
+class LibraryAssetInput(ProtocolInputModel):
     """Reference one version of a registered library asset."""
 
-    asset_id: ResourceId
-    expected_version: Annotated[int, Field(strict=True, gt=0)]
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    expected_asset_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="expected_version")
 
 
-class SequenceFrameSource(InputModel):
+class SequenceFrameSource(ProtocolInputModel):
     """Copy one frame from an existing registered sequence."""
 
-    kind: Literal["sequence_frame"]
-    asset_id: ResourceId
-    expected_version: Annotated[int, Field(strict=True, gt=0)]
-    file_id: ResourceId
+    media_source_kind: Literal["sequence_frame"] = Field(alias="kind")
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    expected_asset_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="expected_version")
+    target_file_identifier: ResourceIdentifierValue = Field(alias="file_id")
 
 
-class PlanSelectionSource(InputModel):
+class PlanSelectionSource(ProtocolInputModel):
     """Select checked files from an existing import preview."""
 
-    kind: Literal["plan"]
-    preview_id: PreviewId
-    indices: list[NonNegativeInt] = Field(min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
+    media_source_kind: Literal["plan"] = Field(alias="kind")
+    import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
+    selected_plan_indices: list[NonNegativeInt] = Field(
+        min_length=1,
+        max_length=MAX_MEDIA_PLAN_ITEMS,
+        alias="indices",
+    )
 
     @model_validator(mode="after")
     def validate_unique_indices(self) -> Self:
         """Reject duplicate selected plan indices."""
-        if len(self.indices) != len(set(self.indices)):
+        if len(self.selected_plan_indices) != len(set(self.selected_plan_indices)):
             raise ValueError("Plan indices must be unique")
         return self
 
 
-MediaSource = Annotated[
-    UploadSource | HostPathsSource | HostDirectorySource | LibraryImagesSource | SequenceFrameSource | PlanSelectionSource,
-    Field(discriminator="kind"),
+type MediaSourceValue = Annotated[
+    UploadedFileSource
+    | HostPathsSource
+    | HostDirectorySource
+    | LibraryImagesSource
+    | SequenceFrameSource
+    | PlanSelectionSource,
+    Field(discriminator="media_source_kind"),
 ]
 
 
-class NamedSourceItem(InputModel):
+class NamedSourceItem(ProtocolInputModel):
     """Assign one display name to a selected source index."""
 
-    source_index: NonNegativeInt
-    name: DisplayName
+    selected_source_index: NonNegativeInt = Field(alias="source_index")
+    source_display_name: DisplayNameValue = Field(alias="name")
 
 
-class AppendTarget(InputModel):
+class SequenceAppendTarget(ProtocolInputModel):
     """Identify one versioned sequence that receives appended files."""
 
-    asset_id: ResourceId
-    expected_version: Annotated[int, Field(strict=True, gt=0)]
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    expected_asset_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="expected_version")
 
 
-class RetryTarget(InputModel):
+class ImportRetryTarget(ProtocolInputModel):
     """Identify one failed import unit eligible for retry."""
 
-    operation_id: ResourceId
-    unit_index: NonNegativeInt
+    source_operation_identifier: ResourceIdentifierValue = Field(alias="operation_id")
+    failed_unit_index: NonNegativeInt = Field(alias="unit_index")
 
 
-class MediaImportInput(InputModel):
+class MediaImportInput(ProtocolInputModel):
     """Describe one media import request and its metadata defaults."""
 
-    retry_for: RetryTarget | None = None
-    media_type: AssetMediaType
-    source: MediaSource
-    name: DisplayName | None = None
-    names: list[NamedSourceItem] | None = Field(default=None, max_length=MAX_MEDIA_PLAN_ITEMS)
-    directory_name: DisplayName | None = None
-    order: Literal["natural", "explicit"] = "natural"
-    keep_duplicates: bool = False
-    frame_type: FrameTypeKind | None = None
-    role: AssetRoleKind = "unknown"
-    is_calibrated: bool | None | MISSING = MISSING
-    notes: Notes = None
-    capture_fields: CaptureFieldsInput | None = None
-    camera_id: ResourceId | None | MISSING = MISSING
-    primary_optics_id: ResourceId | None | MISSING = MISSING
-    equipment_setup_id: ResourceId | None | MISSING = MISSING
-    filter_id: ResourceId | None | MISSING = MISSING
-    historical: bool = False
-    append_to: AppendTarget | None = None
+    import_retry_target: ImportRetryTarget | None = Field(default=None, alias="retry_for")
+    imported_media_type: AssetMediaType = Field(alias="media_type")
+    import_source_spec: MediaSourceValue = Field(alias="source")
+    requested_display_name: DisplayNameValue | None = Field(default=None, alias="name")
+    named_source_items: list[NamedSourceItem] | None = Field(
+        default=None,
+        max_length=MAX_MEDIA_PLAN_ITEMS,
+        alias="names",
+    )
+    target_directory_name: DisplayNameValue | None = Field(default=None, alias="directory_name")
+    source_order_mode: Literal["natural", "explicit"] = Field(default="natural", alias="order")
+    should_keep_duplicates: bool = Field(default=False, alias="keep_duplicates")
+    asset_frame_type: FrameTypeKind | None = Field(default=None, alias="frame_type")
+    asset_role_kind: AssetRoleKind = Field(default="unknown", alias="role")
+    is_asset_calibrated: bool | None | MISSING = Field(default=MISSING, alias="is_calibrated")
+    asset_capture_notes: EquipmentNotesValue = Field(default=None, alias="notes")
+    capture_metadata_input: CaptureMetadataInput | None = Field(default=None, alias="capture_fields")
+    camera_profile_identifier: ResourceIdentifierValue | None | MISSING = Field(default=MISSING, alias="camera_id")
+    primary_optics_id: ResourceIdentifierValue | None | MISSING = MISSING
+    equipment_setup_id: ResourceIdentifierValue | None | MISSING = MISSING
+    filter_profile_identifier: ResourceIdentifierValue | None | MISSING = Field(default=MISSING, alias="filter_id")
+    is_historical_capture: bool = Field(default=False, alias="historical")
+    append_target_sequence: SequenceAppendTarget | None = Field(default=None, alias="append_to")
 
     @model_validator(mode="after")
     def validate_target_shape(self) -> Self:
         """Reject import targets that conflict with the requested media type."""
-        if not is_master_role_allowed(self.media_type, self.role):
+        if not is_master_role_allowed(self.imported_media_type, self.asset_role_kind):
             raise PydanticCustomError("master_image_only", "Master frames must be single images")
-        if self.name is not None and self.names is not None:
+        if self.requested_display_name is not None and self.named_source_items is not None:
             raise PydanticCustomError("name_exclusive", "Use name or names, not both", {"related_fields": ("name", "names")})
-        if self.append_to is not None:
-            if self.media_type != "sequence" or self.name is not None or self.names is not None or self.directory_name is not None:
+        if self.append_target_sequence is not None:
+            if (
+                self.imported_media_type != "sequence"
+                or self.requested_display_name is not None
+                or self.named_source_items is not None
+                or self.target_directory_name is not None
+            ):
                 raise PydanticCustomError("append_target_shape", "Append is only for an existing sequence and cannot rename it")
             if (
-                self.capture_fields is not None
-                or self.role != "unknown"
-                or self.notes is not None
-                or (self.is_calibrated is not MISSING and not isinstance(self.source, (LibraryImagesSource, PlanSelectionSource)))
+                self.capture_metadata_input is not None
+                or self.asset_role_kind != "unknown"
+                or self.asset_capture_notes is not None
+                or (
+                    self.is_asset_calibrated is not MISSING
+                    and not isinstance(self.import_source_spec, (LibraryImagesSource, PlanSelectionSource))
+                )
                 or any(
                     candidate_field_value is not None
                     and candidate_field_value is not MISSING
                     for candidate_field_value in (
-                        self.frame_type,
-                        self.camera_id,
+                        self.asset_frame_type,
+                        self.camera_profile_identifier,
                         self.primary_optics_id,
                         self.equipment_setup_id,
-                        self.filter_id,
+                        self.filter_profile_identifier,
                     )
                 )
             ):
                 raise PydanticCustomError("append_target_shape", "Append uses the sequence's existing shared metadata")
-        if isinstance(self.source, (LibraryImagesSource, SequenceFrameSource)) and self.media_type == "video":
+        if isinstance(self.import_source_spec, (LibraryImagesSource, SequenceFrameSource)) and self.imported_media_type == "video":
             raise PydanticCustomError("source_type_mismatch", "Library image sources cannot create videos")
-        if isinstance(self.source, LibraryImagesSource) and self.media_type != "sequence":
+        if isinstance(self.import_source_spec, LibraryImagesSource) and self.imported_media_type != "sequence":
             raise PydanticCustomError("source_type_mismatch", "Image composition creates a sequence")
-        if isinstance(self.source, SequenceFrameSource) and self.media_type != "image":
+        if isinstance(self.import_source_spec, SequenceFrameSource) and self.imported_media_type != "image":
             raise PydanticCustomError("source_type_mismatch", "Sequence frame copy creates an image")
         return self
 
 
-class MediaCapability(OutputModel):
+class MediaConversionCapabilityRecord(ProtocolOutputModel):
     """Describe one media conversion capability."""
 
-    model_config = ConfigDict(validate_by_name=True)
-
-    source_format: str
-    media_type: AssetMediaType
-    probe: bool
-    import_: Literal["supported", "conditional", "unsupported"] = Field(alias="import")
-    internal_format: str | None
-    representations: list[PixelRepresentationKind]
-    limitations: list[str]
+    source_file_format: str = Field(alias="source_format")
+    supported_media_type: AssetMediaType = Field(alias="media_type")
+    is_probe_supported: bool = Field(alias="probe")
+    is_import_supported: Literal["supported", "conditional", "unsupported"] = Field(alias="import")
+    internal_storage_format: str | None = Field(alias="internal_format")
+    supported_pixel_representations: list[PixelRepresentationKind] = Field(alias="representations")
+    conversion_limitation_messages: list[str] = Field(alias="limitations")
 
 
-class MediaCapabilities(OutputModel):
+class MediaConversionCapabilityCatalog(ProtocolOutputModel):
     """Return all media conversion capabilities."""
 
-    items: list[MediaCapability]
+    conversion_capability_items: list[MediaConversionCapabilityRecord] = Field(alias="items")
 
 
-class UploadReceipt(OutputModel):
+class TemporaryUploadReceipt(ProtocolOutputModel):
     """Confirm one received temporary upload."""
 
-    upload_id: UploadId
-    size_bytes: Annotated[int, Field(strict=True, gt=0)]
+    temporary_upload_id: TemporaryUploadId = Field(alias="upload_id")
+    received_size_bytes: Annotated[int, Field(strict=True, gt=0)] = Field(alias="size_bytes")
     expires_at_utc: str
 
 
-class ExportDestinationInput(InputModel):
+class ExportDestinationInput(ProtocolInputModel):
     """Validate an export destination path."""
 
-    directory: SourcePath
+    export_directory_path: SourcePathValue = Field(alias="directory")
 
 
-class ExportDestination(OutputModel):
+class ExportDestinationRecord(ProtocolOutputModel):
     """Describe an approved export destination and grant expiry."""
 
-    destination: str
-    display_name: str
+    export_destination_path: str = Field(alias="destination")
+    destination_display_name: str = Field(alias="display_name")
     expires_at_utc: str
 
 
-class ImportPlanItem(OutputModel):
+class ImportPlanItem(ProtocolOutputModel):
     """Describe the planned action for one import item."""
 
-    source_index: NonNegativeInt
-    unit_index: NonNegativeInt
-    name: SourceFilename
-    asset_name: DisplayName | None
-    stored_filename: SourceFilename | None
-    duplicate_of: NonNegativeInt | None
-    source_format: str | None
-    action: Literal["checking", "copy", "to_fits", "to_npy", "to_ser", "blocked"]
-    internal_format: str | None
+    plan_source_index: NonNegativeInt = Field(alias="source_index")
+    planned_unit_index: NonNegativeInt = Field(alias="unit_index")
+    source_display_name: SourceFilenameValue = Field(alias="name")
+    planned_asset_name: DisplayNameValue | None = Field(alias="asset_name")
+    stored_file_name: SourceFilenameValue | None = Field(alias="stored_filename")
+    duplicate_source_index: NonNegativeInt | None = Field(alias="duplicate_of")
+    source_file_format: str | None = Field(alias="source_format")
+    planned_action_kind: Literal["checking", "copy", "to_fits", "to_npy", "to_ser", "blocked"] = Field(alias="action")
+    internal_storage_format: str | None = Field(alias="internal_format")
     estimated_output_bytes: NonNegativeInt | None
-    warnings: list[str]
-    blockers: list[str]
-    pixel_representation: PixelRepresentationKind | None = None
-    source_bit_depth: NonNegativeInt | None = None
-    linearity: Literal["linear", "nonlinear", "unknown"] | None = None
-    processing_evidence: list[str] = Field(default_factory=list)
+    plan_warning_messages: list[str] = Field(alias="warnings")
+    plan_blocker_messages: list[str] = Field(alias="blockers")
+    pixel_representation_kind: PixelRepresentationKind | None = Field(default=None, alias="pixel_representation")
+    source_sample_bit_depth: NonNegativeInt | None = Field(default=None, alias="source_bit_depth")
+    source_linearity_classification: Literal["linear", "nonlinear", "unknown"] | None = Field(
+        default=None,
+        alias="linearity",
+    )
+    processing_evidence_items: list[str] = Field(default_factory=list, alias="processing_evidence")
 
 
-class ImportDefaults(OutputModel):
+class ImportPrefillSnapshot(ProtocolOutputModel):
     """Known values copied from registered source Assets, never inferred."""
 
-    frame_type: FrameTypeKind | None | MISSING = MISSING
-    role: AssetRoleKind | MISSING = MISSING
-    is_calibrated: bool | None | MISSING = MISSING
-    notes: Notes | MISSING = MISSING
-    capture_fields: CaptureFieldsOutput | None | MISSING = MISSING
-    camera_id: ResourceId | None | MISSING = MISSING
-    primary_optics_id: ResourceId | None | MISSING = MISSING
-    equipment_setup_id: ResourceId | None | MISSING = MISSING
-    filter_id: ResourceId | None | MISSING = MISSING
+    default_frame_type: FrameTypeKind | None | MISSING = Field(default=MISSING, alias="frame_type")
+    default_asset_role_kind: AssetRoleKind | MISSING = Field(default=MISSING, alias="role")
+    is_default_asset_calibrated: bool | None | MISSING = Field(default=MISSING, alias="is_calibrated")
+    default_capture_notes: EquipmentNotesValue | MISSING = Field(default=MISSING, alias="notes")
+    default_capture_metadata: CaptureMetadataRecord | None | MISSING = Field(
+        default=MISSING,
+        alias="capture_fields",
+    )
+    default_camera_profile_identifier: ResourceIdentifierValue | None | MISSING = Field(default=MISSING, alias="camera_id")
+    primary_optics_id: ResourceIdentifierValue | None | MISSING = MISSING
+    equipment_setup_id: ResourceIdentifierValue | None | MISSING = MISSING
+    default_filter_profile_identifier: ResourceIdentifierValue | None | MISSING = Field(default=MISSING, alias="filter_id")
 
 
-class ImportPrefillSource(OutputModel):
+class ImportPrefillSource(ProtocolOutputModel):
     """Identify one versioned source asset contributing import defaults."""
 
-    asset_id: ResourceId
-    row_version: Annotated[int, Field(strict=True, gt=0)]
+    source_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    source_row_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="row_version")
 
 
-class ImportPlan(OutputModel):
+class AssetImportPlanRecord(ProtocolOutputModel):
     """Describe a validated import preview and its blockers."""
 
-    preview_id: PreviewId
-    state: Literal["checking", "ready", "blocked"]
-    media_type: AssetMediaType
-    ignored_count: NonNegativeInt
+    import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
+    import_plan_state: Literal["checking", "ready", "blocked"] = Field(alias="state")
+    imported_media_type: AssetMediaType = Field(alias="media_type")
+    ignored_source_count: NonNegativeInt = Field(alias="ignored_count")
     input_file_count: NonNegativeInt
     planned_asset_count: NonNegativeInt
     estimated_peak_bytes: NonNegativeInt | None
-    available_bytes: NonNegativeInt | None
-    allowed: bool
-    blockers: list[str]
-    warnings: list[str]
+    available_storage_bytes: NonNegativeInt | None = Field(alias="available_bytes")
+    is_import_allowed: bool = Field(alias="allowed")
+    import_plan_blocker_messages: list[str] = Field(alias="blockers")
+    import_plan_warning_messages: list[str] = Field(alias="warnings")
     expires_at_utc: str | None
-    equipment_basis: dict[str, object] | None
-    items: list[ImportPlanItem]
-    total: NonNegativeInt
-    next_cursor: str | None
-    append_to: dict[str, object] | None = None
-    initial_values: ImportDefaults | None | MISSING = MISSING
-    prefill_sources: list[ImportPrefillSource] | MISSING = MISSING
+    equipment_resolution_basis: dict[str, object] | None = Field(alias="equipment_basis")
+    import_plan_item_records: list[ImportPlanItem] = Field(alias="items")
+    total_item_count: NonNegativeInt = Field(alias="total")
+    next_page_cursor: str | None = Field(alias="next_cursor")
+    sequence_append_target: dict[str, object] | None = Field(default=None, alias="append_to")
+    prefill_initial_values: ImportPrefillSnapshot | None | MISSING = Field(default=MISSING, alias="initial_values")
+    prefill_source_records: list[ImportPrefillSource] | MISSING = Field(default=MISSING, alias="prefill_sources")
 
 
-class AcceptedOperation(OutputModel):
+class AcceptedMediaOperation(ProtocolOutputModel):
     """Confirm acceptance of one durable media operation."""
 
-    operation_id: ResourceId
-    kind: MediaOperationKind
-    status: OperationStatusKind
+    media_operation_identifier: ResourceIdentifierValue = Field(alias="operation_id")
+    media_operation_kind: MediaOperationKind = Field(alias="kind")
+    operation_status_kind: OperationStatusKind = Field(alias="status")
 
 
-class OperationError(OutputModel):
+class MediaOperationErrorRecord(ProtocolOutputModel):
     """Describe one sanitized media-operation failure."""
 
-    code: str
-    stage: str | None
-    reason_code: str | None
-    request_id: str | None
+    application_error_code: str = Field(alias="code")
+    failure_observation_stage: str | None = Field(alias="stage")
+    failure_reason_code: str | None = Field(alias="reason_code")
+    request_correlation_identifier: str | None = Field(alias="request_id")
 
 
-class OperationSummary(OutputModel):
+class MediaOperationSummaryRecord(ProtocolOutputModel):
     """Summarize one durable media operation."""
 
-    operation_id: ResourceId
-    kind: MediaOperationKind
-    status: OperationStatusKind
-    phase: OperationPhaseKind
-    processed: NonNegativeInt
-    total: NonNegativeInt | None
-    cancel_requested: bool
-    cancellable: bool
+    media_operation_identifier: ResourceIdentifierValue = Field(alias="operation_id")
+    media_operation_kind: MediaOperationKind = Field(alias="kind")
+    operation_status_kind: OperationStatusKind = Field(alias="status")
+    operation_phase_kind: OperationPhaseKind = Field(alias="phase")
+    processed_item_count: NonNegativeInt = Field(alias="processed")
+    total_item_count: NonNegativeInt | None = Field(alias="total")
+    is_cancellation_requested: bool = Field(alias="cancel_requested")
+    is_operation_cancellable: bool = Field(alias="cancellable")
     can_verify_export: bool = False
-    cleanup_pending: bool
+    is_cleanup_pending: bool = Field(alias="cleanup_pending")
     created_at_utc: str
     updated_at_utc: str
-    error: OperationError | None
+    operation_error_record: MediaOperationErrorRecord | None = Field(alias="error")
 
 
-class OperationPage(OutputModel):
+class MediaOperationPageResponse(ProtocolOutputModel):
     """Return one filtered page of media operations."""
 
-    items: list[OperationSummary]
-    total: NonNegativeInt
-    active_count: NonNegativeInt
-    next_cursor: str | None
+    operation_summary_records: list[MediaOperationSummaryRecord] = Field(alias="items")
+    total_operation_count: NonNegativeInt = Field(alias="total")
+    active_operation_count: NonNegativeInt = Field(alias="active_count")
+    next_page_cursor: str | None = Field(alias="next_cursor")
 
 
-class OperationDetail(OperationSummary):
+class MediaOperationDetailRecord(MediaOperationSummaryRecord):
     """Expose detailed progress and retry metadata for one operation."""
 
-    resource_id: ResourceId | None
-    retryable_units: list[NonNegativeInt]
-    result: dict[str, object] | None
+    related_resource_identifier: ResourceIdentifierValue | None = Field(alias="resource_id")
+    retryable_unit_indices: list[NonNegativeInt] = Field(alias="retryable_units")
+    operation_result_payload: dict[str, object] | None = Field(alias="result")
 
 
-class CancelReceipt(OutputModel):
+class OperationCancellationReceipt(ProtocolOutputModel):
     """Confirm cancellation state for one media operation."""
 
-    operation_id: ResourceId
-    status: OperationStatusKind
-    cancel_requested: bool
+    media_operation_identifier: ResourceIdentifierValue = Field(alias="operation_id")
+    operation_status_kind: OperationStatusKind = Field(alias="status")
+    is_cancellation_requested: bool = Field(alias="cancel_requested")
 
 
-class ImportUnitResult(OutputModel):
+class ImportUnitResult(ProtocolOutputModel):
     """Describe the result of one import unit."""
 
-    unit_index: NonNegativeInt
-    asset_id: ResourceId | None
-    media_type: AssetMediaType | None
-    file_count: NonNegativeInt | None
-    row_version: Annotated[int, Field(strict=True, gt=0)] | None
-    source_index: NonNegativeInt | None
-    code: str | None
-    stage: str | None
-    reason_code: str | None
-    request_id: str | None
-    retryable: bool | None
+    operation_unit_index: NonNegativeInt = Field(alias="unit_index")
+    created_asset_identifier: ResourceIdentifierValue | None = Field(alias="asset_id")
+    asset_media_type: AssetMediaType | None = Field(alias="media_type")
+    asset_file_count: NonNegativeInt | None = Field(alias="file_count")
+    asset_row_version: Annotated[int, Field(strict=True, gt=0)] | None = Field(alias="row_version")
+    plan_source_index: NonNegativeInt | None = Field(alias="source_index")
+    application_error_code: str | None = Field(alias="code")
+    failure_observation_stage: str | None = Field(alias="stage")
+    failure_reason_code: str | None = Field(alias="reason_code")
+    request_correlation_identifier: str | None = Field(alias="request_id")
+    is_unit_retryable: bool | None = Field(alias="retryable")
 
 
-class ImportReceipt(OperationSummary):
+class AssetImportReceiptRecord(MediaOperationSummaryRecord):
     """Report aggregated import progress and per-unit results."""
 
-    retryable_units: list[NonNegativeInt] = Field(default_factory=list)
+    retryable_unit_indices: list[NonNegativeInt] = Field(default_factory=list, alias="retryable_units")
     planned_asset_count: NonNegativeInt
-    created_count: NonNegativeInt
-    failed_count: NonNegativeInt
-    remaining_count: NonNegativeInt
-    created: list[ImportUnitResult]
-    failed: list[ImportUnitResult]
-    remaining: list[NonNegativeInt]
-    next_cursor: str | None
+    created_asset_count: NonNegativeInt = Field(alias="created_count")
+    failed_unit_count: NonNegativeInt = Field(alias="failed_count")
+    remaining_unit_count: NonNegativeInt = Field(alias="remaining_count")
+    created_unit_results: list[ImportUnitResult] = Field(alias="created")
+    failed_unit_results: list[ImportUnitResult] = Field(alias="failed")
+    remaining_unit_indices: list[NonNegativeInt] = Field(alias="remaining")
+    next_page_cursor: str | None = Field(alias="next_cursor")
 
 
-class AppendReceipt(OperationSummary):
+class SequenceAppendReceiptRecord(MediaOperationSummaryRecord):
     """Report the result of appending files to one sequence."""
 
-    retryable_units: list[NonNegativeInt] = Field(default_factory=list)
-    expected_version: int | None = None
-    asset_id: ResourceId
-    added_count: NonNegativeInt | None
-    file_count: NonNegativeInt | None
-    row_version: Annotated[int, Field(strict=True, gt=0)] | None
+    retryable_unit_indices: list[NonNegativeInt] = Field(default_factory=list, alias="retryable_units")
+    expected_asset_version: int | None = Field(default=None, alias="expected_version")
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    added_file_count: NonNegativeInt | None = Field(alias="added_count")
+    asset_file_count: NonNegativeInt | None = Field(alias="file_count")
+    asset_row_version: Annotated[int, Field(strict=True, gt=0)] | None = Field(alias="row_version")
 
 
-class ExportReceipt(OperationSummary):
+class AssetExportReceiptRecord(MediaOperationSummaryRecord):
     """Report the result of exporting one asset."""
 
-    asset_id: ResourceId
-    file_count: NonNegativeInt
-    copied_count: NonNegativeInt
-    verified_bytes: NonNegativeInt
-    output_name: SourceFilename | None
+    exported_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    exported_file_count: NonNegativeInt = Field(alias="file_count")
+    copied_file_count: NonNegativeInt = Field(alias="copied_count")
+    verified_byte_count: NonNegativeInt = Field(alias="verified_bytes")
+    output_file_name: SourceFilenameValue | None = Field(alias="output_name")
 
 
-class MediaPageInput(InputModel):
+class MediaPageInput(ProtocolInputModel):
     """Strict media page input shared by MCP operations."""
 
-    after: str | None = None
-    limit: int = Field(default=50, ge=1, le=200)
+    after_page_cursor: str | None = Field(default=None, alias="after")
+    maximum_item_count: int = Field(default=50, ge=1, le=200, alias="limit")
 
 
 class OperationListInput(MediaPageInput):
     """Strict media operation list input shared by MCP operations."""
 
-    kind: MediaOperationKind | None = None
-    view: Literal["active", "attention", "all"] = "all"
+    media_operation_kind: MediaOperationKind | None = Field(default=None, alias="kind")
+    operation_view_kind: Literal["active", "attention", "all"] = Field(default="all", alias="view")
 
 
-class OperationLookupInput(InputModel):
+class OperationLookupInput(ProtocolInputModel):
     """Look up one media operation by ID or idempotency key."""
 
-    original_operation_id: ResourceId | None = None
-    kind: MediaOperationKind
-    idempotency_key: IdempotencyKey
+    original_operation_id: ResourceIdentifierValue | None = None
+    media_operation_kind: MediaOperationKind = Field(alias="kind")
+    operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
 
 
-class ImportCommitInput(InputModel):
+class ImportCommitInput(ProtocolInputModel):
     """Commit one validated import preview exactly once."""
 
-    preview_id: PreviewId
-    idempotency_key: IdempotencyKey
+    import_preview_identifier: ImportPreviewId = Field(alias="preview_id")
+    operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
 
 
-class RetryImportInput(InputModel):
+class RetryImportInput(ProtocolInputModel):
     """Retry selected failed units from one import preview."""
 
-    unit_indices: list[NonNegativeInt] = Field(min_length=1, max_length=MAX_MEDIA_PLAN_ITEMS)
-    idempotency_key: IdempotencyKey
-    preview_id: PreviewId | None = None
+    retry_unit_indices: list[NonNegativeInt] = Field(
+        min_length=1,
+        max_length=MAX_MEDIA_PLAN_ITEMS,
+        alias="unit_indices",
+    )
+    operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
+    import_preview_identifier: ImportPreviewId | None = Field(default=None, alias="preview_id")
 
     @model_validator(mode="after")
     def validate_unique_indices(self) -> Self:
         """Reject duplicate retry unit indices."""
-        if len(self.unit_indices) != len(set(self.unit_indices)):
+        if len(self.retry_unit_indices) != len(set(self.retry_unit_indices)):
             raise ValueError("Retry unit indices must be unique")
         return self
 
 
-class ExportInput(InputModel):
+class AssetExportRequestInput(ProtocolInputModel):
     """Request one versioned asset export."""
 
-    expected_version: Annotated[int, Field(strict=True, gt=0)]
-    destination: Annotated[str, StringConstraints(min_length=1, max_length=2048)]
-    idempotency_key: IdempotencyKey
+    expected_asset_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="expected_version")
+    export_destination_path: Annotated[str, StringConstraints(min_length=1, max_length=2048)] = Field(alias="destination")
+    operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
 
 
-class ExportVerifyInput(InputModel):
+class ExportVerificationRequestInput(ProtocolInputModel):
     """Request verification of one exported asset copy."""
 
-    destination: Annotated[str, StringConstraints(min_length=1, max_length=2048)]
+    export_destination_path: Annotated[str, StringConstraints(min_length=1, max_length=2048)] = Field(alias="destination")
 
 
-class RepairPreview(OutputModel):
+class AssetRepairPreviewRecord(ProtocolOutputModel):
     """Preview file-repair actions before confirmation."""
 
-    asset_id: ResourceId
-    file_id: ResourceId
-    expected_version: ResourceId
-    filename: SourceFilename
-    width: ResourceId
-    height: ResourceId
-    channels: ResourceId
-    bit_depth: ResourceId
-    sample_type: str
-    frame_count: ResourceId | None = None
-    confirmation: Confirmation
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    target_file_identifier: ResourceIdentifierValue = Field(alias="file_id")
+    expected_asset_version: ResourceIdentifierValue = Field(alias="expected_version")
+    managed_file_name: SourceFilenameValue = Field(alias="filename")
+    image_width_pixels: ResourceIdentifierValue = Field(alias="width")
+    image_height_pixels: ResourceIdentifierValue = Field(alias="height")
+    image_channel_count: ResourceIdentifierValue = Field(alias="channels")
+    sample_bit_depth: ResourceIdentifierValue = Field(alias="bit_depth")
+    pixel_sample_type_name: str = Field(alias="sample_type")
+    stored_frame_count: ResourceIdentifierValue | None = Field(default=None, alias="frame_count")
+    repair_confirmation_token: ConfirmationTokenValue = Field(alias="confirmation")
 
 
-class RepairInput(InputModel):
+class AssetRepairInput(ProtocolInputModel):
     """Repair one managed file from one host source path."""
 
-    confirmation: Confirmation | None = None
-    expected_version: Annotated[int, Field(strict=True, gt=0)]
-    source: HostPathsSource
-    idempotency_key: IdempotencyKey
+    repair_confirmation_token: ConfirmationTokenValue | None = Field(default=None, alias="confirmation")
+    expected_asset_version: Annotated[int, Field(strict=True, gt=0)] = Field(alias="expected_version")
+    repair_source_spec: HostPathsSource = Field(alias="source")
+    operation_idempotency_key: OperationIdempotencyKey = Field(alias="idempotency_key")
 
     @model_validator(mode="after")
     def validate_single_host_file(self) -> Self:
         """Require exactly one host file for repair."""
-        if len(self.source.paths) != 1:
+        if len(self.repair_source_spec.host_file_paths) != 1:
             raise PydanticCustomError("single_repair_source", "Repair requires exactly one host file")
         return self
 
 
-class FileOpenResult(OutputModel):
+class FileOpenResult(ProtocolOutputModel):
     """Report whether a managed file was opened in its host application."""
 
-    opened: bool
+    is_file_opened: bool = Field(alias="opened")

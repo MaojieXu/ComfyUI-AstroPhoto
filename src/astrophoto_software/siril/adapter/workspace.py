@@ -4,16 +4,29 @@ import shutil
 import time
 from pathlib import Path
 
+_WINDOWS_WORKSPACE_CLEANUP_DELAYS_SECONDS = (0.01, 0.03, 0.1, 0.25, 0.5)
+_WINDOWS_SHARING_VIOLATION_WINERROR = 32
 
-def remove_workspace(workdir: Path) -> None:
+
+def remove_workspace_directory(workspace_directory_path: Path) -> None:
+    """Remove an isolated Siril workspace after transient file handles drain.
+
+    Args:
+        workspace_directory_path: Directory created for one isolated Siril operation.
+
+    Raises:
+        OSError: The directory still cannot be removed after transient Windows sharing delays.
+    """
     # A helper may briefly hold the working directory or the just-saved FITS.
-    """Clean up the workspace created for this Siril operation."""
-    for delay in (0.01, 0.03, 0.1, 0.25, 0.5):
+    for cleanup_delay_seconds in _WINDOWS_WORKSPACE_CLEANUP_DELAYS_SECONDS:
         try:
-            shutil.rmtree(workdir)
+            shutil.rmtree(workspace_directory_path)
             return
-        except PermissionError as exc:
-            if getattr(exc, "winerror", None) != 32:
+        except PermissionError as workspace_cleanup_error:
+            if (
+                getattr(workspace_cleanup_error, "winerror", None)
+                != _WINDOWS_SHARING_VIOLATION_WINERROR
+            ):
                 raise
-            time.sleep(delay)
-    shutil.rmtree(workdir)
+            time.sleep(cleanup_delay_seconds)
+    shutil.rmtree(workspace_directory_path)

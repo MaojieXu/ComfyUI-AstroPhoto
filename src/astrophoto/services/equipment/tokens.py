@@ -16,9 +16,9 @@ from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.equipment.queries import EquipmentPageCursor
 from ...domain.equipment import normalize_search_name_key
-from ...schemas.schema_models import ResourceId
 from ...schemas.equipment import EquipmentListInput
-from ...schemas.equipment_common import EquipmentUsageInput, ListInput, PageInput
+from ...schemas.equipment_common import CursorPageInput, EquipmentListQueryInput, EquipmentUsageInput
+from ...schemas.schema_models import ResourceIdentifierValue
 
 # Covers a case-folded 128-character name, integer ID, encoding and signature.
 MAX_EQUIPMENT_TOKEN_CHARACTERS = 4096
@@ -34,11 +34,13 @@ class EquipmentDeletionScope(NamedTuple):
     setup_member_ids: tuple[int, ...] = ()
 
 
-_EQUIPMENT_PAGE_ADAPTER = TypeAdapter(tuple[str, ResourceId])
-_EQUIPMENT_USAGE_ADAPTER = TypeAdapter(ResourceId | tuple[Literal["asset"], ResourceId])
+_EQUIPMENT_PAGE_ADAPTER = TypeAdapter(tuple[str, ResourceIdentifierValue])
+_EQUIPMENT_USAGE_ADAPTER = TypeAdapter(
+    ResourceIdentifierValue | tuple[Literal["asset"], ResourceIdentifierValue]
+)
 
 
-def _build_list_scope(equipment_list_query: ListInput) -> tuple[str, ...]:
+def _build_list_scope(equipment_list_query: EquipmentListQueryInput) -> tuple[str, ...]:
     """Authenticate the normalized list filters and sorting scope.
 
     Args:
@@ -49,21 +51,25 @@ def _build_list_scope(equipment_list_query: ListInput) -> tuple[str, ...]:
     """
     if isinstance(equipment_list_query, EquipmentListInput):
         list_resource_kind = "equipment"
-        filter_equipment_type = "" if equipment_list_query.type is MISSING else equipment_list_query.type
+        filter_equipment_type = (
+            "" if equipment_list_query.equipment_type_filter is MISSING else equipment_list_query.equipment_type_filter
+        )
     else:
         list_resource_kind, filter_equipment_type = "equipment_setups", ""
     return (
         list_resource_kind,
         filter_equipment_type,
-        normalize_search_name_key(equipment_list_query.q),
-        "" if equipment_list_query.exact_name is MISSING else normalize_search_name_key(equipment_list_query.exact_name),
-        equipment_list_query.status,
-        equipment_list_query.sort,
-        equipment_list_query.direction,
+        normalize_search_name_key(equipment_list_query.search_query_text),
+        ""
+        if equipment_list_query.exact_profile_name is MISSING
+        else normalize_search_name_key(equipment_list_query.exact_profile_name),
+        equipment_list_query.profile_status_filter,
+        equipment_list_query.sort_field_name,
+        equipment_list_query.sort_direction_value,
     )
 
 
-def _build_usage_scope(target_resource_identifier: int, usage_page_query: PageInput) -> tuple[int, str]:
+def _build_usage_scope(target_resource_identifier: int, usage_page_query: CursorPageInput) -> tuple[int, str]:
     """Authenticate one usage target and its optional equipment relation.
 
     Args:
@@ -77,7 +83,7 @@ def _build_usage_scope(target_resource_identifier: int, usage_page_query: PageIn
         return target_resource_identifier, "setup_assets"
     return (
         target_resource_identifier,
-        "" if usage_page_query.relation is MISSING else usage_page_query.relation,
+        "" if usage_page_query.usage_relation_kind is MISSING else usage_page_query.usage_relation_kind,
     )
 
 
@@ -206,18 +212,18 @@ class EquipmentTokenCodec:
         except ValueError:
             raise AstroPhotoError(
                 ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED,
-                details={"fields": {"after": "invalid_cursor"}},
+                public_error_details={"fields": {"after": "invalid_cursor"}},
             ) from None
 
     def encode_list_cursor(
         self,
-        equipment_list_query: ListInput,
+        equipment_list_query: EquipmentListQueryInput,
         next_page_key: EquipmentPageCursor | None,
     ) -> str | None:
         """Encode a continuation cursor bound to normalized list filters."""
         return self._encode_page_cursor("list", _build_list_scope(equipment_list_query), next_page_key)
 
-    def decode_list_cursor(self, equipment_list_query: ListInput) -> EquipmentPageCursor | None:
+    def decode_list_cursor(self, equipment_list_query: EquipmentListQueryInput) -> EquipmentPageCursor | None:
         """Verify and decode a list continuation cursor from its bound scope.
 
         Args:
@@ -226,19 +232,19 @@ class EquipmentTokenCodec:
         Returns:
             The authenticated repository cursor key, or None for the first page.
         """
-        if equipment_list_query.after is MISSING:
+        if equipment_list_query.after_page_cursor is MISSING:
             return None
         return self._decode_page_cursor(
             "list",
             _build_list_scope(equipment_list_query),
-            equipment_list_query.after,
+            equipment_list_query.after_page_cursor,
             _EQUIPMENT_PAGE_ADAPTER,
         )
 
     def encode_usage_cursor(
         self,
         target_resource_identifier: int,
-        usage_page_query: PageInput,
+        usage_page_query: CursorPageInput,
         next_page_key: int | tuple[Literal["asset"], int] | None,
     ) -> str | None:
         """Encode a usage cursor bound to one target and relation scope."""
@@ -251,7 +257,7 @@ class EquipmentTokenCodec:
     def decode_usage_cursor(
         self,
         target_resource_identifier: int,
-        usage_page_query: PageInput,
+        usage_page_query: CursorPageInput,
     ) -> int | tuple[Literal["asset"], int] | None:
         """Verify and decode a usage cursor for the exact target and relation.
 
@@ -262,12 +268,12 @@ class EquipmentTokenCodec:
         Returns:
             The authenticated continuation key, or None for the first page.
         """
-        if usage_page_query.after is MISSING:
+        if usage_page_query.after_page_cursor is MISSING:
             return None
         return self._decode_page_cursor(
             "usage",
             _build_usage_scope(target_resource_identifier, usage_page_query),
-            usage_page_query.after,
+            usage_page_query.after_page_cursor,
             _EQUIPMENT_USAGE_ADAPTER,
         )
 
@@ -307,5 +313,5 @@ class EquipmentTokenCodec:
         except ValueError:
             raise AstroPhotoError(
                 ApplicationErrorCode.EQUIPMENT_CONFLICT,
-                details={"reason": "confirmation_invalid"},
+                public_error_details={"reason": "confirmation_invalid"},
             ) from None

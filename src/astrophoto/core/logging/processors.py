@@ -121,9 +121,12 @@ def _select_safe_attributes(log_event_fields: dict[str, object], application_run
     combined_log_fields = {**(_request_log_context.get() or {}), **log_event_fields}
     log_event_error = log_event_fields.get("error")
     if isinstance(log_event_error, AstroPhotoError):
-        combined_log_fields["error_code"] = log_event_error.code.value
-        if log_event_error.diagnostic is not None:
-            combined_log_fields.update(stage=log_event_error.diagnostic.stage, reason_code=log_event_error.diagnostic.reason_code)
+        combined_log_fields["error_code"] = log_event_error.application_error_code.value
+        if log_event_error.failure_diagnostic_evidence is not None:
+            combined_log_fields.update(
+                stage=log_event_error.failure_diagnostic_evidence.failure_observation_stage,
+                reason_code=log_event_error.failure_diagnostic_evidence.failure_reason_code,
+            )
     elif isinstance(log_event_error, BaseException):
         combined_log_fields["error_code"] = ApplicationErrorCode.INTERNAL_ERROR.value
 

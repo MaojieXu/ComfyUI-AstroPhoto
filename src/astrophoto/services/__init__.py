@@ -82,7 +82,7 @@ def build_library_services(
             database_transaction_manager,
             managed_media_paths,
             preview_preferences_provider=(
-                lambda: environment_settings_service.runtime_settings_manager.current_saved_environment.preview.project_preview_settings()
+                lambda: environment_settings_service.runtime_settings_manager.current_saved_environment.runtime_preview_preferences.project_preview_settings()
             )
             if environment_settings_service
             else None,

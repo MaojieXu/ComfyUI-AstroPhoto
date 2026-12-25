@@ -14,7 +14,13 @@ from uuid import uuid4
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from tests.support.host.environment import END_TO_END_ARTIFACT_ROOT, HTTP_LISTENER_PORT, MCP_LISTENER_PORT, MCP_LISTENER_URL, REPOSITORY_ROOT_PATH
+from tests.support.host.environment import (
+    END_TO_END_ARTIFACT_ROOT,
+    HTTP_LISTENER_PORT,
+    MCP_LISTENER_PORT,
+    MCP_LISTENER_URL,
+    REPOSITORY_ROOT_PATH,
+)
 from tests.support.host.environment import LOOPBACK_HOST_ADDRESS as LOOPBACK_HOST_ADDRESS
 from tests.support.postgres import open_postgres_connection
 

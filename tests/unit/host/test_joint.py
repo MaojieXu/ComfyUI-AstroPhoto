@@ -53,7 +53,7 @@ def test_stale_window_refused_before_mcp(tmp_path, monkeypatch):
 
     ready_status_payload = {
         "root": str(tmp_path / ".astrophoto"),
-        "mcp_url": joint.MCP_URL,
+        "mcp_url": joint.MCP_LISTENER_URL,
         "origin": "http://127.0.0.1:18188",
         "assets": {"entry": "main.js"},
         "runtime": "original",

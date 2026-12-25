@@ -4,40 +4,63 @@ from pathlib import Path
 
 from scripts.release import allowed_file, contract_files, registry_files
 
-from astrophoto.nodes import SoftwareBundle, register
-from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
+from astrophoto.nodes import SoftwareBundleDefinition, register_software_bundles
+from astrophoto_software.basic_nodes.bundle import BASIC_NODES_BUNDLE
+from astrophoto_software.basic_nodes.nodes.resources.bundle import (
+    CORE_RESOURCE_BUNDLE,
+)
 
-ROOT = Path(__file__).resolve().parents[5]
+PROJECT_ROOT_PATH = Path(__file__).resolve().parents[5]
 
 
 def test_runtime_files_are_selected_and_tests_are_excluded():
-    runtime = {
-        path.relative_to(ROOT).as_posix()
-        for path in (ROOT / "src/astrophoto_software/basic_nodes").rglob("*.py")
-        if not {"tests", "docs", "__pycache__"} & set(path.relative_to(ROOT).parts)
+    """Include runtime declarations in release contracts while excluding tests."""
+    runtime_file_paths = {
+        runtime_file_path.relative_to(PROJECT_ROOT_PATH).as_posix()
+        for runtime_file_path in (
+            PROJECT_ROOT_PATH / "src/astrophoto_software/basic_nodes"
+        ).rglob("*.py")
+        if not {"tests", "docs", "__pycache__"} & set(
+            runtime_file_path.relative_to(PROJECT_ROOT_PATH).parts
+        )
     }
-    declarations = {
+    declaration_file_paths = {
         "src/astrophoto_software/basic_nodes/__init__.py",
         "src/astrophoto_software/basic_nodes/bundle.py",
         "src/astrophoto_software/basic_nodes/environment.py",
         "src/astrophoto_software/basic_nodes/registry.py",
         "src/astrophoto_software/basic_nodes/nodes/resources/bundle.py",
     }
-    selected = set(registry_files(ROOT))
-    expected = set(contract_files(ROOT))
+    selected_release_paths = set(registry_files(PROJECT_ROOT_PATH))
+    expected_contract_paths = set(contract_files(PROJECT_ROOT_PATH))
 
-    assert declarations <= runtime
-    assert runtime <= selected
-    assert runtime <= expected
-    assert not allowed_file("src/astrophoto_software/basic_nodes/tests/contract/test_bundle.py")
-    assert not any(name.startswith("src/astrophoto_software/basic_nodes/tests/") for name in selected)
+    assert declaration_file_paths <= runtime_file_paths
+    assert runtime_file_paths <= selected_release_paths
+    assert runtime_file_paths <= expected_contract_paths
+    assert not allowed_file(
+        "src/astrophoto_software/basic_nodes/tests/contract/test_bundle.py"
+    )
+    assert not any(
+        selected_release_path.startswith(
+            "src/astrophoto_software/basic_nodes/tests/"
+        )
+        for selected_release_path in selected_release_paths
+    )
 
 
 def test_basic_nodes_entries_register_resources_and_nodes():
-    assert isinstance(core_nodes, SoftwareBundle)
-    assert isinstance(BasicNodesBundle, SoftwareBundle)
-    registered = register(core_nodes, BasicNodesBundle)
+    """Register the resource bundle and Basic Nodes bundle under distinct IDs."""
+    assert isinstance(CORE_RESOURCE_BUNDLE, SoftwareBundleDefinition)
+    assert isinstance(BASIC_NODES_BUNDLE, SoftwareBundleDefinition)
+    registered_node_entries = register_software_bundles(
+        CORE_RESOURCE_BUNDLE, BASIC_NODES_BUNDLE
+    )
 
-    assert {entry.bundle.id for entry in registered} == {"core", "basic_nodes"}
-    assert "AstroPhotoFileSource" in {entry.node.node_id for entry in registered}
+    assert {
+        registered_node_entry.software_bundle_definition.registered_software_identifier
+        for registered_node_entry in registered_node_entries
+    } == {"core", "basic_nodes"}
+    assert "AstroPhotoFileSource" in {
+        registered_node_entry.declared_node_definition.node_type_identifier
+        for registered_node_entry in registered_node_entries
+    }

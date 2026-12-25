@@ -18,7 +18,7 @@ def test_module_entries_expose_unique_scenarios(capsys):
         ):
             continue
         scenario_module_name = f"{scenario_module_path.parent.name}.{scenario_module_path.stem}"
-        parsed_cli_arguments = performance_cli_module.build_parser().parse_args(
+        parsed_cli_arguments = performance_cli_module.build_performance_argument_parser().parse_args(
             ["list", scenario_module_name, "--json"]
         )
         assert parsed_cli_arguments.handler(parsed_cli_arguments) == 0
@@ -37,18 +37,18 @@ def test_module_entries_expose_unique_scenarios(capsys):
 
 def test_scoped_selection_rejects_unmatched_scenarios():
     """Reject unmatched scenarios rather than running the entire module."""
-    parsed_cli_arguments = performance_cli_module.build_parser().parse_args(
+    parsed_cli_arguments = performance_cli_module.build_performance_argument_parser().parse_args(
         ["list", "database.business", "--scenario", "database.transactions"]
     )
     assert [
-        selected_scenario_case.id
-        for selected_scenario_case in performance_cli_module._select_scenarios(
+        selected_scenario_case.benchmark_scenario_identifier
+        for selected_scenario_case in performance_cli_module._select_performance_scenarios(
             parsed_cli_arguments
         )
     ] == ["database.transactions"]
     parsed_cli_arguments.scenario = "storage.fits_import"
     with pytest.raises(SystemExit, match="Missing"):
-        performance_cli_module._select_scenarios(parsed_cli_arguments)
+        performance_cli_module._select_performance_scenarios(parsed_cli_arguments)
 
 
 def test_video_instrumentation_exposes_probe_context():
@@ -63,13 +63,13 @@ def test_unknown_scale_reports_rejected_workload(tmp_path, monkeypatch):
     """Record rejected workloads under the default report tree without running a scenario."""
     monkeypatch.setattr(
         performance_cli_module,
-        "REPORT_ROOT",
+        "PERFORMANCE_REPORT_ROOT",
         tmp_path
-        / performance_cli_module.REPORT_ROOT.relative_to(
+        / performance_cli_module.PERFORMANCE_REPORT_ROOT.relative_to(
             performance_cli_module.PROJECT_ROOT_PATH
         ),
     )
-    parsed_cli_arguments = performance_cli_module.build_parser().parse_args(
+    parsed_cli_arguments = performance_cli_module.build_performance_argument_parser().parse_args(
         ["run", "storage.fits_import", "--scale", "unknown"]
     )
     assert parsed_cli_arguments.handler(parsed_cli_arguments) == 1
@@ -96,7 +96,7 @@ def test_fits_report_runs_public_modes(tmp_path, benchmark_mode_name):
         media.commit_import_plan,
         media.read_import_receipt,
     )
-    parsed_cli_arguments = performance_cli_module.build_parser().parse_args(
+    parsed_cli_arguments = performance_cli_module.build_performance_argument_parser().parse_args(
         [
             "run",
             "storage.fits_import",

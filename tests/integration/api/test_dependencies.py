@@ -113,7 +113,8 @@ def test_cancelled_server_task_observes_late_write_failure_once(tmp_path):
         worker_entered_event.set()
         assert worker_release_event.wait(5)
         raise WriteUnconfirmedError(
-            details={"secret": "private"}, diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown")
+            public_error_details={"secret": "private"},
+            failure_diagnostic_evidence=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
         )
 
     async def verify_cancelled_write_observation():
@@ -147,7 +148,7 @@ def test_cancelled_server_task_observes_late_write_failure_once(tmp_path):
         with pytest.raises(asyncio.CancelledError):
             await route_handler_task
 
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
         asyncio.run(verify_cancelled_write_observation())
         raw_session_log = read_session_snapshot(runtime_log_handler)[1]

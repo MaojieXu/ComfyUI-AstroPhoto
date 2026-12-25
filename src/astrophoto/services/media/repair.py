@@ -21,7 +21,7 @@ from ...database.repositories.media_operations import (
     update_media_operation_item,
 )
 from ...domain.operations import OperationCallerScope
-from ...schemas.media import AcceptedOperation, RepairInput, RepairPreview
+from ...schemas.media import AcceptedMediaOperation, AssetRepairInput, AssetRepairPreviewRecord
 from ...storage.media import MediaFileIdentity, PublishedMediaFile, StagedMediaFile
 from ...storage.media import deletions as media_deletion_storage
 from ...storage.media import publication as media_publication_storage
@@ -110,7 +110,9 @@ def _validate_media_layout(
     if is_video_media and is_import_operation_plan_preview and actual_file_entries_by_name["frame_count"] == 0:
         actual_file_entries_by_name["frame_count"] = expected_layout_mapping["frame_count"]
     if None in expected_layout_mapping.values() or actual_file_entries_by_name != expected_layout_mapping:
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_layout_mismatch"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "repair_source_layout_mismatch"}
+        )
 
 
 def _compute_repair_impact_digest(
@@ -138,10 +140,10 @@ def restore_managed_media_file(
     media_runtime_service: MediaLibraryService,
     media_asset_id: int,
     managed_file_id: int,
-    operation_request_payload: RepairInput,
+    operation_request_payload: AssetRepairInput,
     *,
     operation_caller_scope: OperationCallerScope = "workbench",
-) -> RepairPreview | AcceptedOperation:
+) -> AssetRepairPreviewRecord | AcceptedMediaOperation:
     """Preview or queue restoration of one missing managed media file.
 
     Args:
@@ -157,46 +159,58 @@ def restore_managed_media_file(
     Raises:
         AstroPhotoError: If the source, target, snapshot, or confirmation is invalid.
     """
-    repair_source_path = resolve_checked_path(Path(operation_request_payload.source.paths[0]))
+    repair_source_path = resolve_checked_path(Path(operation_request_payload.repair_source_spec.host_file_paths[0]))
     if not repair_source_path.is_file():
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_unavailable"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "repair_source_unavailable"}
+        )
     if repair_source_path.is_relative_to(resolve_checked_path(media_runtime_service.managed_media_paths.library_storage_root)):
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_inside_storage"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "repair_source_inside_storage"}
+        )
     source_file_fingerprint = media_file_reading.read_source_fingerprint(repair_source_path)
     operation_request_digest = _compute_request_digest(
         {
             "asset_id": media_asset_id,
             "file_id": managed_file_id,
-            "expected_version": operation_request_payload.expected_version,
+            "expected_version": operation_request_payload.expected_asset_version,
             "source": _encode_fingerprint_json(source_file_fingerprint),
             "path": str(repair_source_path),
         }
     )
     with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
-        if operation_request_payload.confirmation is not None:
+        if operation_request_payload.repair_confirmation_token is not None:
             existing_operation_record = find_media_operation(
-                database_access_session, "repair", operation_caller_scope, operation_request_payload.idempotency_key
+                database_access_session,
+                "repair",
+                operation_caller_scope,
+                operation_request_payload.operation_idempotency_key,
             )
             if existing_operation_record is not None:
                 if existing_operation_record.media_operation_request_digest != operation_request_digest:
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                    raise AstroPhotoError(
+                        ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "idempotency_key_conflict"}
+                    )
                 if not _is_queue_unavailable(existing_operation_record):
-                    return AcceptedOperation(
-                        operation_id=existing_operation_record.media_operation_id,
-                        kind="repair",
-                        status=existing_operation_record.media_operation_status,
+                    return AcceptedMediaOperation(
+                        media_operation_identifier=existing_operation_record.media_operation_id,
+                        media_operation_kind="repair",
+                        operation_status_kind=existing_operation_record.media_operation_status,
                     )
         media_asset_record = get_asset_record(database_access_session, media_asset_id)
         managed_file_record = get_asset_file(database_access_session, media_asset_id, managed_file_id)
         if media_asset_record is None or managed_file_record is None:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        if media_asset_record.asset_row_version != operation_request_payload.expected_version:
+        if media_asset_record.asset_row_version != operation_request_payload.expected_asset_version:
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         asset_deletion_state = _read_asset_deletion_state(media_runtime_service, database_access_session, media_asset_record)
         if asset_deletion_state.asset_manifest_blockers or managed_file_id not in asset_deletion_state.missing_file_ids:
             raise AstroPhotoError(
                 ApplicationErrorCode.REVISION_CONFLICT,
-                details={"reason": "repair_target_not_missing", "blockers": list(asset_deletion_state.asset_manifest_blockers)},
+                public_error_details={
+                    "reason": "repair_target_not_missing",
+                    "blockers": list(asset_deletion_state.asset_manifest_blockers),
+                },
             )
         media_asset_name = media_asset_record.media_asset_name
         asset_media_type = media_asset_record.asset_media_type
@@ -207,12 +221,12 @@ def restore_managed_media_file(
     deletion_confirmation_scope = (
         operation_caller_scope,
         operation_request_digest,
-        operation_request_payload.idempotency_key,
+        operation_request_payload.operation_idempotency_key,
         _build_asset_deletion_scope(asset_deletion_state),
     )
-    if operation_request_payload.confirmation is not None:
+    if operation_request_payload.repair_confirmation_token is not None:
         media_runtime_service.asset_record_service.asset_token_manager.verify_confirmation_token(
-            "repair", deletion_confirmation_scope, operation_request_payload.confirmation
+            "repair", deletion_confirmation_scope, operation_request_payload.repair_confirmation_token
         )
     decoded_file_probe = decoding.probe_media_input(repair_source_path, asset_media_type)
     if (
@@ -220,7 +234,9 @@ def restore_managed_media_file(
         or decoded_file_probe.media_probe_facts is None
         or decoded_file_probe.internal_file_format != managed_file_format
     ):
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_incompatible"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "repair_source_incompatible"}
+        )
     _validate_media_layout(
         expected_layout_mapping,
         decoded_file_probe.media_probe_facts,
@@ -228,43 +244,48 @@ def restore_managed_media_file(
         is_import_operation_plan_preview=True,
     )
     if media_file_reading.read_source_fingerprint(repair_source_path) != source_file_fingerprint:
-        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_source_changed"})
-    if operation_request_payload.confirmation is None:
-        return RepairPreview(
-            asset_id=media_asset_id,
-            file_id=managed_file_id,
-            expected_version=operation_request_payload.expected_version,
-            filename=managed_stored_filename,
-            width=expected_layout_mapping["width"],
-            height=expected_layout_mapping["height"],
-            channels=expected_layout_mapping["channels"],
-            bit_depth=expected_layout_mapping["bit_depth"],
-            sample_type=expected_layout_mapping["sample_type"],
-            frame_count=expected_layout_mapping.get("frame_count"),
-            confirmation=media_runtime_service.asset_record_service.asset_token_manager.create_confirmation_token(
+        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "repair_source_changed"})
+    if operation_request_payload.repair_confirmation_token is None:
+        return AssetRepairPreviewRecord(
+            target_asset_identifier=media_asset_id,
+            target_file_identifier=managed_file_id,
+            expected_asset_version=operation_request_payload.expected_asset_version,
+            managed_file_name=managed_stored_filename,
+            image_width_pixels=expected_layout_mapping["width"],
+            image_height_pixels=expected_layout_mapping["height"],
+            image_channel_count=expected_layout_mapping["channels"],
+            sample_bit_depth=expected_layout_mapping["bit_depth"],
+            pixel_sample_type_name=expected_layout_mapping["sample_type"],
+            stored_frame_count=expected_layout_mapping.get("frame_count"),
+            repair_confirmation_token=media_runtime_service.asset_record_service.asset_token_manager.create_confirmation_token(
                 "repair", deletion_confirmation_scope
             ),
         )
 
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         existing_operation_record = find_media_operation(
-            database_write_transaction.database_write_session, "repair", operation_caller_scope, operation_request_payload.idempotency_key
+            database_write_transaction.database_write_session,
+            "repair",
+            operation_caller_scope,
+            operation_request_payload.operation_idempotency_key,
         )
         if existing_operation_record is not None:
             if existing_operation_record.media_operation_request_digest != operation_request_digest:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "idempotency_key_conflict"}
+                )
             if not _is_queue_unavailable(existing_operation_record):
-                return AcceptedOperation(
-                    operation_id=existing_operation_record.media_operation_id,
-                    kind="repair",
-                    status=existing_operation_record.media_operation_status,
+                return AcceptedMediaOperation(
+                    media_operation_identifier=existing_operation_record.media_operation_id,
+                    media_operation_kind="repair",
+                    operation_status_kind=existing_operation_record.media_operation_status,
                 )
         media_asset_record = get_asset_record(database_write_transaction.database_write_session, media_asset_id)
         managed_file_record = get_asset_file(database_write_transaction.database_write_session, media_asset_id, managed_file_id)
         if (
             media_asset_record is None
             or managed_file_record is None
-            or media_asset_record.asset_row_version != operation_request_payload.expected_version
+            or media_asset_record.asset_row_version != operation_request_payload.expected_asset_version
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         current_deletion_state = _read_asset_deletion_state(
@@ -273,7 +294,9 @@ def restore_managed_media_file(
             media_asset_record,
         )
         if current_deletion_state != asset_deletion_state:
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_not_missing"})
+            raise AstroPhotoError(
+                ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "repair_target_not_missing"}
+            )
         media_operation_record = (
             existing_operation_record
             if existing_operation_record is not None
@@ -282,7 +305,7 @@ def restore_managed_media_file(
                 MediaOperationInput(
                     media_operation_kind="repair",
                     media_operation_caller_scope=operation_caller_scope,
-                    media_operation_idempotency_key=operation_request_payload.idempotency_key,
+                    media_operation_idempotency_key=operation_request_payload.operation_idempotency_key,
                     media_operation_request_digest=operation_request_digest,
                     target_asset_id=media_asset_id,
                     total_item_count=1,
@@ -307,7 +330,7 @@ def restore_managed_media_file(
                             "relative_key": media_runtime_service.managed_media_paths.build_asset_relative_key(
                                 asset_media_type, media_asset_name, managed_file_record.managed_file_stored_filename
                             ),
-                            "expected_version": operation_request_payload.expected_version,
+                            "expected_version": operation_request_payload.expected_asset_version,
                             "layout": expected_layout_mapping,
                             "impact": _compute_repair_impact_digest(asset_deletion_state),
                             "source_fingerprint": _encode_fingerprint_json(source_file_fingerprint),
@@ -344,8 +367,16 @@ def restore_managed_media_file(
         )
     except (MediaQueueFullError, MediaRunnerStoppedError):
         _mark_management_operation_blocked(media_runtime_service, media_operation_id, "operation_queue_unavailable")
-        return AcceptedOperation(operation_id=media_operation_id, kind="repair", status="blocked")
-    return AcceptedOperation(operation_id=media_operation_id, kind="repair", status="queued")
+        return AcceptedMediaOperation(
+            media_operation_identifier=media_operation_id,
+            media_operation_kind="repair",
+            operation_status_kind="blocked",
+        )
+    return AcceptedMediaOperation(
+        media_operation_identifier=media_operation_id,
+        media_operation_kind="repair",
+        operation_status_kind="queued",
+    )
 
 
 def _run_repair_operation(
@@ -381,7 +412,9 @@ def _run_repair_operation(
             ):
                 raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN)
             if repair_source_path is None:
-                raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "repair_source_reselection_required"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "repair_source_reselection_required"}
+                )
             repair_source_path, source_file_fingerprint = repair_source_path
             with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
                 media_operation_record = get_media_operation(database_access_session, media_operation_id)
@@ -414,7 +447,9 @@ def _run_repair_operation(
                     or managed_file_id not in asset_deletion_state.missing_file_ids
                     or _compute_repair_impact_digest(asset_deletion_state) != repair_impact_digest
                 ):
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_not_missing"})
+                    raise AstroPhotoError(
+                        ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "repair_target_not_missing"}
+                    )
                 operation_stage_key = (
                     str(operation_item_record.media_operation_item_intent["stage_key"])
                     if operation_item_record.media_operation_item_intent.get("stage_key")
@@ -505,7 +540,7 @@ def _run_repair_operation(
     except Exception as caught_operation_failure:
         if (
             isinstance(caught_operation_failure, AstroPhotoError)
-            and caught_operation_failure.code == ApplicationErrorCode.WRITE_UNCONFIRMED
+            and caught_operation_failure.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
         ):
             _update_operation_state(
                 media_runtime_service, media_operation_id, media_operation_status="unconfirmed", media_operation_phase="committing"
@@ -523,8 +558,8 @@ def _run_repair_operation(
             _mark_cleanup_pending(media_runtime_service, media_operation_id)
         failure_error_code, failure_reason_code = "repair_failed", type(caught_operation_failure).__name__
         if isinstance(caught_operation_failure, AstroPhotoError):
-            failure_error_code = caught_operation_failure.code.value
-            failure_reason_code = str((caught_operation_failure.details or {}).get("reason", "repair_failed"))
+            failure_error_code = caught_operation_failure.application_error_code.value
+            failure_reason_code = str((caught_operation_failure.public_error_details or {}).get("reason", "repair_failed"))
         elif isinstance(caught_operation_failure, decoding.MediaDecodeError):
             failure_reason_code = caught_operation_failure.media_error_code
         _finish_management_operation(
@@ -604,7 +639,7 @@ def _commit_repair_record(
             or managed_file_id in asset_deletion_state.missing_file_ids
             or _compute_repair_impact_digest(asset_deletion_state, missing_file_ids) != operation_item_intent["impact"]
         ):
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "repair_target_changed"})
+            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "repair_target_changed"})
         media_asset_record.asset_row_version += 1
         operation_receipt_record = {
             "asset_id": media_asset_id,

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import fitsio
-import numpy as np
+import numpy
 import rawpy
 from astropy.io import fits
 
@@ -24,9 +24,9 @@ _BITPIX_SAMPLE_TYPES = {
     -64: "float64",
 }
 _UNSIGNED_SAMPLE_SHIFTS = {
-    16: np.uint16(1 << 15),
-    32: np.uint32(1 << 31),
-    64: np.uint64(1 << 63),
+    16: numpy.uint16(1 << 15),
+    32: numpy.uint32(1 << 31),
+    64: numpy.uint64(1 << 63),
 }
 
 
@@ -181,7 +181,7 @@ def _parse_fits_shape(pixel_array_shape: tuple[int, ...]):
     raise MediaDecodeError("unsupported_image_dimensions")
 
 
-def _build_native_pixels(source_pixel_array: np.ndarray, *, is_private_fits_array: bool) -> np.ndarray:
+def _build_native_pixels(source_pixel_array: numpy.ndarray, *, is_private_fits_array: bool) -> numpy.ndarray:
     """Return a mutable native-endian view only for an owned decoder buffer.
 
     Args:
@@ -198,19 +198,19 @@ def _build_native_pixels(source_pixel_array: np.ndarray, *, is_private_fits_arra
         and not source_pixel_array.dtype.isnative
         and array_memory_flags.writeable
         and array_memory_flags.c_contiguous
-        and type(pixel_array_owner) is np.ndarray
+        and type(pixel_array_owner) is numpy.ndarray
         and pixel_array_owner.flags.owndata
         and pixel_array_owner.flags.writeable
         and pixel_array_owner.nbytes == source_pixel_array.nbytes
     ):
         return source_pixel_array.byteswap(inplace=True).view(native_pixel_array)
-    return np.ascontiguousarray(source_pixel_array, dtype=native_pixel_array)
+    return numpy.ascontiguousarray(source_pixel_array, dtype=native_pixel_array)
 
 
 def read_media_pixels(
     source_file_path: Path | BinaryIO,
     media_probe_facts: MediaProbeFactsRecord,
-) -> np.ndarray:
+) -> numpy.ndarray:
     """Read exact storage samples from a path or an already verified stream.
 
     Args:
@@ -285,7 +285,7 @@ def convert_to_fits(
         media_probe_facts.image_channel_count,
     ) or source_pixel_array.dtype.name != media_probe_facts.sample_data_type:
         raise MediaDecodeError("fits_structure_mismatch")
-    if source_pixel_array.dtype.kind not in "uif" or source_pixel_array.dtype == np.float16:
+    if source_pixel_array.dtype.kind not in "uif" or source_pixel_array.dtype == numpy.float16:
         raise MediaDecodeError("sample_type_not_supported")
     with fitsio.FITS("mem://", "rw") as output_stream_handle:
         if source_pixel_array.dtype.kind == "f":
@@ -355,9 +355,9 @@ def _resolve_fits_sample_type(
 
 
 def _restore_fits_storage_samples(
-    source_pixel_array: np.ndarray,
+    source_pixel_array: numpy.ndarray,
     storage_sample_type: str | None,
-) -> np.ndarray:
+) -> numpy.ndarray:
     """Restore unsigned FITS storage values without applying scientific scaling.
 
     Args:
@@ -366,12 +366,14 @@ def _restore_fits_storage_samples(
     """
     if storage_sample_type is None or source_pixel_array.dtype.name == storage_sample_type:
         return source_pixel_array
-    if storage_sample_type == "int8" and source_pixel_array.dtype == np.uint8:
-        return np.bitwise_xor(source_pixel_array, np.uint8(1 << 7)).view(np.int8)
-    unsigned_dtype_offsets = {"uint16": np.int16, "uint32": np.int32, "uint64": np.int64}
-    if storage_sample_type in unsigned_dtype_offsets and source_pixel_array.dtype == np.dtype(unsigned_dtype_offsets[storage_sample_type]):
-        unsigned_pixel_view = source_pixel_array.view(np.dtype(storage_sample_type))
-        return np.bitwise_xor(
+    if storage_sample_type == "int8" and source_pixel_array.dtype == numpy.uint8:
+        return numpy.bitwise_xor(source_pixel_array, numpy.uint8(1 << 7)).view(numpy.int8)
+    unsigned_dtype_offsets = {"uint16": numpy.int16, "uint32": numpy.int32, "uint64": numpy.int64}
+    if storage_sample_type in unsigned_dtype_offsets and source_pixel_array.dtype == numpy.dtype(
+        unsigned_dtype_offsets[storage_sample_type]
+    ):
+        unsigned_pixel_view = source_pixel_array.view(numpy.dtype(storage_sample_type))
+        return numpy.bitwise_xor(
             unsigned_pixel_view,
             _UNSIGNED_SAMPLE_SHIFTS[int(storage_sample_type[4:])],
         )

@@ -5,8 +5,8 @@ import json
 from pydantic import TypeAdapter
 
 from astrophoto.api.response import encode_json_result
-from astrophoto.schemas.equipment import EquipmentDetail
-from astrophoto.schemas.equipment_common import DeletionImpact
+from astrophoto.schemas.equipment import EquipmentProfileDetailRecord
+from astrophoto.schemas.equipment_common import EquipmentDeletionImpactRecord
 
 TEST_RESOURCE_ID = 1
 
@@ -49,7 +49,7 @@ def validate_encoded_projection(output_model_type, expected_output_payload):
 def test_required_nulls_and_empty_specifications_survive_both_encoders():
     captured_timestamp_utc = "2026-12-18T09:00:00.000000Z"
     validate_encoded_projection(
-        EquipmentDetail,
+        EquipmentProfileDetailRecord,
         {
             "id": TEST_RESOURCE_ID,
             "equipment_type": "camera",
@@ -75,7 +75,7 @@ def test_blocked_deletion_omits_confirmation_in_both_protocols():
         "counts": {"equipment_setup": 0, "asset": 0},
     }
     validate_encoded_projection(
-        DeletionImpact,
+        EquipmentDeletionImpactRecord,
         {
             **shared_impact_fields,
             "counts": {"equipment_setup": 0, "asset": 1},
@@ -84,7 +84,7 @@ def test_blocked_deletion_omits_confirmation_in_both_protocols():
         },
     )
     validate_encoded_projection(
-        DeletionImpact,
+        EquipmentDeletionImpactRecord,
         {
             **shared_impact_fields,
             "allowed": True,

@@ -42,21 +42,21 @@ def test_asset_http_query_parses_wire_values_into_shared_models():
     )
 
     assert (
-        parsed_query_model.exposure_s,
-        parsed_query_model.gain,
-        parsed_query_model.temperature_c,
-        parsed_query_model.bin,
+        parsed_query_model.exposure_duration_seconds,
+        parsed_query_model.sensor_gain_value,
+        parsed_query_model.sensor_temperature_celsius,
+        parsed_query_model.pixel_binning_factor,
     ) == (0.05, 0, -10, 2)
-    assert parsed_query_model.media_type == ["sequence", "image"]
-    assert parsed_query_model.frame_type == ["light", "dark_flat"]
-    assert parsed_query_model.calibration_state == [
+    assert parsed_query_model.media_type_values == ["sequence", "image"]
+    assert parsed_query_model.frame_type_values == ["light", "dark_flat"]
+    assert parsed_query_model.calibration_state_values == [
         "uncalibrated",
         "undeclared",
     ]
-    assert parsed_query_model.camera_id == 12
-    assert parsed_query_model.filter_id == [3, 4]
-    assert parsed_query_model.limit == 25
-    assert parsed_query_model.q == "NGC 7000"
+    assert parsed_query_model.camera_profile_identifier == 12
+    assert parsed_query_model.filter_profile_identifiers == [3, 4]
+    assert parsed_query_model.maximum_item_count == 25
+    assert parsed_query_model.search_query_text == "NGC 7000"
 
 
 @pytest.mark.parametrize(
@@ -241,13 +241,16 @@ def test_copy_and_append_require_all_shared_routes(
     )
     application_status_result = http_route_definitions[0].route_action_callback(None, None)
     for advertised_capability_name in ("asset_append", "asset_library_copy"):
-        assert (advertised_capability_name in application_status_result.capabilities) == (missing_route_group_name is None)
+        assert (
+            advertised_capability_name
+            in application_status_result.runtime_capabilities_by_name
+        ) == (missing_route_group_name is None)
 
 
 def test_first_frame_is_zero_based_but_ids_versions_and_page_sizes_are_positive():
     """Allow zero only for frame position while keeping IDs and versions positive."""
     parsed_files_query = AssetFilesQueryModel.model_validate({"expected_version": "1", "start_position": "0"})
-    assert parsed_files_query.start_position == 0
+    assert parsed_files_query.start_file_position == 0
     for (
         validated_field_name,
         invalid_field_value,
@@ -393,13 +396,13 @@ def test_real_upload_preserves_name_and_rechecks_selection(tmp_path):
     import io
     from uuid import uuid4
 
-    import numpy as np
+    import numpy
     from astropy.io import fits
 
     async def verify_upload_preview_name_recheck():
         """Upload two files, recheck a preview selection, and release both uploads."""
         fits_memory_stream = io.BytesIO()
-        fits.PrimaryHDU(np.arange(12, dtype=np.uint16).reshape(3, 4)).writeto(fits_memory_stream)
+        fits.PrimaryHDU(numpy.arange(12, dtype=numpy.uint16).reshape(3, 4)).writeto(fits_memory_stream)
         async with open_test_application(tmp_path / "data") as bound_application_instance:
             authorized_request_headers = {
                 **LOCAL_AUTHENTICATION_HEADERS,
@@ -489,7 +492,7 @@ def test_real_upload_preserves_name_and_rechecks_selection(tmp_path):
 
 def test_http_retry_lookup_keeps_original_operation_and_rejects_foreign_paths(tmp_path, monkeypatch):
     """Keep one operation ID through retry and reject foreign preview paths."""
-    import numpy as np
+    import numpy
     from astropy.io import fits
 
     from astrophoto.storage.media import publication
@@ -497,7 +500,7 @@ def test_http_retry_lookup_keeps_original_operation_and_rejects_foreign_paths(tm
     async def verify_retry_and_lookup_contract():
         """Retry one failed import unit and verify lookup retains the operation."""
         source_fits_path = tmp_path / "light.fit"
-        fits.PrimaryHDU(np.arange(6, dtype=np.uint16).reshape(2, 3)).writeto(source_fits_path)
+        fits.PrimaryHDU(numpy.arange(6, dtype=numpy.uint16).reshape(2, 3)).writeto(source_fits_path)
         application_data_root = tmp_path / "data"
         async with open_test_application(application_data_root) as bound_application_instance:
             authorized_request_headers = {

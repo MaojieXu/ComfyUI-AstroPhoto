@@ -1,43 +1,90 @@
 """Check direct asinh transfer, unclipped range, and NaN propagation."""
 
-import numpy as np
+import numpy
 import pytest
 
-from astrophoto.nodes import Batch, Preview, Slider
+from astrophoto.nodes import (
+    BatchExecutionPolicy,
+    NodePreviewComponent,
+    SliderControlComponent,
+)
 from astrophoto_software.basic_nodes.nodes.stretch.asinh_stretch import (
-    IMAGE,
-    NODE,
-    RESULT,
-    STRENGTH,
-    process,
+    ASINH_STRETCH_NODE_DEFINITION,
+    ASINH_STRETCH_STRENGTH_PARAMETER,
+    ASINH_STRETCHED_IMAGE_OUTPUT,
+    SOURCE_IMAGE_INPUT,
+    stretch_asinh_image,
 )
 
 
 def test_applies_direct_asinh_without_clipping_and_preserves_nan():
-    pixels = np.array([np.nan, -2.0, 0.0, 0.5, 3.0], dtype=np.float32)
-    actual = process(pixels, STRENGTH.default)
-    assert np.isnan(actual[0])
-    expected = np.arcsinh(10.0 * pixels[1:].astype(np.float64)) / np.arcsinh(10.0)
-    np.testing.assert_allclose(actual[1:], expected, atol=1e-6)
-    assert actual.dtype == np.float32
-    assert actual[1] < 0.0
-    assert actual[-1] > 1.0
+    """Apply the unclipped asinh curve while keeping NaN samples missing."""
+    source_image_pixels = numpy.array(
+        [numpy.nan, -2.0, 0.0, 0.5, 3.0], dtype=numpy.float32
+    )
+    actual_transformed_pixels = stretch_asinh_image(
+        source_image_pixels,
+        ASINH_STRETCH_STRENGTH_PARAMETER.default_parameter_value,
+    )
+    assert numpy.isnan(actual_transformed_pixels[0])
+    expected_transformed_pixels = numpy.arcsinh(
+        10.0 * source_image_pixels[1:].astype(numpy.float64)
+    ) / numpy.arcsinh(10.0)
+    numpy.testing.assert_allclose(
+        actual_transformed_pixels[1:],
+        expected_transformed_pixels,
+        atol=1e-6,
+    )
+    assert actual_transformed_pixels.dtype == numpy.float32
+    assert actual_transformed_pixels[1] < 0.0
+    assert actual_transformed_pixels[-1] > 1.0
 
 
-@pytest.mark.parametrize("strength", [0.0, -1.0, np.nan, np.inf])
-def test_rejects_invalid_strength(strength):
+@pytest.mark.parametrize("invalid_strength_value", [0.0, -1.0, numpy.nan, numpy.inf])
+def test_rejects_invalid_strength(invalid_strength_value):
+    """Reject non-positive or non-finite asinh strength values.
+
+    Args:
+        invalid_strength_value: Strength value expected to fail validation.
+    """
     with pytest.raises(ValueError, match="strength"):
-        process(np.array([0.5], dtype=np.float32), strength)
+        stretch_asinh_image(
+            numpy.array([0.5], dtype=numpy.float32),
+            invalid_strength_value,
+        )
 
 
 def test_declaration_uses_strength_and_linear_display():
-    assert NODE.node_id == "AstroPhotoAsinhStretchV2"
-    assert (NODE.category.en, NODE.category.zh) == ("Stretch", "拉伸")
-    assert NODE.execution == Batch(IMAGE)
-    assert tuple(parameter.id for parameter in NODE.parameters) == ("strength",)
-    assert STRENGTH.default == 10.0
-    assert NODE.components[0].bind == STRENGTH
-    assert isinstance(NODE.components[0], Slider)
-    preview = NODE.components[1]
-    assert isinstance(preview, Preview) and preview.linear_display is True
-    assert RESULT.display_range == (0.0, 1.0)
+    """Declare one strength slider, linear preview, and normalized output range."""
+    assert (
+        ASINH_STRETCH_NODE_DEFINITION.node_type_identifier
+        == "AstroPhotoAsinhStretchV2"
+    )
+    assert (
+        ASINH_STRETCH_NODE_DEFINITION.category_label_text.english_text_value,
+        ASINH_STRETCH_NODE_DEFINITION.category_label_text.chinese_text_value,
+    ) == ("Stretch", "拉伸")
+    assert ASINH_STRETCH_NODE_DEFINITION.batch_execution_policy == BatchExecutionPolicy(
+        SOURCE_IMAGE_INPUT
+    )
+    assert tuple(
+        node_parameter_definition.declared_parameter_identifier
+        for node_parameter_definition in ASINH_STRETCH_NODE_DEFINITION.declared_parameter_descriptors
+    ) == ("strength",)
+    assert ASINH_STRETCH_STRENGTH_PARAMETER.default_parameter_value == 10.0
+    assert (
+        ASINH_STRETCH_NODE_DEFINITION.declared_component_descriptors[0].bound_parameter_descriptor
+        == ASINH_STRETCH_STRENGTH_PARAMETER
+    )
+    assert isinstance(
+        ASINH_STRETCH_NODE_DEFINITION.declared_component_descriptors[0],
+        SliderControlComponent,
+    )
+    stretch_preview_component = (
+        ASINH_STRETCH_NODE_DEFINITION.declared_component_descriptors[1]
+    )
+    assert (
+        isinstance(stretch_preview_component, NodePreviewComponent)
+        and stretch_preview_component.is_linear_display_enabled is True
+    )
+    assert ASINH_STRETCHED_IMAGE_OUTPUT.declared_display_range == (0.0, 1.0)

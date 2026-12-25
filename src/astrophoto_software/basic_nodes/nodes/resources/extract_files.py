@@ -2,32 +2,49 @@
 
 from pathlib import Path
 
-from astrophoto.nodes import Input, NodeDefinition, Output, Parameter, Preview, load_i18n
+from astrophoto.nodes import (
+    HostNodeDefinition,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    load_localized_node_catalog,
+)
 
-node_locale_catalog = load_i18n(__file__)
+node_locale_catalog = load_localized_node_catalog(__file__)
 
-selected_folder = Output("folder_path", node_locale_catalog.outputs.folder_path, "folder")
-folder = Input[tuple[Path, ...]]("folder_path", "folder", node_locale_catalog.inputs.folder_path)
+SELECTED_FOLDER_OUTPUT = NodeOutputPort(
+    "folder_path", node_locale_catalog.outputs.folder_path, "folder"
+)
+SEQUENCE_FOLDER_INPUT = NodeInputPort[tuple[Path, ...]](
+    "folder_path", "folder", node_locale_catalog.inputs.folder_path
+)
 
-NODE = NodeDefinition(
+EXTRACT_FILES_NODE_DEFINITION = HostNodeDefinition(
     "AstroPhotoExtractFiles",
     node_locale_catalog.title,
-    (selected_folder,),
+    (SELECTED_FOLDER_OUTPUT,),
     None,
     node_locale_catalog.description,
-    inputs=(folder,),
-    parameters=(
-        Parameter(
+    declared_input_ports=(SEQUENCE_FOLDER_INPUT,),
+    declared_parameter_descriptors=(
+        NodeParameterDescriptor(
             "selection",
             node_locale_catalog.parameters.selection.label,
             "[]",
-            relative_to=folder,
-            resource="members",
-            summary=node_locale_catalog.parameters.selection.summary,
-            description=node_locale_catalog.parameters.selection.description,
+            relative_input_port=SEQUENCE_FOLDER_INPUT,
+            resource_control_kind="members",
+            parameter_summary_text=node_locale_catalog.parameters.selection.summary,
+            parameter_description_text=node_locale_catalog.parameters.selection.description,
         ),
     ),
-    components=(Preview(folder, selected_folder, default=selected_folder),),
-    resource="select",
-    terminal=True,
+    declared_component_descriptors=(
+        NodePreviewComponent(
+            SEQUENCE_FOLDER_INPUT,
+            SELECTED_FOLDER_OUTPUT,
+            default_preview_port=SELECTED_FOLDER_OUTPUT,
+        ),
+    ),
+    resource_action_kind="select",
+    is_terminal_node=True,
 )

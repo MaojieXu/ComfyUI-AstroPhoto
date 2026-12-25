@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Protocol
 
-from ..schemas.schema_models import InputModel
+from ..schemas.schema_models import ProtocolInputModel
 from .discovery import PublicOperationCatalog, PublicOperationDefinition
 
 if TYPE_CHECKING:
@@ -19,7 +19,7 @@ class OperationDomainProvider(Protocol):
 
     def build_domain_operations(
         self, application_runtime_owner: "AstroPhotoApplication[LibraryServiceRegistry]"
-    ) -> Sequence[PublicOperationDefinition[InputModel]]:
+    ) -> Sequence[PublicOperationDefinition[ProtocolInputModel]]:
         """Declare operations exposed by this domain."""
         ...
 
@@ -38,7 +38,7 @@ def build_domain_catalog(
         Public catalog with validated category ownership.
     """
     public_category_descriptions: dict[str, str] = {}
-    declared_operation_definitions: list[PublicOperationDefinition[InputModel]] = []
+    declared_operation_definitions: list[PublicOperationDefinition[ProtocolInputModel]] = []
     for operation_domain_module in operation_domain_modules:
         public_category_name = operation_domain_module.OPERATION_CATEGORY_NAME
         if not public_category_name.strip() or public_category_name in public_category_descriptions:

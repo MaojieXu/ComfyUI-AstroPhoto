@@ -13,7 +13,7 @@ from astrophoto.core.logging import RuntimeLogHandler, configure_runtime_logging
 @pytest.fixture
 def runtime_app_settings(tmp_path: Path) -> RuntimeAppSettings:
     """Create isolated application settings under the test data root."""
-    return RuntimeAppSettings(data_home=tmp_path / "data")
+    return RuntimeAppSettings(library_root_path=tmp_path / "data")
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ from ....core.errors.exceptions import AstroPhotoError
 from ....database.models.media_operations import MediaOperationItemRecord, MediaOperationRecord
 from ....database.repositories.media_operations import list_pending_import_items
 from ....domain.operations import OperationCallerScope
-from ....schemas.media import UploadReceipt, UploadSource
+from ....schemas.media import TemporaryUploadReceipt, UploadedFileSource
 from ....storage.media import uploads as media_upload_storage
 from ..operations import _check_import_retry_units, _decode_file_identity, _format_utc_timestamp
 from ..runtime import MediaLibraryService
@@ -33,7 +33,7 @@ def begin_media_upload(media_runtime_service: MediaLibraryService, browser_uploa
 
 def finish_media_upload(
     media_runtime_service: MediaLibraryService, media_upload_writer, *, operation_caller_scope: OperationCallerScope = "workbench"
-) -> UploadReceipt:
+) -> TemporaryUploadReceipt:
     # Demo uploads are process-local. Only the published matrix must survive a restart.
     """Persist a finished upload identity, expiry, and caller ownership.
 
@@ -51,15 +51,17 @@ def finish_media_upload(
             operation_caller_scope,
             _decode_file_identity(completed_upload_source.uploaded_file_fingerprint),
         )
-    return UploadReceipt(
-        upload_id=completed_upload_source.browser_upload_id,
-        size_bytes=completed_upload_source.uploaded_size_bytes,
+    return TemporaryUploadReceipt(
+        temporary_upload_id=completed_upload_source.browser_upload_id,
+        received_size_bytes=completed_upload_source.uploaded_size_bytes,
         expires_at_utc=_format_utc_timestamp(upload_expiry_time),
     )
 
 
 def _build_upload_sources(
-    media_runtime_service: MediaLibraryService, upload_source_request: UploadSource, operation_caller_scope: OperationCallerScope
+    media_runtime_service: MediaLibraryService,
+    upload_source_request: UploadedFileSource,
+    operation_caller_scope: OperationCallerScope,
 ) -> list[_ImportSourceSnapshot]:
     """Resolve live caller-owned uploads into import source snapshots.
 
@@ -72,22 +74,24 @@ def _build_upload_sources(
     _release_expired_media_uploads(media_runtime_service, current_utc_time)
     import_source_snapshots = []
     with media_runtime_service._media_state_lock:
-        for upload_source_item in upload_source_request.items:
-            stored_upload_entry = media_runtime_service._browser_uploads_by_id.get(upload_source_item.upload_id)
+        for upload_source_item in upload_source_request.uploaded_file_items:
+            stored_upload_entry = media_runtime_service._browser_uploads_by_id.get(upload_source_item.source_upload_id)
             if (
                 stored_upload_entry is None
                 or stored_upload_entry[1] != operation_caller_scope
                 or stored_upload_entry[0] <= current_utc_time
             ):
-                raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND, details={"reason": "upload_expired_or_unavailable"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.RESOURCE_NOT_FOUND, public_error_details={"reason": "upload_expired_or_unavailable"}
+                )
             source_file_path = media_upload_storage.resolve_upload_path(
-                media_runtime_service.managed_media_paths, upload_source_item.upload_id
+                media_runtime_service.managed_media_paths, upload_source_item.source_upload_id
             )
             import_source_snapshots.append(
                 _ImportSourceSnapshot(
                     source_file_path,
-                    upload_source_item.name,
-                    upload_source_item.upload_id,
+                    upload_source_item.source_display_name,
+                    upload_source_item.source_upload_id,
                     source_file_fingerprint=stored_upload_entry[2],
                     is_path_admitted=True,
                 )

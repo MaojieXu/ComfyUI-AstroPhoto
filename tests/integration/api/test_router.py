@@ -15,10 +15,10 @@ from astrophoto.api.router import (
     register_http_routes,
 )
 from astrophoto.runtime import ApplicationRuntimeContext
-from astrophoto.schemas.schema_models import InputModel
+from astrophoto.schemas.schema_models import ProtocolInputModel
 
 
-class CatalogResourceInput(InputModel):
+class CatalogResourceInput(ProtocolInputModel):
     """Declare one required catalog resource path segment."""
 
     resource_name_text: str

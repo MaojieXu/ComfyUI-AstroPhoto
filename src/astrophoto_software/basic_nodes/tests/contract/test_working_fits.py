@@ -1,107 +1,254 @@
 """Check full-size working FITS, execution and publication."""
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 
 from astrophoto.core.config.system import RuntimeCacheSettings
-from astrophoto.nodes import NodeContext, register
+from astrophoto.nodes import NodeExecutionContext, register_software_bundles
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.results import AuthorizedSourceFile, NodeResultStore
 from astrophoto.storage.media.reading import read_source_fingerprint
-from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
+from astrophoto_software.basic_nodes.bundle import BASIC_NODES_BUNDLE
 from astrophoto_software.basic_nodes.environment import BasicNodesEnvironment
 from astrophoto_software.basic_nodes.nodes.detail import gaussian_denoise
-from astrophoto_software.basic_nodes.nodes.pixel_math import merge_rgb, pixel_math, split_rgb
-from astrophoto_software.basic_nodes.nodes.stretch import auto_stretch, linear_stretch
+from astrophoto_software.basic_nodes.nodes.pixel_math import (
+    merge_rgb,
+    pixel_math,
+    split_rgb,
+)
+from astrophoto_software.basic_nodes.nodes.stretch import (
+    auto_stretch,
+    linear_stretch,
+)
 
 
-@pytest.mark.parametrize("node", [pixel_math.NODE, linear_stretch.NODE, auto_stretch.NODE], ids=lambda node: node.node_id)
-def test_float32_output_does_not_depend_on_viewer_range(tmp_path, node):
-    image = np.array([[-0.2, 0.3, 1.4], [0.0, 0.8, np.nan]], dtype="f4")
-    source, output = tmp_path / "input.fits", tmp_path / "result.fits"
-    fits.writeto(source, image)
-    port = node.inputs[0]
-    ctx = NodeContext(
-        values={port: source, **{p: p.default for p in node.parameters}},
-        paths={node.outputs[0]: (output,)},
-        env=BasicNodesEnvironment(),
-        checkpoint=lambda: None,
-        input_ranges={port: (-100, 999)},
+@pytest.mark.parametrize(
+    "registered_node_definition",
+    [
+        pixel_math.PIXEL_MATH_NODE_DEFINITION,
+        linear_stretch.LINEAR_STRETCH_NODE_DEFINITION,
+        auto_stretch.AUTO_STRETCH_NODE_DEFINITION,
+    ],
+    ids=lambda registered_node_definition: registered_node_definition.node_type_identifier,
+)
+def test_float32_output_does_not_depend_on_viewer_range(
+    tmp_path, registered_node_definition
+):
+    """Store Float32 outputs independently from viewer display ranges."""
+    source_image_pixels = numpy.array(
+        [[-0.2, 0.3, 1.4], [0.0, 0.8, numpy.nan]], dtype="f4"
     )
-    node.backend(ctx)
-    result, header = fits.getdata(output, header=True)
-    assert header["BITPIX"] == -32 and "BZERO" not in header and "BSCALE" not in header
-    if node is auto_stretch.NODE:
-        assert np.isnan(result[1, 2])
-        assert np.nanmin(result) == 0 and np.nanmax(result) == pytest.approx(1)
+    source_fits_path = tmp_path / "input.fits"
+    output_fits_path = tmp_path / "result.fits"
+    fits.writeto(source_fits_path, source_image_pixels)
+    source_input_port = registered_node_definition.declared_input_ports[0]
+    node_execution_context = NodeExecutionContext(
+        declared_input_value_map={
+            source_input_port: source_fits_path,
+            **{
+                node_parameter_definition: node_parameter_definition.default_parameter_value
+                for node_parameter_definition in registered_node_definition.declared_parameter_descriptors
+            },
+        },
+        output_paths_by_port={
+            registered_node_definition.declared_output_ports[0]: (output_fits_path,)
+        },
+        software_environment_context=BasicNodesEnvironment(),
+        execution_checkpoint_callback=lambda: None,
+        input_ranges_by_port={source_input_port: (-100, 999)},
+    )
+    registered_node_definition.execution_backend_callback(node_execution_context)
+    result_image_pixels, result_header_values = fits.getdata(
+        output_fits_path, header=True
+    )
+    assert result_header_values["BITPIX"] == -32
+    assert "BZERO" not in result_header_values
+    assert "BSCALE" not in result_header_values
+    if (
+        registered_node_definition
+        is auto_stretch.AUTO_STRETCH_NODE_DEFINITION
+    ):
+        assert numpy.isnan(result_image_pixels[1, 2])
+        assert numpy.nanmin(result_image_pixels) == 0
+        assert numpy.nanmax(result_image_pixels) == pytest.approx(1)
     else:
-        np.testing.assert_array_equal(result, image)
-    np.testing.assert_array_equal(fits.getdata(source), image)
+        numpy.testing.assert_array_equal(
+            result_image_pixels, source_image_pixels
+        )
+    numpy.testing.assert_array_equal(
+        fits.getdata(source_fits_path), source_image_pixels
+    )
 
 
-def test_split_merge_preserves_pixels_and_grid(tmp_path):
-    rgb = np.linspace(-0.5, 2.0, 60, dtype="f4").reshape(3, 4, 5)
-    rgb[1, 0, 0] = np.nan
-    source = tmp_path / "rgb.fits"
-    fits.writeto(source, rgb, fits.Header({"CRPIX1": 2.5, "CTYPE3": "RGB"}))
-    planes = [tmp_path / f"{port.id}.fits" for port in split_rgb.OUTPUTS]
-    env = BasicNodesEnvironment()
-    split_rgb.execute(
-        NodeContext(
-            {split_rgb.IMAGE: source},
-            {port: (path,) for port, path in zip(split_rgb.OUTPUTS, planes, strict=True)},
-            env,
+def test_split_merge_round_trip_preserves_pixels_and_grid(tmp_path):
+    """Split and merge RGB FITS images while preserving grid metadata."""
+    rgb_image_pixels = numpy.linspace(-0.5, 2.0, 60, dtype="f4").reshape(
+        3, 4, 5
+    )
+    rgb_image_pixels[1, 0, 0] = numpy.nan
+    source_fits_path = tmp_path / "rgb.fits"
+    fits.writeto(
+        source_fits_path,
+        rgb_image_pixels,
+        fits.Header({"CRPIX1": 2.5, "CTYPE3": "RGB"}),
+    )
+    plane_fits_paths = [
+        tmp_path / f"{split_output_port.node_port_identifier}.fits"
+        for split_output_port in split_rgb.SPLIT_RGB_OUTPUTS
+    ]
+    basic_nodes_environment = BasicNodesEnvironment()
+    split_rgb.run_split_rgb_node(
+        NodeExecutionContext(
+            {split_rgb.SOURCE_IMAGE_INPUT: source_fits_path},
+            {
+                split_output_port: (plane_file_path,)
+                for split_output_port, plane_file_path in zip(
+                    split_rgb.SPLIT_RGB_OUTPUTS,
+                    plane_fits_paths,
+                    strict=True,
+                )
+            },
+            basic_nodes_environment,
             lambda: None,
         )
     )
-    for path in planes:
-        assert "CTYPE3" not in fits.getheader(path)
-    output = tmp_path / "roundtrip.fits"
-    merge_rgb.execute(
-        NodeContext(
-            dict(zip(merge_rgb.NODE.inputs, planes, strict=True)),
-            {merge_rgb.RESULT: (output,)},
-            env,
+    for plane_file_path in plane_fits_paths:
+        assert "CTYPE3" not in fits.getheader(plane_file_path)
+    round_trip_fits_path = tmp_path / "roundtrip.fits"
+    merge_rgb.run_merge_rgb_node(
+        NodeExecutionContext(
+            dict(
+                zip(
+                    merge_rgb.MERGE_RGB_NODE_DEFINITION.declared_input_ports,
+                    plane_fits_paths,
+                    strict=True,
+                )
+            ),
+            {merge_rgb.MERGED_RGB_IMAGE_OUTPUT: (round_trip_fits_path,)},
+            basic_nodes_environment,
             lambda: None,
         )
     )
-    image, header = fits.getdata(output, header=True)
-    np.testing.assert_array_equal(image, rgb)
-    assert header["CRPIX1"] == 2.5 and header["CTYPE3"] == "RGB" and header["BITPIX"] == -32
-
-
-def test_full_grid_gaussian_trials_and_formal_read_the_same_source(tmp_path, monkeypatch):
-    entry = next(item for item in register(BasicNodesBundle) if item.node is gaussian_denoise.NODE and not item.batch)
-    pixels = np.zeros((7, 9), dtype=np.float32)
-    pixels[2, 3] = 1
-    path = tmp_path / "source.fits"
-    fits.writeto(path, pixels, fits.Header({"ROWORDER": "TOP-DOWN"}))
-    identity = read_source_fingerprint(path)
-    results = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
-    for node, kind in (("1", "source"), ("2", entry.node.node_id), ("3", entry.node.node_id)):
-        root = tmp_path / node
-        root.mkdir()
-        results.attach_node_cache(1, node, root, kind)
-    _, refs = results.publish_node_references(
-        1, "1", "output", {"image": AuthorizedSourceFile(path, identity)}, {}, registered_node_type="source"
+    round_trip_pixels, round_trip_header_values = fits.getdata(
+        round_trip_fits_path, header=True
     )
-    seen = []
-    load = BasicNodesEnvironment.load
+    numpy.testing.assert_array_equal(round_trip_pixels, rgb_image_pixels)
+    assert round_trip_header_values["CRPIX1"] == 2.5
+    assert round_trip_header_values["CTYPE3"] == "RGB"
+    assert round_trip_header_values["BITPIX"] == -32
 
-    def record(self, source):
-        seen.append(source)
-        return load(self, source)
 
-    monkeypatch.setattr(BasicNodesEnvironment, "load", record)
-    expected = gaussian_denoise.process(pixels, 2.0)
-    for node, trial in (("2", True), ("2", False), ("3", True)):
-        output = run_node_operation(entry, results, 1, node, {"image": refs[0], "sigma": 2.0}, trial)
-        with results.acquire_result_path(output.execution_result_references[0], is_formal_lease=not trial) as file:
-            data, header = fits.getdata(file, header=True)
-            assert header["BITPIX"] == -32 and header["ROWORDER"] == "TOP-DOWN"
-            np.testing.assert_array_equal(data, expected)
-    assert seen == [path, path, path]
+def test_full_grid_gaussian_trials_and_formal_read_the_same_source(
+    tmp_path, monkeypatch
+):
+    """Read the same source for trial and formal Gaussian node executions."""
+    registered_node_entry = next(
+        registered_node_item
+        for registered_node_item in register_software_bundles(BASIC_NODES_BUNDLE)
+        if registered_node_item.declared_node_definition
+        is gaussian_denoise.GAUSSIAN_DENOISE_NODE_DEFINITION
+        and not registered_node_item.is_batch_variant
+    )
+    source_image_pixels = numpy.zeros((7, 9), dtype=numpy.float32)
+    source_image_pixels[2, 3] = 1
+    source_fits_path = tmp_path / "source.fits"
+    fits.writeto(
+        source_fits_path,
+        source_image_pixels,
+        fits.Header({"ROWORDER": "TOP-DOWN"}),
+    )
+    source_file_identity = read_source_fingerprint(source_fits_path)
+    node_result_store = NodeResultStore(
+        RuntimeCacheSettings(minimum_free_bytes=0)
+    )
+    for software_node_identifier, result_storage_kind in (
+        ("1", "source"),
+        (
+            "2",
+            registered_node_entry.declared_node_definition.node_type_identifier,
+        ),
+        (
+            "3",
+            registered_node_entry.declared_node_definition.node_type_identifier,
+        ),
+    ):
+        cache_root_path = tmp_path / software_node_identifier
+        cache_root_path.mkdir()
+        node_result_store.attach_node_cache(
+            1,
+            software_node_identifier,
+            cache_root_path,
+            result_storage_kind,
+        )
+    _, published_node_references = node_result_store.publish_node_references(
+        1,
+        "1",
+        "output",
+        {"image": AuthorizedSourceFile(source_fits_path, source_file_identity)},
+        {},
+        registered_node_type="source",
+    )
+    recorded_source_paths = []
+    load_working_image = BasicNodesEnvironment.load_working_image
+
+    def record_working_image_load(
+        environment_instance_reference, source_image_path
+    ):
+        """Record each source path loaded by the environment under test.
+
+        Args:
+            environment_instance_reference: BasicNodesEnvironment instance owning the call.
+            source_image_path: Source FITS path requested by the node execution.
+
+        Returns:
+            Image samples and header returned by the original environment loader.
+        """
+        recorded_source_paths.append(source_image_path)
+        return load_working_image(
+            environment_instance_reference, source_image_path
+        )
+
+    monkeypatch.setattr(
+        BasicNodesEnvironment,
+        "load_working_image",
+        record_working_image_load,
+    )
+    expected_output_pixels = gaussian_denoise.denoise_gaussian_image(
+        source_image_pixels, 2.0
+    )
+    for software_node_identifier, is_preview_trial in (
+        ("2", True),
+        ("2", False),
+        ("3", True),
+    ):
+        published_node_result = run_node_operation(
+            registered_node_entry,
+            node_result_store,
+            1,
+            software_node_identifier,
+            {"image": published_node_references[0], "sigma": 2.0},
+            is_preview_trial,
+        )
+        with node_result_store.acquire_result_path(
+            published_node_result.execution_result_references[0],
+            is_formal_lease=not is_preview_trial,
+        ) as verified_source_file:
+            stored_image_pixels, stored_header_values = fits.getdata(
+                verified_source_file, header=True
+            )
+            assert stored_header_values["BITPIX"] == -32
+            assert stored_header_values["ROWORDER"] == "TOP-DOWN"
+            numpy.testing.assert_array_equal(
+                stored_image_pixels, expected_output_pixels
+            )
+    assert recorded_source_paths == [
+        source_fits_path,
+        source_fits_path,
+        source_fits_path,
+    ]
     assert not list(tmp_path.rglob("working"))
-    np.testing.assert_array_equal(fits.getdata(path), pixels)
-    assert read_source_fingerprint(path) == identity
+    numpy.testing.assert_array_equal(
+        fits.getdata(source_fits_path), source_image_pixels
+    )
+    assert read_source_fingerprint(source_fits_path) == source_file_identity

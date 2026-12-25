@@ -162,7 +162,7 @@ async def open_mcp_application(
         assert running_application_instance.library_storage_manager.library_lifecycle_status == "ready"
         assert running_application_instance.library_storage_manager.library_instance_identifier is not None
         listener_details_snapshot = mcp_listener_instance.read_listener_details()
-        listener_endpoint_url = listener_details_snapshot.url
+        listener_endpoint_url = listener_details_snapshot.listener_service_url
         assert listener_endpoint_url is not None
         async with Client(listener_endpoint_url) as mcp_protocol_client:
             yield running_application_instance, mcp_protocol_client, listener_endpoint_url

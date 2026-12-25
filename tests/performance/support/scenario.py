@@ -11,79 +11,87 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .benchmark_metrics import memory_sampler
-from .profiler import Profiler
-from .reporting import DEFAULT_METRICS, SCHEMA_VERSION, process_io, scenario_code_identity, summarize_rows
+from .benchmark_metrics import measure_memory_usage
+from .profiler import BenchmarkInstrumentationEngine
+from .reporting import (
+    BENCHMARK_REPORT_SCHEMA_VERSION,
+    DEFAULT_BENCHMARK_METRICS,
+    calculate_row_summaries,
+    collect_scenario_code_identity,
+    read_process_io_counters,
+)
 
-_SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
+_SAFE_FILENAME_PATTERN = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 @dataclass(frozen=True, slots=True)
-class Scenario:
-    """Represent one scenario.
-    """
-    id: str
-    layer: str
-    business: str
-    title: str
-    description: str
-    owner: str
-    entry: str
-    runner: Callable[[ScenarioContext], None]
-    scales: dict[str, dict[str, Any]]
-    default_scale: str = "smoke"
-    modes: tuple[str, ...] = ("benchmark", "profile", "trace")
-    metrics: tuple[str, ...] = DEFAULT_METRICS
-    tags: tuple[str, ...] = ()
+class BenchmarkScenarioDefinition:
+    """Describe one benchmark scenario and its runnable entry point."""
+
+    benchmark_scenario_identifier: str
+    scenario_layer_name: str
+    business_domain_name: str
+    scenario_display_title: str
+    scenario_description_text: str
+    scenario_owner_name: str
+    scenario_entry_file_path: str
+    scenario_runner_callback: Callable[[BenchmarkScenarioContext], None]
+    scale_definitions_by_name: dict[str, dict[str, Any]]
+    default_scale_name: str = "smoke"
+    supported_execution_modes: tuple[str, ...] = ("benchmark", "profile", "trace")
+    reported_metric_names: tuple[str, ...] = DEFAULT_BENCHMARK_METRICS
+    search_tag_names: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
-class ScenarioContext:
-    """Represent one scenario context.
-    """
-    scenario: Scenario
-    run_id: str
-    mode: str
-    scale: str
-    runs: int
-    warmup: int
-    seed: int
-    output_dir: Path
-    command: Sequence[str]
-    code: dict[str, Any]
-    environment: dict[str, Any]
-    max_events: int = 200_000
-    scale_parameters: dict[str, Any] = field(default_factory=dict)
-    rows: list[dict[str, Any]] = field(default_factory=list)
-    trace_files: list[str] = field(default_factory=list)
-    checks: list[str] = field(default_factory=list)
+class BenchmarkScenarioContext:
+    """Carry one benchmark scenario declaration and its collected trial results."""
 
-    def new_profiler(self, new_profiler_label: str) -> Profiler | None:
-        """Create a profiler for one labelled trial when profiling is enabled.
+    benchmark_scenario_definition: BenchmarkScenarioDefinition
+    benchmark_run_identifier: str
+    execution_mode_name: str
+    selected_scale_name: str
+    formal_trial_count: int
+    warmup_trial_count: int
+    random_generation_seed: int
+    benchmark_output_directory: Path
+    command_argument_values: Sequence[str]
+    code_identity_mapping: dict[str, Any]
+    environment_metadata_mapping: dict[str, Any]
+    maximum_trace_event_count: int = 200_000
+    scale_parameter_mapping: dict[str, Any] = field(default_factory=dict)
+    measurement_row_records: list[dict[str, Any]] = field(default_factory=list)
+    trace_artifact_filenames: list[str] = field(default_factory=list)
+    validation_check_descriptions: list[str] = field(default_factory=list)
+
+    def create_labeled_profiler(
+        self, trial_label_text: str
+    ) -> BenchmarkInstrumentationEngine | None:
+        """Create a profiler for one labelled trial when instrumentation is enabled.
 
         Args:
-            new_profiler_label: Label attached to the profiler's run metadata.
+            trial_label_text: Label attached to the profiler's run metadata.
 
         Returns:
             A configured profiler for instrumented modes, or None for benchmark mode.
         """
-        if self.mode == "benchmark":
+        if self.execution_mode_name == "benchmark":
             return None
-        return Profiler(
-            init_max_events=self.max_events,
+        return BenchmarkInstrumentationEngine(
+            init_max_events=self.maximum_trace_event_count,
             run_metadata_mapping={
-                "run_id": self.run_id,
-                "scenario": self.scenario.id,
-                "mode": self.mode,
-                "scale": self.scale,
-                "label": new_profiler_label,
+                "run_id": self.benchmark_run_identifier,
+                "scenario": self.benchmark_scenario_definition.benchmark_scenario_identifier,
+                "mode": self.execution_mode_name,
+                "scale": self.selected_scale_name,
+                "label": trial_label_text,
                 "clock_domain": "monotonic_ns",
-                "seed": self.seed,
-                "code": self.code,
+                "seed": self.random_generation_seed,
+                "code": self.code_identity_mapping,
             },
         )
 
-    def trial(
+    def create_trial_context(
         self,
         declared_trial_label: str,
         benchmark_trial_record: int,
@@ -91,7 +99,7 @@ class ScenarioContext:
         is_declared_trial_warmup: bool,
         declared_trial_load: dict[str, Any],
         declared_trial_database: Any | None = None,
-    ) -> TrialContext:
+    ) -> BenchmarkTrialContext:
         """Create one trial context with its profiler and declared workload metadata.
 
         Args:
@@ -104,83 +112,97 @@ class ScenarioContext:
         Returns:
             A trial context bound to this scenario and its recorded metadata.
         """
-        return TrialContext(
-            context=self,
-            label=declared_trial_label,
-            trial=benchmark_trial_record,
-            warmup=is_declared_trial_warmup,
-            load=dict(declared_trial_load),
-            database=declared_trial_database,
-            profiler=self.new_profiler(declared_trial_label),
+        return BenchmarkTrialContext(
+            benchmark_scenario_context=self,
+            trial_label_text=declared_trial_label,
+            trial_sequence_index=benchmark_trial_record,
+            is_warmup_trial=is_declared_trial_warmup,
+            workload_parameter_mapping=dict(declared_trial_load),
+            database_transaction_manager=declared_trial_database,
+            benchmark_profiler_engine=self.create_labeled_profiler(declared_trial_label),
         )
 
-    def report(self) -> dict[str, Any]:
+    def build_scenario_report(self) -> dict[str, Any]:
         """Build the aggregate scenario report from all recorded trial rows.
 
         Returns:
             A serializable report containing validation, samples, summaries and traces.
         """
-        failures_record_value = sum(1 for measurement_row_record in self.rows if measurement_row_record.get("failed") or measurement_row_record.get("validation_passed") is False)
-        aggregate_summary_record = summarize_rows(self.rows, self.scenario.metrics)
+        failed_trial_count = sum(
+            1
+            for measurement_row_record in self.measurement_row_records
+            if measurement_row_record.get("failed")
+            or measurement_row_record.get("validation_passed") is False
+        )
+        aggregate_summary_record = calculate_row_summaries(
+            self.measurement_row_records,
+            self.benchmark_scenario_definition.reported_metric_names,
+        )
         profile_views_record: dict[str, Any] = {}
-        for measurement_row_record in self.rows:
+        for measurement_row_record in self.measurement_row_records:
             if measurement_row_record.get("warmup") or not isinstance(measurement_row_record.get("profile"), dict):
                 continue
             lookup_key_name = f"{measurement_row_record.get('label', '')}:{json.dumps(measurement_row_record.get('load', {}), sort_keys=True, ensure_ascii=False)}"
             profile_views_record.setdefault(lookup_key_name, measurement_row_record["profile"])
         return {
-            "schema_version": SCHEMA_VERSION,
-            "run_id": self.run_id,
-            "scenario": self.scenario.id,
-            "layer": self.scenario.layer,
-            "business": self.scenario.business,
-            "title": self.scenario.title,
-            "description": self.scenario.description,
-            "owner": self.scenario.owner,
-            "entry": self.scenario.entry,
-            "mode": self.mode,
-            "scale": self.scale,
-            "command": list(self.command),
-            "code": self.code,
-            "code_scoped": scenario_code_identity(self.scenario.layer),
-            "environment": self.environment,
+            "schema_version": BENCHMARK_REPORT_SCHEMA_VERSION,
+            "run_id": self.benchmark_run_identifier,
+            "scenario": self.benchmark_scenario_definition.benchmark_scenario_identifier,
+            "layer": self.benchmark_scenario_definition.scenario_layer_name,
+            "business": self.benchmark_scenario_definition.business_domain_name,
+            "title": self.benchmark_scenario_definition.scenario_display_title,
+            "description": self.benchmark_scenario_definition.scenario_description_text,
+            "owner": self.benchmark_scenario_definition.scenario_owner_name,
+            "entry": self.benchmark_scenario_definition.scenario_entry_file_path,
+            "mode": self.execution_mode_name,
+            "scale": self.selected_scale_name,
+            "command": list(self.command_argument_values),
+            "code": self.code_identity_mapping,
+            "code_scoped": collect_scenario_code_identity(
+                self.benchmark_scenario_definition.scenario_layer_name
+            ),
+            "environment": self.environment_metadata_mapping,
             "load": {
-                "scale_parameters": self.scale_parameters,
-                "seed": self.seed,
-                "cache_state": "warm-after-first-trial" if self.warmup else "cold-or-script-defined",
+                "scale_parameters": self.scale_parameter_mapping,
+                "seed": self.random_generation_seed,
+                "cache_state": "warm-after-first-trial"
+                if self.warmup_trial_count
+                else "cold-or-script-defined",
             },
             "protocol": {
-                "warmup_runs": self.warmup,
-                "rounds": self.runs,
+                "warmup_runs": self.warmup_trial_count,
+                "rounds": self.formal_trial_count,
                 "clock": "perf_counter_ns",
-                "instrumentation": self.mode != "benchmark",
-                "max_trace_events": self.max_events if self.mode == "trace" else None,
+                "instrumentation": self.execution_mode_name != "benchmark",
+                "max_trace_events": self.maximum_trace_event_count
+                if self.execution_mode_name == "trace"
+                else None,
             },
             "validation": {
-                "passed": failures_record_value == 0 and bool(self.rows),
-                "failed_samples": failures_record_value,
-                "checks": self.checks,
+                "passed": failed_trial_count == 0 and bool(self.measurement_row_records),
+                "failed_samples": failed_trial_count,
+                "checks": self.validation_check_descriptions,
             },
-            "rows": self.rows,
+            "rows": self.measurement_row_records,
             "summary": aggregate_summary_record,
             "profile_views": profile_views_record,
-            "trace_files": self.trace_files,
+            "trace_files": self.trace_artifact_filenames,
         }
 
 
 @dataclass(slots=True)
-class TrialContext:
-    """Represent one trial context.
-    """
-    context: ScenarioContext
-    label: str
-    trial: int
-    warmup: bool
-    load: dict[str, Any]
-    database: Any | None
-    profiler: Profiler | None
+class BenchmarkTrialContext:
+    """Carry one trial's inputs, profiler and result-row collection."""
 
-    def measure(
+    benchmark_scenario_context: BenchmarkScenarioContext
+    trial_label_text: str
+    trial_sequence_index: int
+    is_warmup_trial: bool
+    workload_parameter_mapping: dict[str, Any]
+    database_transaction_manager: Any | None
+    benchmark_profiler_engine: BenchmarkInstrumentationEngine | None
+
+    def measure_operation_call(
         self,
         operation_name_text_callback: Callable[[], Any],
         *,
@@ -205,27 +227,27 @@ class TrialContext:
         Returns:
             The value returned by the measured operation.
         """
-        before_io_record = process_io()
+        before_io_record = read_process_io_counters()
         wall_start_record = time.perf_counter()
         cpu_start_record = time.process_time()
         measurement_row_record = {
-            "label": self.label,
-            "trial": self.trial,
-            "warmup": self.warmup,
-            "load": dict(self.load),
+            "label": self.trial_label_text,
+            "trial": self.trial_sequence_index,
+            "warmup": self.is_warmup_trial,
+            "load": dict(self.workload_parameter_mapping),
         }
         raised_error_value: BaseException | None = None
         operation_result_record: Any = None
         try:
-            with memory_sampler() as sampled_record_value:
+            with measure_memory_usage() as sampled_memory_snapshot:
                 is_activation_state = (
-                    self.profiler.active(
-                        declared_active_database=self.database,
+                    self.benchmark_profiler_engine.activate_runtime_instrumentation(
+                        declared_active_database=self.database_transaction_manager,
                         is_declared_active_sql=is_declared_sql_record,
                         is_declared_active_futures=is_declared_futures_record,
                         is_declared_active_services=is_declared_services_record,
                     )
-                    if self.profiler is not None
+                    if self.benchmark_profiler_engine is not None
                     else nullcontext()
                 )
                 with is_activation_state:
@@ -236,10 +258,10 @@ class TrialContext:
         finally:
             wall_elapsed_seconds_record_seconds = time.perf_counter() - wall_start_record
             cpu_elapsed_seconds_record_seconds = time.process_time() - cpu_start_record
-            after_io_record = process_io()
+            after_io_record = read_process_io_counters()
             if "sampled" in locals():
-                rss_start_record = sampled_record_value["rss_start"]
-                rss_peak_record = sampled_record_value["rss_peak"]
+                rss_start_record = sampled_memory_snapshot["rss_start"]
+                rss_peak_record = sampled_memory_snapshot["rss_peak"]
             else:
                 rss_start_record = rss_peak_record = None
             measurement_row_record.update(
@@ -262,14 +284,26 @@ class TrialContext:
                 measurement_row_record.update(collected_metric_records)
             if raised_error_value is not None:
                 measurement_row_record["error"] = f"{type(raised_error_value).__name__}: {raised_error_value}"
-            if self.profiler is not None and not self.warmup:
-                measurement_row_record["profile"] = self.profiler.summary()
-                if self.context.mode == "trace" and raised_error_value is None:
-                    artifact_file_name = f"{sanitize_report_value(self.context.scenario.id)}.{sanitize_report_value(self.label)}.trace.json"
-                    if artifact_file_name not in self.context.trace_files:
-                        self.profiler.write_trace(self.context.output_dir / artifact_file_name)
-                        self.context.trace_files.append(artifact_file_name)
-            self.context.rows.append(measurement_row_record)
+            if self.benchmark_profiler_engine is not None and not self.is_warmup_trial:
+                measurement_row_record["profile"] = (
+                    self.benchmark_profiler_engine.build_profile_summary()
+                )
+                if (
+                    self.benchmark_scenario_context.execution_mode_name == "trace"
+                    and raised_error_value is None
+                ):
+                    artifact_file_name = f"{sanitize_report_value(self.benchmark_scenario_context.benchmark_scenario_definition.benchmark_scenario_identifier)}.{sanitize_report_value(self.trial_label_text)}.trace.json"
+                    if artifact_file_name not in self.benchmark_scenario_context.trace_artifact_filenames:
+                        self.benchmark_profiler_engine.save_trace_document(
+                            self.benchmark_scenario_context.benchmark_output_directory
+                            / artifact_file_name
+                        )
+                        self.benchmark_scenario_context.trace_artifact_filenames.append(
+                            artifact_file_name
+                        )
+            self.benchmark_scenario_context.measurement_row_records.append(
+                measurement_row_record
+            )
 
         if raised_error_value is None and validate_record_value_callback is not None:
             try:
@@ -280,8 +314,14 @@ class TrialContext:
                 measurement_row_record["error"] = f"{type(handled_exception_value).__name__}: {handled_exception_value}"
                 raise
             measurement_row_record["validation_passed"] = True
-            if declared_check_record and declared_check_record not in self.context.checks:
-                self.context.checks.append(declared_check_record)
+            if (
+                declared_check_record
+                and declared_check_record
+                not in self.benchmark_scenario_context.validation_check_descriptions
+            ):
+                self.benchmark_scenario_context.validation_check_descriptions.append(
+                    declared_check_record
+                )
         return operation_result_record
 
 
@@ -309,5 +349,7 @@ def sanitize_report_value(recorded_measurement_value: str) -> str:
     Returns:
         A path-safe identifier, or "scenario" when no safe characters remain.
     """
-    operation_result_record = _SAFE_NAME.sub("-", recorded_measurement_value).strip(".-")
-    return operation_result_record or "scenario"
+    sanitized_filename_fragment = _SAFE_FILENAME_PATTERN.sub(
+        "-", recorded_measurement_value
+    ).strip(".-")
+    return sanitized_filename_fragment or "scenario"

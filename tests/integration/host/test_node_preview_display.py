@@ -5,7 +5,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+import numpy
 import pytest
 from numpy.typing import NDArray
 
@@ -20,12 +20,12 @@ from astrophoto.services.nodes.preview.frames import (
 FITS_IO_MODULE = import_module("astropy.io.fits")
 WCS_TRANSFORM_CLASS = import_module("astropy.wcs").WCS
 write_fits_pixels_callback: Callable[..., None] = FITS_IO_MODULE.writeto
-read_fits_pixels_callback: Callable[..., tuple[NDArray[np.float32], Any]] = FITS_IO_MODULE.getdata
+read_fits_pixels_callback: Callable[..., tuple[NDArray[numpy.float32], Any]] = FITS_IO_MODULE.getdata
 
 
 def write_scaled_fits_file(
     fits_filesystem_path: Path,
-    stored_pixel_values: NDArray[np.int16],
+    stored_pixel_values: NDArray[numpy.int16],
     fits_header_values: Any,
     stored_scale_factor: int,
 ) -> None:
@@ -50,12 +50,12 @@ def test_working_float_conversion_preserves_signed_and_hdr_samples(
     """Decode signed scaled float samples into a working float32 FITS grid."""
     original_fits_path = tmp_path / "hdr.fits"
     working_fits_path = tmp_path / "working.fits"
-    signed_pixel_values = np.broadcast_to(np.array([-0.25, 0.5, 1.75])[:, None, None], (3, 6, 8))
+    signed_pixel_values = numpy.broadcast_to(numpy.array([-0.25, 0.5, 1.75])[:, None, None], (3, 6, 8))
     write_fits_pixels_callback(original_fits_path, signed_pixel_values)
     convert_fits_working_file(original_fits_path, working_fits_path)
     working_pixel_values, working_header_values = read_fits_pixels_callback(working_fits_path, header=True)
     assert working_header_values["BITPIX"] == -32
-    np.testing.assert_allclose(working_pixel_values, signed_pixel_values)
+    numpy.testing.assert_allclose(working_pixel_values, signed_pixel_values)
 
 
 def test_conversion_preserves_calibration_and_blank_values(
@@ -67,7 +67,7 @@ def test_conversion_preserves_calibration_and_blank_values(
     source_header_values = FITS_IO_MODULE.Header({"BLANK": -1, "BUNIT": "K"})
     write_scaled_fits_file(
         calibrated_source_path,
-        np.array([[-60, 1, -1]], dtype=np.int16),
+        numpy.array([[-60, 1, -1]], dtype=numpy.int16),
         source_header_values,
         2,
     )
@@ -75,7 +75,7 @@ def test_conversion_preserves_calibration_and_blank_values(
     converted_pixel_values, converted_header_values = read_fits_pixels_callback(converted_working_path, header=True)
     assert converted_header_values["BITPIX"] == -32 and converted_header_values["BUNIT"] == "K"
     assert not {"BZERO", "BSCALE", "BLANK"}.intersection(converted_header_values)
-    np.testing.assert_allclose(converted_pixel_values, [[-20, 102, np.nan]])
+    numpy.testing.assert_allclose(converted_pixel_values, [[-20, 102, numpy.nan]])
 
 
 def test_physical_unit_compensation_prevents_unsigned_normalization(
@@ -87,18 +87,18 @@ def test_physical_unit_compensation_prevents_unsigned_normalization(
     source_header_values = FITS_IO_MODULE.Header({"BUNIT": "K"})
     write_fits_pixels_callback(
         temperature_source_path,
-        np.array([[1, 32768]], dtype=np.uint16),
+        numpy.array([[1, 32768]], dtype=numpy.uint16),
         header=source_header_values,
     )
     convert_fits_working_file(temperature_source_path, converted_working_path)
     converted_pixel_values, converted_header_values = read_fits_pixels_callback(converted_working_path, header=True)
     assert converted_header_values["BUNIT"] == "K"
-    np.testing.assert_array_equal(converted_pixel_values, [[1, 32768]])
+    numpy.testing.assert_array_equal(converted_pixel_values, [[1, 32768]])
 
 
 def decode_pixel_frame(
     decoded_pixel_frame: PixelFrameBuffer,
-) -> NDArray[np.uint16]:
+) -> NDArray[numpy.uint16]:
     """Decode one mono or RGB pixel frame into its row-major sample grid.
 
     Args:
@@ -107,7 +107,7 @@ def decode_pixel_frame(
     Returns:
         Row-major pixel array matching the frame's channel layout.
     """
-    frame_pixel_buffer = np.frombuffer(decoded_pixel_frame.packed_pixel_bytes, dtype=np.uint16)
+    frame_pixel_buffer = numpy.frombuffer(decoded_pixel_frame.packed_pixel_bytes, dtype=numpy.uint16)
     assert frame_pixel_buffer.size == (
         decoded_pixel_frame.image_width_pixels * decoded_pixel_frame.image_height_pixels * decoded_pixel_frame.image_channel_count
     )
@@ -128,7 +128,7 @@ def test_linear_pixels_respect_scale_blank_and_row_order(tmp_path: Path, is_top_
         source_header_values["ROWORDER"] = "TOP-DOWN"
     write_scaled_fits_file(
         source_fits_path,
-        np.array([[0, 50, -1], [75, 100, 25]], dtype=np.int16),
+        numpy.array([[0, 50, -1], [75, 100, 25]], dtype=numpy.int16),
         source_header_values,
         2,
     )
@@ -145,9 +145,9 @@ def test_linear_pixels_respect_scale_blank_and_row_order(tmp_path: Path, is_top_
         rendered_pixel_frame.image_channel_count,
         has_independent_channels,
     ) == (3, 2, 1, False)
-    expected_display_pixels = np.array([[0, 32768, 0], [49151, 65535, 16384]], dtype=np.uint16)
+    expected_display_pixels = numpy.array([[0, 32768, 0], [49151, 65535, 16384]], dtype=numpy.uint16)
     displayed_pixel_array = expected_display_pixels if is_top_down else expected_display_pixels[::-1]
-    np.testing.assert_array_equal(decode_pixel_frame(rendered_pixel_frame), displayed_pixel_array)
+    numpy.testing.assert_array_equal(decode_pixel_frame(rendered_pixel_frame), displayed_pixel_array)
     assert rendered_pixel_frame.packed_pixel_bytes == displayed_pixel_array.tobytes()
 
 
@@ -166,7 +166,7 @@ def test_shared_baseline_and_channel_mismatch(
     """Reuse shared baseline curves and report mismatched baseline channels."""
     baseline_fits_path = tmp_path / "baseline.fits"
     result_fits_path = tmp_path / "result.fits"
-    mono_pixel_values = np.array([[0.1, 0.2, 0.3]], dtype=np.float32)
+    mono_pixel_values = numpy.array([[0.1, 0.2, 0.3]], dtype=numpy.float32)
     write_fits_pixels_callback(baseline_fits_path, mono_pixel_values * 2)
     write_fits_pixels_callback(result_fits_path, mono_pixel_values * 4)
     rendered_pixel_frame, has_independent_channels = render_preview_pixels(
@@ -195,7 +195,7 @@ def test_shared_baseline_and_channel_mismatch(
     assert decode_pixel_frame(shifted_display_frame)[0, 1] > expected_background_code
 
     rgb_fits_path = tmp_path / "rgb.fits"
-    rgb_pixel_values = np.stack(
+    rgb_pixel_values = numpy.stack(
         [
             mono_pixel_values,
             mono_pixel_values + 0.2,
@@ -221,11 +221,11 @@ def test_shared_baseline_and_channel_mismatch(
         separated_display_frame.image_channel_count,
     ) == (3, 1, 3)
     assert len(separated_display_frame.packed_pixel_bytes) == 18
-    np.testing.assert_array_equal(
+    numpy.testing.assert_array_equal(
         decode_pixel_frame(separated_display_frame)[0, 1],
         [expected_background_code] * 3,
     )
-    assert np.unique(decode_pixel_frame(linked_display_frame)[0, 1]).size == 3
+    assert numpy.unique(decode_pixel_frame(linked_display_frame)[0, 1]).size == 3
 
 
 @pytest.mark.parametrize(
@@ -236,9 +236,9 @@ def test_fits_conversion_preserves_cfa_values_nan_and_wcs(tmp_path: Path, source
     """Preserve CFA geometry, physical values, blank NaNs, and WCS after conversion."""
     cfa_source_path = tmp_path / "cfa.fits"
     converted_working_path = tmp_path / "preview.fits"
-    phase_pixel_values = np.arange(bayer_pattern_period**2, dtype=np.int16).reshape(bayer_pattern_period, bayer_pattern_period)
+    phase_pixel_values = numpy.arange(bayer_pattern_period**2, dtype=numpy.int16).reshape(bayer_pattern_period, bayer_pattern_period)
     phase_pixel_values[0, 0] = -1
-    raw_integer_values = np.tile(phase_pixel_values, (2, 4))
+    raw_integer_values = numpy.tile(phase_pixel_values, (2, 4))
     source_header_values = FITS_IO_MODULE.Header(
         {
             "BAYERPAT": source_bayer_pattern,
@@ -281,12 +281,12 @@ def test_fits_conversion_preserves_cfa_values_nan_and_wcs(tmp_path: Path, source
     assert converted_header_values["ROWORDER"] == "TOP-DOWN"
     assert converted_header_values["BAYERPAT"] == source_bayer_pattern
     assert not {"BSCALE", "BZERO", "BLANK"}.intersection(converted_header_values)
-    expected_converted_values = raw_integer_values.astype(np.float32) * 3 + 100
-    expected_converted_values[raw_integer_values == -1] = np.nan
-    np.testing.assert_array_equal(converted_pixel_values, expected_converted_values)
+    expected_converted_values = raw_integer_values.astype(numpy.float32) * 3 + 100
+    expected_converted_values[raw_integer_values == -1] = numpy.nan
+    numpy.testing.assert_array_equal(converted_pixel_values, expected_converted_values)
     source_world_values = WCS_TRANSFORM_CLASS(source_header_values).pixel_to_world_values(2.5, 0.5)
     converted_world_values = WCS_TRANSFORM_CLASS(converted_header_values).pixel_to_world_values(2.5, 0.5)
-    np.testing.assert_allclose(
+    numpy.testing.assert_allclose(
         converted_world_values,
         source_world_values,
         atol=1e-10,
@@ -300,21 +300,21 @@ def test_float_rgb_conversion_preserves_grid_with_nonfinite_neighbors(
     """Preserve float RGB grid values when illuminated neighbors are non-finite."""
     rgb_source_path = tmp_path / "rgb.fits"
     converted_working_path = tmp_path / "preview.fits"
-    mono_pixel_values = np.array([[0.25, np.nan], [np.inf, 0.25]], dtype=np.float32)
+    mono_pixel_values = numpy.array([[0.25, numpy.nan], [numpy.inf, 0.25]], dtype=numpy.float32)
     write_fits_pixels_callback(
         rgb_source_path,
-        np.stack(
+        numpy.stack(
             [
                 mono_pixel_values,
                 mono_pixel_values * 2,
-                np.full_like(mono_pixel_values, np.nan),
+                numpy.full_like(mono_pixel_values, numpy.nan),
             ]
         ),
     )
     convert_fits_working_file(rgb_source_path, converted_working_path)
 
     converted_rgb_values, _ = read_fits_pixels_callback(converted_working_path, header=True)
-    np.testing.assert_array_equal(converted_rgb_values[:, 0, 0], [0.25, 0.5, np.nan])
+    numpy.testing.assert_array_equal(converted_rgb_values[:, 0, 0], [0.25, 0.5, numpy.nan])
     rendered_display_frame, _ = render_preview_pixels(
         converted_working_path,
         requested_stretch_mode="none",
@@ -325,11 +325,11 @@ def test_float_rgb_conversion_preserves_grid_with_nonfinite_neighbors(
         rendered_display_frame.image_height_pixels,
         rendered_display_frame.image_channel_count,
     ) == (2, 2, 3)
-    np.testing.assert_array_equal(
+    numpy.testing.assert_array_equal(
         decode_pixel_frame(rendered_display_frame)[1, 0],
         [16384, 32768, 0],
     )
-    np.testing.assert_array_equal(
+    numpy.testing.assert_array_equal(
         decode_pixel_frame(rendered_display_frame)[0, 0],
         [0, 0, 0],
     )
@@ -372,8 +372,8 @@ def test_unsigned_display_preserves_wcs_after_conversion(
     """Show unsigned display codes and preserve WCS after working conversion."""
     unsigned_source_path = tmp_path / "unsigned.fits"
     converted_working_path = tmp_path / "preview.fits"
-    unsigned_pixel_values = np.tile(
-        np.array([0, 16384, 32768, 49152, 65535], dtype=np.uint16),
+    unsigned_pixel_values = numpy.tile(
+        numpy.array([0, 16384, 32768, 49152, 65535], dtype=numpy.uint16),
         (7, 1),
     )
     source_header_values = FITS_IO_MODULE.Header(
@@ -403,7 +403,7 @@ def test_unsigned_display_preserves_wcs_after_conversion(
         rendered_display_frame.image_height_pixels,
         rendered_display_frame.image_channel_count,
     ) == (5, 7, 1)
-    np.testing.assert_array_equal(
+    numpy.testing.assert_array_equal(
         decode_pixel_frame(rendered_display_frame)[0],
         [0, 16384, 32768, 49152, 65535],
     )
@@ -417,7 +417,7 @@ def test_unsigned_display_preserves_wcs_after_conversion(
     _, converted_header_values = read_fits_pixels_callback(converted_working_path, header=True)
     source_world_values = WCS_TRANSFORM_CLASS(source_header_values).pixel_to_world_values(3.25, 2.125)
     converted_world_values = WCS_TRANSFORM_CLASS(converted_header_values).pixel_to_world_values(3.25, 2.125)
-    np.testing.assert_allclose(
+    numpy.testing.assert_allclose(
         converted_world_values,
         source_world_values,
         atol=1e-10,

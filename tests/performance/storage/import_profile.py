@@ -58,8 +58,17 @@ def assert_import_plan_total(import_preview_plan: Any, expected_plan_total: int)
     Raises:
         AssertionError: If the plan is blocked or its total differs from the expected count.
     """
-    if not import_preview_plan.allowed or import_preview_plan.total != expected_plan_total:
-        raise AssertionError((import_preview_plan.blockers, import_preview_plan.total, expected_plan_total))
+    if (
+        not import_preview_plan.is_import_allowed
+        or import_preview_plan.total_item_count != expected_plan_total
+    ):
+        raise AssertionError(
+            (
+                import_preview_plan.import_plan_blocker_messages,
+                import_preview_plan.total_item_count,
+                expected_plan_total,
+            )
+        )
 
 
 class ImportBenchmarkProfile:

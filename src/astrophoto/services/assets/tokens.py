@@ -14,7 +14,7 @@ from ...core.constants import DELETE_CONFIRMATION_TTL_SECONDS
 from ...core.errors.catalog import ApplicationErrorCode
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.projections import AssetPageKey
-from ...schemas.assets import AssetFilters, AssetQuery, OpaqueToken
+from ...schemas.assets import AssetFilterInput, AssetPageQueryInput, OpaqueCursorTokenValue
 
 MAX_ASSET_TOKEN_LENGTH_BYTES = 4096
 
@@ -30,7 +30,7 @@ class AssetTokenManager:
     def _build_token_scope(
         self,
         token_purpose_name: str,
-        asset_query_filters: AssetFilters,
+        asset_query_filters: AssetFilterInput,
         additional_scope_coordinates: tuple[object, ...] = (),
     ) -> tuple[object, ...]:
         """Bind normalized filters, ordering, coordinates, and target identity.
@@ -44,9 +44,15 @@ class AssetTokenManager:
             Hashable token-scope components used for signing and verification.
         """
         query_field_names = (
-            AssetQuery.model_fields if isinstance(asset_query_filters, AssetFilters) else type(asset_query_filters).model_fields
+            AssetPageQueryInput.model_fields
+            if isinstance(asset_query_filters, AssetFilterInput)
+            else type(asset_query_filters).model_fields
         )
-        normalized_field_values = asset_query_filters.model_dump(mode="json", include=set(query_field_names), exclude={"after", "limit"})
+        normalized_field_values = asset_query_filters.model_dump(
+            mode="json",
+            include=set(query_field_names),
+            exclude={"after_page_cursor", "maximum_item_count"},
+        )
         for canonical_field_name, canonical_field_value in normalized_field_values.items():
             if isinstance(canonical_field_value, list):
                 normalized_field_values[canonical_field_name] = sorted(canonical_field_value)
@@ -103,8 +109,8 @@ class AssetTokenManager:
 
     def decode_list_cursor(
         self,
-        asset_list_query: AssetQuery,
-        signed_cursor_token: OpaqueToken,
+        asset_list_query: AssetPageQueryInput,
+        signed_cursor_token: OpaqueCursorTokenValue,
         token_purpose_name: str = "list",
     ) -> AssetPageKey | None:
         """Decode a signed continuation into the last returned sort key and ID.
@@ -138,11 +144,13 @@ class AssetTokenManager:
                 raise ValueError("invalid cursor")
             return AssetPageKey(sort_key_value, decoded_asset_identifier)
         except (ValueError, TypeError, json.JSONDecodeError):
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"fields": {"after": "invalid_cursor"}}
+            ) from None
 
     def encode_list_cursor(
         self,
-        asset_list_query: AssetQuery,
+        asset_list_query: AssetPageQueryInput,
         page_start_key: AssetPageKey | None,
         token_purpose_name: str = "list",
     ) -> str | None:
@@ -166,8 +174,8 @@ class AssetTokenManager:
     def decode_scoped_cursor(
         self,
         token_purpose_name: str,
-        asset_query_filters: AssetFilters,
-        signed_cursor_token: OpaqueToken | object,
+        asset_query_filters: AssetFilterInput,
+        signed_cursor_token: OpaqueCursorTokenValue | object,
         additional_scope_coordinates: tuple[object, ...] = (),
     ) -> int | None:
         """Decode a continuation bound to one object and coordinate tuple.
@@ -197,12 +205,14 @@ class AssetTokenManager:
                 raise ValueError("invalid cursor")
             return decoded_cursor_position
         except (ValueError, TypeError, json.JSONDecodeError):
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"fields": {"after": "invalid_cursor"}}
+            ) from None
 
     def encode_scoped_cursor(
         self,
         token_purpose_name: str,
-        asset_query_filters: AssetFilters,
+        asset_query_filters: AssetFilterInput,
         next_item_offset: int | None,
         additional_scope_coordinates: tuple[object, ...] = (),
     ) -> str | None:
@@ -278,4 +288,6 @@ class AssetTokenManager:
             if expiration_time_ns <= monotonic_ns():
                 raise ValueError("expired confirmation")
         except (ValueError, TypeError):
-            raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "confirmation_invalid"}) from None
+            raise AstroPhotoError(
+                ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "confirmation_invalid"}
+            ) from None

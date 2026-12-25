@@ -51,7 +51,7 @@ async def _open_library_http_context(temporary_home_path):
         yield (
             bound_application_instance,
             partial(
-                request,
+                send_http_test_request,
                 http_test_client,
                 authorized_request_headers,
             ),

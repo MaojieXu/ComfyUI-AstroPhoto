@@ -2,35 +2,37 @@
 
 from typing import Self
 
-from pydantic import MISSING, ConfigDict, model_validator
+from pydantic import MISSING, Field, model_validator
 from pydantic_core import PydanticCustomError
 
 from ...schemas.assets import (
-    AssetName,
-    AssetPatch,
-    DeleteInput,
-    FileQuery,
-    FramePatch,
-    RelationQuery,
-    SourceQuery,
+    AssetDeletionInput,
+    AssetDisplayNameValue,
+    AssetFilePageQueryInput,
+    AssetFramePatchInput,
+    AssetMetadataPatchInput,
+    AssetRelationPageQueryInput,
+    AssetSourcePageQueryInput,
 )
-from ...schemas.schema_models import InputModel, ResourceId
-from ...schemas.media import ExportInput, RepairInput
+from ...schemas.media import AssetExportRequestInput
+from ...schemas.media import AssetRepairInput as RepairRequestInput
+from ...schemas.schema_models import ProtocolInputModel, ResourceIdentifierValue
 
 
-class AssetReadTarget(InputModel):
+class AssetReadTarget(
+    ProtocolInputModel,
+    json_schema_extra={"oneOf": [{"required": ["asset_id"]}, {"required": ["name"]}]},
+):
     """Select an asset read target by either integer identifier or exact name."""
 
-    model_config = ConfigDict(json_schema_extra={"oneOf": [{"required": ["asset_id"]}, {"required": ["name"]}]})
-
-    asset_id: ResourceId | MISSING = MISSING
-    name: AssetName | MISSING = MISSING
+    target_asset_identifier: ResourceIdentifierValue | MISSING = Field(default=MISSING, alias="asset_id")
+    target_asset_name: AssetDisplayNameValue | MISSING = Field(default=MISSING, alias="name")
 
     @model_validator(mode="after")
     def validate_read_target(self) -> Self:
         """Require exactly one of asset_id or name."""
-        if (self.asset_id is MISSING) == (self.name is MISSING):
-            validation_reason_code = "target_required" if self.asset_id is MISSING else "target_exclusive"
+        if (self.target_asset_identifier is MISSING) == (self.target_asset_name is MISSING):
+            validation_reason_code = "target_required" if self.target_asset_identifier is MISSING else "target_exclusive"
             raise PydanticCustomError(
                 validation_reason_code,
                 "Provide exactly one of asset_id or name",
@@ -41,77 +43,77 @@ class AssetReadTarget(InputModel):
     @property
     def asset_target_value(self) -> int | str:
         """Return the selected asset identifier or exact name."""
-        if self.asset_id is not MISSING:
-            return self.asset_id
-        assert self.name is not MISSING
-        return self.name
+        if self.target_asset_identifier is not MISSING:
+            return self.target_asset_identifier
+        assert self.target_asset_name is not MISSING
+        return self.target_asset_name
 
 
-class AssetFilesInput(FileQuery):
+class AssetFilesInput(AssetFilePageQueryInput):
     """Request one page of files for a selected asset."""
 
-    asset_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
 
 
-class AssetIdInput(InputModel):
+class AssetIdInput(ProtocolInputModel):
     """Identify one asset by its integer identifier."""
 
-    asset_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
 
 
-class AssetFrameTarget(InputModel):
+class AssetFrameTarget(ProtocolInputModel):
     """Identify one sequence frame by asset and file identifiers."""
 
-    asset_id: ResourceId
-    file_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    managed_file_identifier: ResourceIdentifierValue = Field(alias="file_id")
 
 
-class AssetReferencesInput(RelationQuery, AssetReadTarget):
+class AssetReferencesInput(AssetRelationPageQueryInput, AssetReadTarget):
     """Request derived asset references for a declared read target."""
 
     pass
 
 
-class AssetProvenanceInput(SourceQuery, AssetReadTarget):
+class AssetProvenanceInput(AssetSourcePageQueryInput, AssetReadTarget):
     """Request direct source provenance for a declared read target."""
 
     pass
 
 
-class AssetUpdateInput(AssetPatch):
+class AssetUpdateInput(AssetMetadataPatchInput):
     """Apply a declared asset patch to one integer asset identifier."""
 
-    asset_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
 
 
-class AssetFrameInput(FramePatch):
+class AssetFrameInput(AssetFramePatchInput):
     """Apply a declared sequence-frame patch to one asset file."""
 
-    asset_id: ResourceId
-    file_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    managed_file_identifier: ResourceIdentifierValue = Field(alias="file_id")
 
 
-class AssetDeleteInput(DeleteInput):
+class AssetDeleteInput(AssetDeletionInput):
     """Delete one explicitly confirmed asset."""
 
-    asset_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
 
 
-class AssetFrameDeleteInput(DeleteInput):
+class AssetFrameDeleteInput(AssetDeletionInput):
     """Delete one explicitly confirmed sequence frame."""
 
-    asset_id: ResourceId
-    file_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    managed_file_identifier: ResourceIdentifierValue = Field(alias="file_id")
 
 
-class AssetRepairInput(RepairInput):
+class AssetFileRepairInput(RepairRequestInput):
     """Request repair of one registered asset file."""
 
-    asset_id: ResourceId
-    file_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")
+    managed_file_identifier: ResourceIdentifierValue = Field(alias="file_id")
 
 
-class AssetExportInput(ExportInput):
+class AssetExportInput(AssetExportRequestInput):
     """Request an export of one registered asset."""
 
-    asset_id: ResourceId
+    target_asset_identifier: ResourceIdentifierValue = Field(alias="asset_id")

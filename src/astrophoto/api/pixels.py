@@ -7,6 +7,8 @@ from aiohttp import web
 from ..services.media.pixels import PixelFrameBuffer
 from .router import NativeHttpResponse
 
+PIXEL_STREAM_CHUNK_BYTES = 1024 * 1024
+
 
 async def _stream_pixel_chunks(packed_pixel_bytes: bytes | memoryview) -> AsyncIterator[memoryview]:
     """Yield bounded memory views for one packed pixel payload.
@@ -18,10 +20,9 @@ async def _stream_pixel_chunks(packed_pixel_bytes: bytes | memoryview) -> AsyncI
         Read-only memory views bounded to one megabyte each.
     """
     # Bound each write so aiohttp can apply backpressure between slices.
-    pixel_chunk_bytes = 1024 * 1024
     packed_pixel_view = memoryview(packed_pixel_bytes)
-    for chunk_byte_offset in range(0, len(packed_pixel_view), pixel_chunk_bytes):
-        yield packed_pixel_view[chunk_byte_offset : chunk_byte_offset + pixel_chunk_bytes]
+    for chunk_byte_offset in range(0, len(packed_pixel_view), PIXEL_STREAM_CHUNK_BYTES):
+        yield packed_pixel_view[chunk_byte_offset : chunk_byte_offset + PIXEL_STREAM_CHUNK_BYTES]
 
 
 async def write_pixel_response(

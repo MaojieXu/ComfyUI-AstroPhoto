@@ -16,7 +16,7 @@ from tests.performance.support.reporting import git_identity
 from tests.performance.support.sources import create_fits_sources
 from tests.support.temp_roots import open_isolated_appdata_root
 
-from astrophoto.schemas.workflow import Reply
+from astrophoto.schemas.workflow import WorkflowReplyDocument
 from astrophoto.services.workflow import WorkflowClientRouterService
 
 
@@ -64,7 +64,7 @@ def _build_benchmark_workflow_browser() -> WorkflowClientRouterService:
                 "node": probe_node_field_map,
             }
         workflow_router_service.receive_workflow_reply(
-            Reply.model_validate(
+            WorkflowReplyDocument.model_validate(
                 {
                     "request_id": bridge_message_payload["request_id"],
                     "client_id": browser_client_identifier,

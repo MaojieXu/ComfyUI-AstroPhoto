@@ -479,11 +479,11 @@ class ImportTransactionAuditRunner(unittest.TestCase):
                 ),
                 encoding="utf8",
             )
-            rendered_audit_output = io.StringIO()
-            with redirect_stdout(rendered_audit_output):
+            rendered_audit_stream = io.StringIO()
+            with redirect_stdout(rendered_audit_stream):
                 command_exit_code = run_audit_command([str(trace_document_path)])
 
-        audit_report_text = rendered_audit_output.getvalue()
+        audit_report_text = rendered_audit_stream.getvalue()
         self.assertEqual(command_exit_code, 0)
         self.assertIn("WRITE 1/1: db.transaction.write", audit_report_text)
         self.assertIn("PostgreSQL writer-lock marker: observed", audit_report_text)

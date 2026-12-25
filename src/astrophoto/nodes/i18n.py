@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .declarations.locales import Text
+from .declarations.locales import LocalizedTextValue
 
 LOCALE_RESOURCE_DIRECTORY_NAMES = ("en", "zh-CN")
 
@@ -184,14 +184,14 @@ def _build_localized_value(english_field_value: Any, chinese_field_value: Any) -
         )
     if isinstance(english_field_value, list):
         return tuple(
-            Text(english_list_text, chinese_list_text)
+            LocalizedTextValue(english_list_text, chinese_list_text)
             for english_list_text, chinese_list_text in zip(
                 english_field_value,
                 chinese_field_value,
                 strict=True,
             )
         )
-    return Text(english_field_value, chinese_field_value)
+    return LocalizedTextValue(english_field_value, chinese_field_value)
 
 
 def _validate_locale_resource_schema(
@@ -239,7 +239,7 @@ def _validate_locale_resource_schema(
             raise ValueError(f"Invalid option labels at {declared_parameter_name}: {resource_filesystem_path}")
 
 
-def load_i18n(module_filesystem_path: str | Path) -> _LocalizedCatalogRecord:
+def load_localized_node_catalog(module_filesystem_path: str | Path) -> _LocalizedCatalogRecord:
     """Load bilingual title, port and parameter help resources for one module.
 
     Args:

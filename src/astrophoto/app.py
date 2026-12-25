@@ -65,7 +65,7 @@ class AstroPhotoApplication[T]:
             runtime_application_settings.effective_media_settings
         )
         self.library_storage_manager = LibraryStorageLifecycleManager(
-            runtime_application_settings.data_home,
+            runtime_application_settings.library_root_path,
             library_services_factory
             if library_services_factory is not None
             else partial(
@@ -73,10 +73,10 @@ class AstroPhotoApplication[T]:
                 application_runtime_id=application_runtime_identifier,
                 media_operation_runner=self.media_operation_runner,
                 environment_settings_service=environment_settings_service,
-                runtime_cache_settings=runtime_application_settings.runtime_system_settings.cache,
+                runtime_cache_settings=runtime_application_settings.runtime_system_settings.runtime_cache_settings,
                 is_image_demo_enabled=self.is_image_demo_enabled,
             ),
-            postgres_runtime_settings=runtime_application_settings.runtime_system_settings.postgres,
+            postgres_runtime_settings=runtime_application_settings.runtime_system_settings.runtime_postgres_settings,
             library_change_listener=partial(change_publication_callback, application_runtime_identifier)
             if change_publication_callback
             else None,
@@ -89,7 +89,7 @@ class AstroPhotoApplication[T]:
             is_trusted_local_host,
             storage_binding_request_callback=self.library_storage_manager.request_library_service_binding,
             operation_admission_callback=self.request_application_operation,
-            runtime_logging_settings=runtime_application_settings.runtime_system_settings.logging,
+            runtime_logging_settings=runtime_application_settings.runtime_system_settings.runtime_logging_settings,
         )
         self._runtime_log_handler: RuntimeLogHandler | None = None
         self._canvas_result_cache: CanvasResultCache | None = None
@@ -165,7 +165,7 @@ class AstroPhotoApplication[T]:
                 )
                 self._canvas_result_cache = active_library_services.canvas_result_cache
         try:
-            runtime_log_session = configure_runtime_logging(
+            runtime_log_handler = configure_runtime_logging(
                 self.effective_runtime_settings,
                 self.application_runtime_context.application_runtime_identifier,
             )
@@ -173,7 +173,7 @@ class AstroPhotoApplication[T]:
             write_fallback_message("stage=open_session reason=unavailable")
             return
         # RuntimeLogHandler still emits filtered stderr events if the file could not open.
-        self._runtime_log_handler = runtime_log_session
+        self._runtime_log_handler = runtime_log_handler
 
     @contextmanager
     def request_application_operation(self) -> Iterator[bool]:

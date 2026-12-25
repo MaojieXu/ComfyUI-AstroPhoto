@@ -5,17 +5,17 @@ from typing import Literal
 from pydantic import Field, field_validator
 
 from ...domain.operations import MediaOperationKind
-from ...schemas.schema_models import QueryModel
+from ...schemas.schema_models import ProtocolQueryModel
 from .asset_queries import parse_decimal_query_value
 
 
-class MediaPageQueryModel(QueryModel):
+class MediaPageQueryModel(ProtocolQueryModel):
     """Parse pagination query strings for HTTP media endpoints."""
 
-    after: str | None = None
-    limit: int = Field(default=50, ge=1, le=200)
+    after_page_cursor: str | None = Field(default=None, alias="after")
+    maximum_item_count: int = Field(default=50, ge=1, le=200, alias="limit")
 
-    @field_validator("limit", mode="before")
+    @field_validator("maximum_item_count", mode="before")
     @classmethod
     def parse_decimal_limit(cls, query_limit_value: object) -> int:
         """Parse the page-size query string as a strict ASCII decimal integer."""
@@ -25,5 +25,5 @@ class MediaPageQueryModel(QueryModel):
 class OperationListQueryModel(MediaPageQueryModel):
     """Add operation kind and view filters to HTTP pagination."""
 
-    kind: MediaOperationKind | None = None
-    view: Literal["active", "attention", "all"] = "all"
+    media_operation_kind: MediaOperationKind | None = Field(default=None, alias="kind")
+    operation_view_kind: Literal["active", "attention", "all"] = Field(default="all", alias="view")

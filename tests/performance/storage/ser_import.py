@@ -15,10 +15,10 @@ from pathlib import Path
 from threading import Event
 
 import av
-import numpy as np
+import numpy
 from sqlalchemy import select
 from tests.performance.support.postgres import BenchmarkDatabaseManager
-from tests.performance.support.runtime import InlineRunner
+from tests.performance.support.runtime import InlineMediaOperationRunner
 
 from astrophoto.core.config.system import RuntimeMediaSettings
 from astrophoto.database.models import ManagedFileRecord
@@ -54,7 +54,7 @@ def generate_benchmark_video(source_video_path: Path, benchmark_case_name: str) 
     """
     video_format_suffix, image_width_pixels, image_height_pixels, frame_count_total = BENCHMARK_VIDEO_CASES[benchmark_case_name]
     if video_format_suffix == "ser":
-        pixel_random_generator = np.random.default_rng(72)
+        pixel_random_generator = numpy.random.default_rng(72)
         with source_video_path.open("xb") as video_output_stream:
             video_output_stream.write(
                 SER_FILE_HEADER.pack(
@@ -77,7 +77,7 @@ def generate_benchmark_video(source_video_path: Path, benchmark_case_name: str) 
                         0,
                         65536,
                         (image_height_pixels, image_width_pixels),
-                        dtype=np.uint16,
+                        dtype=numpy.uint16,
                     )
                 )
         return
@@ -171,7 +171,9 @@ def run_ser_import_benchmark(
     benchmark_storage_root = benchmark_root_path / ".astrophoto"
     benchmark_storage_root.mkdir()
     managed_media_files = ManagedMediaPaths(LibraryStorageLayout(benchmark_storage_root))
-    inline_import_runner = InlineRunner(benchmark_database_manager, RuntimeMediaSettings())
+    inline_import_runner = InlineMediaOperationRunner(
+        benchmark_database_manager, RuntimeMediaSettings()
+    )
     media_runtime_service = MediaLibraryService(
         database_transaction_manager=benchmark_database_manager,
         asset_record_service=AssetLibraryService(
@@ -181,7 +183,7 @@ def run_ser_import_benchmark(
         ),
         managed_media_paths=managed_media_files,
         media_operation_runner=inline_import_runner,
-        media_runtime_settings=inline_import_runner.settings,
+        media_runtime_settings=inline_import_runner.media_runtime_settings,
         application_runtime_id="test",
     )
     import_media_request = MediaImportInput(
@@ -199,30 +201,39 @@ def run_ser_import_benchmark(
             benchmark_start_seconds = time.perf_counter()
             with video_import_profile.measure_span_duration("preview"):
                 import_preview_plan = build_import_preview(media_runtime_service, import_media_request)
-                assert import_preview_plan.allowed and import_preview_plan.items[0].action == "to_ser", import_preview_plan.blockers
+                assert (
+                    import_preview_plan.is_import_allowed
+                    and import_preview_plan.import_plan_item_records[0].planned_action_kind == "to_ser"
+                ), import_preview_plan.import_plan_blocker_messages
             with video_import_profile.measure_span_duration("submit"):
                 submitted_operation_id = commit_import_plan(
                     media_runtime_service,
-                    import_preview_plan.preview_id,
+                    import_preview_plan.import_preview_identifier,
                     "benchmark",
-                ).operation_id
+                ).media_operation_identifier
             with video_import_profile.measure_span_duration("execute"):
-                inline_import_runner.jobs[submitted_operation_id](MediaOperationControlState(Event(), Event()))
+                inline_import_runner.queued_media_operations[submitted_operation_id](
+                    MediaOperationControlState(Event(), Event())
+                )
             with video_import_profile.measure_span_duration("receipt"):
                 imported_receipt_record = read_import_receipt(media_runtime_service, submitted_operation_id)
-                assert imported_receipt_record.status == "completed" and imported_receipt_record.created_count == 1, repr(
-                    imported_receipt_record
-                )[:500]
+                assert (
+                    imported_receipt_record.operation_status_kind == "completed"
+                    and imported_receipt_record.created_asset_count == 1
+                ), repr(imported_receipt_record)[:500]
                 created_asset_detail = media_runtime_service.asset_record_service.read_asset_detail(
-                    imported_receipt_record.created[0].asset_id
+                    imported_receipt_record.created_unit_results[0].created_asset_identifier
                 )
-                assert created_asset_detail.file_count == 1 and created_asset_detail.media_type == "video"
+                assert (
+                    created_asset_detail.asset_file_count == 1
+                    and created_asset_detail.asset_media_type == "video"
+                )
             elapsed_benchmark_seconds = time.perf_counter() - benchmark_start_seconds
             elapsed_cpu_seconds = time.process_time() - initial_cpu_seconds
         with benchmark_database_manager.open_read_session() as database_read_session:
             managed_file_record = database_read_session.scalars(select(ManagedFileRecord)).one()
             published_video_path = (
-                managed_media_files.resolve_asset_directory("video", created_asset_detail.name)
+                managed_media_files.resolve_asset_directory("video", created_asset_detail.asset_display_name)
                 / managed_file_record.managed_file_stored_filename
             )
             verify_imported_video(
@@ -279,7 +290,7 @@ def run_ser_import_cli() -> None:
             cpu=platform.processor(),
             python=platform.python_version(),
             av=av.__version__,
-            numpy=np.__version__,
+            numpy=numpy.__version__,
             cases=BENCHMARK_VIDEO_CASES,
             runs=parsed_cli_arguments.runs,
             rows=[],

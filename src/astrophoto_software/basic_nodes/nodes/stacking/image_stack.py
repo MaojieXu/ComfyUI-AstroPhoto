@@ -3,104 +3,186 @@
 from math import isfinite
 from typing import cast
 
-import numpy as np
+import numpy
 
 from astrophoto.nodes import (
-    Input,
-    NodeContext,
-    NodeDefinition,
-    Output,
-    Parameter,
-    Preview,
-    Select,
-    Slider,
-    load_i18n,
+    ChoiceSelectControl,
+    HostNodeDefinition,
+    NodeExecutionContext,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    SliderControlComponent,
+    load_localized_node_catalog,
 )
 
-from ...environment import Pixels
-from .sections import integrate
+from ...environment import Float32ImageArray
+from .sections import calculate_fits_sequence_stack
 
-node_locale_catalog = load_i18n(__file__)
+node_locale_catalog = load_localized_node_catalog(__file__)
 
-FRAMES = Input.sequence("frames", label=node_locale_catalog.inputs.frames)
-RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
+SOURCE_FRAMES_INPUT = NodeInputPort.create_sequence_input(
+    "frames", port_display_label=node_locale_catalog.inputs.frames
+)
+STACKED_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
+    "result", port_display_label=node_locale_catalog.outputs.result
+)
 
-METHOD = Parameter.choice(
+STACKING_METHOD_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "method",
     localized_help_record=node_locale_catalog.parameters.method,
-    default="sigma_clipped_mean",
-    options=("mean", "median", "sigma_clipped_mean"),
+    default_parameter_value="sigma_clipped_mean",
+    choice_option_values=("mean", "median", "sigma_clipped_mean"),
 )
-SIGMA = Parameter.float(
+SIGMA_CLIPPING_THRESHOLD_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "sigma",
     localized_help_record=node_locale_catalog.parameters.sigma,
-    default=3.0,
-    min=0.5,
-    max=10.0,
-    step=0.1,
+    default_parameter_value=3.0,
+    minimum_allowed_value=0.5,
+    maximum_allowed_value=10.0,
+    parameter_step_increment=0.1,
 )
 
-VIEW = Preview(FRAMES, RESULT, default=RESULT)
-_SIGMA_ITERATIONS = 5
+IMAGE_STACK_NODE_PREVIEW_COMPONENT = NodePreviewComponent(
+    SOURCE_FRAMES_INPUT,
+    STACKED_IMAGE_OUTPUT,
+    default_preview_port=STACKED_IMAGE_OUTPUT,
+)
+_SIGMA_CLIPPING_ITERATION_COUNT = 5
 
 
-def combine(
-    block: np.ndarray,
-    method: str = "sigma_clipped_mean",
-    sigma: float = 3.0,
-) -> Pixels:
-    if method not in METHOD.options:
-        raise ValueError(f"Unsupported Image Stack method: {method}")
-    valid = np.isfinite(block)
+def calculate_stack_combination(
+    source_block_pixels: numpy.ndarray,
+    stacking_method_name: str = "sigma_clipped_mean",
+    sigma_clipping_threshold: float = 3.0,
+) -> Float32ImageArray:
+    """Combine one shape-compatible block of frame samples.
 
-    if method == "mean":
-        count = valid.sum(axis=0)
-        total = np.where(valid, block, 0.0).sum(axis=0, dtype=np.float64)
-        result = np.full(total.shape, np.nan, dtype=np.float64)
-        np.divide(total, count, out=result, where=count > 0)
-    elif method == "median":
-        result = np.ma.median(np.ma.masked_invalid(block), axis=0).filled(np.nan)
+    Args:
+        source_block_pixels: Frame block with frame axis first.
+        stacking_method_name: Mean, median, or sigma-clipped mean.
+        sigma_clipping_threshold: Positive standard-deviation clipping threshold.
+
+    Returns:
+        Float32 combined image samples with invalid pixels preserved as NaN.
+
+    Raises:
+        ValueError: The method is unsupported or the sigma threshold is invalid.
+    """
+    if stacking_method_name not in STACKING_METHOD_PARAMETER.choice_option_values:
+        raise ValueError(
+            f"Unsupported Image Stack method: {stacking_method_name}"
+        )
+    is_sample_finite = numpy.isfinite(source_block_pixels)
+
+    if stacking_method_name == "mean":
+        valid_sample_count = is_sample_finite.sum(axis=0)
+        finite_sample_sum = numpy.where(
+            is_sample_finite, source_block_pixels, 0.0
+        ).sum(axis=0, dtype=numpy.float64)
+        combined_image_pixels = numpy.full(
+            finite_sample_sum.shape, numpy.nan, dtype=numpy.float64
+        )
+        numpy.divide(
+            finite_sample_sum,
+            valid_sample_count,
+            out=combined_image_pixels,
+            where=valid_sample_count > 0,
+        )
+    elif stacking_method_name == "median":
+        combined_image_pixels = numpy.ma.median(
+            numpy.ma.masked_invalid(source_block_pixels), axis=0
+        ).filled(numpy.nan)
     else:
-        if not isfinite(sigma) or sigma <= 0.0:
+        if (
+            not isfinite(sigma_clipping_threshold)
+            or sigma_clipping_threshold <= 0.0
+        ):
             raise ValueError("Image Stack sigma must be finite and positive")
         from astropy.stats import SigmaClip
 
-        clip = SigmaClip(
-            sigma=sigma,
-            maxiters=_SIGMA_ITERATIONS,
+        sigma_clip_estimator = SigmaClip(
+            sigma=sigma_clipping_threshold,
+            maxiters=_SIGMA_CLIPPING_ITERATION_COUNT,
             cenfunc="median",
             stdfunc="mad_std",
         )
-        data = cast(
-            np.ma.MaskedArray,
-            clip(np.ma.array(np.where(valid, block, 0.0), mask=~valid), axis=0),
+        clipped_sample_array = cast(
+            numpy.ma.MaskedArray,
+            sigma_clip_estimator(
+                numpy.ma.array(
+                    numpy.where(is_sample_finite, source_block_pixels, 0.0),
+                    mask=~is_sample_finite,
+                ),
+                axis=0,
+            ),
         )
-        result = data.mean(axis=0).filled(np.nan)
+        combined_image_pixels = clipped_sample_array.mean(axis=0).filled(
+            numpy.nan
+        )
 
-    return np.asarray(result, dtype=np.float32)
-
-
-def execute(ctx: NodeContext) -> None:
-    def combine_block(block: np.ndarray) -> Pixels:
-        return combine(block, ctx[METHOD], ctx[SIGMA])
-
-    result, header = integrate(ctx[FRAMES], ctx.checkpoint, combine_block)
-    ctx.checkpoint()
-    ctx.env.save(result, header, ctx.output_path(RESULT))
+    return numpy.asarray(combined_image_pixels, dtype=numpy.float32)
 
 
-NODE = NodeDefinition(
-    node_id="AstroPhotoImageStack",
-    title=node_locale_catalog.title,
-    category=node_locale_catalog.category,
-    description=node_locale_catalog.description,
-    inputs=(FRAMES,),
-    outputs=(RESULT,),
-    parameters=(METHOD, SIGMA),
-    components=(
-        Select(METHOD, segmented=True),
-        Slider(SIGMA, visible_when=(METHOD, ("sigma_clipped_mean",))),
-        VIEW,
+def run_image_stack_node(node_execution_context: NodeExecutionContext) -> None:
+    """Run sequence stacking and publish the generated image.
+
+    Args:
+        node_execution_context: Active node execution context with resolved inputs and outputs.
+    """
+
+    def calculate_image_stack_block(
+        source_stack_block: numpy.ndarray,
+    ) -> Float32ImageArray:
+        """Combine one loaded frame block with the selected node parameters.
+
+        Args:
+            source_stack_block: Frame block prepared by the section integrator.
+
+        Returns:
+            Float32 image samples combined for that section.
+        """
+        return calculate_stack_combination(
+            source_stack_block,
+            node_execution_context[STACKING_METHOD_PARAMETER],
+            node_execution_context[SIGMA_CLIPPING_THRESHOLD_PARAMETER],
+        )
+
+    stacked_image_pixels, source_fits_header = calculate_fits_sequence_stack(
+        node_execution_context[SOURCE_FRAMES_INPUT],
+        node_execution_context.execution_checkpoint_callback,
+        calculate_image_stack_block,
+    )
+    node_execution_context.execution_checkpoint_callback()
+    node_execution_context.software_environment_context.save_float32_result(
+        stacked_image_pixels,
+        source_fits_header,
+        node_execution_context.get_output_path(STACKED_IMAGE_OUTPUT),
+    )
+
+
+IMAGE_STACK_NODE_DEFINITION = HostNodeDefinition(
+    node_type_identifier="AstroPhotoImageStack",
+    display_title_text=node_locale_catalog.title,
+    category_label_text=node_locale_catalog.category,
+    display_description_text=node_locale_catalog.description,
+    declared_input_ports=(SOURCE_FRAMES_INPUT,),
+    declared_output_ports=(STACKED_IMAGE_OUTPUT,),
+    declared_parameter_descriptors=(
+        STACKING_METHOD_PARAMETER,
+        SIGMA_CLIPPING_THRESHOLD_PARAMETER,
     ),
-    backend=execute,
+    declared_component_descriptors=(
+        ChoiceSelectControl(STACKING_METHOD_PARAMETER, is_segmented_selection=True),
+        SliderControlComponent(
+            SIGMA_CLIPPING_THRESHOLD_PARAMETER,
+            control_visibility_condition=(
+                STACKING_METHOD_PARAMETER,
+                ("sigma_clipped_mean",),
+            ),
+        ),
+        IMAGE_STACK_NODE_PREVIEW_COMPONENT,
+    ),
+    execution_backend_callback=run_image_stack_node,
 )

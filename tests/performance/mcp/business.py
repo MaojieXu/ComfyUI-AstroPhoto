@@ -8,13 +8,25 @@ from contextlib import nullcontext
 from fastmcp import Client
 from tests.performance.database.business import create_asset_library_fixture
 from tests.performance.support.async_bridge import BenchmarkEventLoopRunner
-from tests.performance.support.equipment import build_scenarios, seed_equipment
+from tests.performance.support.equipment import (
+    build_equipment_query_scenarios,
+    create_benchmark_equipment_profiles,
+)
 from tests.performance.support.protocol import calculate_public_projection_fingerprint, run_mcp_application
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 from tests.support.temp_roots import open_isolated_appdata_root
 
 from astrophoto.mcp.operations.assets import AssetSearchPage, CompactAssetRecord
-from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery, RelationQuery, SourceQuery
+from astrophoto.schemas.assets import (
+    AssetFilePageQueryInput,
+    AssetPageQueryInput,
+    AssetRelationPageQueryInput,
+    AssetSourcePageQueryInput,
+    AssetStatisticsQueryInput,
+)
 from astrophoto.schemas.equipment import EquipmentListInput
 
 
@@ -27,9 +39,11 @@ def _build_trial_profiler_span(benchmark_trial_context):
     Returns:
         A profiler span context or a no-op context.
     """
-    if benchmark_trial_context.profiler is None:
+    if benchmark_trial_context.benchmark_profiler_engine is None:
         return nullcontext()
-    return benchmark_trial_context.profiler.span("scenario.total", declared_span_category="scenario")
+    return benchmark_trial_context.benchmark_profiler_engine.record_profile_span(
+        "scenario.total", declared_span_category="scenario"
+    )
 
 
 def _calculate_mcp_result_bytes(mcp_tool_result) -> int:
@@ -162,29 +176,33 @@ def _project_compact_asset_search(asset_summary_page):
         Public compact search page carrying every declared item field.
     """
     return AssetSearchPage(
-        items=[
+        asset_search_items=[
             CompactAssetRecord(
-                id=asset_summary_item.id,
-                name=asset_summary_item.name,
-                media_type=asset_summary_item.media_type,
-                file_count=asset_summary_item.file_count,
-                row_version=asset_summary_item.row_version,
-                match=asset_summary_item.match,
+                asset_record_identifier=asset_summary_item.asset_record_identifier,
+                asset_display_name=asset_summary_item.asset_display_name,
+                asset_media_type=asset_summary_item.asset_media_type,
+                asset_file_count=asset_summary_item.asset_file_count,
+                asset_row_version=asset_summary_item.asset_row_version,
+                asset_search_match=asset_summary_item.file_match_record,
             )
-            for asset_summary_item in asset_summary_page.items
+            for asset_summary_item in asset_summary_page.page_item_records
         ],
-        total=asset_summary_page.total,
-        next_cursor=asset_summary_page.next_cursor,
+        matched_asset_count=asset_summary_page.total_item_count,
+        next_page_cursor=asset_summary_page.next_page_cursor,
     )
 
 
-def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> None:
+def measure_mcp_equipment_list(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure MCP discovery, connection and equipment projections over real HTTP.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and results.
     """
-    equipment_seed_row_count = int(benchmark_scenario_context.scale_parameters["rows"])
+    equipment_seed_row_count = int(
+        benchmark_scenario_context.scale_parameter_mapping["rows"]
+    )
     with open_isolated_appdata_root() as application_work_path:
         benchmark_temporary_root_path = application_work_path / "data"
         asyncio_event_bridge = BenchmarkEventLoopRunner()
@@ -200,22 +218,30 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                 with running_application_instance.library_storage_manager.acquire_library_service_binding() as setup_service_binding:
                     equipment_profile_service = setup_service_binding.active_library_services.equipment_device_service
                     database_transaction_manager = equipment_profile_service.database_transaction_manager
-                    seed_equipment(database_transaction_manager, equipment_seed_row_count)
-                    equipment_query_scenarios = build_scenarios(equipment_profile_service, 50)
-                    first_equipment_profile = equipment_profile_service.list_equipment_profiles(EquipmentListInput(limit=1)).items[0]
+                    create_benchmark_equipment_profiles(database_transaction_manager, equipment_seed_row_count)
+                    equipment_query_scenarios = build_equipment_query_scenarios(equipment_profile_service, 50)
+                    first_equipment_profile = equipment_profile_service.list_equipment_profiles(
+                        EquipmentListInput(limit=1)
+                    ).page_item_records[0]
                     scenario_fingerprints_by_name = {}
                     for equipment_query_scenario in equipment_query_scenarios:
-                        equipment_list_query = EquipmentListInput.model_validate(equipment_query_scenario.params)
+                        equipment_list_query = EquipmentListInput.model_validate(
+                            equipment_query_scenario.query_parameter_mapping
+                        )
                         expected_service_page = equipment_profile_service.list_equipment_profiles(equipment_list_query)
-                        scenario_fingerprints_by_name[equipment_query_scenario.name] = calculate_public_projection_fingerprint(
+                        scenario_fingerprints_by_name[equipment_query_scenario.query_case_name] = calculate_public_projection_fingerprint(
                             expected_service_page,
                             should_mask_protocol_references=True,
                         )
                     id_detail_fingerprint = calculate_public_projection_fingerprint(
-                        equipment_profile_service.get_equipment_profile(first_equipment_profile.id)
+                        equipment_profile_service.get_equipment_profile(
+                            first_equipment_profile.equipment_profile_identifier
+                        )
                     )
                     name_detail_fingerprint = calculate_public_projection_fingerprint(
-                        equipment_profile_service.get_equipment_profile(first_equipment_profile.name)
+                        equipment_profile_service.get_equipment_profile(
+                            first_equipment_profile.profile_display_name
+                        )
                     )
                 mcp_last_page_cursor = asyncio_event_bridge.run_coroutine_to_completion(_resolve_mcp_last_page_cursor(mcp_protocol_client, 50))
 
@@ -229,11 +255,15 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                     discovery_tool_name,
                     discovery_operation_arguments,
                 ) in discovery_protocol_cases:
-                    for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                        benchmark_trial_context = benchmark_scenario_context.trial(
+                    for benchmark_trial_index in range(
+                        benchmark_scenario_context.warmup_trial_count
+                        + benchmark_scenario_context.formal_trial_count
+                    ):
+                        benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                             f"mcp-{discovery_case_label}",
                             benchmark_trial_index,
-                            is_declared_trial_warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
+                            is_declared_trial_warmup=benchmark_trial_index
+                            < benchmark_scenario_context.warmup_trial_count,
                             declared_trial_load={"rows": equipment_seed_row_count, "kind": "discovery"},
                             declared_trial_database=database_transaction_manager,
                         )
@@ -279,18 +309,22 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                             """
                             _assert_discovery_payload(mcp_tool_result, discovery_tool_name)
 
-                        benchmark_trial_context.measure(
+                        benchmark_trial_context.measure_operation_call(
                             measure_discovery_protocol_call,
                             validate_record_value_callback=validate_discovery_protocol_result,
                             declared_check_record=f"{discovery_tool_name}: public MCP discovery returns valid content",
                             collected_metric_records=discovery_metric_values,
                         )
 
-                for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                    connect_trial_context = benchmark_scenario_context.trial(
+                for benchmark_trial_index in range(
+                    benchmark_scenario_context.warmup_trial_count
+                    + benchmark_scenario_context.formal_trial_count
+                ):
+                    connect_trial_context = benchmark_scenario_context.create_trial_context(
                         "mcp-connect-guide",
                         benchmark_trial_index,
-                        is_declared_trial_warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
+                        is_declared_trial_warmup=benchmark_trial_index
+                        < benchmark_scenario_context.warmup_trial_count,
                         declared_trial_load={"rows": equipment_seed_row_count, "kind": "connect"},
                         declared_trial_database=database_transaction_manager,
                     )
@@ -331,7 +365,7 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                         """
                         _assert_discovery_payload(mcp_tool_result, "usage_guide")
 
-                    connect_trial_context.measure(
+                    connect_trial_context.measure_operation_call(
                         measure_connection_guide_call,
                         validate_record_value_callback=validate_guide_protocol_result,
                         declared_check_record="first MCP connection and guide are valid",
@@ -339,20 +373,26 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                     )
 
                 for equipment_query_scenario in equipment_query_scenarios:
-                    equipment_query_parameters = equipment_query_scenario.params
+                    equipment_query_parameters = equipment_query_scenario.query_parameter_mapping
                     equipment_list_query = EquipmentListInput.model_validate(equipment_query_parameters)
-                    expected_projection_fingerprint = scenario_fingerprints_by_name[equipment_query_scenario.name]
-                    for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                        is_warmup_trial = benchmark_trial_index < benchmark_scenario_context.warmup
+                    expected_projection_fingerprint = scenario_fingerprints_by_name[equipment_query_scenario.query_case_name]
+                    for benchmark_trial_index in range(
+                        benchmark_scenario_context.warmup_trial_count
+                        + benchmark_scenario_context.formal_trial_count
+                    ):
+                        is_warmup_trial = (
+                            benchmark_trial_index
+                            < benchmark_scenario_context.warmup_trial_count
+                        )
                         protocol_execution_order = ("direct", "mcp") if benchmark_trial_index % 2 == 0 else ("mcp", "direct")
                         for protocol_path_name in protocol_execution_order:
-                            benchmark_trial_context = benchmark_scenario_context.trial(
-                                f"{equipment_query_scenario.name}-{protocol_path_name}",
+                            benchmark_trial_context = benchmark_scenario_context.create_trial_context(
+                                f"{equipment_query_scenario.query_case_name}-{protocol_path_name}",
                                 benchmark_trial_index,
                                 is_declared_trial_warmup=is_warmup_trial,
                                 declared_trial_load={
                                     "rows": equipment_seed_row_count,
-                                    "scenario": equipment_query_scenario.name,
+                                    "scenario": equipment_query_scenario.query_case_name,
                                     "path": protocol_path_name,
                                 },
                                 declared_trial_database=database_transaction_manager,
@@ -361,7 +401,7 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                             if protocol_path_name == "mcp":
                                 mcp_query_parameters = (
                                     {**equipment_query_parameters, "after": mcp_last_page_cursor}
-                                    if equipment_query_scenario.name == "last_page"
+                                    if equipment_query_scenario.query_case_name == "last_page"
                                     else equipment_query_parameters
                                 )
 
@@ -433,22 +473,22 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                                     should_mask_protocol_references=True,
                                 )
 
-                            benchmark_trial_context.measure(
+                            benchmark_trial_context.measure_operation_call(
                                 measured_operation_action,
                                 validate_record_value_callback=validate_equipment_projection,
-                                declared_check_record=f"{equipment_query_scenario.name}: MCP call_tool matches direct projection",
+                                declared_check_record=f"{equipment_query_scenario.query_case_name}: MCP call_tool matches direct projection",
                                 collected_metric_records=measured_metric_values,
                             )
 
                 equipment_get_cases = (
                     (
                         "equipment-get-id",
-                        {"id": first_equipment_profile.id},
+                        {"id": first_equipment_profile.equipment_profile_identifier},
                         id_detail_fingerprint,
                     ),
                     (
                         "equipment-get-name",
-                        {"name": first_equipment_profile.name},
+                        {"name": first_equipment_profile.profile_display_name},
                         name_detail_fingerprint,
                     ),
                 )
@@ -457,11 +497,15 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                     get_operation_arguments,
                     expected_get_fingerprint,
                 ) in equipment_get_cases:
-                    for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                        get_trial_context = benchmark_scenario_context.trial(
+                    for benchmark_trial_index in range(
+                        benchmark_scenario_context.warmup_trial_count
+                        + benchmark_scenario_context.formal_trial_count
+                    ):
+                        get_trial_context = benchmark_scenario_context.create_trial_context(
                             f"mcp-{get_case_label}",
                             benchmark_trial_index,
-                            is_declared_trial_warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
+                            is_declared_trial_warmup=benchmark_trial_index
+                            < benchmark_scenario_context.warmup_trial_count,
                             declared_trial_load={"rows": equipment_seed_row_count, "kind": "detail"},
                             declared_trial_database=database_transaction_manager,
                         )
@@ -509,7 +553,7 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
                                 should_mask_protocol_references=False,
                             )
 
-                        get_trial_context.measure(
+                        get_trial_context.measure_operation_call(
                             measure_equipment_get_request,
                             validate_record_value_callback=validate_equipment_get_projection,
                             declared_check_record=f"{get_case_label}: MCP detail matches direct target projection",
@@ -519,13 +563,17 @@ def measure_mcp_equipment_list(benchmark_scenario_context: ScenarioContext) -> N
             asyncio_event_bridge.close_event_loop()
 
 
-def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> None:
+def measure_mcp_asset_library(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure MCP asset-library projections against direct Service baselines.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and results.
     """
-    asset_seed_row_count = int(benchmark_scenario_context.scale_parameters["rows"])
+    asset_seed_row_count = int(
+        benchmark_scenario_context.scale_parameter_mapping["rows"]
+    )
     with open_isolated_appdata_root() as application_work_path:
         benchmark_temporary_root_path = application_work_path / "data"
         asyncio_event_bridge = BenchmarkEventLoopRunner()
@@ -560,7 +608,7 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                         Public compact asset search page.
                     """
                     return _project_compact_asset_search(
-                        library_service_registry.asset_record_service.list_asset_summaries(AssetQuery(limit=10, q="北京"))
+                        library_service_registry.asset_record_service.list_asset_summaries(AssetPageQueryInput(limit=10, q="北京"))
                     )
 
                 def list_sequence_summary_page(library_service_registry):
@@ -572,7 +620,7 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                     Returns:
                         Complete service asset page for sequence assets.
                     """
-                    return library_service_registry.asset_record_service.list_asset_summaries(AssetQuery(limit=50, media_type=["sequence"]))
+                    return library_service_registry.asset_record_service.list_asset_summaries(AssetPageQueryInput(limit=50, media_type=["sequence"]))
 
                 def read_primary_asset_detail(library_service_registry):
                     """Read the primary asset detail from one service registry.
@@ -583,7 +631,9 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                     Returns:
                         Complete service detail for the primary asset.
                     """
-                    return library_service_registry.asset_record_service.read_asset_detail(first_asset_record.id)
+                    return library_service_registry.asset_record_service.read_asset_detail(
+                        first_asset_record.asset_record_identifier
+                    )
 
                 def read_sequence_asset_files(library_service_registry):
                     """Read the first sequence file page from one service registry.
@@ -595,8 +645,10 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                         Complete service file page for the first sequence.
                     """
                     return library_service_registry.asset_record_service.read_asset_file_page(
-                        first_sequence_record.id,
-                        FileQuery(expected_version=first_sequence_record.row_version, limit=50),
+                        first_sequence_record.asset_record_identifier,
+                        AssetFilePageQueryInput(
+                            expected_version=first_sequence_record.asset_row_version, limit=50
+                        ),
                     )
 
                 def report_filter_asset_statistics(library_service_registry):
@@ -608,7 +660,7 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                     Returns:
                         Complete service statistics result grouped by filter.
                     """
-                    return library_service_registry.asset_record_service.report_asset_statistics(AssetStatisticsQuery(group_by="filter"))
+                    return library_service_registry.asset_record_service.report_asset_statistics(AssetStatisticsQueryInput(group_by="filter"))
 
                 def read_result_asset_provenance(library_service_registry):
                     """Read ordered provenance from one service registry.
@@ -621,7 +673,7 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                     """
                     return library_service_registry.asset_record_service.read_asset_provenance(
                         result_asset_identifier,
-                        SourceQuery(limit=50),
+                        AssetSourcePageQueryInput(limit=50),
                     )
 
                 def read_primary_asset_references(library_service_registry):
@@ -634,8 +686,8 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                         Complete service reference page for the primary asset.
                     """
                     return library_service_registry.asset_record_service.read_asset_reference_page(
-                        first_asset_record.id,
-                        RelationQuery(relation="derived_result", limit=50),
+                        first_asset_record.asset_record_identifier,
+                        AssetRelationPageQueryInput(relation="derived_result", limit=50),
                     )
 
                 mcp_asset_cases = (
@@ -655,15 +707,15 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                         "asset-get",
                         read_primary_asset_detail,
                         "asset_get",
-                        {"asset_id": first_asset_record.id},
+                        {"asset_id": first_asset_record.asset_record_identifier},
                     ),
                     (
                         "asset-files",
                         read_sequence_asset_files,
                         "asset_files",
                         {
-                            "asset_id": first_sequence_record.id,
-                            "expected_version": first_sequence_record.row_version,
+                            "asset_id": first_sequence_record.asset_record_identifier,
+                            "expected_version": first_sequence_record.asset_row_version,
                             "limit": 50,
                         },
                     ),
@@ -684,7 +736,7 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                         read_primary_asset_references,
                         "asset_references",
                         {
-                            "asset_id": first_asset_record.id,
+                            "asset_id": first_asset_record.asset_record_identifier,
                             "relation": "derived_result",
                             "limit": 50,
                         },
@@ -702,11 +754,17 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                         expected_service_result,
                         should_mask_protocol_references=True,
                     )
-                    for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                        is_warmup_trial = benchmark_trial_index < benchmark_scenario_context.warmup
+                    for benchmark_trial_index in range(
+                        benchmark_scenario_context.warmup_trial_count
+                        + benchmark_scenario_context.formal_trial_count
+                    ):
+                        is_warmup_trial = (
+                            benchmark_trial_index
+                            < benchmark_scenario_context.warmup_trial_count
+                        )
                         protocol_execution_order = ("direct", "mcp") if benchmark_trial_index % 2 == 0 else ("mcp", "direct")
                         for protocol_path_name in protocol_execution_order:
-                            benchmark_trial_context = benchmark_scenario_context.trial(
+                            benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                                 f"{asset_case_label}-{protocol_path_name}",
                                 benchmark_trial_index,
                                 is_declared_trial_warmup=is_warmup_trial,
@@ -788,7 +846,7 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
                                     should_mask_protocol_references=True,
                                 )
 
-                            benchmark_trial_context.measure(
+                            benchmark_trial_context.measure_operation_call(
                                 measured_operation_action,
                                 validate_record_value_callback=validate_library_projection,
                                 declared_check_record=f"{asset_case_label}: MCP projection matches direct Service",
@@ -799,36 +857,36 @@ def measure_mcp_asset_library(benchmark_scenario_context: ScenarioContext) -> No
 
 
 MCP_BUSINESS_SCENARIOS = (
-    Scenario(
-        id="mcp.equipment_list",
-        layer="mcp",
-        business="equipment",
-        title="MCP connection, discovery and equipment calls",
-        description="First connection/guide, category discovery, call_tool equipment list/detail and direct Service comparison.",
-        owner="tests/performance/mcp",
-        entry="tests/performance/mcp/business.py",
-        runner=measure_mcp_equipment_list,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="mcp.equipment_list",
+        scenario_layer_name="mcp",
+        business_domain_name="equipment",
+        scenario_display_title="MCP connection, discovery and equipment calls",
+        scenario_description_text="First connection/guide, category discovery, call_tool equipment list/detail and direct Service comparison.",
+        scenario_owner_name="tests/performance/mcp",
+        scenario_entry_file_path="tests/performance/mcp/business.py",
+        scenario_runner_callback=measure_mcp_equipment_list,
+        scale_definitions_by_name={
             "smoke": {"rows": 100},
             "standard": {"rows": 1000},
             "large": {"rows": 10000},
         },
-        tags=("mcp", "equipment", "discovery", "schema"),
+        search_tag_names=("mcp", "equipment", "discovery", "schema"),
     ),
-    Scenario(
-        id="mcp.asset_library",
-        layer="mcp",
-        business="asset_library",
-        title="MCP asset search, projection and references",
-        description="call_tool search compact/summary, detail, files, statistics, provenance and derived references.",
-        owner="tests/performance/mcp",
-        entry="tests/performance/mcp/business.py",
-        runner=measure_mcp_asset_library,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="mcp.asset_library",
+        scenario_layer_name="mcp",
+        business_domain_name="asset_library",
+        scenario_display_title="MCP asset search, projection and references",
+        scenario_description_text="call_tool search compact/summary, detail, files, statistics, provenance and derived references.",
+        scenario_owner_name="tests/performance/mcp",
+        scenario_entry_file_path="tests/performance/mcp/business.py",
+        scenario_runner_callback=measure_mcp_asset_library,
+        scale_definitions_by_name={
             "smoke": {"rows": 100},
             "standard": {"rows": 1000},
             "large": {"rows": 10000},
         },
-        tags=("mcp", "assets", "projection", "schema"),
+        search_tag_names=("mcp", "assets", "projection", "schema"),
     ),
 )

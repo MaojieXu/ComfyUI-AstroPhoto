@@ -5,80 +5,81 @@ from typing import Literal
 
 from pydantic import Field
 
-from .schema_models import OutputModel
+from .schema_models import ProtocolOutputModel
 
-type ApplicationState = Literal["starting", "ready", "degraded", "stopping"]
-type ListenerState = Literal["stopped", "starting", "running", "failed", "stopping"]
-type ListenerConfigField = Literal["port", "graceful_shutdown_seconds"]
+type ApplicationLifecycleState = Literal["starting", "ready", "degraded", "stopping"]
+type McpListenerLifecycleState = Literal["stopped", "starting", "running", "failed", "stopping"]
+type ListenerConfigurationFieldName = Literal["port", "graceful_shutdown_seconds"]
 
 
-class StorageStatus(OutputModel):
+class LibraryStorageStatus(ProtocolOutputModel):
     """Describe current matrix-storage availability."""
 
-    status: Literal["opening", "ready", "unavailable", "closing", "closed"]
-    instance_id: str | None
-    reason_code: str | None = None
+    storage_lifecycle_status: Literal["opening", "ready", "unavailable", "closing", "closed"] = Field(alias="status")
+    library_instance_identifier: str | None = Field(alias="instance_id")
+    status_reason_code: str | None = Field(default=None, alias="reason_code")
 
 
-class McpStatus(OutputModel):
+class McpListenerStatus(ProtocolOutputModel):
     """Describe current MCP listener availability."""
 
-    status: ListenerState
-    reason_code: str | None = None
+    listener_lifecycle_status: McpListenerLifecycleState = Field(alias="status")
+    listener_reason_code: str | None = Field(default=None, alias="reason_code")
 
 
-class Capability(OutputModel):
+class RuntimeCapabilityStatus(ProtocolOutputModel):
     """Report whether one optional feature is available."""
 
-    available: bool
-    reason_code: str | None = None
+    is_capability_available: bool = Field(alias="available")
+    capability_reason_code: str | None = Field(default=None, alias="reason_code")
 
 
-class PreviewPreferences(OutputModel):
+class RuntimePreviewDisplayPreferences(ProtocolOutputModel):
     """Expose effective node-preview preferences."""
 
-    revision: int
-    hover_enabled: bool
-    node_auto_preview: bool
+    preference_document_revision: int = Field(alias="revision")
+    is_hover_preview_enabled: bool = Field(alias="hover_enabled")
+    is_node_auto_preview_enabled: bool = Field(alias="node_auto_preview")
     hover_delay_ms: int
-    max_edge: int
+    preview_edge_limit_pixels: int = Field(alias="max_edge")
 
 
-class Status(OutputModel):
+class RuntimeStatusResponse(ProtocolOutputModel):
     """Aggregate application, storage, MCP, and capability status."""
 
-    preview: PreviewPreferences | None = Field(
+    preview_display_preferences: RuntimePreviewDisplayPreferences | None = Field(
         default=None,
+        alias="preview",
         exclude_if=lambda preview_preference_value: preview_preference_value is None,
     )
-    status: ApplicationState
-    runtime_id: str
-    storage: StorageStatus
-    mcp: McpStatus
-    capabilities: dict[str, Capability]
+    application_lifecycle_state: ApplicationLifecycleState = Field(alias="status")
+    application_runtime_identifier: str = Field(alias="runtime_id")
+    library_storage_status: LibraryStorageStatus = Field(alias="storage")
+    mcp_listener_status: McpListenerStatus = Field(alias="mcp")
+    runtime_capabilities_by_name: dict[str, RuntimeCapabilityStatus] = Field(alias="capabilities")
 
 
-class ClientActivity(OutputModel):
+class McpClientActivityRecord(ProtocolOutputModel):
     """Record activity for one connected MCP client."""
 
-    name: str | None
-    last_seen: datetime
-    active: bool
+    client_display_name: str | None = Field(alias="name")
+    recent_activity_timestamp: datetime = Field(alias="last_seen")
+    is_client_active: bool = Field(alias="active")
 
 
-class ListenerError(OutputModel):
+class McpListenerStartupError(ProtocolOutputModel):
     """Describe the last MCP listener startup failure."""
 
-    code: str = Field(pattern="^[A-Z][A-Z0-9_]*$")
-    port: int | None = Field(default=None, ge=1, le=65535)
-    fields: list[ListenerConfigField] | None = None
+    listener_error_code: str = Field(pattern="^[A-Z][A-Z0-9_]*$", alias="code")
+    mcp_listener_port: int | None = Field(default=None, ge=1, le=65535, alias="port")
+    invalid_configuration_fields: list[ListenerConfigurationFieldName] | None = Field(default=None, alias="fields")
 
 
-class McpDetails(OutputModel):
+class McpListenerDetailsResponse(ProtocolOutputModel):
     """Expose MCP transport details and recent client activity."""
 
-    status: ListenerState
-    transport: Literal["streamable_http"]
-    url: str | None
-    recent_clients: list[ClientActivity]
-    error: ListenerError | None
+    listener_lifecycle_status: McpListenerLifecycleState = Field(alias="status")
+    listener_transport_protocol: Literal["streamable_http"] = Field(alias="transport")
+    listener_service_url: str | None = Field(alias="url")
+    recent_client_activities: list[McpClientActivityRecord] = Field(alias="recent_clients")
+    listener_startup_error: McpListenerStartupError | None = Field(alias="error")

@@ -63,7 +63,7 @@ class LocalOnlyRequestFilter:
         """
         self.downstream_asgi_app = downstream_asgi_app
         self.allowed_listener_authorities = [runtime_mcp_settings.mcp_listener_authority]
-        if runtime_mcp_settings.port == 80:
+        if runtime_mcp_settings.mcp_listener_port == 80:
             self.allowed_listener_authorities.append(DEFAULT_MCP_HOST)
         self.allowed_request_origins = ["http://" + listener_host_name for listener_host_name in self.allowed_listener_authorities]
         self.is_request_closing = False
@@ -138,7 +138,8 @@ class _EmbeddedHttpProtocol(AutoHTTPProtocol):
         """
         super().__init__(*protocol_initialization_arguments, **protocol_initialization_keywords)
         # Both h11 and httptools derive this flag from the process logger.
-        self.access_log = IS_UVICORN_ACCESS_LOG_ENABLED
+        # Uvicorn owns this public instance attribute; keep its upstream spelling.
+        self.__dict__["access_log"] = IS_UVICORN_ACCESS_LOG_ENABLED
 
 
 class EmbeddedMcpServer(uvicorn.Server):
@@ -167,7 +168,7 @@ class EmbeddedMcpServer(uvicorn.Server):
                 self.local_request_filter,
                 http=_EmbeddedHttpProtocol,
                 host=DEFAULT_MCP_HOST,
-                port=runtime_mcp_settings.port,
+                port=runtime_mcp_settings.mcp_listener_port,
                 lifespan="off",
                 ws="none",
                 proxy_headers=False,
@@ -184,7 +185,8 @@ class EmbeddedMcpServer(uvicorn.Server):
         """Prevent new requests from entering the local MCP listener."""
         self.local_request_filter.is_request_closing = True
         self.client_activity_registry.close_activity_tracker()
-        self.should_exit = True
+        # Uvicorn owns this public instance attribute; keep its upstream spelling.
+        self.__dict__["should_exit"] = True
 
     def capture_signals(self):
         """Keep signal handling under the owning application."""

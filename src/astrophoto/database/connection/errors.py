@@ -46,7 +46,9 @@ def map_database_failure(database_driver_error: Exception, *, operation_stage_na
         return None
     return AstroPhotoError(
         application_error_code,
-        diagnostic=OperationFailureEvidence(operation_stage_name, "postgres_error", {"sqlstate": driver_sql_state or "unknown"}),
+        failure_diagnostic_evidence=OperationFailureEvidence(
+            operation_stage_name, "postgres_error", {"sqlstate": driver_sql_state or "unknown"}
+        ),
     )
 
 

@@ -10,7 +10,7 @@ from tests.support.mcp import fetch_category_definitions, verify_tool_failure_re
 from astrophoto.mcp.operations.media import FlatMediaImportInput, MediaOperationResult
 from astrophoto.mcp.registry import build_operation_catalog
 from astrophoto.mcp.server import create_mcp_server
-from astrophoto.schemas.media import AppendReceipt, ExportReceipt
+from astrophoto.schemas.media import AssetExportReceiptRecord, SequenceAppendReceiptRecord
 
 
 def test_media_operations_share_assets_category_and_service(tmp_path):
@@ -303,26 +303,29 @@ def test_operation_get_reads_one_snapshot_for_each_receipt(tmp_path):
 
 def test_mcp_operation_result_preserves_pending_append_receipt_without_claiming_success():
     validated_operation_result = MediaOperationResult.model_validate(
-        AppendReceipt(
-            operation_id=9,
-            kind="import",
-            status="running",
-            phase="copying",
-            processed=1,
-            total=3,
-            cancel_requested=False,
-            cancellable=True,
-            cleanup_pending=False,
+        SequenceAppendReceiptRecord(
+            media_operation_identifier=9,
+            media_operation_kind="import",
+            operation_status_kind="running",
+            operation_phase_kind="copying",
+            processed_item_count=1,
+            total_item_count=3,
+            is_cancellation_requested=False,
+            is_operation_cancellable=True,
+            is_cleanup_pending=False,
             created_at_utc="2026-12-18T09:00:00Z",
             updated_at_utc="2026-12-18T09:00:01Z",
-            error=None,
-            asset_id=4,
-            added_count=None,
-            file_count=None,
-            row_version=None,
+            operation_error_record=None,
+            target_asset_identifier=4,
+            added_file_count=None,
+            asset_file_count=None,
+            asset_row_version=None,
         )
     )
-    serialized_operation_result = validated_operation_result.model_dump(mode="json")
+    serialized_operation_result = validated_operation_result.model_dump(
+        mode="json",
+        by_alias=True,
+    )
     assert serialized_operation_result["status"] == "running"
     assert serialized_operation_result["asset_id"] == 4
     assert serialized_operation_result["added_count"] is None
@@ -332,27 +335,30 @@ def test_mcp_operation_result_preserves_pending_append_receipt_without_claiming_
 
 def test_mcp_operation_result_preserves_export_receipt_without_destination_path():
     validated_operation_result = MediaOperationResult.model_validate(
-        ExportReceipt(
-            operation_id=9,
-            kind="export",
-            status="completed",
-            phase="finished",
-            processed=2,
-            total=2,
-            cancel_requested=False,
-            cancellable=False,
-            cleanup_pending=False,
+        AssetExportReceiptRecord(
+            media_operation_identifier=9,
+            media_operation_kind="export",
+            operation_status_kind="completed",
+            operation_phase_kind="finished",
+            processed_item_count=2,
+            total_item_count=2,
+            is_cancellation_requested=False,
+            is_operation_cancellable=False,
+            is_cleanup_pending=False,
             created_at_utc="2026-12-18T09:00:00Z",
             updated_at_utc="2026-12-18T09:00:01Z",
-            error=None,
-            asset_id=4,
-            file_count=2,
-            copied_count=2,
-            verified_bytes=4096,
-            output_name="M42",
+            operation_error_record=None,
+            exported_asset_identifier=4,
+            exported_file_count=2,
+            copied_file_count=2,
+            verified_byte_count=4096,
+            output_file_name="M42",
         )
     )
-    serialized_operation_result = validated_operation_result.model_dump(mode="json")
+    serialized_operation_result = validated_operation_result.model_dump(
+        mode="json",
+        by_alias=True,
+    )
     assert serialized_operation_result["kind"] == "export"
     assert serialized_operation_result["verified_bytes"] == 4096
     assert serialized_operation_result["output_name"] == "M42"

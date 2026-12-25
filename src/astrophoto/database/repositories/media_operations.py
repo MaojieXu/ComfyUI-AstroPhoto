@@ -193,8 +193,8 @@ def find_media_operation(
 
     Args:
         database_read_session: Caller-owned database session.
-        media_operation_kind: Media operation kind.
-        operation_caller_scope: Calling scope that owns the request.
+        media_operation_kind: Operation kind included in the scoped idempotency lookup.
+        operation_caller_scope: Calling scope that owns the request and participates in the scoped lookup.
         operation_idempotency_key: Caller-supplied idempotency key.
 
     Returns:

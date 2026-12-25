@@ -2,7 +2,7 @@
 
 import asyncio
 
-import numpy as np
+import numpy
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport
@@ -21,7 +21,7 @@ def test_unconfirmed_import_reference_lifetime(tmp_path, monkeypatch, reference_
         write_sixteen_bit_png(
             source_image_path,
             0,
-            np.arange(16, dtype=np.uint16).reshape(4, 4, 1),
+            numpy.arange(16, dtype=numpy.uint16).reshape(4, 4, 1),
         )
         async with open_test_application(tmp_path / "data") as isolated_application_context:
             mcp_server_instance = create_mcp_server(build_operation_catalog(isolated_application_context))

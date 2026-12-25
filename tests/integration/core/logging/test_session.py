@@ -43,7 +43,7 @@ def test_idempotent_setup_is_local_and_releases_handle(runtime_app_settings):
         assert rendered_log_record["event_name"] == "backend.started"
         assert rendered_log_record["attributes"]["runtime_id"] == application_runtime_id
         assert read_session_snapshot(runtime_log_session)[0] == runtime_log_session.session_log_path.name
-        assert list(runtime_app_settings.data_home.iterdir()) == [runtime_app_settings.data_home / "logs"]
+        assert list(runtime_app_settings.library_root_path.iterdir()) == [runtime_app_settings.library_root_path / "logs"]
         assert runtime_log_session.is_session_available
     finally:
         runtime_log_session.close()
@@ -119,7 +119,7 @@ def test_logger_exception_does_not_export_the_exception_or_stack(runtime_log_ses
 
 
 def test_unwritable_directory_uses_filtered_console_fallback(runtime_app_settings, capsys):
-    runtime_app_settings.data_home.write_bytes(b"occupied")
+    runtime_app_settings.library_root_path.write_bytes(b"occupied")
     unavailable_log_handler = configure_runtime_logging(runtime_app_settings, str(uuid4()))
     unavailable_module_logger = get_module_logger("test")
     try:
@@ -186,7 +186,7 @@ def test_failed_reconfiguration_preserves_previous_session(runtime_log_session, 
     occupied_home_path.touch()
     with pytest.raises(OSError):
         configure_runtime_logging(
-            runtime_app_settings.model_copy(update={"data_home": occupied_home_path}),
+            runtime_app_settings.model_copy(update={"library_root_path": occupied_home_path}),
             str(uuid4()),
         )
     get_module_logger("test").info("previous.active")
@@ -274,7 +274,7 @@ def test_rotation_counts_the_previous_session_among_ten_closed_files(runtime_app
 
 
 def test_retention_reports_unexpected_failures_once(runtime_app_settings, monkeypatch, capsys):
-    runtime_log_directory = runtime_app_settings.data_home / "logs"
+    runtime_log_directory = runtime_app_settings.library_root_path / "logs"
     runtime_log_directory.mkdir(parents=True)
     blocked_session_paths = {runtime_log_directory / f"astrophoto-20200101T000000Z-{uuid4()}.jsonl" for _ in range(2)}
     for blocked_session_path in blocked_session_paths:
@@ -310,7 +310,7 @@ def test_pruning_preserves_history_when_exclusive_handles_are_unsupported(tmp_pa
     historical_session_log_path.write_bytes(b"history")
     monkeypatch.setattr(local_filesystem_driver, "is_windows_platform", lambda: False)
 
-    runtime_app_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_app_settings = RuntimeAppSettings(library_root_path=tmp_path)
     runtime_log_handler = configure_runtime_logging(runtime_app_settings, str(uuid4()))
     try:
         assert runtime_log_handler.is_session_available
@@ -328,7 +328,7 @@ def test_pruning_preserves_history_when_exclusive_handles_are_unsupported(tmp_pa
 def test_retention_skips_active_and_foreign_entries(tmp_path, retained_session_count):
     runtime_log_directory = tmp_path / "logs"
     runtime_log_directory.mkdir()
-    runtime_app_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_app_settings = RuntimeAppSettings(library_root_path=tmp_path)
     active_log_handler = configure_runtime_logging(runtime_app_settings, str(uuid4()))
     try:
         foreign_file_path = runtime_log_directory / "user.jsonl"

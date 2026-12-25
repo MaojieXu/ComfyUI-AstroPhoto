@@ -5,82 +5,87 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from .declarations.components import Component
-from .declarations.definition import NodeDefinition, resolve_components
-from .declarations.locales import Text
-from .declarations.ports import Input, Output
+from .declarations.components import NodeComponentDescriptor
+from .declarations.definition import HostNodeDefinition, resolve_node_components
+from .declarations.locales import LocalizedTextValue
+from .declarations.ports import NodeInputPort, NodeOutputPort
 
 
 @dataclass(frozen=True)
-class ExternalProgram:
+class ExternalProgramDefinition:
     """Provide detection, validation and lifecycle hooks for a local program."""
 
-    download_url: str
-    detect: Callable[[], Path | None]
-    validate: Callable[[Path], tuple[str, str | None]]
-    create: Callable[[Path], object]
-    shutdown: Callable[[], None] | None = None
+    download_location_url: str
+    program_detection_callback: Callable[[], Path | None]
+    program_validation_callback: Callable[[Path], tuple[str, str | None]]
+    program_creation_callback: Callable[[Path], object]
+    program_shutdown_callback: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
-class SoftwareBundle:
+class SoftwareBundleDefinition:
     """Group node declarations under one software identity and enablement policy."""
 
-    id: str
-    name: Text
-    description: Text
-    nodes: tuple[NodeDefinition, ...]
-    get_env: Callable[[], object] = lambda: None
-    enabled_by_default: bool = True
-    external: ExternalProgram | None = None
+    registered_software_identifier: str
+    software_display_name: LocalizedTextValue
+    software_description_text: LocalizedTextValue
+    declared_node_definitions: tuple[HostNodeDefinition, ...]
+    environment_provider_callback: Callable[[], object] = lambda: None
+    is_enabled_by_default: bool = True
+    external_program_definition: ExternalProgramDefinition | None = None
 
 
 @dataclass(frozen=True)
-class Registration:
+class NodeRegistrationRecord:
     """Bind a resolved node variant to the software that provides it."""
 
-    node: NodeDefinition
-    bundle: SoftwareBundle
-    batch: bool = False
+    declared_node_definition: HostNodeDefinition
+    software_bundle_definition: SoftwareBundleDefinition
+    is_batch_variant: bool = False
 
     @property
-    def components(self) -> tuple[Component, ...]:
+    def resolved_component_descriptors(self) -> tuple[NodeComponentDescriptor, ...]:
         """Return validated components for the registered node."""
-        return resolve_components(self.node)
+        return resolve_node_components(self.declared_node_definition)
 
     @property
-    def inputs(self) -> tuple[Input[Any], ...]:
+    def registered_input_ports(self) -> tuple[NodeInputPort[Any], ...]:
         """Promote only the batch source to a sequence."""
-        declared_execution_policy = self.node.execution
+        declared_execution_policy = self.declared_node_definition.batch_execution_policy
         return tuple(
-            replace(declared_input_port, kind="sequence")
-            if self.batch
+            replace(declared_input_port, port_media_kind="sequence")
+            if self.is_batch_variant
             and declared_execution_policy
-            and declared_input_port is declared_execution_policy.source
+            and declared_input_port is declared_execution_policy.batch_source_input
             else declared_input_port
-            for declared_input_port in self.node.inputs
+            for declared_input_port in self.declared_node_definition.declared_input_ports
         )
 
     @property
-    def outputs(self) -> tuple[Output, ...]:
+    def registered_output_ports(self) -> tuple[NodeOutputPort, ...]:
         """Promote every output to a sequence for batch registrations."""
         return (
-            tuple(replace(declared_output_port, kind="sequence") for declared_output_port in self.node.outputs)
-            if self.batch
-            else self.node.outputs
+            tuple(
+                replace(declared_output_port, port_media_kind="sequence")
+                for declared_output_port in self.declared_node_definition.declared_output_ports
+            )
+            if self.is_batch_variant
+            else self.declared_node_definition.declared_output_ports
         )
 
 
-def register(*declared_software_bundles: SoftwareBundle) -> tuple[Registration, ...]:
+def register_software_bundles(
+    *declared_software_bundles: SoftwareBundleDefinition,
+) -> tuple[NodeRegistrationRecord, ...]:
     """Expand batch variants and reject duplicate software or node IDs.
 
     Args:
         declared_software_bundles: Software bundles whose nodes become registrations.
     """
-    registration_entries_by_node_id: dict[str, Registration] = {}
+    registration_entries_by_node_id: dict[str, NodeRegistrationRecord] = {}
     if len(
         {
-            declared_software_bundle.id
+            declared_software_bundle.registered_software_identifier
             for declared_software_bundle in declared_software_bundles
         }
     ) != len(
@@ -88,25 +93,25 @@ def register(*declared_software_bundles: SoftwareBundle) -> tuple[Registration, 
     ):
         raise ValueError("Duplicate software ID")
     for declared_software_bundle in declared_software_bundles:
-        for declared_node_definition in declared_software_bundle.nodes:
+        for declared_node_definition in declared_software_bundle.declared_node_definitions:
             for is_batch_variant in (
-                (False, True) if declared_node_definition.execution else (False,)
+                (False, True) if declared_node_definition.batch_execution_policy else (False,)
             ):
                 resolved_node_definition = (
                     replace(
                         declared_node_definition,
-                        node_id=declared_node_definition.node_id + "Batch",
-                        title=Text(
-                            "Batch " + declared_node_definition.title.en,
-                            "批量" + declared_node_definition.title.zh,
+                        node_type_identifier=declared_node_definition.node_type_identifier + "Batch",
+                        display_title_text=LocalizedTextValue(
+                            "Batch " + declared_node_definition.display_title_text.english_text_value,
+                            "批量" + declared_node_definition.display_title_text.chinese_text_value,
                         ),
                     )
                     if is_batch_variant
                     else declared_node_definition
                 )
-                if resolved_node_definition.node_id in registration_entries_by_node_id:
-                    raise ValueError(resolved_node_definition.node_id)
-                registration_entries_by_node_id[resolved_node_definition.node_id] = Registration(
+                if resolved_node_definition.node_type_identifier in registration_entries_by_node_id:
+                    raise ValueError(resolved_node_definition.node_type_identifier)
+                registration_entries_by_node_id[resolved_node_definition.node_type_identifier] = NodeRegistrationRecord(
                     resolved_node_definition,
                     declared_software_bundle,
                     is_batch_variant,

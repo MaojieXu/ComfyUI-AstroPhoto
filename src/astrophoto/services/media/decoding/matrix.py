@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO
 
-import numpy as np
+import numpy
 
 from ....core.constants import IMAGE_TENSOR_LAYOUT
 from .fits import read_media_pixels
@@ -14,7 +14,7 @@ from .models import MediaProbeFactsRecord, MediaProbeResult
 
 def _build_npy_header(
     pixel_array_shape: tuple[int, ...],
-    sample_dtype_value: np.dtype,
+    sample_dtype_value: numpy.dtype,
 ) -> bytes:
     """Build an NPY header for one contiguous image matrix.
 
@@ -23,7 +23,7 @@ def _build_npy_header(
         sample_dtype_value: Exact NumPy sample dtype stored in the matrix.
     """
     npy_header_stream = BytesIO()
-    np.lib.format.write_array_header_1_0(
+    numpy.lib.format.write_array_header_1_0(
         npy_header_stream,
         {
             "descr": sample_dtype_value.str,
@@ -36,7 +36,7 @@ def _build_npy_header(
 
 def _write_npy_matrix(
     output_stream_handle: BinaryIO,
-    image_pixel_matrix: np.ndarray,
+    image_pixel_matrix: numpy.ndarray,
 ) -> None:
     """Write one complete contiguous image matrix as an NPY payload.
 
@@ -97,7 +97,7 @@ def plan_matrix_import(
     )
     npy_header_bytes = _build_npy_header(
         pixel_array_shape,
-        np.dtype(media_probe_facts.sample_data_type).newbyteorder("<"),
+        numpy.dtype(media_probe_facts.sample_data_type).newbyteorder("<"),
     )
     return replace(
         media_probe_result,
@@ -134,7 +134,7 @@ def write_image_matrix(
     ):
         raise ValueError("FITS structure changed")
     channel_last_pixels = source_pixel_array[..., None] if source_pixel_array.ndim == 2 else source_pixel_array.transpose(1, 2, 0)
-    image_pixel_matrix = np.ascontiguousarray(
+    image_pixel_matrix = numpy.ascontiguousarray(
         channel_last_pixels[None],
         dtype=source_pixel_array.dtype.newbyteorder("<"),
     )
@@ -151,15 +151,15 @@ def write_image_matrix(
     )
 
 
-def load_image_matrix(source_stream_handle: BinaryIO) -> np.ndarray:
+def load_image_matrix(source_stream_handle: BinaryIO) -> numpy.ndarray:
     """Load and validate one native IMAGE matrix from a bounded stream.
 
     Args:
         source_stream_handle: Caller-owned stream containing one NPY matrix.
     """
-    media_sample_data = np.load(source_stream_handle, allow_pickle=False)
+    media_sample_data = numpy.load(source_stream_handle, allow_pickle=False)
     if (
-        not isinstance(media_sample_data, np.ndarray)
+        not isinstance(media_sample_data, numpy.ndarray)
         or media_sample_data.ndim != 4
         or media_sample_data.shape[0] != 1
         or media_sample_data.shape[-1] not in (1, 3)

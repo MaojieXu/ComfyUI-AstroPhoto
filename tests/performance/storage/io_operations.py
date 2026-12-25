@@ -9,7 +9,10 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 
 STREAM_CHUNK_BYTES = 1024 * 1024
 
@@ -38,7 +41,7 @@ def _measure_io_span(
     }
     if logical_payload_bytes is not None:
         span_attribute_values["logical_bytes"] = logical_payload_bytes
-    return measurement_span_profiler.span(
+    return measurement_span_profiler.record_profile_span(
         span_metric_name,
         declared_span_category="file",
         declared_span_attributes=span_attribute_values,
@@ -98,14 +101,20 @@ def _calculate_file_digest(digest_target_path: Path) -> str:
     return file_digest_builder.hexdigest()
 
 
-def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> None:
+def run_io_operation_benchmark(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Run sequential write, read and copy I/O control measurements.
 
     Args:
         benchmark_scenario_context: Scenario context providing scale, seed and repeat counts.
     """
-    payload_size_bytes = int(benchmark_scenario_context.scale_parameters["bytes"])
-    benchmark_seed_bytes = benchmark_scenario_context.seed.to_bytes(8, "little", signed=False)
+    payload_size_bytes = int(
+        benchmark_scenario_context.scale_parameter_mapping["bytes"]
+    )
+    benchmark_seed_bytes = benchmark_scenario_context.random_generation_seed.to_bytes(
+        8, "little", signed=False
+    )
     digest_seed_block = hashlib.sha256(benchmark_seed_bytes).digest()
     source_payload_bytes = (digest_seed_block * ((payload_size_bytes + len(digest_seed_block) - 1) // len(digest_seed_block)))[
         :payload_size_bytes
@@ -114,11 +123,16 @@ def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> N
     benchmark_artifact_root = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
     benchmark_artifact_root.mkdir(parents=True, exist_ok=True)
     io_variant_labels = ("write-nosync", "write-fsync", "read-warm", "copy-fsync")
-    if benchmark_scenario_context.mode == "trace":
+    if benchmark_scenario_context.execution_mode_name == "trace":
         io_variant_labels = ("write-fsync",)
     for io_variant_label in io_variant_labels:
-        for trial_round_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-            is_warmup_round = trial_round_index < benchmark_scenario_context.warmup
+        for trial_round_index in range(
+            benchmark_scenario_context.warmup_trial_count
+            + benchmark_scenario_context.formal_trial_count
+        ):
+            is_warmup_round = (
+                trial_round_index < benchmark_scenario_context.warmup_trial_count
+            )
             with tempfile.TemporaryDirectory(
                 prefix="io-bench-",
                 dir=benchmark_artifact_root,
@@ -131,7 +145,7 @@ def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> N
                         source_output_stream.flush()
                         os.fsync(source_output_stream.fileno())
                 target_payload_path = io_root_path / ("copy.bin" if io_variant_label == "copy-fsync" else "target.bin")
-                benchmark_measurement_trial = benchmark_scenario_context.trial(
+                benchmark_measurement_trial = benchmark_scenario_context.create_trial_context(
                     io_variant_label,
                     trial_round_index,
                     is_declared_trial_warmup=is_warmup_round,
@@ -166,7 +180,7 @@ def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> N
                     Returns:
                         The target or source path produced by the selected I/O operation.
                     """
-                    measurement_span_profiler = benchmark_measurement_trial.profiler
+                    measurement_span_profiler = benchmark_measurement_trial.benchmark_profiler_engine
                     if io_variant_label.startswith("write-"):
                         with target_payload_path.open("xb") as target_output_stream:
                             _write_payload_stream(
@@ -253,7 +267,7 @@ def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> N
                         assert measured_phase_metrics["read_bytes"] == payload_size_bytes
                         assert measured_phase_metrics["observed_sha256"] == expected_payload_digest
 
-                benchmark_measurement_trial.measure(
+                benchmark_measurement_trial.measure_operation_call(
                     run_io_round,
                     validate_record_value_callback=validate_io_round,
                     declared_check_record=f"{io_variant_label}: logical bytes and digest match",
@@ -262,21 +276,21 @@ def run_io_operation_benchmark(benchmark_scenario_context: ScenarioContext) -> N
 
 
 STORAGE_BENCHMARK_SCENARIOS = (
-    Scenario(
-        id="storage.io_operations",
-        layer="storage",
-        business="file_io",
-        title="Sequential file I/O: write, flush, fsync, read and copy",
-        description="Same-volume sequential controls separating user-space write/flush/fsync and OS-cache-managed read throughput.",
-        owner="tests/performance/storage",
-        entry="tests/performance/storage/io_operations.py",
-        runner=run_io_operation_benchmark,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="storage.io_operations",
+        scenario_layer_name="storage",
+        business_domain_name="file_io",
+        scenario_display_title="Sequential file I/O: write, flush, fsync, read and copy",
+        scenario_description_text="Same-volume sequential controls separating user-space write/flush/fsync and OS-cache-managed read throughput.",
+        scenario_owner_name="tests/performance/storage",
+        scenario_entry_file_path="tests/performance/storage/io_operations.py",
+        scenario_runner_callback=run_io_operation_benchmark,
+        scale_definitions_by_name={
             "smoke": {"bytes": 4 * 1024 * 1024},
             "standard": {"bytes": 32 * 1024 * 1024},
             "large": {"bytes": 256 * 1024 * 1024},
             "stress": {"bytes": 1024 * 1024 * 1024},
         },
-        tags=("v03", "v04", "io", "fsync"),
+        search_tag_names=("v03", "v04", "io", "fsync"),
     ),
 )

@@ -126,8 +126,8 @@ def _commit_write_transaction(database_write_transaction: DatabaseWriteTransacti
         ):
             raise
         raise WriteUnconfirmedError(
-            details=database_write_transaction.write_receipt_reference,
-            diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
+            public_error_details=database_write_transaction.write_receipt_reference,
+            failure_diagnostic_evidence=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
         ) from transaction_commit_error
 
 

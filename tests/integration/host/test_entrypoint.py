@@ -85,7 +85,7 @@ def test_v3_entrypoint_requires_explicit_home_and_loads_once(
         monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
         with pytest.raises(RuntimeError, match="isolated"):
             await loaded_extension_instance.on_load()
-        monkeypatch.setattr(extension_entry_module, "TEST_ROOT", tmp_path)
+        monkeypatch.setattr(extension_entry_module, "ISOLATED_HOST_TEST_ROOT_PATH", tmp_path)
         isolated_data_root = tmp_path / "run" / ".astrophoto"
         monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(isolated_data_root))
         await loaded_extension_instance.on_load()
@@ -111,12 +111,14 @@ def test_project_entry_registers_core_nodes(tmp_path, monkeypatch, fake_host_env
 
     installed_software_bundle = replace(
         SDK_EXAMPLE_BUNDLE,
-        id="fixture",
-        nodes=(replace(SDK_SOURCE_DEFINITION, node_id="FixtureSource"),),
+        registered_software_identifier="fixture",
+        declared_node_definitions=(
+            replace(SDK_SOURCE_DEFINITION, node_type_identifier="FixtureSource"),
+        ),
     )
     monkeypatch.setattr(
         software_bundle_registry,
-        "installed_bundles",
+        "collect_installed_bundles",
         lambda: (installed_software_bundle,),
     )
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
@@ -148,12 +150,14 @@ def test_project_entry_skips_core_resources_on_untrusted_host(
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
     installed_software_bundle = replace(
         SDK_EXAMPLE_BUNDLE,
-        id="fixture",
-        nodes=(replace(SDK_SOURCE_DEFINITION, node_id="FixtureSource"),),
+        registered_software_identifier="fixture",
+        declared_node_definitions=(
+            replace(SDK_SOURCE_DEFINITION, node_type_identifier="FixtureSource"),
+        ),
     )
     monkeypatch.setattr(
         software_bundle_registry,
-        "installed_bundles",
+        "collect_installed_bundles",
         lambda: (installed_software_bundle,),
     )
     monkeypatch.setattr(
@@ -181,7 +185,7 @@ def test_project_entry_reserves_host_port_before_site_start(
 ):
     from astrophoto_software import registry as software_bundle_registry
 
-    monkeypatch.setattr(software_bundle_registry, "installed_bundles", lambda: ())
+    monkeypatch.setattr(software_bundle_registry, "collect_installed_bundles", lambda: ())
     fake_prompt_server, fake_cli_arguments = fake_host_environment
     monkeypatch.setenv("ASTROPHOTO_DATA_HOME", str(tmp_path))
     monkeypatch.setenv("ASTROPHOTO_MCP_PORT", str(fake_cli_arguments.port))

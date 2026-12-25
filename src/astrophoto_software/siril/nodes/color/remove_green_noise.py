@@ -1,112 +1,161 @@
 """Remove green tint from RGB FITS images with Siril."""
 
 from astrophoto.nodes import (
-    Batch,
-    Input,
-    NodeContext,
-    NodeDefinition,
-    Output,
-    Parameter,
-    Preview,
-    Select,
-    Slider,
-    Toggle,
-    load_i18n,
+    BatchExecutionPolicy,
+    ChoiceSelectControl,
+    HostNodeDefinition,
+    NodeExecutionContext,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    SliderControlComponent,
+    ToggleControlComponent,
+    load_localized_node_catalog,
 )
 
-from ...adapter.arguments import boolean_value, choice_value, ranged_number
+from ...adapter.arguments import (
+    ensure_boolean_value,
+    validate_choice_value,
+    validate_ranged_number,
+)
 
-node_locale_catalog = load_i18n(__file__)
+node_locale_catalog = load_localized_node_catalog(__file__)
 
-IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
-RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
+SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
+    "image", port_display_label=node_locale_catalog.inputs.image
+)
+REMOVE_GREEN_NOISE_IMAGE_OUTPUT = NodeOutputPort.create_image_output(
+    "result", port_display_label=node_locale_catalog.outputs.result
+)
 
-PROTECTION_METHODS = (
+PROTECTION_METHOD_CHOICES = (
     "average_neutral",
     "maximum_neutral",
     "maximum_mask",
     "additive_mask",
 )
-MASK_PROTECTION_METHODS = ("maximum_mask", "additive_mask")
-PROTECTION_TYPES = {
+MASK_PROTECTION_METHOD_CHOICES = ("maximum_mask", "additive_mask")
+PROTECTION_METHOD_NUMERIC_CODES = {
     "average_neutral": 0,
     "maximum_neutral": 1,
     "maximum_mask": 2,
     "additive_mask": 3,
 }
 
-PRESERVE_LIGHTNESS = Parameter.boolean(
+PRESERVE_LIGHTNESS_PARAMETER = NodeParameterDescriptor.create_boolean_parameter(
     "preserve_lightness",
     localized_help_record=node_locale_catalog.parameters.preserve_lightness,
-    default=True,
+    is_default_parameter_value=True,
 )
-PROTECTION = Parameter.choice(
+PROTECTION_METHOD_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "protection",
     localized_help_record=node_locale_catalog.parameters.protection,
-    default="average_neutral",
-    options=PROTECTION_METHODS,
+    default_parameter_value="average_neutral",
+    choice_option_values=PROTECTION_METHOD_CHOICES,
 )
-AMOUNT = Parameter.float(
+MASK_AMOUNT_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "amount",
     localized_help_record=node_locale_catalog.parameters.amount,
-    default=1.0,
-    min=0.0,
-    max=1.0,
-    step=0.01,
+    default_parameter_value=1.0,
+    minimum_allowed_value=0.0,
+    maximum_allowed_value=1.0,
+    parameter_step_increment=0.01,
 )
 
 
-def build_operation(
-    preserve_lightness: bool,
-    protection: str,
-    amount: float,
+def build_remove_green_noise_operation_tokens(
+    should_preserve_lightness: bool,
+    protection_method_value: str,
+    mask_amount_value: float,
 ) -> tuple[str, ...]:
-    preserve = boolean_value("preserve lightness", preserve_lightness)
-    method = choice_value("protection method", protection, PROTECTION_METHODS)
-    amount_value = ranged_number("amount", amount, minimum=0.0, maximum=1.0)
-    operation = ["rmgreen"]
-    if not preserve:
-        operation.append("-nopreserve")
-    operation.append(str(PROTECTION_TYPES[method]))
-    if method in MASK_PROTECTION_METHODS:
-        operation.append(repr(amount_value))
-    return tuple(operation)
+    """Build validated Siril command tokens for green-noise removal.
 
+    Args:
+        should_preserve_lightness: Whether Siril preserves image lightness.
+        protection_method_value: Selected protection method identifier.
+        mask_amount_value: Mask amount used by mask-based protection methods.
 
-def execute(ctx: NodeContext) -> None:
-    operation = build_operation(
-        ctx[PRESERVE_LIGHTNESS],
-        ctx[PROTECTION],
-        ctx[AMOUNT],
+    Returns:
+        Siril rmgreen command name and validated option tokens.
+    """
+    validated_preserve_lightness = ensure_boolean_value(
+        "preserve lightness", should_preserve_lightness
     )
-    required_image_shape = ctx.env.inspect_image_shape(ctx[IMAGE])
-    if len(required_image_shape) != 3 or required_image_shape[0] != 3:
+    validated_protection_method = validate_choice_value(
+        "protection method",
+        protection_method_value,
+        PROTECTION_METHOD_CHOICES,
+    )
+    validated_mask_amount = validate_ranged_number(
+        "amount",
+        mask_amount_value,
+        minimum_parameter_value=0.0,
+        maximum_parameter_value=1.0,
+    )
+    siril_operation_tokens = ["rmgreen"]
+    if not validated_preserve_lightness:
+        siril_operation_tokens.append("-nopreserve")
+    siril_operation_tokens.append(
+        str(PROTECTION_METHOD_NUMERIC_CODES[validated_protection_method])
+    )
+    if validated_protection_method in MASK_PROTECTION_METHOD_CHOICES:
+        siril_operation_tokens.append(repr(validated_mask_amount))
+    return tuple(siril_operation_tokens)
+
+
+def run_remove_green_noise_node(node_execution_context: NodeExecutionContext) -> None:
+    """Run Siril green-noise removal and publish the generated image.
+
+    Args:
+        node_execution_context: Active node execution context with resolved inputs and outputs.
+    """
+    siril_operation_tokens = build_remove_green_noise_operation_tokens(
+        node_execution_context[PRESERVE_LIGHTNESS_PARAMETER],
+        node_execution_context[PROTECTION_METHOD_PARAMETER],
+        node_execution_context[MASK_AMOUNT_PARAMETER],
+    )
+    source_image_shape = node_execution_context.software_environment_context.inspect_image_shape(
+        node_execution_context[SOURCE_IMAGE_INPUT]
+    )
+    if len(source_image_shape) != 3 or source_image_shape[0] != 3:
         raise ValueError("Remove Green Noise requires a three-channel RGB FITS image")
-    ctx.env.run_image(
-        ctx[IMAGE],
-        ctx.output_path(RESULT),
-        operation=operation,
-        cancel=ctx.checkpoint,
+    node_execution_context.software_environment_context.run_image_operation(
+        node_execution_context[SOURCE_IMAGE_INPUT],
+        node_execution_context.get_output_path(REMOVE_GREEN_NOISE_IMAGE_OUTPUT),
+        siril_operation_tokens=siril_operation_tokens,
+        operation_cancellation_callback=node_execution_context.execution_checkpoint_callback,
     )
 
 
-NODE = NodeDefinition(
-    node_id="AstroPhotoSirilRemoveGreenNoise",
-    title=node_locale_catalog.title,
-    category=node_locale_catalog.category,
-    description=node_locale_catalog.description,
-    inputs=(IMAGE,),
-    outputs=(RESULT,),
-    parameters=(PRESERVE_LIGHTNESS, PROTECTION, AMOUNT),
-    components=(
-        Toggle(PRESERVE_LIGHTNESS),
-        Select(PROTECTION),
-        Slider(
-            AMOUNT,
-            visible_when=(PROTECTION, MASK_PROTECTION_METHODS),
-        ),
-        Preview(IMAGE, RESULT, default=RESULT),
+REMOVE_GREEN_NOISE_NODE_DEFINITION = HostNodeDefinition(
+    node_type_identifier="AstroPhotoSirilRemoveGreenNoise",
+    display_title_text=node_locale_catalog.title,
+    category_label_text=node_locale_catalog.category,
+    display_description_text=node_locale_catalog.description,
+    declared_input_ports=(SOURCE_IMAGE_INPUT,),
+    declared_output_ports=(REMOVE_GREEN_NOISE_IMAGE_OUTPUT,),
+    declared_parameter_descriptors=(
+        PRESERVE_LIGHTNESS_PARAMETER,
+        PROTECTION_METHOD_PARAMETER,
+        MASK_AMOUNT_PARAMETER,
     ),
-    execution=Batch(IMAGE),
-    backend=execute,
+    declared_component_descriptors=(
+        ToggleControlComponent(PRESERVE_LIGHTNESS_PARAMETER),
+        ChoiceSelectControl(PROTECTION_METHOD_PARAMETER),
+        SliderControlComponent(
+            MASK_AMOUNT_PARAMETER,
+            control_visibility_condition=(
+                PROTECTION_METHOD_PARAMETER,
+                MASK_PROTECTION_METHOD_CHOICES,
+            ),
+        ),
+        NodePreviewComponent(
+            SOURCE_IMAGE_INPUT,
+            REMOVE_GREEN_NOISE_IMAGE_OUTPUT,
+            default_preview_port=REMOVE_GREEN_NOISE_IMAGE_OUTPUT,
+        ),
+    ),
+    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
+    execution_backend_callback=run_remove_green_noise_node,
 )

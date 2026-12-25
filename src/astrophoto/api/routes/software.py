@@ -4,8 +4,15 @@ from functools import partial
 from typing import cast
 
 from ...core.concurrency import run_blocking_work
-from ...schemas.schema_models import Empty
-from ...schemas.software import ProgramInfo, SaveProgram, SoftwareList, SoftwarePath, Toggle, ValidateProgram
+from ...schemas.schema_models import EmptyInputModel
+from ...schemas.software import (
+    ExternalProgramInfo,
+    SoftwareCatalogResponse,
+    SoftwareEnablementChange,
+    SoftwareIdentifierInput,
+    SoftwareProgramPathSaveInput,
+    SoftwareProgramValidationInput,
+)
 from ...services.software import SoftwareRegistryService
 from ..dependencies import HttpRequestContext, RequestStorageScope
 from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
@@ -28,13 +35,13 @@ def build_software_routes(
     async def set_software_enabled(
         http_request_context: HttpRequestContext,
         validated_http_input: ValidatedHttpInput,
-    ) -> SoftwareList:
+    ) -> SoftwareCatalogResponse:
         """Apply one software enabled toggle through the blocking worker."""
         return await run_blocking_work(
             partial(
                 software_registry_service.set_software_enabled,
-                cast(SoftwarePath, validated_http_input.validated_path_input).id,
-                cast(Toggle, validated_http_input.validated_body_input),
+                cast(SoftwareIdentifierInput, validated_http_input.validated_path_input).registered_software_identifier,
+                cast(SoftwareEnablementChange, validated_http_input.validated_body_input),
             ),
             worker_event_source="http",
         )
@@ -42,7 +49,7 @@ def build_software_routes(
     async def probe_software_program(
         http_request_context: HttpRequestContext,
         validated_http_input: ValidatedHttpInput,
-    ) -> ProgramInfo:
+    ) -> ExternalProgramInfo:
         """Inspect or validate one configured software program path.
 
         Args:
@@ -53,14 +60,14 @@ def build_software_routes(
             Program information returned by detection or validation.
         """
         software_program_path = (
-            validated_http_input.validated_body_input.path
-            if isinstance(validated_http_input.validated_body_input, ValidateProgram)
+            validated_http_input.validated_body_input.candidate_executable_path
+            if isinstance(validated_http_input.validated_body_input, SoftwareProgramValidationInput)
             else None
         )
         return await run_blocking_work(
             partial(
                 software_registry_service.probe_software_program,
-                cast(SoftwarePath, validated_http_input.validated_path_input).id,
+                cast(SoftwareIdentifierInput, validated_http_input.validated_path_input).registered_software_identifier,
                 software_program_path,
             ),
             worker_event_source="http",
@@ -69,13 +76,13 @@ def build_software_routes(
     async def save_software_program(
         http_request_context: HttpRequestContext,
         validated_http_input: ValidatedHttpInput,
-    ) -> SoftwareList:
+    ) -> SoftwareCatalogResponse:
         """Persist one user-selected software program path."""
         return await run_blocking_work(
             partial(
                 software_registry_service.save_software_program,
-                cast(SoftwarePath, validated_http_input.validated_path_input).id,
-                cast(SaveProgram, validated_http_input.validated_body_input),
+                cast(SoftwareIdentifierInput, validated_http_input.validated_path_input).registered_software_identifier,
+                cast(SoftwareProgramPathSaveInput, validated_http_input.validated_body_input),
             ),
             worker_event_source="http",
         )
@@ -89,14 +96,14 @@ def build_software_routes(
                 request_access_policy=RequestAccessPolicy.LIBRARY,
                 browser_target_kind=BrowserTargetKind.RUNTIME,
                 storage_request_scope=RequestStorageScope.RUNTIME,
-                path_input_model=SoftwarePath,
+                path_input_model=SoftwareIdentifierInput,
                 body_input_model=route_input_model,
                 is_body_required=True,
-                response_output_model=ProgramInfo,
+                response_output_model=ExternalProgramInfo,
             )
             for software_operation_name, route_input_model in (
-                ("detect", Empty),
-                ("validate", ValidateProgram),
+                ("detect", EmptyInputModel),
+                ("validate", SoftwareProgramValidationInput),
             )
         ),
         JsonHttpRouteDefinition(
@@ -106,10 +113,10 @@ def build_software_routes(
             request_access_policy=RequestAccessPolicy.LIBRARY,
             browser_target_kind=BrowserTargetKind.RUNTIME,
             storage_request_scope=RequestStorageScope.RUNTIME,
-            path_input_model=SoftwarePath,
-            body_input_model=SaveProgram,
+            path_input_model=SoftwareIdentifierInput,
+            body_input_model=SoftwareProgramPathSaveInput,
             is_body_required=True,
-            response_output_model=SoftwareList,
+            response_output_model=SoftwareCatalogResponse,
         ),
         JsonHttpRouteDefinition(
             http_method_name="GET",
@@ -118,7 +125,7 @@ def build_software_routes(
             request_access_policy=RequestAccessPolicy.LOCAL,
             browser_target_kind=BrowserTargetKind.RUNTIME,
             storage_request_scope=RequestStorageScope.RUNTIME,
-            response_output_model=SoftwareList,
+            response_output_model=SoftwareCatalogResponse,
             maximum_body_byte_count=0,
         ),
         JsonHttpRouteDefinition(
@@ -128,9 +135,9 @@ def build_software_routes(
             request_access_policy=RequestAccessPolicy.LIBRARY,
             browser_target_kind=BrowserTargetKind.RUNTIME,
             storage_request_scope=RequestStorageScope.RUNTIME,
-            path_input_model=SoftwarePath,
-            body_input_model=Toggle,
+            path_input_model=SoftwareIdentifierInput,
+            body_input_model=SoftwareEnablementChange,
             is_body_required=True,
-            response_output_model=SoftwareList,
+            response_output_model=SoftwareCatalogResponse,
         ),
     ]

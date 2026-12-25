@@ -1,6 +1,6 @@
 """Verify FITS working-file coordinate and sample conversion invariants."""
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from hypothesis import HealthCheck, assume, given, settings, strategies
 from hypothesis.extra import numpy as hypothesis_extra_numpy
@@ -103,7 +103,7 @@ def test_display_points_round_trip_preserves_coordinates(
     assert round_trip_point_values == display_point_values
 
 
-@given(stored_sample_codes=hypothesis_extra_numpy.arrays(dtype=np.int16, shape=(2, 5)))
+@given(stored_sample_codes=hypothesis_extra_numpy.arrays(dtype=numpy.int16, shape=(2, 5)))
 @settings(max_examples=30, deadline=None, derandomize=True)
 def test_working_sample_scaling_preserves_all_uint16_values(stored_sample_codes):
     """Normalize every signed FITS storage code to the Float32 working range."""
@@ -111,37 +111,37 @@ def test_working_sample_scaling_preserves_all_uint16_values(stored_sample_codes)
 
     sample_scale_value = resolve_working_sample_scale(fits_header_values)
     converted_sample_pixels = sample_scale_value.convert_working_pixels(stored_sample_codes)
-    expected_sample_pixels = ((stored_sample_codes.astype(np.float64) + 32768) / 65535).astype(np.float32)
+    expected_sample_pixels = ((stored_sample_codes.astype(numpy.float64) + 32768) / 65535).astype(numpy.float32)
 
-    np.testing.assert_array_equal(converted_sample_pixels, expected_sample_pixels)
+    numpy.testing.assert_array_equal(converted_sample_pixels, expected_sample_pixels)
 
 
 def test_fits_sample_scale_sets_blank_values_to_nan():
     """Convert invalid FITS blank markers to NaN while preserving finite samples."""
     fits_header_values = fits.Header({"BITPIX": 16, "BLANK": 7, "BSCALE": 2, "BZERO": 10})
-    stored_sample_codes = np.asarray([[0, 7, 20]], dtype=np.uint16)
+    stored_sample_codes = numpy.asarray([[0, 7, 20]], dtype=numpy.uint16)
 
     sample_scale_value = build_fits_sample_scale(fits_header_values)
     converted_sample_pixels = sample_scale_value.apply_sample_scale(stored_sample_codes)
 
     assert converted_sample_pixels[0, 0] == 10.0
-    assert np.isnan(converted_sample_pixels[0, 1])
+    assert numpy.isnan(converted_sample_pixels[0, 1])
     assert converted_sample_pixels[0, 2] == 50.0
 
 
 def test_identity_sample_scale_preserves_negative_highlight_and_nan():
     """Retain out-of-unit values during the identity working conversion."""
-    stored_sample_pixels = np.asarray([[[-1.5, 0.0, 0.5, 2.0, np.nan]]], dtype=np.float32)
+    stored_sample_pixels = numpy.asarray([[[-1.5, 0.0, 0.5, 2.0, numpy.nan]]], dtype=numpy.float32)
 
     converted_sample_pixels = FitsSampleScaleProcessor(1, 0, None).convert_working_pixels(stored_sample_pixels)
 
-    np.testing.assert_array_equal(converted_sample_pixels, stored_sample_pixels)
+    numpy.testing.assert_array_equal(converted_sample_pixels, stored_sample_pixels)
 
 
 def test_primary_image_selection_skips_empty_primary_hdu():
     """Select the first non-empty supported image HDU in an opened FITS list."""
     empty_primary_image_hdu = fits.PrimaryHDU()
-    supported_image_hdu = fits.ImageHDU(np.ones((3, 4), dtype=np.float32))
+    supported_image_hdu = fits.ImageHDU(numpy.ones((3, 4), dtype=numpy.float32))
 
     selected_image_hdu = select_primary_image_hdu([empty_primary_image_hdu, supported_image_hdu])
 

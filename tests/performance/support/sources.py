@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-import numpy as np
+import numpy
 from astropy.io import fits
 
 
@@ -29,7 +29,7 @@ def create_fits_sources(
     if source_file_count < 1:
         raise ValueError("Expected at least one generated FITS source")
     output_root_path.mkdir(parents=True, exist_ok=True)
-    random_pixel_generator = np.random.default_rng(random_generation_seed)
+    random_pixel_generator = numpy.random.default_rng(random_generation_seed)
     generated_source_paths: list[Path] = []
     for source_frame_index in range(source_file_count):
         source_file_path = output_root_path / f"source_frame_{source_frame_index:04d}.fits"
@@ -37,7 +37,7 @@ def create_fits_sources(
             0,
             60_000,
             (image_height_pixels, image_width_pixels),
-            dtype=np.uint16,
+            dtype=numpy.uint16,
         )
         fits.writeto(source_file_path, random_frame_pixels, overwrite=True)
         generated_source_paths.append(source_file_path)

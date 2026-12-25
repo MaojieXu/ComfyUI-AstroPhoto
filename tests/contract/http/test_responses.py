@@ -25,11 +25,11 @@ from astrophoto.core.errors.exceptions import AstroPhotoError, OperationFailureE
 from astrophoto.core.logging import configure_runtime_logging
 from astrophoto.core.receipts import CommittedWriteReceipt
 from astrophoto.runtime import ApplicationRuntimeContext
-from astrophoto.schemas.schema_models import InputModel, OutputModel, QueryModel
+from astrophoto.schemas.schema_models import ProtocolInputModel, ProtocolOutputModel, ProtocolQueryModel
 from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 
-class PublicResultOutput(OutputModel):
+class PublicResultOutput(ProtocolOutputModel):
     """Declare one aliased public result with an optional detail field."""
 
     public_result_name: str = Field(serialization_alias="displayName")
@@ -244,7 +244,10 @@ def test_native_binary_stream_and_websocket_headers():
         native_http_response,
     ):
         """Raise a database-busy application failure for native mapping checks."""
-        raise AstroPhotoError(ApplicationErrorCode.DATABASE_BUSY, diagnostic=OperationFailureEvidence("query", "locked"))
+        raise AstroPhotoError(
+            ApplicationErrorCode.DATABASE_BUSY,
+            failure_diagnostic_evidence=OperationFailureEvidence("query", "locked"),
+        )
 
     async def verify_native_stream_and_socket_headers():
         """Read file, WebSocket handshake, and native error correlation headers."""
@@ -323,10 +326,13 @@ def test_database_commit_unknown_and_rejected_have_distinct_receipts():
         commit_attempt_identifiers.append(http_request_context.request_correlation_id)
         if len(commit_attempt_identifiers) == 1:
             raise WriteUnconfirmedError(
-                details={"record_id": 7, "secret": "private"},
-                diagnostic=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
+                public_error_details={"record_id": 7, "secret": "private"},
+                failure_diagnostic_evidence=OperationFailureEvidence("commit_database", "commit_outcome_unknown"),
             )
-        raise AstroPhotoError(ApplicationErrorCode.DATABASE_BUSY, diagnostic=OperationFailureEvidence("commit_database", "postgres_error"))
+        raise AstroPhotoError(
+            ApplicationErrorCode.DATABASE_BUSY,
+            failure_diagnostic_evidence=OperationFailureEvidence("commit_database", "postgres_error"),
+        )
 
     async def verify_commit_error_receipts():
         """Check the HTTP receipts for rejected and ambiguous commits."""
@@ -373,13 +379,13 @@ def test_database_commit_unknown_and_rejected_have_distinct_receipts():
 def test_wire_validation_field_errors_and_conflicts_are_distinct():
     """Project declared validation fields while keeping business conflicts separate."""
 
-    class EquipmentFormInput(InputModel):
+    class EquipmentFormInput(ProtocolInputModel):
         """Declare two strict fields for JSON body validation checks."""
 
         equipment_profile_name: str
         sensor_gain_value: int
 
-    class EquipmentFilterQueryModel(QueryModel):
+    class EquipmentFilterQueryModel(ProtocolQueryModel):
         """Declare one page-size query field used to detect query-schema leaks."""
 
         maximum_page_item_count: int = 5
@@ -398,14 +404,14 @@ def test_wire_validation_field_errors_and_conflicts_are_distinct():
         if equipment_profile_name == "copy":
             raise AstroPhotoError(
                 ApplicationErrorCode.REVISION_CONFLICT,
-                details={
+                public_error_details={
                     "reason": "save_as_required",
                     "input": "private",
                 },
             )
         raise AstroPhotoError(
             ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED,
-            details={
+            public_error_details={
                 "fields": {
                     "equipment_profile_name": "duplicate",
                     "token": "required",
@@ -471,7 +477,7 @@ def test_wire_validation_field_errors_and_conflicts_are_distinct():
 def test_field_reasons_survive_custom_validators_and_service_rejections():
     """Keep custom validator and service field reasons inside the public whitelist."""
 
-    class EquipmentSelectionInput(InputModel):
+    class EquipmentSelectionInput(ProtocolInputModel):
         """Declare fields exercising custom validators and service validation."""
 
         equipment_profile_name: str
@@ -521,7 +527,7 @@ def test_field_reasons_survive_custom_validators_and_service_rejections():
         )
         raise AstroPhotoError(
             ApplicationErrorCode.EQUIPMENT_VALIDATION_FAILED,
-            details={"fields": {"camera_equipment_name": validation_reason_code}},
+            public_error_details={"fields": {"camera_equipment_name": validation_reason_code}},
         )
 
     async def verify_custom_validator_reason_projection():
@@ -661,7 +667,7 @@ def test_partial_stream_failure_closes_transport_without_second_response(tmp_pat
                 await asyncio.wait_for(partial_http_response.read(), 3)
             return partial_http_response.headers["X-Request-ID"]
 
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
         failed_request_identifier = asyncio.run(verify_partial_stream_failure_cleanup())
         raw_session_log = read_session_snapshot(runtime_log_handler)[1]

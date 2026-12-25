@@ -138,7 +138,7 @@ class AssetPreviewService:
             unavailable_reason_code = "missing" if isinstance(preview_read_error, FileNotFoundError) else "unavailable"
             raise AstroPhotoError(
                 ApplicationErrorCode.ASSET_FILE_UNAVAILABLE,
-                details={"file_id": managed_file_identifier, "reason": unavailable_reason_code},
+                public_error_details={"file_id": managed_file_identifier, "reason": unavailable_reason_code},
             ) from preview_read_error
         if self._resolve_preview_file(target_asset_id, expected_asset_version, target_file_id) != (
             managed_file_relative_key,

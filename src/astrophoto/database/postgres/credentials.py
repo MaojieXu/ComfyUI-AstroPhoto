@@ -64,7 +64,7 @@ class PostgresCredentialStore:
         credential_file_path = self._resolve_credential_file_path(library_instance_id)
         credential_file_path.parent.mkdir(parents=True, exist_ok=True)
         postgres_credential_record = PostgresCredentialRecord(secrets.token_urlsafe(32), secrets.token_urlsafe(32))
-        credential_record_values = [
+        credential_file_payload_entries = [
             library_instance_id,
             read_directory_identity(postgres_data_directory.parent),
             read_directory_identity(postgres_data_directory),
@@ -73,7 +73,7 @@ class PostgresCredentialStore:
         ]
         write_atomic_bytes(
             credential_file_path,
-            convert_user_payload(json.dumps(credential_record_values).encode(), should_encrypt_payload=True),
+            convert_user_payload(json.dumps(credential_file_payload_entries).encode(), should_encrypt_payload=True),
             should_replace_destination=False,
         )
         return postgres_credential_record

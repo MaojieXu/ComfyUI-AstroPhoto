@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from math import isfinite
 from pathlib import Path
 
-import numpy as np
+import numpy
 from PIL import Image
 
 from ...media.pixels import PixelFrameBuffer
@@ -205,8 +205,12 @@ def _render_box_overview(
         Downsampled byte pixel array.
     """
     if source_pixel_values.size < 8_000_000 or target_width_pixels * 2 > source_pixel_values.shape[1]:
-        return np.asarray(Image.fromarray(source_pixel_values).resize((target_width_pixels, target_height_pixels), Image.Resampling.BOX))
-    reduced_pixel_values = np.empty((len(source_pixel_values), target_width_pixels, *source_pixel_values.shape[2:]), dtype=np.uint8)
+        return numpy.asarray(
+            Image.fromarray(source_pixel_values).resize((target_width_pixels, target_height_pixels), Image.Resampling.BOX)
+        )
+    reduced_pixel_values = numpy.empty(
+        (len(source_pixel_values), target_width_pixels, *source_pixel_values.shape[2:]), dtype=numpy.uint8
+    )
 
     def render_horizontal_band(row_start_index: int) -> None:
         """Resize one horizontal pixel band without creating vertical strip seams.
@@ -215,13 +219,15 @@ def _render_box_overview(
             row_start_index: First source row index in the horizontal band.
         """
         pixel_band_values = source_pixel_values[row_start_index : row_start_index + 256]
-        reduced_pixel_values[row_start_index : row_start_index + 256] = np.asarray(
+        reduced_pixel_values[row_start_index : row_start_index + 256] = numpy.asarray(
             Image.fromarray(pixel_band_values).resize((target_width_pixels, len(pixel_band_values)), Image.Resampling.BOX)
         )
 
     with ThreadPoolExecutor(max_workers=4) as overview_resize_executor:
         list(overview_resize_executor.map(render_horizontal_band, range(0, len(source_pixel_values), 256)))
-    return np.asarray(Image.fromarray(reduced_pixel_values).resize((target_width_pixels, target_height_pixels), Image.Resampling.BOX))
+    return numpy.asarray(
+        Image.fromarray(reduced_pixel_values).resize((target_width_pixels, target_height_pixels), Image.Resampling.BOX)
+    )
 
 
 def _render_matrix_display_view(
@@ -306,7 +312,7 @@ def _render_matrix_display_view(
             viewport_width_pixels,
             viewport_height_pixels,
         ) = viewport_pixel_bounds
-        return np.ascontiguousarray(
+        return numpy.ascontiguousarray(
             rendered_pixel_values[
                 viewport_top_pixels : viewport_top_pixels + viewport_height_pixels,
                 viewport_left_pixels : viewport_left_pixels + viewport_width_pixels,

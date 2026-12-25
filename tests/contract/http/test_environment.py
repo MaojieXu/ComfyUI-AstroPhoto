@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from tests.support.application import (
     INSTANCE_IDENTIFIER_HEADER,
@@ -160,7 +160,11 @@ def test_environment_http_exposes_diagnostics_and_persists_preferences(tmp_path,
             )
             assert (
                 system_preference_path.read_bytes() == original_system_document_bytes
-                and environment_settings_service.build_environment_snapshot().revision == 0
+                and (
+                    environment_settings_service.build_environment_snapshot()
+                    .preference_document_revision
+                    == 0
+                )
             )
             await send_http_test_request(
                 environment_http_client,
@@ -281,7 +285,7 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
                 source_fits_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
                 fits.writeto(
                     source_fits_path,
-                    np.arange(1024**2, dtype=np.int32).reshape(1024, 1024),
+                    numpy.arange(1024**2, dtype=numpy.int32).reshape(1024, 1024),
                     overwrite=True,
                 )
                 registered_file_identity = read_managed_file_identity(
@@ -322,7 +326,7 @@ def test_environment_http_preview_settings_apply_to_live_runtime(tmp_path, monke
                 )
                 assert (
                     saved_environment_response["revision"] == 1
-                    and library_service_registry.library_media_runtime.media_runtime_settings.conversion_workers == 2
+                    and library_service_registry.library_media_runtime.media_runtime_settings.conversion_worker_count == 2
                 )
                 assert await read_active_preview_size() == (256, 256)
                 assert (

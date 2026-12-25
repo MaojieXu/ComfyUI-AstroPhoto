@@ -18,15 +18,15 @@ from ...database.repositories.media_operations import (
 )
 from ...domain.operations import MediaOperationKind, OperationCallerScope
 from ...schemas.media import (
-    AppendReceipt,
-    ExportReceipt,
-    ImportReceipt,
+    AssetExportReceiptRecord,
+    AssetImportReceiptRecord,
     ImportUnitResult,
-    OperationDetail,
-    OperationError,
+    MediaOperationDetailRecord,
+    MediaOperationErrorRecord,
+    MediaOperationPageResponse,
+    MediaOperationSummaryRecord,
     OperationListInput,
-    OperationPage,
-    OperationSummary,
+    SequenceAppendReceiptRecord,
 )
 from .operations import _check_import_retry_units, _group_import_units
 from .runtime import MediaLibraryService
@@ -63,7 +63,7 @@ def read_operation_receipt(
     after_page_cursor: str | None,
     maximum_item_count: int,
     operation_caller_scope: OperationCallerScope,
-) -> ImportReceipt | AppendReceipt | ExportReceipt | OperationDetail:
+) -> AssetImportReceiptRecord | SequenceAppendReceiptRecord | AssetExportReceiptRecord | MediaOperationDetailRecord:
     """Select the public receipt shape for one committed operation.
 
     Args:
@@ -93,7 +93,7 @@ def read_import_receipt(
     after_page_cursor: str | None = None,
     maximum_item_count: int = 50,
     operation_caller_scope: OperationCallerScope = "workbench",
-) -> ImportReceipt | AppendReceipt:
+) -> AssetImportReceiptRecord | SequenceAppendReceiptRecord:
     """Read an import or append receipt by operation identifier.
 
     Args:
@@ -118,7 +118,7 @@ def _build_import_receipt(
     operation_caller_scope: OperationCallerScope,
     after_page_cursor: str | None,
     maximum_item_count: int,
-) -> ImportReceipt | AppendReceipt:
+) -> AssetImportReceiptRecord | SequenceAppendReceiptRecord:
     """Report whole-operation totals and one page of unit results.
 
     Args:
@@ -135,16 +135,16 @@ def _build_import_receipt(
         unit_result_fields = (media_operation_record.media_operation_receipt or {}).get("append_result") or {}
         if not unit_result_fields:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-        return AppendReceipt(
-            retryable_units=retryable_unit_indices,
-            expected_version=((media_operation_record.media_operation_receipt or {}).get("request_metadata") or {})
+        return SequenceAppendReceiptRecord(
+            retryable_unit_indices=retryable_unit_indices,
+            expected_asset_version=((media_operation_record.media_operation_receipt or {}).get("request_metadata") or {})
             .get("append_to", {})
             .get("expected_version"),
             **operation_summary_fields,
-            asset_id=int(unit_result_fields["asset_id"]),
-            added_count=unit_result_fields.get("added_count"),
-            file_count=unit_result_fields.get("file_count"),
-            row_version=unit_result_fields.get("row_version"),
+            target_asset_identifier=int(unit_result_fields["asset_id"]),
+            added_file_count=unit_result_fields.get("added_count"),
+            asset_file_count=unit_result_fields.get("file_count"),
+            asset_row_version=unit_result_fields.get("row_version"),
         )
     receipt_page_offset = _read_import_cursor(media_operation_record.media_operation_id, after_page_cursor)
     grouped_items_by_unit = _group_import_units(database_read_session, media_operation_record.media_operation_id)
@@ -176,19 +176,19 @@ def _build_import_receipt(
             unit_result_fields = created_unit_record.operation_item_receipt or {}
             created_import_units.append(
                 ImportUnitResult(
-                    unit_index=import_unit_index,
-                    asset_id=int(unit_result_fields["asset_id"]),
-                    media_type=unit_result_fields.get("media_type"),
-                    file_count=unit_result_fields.get("file_count"),
-                    row_version=unit_result_fields.get("row_version"),
-                    source_index=created_unit_record.media_operation_item_intent.get("source_index")
+                    operation_unit_index=import_unit_index,
+                    created_asset_identifier=int(unit_result_fields["asset_id"]),
+                    asset_media_type=unit_result_fields.get("media_type"),
+                    asset_file_count=unit_result_fields.get("file_count"),
+                    asset_row_version=unit_result_fields.get("row_version"),
+                    plan_source_index=created_unit_record.media_operation_item_intent.get("source_index")
                     if created_unit_record.media_operation_item_intent
                     else None,
-                    code=None,
-                    stage=None,
-                    reason_code=None,
-                    request_id=None,
-                    retryable=None,
+                    application_error_code=None,
+                    failure_observation_stage=None,
+                    failure_reason_code=None,
+                    request_correlation_identifier=None,
+                    is_unit_retryable=None,
                 )
             )
         elif (
@@ -207,34 +207,37 @@ def _build_import_receipt(
             operation_error_fields = failed_unit_record.media_operation_item_error or {}
             failed_import_units.append(
                 ImportUnitResult(
-                    unit_index=import_unit_index,
-                    asset_id=None,
-                    media_type=None,
-                    file_count=None,
-                    row_version=None,
-                    source_index=failed_unit_record.media_operation_item_intent.get("source_index")
+                    operation_unit_index=import_unit_index,
+                    created_asset_identifier=None,
+                    asset_media_type=None,
+                    asset_file_count=None,
+                    asset_row_version=None,
+                    plan_source_index=failed_unit_record.media_operation_item_intent.get("source_index")
                     if failed_unit_record.media_operation_item_intent
                     else None,
-                    code=str(operation_error_fields.get("code", "operation_failed")),
-                    stage=str(operation_error_fields.get("stage", failed_unit_record.media_operation_item_stage)),
-                    reason_code=str(operation_error_fields.get("reason_code", "operation_failed")),
-                    request_id=operation_error_fields.get("request_id"),
-                    retryable=import_unit_index in retryable_unit_set and bool(operation_error_fields.get("retryable", False)),
+                    application_error_code=str(operation_error_fields.get("code", "operation_failed")),
+                    failure_observation_stage=str(
+                        operation_error_fields.get("stage", failed_unit_record.media_operation_item_stage)
+                    ),
+                    failure_reason_code=str(operation_error_fields.get("reason_code", "operation_failed")),
+                    request_correlation_identifier=operation_error_fields.get("request_id"),
+                    is_unit_retryable=import_unit_index in retryable_unit_set
+                    and bool(operation_error_fields.get("retryable", False)),
                 )
             )
         elif is_on_page:
             remaining_unit_indices.append(import_unit_index)
-    return ImportReceipt(
-        retryable_units=retryable_unit_indices,
+    return AssetImportReceiptRecord(
+        retryable_unit_indices=retryable_unit_indices,
         **operation_summary_fields,
         planned_asset_count=int((media_operation_record.media_operation_receipt or {}).get("planned_asset_count", total_unit_count)),
-        created_count=created_asset_count,
-        failed_count=failed_unit_count,
-        remaining_count=total_unit_count - created_asset_count - failed_unit_count,
-        created=created_import_units,
-        failed=failed_import_units,
-        remaining=remaining_unit_indices,
-        next_cursor=_encode_import_cursor(media_operation_record.media_operation_id, receipt_end_index)
+        created_asset_count=created_asset_count,
+        failed_unit_count=failed_unit_count,
+        remaining_unit_count=total_unit_count - created_asset_count - failed_unit_count,
+        created_unit_results=created_import_units,
+        failed_unit_results=failed_import_units,
+        remaining_unit_indices=remaining_unit_indices,
+        next_page_cursor=_encode_import_cursor(media_operation_record.media_operation_id, receipt_end_index)
         if receipt_end_index < total_unit_count
         else None,
     )
@@ -245,7 +248,7 @@ def list_operation_receipts(
     operation_list_input: OperationListInput,
     *,
     operation_caller_scope: OperationCallerScope | None = "workbench",
-) -> OperationPage:
+) -> MediaOperationPageResponse:
     """List operation summaries and counts in one read snapshot.
 
     Args:
@@ -253,23 +256,23 @@ def list_operation_receipts(
         operation_list_input: Filters and pagination controls.
         operation_caller_scope: Scope allowed to act on the results.
     """
-    after_page_cursor = _read_operation_cursor(operation_list_input.after)
+    after_page_cursor = _read_operation_cursor(operation_list_input.after_page_cursor)
     with library_media_runtime.database_transaction_manager.open_read_session() as database_read_session:
         operation_result_page = list_media_operations(
             database_read_session,
-            media_operation_kind=operation_list_input.kind,
-            operation_view_kind=operation_list_input.view,
+            media_operation_kind=operation_list_input.media_operation_kind,
+            operation_view_kind=operation_list_input.operation_view_kind,
             after_operation_cursor=after_page_cursor,
-            maximum_item_count=operation_list_input.limit,
+            maximum_item_count=operation_list_input.maximum_item_count,
         )
-        return OperationPage(
-            items=[
+        return MediaOperationPageResponse(
+            operation_summary_records=[
                 _build_operation_summary(listed_operation_record, operation_caller_scope)
                 for listed_operation_record in operation_result_page.page_item_records
             ],
-            total=operation_result_page.matched_record_count,
-            active_count=operation_result_page.active_operation_count,
-            next_cursor=_encode_operation_cursor(operation_result_page.next_page_cursor),
+            total_operation_count=operation_result_page.matched_record_count,
+            active_operation_count=operation_result_page.active_operation_count,
+            next_page_cursor=_encode_operation_cursor(operation_result_page.next_page_cursor),
         )
 
 
@@ -278,7 +281,7 @@ def read_operation_detail(
     media_operation_id: int,
     *,
     operation_caller_scope: OperationCallerScope | None = "workbench",
-) -> OperationDetail:
+) -> MediaOperationDetailRecord:
     """Return a public summary and the units eligible for retry.
 
     Args:
@@ -300,7 +303,7 @@ def lookup_operation_receipt(
     *,
     operation_caller_scope: OperationCallerScope,
     original_operation_id: int | None = None,
-) -> OperationDetail:
+) -> MediaOperationDetailRecord:
     """Resolve the original or retried request without replaying the write.
 
     Args:
@@ -333,7 +336,7 @@ def lookup_preview_operation(
     import_preview_id: str,
     *,
     operation_caller_scope: OperationCallerScope,
-) -> OperationDetail:
+) -> MediaOperationDetailRecord:
     """Find the committed operation associated with a caller preview.
 
     Args:
@@ -350,7 +353,7 @@ def lookup_preview_operation(
 
 def _build_operation_detail(
     database_read_session: Session, media_operation_record: MediaOperationRecord, operation_caller_scope: OperationCallerScope | None
-) -> OperationDetail:
+) -> MediaOperationDetailRecord:
     """Add public results and retry units without exposing internal intents.
 
     Args:
@@ -361,17 +364,17 @@ def _build_operation_detail(
     operation_summary_fields, retryable_unit_indices = _build_retry_summary(
         database_read_session, media_operation_record, operation_caller_scope
     )
-    return OperationDetail(
+    return MediaOperationDetailRecord(
         **operation_summary_fields,
-        resource_id=media_operation_record.target_asset_id,
-        retryable_units=retryable_unit_indices,
-        result=_project_public_result(media_operation_record),
+        related_resource_identifier=media_operation_record.target_asset_id,
+        retryable_unit_indices=retryable_unit_indices,
+        operation_result_payload=_project_public_result(media_operation_record),
     )
 
 
 def read_export_receipt(
     library_media_runtime: MediaLibraryService, media_operation_id: int, *, operation_caller_scope: OperationCallerScope = "workbench"
-) -> ExportReceipt:
+) -> AssetExportReceiptRecord:
     """Read export progress without exposing the destination path.
 
     Args:
@@ -386,7 +389,10 @@ def read_export_receipt(
         return _build_export_receipt(media_operation_record, operation_caller_scope)
 
 
-def _build_export_receipt(media_operation_record: MediaOperationRecord, operation_caller_scope: OperationCallerScope) -> ExportReceipt:
+def _build_export_receipt(
+    media_operation_record: MediaOperationRecord,
+    operation_caller_scope: OperationCallerScope,
+) -> AssetExportReceiptRecord:
     """Project export totals and progress from the saved receipt.
 
     Args:
@@ -394,13 +400,13 @@ def _build_export_receipt(media_operation_record: MediaOperationRecord, operatio
         operation_caller_scope: Scope used to authorize verification.
     """
     export_receipt_fields = media_operation_record.media_operation_receipt or {}
-    return ExportReceipt(
+    return AssetExportReceiptRecord(
         **_build_operation_summary(media_operation_record, operation_caller_scope).model_dump(mode="python"),
-        asset_id=media_operation_record.target_asset_id or int(export_receipt_fields.get("asset_id", 0)),
-        file_count=int(export_receipt_fields.get("file_count", media_operation_record.total_item_count or 0)),
-        copied_count=int(export_receipt_fields.get("copied_count", media_operation_record.processed_item_count)),
-        verified_bytes=int(export_receipt_fields.get("verified_bytes", 0)),
-        output_name=export_receipt_fields.get("output_name"),
+        exported_asset_identifier=media_operation_record.target_asset_id or int(export_receipt_fields.get("asset_id", 0)),
+        exported_file_count=int(export_receipt_fields.get("file_count", media_operation_record.total_item_count or 0)),
+        copied_file_count=int(export_receipt_fields.get("copied_count", media_operation_record.processed_item_count)),
+        verified_byte_count=int(export_receipt_fields.get("verified_bytes", 0)),
+        output_file_name=export_receipt_fields.get("output_name"),
     )
 
 
@@ -415,7 +421,7 @@ def _project_public_result(media_operation_record: MediaOperationRecord) -> dict
 
 def _build_operation_summary(
     media_operation_record: MediaOperationRecord, operation_caller_scope: OperationCallerScope | None
-) -> OperationSummary:
+) -> MediaOperationSummaryRecord:
     """Derive permitted actions from the operation state and caller.
 
     Args:
@@ -423,20 +429,22 @@ def _build_operation_summary(
         operation_caller_scope: Scope requesting the summary.
     """
     operation_error_fields = (
-        OperationError(**media_operation_record.media_operation_error) if media_operation_record.media_operation_error else None
+        MediaOperationErrorRecord(**media_operation_record.media_operation_error)
+        if media_operation_record.media_operation_error
+        else None
     )
-    return OperationSummary(
-        operation_id=media_operation_record.media_operation_id,
-        kind=media_operation_record.media_operation_kind,
-        status=media_operation_record.media_operation_status,
-        phase=media_operation_record.media_operation_phase,
-        processed=media_operation_record.processed_item_count,
-        total=media_operation_record.total_item_count,
-        cancel_requested=media_operation_record.is_cancellation_requested,
+    return MediaOperationSummaryRecord(
+        media_operation_identifier=media_operation_record.media_operation_id,
+        media_operation_kind=media_operation_record.media_operation_kind,
+        operation_status_kind=media_operation_record.media_operation_status,
+        operation_phase_kind=media_operation_record.media_operation_phase,
+        processed_item_count=media_operation_record.processed_item_count,
+        total_item_count=media_operation_record.total_item_count,
+        is_cancellation_requested=media_operation_record.is_cancellation_requested,
         can_verify_export=media_operation_record.media_operation_caller_scope == operation_caller_scope
         and media_operation_record.media_operation_kind == "export"
         and media_operation_record.media_operation_status == "unconfirmed",
-        cancellable=(
+        is_operation_cancellable=(
             media_operation_record.media_operation_caller_scope == operation_caller_scope
             and media_operation_record.media_operation_status in ("queued", "running")
             and (
@@ -444,10 +452,10 @@ def _build_operation_summary(
                 or (media_operation_record.media_operation_kind == "export" and media_operation_record.media_operation_phase != "verifying")
             )
         ),
-        cleanup_pending=media_operation_record.is_cleanup_pending,
+        is_cleanup_pending=media_operation_record.is_cleanup_pending,
         created_at_utc=media_operation_record.created_at_utc,
         updated_at_utc=media_operation_record.updated_at_utc,
-        error=operation_error_fields,
+        operation_error_record=operation_error_fields,
     )
 
 
@@ -495,7 +503,9 @@ def _read_import_cursor(media_operation_id: int, encoded_page_cursor: str | None
             raise ValueError
         return receipt_page_offset
     except (ValueError, TypeError, json.JSONDecodeError, UnicodeError):
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"fields": {"after": "invalid_cursor"}}
+        ) from None
 
 
 def _read_operation_cursor(encoded_page_cursor: str | None) -> tuple[str, int] | None:
@@ -519,4 +529,6 @@ def _read_operation_cursor(encoded_page_cursor: str | None) -> tuple[str, int] |
             raise ValueError
         return creation_timestamp_text, media_operation_id
     except (ValueError, TypeError, json.JSONDecodeError, UnicodeError):
-        raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"fields": {"after": "invalid_cursor"}}) from None
+        raise AstroPhotoError(
+            ApplicationErrorCode.INVALID_REQUEST, public_error_details={"fields": {"after": "invalid_cursor"}}
+        ) from None

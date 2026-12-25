@@ -4,9 +4,9 @@ from json import loads
 from math import isfinite
 from typing import Literal, overload
 
-from ....nodes import Points, Rect, Region, Regions
+from ....nodes import RectangleGeometryValue, SampleRegionRecord, SamplingPointValues, SamplingRegionValues
 
-type PixelSelectionAlias = Rect | Points | Regions
+type PixelSelectionAlias = RectangleGeometryValue | SamplingPointValues | SamplingRegionValues
 
 
 def _validate_pixel_coordinates(raw_coordinate_values: object, expected_coordinate_count: int) -> tuple[int, ...]:
@@ -33,7 +33,7 @@ def _validate_pixel_coordinates(raw_coordinate_values: object, expected_coordina
     return tuple(validated_coordinate_values)
 
 
-def _parse_region_record(raw_region_value: object) -> Region:
+def _parse_region_record(raw_region_value: object) -> SampleRegionRecord:
     """Validate one serialized region record and construct its geometry value.
 
     Args:
@@ -84,7 +84,7 @@ def _parse_region_record(raw_region_value: object) -> Region:
             else:
                 raise ValueError("Region override values must be strings or numbers")
             validated_override_values[override_field_name] = override_field_value
-    return Region(
+    return SampleRegionRecord(
         region_left_pixels,
         region_top_pixels,
         region_width_pixels,
@@ -95,19 +95,19 @@ def _parse_region_record(raw_region_value: object) -> Region:
 
 
 @overload
-def parse_geometry_selection(selection_geometry_kind: Literal["rect"], raw_selection_payload: object) -> Rect | None:
+def parse_geometry_selection(selection_geometry_kind: Literal["rect"], raw_selection_payload: object) -> RectangleGeometryValue | None:
     """Parse a rectangle selection payload."""
     ...
 
 
 @overload
-def parse_geometry_selection(selection_geometry_kind: Literal["points"], raw_selection_payload: object) -> Points | None:
+def parse_geometry_selection(selection_geometry_kind: Literal["points"], raw_selection_payload: object) -> SamplingPointValues | None:
     """Parse a sample-point selection payload."""
     ...
 
 
 @overload
-def parse_geometry_selection(selection_geometry_kind: Literal["regions"], raw_selection_payload: object) -> Regions | None:
+def parse_geometry_selection(selection_geometry_kind: Literal["regions"], raw_selection_payload: object) -> SamplingRegionValues | None:
     """Parse a multi-region selection payload."""
     ...
 
@@ -149,7 +149,7 @@ def parse_geometry_selection(
     return tuple(_parse_region_record(serialized_region_record) for serialized_region_record in decoded_geometry_payload)
 
 
-def validate_rectangle_bounds(candidate_rectangle_bounds: Rect, image_pixel_dimensions: tuple[int, int]) -> None:
+def validate_rectangle_bounds(candidate_rectangle_bounds: RectangleGeometryValue, image_pixel_dimensions: tuple[int, int]) -> None:
     """Reject a rectangle that extends outside the original image grid.
 
     Args:

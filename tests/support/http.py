@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, nullcontext
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from pydantic import Field
 
 from astrophoto.api.middleware.security import (
     INSTANCE_IDENTIFIER_HEADER,
@@ -22,17 +23,17 @@ from astrophoto.core.config import RuntimeAppSettings
 from astrophoto.mcp.lifecycle import McpListenerController
 from astrophoto.mcp.registry import build_operation_catalog
 from astrophoto.runtime import ApplicationRuntimeContext
-from astrophoto.schemas.schema_models import OutputModel
+from astrophoto.schemas.schema_models import ProtocolOutputModel
 from astrophoto.storage.library.runtime import LibraryServiceBinding
 
 LOCAL_AUTHENTICATION_HEADERS = {"X-AstroPhoto-Local": "1"}
 PRIVATE_RESPONSE_KEYS = frozenset({"name_key", "first_used_at_utc"})
 
 
-class AggregateCountResponse(OutputModel):
+class AggregateCountResponse(ProtocolOutputModel):
     """Minimal route response exposing one aggregate count."""
 
-    count: int
+    aggregate_item_count: int = Field(alias="count")
 
 
 def _has_private_response_key(response_json_value: object) -> bool:
@@ -90,8 +91,8 @@ async def open_isolated_application(
     Yields:
         Running application exposing runtime, storage and services.
     """
-    runtime_application_settings = RuntimeAppSettings(data_home=application_data_root_path)
-    runtime_application_settings.data_home.mkdir(parents=True, exist_ok=True)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=application_data_root_path)
+    runtime_application_settings.library_root_path.mkdir(parents=True, exist_ok=True)
     application_holder_map: dict[str, AstroPhotoApplication] = {}
     mcp_listener_instance = None
     if should_enable_mcp_listener:
@@ -117,9 +118,15 @@ async def open_isolated_application(
     try:
         if mcp_listener_instance is not None:
             async with asyncio.timeout(15):
-                while mcp_listener_instance.read_listener_summary().status == "starting":
+                while (
+                    mcp_listener_instance.read_listener_summary().listener_lifecycle_status
+                    == "starting"
+                ):
                     await asyncio.sleep(0.02)
-            assert mcp_listener_instance.read_listener_summary().status == "running", mcp_listener_instance.read_listener_summary()
+            assert (
+                mcp_listener_instance.read_listener_summary().listener_lifecycle_status
+                == "running"
+            ), mcp_listener_instance.read_listener_summary()
         yield running_application_instance
     finally:
         await running_application_instance.close_application_lifecycle()

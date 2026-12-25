@@ -4,7 +4,7 @@ import asyncio
 import time
 from pathlib import Path
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from fastmcp import Client
 from tests.support.equipment import CAMERA_PROFILE_PAYLOAD
@@ -637,8 +637,8 @@ def test_http_camera_images_mcp_sequence_preserves_cross_protocol_contract(tmp_p
         """Observe an explicit HTTP-imported sequence through HTTP and MCP."""
         first_source_path = tmp_path / "red.fit"
         second_source_path = tmp_path / "blue.fit"
-        fits.writeto(first_source_path, np.full((3, 5), 29, dtype=np.int16))
-        fits.writeto(second_source_path, np.full((3, 5), 31, dtype=np.int16))
+        fits.writeto(first_source_path, numpy.full((3, 5), 29, dtype=numpy.int16))
+        fits.writeto(second_source_path, numpy.full((3, 5), 31, dtype=numpy.int16))
         sequence_asset_name = "Combined Sequence"
 
         async with open_isolated_application(
@@ -651,7 +651,9 @@ def test_http_camera_images_mcp_sequence_preserves_cross_protocol_contract(tmp_p
             }
             mcp_listener_instance = running_application_instance.mcp_listener_controller
             assert mcp_listener_instance is not None
-            mcp_listener_url = mcp_listener_instance.read_listener_details().url
+            mcp_listener_url = (
+                mcp_listener_instance.read_listener_details().listener_service_url
+            )
             assert mcp_listener_url is not None
             async with (
                 create_route_test_client(
@@ -735,8 +737,8 @@ def test_http_mcp_sequence_explicit_reverse_order_preserves_member_positions(tmp
         """Verify positions, file pages, provenance and reverse references stay B then A."""
         first_source_path = tmp_path / "frame_alpha.fit"
         second_source_path = tmp_path / "frame_beta.fit"
-        fits.writeto(first_source_path, np.full((3, 5), 41, dtype=np.int16))
-        fits.writeto(second_source_path, np.full((3, 5), 43, dtype=np.int16))
+        fits.writeto(first_source_path, numpy.full((3, 5), 41, dtype=numpy.int16))
+        fits.writeto(second_source_path, numpy.full((3, 5), 43, dtype=numpy.int16))
         sequence_asset_name = "Reverse Ordered Sequence"
 
         async with open_isolated_application(
@@ -749,7 +751,9 @@ def test_http_mcp_sequence_explicit_reverse_order_preserves_member_positions(tmp
             }
             mcp_listener_instance = running_application_instance.mcp_listener_controller
             assert mcp_listener_instance is not None
-            mcp_listener_url = mcp_listener_instance.read_listener_details().url
+            mcp_listener_url = (
+                mcp_listener_instance.read_listener_details().listener_service_url
+            )
             assert mcp_listener_url is not None
             async with (
                 create_route_test_client(
@@ -837,8 +841,8 @@ def test_http_mcp_partial_publish_retries_failed_unit_without_duplicates(tmp_pat
         """Fail only the second publication, retry it, then verify missing reads are inert."""
         first_source_path = tmp_path / "partial_a.fit"
         second_source_path = tmp_path / "partial_b.fit"
-        fits.writeto(first_source_path, np.full((3, 5), 61, dtype=np.int16))
-        fits.writeto(second_source_path, np.full((3, 5), 67, dtype=np.int16))
+        fits.writeto(first_source_path, numpy.full((3, 5), 61, dtype=numpy.int16))
+        fits.writeto(second_source_path, numpy.full((3, 5), 67, dtype=numpy.int16))
         first_asset_display_name = "Partial Alpha"
         second_asset_display_name = "Partial Beta"
         import_idempotency_key = "partial-dual-source"
@@ -854,7 +858,9 @@ def test_http_mcp_partial_publish_retries_failed_unit_without_duplicates(tmp_pat
             }
             mcp_listener_instance = running_application_instance.mcp_listener_controller
             assert mcp_listener_instance is not None
-            mcp_listener_url = mcp_listener_instance.read_listener_details().url
+            mcp_listener_url = (
+                mcp_listener_instance.read_listener_details().listener_service_url
+            )
             assert mcp_listener_url is not None
             with running_application_instance.library_storage_manager.acquire_library_service_binding() as active_service_binding:
                 managed_media_paths = active_service_binding.active_library_services.library_media_runtime.managed_media_paths

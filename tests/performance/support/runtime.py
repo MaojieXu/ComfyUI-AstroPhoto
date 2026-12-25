@@ -73,43 +73,52 @@ def _create_listener_with_port(
 
 @asynccontextmanager
 async def open_test_application(
-    root: Path, *, listener: bool = False, settings: RuntimeAppSettings | None = None, workflow: WorkflowClientRouterService | None = None
+    application_root_path: Path,
+    *,
+    is_mcp_listener_enabled: bool = False,
+    runtime_application_settings: RuntimeAppSettings | None = None,
+    workflow_router_service: WorkflowClientRouterService | None = None,
 ):
     """Open one isolated application for benchmark execution.
 
     Args:
-        root: Temporary data home hosting the isolated application.
-        listener: Whether to start an MCP listener for the benchmark.
-        settings: Optional preconfigured application runtime settings.
-        workflow: Optional workflow router service installed before startup.
+        application_root_path: Temporary library root hosting the isolated application.
+        is_mcp_listener_enabled: Whether to start an in-process MCP listener for the benchmark.
+        runtime_application_settings: Optional preconfigured application runtime settings.
+        workflow_router_service: Optional workflow router service installed before startup.
     """
-    root = root.expanduser().resolve()
-    settings = settings or RuntimeAppSettings(data_home=root)
-    settings.data_home.mkdir(parents=True, exist_ok=True)
+    application_root_path = application_root_path.expanduser().resolve()
+    runtime_application_settings = runtime_application_settings or RuntimeAppSettings(
+        library_root_path=application_root_path
+    )
+    runtime_application_settings.library_root_path.mkdir(parents=True, exist_ok=True)
     application_holder_by_name: dict[str, AstroPhotoApplication[Any]] = {}
     listener_controller_instance = (
         _create_listener_with_port(find_available_loopback_port(), application_holder_by_name)
-        if listener
+        if is_mcp_listener_enabled
         else None
     )
     isolated_application_instance = AstroPhotoApplication(
-        settings,
+        runtime_application_settings,
         is_trusted_local_host=True,
         mcp_listener_instance=listener_controller_instance,
     )
-    if workflow is not None:
-        isolated_application_instance.workflow_router_service = workflow
+    if workflow_router_service is not None:
+        isolated_application_instance.workflow_router_service = workflow_router_service
     application_holder_by_name["app"] = isolated_application_instance
     await isolated_application_instance.start_application_lifecycle()
     try:
         if listener_controller_instance is not None:
             async with asyncio.timeout(15):
                 while (
-                    listener_controller_instance.read_listener_summary().status
+                    listener_controller_instance.read_listener_summary().listener_lifecycle_status
                     == "starting"
                 ):
                     await asyncio.sleep(0.02)
-            if listener_controller_instance.read_listener_summary().status != "running":
+            if (
+                listener_controller_instance.read_listener_summary().listener_lifecycle_status
+                != "running"
+            ):
                 raise RuntimeError(
                     f"MCP listener did not start: {listener_controller_instance.read_listener_summary()}"
                 )
@@ -118,58 +127,65 @@ async def open_test_application(
         await isolated_application_instance.close_application_lifecycle()
 
 
-def auth_headers(app: AstroPhotoApplication[Any]) -> dict[str, str]:
+def build_authentication_headers(
+    running_application_instance: AstroPhotoApplication[Any],
+) -> dict[str, str]:
     """Build authenticated protocol headers for one isolated application.
 
     Args:
-        app: Running isolated application contributing runtime and storage identity.
+        running_application_instance: Running isolated application contributing runtime and storage identity.
     """
     return {
         "X-AstroPhoto-Local": "1",
-        RUNTIME_IDENTIFIER_HEADER: app.application_runtime_context.application_runtime_identifier,
-        INSTANCE_IDENTIFIER_HEADER: app.library_storage_manager.library_instance_identifier
+        RUNTIME_IDENTIFIER_HEADER: running_application_instance.application_runtime_context.application_runtime_identifier,
+        INSTANCE_IDENTIFIER_HEADER: running_application_instance.library_storage_manager.library_instance_identifier
         or "unavailable",
     }
 
 
 @asynccontextmanager
-async def http_client(app: AstroPhotoApplication[Any], groups: tuple[str, ...] | None = None):
+async def open_benchmark_http_client(
+    running_application_instance: AstroPhotoApplication[Any],
+    route_group_names: tuple[str, ...] | None = None,
+):
     """Open one loopback HTTP client bound to selected application route groups.
 
     Args:
-        app: Running isolated application providing the runtime and storage facade.
-        groups: Optional explicit route group names to register.
+        running_application_instance: Running isolated application providing the runtime and storage facade.
+        route_group_names: Optional explicit route group names to register.
     """
     isolated_aiohttp_application = web.Application()
     route_table_definitions = web.RouteTableDef()
     register_http_routes(
         route_table_definitions,
-        app.application_runtime_context,
-        build_http_routes(app, selected_group_names=groups),
+        running_application_instance.application_runtime_context,
+        build_http_routes(running_application_instance, selected_group_names=route_group_names),
     )
     isolated_aiohttp_application.add_routes(route_table_definitions)
     async with TestClient(TestServer(isolated_aiohttp_application)) as loopback_http_client:
-        yield loopback_http_client, auth_headers(app)
+        yield loopback_http_client, build_authentication_headers(running_application_instance)
 
 
-class InlineRunner:
+class InlineMediaOperationRunner:
     """Synchronous operation trigger used by isolated service benchmarks."""
 
-    def __init__(self, database, settings) -> None:
+    def __init__(self, database_transaction_manager, media_runtime_settings) -> None:
         """Create the synchronous benchmark media-operation runner.
 
         Args:
-            database: Benchmark database manager owning the isolated library.
-            settings: Runtime media settings used for accepted benchmark jobs.
+            database_transaction_manager: Benchmark database manager owning the isolated library.
+            media_runtime_settings: Runtime media settings used for accepted benchmark jobs.
         """
-        self.media_runtime_settings = settings
-        self.database = database
-        self.jobs = {}
+        self.media_runtime_settings = media_runtime_settings
+        self.database_transaction_manager = database_transaction_manager
+        self.queued_media_operations = {}
 
     @contextmanager
     def acquire_library_binding(self):
         """Borrow the benchmark library for this synchronous job."""
-        yield LibraryServiceBinding(self.database.library_instance_id, object())
+        yield LibraryServiceBinding(
+            self.database_transaction_manager.library_instance_id, object()
+        )
 
     def submit_media_operation(self, media_operation_id, media_work_callback) -> None:
         """Defer one accepted job until the benchmark starts its measured step.
@@ -178,7 +194,7 @@ class InlineRunner:
             media_operation_id: Key used to start the accepted job.
             media_work_callback: Production worker that receives operation control.
         """
-        self.jobs[media_operation_id] = media_work_callback
+        self.queued_media_operations[media_operation_id] = media_work_callback
 
     def request_operation_cancel(self, _media_operation_id) -> bool:
         """Acknowledge the cancellation without starting an actual thread.

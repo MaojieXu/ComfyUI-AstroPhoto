@@ -16,7 +16,7 @@ from ...core.filesystem.paths import validate_storage_filename
 from ...database.models.assets import ManagedFileRecord
 from ...database.repositories.assets import get_asset_record
 from ...database.repositories.assets.files import load_node_file_members
-from ...nodes import Registration
+from ...nodes import NodeRegistrationRecord
 from ...schemas.media import HostPathsSource, MediaImportInput
 from ...storage.media.reading import read_authorized_source_identity
 from ..media.imports.commit import commit_import_plan
@@ -169,7 +169,7 @@ def list_source_file_members(
     ):
         raise AstroPhotoError(
             ApplicationErrorCode.RESOURCE_NOT_FOUND,
-            details={"reason": "reselect_source"},
+            public_error_details={"reason": "reselect_source"},
         )
     database_asset_identifier = int(asset_number_text)
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
@@ -178,7 +178,7 @@ def list_source_file_members(
         if library_asset_record is None or library_asset_record.asset_media_type not in accepted_media_types:
             raise AstroPhotoError(
                 ApplicationErrorCode.RESOURCE_NOT_FOUND,
-                details={"reason": "reselect_source"},
+                public_error_details={"reason": "reselect_source"},
             )
         managed_file_query = (
             select(ManagedFileRecord)
@@ -197,7 +197,7 @@ def list_source_file_members(
         if member_separator_text and not managed_file_records:
             raise AstroPhotoError(
                 ApplicationErrorCode.RESOURCE_NOT_FOUND,
-                details={"reason": "reselect_source"},
+                public_error_details={"reason": "reselect_source"},
             )
         source_member_records = []
         for managed_file_record in managed_file_records:
@@ -398,7 +398,7 @@ def _select_named_members(
 
 
 def _copy_source_members(
-    registered_node_entry: Registration,
+    registered_node_entry: NodeRegistrationRecord,
     node_result_store: NodeResultStore,
     target_canvas_identifier: int,
     canvas_node_identifier: str,
@@ -445,7 +445,7 @@ def _copy_source_members(
             "output",
             source_member_records,
             total_stage_bytes,
-            registered_node_type=registered_node_entry.node.node_id,
+            registered_node_type=registered_node_entry.declared_node_definition.node_type_identifier,
         ) as result_execution_session:
             for source_member_index, (
                 source_member_record,
@@ -486,7 +486,7 @@ def _copy_source_members(
 
 
 def run_resource_operation(
-    registered_node_entry: Registration,
+    registered_node_entry: NodeRegistrationRecord,
     node_result_store: NodeResultStore,
     media_runtime_service: MediaLibraryService,
     target_canvas_identifier: int,
@@ -512,7 +512,7 @@ def run_resource_operation(
     Returns:
         Published result references or an imported operation identifier.
     """
-    selected_resource_action = registered_node_entry.node.resource
+    selected_resource_action = registered_node_entry.declared_node_definition.resource_action_kind
     result_publication_kind: NodePublicationKind = "preview" if is_trial_execution else "output"
     execution_checkpoint_callback()
     if selected_resource_action in ("file", "folder"):
@@ -542,11 +542,16 @@ def run_resource_operation(
         )
     elif selected_resource_action == "aggregate":
         connected_source_references: list[PublishedNodeReference] = []
-        for dynamic_input_group in registered_node_entry.inputs:
-            dynamic_input_values = supplied_parameter_values.get(dynamic_input_group.id, {})
+        for dynamic_input_group in registered_node_entry.registered_input_ports:
+            dynamic_input_values = supplied_parameter_values.get(
+                dynamic_input_group.node_port_identifier,
+                {},
+            )
             for dynamic_input_key in sorted(
                 dynamic_input_values,
-                key=lambda dynamic_input_identifier: int(dynamic_input_identifier.removeprefix(dynamic_input_group.prefix or "")),
+                key=lambda dynamic_input_identifier: int(
+                    dynamic_input_identifier.removeprefix(dynamic_input_group.dynamic_port_prefix or "")
+                ),
             ):
                 connected_source_references.extend(
                     _validate_source_references(
@@ -591,7 +596,7 @@ def run_resource_operation(
             raise ValueError("Select a FITS image")
     if not source_member_records:
         raise ValueError("The source contains no available files")
-    declared_output_port = registered_node_entry.outputs[0]
+    declared_output_port = registered_node_entry.registered_output_ports[0]
     if selected_resource_action in ("aggregate", "select"):
         if not is_trial_execution:
             return _copy_source_members(
@@ -599,7 +604,7 @@ def run_resource_operation(
                 node_result_store,
                 target_canvas_identifier,
                 canvas_node_identifier,
-                declared_output_port.id,
+                declared_output_port.node_port_identifier,
                 source_member_records,
                 execution_checkpoint_callback,
             )
@@ -607,14 +612,16 @@ def run_resource_operation(
             target_canvas_identifier,
             canvas_node_identifier,
             source_member_records,
-            registered_node_type=registered_node_entry.node.node_id,
+            registered_node_type=registered_node_entry.declared_node_definition.node_type_identifier,
             is_formal_only_lookup=True,
         )
         if matched_formal_publication:
             return PublishedNodeExecutionResult(*matched_formal_publication)
     port_member_records_by_port = {
         (
-            f"{declared_output_port.id}.{source_member_index}" if declared_output_port.kind == "folder" else declared_output_port.id
+            f"{declared_output_port.node_port_identifier}.{source_member_index}"
+            if declared_output_port.port_media_kind == "folder"
+            else declared_output_port.node_port_identifier
         ): source_member_record
         for source_member_index, source_member_record in enumerate(source_member_records)
     }
@@ -634,7 +641,7 @@ def run_resource_operation(
             for output_port_id, source_member_record in port_member_records_by_port.items()
         },
         reference_metadata_by_port,
-        registered_node_type=registered_node_entry.node.node_id,
+        registered_node_type=registered_node_entry.declared_node_definition.node_type_identifier,
     )
     return PublishedNodeExecutionResult(published_publication_kind, published_node_references)
 
@@ -718,9 +725,9 @@ def _import_source_members(
             "import",
             import_operation_key,
             operation_caller_scope="workbench",
-        ).operation_id
+        ).media_operation_identifier
     except AstroPhotoError as operation_lookup_error:
-        if operation_lookup_error.code != ApplicationErrorCode.RESOURCE_NOT_FOUND:
+        if operation_lookup_error.application_error_code != ApplicationErrorCode.RESOURCE_NOT_FOUND:
             raise
     validated_catalog_fields = _parse_import_catalog(raw_catalog_payload, is_folder_import=is_folder_import)
     lease_context_stack = ExitStack()
@@ -764,7 +771,7 @@ def _import_source_members(
         preview_import_plan = build_import_preview(
             media_runtime_service, validated_import_input, workflow_import_sources=import_workflow_sources
         )
-        preview_plan_identifier = preview_import_plan.preview_id
+        preview_plan_identifier = preview_import_plan.import_preview_identifier
         accepted_import_result = commit_import_plan(
             media_runtime_service,
             preview_plan_identifier,
@@ -772,16 +779,16 @@ def _import_source_members(
             operation_scheduled_callback=retain_import_leases,
         )
         is_operation_committed = True
-        return accepted_import_result.operation_id
+        return accepted_import_result.media_operation_identifier
     except AstroPhotoError as import_operation_error:
-        if import_operation_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+        if import_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             is_operation_committed = True
             return lookup_operation_receipt(
                 media_runtime_service,
                 "import",
                 import_operation_key,
                 operation_caller_scope="workbench",
-            ).operation_id
+            ).media_operation_identifier
         raise
     finally:
         lease_context_stack.close()

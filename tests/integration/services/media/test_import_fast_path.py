@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from sqlalchemy import select
@@ -39,12 +39,14 @@ def schedule_import_operation(media_runtime_factory, temporary_directory_path, m
     source_input_directory = temporary_directory_path / "sky"
     source_input_directory.mkdir()
     for i in range(item_record_count):
-        fits.writeto(source_input_directory / f"p{i}.fit", np.full((3, 7), i, dtype=np.uint16), header=fits.Header({"OBJECT": "strip"}))
+        fits.writeto(source_input_directory / f"p{i}.fit", numpy.full((3, 7), i, dtype=numpy.uint16), header=fits.Header({"OBJECT": "strip"}))
     import_request_model = MediaImportInput(
         media_type=media_operation_kind, source=HostDirectorySource(kind="host_directory", directory=str(source_input_directory))
     )
     import_plan_snapshot = build_import_preview(media_runtime_service, import_request_model)
-    media_operation_id = commit_import_plan(media_runtime_service, import_plan_snapshot.preview_id, "fast-import").operation_id
+    media_operation_id = commit_import_plan(
+        media_runtime_service, import_plan_snapshot.import_preview_identifier, "fast-import"
+    ).media_operation_identifier
     return media_runtime_service, media_operation_id, media_operation_runner.media_jobs_by_id[media_operation_id]
 
 
@@ -93,7 +95,7 @@ def test_import_without_content_digest_and_durable_manifest(media_runtime_factor
         recorded_plan_digest.assert_not_called()
         # 3 member checkpoints, up to 4 fixed transactions for preparation, registration and completion.
         assert recorded_write_transactions.call_count <= 7
-    assert read_import_receipt(media_runtime_service, media_operation_id).status == "completed"
+    assert read_import_receipt(media_runtime_service, media_operation_id).operation_status_kind == "completed"
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
         for i, managed_file_record in enumerate(
             database_read_session.scalars(select(ManagedFileRecord).order_by(ManagedFileRecord.managed_file_position))
@@ -111,7 +113,7 @@ def test_import_without_content_digest_and_durable_manifest(media_runtime_factor
                 == (tmp_path / "sky" / managed_file_record.managed_file_original_filename).stat().st_size
             )
             assert "source_sha256" not in managed_file_record.managed_file_conversion
-            assert np.all(fits.getdata(source_file_path) == i)
+            assert numpy.all(fits.getdata(source_file_path) == i)
 
 
 def test_independent_image_batch_checks_each_read_once_and_batches_commits(media_runtime_factory, tmp_path, monkeypatch):
@@ -124,7 +126,7 @@ def test_independent_image_batch_checks_each_read_once_and_batches_commits(media
     for loop_position_index in range(10):
         fits.writeto(
             source_input_directory / f"p{loop_position_index:02d}.fit",
-            np.full((3, 7), loop_position_index, dtype=np.uint16),
+            numpy.full((3, 7), loop_position_index, dtype=numpy.uint16),
             header=fits.Header({"OBJECT": "strip"}),
         )
     media_import_request = MediaImportInput(
@@ -132,7 +134,9 @@ def test_independent_image_batch_checks_each_read_once_and_batches_commits(media
         source=HostDirectorySource(kind="host_directory", directory=str(source_input_directory)),
     )
     import_plan_snapshot = build_import_preview(media_runtime_service, media_import_request)
-    media_operation_id = commit_import_plan(media_runtime_service, import_plan_snapshot.preview_id, "batched-images").operation_id
+    media_operation_id = commit_import_plan(
+        media_runtime_service, import_plan_snapshot.import_preview_identifier, "batched-images"
+    ).media_operation_identifier
     expected_source_paths = set(source_input_directory.glob("*.fit"))
     opened_source_paths = []
     original_path_open = Path.open
@@ -157,7 +161,10 @@ def test_independent_image_batch_checks_each_read_once_and_batches_commits(media
     ) as recorded_write_transactions:
         media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
     operation_result_payload = read_import_receipt(media_runtime_service, media_operation_id)
-    assert operation_result_payload.status == "completed" and operation_result_payload.created_count == 10
+    assert (
+        operation_result_payload.operation_status_kind == "completed"
+        and operation_result_payload.created_asset_count == 10
+    )
     assert sorted(opened_source_paths) == sorted(expected_source_paths)
     assert recorded_write_transactions.call_count <= 16
 
@@ -168,13 +175,15 @@ def test_sequence_rejects_inaccessible_second_parent(media_runtime_factory, tmp_
     source_file_paths = [tmp_path / "a" / "p0.fit", tmp_path / "b" / "p1.fit"]
     for source_file_path in source_file_paths:
         source_file_path.parent.mkdir()
-        fits.writeto(source_file_path, np.ones((3, 7), dtype=np.uint16), header=fits.Header({"OBJECT": "strip"}))
+        fits.writeto(source_file_path, numpy.ones((3, 7), dtype=numpy.uint16), header=fits.Header({"OBJECT": "strip"}))
     media_import_request = MediaImportInput(
         media_type="sequence",
         source=HostPathsSource(kind="host_paths", paths=list(map(str, source_file_paths))),
     )
     import_plan_snapshot = build_import_preview(media_runtime_service, media_import_request)
-    media_operation_id = commit_import_plan(media_runtime_service, import_plan_snapshot.preview_id, "mixed-parents").operation_id
+    media_operation_id = commit_import_plan(
+        media_runtime_service, import_plan_snapshot.import_preview_identifier, "mixed-parents"
+    ).media_operation_identifier
     original_path_open = Path.open
 
     def validate_second_source_open(source_file_path, *open_positional_arguments, **open_keyword_arguments):
@@ -192,8 +201,11 @@ def test_sequence_rejects_inaccessible_second_parent(media_runtime_factory, tmp_
     monkeypatch.setattr(Path, "open", validate_second_source_open)
     media_operation_runner.media_jobs_by_id[media_operation_id](MediaOperationControlState(Event(), Event()))
     operation_result_payload = read_import_receipt(media_runtime_service, media_operation_id)
-    assert operation_result_payload.status == "failed" and operation_result_payload.failed_count == 1
-    assert operation_result_payload.remaining_count == operation_result_payload.created_count == 0
+    assert (
+        operation_result_payload.operation_status_kind == "failed"
+        and operation_result_payload.failed_unit_count == 1
+    )
+    assert operation_result_payload.remaining_unit_count == operation_result_payload.created_asset_count == 0
     assert not list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits"))
 
 
@@ -243,8 +255,11 @@ def test_batch_preparation_failure_discards_all_owned_stages(media_runtime_facto
     import_operation_job(MediaOperationControlState(Event(), Event()))
     operation_result_payload = read_import_receipt(media_runtime_service, media_operation_id)
     assert observed_stage_sizes == [2]
-    assert operation_result_payload.status == "failed" and operation_result_payload.failed_count == 2
-    assert not operation_result_payload.cleanup_pending and not operation_result_payload.created_count
+    assert (
+        operation_result_payload.operation_status_kind == "failed"
+        and operation_result_payload.failed_unit_count == 2
+    )
+    assert not operation_result_payload.is_cleanup_pending and not operation_result_payload.created_asset_count
     assert not operation_staging_root.exists()
     assert len(list((tmp_path / "sky").glob("*.fit"))) == 2
 
@@ -257,7 +272,7 @@ def test_source_replaced_after_preview_is_rejected_before_conversion(media_runti
     source_file_path = tmp_path / "sky" / "p0.fit"
     initial_file_stat = source_file_path.stat()
     replacement_file_path = tmp_path / "replacement.fit"
-    fits.writeto(replacement_file_path, np.ones((3, 7), dtype=np.uint16), header=fits.Header({"OBJECT": "strip"}))
+    fits.writeto(replacement_file_path, numpy.ones((3, 7), dtype=numpy.uint16), header=fits.Header({"OBJECT": "strip"}))
     os.utime(replacement_file_path, ns=(initial_file_stat.st_atime_ns, initial_file_stat.st_mtime_ns))
     replacement_file_path.replace(source_file_path)
     operation_page_cursor = source_file_path.stat()
@@ -266,7 +281,7 @@ def test_source_replaced_after_preview_is_rejected_before_conversion(media_runti
     with patch("astrophoto.services.media.decoding.convert_to_fits") as conversion_service_function:
         import_operation_job(MediaOperationControlState(Event(), Event()))
         conversion_service_function.assert_not_called()
-    assert read_import_receipt(media_runtime_service, media_operation_id).status == "failed"
+    assert read_import_receipt(media_runtime_service, media_operation_id).operation_status_kind == "failed"
     assert not media_runtime_service.managed_media_paths.resolve_asset_directory("sequence", "sky").exists()
 
 
@@ -312,7 +327,7 @@ def test_replacement_blocks_registration_and_remains_in_place(media_runtime_fact
         monkeypatch.setattr(publication, "publish_asset_stage", replace_staged_file_before_registration)
     import_operation_job(MediaOperationControlState(Event(), Event()))
     operation_result_payload = read_import_receipt(media_runtime_service, media_operation_id)
-    assert operation_result_payload.status == "failed" and operation_result_payload.cleanup_pending
+    assert operation_result_payload.operation_status_kind == "failed" and operation_result_payload.is_cleanup_pending
     with media_runtime_service.database_transaction_manager.open_read_session() as database_read_session:
         assert database_read_session.scalar(select(ManagedFileRecord)) is None
     asset_storage_directory = media_runtime_service.managed_media_paths.resolve_asset_directory("sequence", "sky")
@@ -336,11 +351,11 @@ def test_retry_preview_rejects_new_import_commit(media_runtime_factory, tmp_path
         retry_for={"operation_id": media_operation_id, "unit_index": 0},
     )
     import_plan_snapshot = build_import_preview(media_runtime_service, media_import_request)
-    assert import_plan_snapshot.allowed
+    assert import_plan_snapshot.is_import_allowed
     with pytest.raises(AstroPhotoError) as raised_operation_error:
-        commit_import_plan(media_runtime_service, import_plan_snapshot.preview_id, "ordinary-commit")
-    assert raised_operation_error.value.code == ApplicationErrorCode.INVALID_REQUEST
-    assert raised_operation_error.value.details["reason"] == "retry_plan_requires_retry"
+        commit_import_plan(media_runtime_service, import_plan_snapshot.import_preview_identifier, "ordinary-commit")
+    assert raised_operation_error.value.application_error_code == ApplicationErrorCode.INVALID_REQUEST
+    assert raised_operation_error.value.public_error_details["reason"] == "retry_plan_requires_retry"
 
 
 def test_recovery_of_committed_members_without_final_receipt(media_runtime_factory, tmp_path, monkeypatch):
@@ -357,7 +372,10 @@ def test_recovery_of_committed_members_without_final_receipt(media_runtime_facto
     import_operation_job(MediaOperationControlState(Event(), Event()))
     _recover_import_operation(media_runtime_service, media_operation_id)
     operation_result_payload = read_import_receipt(media_runtime_service, media_operation_id)
-    assert operation_result_payload.status == "completed" and operation_result_payload.created_count == 2
+    assert (
+        operation_result_payload.operation_status_kind == "completed"
+        and operation_result_payload.created_asset_count == 2
+    )
     assert len(list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits"))) == 2
 
 
@@ -380,7 +398,7 @@ def test_interruption_after_directory_rename_reconciles_from_checkpoints(media_r
         import_operation_job(MediaOperationControlState(Event(), Event()))
     _recover_import_operation(media_runtime_service, media_operation_id)
     assert not media_runtime_service.managed_media_paths.resolve_asset_directory("sequence", "sky").exists()
-    assert read_import_receipt(media_runtime_service, media_operation_id).created_count == 0
+    assert read_import_receipt(media_runtime_service, media_operation_id).created_asset_count == 0
 
 
 def test_truncated_image_is_discarded_before_publication(media_runtime_factory, tmp_path, monkeypatch):
@@ -401,7 +419,7 @@ def test_truncated_image_is_discarded_before_publication(media_runtime_factory, 
     )
     import_operation_job(MediaOperationControlState(Event(), Event()))
     operation_result_payload = read_import_receipt(media_runtime_service, media_operation_id)
-    assert operation_result_payload.status == "failed" and not operation_result_payload.cleanup_pending
+    assert operation_result_payload.operation_status_kind == "failed" and not operation_result_payload.is_cleanup_pending
     assert not list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits"))
 
 
@@ -423,6 +441,6 @@ def test_write_failure_drains_siblings_and_discards_only_owned_files(media_runti
     monkeypatch.setattr(staging.os, "fsync", flush_fits_with_failure)
     import_operation_job(MediaOperationControlState(Event(), Event()))
     operation_result_payload = read_import_receipt(media_runtime_service, media_operation_id)
-    assert operation_result_payload.status == "failed" and not operation_result_payload.cleanup_pending
+    assert operation_result_payload.operation_status_kind == "failed" and not operation_result_payload.is_cleanup_pending
     assert not list(media_runtime_service.managed_media_paths.library_storage_root.rglob("*.fits"))
     assert len(list((tmp_path / "sky").glob("*.fit"))) == 5

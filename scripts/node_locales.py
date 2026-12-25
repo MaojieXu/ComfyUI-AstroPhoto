@@ -10,21 +10,28 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root / "src"))
     from astrophoto.host.nodes.localization import export_node_locales
-    from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
-    from astrophoto_software.image_demo import image_bundles
-    from astrophoto_software.registry import installed_bundles
+    from astrophoto_software.basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
+    from astrophoto_software.image_demo import load_image_bundles
+    from astrophoto_software.registry import collect_installed_bundles
 
     target = root / "locales/zh"
-    bundles = installed_bundles()
+    bundles = collect_installed_bundles()
 
-    export_node_locales(target / "nodeDefs.json", core_nodes, *bundles)
-    export_node_locales(target / "nodeDefs.json", *image_bundles())
+    export_node_locales(target / "nodeDefs.json", CORE_RESOURCE_BUNDLE, *bundles)
+    export_node_locales(target / "nodeDefs.json", *load_image_bundles())
     path = target / "main.json"
     messages = json.loads(path.read_text(encoding="utf-8"))
     categories = {
-        label.en: label.zh
-        for bundle in (core_nodes, *bundles)
-        for label in (bundle.name, *(node.category for node in bundle.nodes if node.category))
+        label.english_text_value: label.chinese_text_value
+        for bundle in (CORE_RESOURCE_BUNDLE, *bundles)
+        for label in (
+            bundle.software_display_name,
+            *(
+                node.category_label_text
+                for node in bundle.declared_node_definitions
+                if node.category_label_text
+            ),
+        )
     }
     if any(messages["nodeCategories"].get(key) != value for key, value in categories.items()):
         messages["nodeCategories"].update(categories)

@@ -9,8 +9,8 @@ from sqlalchemy import Select, and_, case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from ....domain.assets import calculate_sequence_exposure
-from ....schemas.assets import AssetFilters, AssetSort, StatisticsGroup
-from ....schemas.schema_models import SortDirection
+from ....schemas.assets import AssetFilterInput, AssetSortFieldName, AssetStatisticsGroupKind
+from ....schemas.schema_models import SortDirectionValue
 from ...models.assets import ManagedFileRecord, MediaAssetRecord
 from ..pagination import RepositoryPageResult
 from .files import build_file_count_columns, build_file_size_column, build_file_total_columns
@@ -20,8 +20,6 @@ from .projections import (
     AssetPageKey,
     AssetStatisticsRecord,
 )
-
-type AssetStatisticsGroupKind = StatisticsGroup | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +68,7 @@ def _build_file_match_predicate(file_search_text: str):
     )
 
 
-def _build_asset_filter_statement(asset_filter_criteria: AssetFilters) -> Select[tuple[MediaAssetRecord]]:
+def _build_asset_filter_statement(asset_filter_criteria: AssetFilterInput) -> Select[tuple[MediaAssetRecord]]:
     """Apply shared asset predicates to pages, categories and statistics.
 
     Args:
@@ -80,22 +78,26 @@ def _build_asset_filter_statement(asset_filter_criteria: AssetFilters) -> Select
         Asset select statement with the shared filters applied.
     """
     asset_filter_statement = select(MediaAssetRecord)
-    if asset_filter_criteria.asset_ids is not MISSING:
-        asset_filter_statement = asset_filter_statement.where(MediaAssetRecord.media_asset_id.in_(asset_filter_criteria.asset_ids))
+    if asset_filter_criteria.asset_identifier_values is not MISSING:
+        asset_filter_statement = asset_filter_statement.where(
+            MediaAssetRecord.media_asset_id.in_(asset_filter_criteria.asset_identifier_values)
+        )
     for filter_field_name, asset_model_column in (
-        ("media_type", MediaAssetRecord.asset_media_type),
-        ("frame_type", MediaAssetRecord.asset_frame_type),
-        ("role", MediaAssetRecord.media_asset_role),
+        ("media_type_values", MediaAssetRecord.asset_media_type),
+        ("frame_type_values", MediaAssetRecord.asset_frame_type),
+        ("asset_role_values", MediaAssetRecord.media_asset_role),
     ):
         selected_filter_values = getattr(asset_filter_criteria, filter_field_name)
         if selected_filter_values is not MISSING:
             asset_filter_statement = asset_filter_statement.where(asset_model_column.in_(selected_filter_values))
 
-    if asset_filter_criteria.origin is not MISSING:
-        asset_filter_statement = asset_filter_statement.where(MediaAssetRecord.media_asset_origin == asset_filter_criteria.origin)
+    if asset_filter_criteria.asset_origin_kind is not MISSING:
+        asset_filter_statement = asset_filter_statement.where(
+            MediaAssetRecord.media_asset_origin == asset_filter_criteria.asset_origin_kind
+        )
 
-    if asset_filter_criteria.calibration_state is not MISSING:
-        selected_calibration_states = set(asset_filter_criteria.calibration_state)
+    if asset_filter_criteria.calibration_state_values is not MISSING:
+        selected_calibration_states = set(asset_filter_criteria.calibration_state_values)
         calibration_state_predicates = []
         if "calibrated" in selected_calibration_states:
             calibration_state_predicates.append(MediaAssetRecord.is_asset_calibrated.is_(True))
@@ -106,11 +108,11 @@ def _build_asset_filter_statement(asset_filter_criteria: AssetFilters) -> Select
         asset_filter_statement = asset_filter_statement.where(or_(*calibration_state_predicates))
 
     for filter_field_name, asset_model_column in (
-        ("exposure_s", MediaAssetRecord.asset_exposure_seconds),
-        ("gain", MediaAssetRecord.media_asset_gain),
-        ("temperature_c", MediaAssetRecord.sensor_temperature_celsius),
-        ("bin", MediaAssetRecord.sensor_binning_factor),
-        ("camera_id", MediaAssetRecord.media_asset_camera_id),
+        ("exposure_duration_seconds", MediaAssetRecord.asset_exposure_seconds),
+        ("sensor_gain_value", MediaAssetRecord.media_asset_gain),
+        ("sensor_temperature_celsius", MediaAssetRecord.sensor_temperature_celsius),
+        ("pixel_binning_factor", MediaAssetRecord.sensor_binning_factor),
+        ("camera_profile_identifier", MediaAssetRecord.media_asset_camera_id),
         ("primary_optics_id", MediaAssetRecord.primary_optics_id),
         ("equipment_setup_id", MediaAssetRecord.equipment_setup_id),
     ):
@@ -118,21 +120,27 @@ def _build_asset_filter_statement(asset_filter_criteria: AssetFilters) -> Select
         if selected_field_value is not MISSING:
             asset_filter_statement = asset_filter_statement.where(asset_model_column == selected_field_value)
 
-    if asset_filter_criteria.filter_id is not MISSING:
-        asset_filter_statement = asset_filter_statement.where(MediaAssetRecord.media_asset_filter_id.in_(asset_filter_criteria.filter_id))
+    if asset_filter_criteria.filter_profile_identifiers is not MISSING:
+        asset_filter_statement = asset_filter_statement.where(
+            MediaAssetRecord.media_asset_filter_id.in_(asset_filter_criteria.filter_profile_identifiers)
+        )
 
-    if asset_filter_criteria.captured_from is not MISSING:
-        asset_filter_statement = asset_filter_statement.where(MediaAssetRecord.captured_at_utc >= asset_filter_criteria.captured_from)
-    if asset_filter_criteria.captured_before is not MISSING:
-        asset_filter_statement = asset_filter_statement.where(MediaAssetRecord.captured_at_utc < asset_filter_criteria.captured_before)
+    if asset_filter_criteria.captured_from_timestamp is not MISSING:
+        asset_filter_statement = asset_filter_statement.where(
+            MediaAssetRecord.captured_at_utc >= asset_filter_criteria.captured_from_timestamp
+        )
+    if asset_filter_criteria.captured_before_timestamp is not MISSING:
+        asset_filter_statement = asset_filter_statement.where(
+            MediaAssetRecord.captured_at_utc < asset_filter_criteria.captured_before_timestamp
+        )
 
-    if asset_filter_criteria.q:
-        folded_search_text = asset_filter_criteria.q.casefold()
+    if asset_filter_criteria.search_query_text:
+        folded_search_text = asset_filter_criteria.search_query_text.casefold()
         has_matching_file = (
             select(ManagedFileRecord.managed_file_id)
             .where(
                 ManagedFileRecord.media_asset_id == MediaAssetRecord.media_asset_id,
-                _build_file_match_predicate(asset_filter_criteria.q),
+                _build_file_match_predicate(asset_filter_criteria.search_query_text),
             )
             .exists()
         )
@@ -153,7 +161,7 @@ def _build_asset_filter_statement(asset_filter_criteria: AssetFilters) -> Select
 _NUMERIC_ASSET_SORT_FIELDS = ("exposure_s", "gain", "temperature_c")
 
 
-def _resolve_asset_sort_column(asset_sort_field: AssetSort):
+def _resolve_asset_sort_column(asset_sort_field: AssetSortFieldName):
     """Resolve the model column used by one asset sort option."""
     return {
         "name": MediaAssetRecord.asset_name_key,
@@ -167,8 +175,8 @@ def _resolve_asset_sort_column(asset_sort_field: AssetSort):
 
 
 def _build_asset_cursor_clause(
-    asset_sort_field: AssetSort,
-    asset_sort_direction: SortDirection,
+    asset_sort_field: AssetSortFieldName,
+    asset_sort_direction: SortDirectionValue,
     asset_page_key: AssetPageKey,
 ):
     """Build the keyset continuation predicate for one asset page.
@@ -211,8 +219,8 @@ def _build_asset_cursor_clause(
 
 def _apply_asset_sort_order(
     filtered_asset_statement: Select[tuple[MediaAssetRecord]],
-    asset_sort_field: AssetSort,
-    asset_sort_direction: SortDirection,
+    asset_sort_field: AssetSortFieldName,
+    asset_sort_direction: SortDirectionValue,
 ):
     """Apply deterministic ordering to an asset select statement.
 
@@ -367,10 +375,10 @@ def find_asset_records_by_name(
 
 def list_asset_items(
     database_read_session: Session,
-    asset_filter_criteria: AssetFilters,
+    asset_filter_criteria: AssetFilterInput,
     *,
-    asset_sort_field: AssetSort = "created",
-    asset_sort_direction: SortDirection = "desc",
+    asset_sort_field: AssetSortFieldName = "created",
+    asset_sort_direction: SortDirectionValue = "desc",
     asset_page_key: AssetPageKey | None = None,
     maximum_item_count: int = 50,
 ) -> RepositoryPageResult[AssetListItem, AssetPageKey]:
@@ -411,7 +419,11 @@ def list_asset_items(
 
     asset_record_ids = [selected_asset_record.media_asset_id for selected_asset_record in page_asset_records]
     file_count_records = _load_asset_file_counts(database_read_session, asset_record_ids)
-    file_match_records = _load_asset_file_matches(database_read_session, asset_record_ids, asset_filter_criteria.q)
+    file_match_records = _load_asset_file_matches(
+        database_read_session,
+        asset_record_ids,
+        asset_filter_criteria.search_query_text,
+    )
     projected_asset_items = []
     for selected_asset_record in page_asset_records:
         file_count_record = file_count_records.get(selected_asset_record.media_asset_id, AssetFileCountRecord(0, 0, 0))
@@ -444,7 +456,7 @@ def list_asset_items(
 
 
 def _build_asset_statistics_statement(
-    asset_filter_criteria: AssetFilters,
+    asset_filter_criteria: AssetFilterInput,
     *,
     is_filter_grouped: bool = False,
 ):
@@ -547,7 +559,7 @@ def _build_asset_statistics_record(aggregate_result_row) -> AssetStatisticsRecor
 
 def calculate_asset_statistics(
     database_read_session: Session,
-    asset_filter_criteria: AssetFilters,
+    asset_filter_criteria: AssetFilterInput,
     *,
     statistics_group_kind: AssetStatisticsGroupKind = None,
 ) -> tuple[AssetStatisticsRecord, list[AssetStatisticsRecord]]:

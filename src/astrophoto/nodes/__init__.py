@@ -1,43 +1,72 @@
 """Host-independent node authoring API."""
 
 from ..core.constants import NODE_SDK_VERSION
-from .context import NodeContext
-from .declarations.components import Component, NumberField, PointsSelector, Preview, RectSelector, RegionsSelector, Select, Slider, Toggle
-from .declarations.definition import Batch, NodeDefinition, ResourceAction, resolve_components
-from .declarations.locales import Text
-from .declarations.parameters import Parameter, Points, Rect, Region, Regions, ResourceControl
-from .declarations.ports import Input, Output
-from .i18n import load_i18n
-from .registration import ExternalProgram, Registration, SoftwareBundle, register
+from .context import NodeExecutionContext
+from .declarations.components import (
+    ChoiceSelectControl,
+    NodeComponentDescriptor,
+    NodeControlComponent,
+    NodePreviewComponent,
+    NumberFieldControlComponent,
+    PointSelectorControl,
+    RectangleSelectorControl,
+    RegionGroupSelectorControl,
+    SliderControlComponent,
+    ToggleControlComponent,
+)
+from .declarations.definition import (
+    BatchExecutionPolicy,
+    HostNodeDefinition,
+    NodeResourceActionKind,
+    resolve_node_components,
+)
+from .declarations.locales import LocalizedTextValue
+from .declarations.parameters import (
+    NodeParameterDescriptor,
+    NodeResourceControlKind,
+    RectangleGeometryValue,
+    SampleRegionRecord,
+    SamplingPointValues,
+    SamplingRegionValues,
+)
+from .declarations.ports import NodeInputPort, NodeOutputPort
+from .i18n import load_localized_node_catalog
+from .registration import (
+    ExternalProgramDefinition,
+    NodeRegistrationRecord,
+    SoftwareBundleDefinition,
+    register_software_bundles,
+)
 
 __all__ = [
     "NODE_SDK_VERSION",
-    "Batch",
-    "Component",
-    "ExternalProgram",
-    "Input",
-    "NodeContext",
-    "NodeDefinition",
-    "NumberField",
-    "Output",
-    "Parameter",
-    "Points",
-    "PointsSelector",
-    "Preview",
-    "Rect",
-    "RectSelector",
-    "Region",
-    "Regions",
-    "RegionsSelector",
-    "Registration",
-    "ResourceAction",
-    "ResourceControl",
-    "Select",
-    "Slider",
-    "SoftwareBundle",
-    "Text",
-    "Toggle",
-    "load_i18n",
-    "register",
-    "resolve_components",
+    "BatchExecutionPolicy",
+    "ChoiceSelectControl",
+    "ExternalProgramDefinition",
+    "HostNodeDefinition",
+    "LocalizedTextValue",
+    "NodeComponentDescriptor",
+    "NodeControlComponent",
+    "NodeExecutionContext",
+    "NodeInputPort",
+    "NodeOutputPort",
+    "NodeParameterDescriptor",
+    "NodePreviewComponent",
+    "NodeRegistrationRecord",
+    "NodeResourceActionKind",
+    "NodeResourceControlKind",
+    "NumberFieldControlComponent",
+    "PointSelectorControl",
+    "RectangleGeometryValue",
+    "RectangleSelectorControl",
+    "RegionGroupSelectorControl",
+    "SampleRegionRecord",
+    "SamplingPointValues",
+    "SamplingRegionValues",
+    "SliderControlComponent",
+    "SoftwareBundleDefinition",
+    "ToggleControlComponent",
+    "load_localized_node_catalog",
+    "register_software_bundles",
+    "resolve_node_components",
 ]

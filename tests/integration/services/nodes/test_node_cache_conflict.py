@@ -63,7 +63,7 @@ def test_canvas_cache_conflict_preserves_previous_result(tmp_path):
         with pytest.raises(AstroPhotoError) as cache_conflict_error:
             canvas_cache_service.sync_canvas_cache(_build_canvas_snapshot("M42", "M31"))
 
-        assert cache_conflict_error.value.code == "REVISION_CONFLICT"
+        assert cache_conflict_error.value.application_error_code == "REVISION_CONFLICT"
         assert canvas_cache_service.node_result_store.used_cache_bytes == used_cache_bytes
         with canvas_cache_service.node_result_store.acquire_result_path(cached_source_reference) as cached_source_path:
             assert cached_source_path.read_bytes() == source_output_bytes

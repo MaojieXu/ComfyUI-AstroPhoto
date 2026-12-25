@@ -3,101 +3,127 @@
 from dataclasses import dataclass
 from typing import Any
 
-from .locales import Text
-from .parameters import Parameter, Points, Rect, Regions
-from .ports import Input, Output
+from .locales import LocalizedTextValue
+from .parameters import NodeParameterDescriptor, RectangleGeometryValue, SamplingPointValues, SamplingRegionValues
+from .ports import NodeInputPort, NodeOutputPort
 
 
 @dataclass(frozen=True, eq=False, init=False)
-class Preview:
+class NodePreviewComponent:
     """Expose previewable ports and the initial display mode."""
 
-    sources: tuple[Input[Any] | Output, ...]
-    default: Input[Any] | Output
-    linear_display: bool
+    preview_source_ports: tuple[NodeInputPort[Any] | NodeOutputPort, ...]
+    default_preview_port: NodeInputPort[Any] | NodeOutputPort
+    is_linear_display_enabled: bool
 
-    def __init__(self, *sources: Input[Any] | Output, default: Input[Any] | Output | None = None, linear_display: bool = False) -> None:
+    def __init__(
+        self,
+        *preview_source_ports: NodeInputPort[Any] | NodeOutputPort,
+        default_preview_port: NodeInputPort[Any] | NodeOutputPort | None = None,
+        is_linear_display_enabled: bool = False,
+    ) -> None:
         """Select a default preview source from the supplied ports.
 
         Args:
-            sources: Previewable input and output ports in display order.
-            default: Initial preview port, or the first source when omitted.
-            linear_display: Whether the viewer should avoid nonlinear display stretching.
+            preview_source_ports: Previewable input and output ports in display order.
+            default_preview_port: Initial preview port, or the first source when omitted.
+            is_linear_display_enabled: Whether the viewer should avoid nonlinear display stretching.
         """
-        if not sources or len(set(sources)) != len(sources) or (default is not None and default not in sources):
+        if (
+            not preview_source_ports
+            or len(set(preview_source_ports)) != len(preview_source_ports)
+            or (default_preview_port is not None and default_preview_port not in preview_source_ports)
+        ):
             raise ValueError("Invalid preview sources")
-        object.__setattr__(self, "sources", sources)
-        object.__setattr__(self, "default", sources[0] if default is None else default)
-        object.__setattr__(self, "linear_display", linear_display)
+        object.__setattr__(self, "preview_source_ports", preview_source_ports)
+        object.__setattr__(
+            self,
+            "default_preview_port",
+            preview_source_ports[0] if default_preview_port is None else default_preview_port,
+        )
+        object.__setattr__(self, "is_linear_display_enabled", is_linear_display_enabled)
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
-class Control:
+class NodeControlComponent:
     """Associate a node control with its parameter."""
 
-    advanced: bool = False
-    group: Text | None = None
-    visible_when: tuple[Parameter[str], tuple[str, ...]] | tuple[Parameter[bool], tuple[bool, ...]] | None = None
+    is_advanced_control: bool = False
+    control_group_label: LocalizedTextValue | None = None
+    control_visibility_condition: (
+        tuple[NodeParameterDescriptor[str], tuple[str, ...]]
+        | tuple[NodeParameterDescriptor[bool], tuple[bool, ...]]
+        | None
+    ) = None
 
 
 @dataclass(frozen=True, eq=False)
-class Slider(Control):
+class SliderControlComponent(NodeControlComponent):
     """Render a stepped numeric control."""
 
-    bind: Parameter[int] | Parameter[float]
+    bound_parameter_descriptor: NodeParameterDescriptor[int] | NodeParameterDescriptor[float]
 
 
 @dataclass(frozen=True, eq=False)
-class NumberField(Control):
+class NumberFieldControlComponent(NodeControlComponent):
     """Request direct numeric entry for a parameter."""
 
-    bind: Parameter[int] | Parameter[float]
+    bound_parameter_descriptor: NodeParameterDescriptor[int] | NodeParameterDescriptor[float]
 
 
 @dataclass(frozen=True, eq=False)
-class Toggle(Control):
+class ToggleControlComponent(NodeControlComponent):
     """Render a boolean switch."""
 
-    bind: Parameter[bool]
+    bound_parameter_descriptor: NodeParameterDescriptor[bool]
 
 
 @dataclass(frozen=True, eq=False)
-class Select(Control):
+class ChoiceSelectControl(NodeControlComponent):
     """Render a choice among declared options."""
 
-    bind: Parameter[str]
-    labels: tuple[Text, ...] = ()
-    segmented: bool = False
+    bound_parameter_descriptor: NodeParameterDescriptor[str]
+    option_display_labels: tuple[LocalizedTextValue, ...] = ()
+    is_segmented_selection: bool = False
 
 
 @dataclass(frozen=True, eq=False)
-class RectSelector:
+class RectangleSelectorControl:
     """Edit a rectangular region in the preview."""
 
-    view: Preview
-    bind: Parameter[Rect | None]
-    crop_output: Output | None = None
+    target_preview_component: NodePreviewComponent
+    bound_parameter_descriptor: NodeParameterDescriptor[RectangleGeometryValue | None]
+    crop_output_port: NodeOutputPort | None = None
 
 
 @dataclass(frozen=True, eq=False)
-class PointsSelector:
+class PointSelectorControl:
     """Select sampling positions in a preview."""
 
-    view: Preview
-    bind: Parameter[Points | None]
+    target_preview_component: NodePreviewComponent
+    bound_parameter_descriptor: NodeParameterDescriptor[SamplingPointValues | None]
 
 
 @dataclass(frozen=True, eq=False)
-class RegionsSelector:
+class RegionGroupSelectorControl:
     """Edit multiple regions in source coordinates."""
 
-    view: Preview
-    bind: Parameter[Regions | None]
-    grid: Parameter[int] | None = None
-    default_size: tuple[int, int] = (32, 32)
-    overrides: tuple[tuple[str, Parameter[Any]], ...] = ()
-    indicators: tuple[Parameter[str], ...] = ()
-    auto_filter: Parameter[bool] | None = None
+    target_preview_component: NodePreviewComponent
+    bound_parameter_descriptor: NodeParameterDescriptor[SamplingRegionValues | None]
+    grid_parameter_descriptor: NodeParameterDescriptor[int] | None = None
+    default_region_size: tuple[int, int] = (32, 32)
+    parameter_override_records: tuple[tuple[str, NodeParameterDescriptor[Any]], ...] = ()
+    indicator_parameter_descriptors: tuple[NodeParameterDescriptor[str], ...] = ()
+    automatic_filter_parameter: NodeParameterDescriptor[bool] | None = None
 
 
-type Component = Preview | Slider | NumberField | Toggle | Select | RectSelector | PointsSelector | RegionsSelector
+type NodeComponentDescriptor = (
+    NodePreviewComponent
+    | SliderControlComponent
+    | NumberFieldControlComponent
+    | ToggleControlComponent
+    | ChoiceSelectControl
+    | RectangleSelectorControl
+    | PointSelectorControl
+    | RegionGroupSelectorControl
+)

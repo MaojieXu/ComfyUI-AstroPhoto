@@ -3,12 +3,12 @@
 from threading import Event
 
 import av
-import numpy as np
+import numpy
 import pytest
 from sqlalchemy import select
 
 from astrophoto.database.models import MediaAssetRecord
-from astrophoto.schemas.media import ExportDestinationInput, ExportInput, HostPathsSource, MediaImportInput, RetryImportInput
+from astrophoto.schemas.media import AssetExportRequestInput, ExportDestinationInput, HostPathsSource, MediaImportInput, RetryImportInput
 from astrophoto.services.media.decoding import video
 from astrophoto.services.media.exports.export import create_export_destination, schedule_asset_export
 from astrophoto.services.media.imports.commit import commit_import_plan
@@ -29,7 +29,7 @@ def create_video_clip(media_file_path):
         source_stream_handle = media_container_reader.add_stream("ffv1", rate=10)
         source_stream_handle.width, source_stream_handle.height, source_stream_handle.pix_fmt = 48, 32, "gray"
         for i in range(4):
-            decoded_video_frame = av.VideoFrame.from_ndarray(np.full((32, 48), i, dtype="u1"), format="gray")
+            decoded_video_frame = av.VideoFrame.from_ndarray(numpy.full((32, 48), i, dtype="u1"), format="gray")
             for encoded_video_packet in source_stream_handle.encode(decoded_video_frame):
                 media_container_reader.mux(encoded_video_packet)
         for encoded_video_packet in source_stream_handle.encode():
@@ -44,29 +44,48 @@ def test_import_separate_videos_and_export(media_runtime_factory, isolated_trans
         media_runtime_service,
         MediaImportInput(media_type="video", source=HostPathsSource(kind="host_paths", paths=list(map(str, source_file_paths)))),
     )
-    assert [i.stored_filename for i in import_preview_plan.items] == ["movie0.ser", "movie1.ser"]
-    media_operation_record = commit_import_plan(media_runtime_service, import_preview_plan.preview_id, "two-videos").operation_id
+    assert [
+        plan_item_record.stored_file_name
+        for plan_item_record in import_preview_plan.import_plan_item_records
+    ] == ["movie0.ser", "movie1.ser"]
+    media_operation_record = commit_import_plan(
+        media_runtime_service, import_preview_plan.import_preview_identifier, "two-videos"
+    ).media_operation_identifier
     media_operation_runner.media_jobs_by_id.pop(media_operation_record)(MediaOperationControlState(Event(), Event()))
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_record)
-    assert media_operation_receipt.created_count == 2
-    asset_detail_record = media_runtime_service.asset_record_service.read_asset_detail(media_operation_receipt.created[0].asset_id)
+    assert media_operation_receipt.created_asset_count == 2
+    asset_detail_record = media_runtime_service.asset_record_service.read_asset_detail(
+        media_operation_receipt.created_unit_results[0].created_asset_identifier
+    )
     export_destination_path = tmp_path / "output"
     export_destination_path.mkdir()
     export_target_token = create_export_destination(media_runtime_service, ExportDestinationInput(directory=str(export_destination_path)))
     export_operation_record = schedule_asset_export(
         media_runtime_service,
-        asset_detail_record.id,
-        ExportInput(
-            expected_version=asset_detail_record.row_version, destination=export_target_token.destination, idempotency_key="video-export"
+        asset_detail_record.asset_record_identifier,
+        AssetExportRequestInput(
+            expected_version=asset_detail_record.asset_row_version,
+            destination=export_target_token.export_destination_path,
+            idempotency_key="video-export",
         ),
     )
-    media_operation_runner.media_jobs_by_id.pop(export_operation_record.operation_id)(MediaOperationControlState(Event(), Event()))
-    assert read_export_receipt(media_runtime_service, export_operation_record.operation_id).status == "completed"
+    media_operation_runner.media_jobs_by_id.pop(export_operation_record.media_operation_identifier)(
+        MediaOperationControlState(Event(), Event())
+    )
+    assert (
+        read_export_receipt(
+            media_runtime_service, export_operation_record.media_operation_identifier
+        ).operation_status_kind
+        == "completed"
+    )
     (exported_ser_path,) = export_destination_path.rglob("*.ser")
     assert (
         exported_ser_path.read_bytes()
         == (
-            media_runtime_service.managed_media_paths.resolve_asset_directory("video", asset_detail_record.name) / exported_ser_path.name
+            media_runtime_service.managed_media_paths.resolve_asset_directory(
+                "video", asset_detail_record.asset_display_name
+            )
+            / exported_ser_path.name
         ).read_bytes()
     )
     assert exported_ser_path.read_bytes()[178:] == b"".join(bytes([i]) * 1536 for i in range(4))
@@ -81,7 +100,9 @@ def test_interrupt_stream_and_retry(media_runtime_factory, isolated_transaction_
         media_runtime_service,
         MediaImportInput(media_type="video", source=HostPathsSource(kind="host_paths", paths=[str(source_file_path)])),
     )
-    media_operation_record = commit_import_plan(media_runtime_service, import_preview_plan.preview_id, "interrupt").operation_id
+    media_operation_record = commit_import_plan(
+        media_runtime_service, import_preview_plan.import_preview_identifier, "interrupt"
+    ).media_operation_identifier
     operation_control_state = MediaOperationControlState(Event(), Event())
     decode_video_frames = video._decode_video_frames
 
@@ -112,7 +133,9 @@ def test_interrupt_stream_and_retry(media_runtime_factory, isolated_transaction_
             )
         media_operation_runner.media_jobs_by_id.pop(media_operation_record)(operation_control_state)
     media_operation_receipt = read_import_receipt(media_runtime_service, media_operation_record)
-    assert media_operation_receipt.status == ("cancelled" if should_cancel_operation else "failed")
+    assert media_operation_receipt.operation_status_kind == (
+        "cancelled" if should_cancel_operation else "failed"
+    )
     assert source_file_path.read_bytes() == original_file_bytes and not list(
         media_runtime_service.managed_media_paths.library_storage_root.rglob("*.ser")
     )
@@ -126,4 +149,4 @@ def test_interrupt_stream_and_retry(media_runtime_factory, isolated_transaction_
             operation_caller_scope="workbench",
         )
         media_operation_runner.media_jobs_by_id.pop(media_operation_record)(MediaOperationControlState(Event(), Event()))
-        assert read_import_receipt(media_runtime_service, media_operation_record).created_count == 1
+        assert read_import_receipt(media_runtime_service, media_operation_record).created_asset_count == 1

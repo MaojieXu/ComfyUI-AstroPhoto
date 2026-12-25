@@ -23,8 +23,13 @@ from astrophoto.api.routes.status import (
 )
 from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.config import RuntimeAppSettings
-from astrophoto.schemas.schema_models import Empty
-from astrophoto.schemas.status import ClientActivity, ListenerError, McpDetails, McpStatus
+from astrophoto.schemas.schema_models import EmptyInputModel
+from astrophoto.schemas.status import (
+    McpClientActivityRecord,
+    McpListenerDetailsResponse,
+    McpListenerStartupError,
+    McpListenerStatus,
+)
 
 LOCAL_REQUEST_HEADERS = {"X-AstroPhoto-Local": "1"}
 
@@ -32,7 +37,7 @@ LOCAL_REQUEST_HEADERS = {"X-AstroPhoto-Local": "1"}
 def _create_status_application(temporary_home_path, *, is_trusted_local_host=True):
     """Build one status-test application with an isolated probe service factory."""
     return AstroPhotoApplication(
-        RuntimeAppSettings(data_home=temporary_home_path),
+        RuntimeAppSettings(library_root_path=temporary_home_path),
         is_trusted_local_host=is_trusted_local_host,
         library_services_factory=IsolatedProbeService,
     )
@@ -58,7 +63,7 @@ def _build_storage_record_routes():
             storage_request_scope=RequestStorageScope.STORAGE,
             route_action_callback=route_action_callback,
             response_output_model=ProbeRecordOutput,
-            body_input_model=(Empty if http_method_name == "PATCH" else None),
+            body_input_model=(EmptyInputModel if http_method_name == "PATCH" else None),
         )
         for http_method_name, route_action_callback in (
             ("GET", read_storage_record),
@@ -375,12 +380,12 @@ def test_real_read_write_headers_and_two_databases(tmp_path):
                     assert written_record_response["row_version"] == 2
         for (
             database_directory_name,
-            expected_record_value,
+            stored_probe_state,
         ) in (("a", "before"), ("b", "updated")):
             reopened_status_application = _create_status_application(tmp_path / database_directory_name)
             async with _open_status_http_client(reopened_status_application):
                 with reopened_status_application.library_storage_manager.acquire_library_service_binding() as active_storage_binding:
-                    assert active_storage_binding.active_library_services.read_probe_record().value == expected_record_value
+                    assert active_storage_binding.active_library_services.read_probe_record().current_probe_text == stored_probe_state
 
     asyncio.run(verify_storage_identity_headers_and_two_databases())
 
@@ -397,24 +402,40 @@ def test_injected_mcp_contract_only(tmp_path):
 
         def read_mcp_status_summary():
             """Return a running or failed MCP summary for the injected listener."""
-            return McpStatus(status="running") if is_listener_running else McpStatus(status="failed", reason_code="port_in_use")
+            return (
+                McpListenerStatus(listener_lifecycle_status="running")
+                if is_listener_running
+                else McpListenerStatus(
+                    listener_lifecycle_status="failed",
+                    listener_reason_code="port_in_use",
+                )
+            )
 
         def read_mcp_detail_status():
             """Return MCP listener details matching the current simulated state."""
-            return McpDetails(
-                status=read_mcp_status_summary().status,
-                transport="streamable_http",
-                url="http://127.0.0.1:8766/mcp" if is_listener_running else None,
-                recent_clients=[
-                    ClientActivity(
-                        name="Codex",
-                        last_seen=datetime(2026, 1, 1, tzinfo=UTC),
-                        active=True,
+            return McpListenerDetailsResponse(
+                listener_lifecycle_status=read_mcp_status_summary().listener_lifecycle_status,
+                listener_transport_protocol="streamable_http",
+                listener_service_url=(
+                    "http://127.0.0.1:8766/mcp" if is_listener_running else None
+                ),
+                recent_client_activities=[
+                    McpClientActivityRecord(
+                        client_display_name="Codex",
+                        recent_activity_timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                        is_client_active=True,
                     )
                 ]
                 if is_listener_running
                 else [],
-                error=None if is_listener_running else ListenerError(code="PORT_IN_USE", port=8765),
+                listener_startup_error=(
+                    None
+                    if is_listener_running
+                    else McpListenerStartupError(
+                        listener_error_code="PORT_IN_USE",
+                        mcp_listener_port=8765,
+                    )
+                ),
             )
 
         async def retry_injected_listener():
@@ -539,14 +560,22 @@ def test_injected_mcp_contract_only(tmp_path):
                         200,
                     )
                     assert retry_receipt_payload["status"] == ("ready" if is_listener_running else "degraded")
-                    assert retry_receipt_payload["mcp"] == read_mcp_status_summary().model_dump(exclude_unset=True)
+                    assert retry_receipt_payload["mcp"] == read_mcp_status_summary().model_dump(
+                        mode="json",
+                        by_alias=True,
+                        exclude_unset=True,
+                    )
                     assert await _check_http_response(
                         await http_test_client.get(
                             mcp_route_base_path,
                             headers=authorized_request_headers,
                         ),
                         200,
-                    ) == read_mcp_detail_status().model_dump(mode="json", exclude_unset=True)
+                    ) == read_mcp_detail_status().model_dump(
+                        mode="json",
+                        by_alias=True,
+                        exclude_unset=True,
+                    )
                 assert listener_retry_count == 2
         finally:
             await bound_application_instance.close_application_lifecycle()
@@ -570,16 +599,20 @@ def test_starting_and_closed_snapshots_and_idle_listener(tmp_path, monkeypatch):
 
         def read_mcp_status_summary():
             """Return starting or running MCP status for the simulated state."""
-            return McpStatus(status="starting" if storage_lifecycle_state == "opening" else "running")
+            return McpListenerStatus(
+                listener_lifecycle_status=(
+                    "starting" if storage_lifecycle_state == "opening" else "running"
+                )
+            )
 
         def read_mcp_detail_status():
             """Return idle running MCP details for the status route fixture."""
-            return McpDetails(
-                status="running",
-                transport="streamable_http",
-                url="http://127.0.0.1:8766/mcp",
-                recent_clients=[],
-                error=None,
+            return McpListenerDetailsResponse(
+                listener_lifecycle_status="running",
+                listener_transport_protocol="streamable_http",
+                listener_service_url="http://127.0.0.1:8766/mcp",
+                recent_client_activities=[],
+                listener_startup_error=None,
             )
 
         async def retry_read_only_listener():

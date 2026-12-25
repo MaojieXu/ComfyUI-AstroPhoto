@@ -2,89 +2,183 @@
 
 from pathlib import Path
 
-import numpy as np
+import numpy
 import pytest
 
-from astrophoto.nodes import NodeContext, Slider
+from astrophoto.nodes import NodeExecutionContext, SliderControlComponent
 from astrophoto_software.basic_nodes.nodes.color.saturation import (
-    IMAGE,
-    NODE,
-    RESULT,
-    SATURATION,
-    execute,
-    process,
+    SATURATION_ADJUSTED_IMAGE_OUTPUT,
+    SATURATION_NODE_DEFINITION,
+    SATURATION_SCALE_FACTOR_PARAMETER,
+    SOURCE_IMAGE_INPUT,
+    change_hsv_saturation,
+    run_saturation_node,
 )
 
 
-class _Env:
-    def __init__(self, pixels, header=None):
-        self.pixels = pixels
-        self.source_header = {} if header is None else header
-        self.saved = None
-        self.header = None
+class SaturationRecordingEnvironment:
+    """Record source images, generated saturation results, and FITS headers."""
 
-    def load(self, source):
-        return self.pixels.copy(), dict(self.source_header)
+    def __init__(self, source_image_pixels, fits_header_values=None):
+        """Store prepared source pixels and optional FITS header metadata.
 
-    def save(self, pixels, header, destination):
-        self.saved = pixels
-        self.header = header
+        Args:
+            source_image_pixels: Float32 RGB image samples returned to the node backend.
+            fits_header_values: Optional header mapping copied for each load.
+        """
+        self.source_image_pixels = source_image_pixels
+        self.source_fits_header = (
+            {} if fits_header_values is None else fits_header_values
+        )
+        self.saved_result_pixels = None
+        self.saved_header_values = None
+
+    def load_working_image(self, source_image_path):
+        """Return copied source pixels and header metadata for the node input."""
+        return self.source_image_pixels.copy(), dict(self.source_fits_header)
+
+    def save_float32_result(
+        self,
+        result_image_pixels,
+        fits_header_values,
+        destination_file_path,
+    ):
+        """Capture generated pixels and metadata without writing a file.
+
+        Args:
+            result_image_pixels: Float32 pixels produced by saturation adjustment.
+            fits_header_values: FITS header metadata supplied for the result.
+            destination_file_path: Unused synthetic output path requested by the backend.
+        """
+        self.saved_result_pixels = result_image_pixels
+        self.saved_header_values = fits_header_values
 
 
-def _context(env, saturation=1.0):
-    return NodeContext(
-        values={IMAGE: Path("input.fits"), SATURATION: saturation},
-        paths={RESULT: (Path("result.fits"),)},
-        env=env,
-        checkpoint=lambda: None,
+def _create_saturation_context(
+    saturation_recording_environment, saturation_scale_factor=1.0
+):
+    """Create a node context with the requested saturation scale factor."""
+    return NodeExecutionContext(
+        declared_input_value_map={
+            SOURCE_IMAGE_INPUT: Path("input.fits"),
+            SATURATION_SCALE_FACTOR_PARAMETER: saturation_scale_factor,
+        },
+        output_paths_by_port={SATURATION_ADJUSTED_IMAGE_OUTPUT: (Path("result.fits"),)},
+        software_environment_context=saturation_recording_environment,
+        execution_checkpoint_callback=lambda: None,
     )
 
 
 def test_saturation_uses_hsv_and_default_preserves_rgb():
-    pixels = np.array([[[1.0, 0.2]], [[0.0, 0.2]], [[0.0, 0.2]]], dtype=np.float32)
+    """Scale HSV saturation to zero and preserve default RGB samples."""
+    source_image_pixels = numpy.array(
+        [[[1.0, 0.2]], [[0.0, 0.2]], [[0.0, 0.2]]],
+        dtype=numpy.float32,
+    )
 
-    grayscale = process(pixels, 0.0)
+    grayscale_result_pixels = change_hsv_saturation(
+        source_image_pixels, 0.0
+    )
 
-    np.testing.assert_allclose(grayscale[:, 0, 0], [1.0, 1.0, 1.0], atol=1e-6)
-    np.testing.assert_allclose(grayscale[:, 0, 1], [0.2, 0.2, 0.2], atol=1e-6)
-    np.testing.assert_allclose(process(pixels), pixels, atol=1e-6)
+    numpy.testing.assert_allclose(
+        grayscale_result_pixels[:, 0, 0],
+        [1.0, 1.0, 1.0],
+        atol=1e-6,
+    )
+    numpy.testing.assert_allclose(
+        grayscale_result_pixels[:, 0, 1],
+        [0.2, 0.2, 0.2],
+        atol=1e-6,
+    )
+    numpy.testing.assert_allclose(
+        change_hsv_saturation(source_image_pixels),
+        source_image_pixels,
+        atol=1e-6,
+    )
 
 
 def test_saturation_preserves_nan_pixels():
-    pixels = np.full((3, 1, 2), 0.25, dtype=np.float32)
-    pixels[:, 0, 0] = [0.4, np.nan, 0.2]
+    """Preserve pixels that contain any NaN channel during saturation change."""
+    source_image_pixels = numpy.full(
+        (3, 1, 2), 0.25, dtype=numpy.float32
+    )
+    source_image_pixels[:, 0, 0] = [0.4, numpy.nan, 0.2]
 
-    result = process(pixels, 0.0)
+    actual_saturation_pixels = change_hsv_saturation(
+        source_image_pixels, 0.0
+    )
 
-    assert np.isnan(result[:, 0, 0]).all()
-    np.testing.assert_allclose(result[:, 0, 1], [0.25, 0.25, 0.25], atol=1e-6)
+    assert numpy.isnan(actual_saturation_pixels[:, 0, 0]).all()
+    numpy.testing.assert_allclose(
+        actual_saturation_pixels[:, 0, 1],
+        [0.25, 0.25, 0.25],
+        atol=1e-6,
+    )
 
 
-@pytest.mark.parametrize("value", [-0.01, 1.01, np.inf])
-def test_saturation_rejects_non_unit_finite_colors(value):
-    pixels = np.full((3, 2, 2), value, dtype=np.float32)
+@pytest.mark.parametrize("invalid_sample_value", [-0.01, 1.01, numpy.inf])
+def test_saturation_rejects_non_unit_finite_colors(invalid_sample_value):
+    """Reject finite RGB sample values outside the closed unit interval.
+
+    Args:
+        invalid_sample_value: Non-unit sample value expected to fail validation.
+    """
+    source_image_pixels = numpy.full(
+        (3, 2, 2), invalid_sample_value, dtype=numpy.float32
+    )
     with pytest.raises(ValueError, match="finite RGB"):
-        process(pixels)
+        change_hsv_saturation(source_image_pixels)
 
 
 def test_saturation_rejects_monochrome_and_bayer_inputs():
+    """Reject monochrome arrays and undebayered Bayer mosaics."""
     with pytest.raises(ValueError, match="RGB"):
-        process(np.full((2, 2), 0.5, dtype=np.float32))
+        change_hsv_saturation(
+            numpy.full((2, 2), 0.5, dtype=numpy.float32)
+        )
 
-    pixels = np.full((3, 2, 2), 0.5, dtype=np.float32)
+    source_image_pixels = numpy.full(
+        (3, 2, 2), 0.5, dtype=numpy.float32
+    )
     with pytest.raises(ValueError, match="Debayer"):
-        execute(_context(_Env(pixels, {"BAYERPAT": "RGGB"})))
+        run_saturation_node(
+            _create_saturation_context(
+                SaturationRecordingEnvironment(
+                    source_image_pixels, {"BAYERPAT": "RGGB"}
+                )
+            )
+        )
 
 
 def test_saturation_execute_wires_parameter_and_saves_header():
-    pixels = np.array([[[1.0]], [[0.0]], [[0.0]]], dtype=np.float32)
-    env = _Env(pixels, {"EXPTIME": 30})
-    execute(_context(env, 0.0))
+    """Wire saturation parameters through execution and preserve FITS headers."""
+    source_image_pixels = numpy.array(
+        [[[1.0]], [[0.0]], [[0.0]]], dtype=numpy.float32
+    )
+    saturation_recording_environment = SaturationRecordingEnvironment(
+        source_image_pixels, {"EXPTIME": 30}
+    )
+    run_saturation_node(
+        _create_saturation_context(saturation_recording_environment, 0.0)
+    )
 
-    np.testing.assert_allclose(env.saved, process(pixels, 0.0), atol=1e-6)
-    assert env.header["EXPTIME"] == 30
-    assert NODE.node_id == "AstroPhotoSaturationV2"
-    assert (NODE.category.en, NODE.category.zh) == ("Color Adjustment", "调色")
-    assert SATURATION.default == 1.0
-    assert NODE.execution.source is IMAGE
-    assert isinstance(NODE.components[0], Slider)
+    numpy.testing.assert_allclose(
+        saturation_recording_environment.saved_result_pixels,
+        change_hsv_saturation(source_image_pixels, 0.0),
+        atol=1e-6,
+    )
+    assert saturation_recording_environment.saved_header_values["EXPTIME"] == 30
+    assert SATURATION_NODE_DEFINITION.node_type_identifier == "AstroPhotoSaturationV2"
+    assert (
+        SATURATION_NODE_DEFINITION.category_label_text.english_text_value,
+        SATURATION_NODE_DEFINITION.category_label_text.chinese_text_value,
+    ) == ("Color Adjustment", "调色")
+    assert SATURATION_SCALE_FACTOR_PARAMETER.default_parameter_value == 1.0
+    assert (
+        SATURATION_NODE_DEFINITION.batch_execution_policy.batch_source_input
+        is SOURCE_IMAGE_INPUT
+    )
+    assert isinstance(
+        SATURATION_NODE_DEFINITION.declared_component_descriptors[0],
+        SliderControlComponent,
+    )

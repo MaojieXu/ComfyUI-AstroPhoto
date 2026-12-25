@@ -13,7 +13,7 @@ from astrophoto.api.router import JsonHttpRouteDefinition
 from astrophoto.app import AstroPhotoApplication
 from astrophoto.core.constants import DEFAULT_JSON_LIMIT_BYTES
 from astrophoto.mcp.discovery import PublicOperationCatalog, PublicOperationDefinition
-from astrophoto.schemas.schema_models import Empty
+from astrophoto.schemas.schema_models import EmptyInputModel
 
 
 def _read_probe_record(
@@ -54,8 +54,8 @@ def _write_probe_record(
         ProbeUpdateInput,
     )
     return active_storage_binding.active_library_services.update_probe_record(
-        validated_http_input.validated_body_input.value,
-        validated_http_input.validated_body_input.expected_version,
+        validated_http_input.validated_body_input.probe_record_text,
+        validated_http_input.validated_body_input.expected_probe_row_version,
     )
 
 
@@ -98,7 +98,7 @@ def build_probe_operations(
         runtime_permission_rights: Visibility and write permissions for probe tools.
     """
 
-    def read_probe_record(validated_empty_input: Empty):
+    def read_probe_record(validated_empty_input: EmptyInputModel):
         """Read the probe record through a bound library service.
 
         Args:
@@ -115,8 +115,8 @@ def build_probe_operations(
         """
         with isolated_application_instance.library_storage_manager.acquire_library_service_binding() as library_service_binding:
             return library_service_binding.active_library_services.update_probe_record(
-                probe_change_record.value,
-                probe_change_record.expected_version,
+                probe_change_record.probe_record_text,
+                probe_change_record.expected_probe_row_version,
             )
 
     return (
@@ -124,7 +124,7 @@ def build_probe_operations(
             public_operation_name="probe_get",
             operation_category_name="probe",
             operation_description_text="Read the record.",
-            operation_input_model=Empty,
+            operation_input_model=EmptyInputModel,
             operation_output_model=ProbeRecordOutput,
             operation_execution_callback=read_probe_record,
             is_read_only=True,

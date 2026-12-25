@@ -12,14 +12,24 @@ from uuid import uuid4
 
 from tests.performance.database.business import create_asset_library_fixture
 from tests.performance.support.async_bridge import BenchmarkEventLoopRunner
-from tests.performance.support.equipment import build_scenarios, seed_equipment
+from tests.performance.support.equipment import (
+    build_equipment_query_scenarios,
+    create_benchmark_equipment_profiles,
+)
 from tests.performance.support.protocol import calculate_public_projection_fingerprint, run_http_application
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 from tests.performance.support.sources import create_fits_sources
 from tests.support.temp_roots import open_isolated_appdata_root
 
 from astrophoto.api.router import HTTP_API_BASE_PATH
-from astrophoto.schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery
+from astrophoto.schemas.assets import (
+    AssetFilePageQueryInput,
+    AssetPageQueryInput,
+    AssetStatisticsQueryInput,
+)
 from astrophoto.schemas.equipment import EquipmentListInput
 
 
@@ -32,9 +42,11 @@ def _build_trial_profiler_span(benchmark_trial_context):
     Returns:
         A profiler span context or a no-op context.
     """
-    if benchmark_trial_context.profiler is None:
+    if benchmark_trial_context.benchmark_profiler_engine is None:
         return nullcontext()
-    return benchmark_trial_context.profiler.span("scenario.total", declared_span_category="scenario")
+    return benchmark_trial_context.benchmark_profiler_engine.record_profile_span(
+        "scenario.total", declared_span_category="scenario"
+    )
 
 
 def _assert_projection_fingerprint(actual_projection_value, expected_projection_fingerprint):
@@ -166,13 +178,17 @@ async def _send_http_put_request(
         )
 
 
-def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> None:
+def measure_http_equipment_list(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure authenticated equipment pagination against direct Service calls.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and results.
     """
-    equipment_seed_row_count = int(benchmark_scenario_context.scale_parameters["rows"])
+    equipment_seed_row_count = int(
+        benchmark_scenario_context.scale_parameter_mapping["rows"]
+    )
     with open_isolated_appdata_root() as application_work_path:
         benchmark_temporary_root_path = application_work_path / "data"
         asyncio_event_bridge = BenchmarkEventLoopRunner()
@@ -189,10 +205,10 @@ def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> 
                 with running_application_instance.library_storage_manager.acquire_library_service_binding() as setup_service_binding:
                     equipment_profile_service = setup_service_binding.active_library_services.equipment_device_service
                     database_transaction_manager = equipment_profile_service.database_transaction_manager
-                    seed_equipment(database_transaction_manager, equipment_seed_row_count)
-                    equipment_query_scenarios = build_scenarios(equipment_profile_service, 50)
+                    create_benchmark_equipment_profiles(database_transaction_manager, equipment_seed_row_count)
+                    equipment_query_scenarios = build_equipment_query_scenarios(equipment_profile_service, 50)
                 for equipment_query_scenario in equipment_query_scenarios:
-                    equipment_query_parameters = equipment_query_scenario.params
+                    equipment_query_parameters = equipment_query_scenario.query_parameter_mapping
                     equipment_list_query = EquipmentListInput.model_validate(equipment_query_parameters)
                     equipment_endpoint_url = HTTP_API_BASE_PATH + "/equipment?" + urlencode(equipment_query_parameters)
                     with running_application_instance.library_storage_manager.acquire_library_service_binding() as expected_service_binding:
@@ -202,17 +218,23 @@ def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> 
                             )
                         )
                     expected_projection_fingerprint = calculate_public_projection_fingerprint(expected_service_page)
-                    for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                        is_warmup_trial = benchmark_trial_index < benchmark_scenario_context.warmup
+                    for benchmark_trial_index in range(
+                        benchmark_scenario_context.warmup_trial_count
+                        + benchmark_scenario_context.formal_trial_count
+                    ):
+                        is_warmup_trial = (
+                            benchmark_trial_index
+                            < benchmark_scenario_context.warmup_trial_count
+                        )
                         protocol_execution_order = ("direct", "http") if benchmark_trial_index % 2 == 0 else ("http", "direct")
                         for protocol_path_name in protocol_execution_order:
-                            benchmark_trial_context = benchmark_scenario_context.trial(
-                                f"{equipment_query_scenario.name}-{protocol_path_name}",
+                            benchmark_trial_context = benchmark_scenario_context.create_trial_context(
+                                f"{equipment_query_scenario.query_case_name}-{protocol_path_name}",
                                 benchmark_trial_index,
                                 is_declared_trial_warmup=is_warmup_trial,
                                 declared_trial_load={
                                     "rows": equipment_seed_row_count,
-                                    "scenario": equipment_query_scenario.name,
+                                    "scenario": equipment_query_scenario.query_case_name,
                                     "path": protocol_path_name,
                                 },
                                 declared_trial_database=database_transaction_manager,
@@ -274,10 +296,10 @@ def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> 
                                         expected_projection_fingerprint,
                                     )
 
-                                benchmark_trial_context.measure(
+                                benchmark_trial_context.measure_operation_call(
                                     measure_http_equipment_request,
                                     validate_record_value_callback=validate_http_equipment_projection,
-                                    declared_check_record=f"{equipment_query_scenario.name}: HTTP response matches direct service projection",
+                                    declared_check_record=f"{equipment_query_scenario.query_case_name}: HTTP response matches direct service projection",
                                     collected_metric_records=measured_metric_values,
                                 )
                             else:
@@ -319,10 +341,10 @@ def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> 
                                         expected_projection_fingerprint,
                                     )
 
-                                benchmark_trial_context.measure(
+                                benchmark_trial_context.measure_operation_call(
                                     measure_direct_equipment_request,
                                     validate_record_value_callback=validate_direct_equipment_projection,
-                                    declared_check_record=f"{equipment_query_scenario.name}: direct service projection is correct",
+                                    declared_check_record=f"{equipment_query_scenario.query_case_name}: direct service projection is correct",
                                     collected_metric_records=measured_metric_values,
                                 )
                 protocol_error_cases = (
@@ -348,9 +370,15 @@ def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> 
                     expected_status_code,
                     expected_error_code,
                 ) in protocol_error_cases:
-                    for error_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                        is_warmup_error_trial = error_trial_index < benchmark_scenario_context.warmup
-                        error_trial_context = benchmark_scenario_context.trial(
+                    for error_trial_index in range(
+                        benchmark_scenario_context.warmup_trial_count
+                        + benchmark_scenario_context.formal_trial_count
+                    ):
+                        is_warmup_error_trial = (
+                            error_trial_index
+                            < benchmark_scenario_context.warmup_trial_count
+                        )
+                        error_trial_context = benchmark_scenario_context.create_trial_context(
                             f"{error_case_label}-http",
                             error_trial_index,
                             is_declared_trial_warmup=is_warmup_error_trial,
@@ -411,7 +439,7 @@ def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> 
                                 expected_error_code,
                             )
 
-                        error_trial_context.measure(
+                        error_trial_context.measure_operation_call(
                             measure_error_http_request,
                             validate_record_value_callback=validate_error_http_response,
                             declared_check_record=f"{error_case_label}: rejected with exact status and error code",
@@ -421,13 +449,17 @@ def measure_http_equipment_list(benchmark_scenario_context: ScenarioContext) -> 
             asyncio_event_bridge.close_event_loop()
 
 
-def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> None:
+def measure_http_asset_library(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure HTTP asset-library reads against direct Service projections.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and results.
     """
-    asset_seed_row_count = int(benchmark_scenario_context.scale_parameters["rows"])
+    asset_seed_row_count = int(
+        benchmark_scenario_context.scale_parameter_mapping["rows"]
+    )
     with open_isolated_appdata_root() as application_work_path:
         benchmark_temporary_root_path = application_work_path / "data"
         asyncio_event_bridge = BenchmarkEventLoopRunner()
@@ -462,7 +494,7 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                     Returns:
                         Complete service asset page for the Unicode query.
                     """
-                    return library_service_registry.asset_record_service.list_asset_summaries(AssetQuery(limit=50, q="北京"))
+                    return library_service_registry.asset_record_service.list_asset_summaries(AssetPageQueryInput(limit=50, q="北京"))
 
                 def list_image_asset_summaries(library_service_registry):
                     """Read the image-filtered asset summary page from one service registry.
@@ -473,7 +505,7 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                     Returns:
                         Complete service asset page for the image filter.
                     """
-                    return library_service_registry.asset_record_service.list_asset_summaries(AssetQuery(limit=50, media_type=["image"]))
+                    return library_service_registry.asset_record_service.list_asset_summaries(AssetPageQueryInput(limit=50, media_type=["image"]))
 
                 def read_primary_asset_detail(library_service_registry):
                     """Read the primary asset detail from one service registry.
@@ -484,7 +516,9 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                     Returns:
                         Complete service detail for the primary asset.
                     """
-                    return library_service_registry.asset_record_service.read_asset_detail(first_asset_record.id)
+                    return library_service_registry.asset_record_service.read_asset_detail(
+                        first_asset_record.asset_record_identifier
+                    )
 
                 def report_asset_filter_statistics(library_service_registry):
                     """Read filter-grouped asset statistics from one service registry.
@@ -495,7 +529,7 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                     Returns:
                         Complete service statistics result grouped by filter.
                     """
-                    return library_service_registry.asset_record_service.report_asset_statistics(AssetStatisticsQuery(group_by="filter"))
+                    return library_service_registry.asset_record_service.report_asset_statistics(AssetStatisticsQueryInput(group_by="filter"))
 
                 def read_primary_sequence_files(library_service_registry):
                     """Read the primary sequence file page from one service registry.
@@ -507,8 +541,10 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                         Complete service file page for the first sequence.
                     """
                     return library_service_registry.asset_record_service.read_asset_file_page(
-                        first_sequence_record.id,
-                        FileQuery(expected_version=first_sequence_record.row_version, limit=50),
+                        first_sequence_record.asset_record_identifier,
+                        AssetFilePageQueryInput(
+                            expected_version=first_sequence_record.asset_row_version, limit=50
+                        ),
                     )
 
                 library_asset_cases = (
@@ -525,7 +561,7 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                     (
                         "assets-detail",
                         read_primary_asset_detail,
-                        HTTP_API_BASE_PATH + f"/assets/{first_asset_record.id}",
+                        HTTP_API_BASE_PATH + f"/assets/{first_asset_record.asset_record_identifier}",
                     ),
                     (
                         "assets-statistics",
@@ -536,7 +572,7 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                         "assets-files",
                         read_primary_sequence_files,
                         HTTP_API_BASE_PATH
-                        + f"/assets/{first_sequence_record.id}/files?expected_version={first_sequence_record.row_version}&limit=50",
+                        + f"/assets/{first_sequence_record.asset_record_identifier}/files?expected_version={first_sequence_record.asset_row_version}&limit=50",
                     ),
                 )
                 for (
@@ -547,11 +583,17 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                     with running_application_instance.library_storage_manager.acquire_library_service_binding() as expected_service_binding:
                         expected_service_result = direct_service_action(expected_service_binding.active_library_services)
                     expected_projection_fingerprint = calculate_public_projection_fingerprint(expected_service_result)
-                    for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                        is_warmup_trial = benchmark_trial_index < benchmark_scenario_context.warmup
+                    for benchmark_trial_index in range(
+                        benchmark_scenario_context.warmup_trial_count
+                        + benchmark_scenario_context.formal_trial_count
+                    ):
+                        is_warmup_trial = (
+                            benchmark_trial_index
+                            < benchmark_scenario_context.warmup_trial_count
+                        )
                         protocol_execution_order = ("direct", "http") if benchmark_trial_index % 2 == 0 else ("http", "direct")
                         for protocol_path_name in protocol_execution_order:
-                            benchmark_trial_context = benchmark_scenario_context.trial(
+                            benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                                 f"{library_case_label}-{protocol_path_name}",
                                 benchmark_trial_index,
                                 is_declared_trial_warmup=is_warmup_trial,
@@ -639,7 +681,7 @@ def measure_http_asset_library(benchmark_scenario_context: ScenarioContext) -> N
                                     expected_projection_fingerprint,
                                 )
 
-                            benchmark_trial_context.measure(
+                            benchmark_trial_context.measure_operation_call(
                                 (measure_http_library_request if protocol_path_name == "http" else measure_direct_library_request),
                                 validate_record_value_callback=validate_library_projection,
                                 declared_check_record=f"{library_case_label}: direct and HTTP projections match",
@@ -675,7 +717,9 @@ def _wait_for_http_import_receipt(
     poll_wait_started_at = time.perf_counter()
     poll_request_count = 0
     profiler_wait_context = (
-        benchmark_trial_profiler.span("http.poll_receipt", declared_span_category="wait") if benchmark_trial_profiler is not None else nullcontext()
+        benchmark_trial_profiler.record_profile_span("http.poll_receipt", declared_span_category="wait")
+        if benchmark_trial_profiler is not None
+        else nullcontext()
     )
     with profiler_wait_context:
         while True:
@@ -700,20 +744,22 @@ def _wait_for_http_import_receipt(
             time.sleep(0.002)
 
 
-def measure_http_media_import(benchmark_scenario_context: ScenarioContext) -> None:
+def measure_http_media_import(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure HTTP import preview, commit, polling and rejected input routes.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and results.
     """
-    scenario_scale_parameters = benchmark_scenario_context.scale_parameters
+    scenario_scale_parameters = benchmark_scenario_context.scale_parameter_mapping
     source_file_count = int(scenario_scale_parameters["count"])
     image_width_pixels = int(scenario_scale_parameters["width"])
     image_height_pixels = int(scenario_scale_parameters["height"])
     artifact_root_path = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
     artifact_root_path.mkdir(parents=True, exist_ok=True)
     media_import_variants = ("host-paths", "upload", "invalid-request")
-    if benchmark_scenario_context.mode == "trace":
+    if benchmark_scenario_context.execution_mode_name == "trace":
         media_import_variants = ("host-paths",)
     with tempfile.TemporaryDirectory(
         prefix="http-import-dataset-",
@@ -725,11 +771,17 @@ def measure_http_media_import(benchmark_scenario_context: ScenarioContext) -> No
             source_file_count,
             image_width_pixels=image_width_pixels,
             image_height_pixels=image_height_pixels,
-            random_generation_seed=benchmark_scenario_context.seed,
+            random_generation_seed=benchmark_scenario_context.random_generation_seed,
         )
         for import_variant_label in media_import_variants:
-            for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                is_warmup_trial = benchmark_trial_index < benchmark_scenario_context.warmup
+            for benchmark_trial_index in range(
+                benchmark_scenario_context.warmup_trial_count
+                + benchmark_scenario_context.formal_trial_count
+            ):
+                is_warmup_trial = (
+                    benchmark_trial_index
+                    < benchmark_scenario_context.warmup_trial_count
+                )
                 with open_isolated_appdata_root() as application_work_path:
                     benchmark_temporary_root_path = application_work_path / "data"
                     asyncio_event_bridge = BenchmarkEventLoopRunner()
@@ -751,7 +803,7 @@ def measure_http_media_import(benchmark_scenario_context: ScenarioContext) -> No
                                 library_media_runtime = setup_service_binding.active_library_services.library_media_runtime
                                 database_transaction_manager = library_media_runtime.database_transaction_manager
                                 managed_storage_root_path = library_media_runtime.managed_media_paths.library_storage_root
-                            benchmark_trial_context = benchmark_scenario_context.trial(
+                            benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                                 import_variant_label,
                                 benchmark_trial_index,
                                 is_declared_trial_warmup=is_warmup_trial,
@@ -891,7 +943,7 @@ def measure_http_media_import(benchmark_scenario_context: ScenarioContext) -> No
                                         accepted_operation_payload["operation_id"],
                                         expected_source_file_count + 1,
                                         measured_metric_values,
-                                        benchmark_trial_context.profiler,
+                                        benchmark_trial_context.benchmark_profiler_engine,
                                     )
                                     measured_metric_values["receipt_bytes"] = len(json.dumps(import_receipt_payload))
                                     return {
@@ -934,7 +986,7 @@ def measure_http_media_import(benchmark_scenario_context: ScenarioContext) -> No
                                 ]
                                 assert len(stored_file_paths) == expected_file_count
 
-                            benchmark_trial_context.measure(
+                            benchmark_trial_context.measure_operation_call(
                                 measure_http_import_workflow,
                                 validate_record_value_callback=validate_media_import_outcome,
                                 declared_check_record=f"{import_variant_label}: HTTP body parsing, import commit and receipt are consistent",
@@ -945,52 +997,52 @@ def measure_http_media_import(benchmark_scenario_context: ScenarioContext) -> No
 
 
 HTTP_BUSINESS_SCENARIOS = (
-    Scenario(
-        id="http.equipment_list",
-        layer="http",
-        business="equipment",
-        title="HTTP equipment list versus direct Service",
-        description="Authenticated real HTTP route, direct service comparison, parsing/bytes and rejected authorization/invalid input.",
-        owner="tests/performance/http",
-        entry="tests/performance/http/business.py",
-        runner=measure_http_equipment_list,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="http.equipment_list",
+        scenario_layer_name="http",
+        business_domain_name="equipment",
+        scenario_display_title="HTTP equipment list versus direct Service",
+        scenario_description_text="Authenticated real HTTP route, direct service comparison, parsing/bytes and rejected authorization/invalid input.",
+        scenario_owner_name="tests/performance/http",
+        scenario_entry_file_path="tests/performance/http/business.py",
+        scenario_runner_callback=measure_http_equipment_list,
+        scale_definitions_by_name={
             "smoke": {"rows": 100},
             "standard": {"rows": 1000},
             "large": {"rows": 10000},
         },
-        tags=("http", "equipment", "auth", "pagination"),
+        search_tag_names=("http", "equipment", "auth", "pagination"),
     ),
-    Scenario(
-        id="http.asset_library",
-        layer="http",
-        business="asset_library",
-        title="HTTP asset library and files",
-        description="Real HTTP routes against a seeded library with direct service expected results.",
-        owner="tests/performance/http",
-        entry="tests/performance/http/business.py",
-        runner=measure_http_asset_library,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="http.asset_library",
+        scenario_layer_name="http",
+        business_domain_name="asset_library",
+        scenario_display_title="HTTP asset library and files",
+        scenario_description_text="Real HTTP routes against a seeded library with direct service expected results.",
+        scenario_owner_name="tests/performance/http",
+        scenario_entry_file_path="tests/performance/http/business.py",
+        scenario_runner_callback=measure_http_asset_library,
+        scale_definitions_by_name={
             "smoke": {"rows": 100},
             "standard": {"rows": 1000},
             "large": {"rows": 10000},
         },
-        tags=("http", "assets", "organization", "pagination"),
+        search_tag_names=("http", "assets", "organization", "pagination"),
     ),
-    Scenario(
-        id="http.media_import",
-        layer="http",
-        business="media_import",
-        title="HTTP upload, preview, commit and receipt",
-        description="Real upload bytes, JSON validation, preview/commit, polling receipt and rejected request.",
-        owner="tests/performance/http",
-        entry="tests/performance/http/business.py",
-        runner=measure_http_media_import,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="http.media_import",
+        scenario_layer_name="http",
+        business_domain_name="media_import",
+        scenario_display_title="HTTP upload, preview, commit and receipt",
+        scenario_description_text="Real upload bytes, JSON validation, preview/commit, polling receipt and rejected request.",
+        scenario_owner_name="tests/performance/http",
+        scenario_entry_file_path="tests/performance/http/business.py",
+        scenario_runner_callback=measure_http_media_import,
+        scale_definitions_by_name={
             "smoke": {"count": 3, "width": 256, "height": 256},
             "standard": {"count": 10, "width": 512, "height": 384},
             "large": {"count": 50, "width": 1024, "height": 768},
         },
-        tags=("http", "upload", "import", "tasks"),
+        search_tag_names=("http", "upload", "import", "tasks"),
     ),
 )

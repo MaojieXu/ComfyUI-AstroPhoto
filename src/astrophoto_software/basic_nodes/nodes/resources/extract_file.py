@@ -2,31 +2,42 @@
 
 from pathlib import Path
 
-from astrophoto.nodes import Input, NodeDefinition, Output, Parameter, Preview, load_i18n
+from astrophoto.nodes import (
+    HostNodeDefinition,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    load_localized_node_catalog,
+)
 
-node_locale_catalog = load_i18n(__file__)
+node_locale_catalog = load_localized_node_catalog(__file__)
 
-file_path = Output.image("file_path", label=node_locale_catalog.outputs.file_path)
-folder = Input[tuple[Path, ...]]("folder_path", "folder", node_locale_catalog.inputs.folder_path)
+SELECTED_SEQUENCE_FILE_OUTPUT = NodeOutputPort.create_image_output(
+    "file_path", port_display_label=node_locale_catalog.outputs.file_path
+)
+SEQUENCE_FOLDER_INPUT = NodeInputPort[tuple[Path, ...]](
+    "folder_path", "folder", node_locale_catalog.inputs.folder_path
+)
 
-NODE = NodeDefinition(
+EXTRACT_FILE_NODE_DEFINITION = HostNodeDefinition(
     "AstroPhotoExtractFile",
     node_locale_catalog.title,
-    (file_path,),
+    (SELECTED_SEQUENCE_FILE_OUTPUT,),
     None,
     node_locale_catalog.description,
-    inputs=(folder,),
-    parameters=(
-        Parameter(
+    declared_input_ports=(SEQUENCE_FOLDER_INPUT,),
+    declared_parameter_descriptors=(
+        NodeParameterDescriptor(
             "selection",
             node_locale_catalog.parameters.selection.label,
             "",
-            relative_to=folder,
-            resource="member",
-            summary=node_locale_catalog.parameters.selection.summary,
-            description=node_locale_catalog.parameters.selection.description,
+            relative_input_port=SEQUENCE_FOLDER_INPUT,
+            resource_control_kind="member",
+            parameter_summary_text=node_locale_catalog.parameters.selection.summary,
+            parameter_description_text=node_locale_catalog.parameters.selection.description,
         ),
     ),
-    components=(Preview(file_path),),
-    resource="extract",
+    declared_component_descriptors=(NodePreviewComponent(SELECTED_SEQUENCE_FILE_OUTPUT),),
+    resource_action_kind="extract",
 )

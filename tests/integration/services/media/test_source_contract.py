@@ -2,7 +2,7 @@
 
 from threading import Event
 
-import numpy as np
+import numpy
 import pytest
 from PIL import Image
 from sqlalchemy import select
@@ -23,13 +23,15 @@ from astrophoto.storage.media import publication
 def test_conversion_retry_reselects_source_without_hashing(media_runtime_factory, isolated_transaction_manager, tmp_path, monkeypatch):
     media_runtime_service, media_operation_runner = media_runtime_factory()
     media_file_path = tmp_path / "M31.png"
-    Image.fromarray(np.arange(16, dtype=np.uint16).reshape(4, 4)).save(media_file_path)
+    Image.fromarray(numpy.arange(16, dtype=numpy.uint16).reshape(4, 4)).save(media_file_path)
     media_import_request = MediaImportInput(
         media_type="image", source={"kind": "host_paths", "paths": [str(media_file_path)]}, notes="original"
     )
     original_preview_plan = build_import_preview(media_runtime_service, media_import_request)
-    assert original_preview_plan.allowed
-    media_operation_record = commit_import_plan(media_runtime_service, original_preview_plan.preview_id, "png").operation_id
+    assert original_preview_plan.is_import_allowed
+    media_operation_record = commit_import_plan(
+        media_runtime_service, original_preview_plan.import_preview_identifier, "png"
+    ).media_operation_identifier
 
     def report_publication_failure(*operation_call_arguments, **publication_keyword_options):
         """Raise before publication to exercise retry source selection."""
@@ -38,15 +40,21 @@ def test_conversion_retry_reselects_source_without_hashing(media_runtime_factory
     with monkeypatch.context() as pytest_monkeypatch_context:
         pytest_monkeypatch_context.setattr(publication, "publish_asset_stage", report_publication_failure)
         media_operation_runner.media_jobs_by_id[media_operation_record](MediaOperationControlState(Event(), Event()))
-    assert read_import_receipt(media_runtime_service, media_operation_record).status == "failed"
+    assert read_import_receipt(media_runtime_service, media_operation_record).operation_status_kind == "failed"
     media_runtime_service._import_plans_by_id.clear()
     replacement_import_request = MediaImportInput(
-        media_type="image", source=media_import_request.source, retry_for={"operation_id": media_operation_record, "unit_index": 0}
+        media_type="image",
+        source=media_import_request.import_source_spec,
+        retry_for={"operation_id": media_operation_record, "unit_index": 0},
     )
     with pytest.raises(AstroPhotoError):
         build_import_preview(media_runtime_service, replacement_import_request, operation_caller_scope="agent")
     import_preview_plan = build_import_preview(media_runtime_service, replacement_import_request)
-    preview_selection_request = {"kind": "plan", "preview_id": import_preview_plan.preview_id, "indices": [0]}
+    preview_selection_request = {
+        "kind": "plan",
+        "preview_id": import_preview_plan.import_preview_identifier,
+        "indices": [0],
+    }
     with pytest.raises(AstroPhotoError) as captured_exception_error:
         build_import_preview(
             media_runtime_service,
@@ -54,23 +62,32 @@ def test_conversion_retry_reselects_source_without_hashing(media_runtime_factory
                 media_type="image", source=preview_selection_request, retry_for={"operation_id": media_operation_record, "unit_index": 1}
             ),
         )
-    assert captured_exception_error.value.details["reason"] == "retry_target_changed"
+    assert captured_exception_error.value.public_error_details["reason"] == "retry_target_changed"
     import_preview_plan = build_import_preview(
         media_runtime_service, MediaImportInput(media_type="image", source=preview_selection_request, notes="edited")
     )
     assert (
-        media_runtime_service._import_plans_by_id[import_preview_plan.preview_id].media_import_request.retry_for
-        == replacement_import_request.retry_for
+        media_runtime_service._import_plans_by_id[import_preview_plan.import_preview_identifier]
+        .media_import_request.import_retry_target
+        == replacement_import_request.import_retry_target
     )
-    assert media_runtime_service._import_plans_by_id[import_preview_plan.preview_id].media_import_request.notes == "original"
+    assert (
+        media_runtime_service._import_plans_by_id[import_preview_plan.import_preview_identifier]
+        .media_import_request.asset_capture_notes
+        == "original"
+    )
     retry_import_operation(
         media_runtime_service,
         media_operation_record,
-        RetryImportInput(unit_indices=[0], idempotency_key="second", preview_id=import_preview_plan.preview_id),
+        RetryImportInput(
+            unit_indices=[0],
+            idempotency_key="second",
+            preview_id=import_preview_plan.import_preview_identifier,
+        ),
         operation_caller_scope="workbench",
     )
     media_operation_runner.media_jobs_by_id[media_operation_record](MediaOperationControlState(Event(), Event()))
-    assert read_import_receipt(media_runtime_service, media_operation_record).created_count == 1
+    assert read_import_receipt(media_runtime_service, media_operation_record).created_asset_count == 1
     with isolated_transaction_manager.open_read_session() as database_read_session:
         managed_file_record = database_read_session.scalar(select(ManagedFileRecord))
         assert "source_sha256" not in managed_file_record.managed_file_conversion
@@ -104,7 +121,11 @@ def test_library_plan_cannot_change_into_append_or_external_source(media_runtime
             media_runtime_service,
             MediaImportInput(
                 media_type="sequence",
-                source={"kind": "plan", "preview_id": import_preview_plan.preview_id, "indices": [0]},
+                source={
+                    "kind": "plan",
+                    "preview_id": import_preview_plan.import_preview_identifier,
+                    "indices": [0],
+                },
                 append_to={"asset_id": sequence_asset_identifier, "expected_version": sequence_asset_row_version},
             ),
         )
@@ -124,7 +145,10 @@ def test_palette_is_budgeted_before_expansion(media_runtime_factory, tmp_path, m
     import_preview_plan = build_import_preview(
         media_runtime_service, MediaImportInput(media_type="image", source={"kind": "host_paths", "paths": [str(media_file_path)]})
     )
-    assert not import_preview_plan.allowed and "decoded_memory_limit" in import_preview_plan.blockers
+    assert (
+        not import_preview_plan.is_import_allowed
+        and "decoded_memory_limit" in import_preview_plan.import_plan_blocker_messages
+    )
 
 
 def test_calibration_confirmation_rechecks_selection_without_changing_sources(
@@ -149,13 +173,20 @@ def test_calibration_confirmation_rechecks_selection_without_changing_sources(
     import_preview_plan = build_import_preview(
         media_runtime_service, MediaImportInput(media_type="sequence", source={"kind": "images", "items": source_image_paths})
     )
-    assert not import_preview_plan.allowed and "confirm_calibrated" in import_preview_plan.blockers
-    preview_selection_request = {"kind": "plan", "preview_id": import_preview_plan.preview_id, "indices": [0, 1]}
+    assert (
+        not import_preview_plan.is_import_allowed
+        and "confirm_calibrated" in import_preview_plan.import_plan_blocker_messages
+    )
+    preview_selection_request = {
+        "kind": "plan",
+        "preview_id": import_preview_plan.import_preview_identifier,
+        "indices": [0, 1],
+    }
     confirmed_preview_plan = build_import_preview(
         media_runtime_service, MediaImportInput(media_type="sequence", source=preview_selection_request, is_calibrated=True)
     )
-    assert confirmed_preview_plan.allowed
-    assert media_runtime_service.asset_record_service.read_asset_detail(media_asset_identifier).is_calibrated is None
+    assert confirmed_preview_plan.is_import_allowed
+    assert media_runtime_service.asset_record_service.read_asset_detail(media_asset_identifier).is_asset_calibrated is None
 
 
 def test_expired_export_target_is_removed(media_runtime_factory, tmp_path):
@@ -167,12 +198,14 @@ def test_expired_export_target_is_removed(media_runtime_factory, tmp_path):
 
     media_runtime_service, _ = media_runtime_factory()
     export_directory_request = ExportDestinationInput(directory=str(tmp_path))
-    export_destination_token = create_export_destination(media_runtime_service, export_directory_request).destination
+    export_destination_token = create_export_destination(
+        media_runtime_service, export_directory_request
+    ).export_destination_path
     media_runtime_service._export_targets_by_token[export_destination_token] = replace(
         media_runtime_service._export_targets_by_token[export_destination_token], expires_at_utc=datetime.now(UTC) - timedelta(seconds=1)
     )
     fresh_export_destination = create_export_destination(media_runtime_service, export_directory_request)
-    assert list(media_runtime_service._export_targets_by_token) == [fresh_export_destination.destination]
+    assert list(media_runtime_service._export_targets_by_token) == [fresh_export_destination.export_destination_path]
 
 
 def test_blocked_plan_and_changed_append_version_do_not_schedule(
@@ -200,21 +233,34 @@ def test_blocked_plan_and_changed_append_version_do_not_schedule(
 
     with monkeypatch.context() as pytest_monkeypatch_context:
         pytest_monkeypatch_context.setattr(media_operation_runner, "submit_media_operation", report_full_operation_queue)
-        media_operation_record = commit_import_plan(media_runtime_service, import_preview_plan.preview_id, "first-append").operation_id
+        media_operation_record = commit_import_plan(
+            media_runtime_service, import_preview_plan.import_preview_identifier, "first-append"
+        ).media_operation_identifier
     with isolated_transaction_manager.open_write_transaction() as database_write_transaction:
         database_write_transaction.database_write_session.get(MediaAssetRecord, sequence_asset_identifier).asset_row_version += 1
     next_preview_plan = build_import_preview(
         media_runtime_service,
         media_import_request.model_copy(
-            update={"append_to": media_import_request.append_to.model_copy(update={"expected_version": asset_row_version + 1})}
+            update={
+                "append_target_sequence": media_import_request.append_target_sequence.model_copy(
+                    update={"expected_asset_version": asset_row_version + 1}
+                )
+            }
         ),
     )
     with pytest.raises(AstroPhotoError):
         retry_import_operation(
             media_runtime_service,
             media_operation_record,
-            RetryImportInput(unit_indices=[0], preview_id=next_preview_plan.preview_id, idempotency_key="other-version"),
+            RetryImportInput(
+                unit_indices=[0],
+                preview_id=next_preview_plan.import_preview_identifier,
+                idempotency_key="other-version",
+            ),
             operation_caller_scope="workbench",
         )
     assert not media_operation_runner.media_jobs_by_id
-    assert media_runtime_service.asset_record_service.read_asset_detail(sequence_asset_identifier).file_count == 1
+    assert (
+        media_runtime_service.asset_record_service.read_asset_detail(sequence_asset_identifier).asset_file_count
+        == 1
+    )

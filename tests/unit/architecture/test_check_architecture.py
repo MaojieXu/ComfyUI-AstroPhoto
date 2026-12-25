@@ -163,7 +163,7 @@ def test_architecture_rules_allow_layering_registration_and_development_tools(tm
     )
     write_fixture_file(tmp_path, "src/astrophoto_software/siril/adapter/clean.py", "import numpy as np\n")
     write_fixture_file(tmp_path, "src/astrophoto/nodes/registration.py", "from astrophoto.core import errors\n")
-    write_fixture_file(tmp_path, "src/astrophoto_software/siril/adapter/clean_nodes.py", "from astrophoto.nodes import NodeDefinition\n")
+    write_fixture_file(tmp_path, "src/astrophoto_software/siril/adapter/clean_nodes.py", "from astrophoto.nodes import HostNodeDefinition\n")
     write_fixture_file(tmp_path, "src/astrophoto_software/siril/tests/unit/test_adapter.py", "from astrophoto.services.nodes import execution\n")
 
     assert check_repository(tmp_path) == []
@@ -202,7 +202,7 @@ def test_architecture_rules_allow_layering_registration_and_development_tools(tm
         (
             "TEST002",
             "tests/integration/host/test_core_resource_nodes.py",
-            "from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes\n",
+            "from astrophoto_software.basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE\n",
             1,
             "astrophoto_software.basic_nodes.nodes.resources.bundle",
         ),
@@ -276,7 +276,7 @@ def test_public_tests_allow_independent_registry_and_support_modules(
     write_fixture_file(
         tmp_path,
         "tests/integration/host/test_entrypoint.py",
-        "from astrophoto_software import registry as bundles\nfrom astrophoto_software.registry import installed_bundles\n",
+        "from astrophoto_software import registry as bundles\nfrom astrophoto_software.registry import collect_installed_bundles\n",
     )
     write_fixture_file(tmp_path, "tests/support/helpers.py", "def pure_value():\n    return 1\n")
     write_fixture_file(tmp_path, "tests/unit/test_helper.py", "from tests.support.helpers import pure_value\n")

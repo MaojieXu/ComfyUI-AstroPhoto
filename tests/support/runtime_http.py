@@ -57,7 +57,7 @@ async def open_isolated_runtime(
     mcp_listener_port = find_available_loopback_port()
     monkeypatch_fixture_object.setenv("ASTROPHOTO_MCP_PORT", str(mcp_listener_port))
     if is_isolated_runtime:
-        from tests.support.probe_adapters import build_probe_operation_catalog, build_probe_http_routes
+        from tests.support.probe_adapters import build_probe_http_routes, build_probe_operation_catalog
 
         running_application_instance = load_host_extension(
             library_services_factory=IsolatedProbeService,
@@ -69,10 +69,13 @@ async def open_isolated_runtime(
     isolated_host_application.add_routes(route_table_def)
     async with TestClient(TestServer(isolated_host_application)) as http_test_client:
         async with asyncio.timeout(10):
-            while running_application_instance.mcp_listener_controller.read_listener_summary().status == "starting":
+            while (
+                running_application_instance.mcp_listener_controller.read_listener_summary().listener_lifecycle_status
+                == "starting"
+            ):
                 await asyncio.sleep(0.01)
         listener_details_snapshot = running_application_instance.mcp_listener_controller.read_listener_details()
-        listener_endpoint_url = listener_details_snapshot.url
+        listener_endpoint_url = listener_details_snapshot.listener_service_url
         assert listener_endpoint_url == f"http://127.0.0.1:{mcp_listener_port}/mcp"
         protocol_request_headers = build_application_headers(running_application_instance)
         async with Client(listener_endpoint_url) as mcp_protocol_client:

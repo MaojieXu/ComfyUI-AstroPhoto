@@ -15,7 +15,11 @@ from ...database.models.assets import MediaAssetRecord
 from ...database.repositories.assets.equipment import load_equipment_basis
 from ...database.repositories.equipment.devices import get_devices_by_ids, get_devices_by_name_keys
 from ...domain.equipment import normalize_search_name_key
-from ...schemas.assets import AssetPatch, EquipmentBasis, EquipmentDeviceVersion
+from ...schemas.assets import (
+    AssetMetadataPatchInput,
+    EquipmentAssociationBasisInput,
+    EquipmentDeviceVersionReference,
+)
 from ...schemas.media import MediaImportInput
 from ..equipment.rules import calculate_setup_availability, group_current_members
 
@@ -74,7 +78,11 @@ def resolve_equipment_names(
                 if matched_device_profile is None or matched_device_profile.equipment_profile_equipment_type != equipment_role_name:
                     raise AstroPhotoError(
                         ApplicationErrorCode.INVALID_REQUEST,
-                        details={"reason": "equipment_name_not_found", "candidates": [], "field": equipment_role_name},
+                        public_error_details={
+                            "reason": "equipment_name_not_found",
+                            "candidates": [],
+                            "field": equipment_role_name,
+                        },
                     )
                 matched_equipment_identifiers.append(matched_device_profile.equipment_profile_id)
             resolved_identifiers_by_role[equipment_role_name + "_id"] = (
@@ -91,7 +99,7 @@ def resolve_equipment_names(
             if equipment_setup_identifier is None:
                 raise AstroPhotoError(
                     ApplicationErrorCode.INVALID_REQUEST,
-                    details={"reason": "setup_name_not_found", "candidates": [], "field": "equipment_setup"},
+                    public_error_details={"reason": "setup_name_not_found", "candidates": [], "field": "equipment_setup"},
                 )
             resolved_identifiers_by_role["equipment_setup_id"] = equipment_setup_identifier
     return resolved_identifiers_by_role
@@ -112,9 +120,9 @@ class _EquipmentSelectionResult:
 
 def _resolve_equipment_selection(
     database_read_session: Session,
-    pending_asset_input: MediaImportInput | AssetPatch,
+    pending_asset_input: MediaImportInput | AssetMetadataPatchInput,
     managed_asset_record: MediaAssetRecord | None = None,
-    expected_equipment_basis: EquipmentBasis | None = None,
+    expected_equipment_basis: EquipmentAssociationBasisInput | None = None,
 ) -> _EquipmentSelectionResult:
     """Resolve associated equipment and validate roles, versions, and availability.
 
@@ -148,7 +156,7 @@ def _resolve_equipment_selection(
         managed_asset_record.equipment_setup_id if managed_asset_record else None,
     )
     filter_equipment_identifier = resolve_selected_value(
-        pending_asset_input.filter_id,
+        pending_asset_input.filter_profile_identifier,
         managed_asset_record.media_asset_filter_id if managed_asset_record else None,
     )
     matched_equipment_setup_record = None
@@ -160,7 +168,7 @@ def _resolve_equipment_selection(
             raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
         if (
             expected_equipment_basis is not None
-            and matched_equipment_setup_record.profile_row_version != expected_equipment_basis.setup_version
+            and matched_equipment_setup_record.profile_row_version != expected_equipment_basis.setup_row_version
         ):
             raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
         selected_setup_members = [
@@ -178,7 +186,10 @@ def _resolve_equipment_selection(
         camera_equipment_identifier = current_member_roles["camera"][0]
         primary_optics_identifier = current_member_roles["primary_optics"][0] if current_member_roles["primary_optics"] else None
         if (
-            (pending_asset_input.camera_id is not MISSING and pending_asset_input.camera_id != camera_equipment_identifier)
+            (
+                pending_asset_input.camera_profile_identifier is not MISSING
+                and pending_asset_input.camera_profile_identifier != camera_equipment_identifier
+            )
             or (pending_asset_input.primary_optics_id is not MISSING and pending_asset_input.primary_optics_id != primary_optics_identifier)
             or (filter_equipment_identifier is not None and filter_equipment_identifier not in current_member_roles["filter"])
         ):
@@ -189,7 +200,7 @@ def _resolve_equipment_selection(
         }
     else:
         camera_equipment_identifier = resolve_selected_value(
-            pending_asset_input.camera_id,
+            pending_asset_input.camera_profile_identifier,
             managed_asset_record.media_asset_camera_id if managed_asset_record else None,
         )
         primary_optics_identifier = resolve_selected_value(
@@ -213,7 +224,8 @@ def _resolve_equipment_selection(
     matched_device_profiles_by_identifier = get_devices_by_ids(database_read_session, member_positions_by_identifier.keys())
     if expected_equipment_basis is not None:
         expected_device_versions_by_identifier = {
-            expected_device_version.id: expected_device_version.row_version for expected_device_version in expected_equipment_basis.devices
+            expected_device_version.equipment_profile_identifier: expected_device_version.equipment_row_version
+            for expected_device_version in expected_equipment_basis.device_version_references
         }
         if any(
             selected_equipment_identifier not in matched_device_profiles_by_identifier
@@ -229,18 +241,18 @@ def _resolve_equipment_selection(
             matched_equipment_setup_record.equipment_profile_status, selected_setup_members
         )
         # Only the selected filter is still in members, so its inactivity blocks this particular capture.
-        if not pending_asset_input.historical and (
-            not calculated_equipment_availability.available
+        if not pending_asset_input.is_historical_capture and (
+            not calculated_equipment_availability.is_setup_available
             or any(
-                conditional_availability_warning.code == "filter_inactive"
-                for conditional_availability_warning in calculated_equipment_availability.warnings
+                conditional_availability_warning.warning_reason_code == "filter_inactive"
+                for conditional_availability_warning in calculated_equipment_availability.equipment_setup_warnings
             )
         ):
             raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
         equipment_availability_warnings = tuple(
-            conditional_availability_warning.code
-            for conditional_availability_warning in calculated_equipment_availability.warnings
-            if conditional_availability_warning.code == "other_inactive"
+            conditional_availability_warning.warning_reason_code
+            for conditional_availability_warning in calculated_equipment_availability.equipment_setup_warnings
+            if conditional_availability_warning.warning_reason_code == "other_inactive"
         )
     else:
         for candidate_equipment_identifier, expected_equipment_role in (
@@ -254,7 +266,10 @@ def _resolve_equipment_selection(
             if (
                 matched_device_profile is None
                 or matched_device_profile.equipment_profile_equipment_type != expected_equipment_role
-                or (not pending_asset_input.historical and matched_device_profile.equipment_profile_status != "active")
+                or (
+                    not pending_asset_input.is_historical_capture
+                    and matched_device_profile.equipment_profile_status != "active"
+                )
             ):
                 raise AstroPhotoError(ApplicationErrorCode.EQUIPMENT_CONFLICT)
     return _EquipmentSelectionResult(
@@ -272,7 +287,7 @@ def capture_equipment_basis(
     database_transaction_manager: DatabaseTransactionManager,
     import_request_input: MediaImportInput,
     equipment_availability_warnings: list[str],
-) -> EquipmentBasis | None:
+) -> EquipmentAssociationBasisInput | None:
     """Capture observed setup and device versions for later write validation.
 
     Args:
@@ -287,9 +302,9 @@ def capture_equipment_basis(
         association_field_value is MISSING or association_field_value is None
         for association_field_value in (
             import_request_input.equipment_setup_id,
-            import_request_input.camera_id,
+            import_request_input.camera_profile_identifier,
             import_request_input.primary_optics_id,
-            import_request_input.filter_id,
+            import_request_input.filter_profile_identifier,
         )
     ):
         return None
@@ -297,15 +312,17 @@ def capture_equipment_basis(
         resolved_equipment_selection = _resolve_equipment_selection(database_read_session, import_request_input)
         equipment_availability_warnings.extend(resolved_equipment_selection.equipment_availability_warnings)
         selected_device_versions = [
-            EquipmentDeviceVersion(
+            EquipmentDeviceVersionReference(
                 id=selected_equipment_identifier,
-                row_version=resolved_equipment_selection.device_profiles_by_identifier[selected_equipment_identifier].profile_row_version,
+                row_version=resolved_equipment_selection.device_profiles_by_identifier[
+                    selected_equipment_identifier
+                ].profile_row_version,
             )
             for selected_equipment_identifier in sorted(resolved_equipment_selection.member_positions_by_identifier)
         ]
         if resolved_equipment_selection.equipment_setup_record is None:
-            return EquipmentBasis(devices=selected_device_versions)
-        return EquipmentBasis(
+            return EquipmentAssociationBasisInput(devices=selected_device_versions)
+        return EquipmentAssociationBasisInput(
             setup_version=resolved_equipment_selection.equipment_setup_record.profile_row_version,
             devices=selected_device_versions,
         )
@@ -314,7 +331,7 @@ def capture_equipment_basis(
 def apply_equipment_change(
     database_write_session: Session,
     managed_asset_record: MediaAssetRecord,
-    asset_patch_data: AssetPatch,
+    asset_patch_data: AssetMetadataPatchInput,
 ) -> None:
     """Apply validated equipment associations and preserve historical snapshots.
 
@@ -327,7 +344,7 @@ def apply_equipment_change(
         database_write_session,
         asset_patch_data,
         managed_asset_record,
-        asset_patch_data.equipment_basis,
+        asset_patch_data.equipment_association_basis,
     )
     equipment_setup_record = resolved_equipment_selection.equipment_setup_record
     current_equipment_tuple = (

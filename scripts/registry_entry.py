@@ -47,11 +47,11 @@ async def main() -> None:
     from astrophoto.host.extension import _HOST_APPLICATION_KEY
     from astrophoto.mcp.registry import build_operation_catalog
     from astrophoto.mcp.server import create_mcp_server
-    from astrophoto.nodes import register
-    from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-    from astrophoto_software.basic_nodes.nodes.resources.bundle import core_nodes
+    from astrophoto.nodes import register_software_bundles
+    from astrophoto_software.basic_nodes.bundle import BASIC_NODES_BUNDLE
+    from astrophoto_software.basic_nodes.nodes.resources.bundle import CORE_RESOURCE_BUNDLE
     from astrophoto_software.siril.adapter import driver, session
-    from astrophoto_software.siril.bundle import SirilBundle
+    from astrophoto_software.siril.bundle import SIRIL_SOFTWARE_BUNDLE
 
     app = host[_HOST_APPLICATION_KEY]
     for key in ("errors.INVALID_REQUEST", "dialogs.select_source"):
@@ -59,10 +59,17 @@ async def main() -> None:
         assert english and chinese and english != chinese and key not in (english, chinese)
     assert {"AstroPhotoCollectResult", "AstroPhotoCollectFolder"} <= app.node_types
     assert len(await extension.get_node_list()) == len(app.node_types) + 1  # Internal preview target.
-    assert (BasicNodesBundle.id, core_nodes.id, SirilBundle.id) == ("basic_nodes", "core", "siril")
-    assert callable(driver.detect) and callable(driver.validate) and callable(session.run)
-    registered = register(core_nodes, BasicNodesBundle, SirilBundle)
-    assert {"core", "basic_nodes", "siril"} <= {registration.bundle.id for registration in registered}
+    assert (
+        BASIC_NODES_BUNDLE.registered_software_identifier,
+        CORE_RESOURCE_BUNDLE.registered_software_identifier,
+        SIRIL_SOFTWARE_BUNDLE.registered_software_identifier,
+    ) == ("basic_nodes", "core", "siril")
+    assert callable(driver.detect_siril_executable) and callable(driver.validate_siril_executable) and callable(session.run_siril_commands)
+    registered = register_software_bundles(CORE_RESOURCE_BUNDLE, BASIC_NODES_BUNDLE, SIRIL_SOFTWARE_BUNDLE)
+    assert {"core", "basic_nodes", "siril"} <= {
+        registration.software_bundle_definition.registered_software_identifier
+        for registration in registered
+    }
     catalog = build_operation_catalog(app)
     assert {"assets", "equipment", "workflow", "node_preview"} == {item["name"] for item in catalog.list_available_categories()}
     create_mcp_server(catalog)

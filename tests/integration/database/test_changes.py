@@ -117,7 +117,7 @@ def configured_log_session(tmp_path):
     Args:
         tmp_path: Temporary data home used by the log session.
     """
-    application_runtime_settings = RuntimeAppSettings(data_home=tmp_path)
+    application_runtime_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(application_runtime_settings, str(uuid4()))) as runtime_log_session:
         yield runtime_log_session
 
@@ -142,8 +142,10 @@ def test_callback_failure_is_isolated_even_if_diagnostics_fail(
         if len(attempted_change_scopes) == 1:
             raise AstroPhotoError(
                 ApplicationErrorCode.DATABASE_BUSY,
-                details={"path": "sensitive data"},
-                diagnostic=OperationFailureEvidence("read_database", "postgres_error", {"secret": "private value"}),
+                public_error_details={"path": "sensitive data"},
+                failure_diagnostic_evidence=OperationFailureEvidence(
+                    "read_database", "postgres_error", {"secret": "private value"}
+                ),
             )
 
     def report_logging_failure(logging_event_name, **logging_event_fields):

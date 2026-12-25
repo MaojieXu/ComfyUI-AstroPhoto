@@ -101,15 +101,15 @@ def test_native_display_sample_bounds_and_lease(canvas_result_cache):
     """Expose sample bounds for native tiles and reject stale or invalid views."""
     from types import SimpleNamespace
 
-    import numpy as np
+    import numpy
 
     from astrophoto.api.routes.node_preview import (
         AstroPhotoError,
-        NodeRenderRequest,
+        NodeResultRenderRequest,
         _render_node_preview,
     )
 
-    native_pixel_values = np.zeros((1, 3, 5, 3), np.float32)
+    native_pixel_values = numpy.zeros((1, 3, 5, 3), numpy.float32)
     native_pixel_values[0, -1, -1] = [-0.2, 0.5, 1.3]
     native_pixel_values.flags.writeable = False
     native_tensor_proxy = SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: native_pixel_values))
@@ -135,7 +135,7 @@ def test_native_display_sample_bounds_and_lease(canvas_result_cache):
             pyramid_level_index: Pyramid level requested by the host.
             requested_viewport_values: Viewport coordinates or dimensions.
         """
-        preview_render_request = NodeRenderRequest.model_validate(
+        preview_render_request = NodeResultRenderRequest.model_validate(
             dict(
                 source=render_source_identity,
                 mode="none",
@@ -148,10 +148,10 @@ def test_native_display_sample_bounds_and_lease(canvas_result_cache):
 
     display_pixel_frame, preview_response_headers = render_preview_request(0, [4, 2, 1, 1])
     assert bytes(display_pixel_frame.packed_pixel_bytes) == bytes([0, 128, 255])
-    np.testing.assert_array_equal(
-        np.array(
+    numpy.testing.assert_array_equal(
+        numpy.array(
             preview_response_headers["X-AstroPhoto-Sample"].split(","),
-            np.float32,
+            numpy.float32,
         ),
         native_pixel_values[0, -1, -1],
     )
@@ -183,12 +183,12 @@ def test_native_image_pins_generation_and_rejects_file_paths(
     """Reject filesystem leases and stale observations for native tensors."""
     from types import SimpleNamespace
 
-    import numpy as np
+    import numpy
 
     result_node_store = canvas_result_cache.node_result_store
     native_tensor_stub = SimpleNamespace()
     native_tensor_stub.detach = lambda: native_tensor_stub
-    native_tensor_stub.numpy = lambda: np.ones((1, 2, 3, 1), dtype=np.float32)
+    native_tensor_stub.numpy = lambda: numpy.ones((1, 2, 3, 1), dtype=numpy.float32)
     with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
         first_published_reference = publish_native_image(
             "image",
@@ -222,12 +222,12 @@ def test_native_image_pins_generation_and_rejects_file_paths(
     with result_node_store.acquire_published_image(first_published_reference) as (published_matrix_frame, observed_publication_kind, _):
         result_node_store.preview_display_cache.store_cached_pixels(
             (first_published_reference.result_publication_generation,),
-            np.zeros(10, dtype=np.uint8),
+            numpy.zeros(10, dtype=numpy.uint8),
         )
         with result_node_store.open_native_image_writer(1, "1", "preview", "Test") as (_, publish_native_image):
             second_published_reference = publish_native_image(
                 "image",
-                SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: np.ones((1, 2, 3, 1), dtype=np.float32))),
+                SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: numpy.ones((1, 2, 3, 1), dtype=numpy.float32))),
                 PublishedResultMetadata(),
                 None,
             )

@@ -1,15 +1,18 @@
 """Check spatial median filtering, input parameters, and execution guards."""
 
-import numpy as np
+import numpy
 import pytest
 from scipy.ndimage import median_filter as reference_median_filter
 
 from astrophoto_software.basic_nodes.nodes.detail import median_filter
-from astrophoto_software.basic_nodes.nodes.detail.median_filter import process
+from astrophoto_software.basic_nodes.nodes.detail.median_filter import (
+    filter_median_image,
+)
 
 
 def test_median_filter_matches_independent_spatial_windows():
-    base = np.array(
+    """Match independently filtered spatial median windows on three channels."""
+    base_pixel_values = numpy.array(
         [
             [-2.0, 1.0, 7.0, 0.0, 3.0, -1.0, 4.0],
             [5.0, 0.0, 9.0, 2.0, -2.0, 6.0, 1.0],
@@ -19,36 +22,76 @@ def test_median_filter_matches_independent_spatial_windows():
             [7.0, 2.0, -4.0, 5.0, 0.0, 3.0, 6.0],
             [-1.0, 3.0, 1.0, 6.0, 4.0, 8.0, 2.0],
         ],
-        dtype=np.float32,
+        dtype=numpy.float32,
     )
-    pixels = np.stack([base - 2.0, base, base + 4.0])
+    source_image_pixels = numpy.stack(
+        [base_pixel_values - 2.0, base_pixel_values, base_pixel_values + 4.0]
+    )
 
-    actual = process(pixels, 5)
-    expected = np.stack([reference_median_filter(channel, size=5, mode="reflect") for channel in pixels])
+    actual_filtered_pixels = filter_median_image(source_image_pixels, 5)
+    expected_filtered_pixels = numpy.stack(
+        [
+            reference_median_filter(
+                source_channel_pixels, size=5, mode="reflect"
+            )
+            for source_channel_pixels in source_image_pixels
+        ]
+    )
 
-    np.testing.assert_array_equal(actual, expected)
-    assert actual.dtype == np.float32
-    assert actual.min() < 0.0
-    assert actual.max() > 1.0
+    numpy.testing.assert_array_equal(
+        actual_filtered_pixels, expected_filtered_pixels
+    )
+    assert actual_filtered_pixels.dtype == numpy.float32
+    assert actual_filtered_pixels.min() < 0.0
+    assert actual_filtered_pixels.max() > 1.0
 
 
-def test_execute_preserves_median_parameter(run_detail):
-    pixels = np.random.default_rng(11).integers(-3, 10, size=(9, 9)).astype(np.float32)
+def test_execute_preserves_median_parameter(detail_node_runner):
+    """Pass the selected median kernel size through node execution.
 
-    actual = run_detail(median_filter, pixels, size="7")
+    Args:
+        detail_node_runner: Fixture that executes one detail node with overrides.
+    """
+    source_image_pixels = numpy.random.default_rng(11).integers(
+        -3, 10, size=(9, 9)
+    ).astype(numpy.float32)
 
-    np.testing.assert_array_equal(actual, process(pixels, 7))
-    assert not np.array_equal(actual, process(pixels, 5))
+    actual_filtered_pixels = detail_node_runner(
+        median_filter, source_image_pixels, size="7"
+    )
+
+    numpy.testing.assert_array_equal(
+        actual_filtered_pixels,
+        filter_median_image(source_image_pixels, 7),
+    )
+    assert not numpy.array_equal(
+        actual_filtered_pixels,
+        filter_median_image(source_image_pixels, 5),
+    )
 
 
-def test_execute_rejects_nonfinite_pixels(run_detail):
-    pixels = np.zeros((5, 5), dtype=np.float32)
-    pixels[2, 2] = np.nan
+def test_execute_rejects_nonfinite_pixels(detail_node_runner):
+    """Reject NaN source pixels before median filtering.
+
+    Args:
+        detail_node_runner: Fixture that executes one detail node with overrides.
+    """
+    source_image_pixels = numpy.zeros((5, 5), dtype=numpy.float32)
+    source_image_pixels[2, 2] = numpy.nan
 
     with pytest.raises(ValueError, match="finite"):
-        run_detail(median_filter, pixels)
+        detail_node_runner(median_filter, source_image_pixels)
 
 
-def test_execute_rejects_bayer_mosaic(run_detail):
+def test_execute_rejects_bayer_mosaic(detail_node_runner):
+    """Reject an undebayered Bayer mosaic before median filtering.
+
+    Args:
+        detail_node_runner: Fixture that executes one detail node with overrides.
+    """
     with pytest.raises(ValueError, match="Bayer"):
-        run_detail(median_filter, np.zeros((5, 5), dtype=np.float32), header={"BAYERPAT": "RGGB"})
+        detail_node_runner(
+            median_filter,
+            numpy.zeros((5, 5), dtype=numpy.float32),
+            fits_header_values={"BAYERPAT": "RGGB"},
+        )

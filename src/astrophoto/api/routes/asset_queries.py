@@ -2,8 +2,14 @@
 
 from pydantic import field_validator
 
-from ...schemas.assets import AssetQuery, AssetStatisticsQuery, FileQuery, RelationQuery, SourceQuery
-from ...schemas.schema_models import QueryModel
+from ...schemas.assets import (
+    AssetFilePageQueryInput,
+    AssetPageQueryInput,
+    AssetRelationPageQueryInput,
+    AssetSourcePageQueryInput,
+    AssetStatisticsQueryInput,
+)
+from ...schemas.schema_models import ProtocolQueryModel
 
 
 def parse_decimal_query_value(encoded_decimal_value: object, decimal_field_name: str) -> int:
@@ -26,22 +32,22 @@ def parse_decimal_query_value(encoded_decimal_value: object, decimal_field_name:
     return int(encoded_decimal_value)
 
 
-class PageQueryModel(QueryModel):
+class PageQueryModel(ProtocolQueryModel):
     """Parse strict decimal page-size query values."""
 
-    @field_validator("limit", mode="before", check_fields=False)
+    @field_validator("maximum_item_count", mode="before", check_fields=False)
     @classmethod
     def parse_page_limit(cls, encoded_limit_value: object) -> int:
         """Parse one canonical decimal page-size value."""
         return parse_decimal_query_value(encoded_limit_value, "page size")
 
 
-class AssetFilterQueryModel(QueryModel):
+class AssetFilterQueryModel(ProtocolQueryModel):
     """Parse wire-format Asset filters from HTTP query strings."""
 
     @field_validator(
-        "bin",
-        "camera_id",
+        "pixel_binning_factor",
+        "camera_profile_identifier",
         "primary_optics_id",
         "equipment_setup_id",
         mode="before",
@@ -52,7 +58,16 @@ class AssetFilterQueryModel(QueryModel):
         """Parse one positive decimal resource identifier."""
         return parse_decimal_query_value(encoded_resource_id, "resource ID")
 
-    @field_validator("asset_ids", "media_type", "frame_type", "role", "calibration_state", "filter_id", mode="before", check_fields=False)
+    @field_validator(
+        "asset_identifier_values",
+        "media_type_values",
+        "frame_type_values",
+        "asset_role_values",
+        "calibration_state_values",
+        "filter_profile_identifiers",
+        mode="before",
+        check_fields=False,
+    )
     @classmethod
     def parse_comma_separated_array(cls, encoded_array_value: object, validation_field_info) -> list[str] | list[int]:
         """Parse one comma-separated query array with strict identifier entries.
@@ -67,33 +82,39 @@ class AssetFilterQueryModel(QueryModel):
         if not isinstance(encoded_array_value, str):
             raise ValueError("Expected comma-separated values")
         encoded_array_items = encoded_array_value.split(",")
-        if validation_field_info.field_name in ("filter_id", "asset_ids"):
+        if validation_field_info.field_name in ("filter_profile_identifiers", "asset_identifier_values"):
             return [parse_decimal_query_value(encoded_array_item, "resource ID") for encoded_array_item in encoded_array_items]
         return encoded_array_items
 
-    @field_validator("exposure_s", "gain", "temperature_c", mode="before", check_fields=False)
+    @field_validator(
+        "exposure_duration_seconds",
+        "sensor_gain_value",
+        "sensor_temperature_celsius",
+        mode="before",
+        check_fields=False,
+    )
     @classmethod
     def parse_floating_point_value(cls, encoded_number_value: str) -> float:
         """Parse one numeric query-string value as a float."""
         return float(encoded_number_value)
 
 
-class StatisticsQueryModel(AssetFilterQueryModel, AssetStatisticsQuery):
+class StatisticsQueryModel(AssetFilterQueryModel, AssetStatisticsQueryInput):
     """Combine HTTP Asset filter parsing with statistics constraints."""
 
     pass
 
 
-class AssetListQueryModel(AssetFilterQueryModel, PageQueryModel, AssetQuery):
+class AssetListQueryModel(AssetFilterQueryModel, PageQueryModel, AssetPageQueryInput):
     """Combine HTTP Asset filters and pagination with the shared query."""
 
     pass
 
 
-class AssetFilesQueryModel(PageQueryModel, FileQuery):
+class AssetFilesQueryModel(PageQueryModel, AssetFilePageQueryInput):
     """Parse Asset-file query parameters with a zero-based start position."""
 
-    @field_validator("expected_version", "start_position", mode="before")
+    @field_validator("expected_asset_version", "start_file_position", mode="before")
     @classmethod
     def parse_strict_integer(cls, encoded_integer_value: object, validation_field_info) -> int:
         """Parse canonical decimal integers while allowing zero start positions.
@@ -105,18 +126,18 @@ class AssetFilesQueryModel(PageQueryModel, FileQuery):
         Returns:
             Parsed integer value accepted by the declared field constraints.
         """
-        if validation_field_info.field_name == "start_position" and encoded_integer_value == "0":
+        if validation_field_info.field_name == "start_file_position" and encoded_integer_value == "0":
             return 0
         return parse_decimal_query_value(encoded_integer_value, validation_field_info.field_name)
 
 
-class AssetRelationQueryModel(PageQueryModel, RelationQuery):
+class AssetRelationQueryModel(PageQueryModel, AssetRelationPageQueryInput):
     """Combine page-size parsing with Asset relation query fields."""
 
     pass
 
 
-class AssetSourceQueryModel(PageQueryModel, SourceQuery):
+class AssetSourceQueryModel(PageQueryModel, AssetSourcePageQueryInput):
     """Combine page-size parsing with Asset source query fields."""
 
     pass

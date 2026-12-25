@@ -18,9 +18,13 @@ from tests.performance.support.postgres import BenchmarkDatabaseManager
 
 from astrophoto.database import DatabaseTransactionManager
 
-from .benchmark_metrics import prepare_output
-from .profiler import Profiler, sql_fingerprint
-from .reporting import compare_reports, summarize_rows, summarize_values
+from .benchmark_metrics import prepare_benchmark_output_path
+from .profiler import BenchmarkInstrumentationEngine, calculate_sql_fingerprint
+from .reporting import (
+    calculate_row_summaries,
+    calculate_value_summary,
+    compare_benchmark_reports,
+)
 
 
 class ControlledClockProvider:
@@ -36,25 +40,27 @@ class ControlledClockProvider:
         """
         return self.current_time_ns
 
-    def set_clock_milliseconds(self, advance_ms_milliseconds: float) -> None:
+    def set_clock_milliseconds(self, clock_advance_milliseconds: float) -> None:
         """Set clock milliseconds.
 
         Args:
-            advance_ms_milliseconds: Value supplied as advance ms milliseconds.
+            clock_advance_milliseconds: Milliseconds added to the controlled monotonic clock.
         """
-        self.current_time_ns += int(advance_ms_milliseconds * 1_000_000)
+        self.current_time_ns += int(clock_advance_milliseconds * 1_000_000)
 
 
 def measure_nested_exclusive_time() -> None:
     """Measure nested exclusive time.
     """
     nested_exclusive_ticks = iter((0, 1_000_000, 2_000_000, 5_000_000, 8_000_000, 9_000_000, 12_000_000))
-    benchmark_profiler_instance = Profiler(monotonic_clock_function=lambda: next(nested_exclusive_ticks))
-    with benchmark_profiler_instance.span("root"):
-        with benchmark_profiler_instance.span("child"):
-            with benchmark_profiler_instance.span("grandchild"):
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine(
+        monotonic_clock_function=lambda: next(nested_exclusive_ticks)
+    )
+    with benchmark_profiler_instance.record_profile_span("root"):
+        with benchmark_profiler_instance.record_profile_span("child"):
+            with benchmark_profiler_instance.record_profile_span("grandchild"):
                 pass
-    aggregate_summary_record = benchmark_profiler_instance.summary()
+    aggregate_summary_record = benchmark_profiler_instance.build_profile_summary()
     nested_exclusive_functions = aggregate_summary_record["functions"]
     assert nested_exclusive_functions["root"]["exclusive_ms"] == 4.0, nested_exclusive_functions
     assert nested_exclusive_functions["child"]["exclusive_ms"] == 4.0, nested_exclusive_functions
@@ -65,24 +71,24 @@ def measure_nested_exclusive_time() -> None:
 def measure_overlapping_threads() -> None:
     """Measure overlapping threads.
     """
-    benchmark_profiler_instance = Profiler()
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine()
     overlapping_threads_barrier = threading.Barrier(3)
 
     def run_thread_worker() -> None:
         """Run thread worker.
         """
         overlapping_threads_barrier.wait()
-        with benchmark_profiler_instance.span("worker"):
+        with benchmark_profiler_instance.record_profile_span("worker"):
             time.sleep(0.03)
 
-    with benchmark_profiler_instance.span("parallel"):
-        overlapping_threads_record_values = [threading.Thread(target=run_thread_worker, name=f"bench-{item_position_index}") for item_position_index in range(2)]
-        for worker_thread_handle in overlapping_threads_record_values:
+    with benchmark_profiler_instance.record_profile_span("parallel"):
+        overlapping_worker_threads = [threading.Thread(target=run_thread_worker, name=f"bench-{item_position_index}") for item_position_index in range(2)]
+        for worker_thread_handle in overlapping_worker_threads:
             worker_thread_handle.start()
         overlapping_threads_barrier.wait()
-        for worker_thread_handle in overlapping_threads_record_values:
+        for worker_thread_handle in overlapping_worker_threads:
             worker_thread_handle.join()
-    aggregate_summary_record = benchmark_profiler_instance.summary()
+    aggregate_summary_record = benchmark_profiler_instance.build_profile_summary()
     assert aggregate_summary_record["functions"]["worker"]["calls"] == 2
     assert aggregate_summary_record["functions"]["worker"]["inclusive_ms"] >= 20.0
     assert len(aggregate_summary_record["threads"]) == 3
@@ -92,36 +98,45 @@ def measure_overlapping_threads() -> None:
 def measure_async_queue_wait() -> None:
     """Measure async queue wait.
     """
-    benchmark_profiler_instance = Profiler()
-    with benchmark_profiler_instance.active(is_declared_active_astrophoto=False, is_declared_active_sql=False):
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine()
+    with benchmark_profiler_instance.activate_runtime_instrumentation(
+        is_declared_active_astrophoto=False, is_declared_active_sql=False
+    ):
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="bench-selftest") as queue_wait_pool:
-            with benchmark_profiler_instance.span("submit"):
+            with benchmark_profiler_instance.record_profile_span("submit"):
                 queue_wait_future = queue_wait_pool.submit(time.sleep, 0.02)
             queue_wait_future.result()
-    aggregate_summary_record = benchmark_profiler_instance.summary()
+    aggregate_summary_record = benchmark_profiler_instance.build_profile_summary()
     assert aggregate_summary_record["waits"]["thread.future_wait"]["calls"] >= 1
     assert len(aggregate_summary_record["futures"]) == 1
     queue_wait_future = aggregate_summary_record["futures"][0]
     assert queue_wait_future["submitted"] and queue_wait_future["started"] and queue_wait_future["ready"]
     assert queue_wait_future["execution_ms"] >= 10.0
     assert queue_wait_future["wait_ms"] >= 10.0
-    assert "future.submit" in {recorded_event_record["name"] for recorded_event_record in benchmark_profiler_instance.instants}
+    assert "future.submit" in {
+        recorded_event_record["name"]
+        for recorded_event_record in benchmark_profiler_instance.recorded_instant_events
+    }
 
 
 def measure_sql_result_consumption() -> None:
     """Check that SQL instrumentation distinguishes execution from consuming rows."""
     result_consumption_connect = psycopg.connect
     result_consumption_database = BenchmarkDatabaseManager()
-    benchmark_profiler_instance = Profiler()
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine()
     try:
-        with benchmark_profiler_instance.active(declared_active_database=result_consumption_database, is_declared_active_futures=False, is_declared_active_services=False):
+        with benchmark_profiler_instance.activate_runtime_instrumentation(
+            declared_active_database=result_consumption_database,
+            is_declared_active_futures=False,
+            is_declared_active_services=False,
+        ):
             with result_consumption_database.open_read_session() as result_consumption_session:
                 recorded_measurement_value = result_consumption_session.execute(text("SELECT 42 AS answer")).scalar_one()
                 assert recorded_measurement_value == 42
     finally:
         result_consumption_database.close_benchmark_database()
     assert psycopg.connect is result_consumption_connect
-    aggregate_summary_record = benchmark_profiler_instance.summary()
+    aggregate_summary_record = benchmark_profiler_instance.build_profile_summary()
     assert aggregate_summary_record["sql"]["db.sql"]["calls"] >= 1, aggregate_summary_record
     assert aggregate_summary_record["functions"]["db.session.execute"]["calls"] >= 1, aggregate_summary_record
     assert aggregate_summary_record["functions"]["db.sql.consume"]["calls"] >= 1, aggregate_summary_record
@@ -150,10 +165,14 @@ def test_profiled_descriptors_keep_the_calling_class() -> None:
     class DescriptorChildRecord(DescriptorOwnerRecord):
         """Exercise inherited methods through a distinct type."""
 
-    benchmark_profiler_instance = Profiler()
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine()
     with ExitStack() as calling_class_stack:
-        benchmark_profiler_instance.patch_attribute(calling_class_stack, DescriptorOwnerRecord, "read_descriptor_owner", "test.owner")
-        benchmark_profiler_instance.patch_attribute(calling_class_stack, DescriptorOwnerRecord, "read_descriptor_value", "test.value")
+        benchmark_profiler_instance.install_attribute_patch(
+            calling_class_stack, DescriptorOwnerRecord, "read_descriptor_owner", "test.owner"
+        )
+        benchmark_profiler_instance.install_attribute_patch(
+            calling_class_stack, DescriptorOwnerRecord, "read_descriptor_value", "test.value"
+        )
         assert DescriptorChildRecord.read_descriptor_owner() is DescriptorChildRecord
         assert DescriptorChildRecord.read_descriptor_value() == 7
 
@@ -166,39 +185,45 @@ def _restore_and_repeat() -> None:
     """
     repeat_original_fsync = os.fsync
     repeat_original_read = DatabaseTransactionManager.open_read_session
-    repeat_first_record = Profiler()
-    repeat_second_record = Profiler()
-    with repeat_first_record.active(is_declared_active_sql=False, is_declared_active_futures=False):
+    repeat_first_record = BenchmarkInstrumentationEngine()
+    repeat_second_record = BenchmarkInstrumentationEngine()
+    with repeat_first_record.activate_runtime_instrumentation(
+        is_declared_active_sql=False, is_declared_active_futures=False
+    ):
         assert os.fsync is not repeat_original_fsync
     assert os.fsync is repeat_original_fsync
-    with repeat_second_record.active(is_declared_active_sql=False, is_declared_active_futures=False):
+    with repeat_second_record.activate_runtime_instrumentation(
+        is_declared_active_sql=False, is_declared_active_futures=False
+    ):
         assert os.fsync is not repeat_original_fsync
     assert os.fsync is repeat_original_fsync
     assert DatabaseTransactionManager.open_read_session is repeat_original_read
 
-    repeat_failing_record = Profiler()
+    repeat_failing_record = BenchmarkInstrumentationEngine()
     try:
-        with repeat_failing_record.active(is_declared_active_sql=False, is_declared_active_futures=False):
-            with repeat_failing_record.span("expected"):
+        with repeat_failing_record.activate_runtime_instrumentation(
+            is_declared_active_sql=False, is_declared_active_futures=False
+        ):
+            with repeat_failing_record.record_profile_span("expected"):
                 raise RuntimeError("expected failure")
     except RuntimeError:
         pass
     assert os.fsync is repeat_original_fsync
-    assert repeat_failing_record.summary()["functions"]["expected"]["errors"] == 1
+    assert repeat_failing_record.build_profile_summary()["functions"]["expected"]["errors"] == 1
 
 
 def verify_zero_trace_sample_limit() -> None:
     """Verify zero trace sample limit.
     """
-    benchmark_profiler_instance = Profiler(init_max_events=2)
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine(init_max_events=2)
     for _ in range(4):
-        with benchmark_profiler_instance.span("small"):
+        with benchmark_profiler_instance.record_profile_span("small"):
             pass
-    zero_samples_trace = benchmark_profiler_instance.trace_events()
+    zero_samples_trace = benchmark_profiler_instance.collect_trace_events()
     assert zero_samples_trace["metadata"]["truncated"] is True
     assert zero_samples_trace["metadata"]["dropped_events"] > 0
-    assert summarize_values([]) == {"count": 0}
-    assert summarize_rows([]) == []
+    assert calculate_value_summary([]) == {"count": 0}
+    assert calculate_row_summaries([]) == []
 
 
 def verify_output_comparability() -> None:
@@ -208,7 +233,7 @@ def verify_output_comparability() -> None:
         artifact_file_path = Path(output_comparability_temporary) / "exists.json"
         artifact_file_path.write_text("{}", encoding="utf8")
         try:
-            prepare_output(artifact_file_path)
+            prepare_benchmark_output_path(artifact_file_path)
         except ValueError:
             pass
         else:
@@ -229,32 +254,38 @@ def verify_output_comparability() -> None:
         "mode": "profile",
         "summary": [{"label": "main", "load": {"size": 1}, "metrics": {"wall_ms": {"median": 3.0}}}],
     }
-    output_comparability_comparison = compare_reports(output_comparability_baseline, output_comparability_candidate)
+    output_comparability_comparison = compare_benchmark_reports(
+        output_comparability_baseline, output_comparability_candidate
+    )
     assert output_comparability_comparison["compatible"] is False
     assert "mode differs (instrumentation overhead comparison only)" in output_comparability_comparison["reasons"]
     assert output_comparability_comparison["metrics"][0]["delta_pct"] == 50.0
-    output_comparability_same = compare_reports(output_comparability_baseline, output_comparability_baseline)
+    output_comparability_same = compare_benchmark_reports(
+        output_comparability_baseline, output_comparability_baseline
+    )
     assert output_comparability_same["compatible"] is True
 
 
 def verify_sql_fingerprint() -> None:
     """Verify SQL fingerprint.
     """
-    recorded_measurement_value = sql_fingerprint("SELECT * FROM equipment WHERE id = 123 AND status IN (1, 2, 3)")
+    recorded_measurement_value = calculate_sql_fingerprint(
+        "SELECT * FROM equipment WHERE id = 123 AND status IN (1, 2, 3)"
+    )
     assert recorded_measurement_value == "SELECT * FROM equipment WHERE id = ? AND status IN (?)", recorded_measurement_value
 
 
 def _stop_iteration_is_not_an_error() -> None:
     """Stop iteration is not an error.
     """
-    benchmark_profiler_instance = Profiler()
-    with benchmark_profiler_instance.span("consume"):
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine()
+    with benchmark_profiler_instance.record_profile_span("consume"):
         try:
-            with benchmark_profiler_instance.span("next_row"):
+            with benchmark_profiler_instance.record_profile_span("next_row"):
                 raise StopIteration
         except StopIteration:
             pass
-    not_error_functions = benchmark_profiler_instance.summary()["functions"]
+    not_error_functions = benchmark_profiler_instance.build_profile_summary()["functions"]
     assert not_error_functions["next_row"]["errors"] == 0, not_error_functions
     assert not_error_functions["consume"]["errors"] == 0, not_error_functions
 
@@ -263,14 +294,16 @@ def verify_hotspot_rankings() -> None:
     """Verify hotspot rankings.
     """
     monotonic_clock_function = ControlledClockProvider()
-    benchmark_profiler_instance = Profiler(monotonic_clock_function=monotonic_clock_function)
-    with benchmark_profiler_instance.span("outer"):
+    benchmark_profiler_instance = BenchmarkInstrumentationEngine(
+        monotonic_clock_function=monotonic_clock_function
+    )
+    with benchmark_profiler_instance.record_profile_span("outer"):
         for _ in range(3):
-            with benchmark_profiler_instance.span("fast"):
+            with benchmark_profiler_instance.record_profile_span("fast"):
                 monotonic_clock_function.set_clock_milliseconds(1)
-        with benchmark_profiler_instance.span("slow"):
+        with benchmark_profiler_instance.record_profile_span("slow"):
             monotonic_clock_function.set_clock_milliseconds(10)
-    hotspot_rankings_hotspots = benchmark_profiler_instance.summary()["hotspots"]
+    hotspot_rankings_hotspots = benchmark_profiler_instance.build_profile_summary()["hotspots"]
     assert hotspot_rankings_hotspots["by_calls"][0]["name"] == "fast", hotspot_rankings_hotspots["by_calls"]
     assert hotspot_rankings_hotspots["by_exclusive"][0]["name"] == "slow", hotspot_rankings_hotspots["by_exclusive"]
     assert hotspot_rankings_hotspots["by_inclusive"][0]["name"] == "outer", hotspot_rankings_hotspots["by_inclusive"]
@@ -281,14 +314,22 @@ def verify_file_operation_categories() -> None:
     """
     with tempfile.TemporaryDirectory() as operation_categories_temporary:
         artifact_file_path = Path(operation_categories_temporary) / "probe.bin"
-        benchmark_profiler_instance = Profiler()
-        with benchmark_profiler_instance.active(is_declared_active_sql=False, is_declared_active_futures=False, is_declared_active_services=False):
-            with benchmark_profiler_instance.span("file.write_stage", declared_span_category="file", declared_span_attributes={"stage": "staging"}):
+        benchmark_profiler_instance = BenchmarkInstrumentationEngine()
+        with benchmark_profiler_instance.activate_runtime_instrumentation(
+            is_declared_active_sql=False,
+            is_declared_active_futures=False,
+            is_declared_active_services=False,
+        ):
+            with benchmark_profiler_instance.record_profile_span(
+                "file.write_stage",
+                declared_span_category="file",
+                declared_span_attributes={"stage": "staging"},
+            ):
                 with artifact_file_path.open("xb") as operation_categories_stream:
                     operation_categories_stream.write(b"abc")
                     operation_categories_stream.flush()
                     os.fsync(operation_categories_stream.fileno())
-        aggregate_summary_record = benchmark_profiler_instance.summary()["file_operations"]
+        aggregate_summary_record = benchmark_profiler_instance.build_profile_summary()["file_operations"]
         assert "staging" in aggregate_summary_record["stages"], aggregate_summary_record
         workflow_stage_name = aggregate_summary_record["stages"]["staging"]
         assert workflow_stage_name["primitives"]["fsync"]["calls"] >= 1, workflow_stage_name
@@ -300,14 +341,14 @@ def verify_journey_supplement_rounds() -> None:
     """
     from tests.performance.journeys import host_business
 
-    from .scenario import ScenarioContext
+    from .scenario import BenchmarkScenarioContext
 
     def check_host_failures(subprocess_command_arguments, **simulate_host_kwargs):
         """Check host failures.
 
         Args:
-            subprocess_command_arguments: Value supplied as subprocess command arguments.
-            simulate_host_kwargs: Value supplied as simulate host kwargs.
+            subprocess_command_arguments: Command-line arguments passed to the simulated host process.
+            simulate_host_kwargs: Optional subprocess keyword overrides supplied by the scenario.
         """
         benchmark_run_count = int(subprocess_command_arguments[subprocess_command_arguments.index("--runs") + 1])
         measurement_row_records = [{"trial": i, "warmup": i == 0, "total_ms": 100 + i} for i in range(benchmark_run_count + 1)]
@@ -317,9 +358,26 @@ def verify_journey_supplement_rounds() -> None:
         for supplemental_rounds_scenario in host_business.JOURNEY_HOST_SCENARIOS:
             supplemental_rounds_measured = 0
             for recorded_item_count in (3, 2):
-                execution_context_record = ScenarioContext(supplemental_rounds_scenario, "test", "benchmark", "smoke", recorded_item_count, 1, 1, Path(), [], {}, {})
-                supplemental_rounds_scenario.runner(execution_context_record)
-                supplemental_rounds_measured += sum(not measurement_row_record["warmup"] for measurement_row_record in execution_context_record.rows)
+                execution_context_record = BenchmarkScenarioContext(
+                    supplemental_rounds_scenario,
+                    "test",
+                    "benchmark",
+                    "smoke",
+                    recorded_item_count,
+                    1,
+                    1,
+                    Path(),
+                    [],
+                    {},
+                    {},
+                )
+                supplemental_rounds_scenario.scenario_runner_callback(
+                    execution_context_record
+                )
+                supplemental_rounds_measured += sum(
+                    not measurement_row_record["warmup"]
+                    for measurement_row_record in execution_context_record.measurement_row_records
+                )
             assert supplemental_rounds_measured == 5
 
 

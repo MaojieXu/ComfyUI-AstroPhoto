@@ -126,7 +126,7 @@ def test_pixel_stream_keeps_operation_lease_and_log_until_eof(tmp_path, monkeypa
             "pixel-runtime",
             True,
             storage_binding_request_callback=record_storage_lease,
-            operation=record_runtime_operation,
+            operation_admission_callback=record_runtime_operation,
         )
         http_route_definition = NativeHttpRouteDefinition(
             http_method_name="GET",
@@ -136,9 +136,9 @@ def test_pixel_stream_keeps_operation_lease_and_log_until_eof(tmp_path, monkeypa
             storage_request_scope=RequestStorageScope.STORAGE,
         )
         async with _open_pixel_test_client(application_runtime_context, http_route_definition) as http_test_client:
-            pending_http_response = asyncio.create_task(http_test_client.get(HTTP_API_BASE_PATH + "/pixels"))
+            pending_http_response_task = asyncio.create_task(http_test_client.get(HTTP_API_BASE_PATH + "/pixels"))
             await asyncio.wait_for(write_started_event.wait(), 3)
-            stream_http_response = await asyncio.wait_for(pending_http_response, 3)
+            stream_http_response = await asyncio.wait_for(pending_http_response_task, 3)
             assert stream_http_response.status == 200 and stream_http_response.content_type == "application/octet-stream"
             assert storage_lease_events == ["entered"] and operation_context_events == ["entered"]
             assert b'"event_name":"http.request"' not in _read_log_bytes(runtime_log_handler)
@@ -155,7 +155,7 @@ def test_pixel_stream_keeps_operation_lease_and_log_until_eof(tmp_path, monkeypa
             assert storage_lease_events == ["entered", "exited"]
             assert operation_context_events == ["entered", "exited"]
 
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
         asyncio.run(verify_pixel_stream_lifecycle())
         raw_session_log = _read_log_bytes(runtime_log_handler)
@@ -220,7 +220,7 @@ def test_pixel_stream_write_error_closes_transport_and_releases_lease(tmp_path, 
             "pixel-runtime",
             True,
             storage_binding_request_callback=record_storage_lease,
-            operation=record_runtime_operation,
+            operation_admission_callback=record_runtime_operation,
         )
         http_route_definition = NativeHttpRouteDefinition(
             http_method_name="GET",
@@ -245,7 +245,7 @@ def test_pixel_stream_write_error_closes_transport_and_releases_lease(tmp_path, 
             assert storage_lease_events == ["entered", "exited"]
             assert operation_context_events == ["entered", "exited"]
 
-    runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+    runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
     with closing(configure_runtime_logging(runtime_application_settings, str(uuid4()))) as runtime_log_handler:
         asyncio.run(verify_pixel_stream_failure())
         raw_session_log = _read_log_bytes(runtime_log_handler)

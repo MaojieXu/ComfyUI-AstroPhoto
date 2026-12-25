@@ -13,28 +13,39 @@ from uuid import uuid4
 
 import httpx
 import imagecodecs
-import numpy as np
+import numpy
 import tifffile
 from astropy.io import fits
 from tests.support.host.environment import END_TO_END_ARTIFACT_ROOT, REPOSITORY_ROOT_PATH, prepare_isolated_host_fixture
-from tests.support.host.verify_isolation import LOCAL_AUTHENTICATION_HEADERS, PREFIX, database, endpoint, host, owner, target
+from tests.support.host.verify_isolation import (
+    HTTP_API_PREFIX,
+    LOCAL_AUTHENTICATION_HEADERS,
+    build_http_endpoint_url,
+    build_target_headers,
+    open_isolated_host,
+    read_database_identity,
+    resolve_port_owner_process,
+)
 from tests.support.image_samples import write_camera_raw_dng, write_palette_alpha_tiff, write_partial_apng, write_sixteen_bit_png
 
 
 def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -> list[dict[str, object]]:
-    """Create sample files.
+    """Create deterministic sample media files for isolated import verification.
 
     Args:
-        declared_samples_work_path: Value supplied as declared samples work path.
-        samples_run_id: Value supplied as samples run id.
+        declared_samples_work_path: Directory receiving generated sample media files.
+        samples_run_id: Unique run identifier embedded in generated asset names.
+
+    Returns:
+        Metadata records for generated samples in manifest order.
     """
     declared_samples_work_path.mkdir(parents=True, exist_ok=True)
-    samples_record_values: list[dict[str, object]] = []
+    sample_metadata_records: list[dict[str, object]] = []
 
     def add_sample_record(
         declared_slug_record: str,
         artifact_file_name: str,
-        declared_pixels_record: np.ndarray,
+        declared_pixel_array: numpy.ndarray,
         declared_source_format: str,
         declared_channels_record: int,
         declared_bit_depth: int,
@@ -44,28 +55,28 @@ def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -
         declared_forbidden_record: tuple[str, ...] = (),
         declared_warnings_record: tuple[str, ...] = (),
     ) -> None:
-        """Add sample record.
+        """Record one generated sample and its expected decoded metadata.
 
         Args:
-            declared_slug_record: Value supplied as declared slug record.
-            artifact_file_name: Value supplied as artifact file name.
-            declared_pixels_record: Value supplied as declared pixels record.
-            declared_source_format: Value supplied as declared source format.
-            declared_channels_record: Value supplied as declared channels record.
-            declared_bit_depth: Value supplied as declared bit depth.
-            declared_sample_type: Value supplied as declared sample type.
-            source_bit_depth: Value supplied as source bit depth.
-            declared_forbidden_record: Value supplied as declared forbidden record.
-            declared_warnings_record: Value supplied as declared warnings record.
+            declared_slug_record: Stable scenario key stored in the sample manifest.
+            artifact_file_name: Filename written beneath the sample work directory.
+            declared_pixel_array: Expected decoded pixel array for the generated file.
+            declared_source_format: Expected source format code reported by import preview.
+            declared_channels_record: Expected channel count reported by conversion metadata.
+            declared_bit_depth: Expected output bit depth reported by conversion metadata.
+            declared_sample_type: Expected output sample type reported by conversion metadata.
+            source_bit_depth: Expected original source bit depth reported by import preview.
+            declared_forbidden_record: Header keywords forbidden in the converted FITS output.
+            declared_warnings_record: Expected import warning codes for the generated sample.
         """
         artifact_file_path = declared_samples_work_path / artifact_file_name
-        samples_record_values.append(
+        sample_metadata_records.append(
             {
                 "slug": declared_slug_record,
                 "asset_name": f"ImportQA-{samples_run_id}-{declared_slug_record}",
                 "path": artifact_file_path,
                 "sha256": hashlib.sha256(artifact_file_path.read_bytes()).hexdigest(),
-                "pixels": declared_pixels_record,
+                "pixels": declared_pixel_array,
                 "source_format": declared_source_format,
                 "channels": declared_channels_record,
                 "bit_depth": declared_bit_depth,
@@ -77,92 +88,95 @@ def create_sample_files(declared_samples_work_path: Path, samples_run_id: str) -
         )
 
     artifact_file_path = declared_samples_work_path / "fits-scaled.fit"
-    samples_raw_record = np.array([-32768, -2, -1, 0, 1, 42, 32767], dtype=np.int16).reshape(1, 7)
-    samples_hdu_record = fits.PrimaryHDU(samples_raw_record)
+    samples_raw_array = numpy.array([-32768, -2, -1, 0, 1, 42, 32767], dtype=numpy.int16).reshape(1, 7)
+    samples_hdu_record = fits.PrimaryHDU(samples_raw_array)
     samples_hdu_record.header["BSCALE"] = 0.5
     samples_hdu_record.header["BZERO"] = 100.0
     samples_hdu_record.header["BLANK"] = 0
     samples_hdu_record.writeto(artifact_file_path)
-    add_sample_record("fits-scaled", artifact_file_path.name, samples_raw_record, "fits", 1, 16, "int16", 16, declared_forbidden_record=("BSCALE", "BZERO", "BLANK"))
+    add_sample_record("fits-scaled", artifact_file_path.name, samples_raw_array, "fits", 1, 16, "int16", 16, declared_forbidden_record=("BSCALE", "BZERO", "BLANK"))
 
     artifact_file_path = declared_samples_work_path / "fits-unsigned.fit"
-    samples_raw_record = np.array([[0, 1, 32768, 65535]], dtype=np.uint16)
-    samples_hdu_record = fits.PrimaryHDU(samples_raw_record)
+    samples_raw_array = numpy.array([[0, 1, 32768, 65535]], dtype=numpy.uint16)
+    samples_hdu_record = fits.PrimaryHDU(samples_raw_array)
     samples_hdu_record.header["BLANK"] = 0
     samples_hdu_record.writeto(artifact_file_path)
-    add_sample_record("fits-unsigned", artifact_file_path.name, samples_raw_record, "fits", 1, 16, "uint16", 16, declared_forbidden_record=("BLANK",))
+    add_sample_record("fits-unsigned", artifact_file_path.name, samples_raw_array, "fits", 1, 16, "uint16", 16, declared_forbidden_record=("BLANK",))
 
     artifact_file_path = declared_samples_work_path / "tiff-float16.tif"
-    recorded_measurement_values = np.array(
-        [0.0, -0.0, np.finfo(np.float16).smallest_subnormal, 1.5, 65504.0, np.inf, -np.inf, np.nan],
-        dtype=np.float16,
+    recorded_measurement_values = numpy.array(
+        [0.0, -0.0, numpy.finfo(numpy.float16).smallest_subnormal, 1.5, 65504.0, numpy.inf, -numpy.inf, numpy.nan],
+        dtype=numpy.float16,
     ).reshape(2, 4)
     tifffile.imwrite(artifact_file_path, recorded_measurement_values, photometric="minisblack")
-    add_sample_record("tiff-float16", artifact_file_path.name, recorded_measurement_values.astype(np.float32), "tiff", 1, 32, "float32", 16)
+    add_sample_record("tiff-float16", artifact_file_path.name, recorded_measurement_values.astype(numpy.float32), "tiff", 1, 32, "float32", 16)
 
     artifact_file_path = declared_samples_work_path / "tiff-palette-rgb.tif"
-    samples_indices_record = np.array([[0, 1], [2, 3]], dtype=np.uint8)
-    samples_colormap_record = np.zeros((3, 256), dtype=np.uint16)
+    samples_indices_array = numpy.array([[0, 1], [2, 3]], dtype=numpy.uint8)
+    samples_colormap_array = numpy.zeros((3, 256), dtype=numpy.uint16)
     for item_position_index, recorded_measurement_value in enumerate((0x1234, 0x1235, 0x1236, 0x1237)):
-        samples_colormap_record[:, item_position_index] = [recorded_measurement_value, recorded_measurement_value + 0x100, recorded_measurement_value + 0x200]
-    tifffile.imwrite(artifact_file_path, samples_indices_record, photometric="palette", colormap=samples_colormap_record)
-    add_sample_record("tiff-palette-rgb", artifact_file_path.name, samples_colormap_record[:, samples_indices_record], "tiff", 3, 16, "uint16", 8)
+        samples_colormap_array[:, item_position_index] = [recorded_measurement_value, recorded_measurement_value + 0x100, recorded_measurement_value + 0x200]
+    tifffile.imwrite(artifact_file_path, samples_indices_array, photometric="palette", colormap=samples_colormap_array)
+    add_sample_record("tiff-palette-rgb", artifact_file_path.name, samples_colormap_array[:, samples_indices_array], "tiff", 3, 16, "uint16", 8)
 
     artifact_file_path = declared_samples_work_path / "tiff-palette-rgba.tif"
-    samples_indices_record, samples_alpha_record = write_palette_alpha_tiff(artifact_file_path, samples_colormap_record)
-    samples_rgba_planes = np.concatenate((samples_colormap_record[:, samples_indices_record], samples_alpha_record.astype(np.uint16)[None, ...]))
+    samples_indices_array, samples_alpha_array = write_palette_alpha_tiff(artifact_file_path, samples_colormap_array)
+    samples_rgba_planes = numpy.concatenate((samples_colormap_array[:, samples_indices_array], samples_alpha_array.astype(numpy.uint16)[None, ...]))
     add_sample_record("tiff-palette-rgba", artifact_file_path.name, samples_rgba_planes, "tiff", 4, 16, "uint16", 8)
 
-    samples_rgb_record = np.array([[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]], dtype=np.uint16)
+    samples_rgb_array = numpy.array([[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]], dtype=numpy.uint16)
     artifact_file_path = declared_samples_work_path / "png16-rgb.png"
-    write_sixteen_bit_png(artifact_file_path, 2, samples_rgb_record)
-    add_sample_record("png16-rgb", artifact_file_path.name, np.moveaxis(samples_rgb_record, -1, 0), "png", 3, 16, "uint16", 16)
+    write_sixteen_bit_png(artifact_file_path, 2, samples_rgb_array)
+    add_sample_record("png16-rgb", artifact_file_path.name, numpy.moveaxis(samples_rgb_array, -1, 0), "png", 3, 16, "uint16", 16)
 
-    samples_la_record = np.array([[[0x1234, 0x8000], [0x1235, 0x8001]]], dtype=np.uint16)
+    samples_la_array = numpy.array([[[0x1234, 0x8000], [0x1235, 0x8001]]], dtype=numpy.uint16)
     artifact_file_path = declared_samples_work_path / "png16-la.png"
-    write_sixteen_bit_png(artifact_file_path, 4, samples_la_record)
-    add_sample_record("png16-la", artifact_file_path.name, np.moveaxis(samples_la_record, -1, 0), "png", 2, 16, "uint16", 16)
+    write_sixteen_bit_png(artifact_file_path, 4, samples_la_array)
+    add_sample_record("png16-la", artifact_file_path.name, numpy.moveaxis(samples_la_array, -1, 0), "png", 2, 16, "uint16", 16)
 
-    samples_rgba_record = np.array([[[0x1234, 0x2345, 0x3456, 0x1000], [0x1235, 0x2346, 0x3457, 0x2000]]], dtype=np.uint16)
+    samples_rgba_array = numpy.array([[[0x1234, 0x2345, 0x3456, 0x1000], [0x1235, 0x2346, 0x3457, 0x2000]]], dtype=numpy.uint16)
     artifact_file_path = declared_samples_work_path / "png16-rgba.png"
-    write_sixteen_bit_png(artifact_file_path, 6, samples_rgba_record)
-    add_sample_record("png16-rgba", artifact_file_path.name, np.moveaxis(samples_rgba_record, -1, 0), "png", 4, 16, "uint16", 16)
+    write_sixteen_bit_png(artifact_file_path, 6, samples_rgba_array)
+    add_sample_record("png16-rgba", artifact_file_path.name, numpy.moveaxis(samples_rgba_array, -1, 0), "png", 4, 16, "uint16", 16)
 
     artifact_file_path = declared_samples_work_path / "png16-rgb-trns.png"
-    write_sixteen_bit_png(artifact_file_path, 2, samples_rgb_record, struct.pack(">HHH", 0x1234, 0x2345, 0x3456))
-    samples_alpha_record = np.array([[[0, 65535]]], dtype=np.uint16)
-    add_sample_record("png16-rgb-trns", artifact_file_path.name, np.concatenate((np.moveaxis(samples_rgb_record, -1, 0), samples_alpha_record), axis=0), "png", 4, 16, "uint16", 16)
+    write_sixteen_bit_png(artifact_file_path, 2, samples_rgb_array, struct.pack(">HHH", 0x1234, 0x2345, 0x3456))
+    samples_alpha_array = numpy.array([[[0, 65535]]], dtype=numpy.uint16)
+    add_sample_record("png16-rgb-trns", artifact_file_path.name, numpy.concatenate((numpy.moveaxis(samples_rgb_array, -1, 0), samples_alpha_array), axis=0), "png", 4, 16, "uint16", 16)
 
-    samples_frames_record = np.array(
+    samples_frames_array = numpy.array(
         [
             [[[0x1234, 0x2345, 0x3456], [0x1235, 0x2346, 0x3457]]],
             [[[0x1236, 0x2347, 0x3458], [0x1237, 0x2348, 0x3459]]],
         ],
-        dtype=np.uint16,
+        dtype=numpy.uint16,
     )
     artifact_file_path = declared_samples_work_path / "png16-apng.png"
-    artifact_file_path.write_bytes(imagecodecs.apng_encode(samples_frames_record, delay=100))
-    add_sample_record("png16-apng", artifact_file_path.name, np.moveaxis(samples_frames_record[0], -1, 0), "png", 3, 16, "uint16", 16, declared_warnings_record=("first_frame_only",))
+    artifact_file_path.write_bytes(imagecodecs.apng_encode(samples_frames_array, delay=100))
+    add_sample_record("png16-apng", artifact_file_path.name, numpy.moveaxis(samples_frames_array[0], -1, 0), "png", 3, 16, "uint16", 16, declared_warnings_record=("first_frame_only",))
 
     artifact_file_path = declared_samples_work_path / "png16-partial.png"
     write_partial_apng(artifact_file_path)
-    samples_partial_record = np.array([[[0, 0, 0, 0], [1, 257, 65535, 65535]]], dtype=np.uint16)
-    add_sample_record("png16-partial", artifact_file_path.name, np.moveaxis(samples_partial_record, -1, 0), "png", 4, 16, "uint16", 16, declared_warnings_record=("first_frame_only",))
+    samples_partial_array = numpy.array([[[0, 0, 0, 0], [1, 257, 65535, 65535]]], dtype=numpy.uint16)
+    add_sample_record("png16-partial", artifact_file_path.name, numpy.moveaxis(samples_partial_array, -1, 0), "png", 4, 16, "uint16", 16, declared_warnings_record=("first_frame_only",))
 
     artifact_file_path = declared_samples_work_path / "synthetic.dng"
     add_sample_record("dng", artifact_file_path.name, write_camera_raw_dng(artifact_file_path), "dng", 1, 16, "uint16", 16)
-    return samples_record_values
+    return sample_metadata_records
 
 
 async def parse_http_json_response(http_client_session: httpx.AsyncClient, declared_json_method: str, declared_json_url: str, expected_outcome_measurement_measurements: set[int], **declared_json_kwargs) -> dict:
-    """Parse HTTP JSON response.
+    """Send one HTTP request and decode a JSON response.
 
     Args:
-        http_client_session: Value supplied as HTTP client session.
-        declared_json_method: Value supplied as declared JSON method.
-        declared_json_url: Value supplied as declared JSON URL.
-        expected_outcome_measurement_measurements: Value supplied as expected outcome measurement measurements.
-        declared_json_kwargs: Value supplied as declared JSON kwargs.
+        http_client_session: Async HTTP client sending the request.
+        declared_json_method: HTTP method required by the verification step.
+        declared_json_url: Absolute URL requested from the isolated host.
+        expected_outcome_measurement_measurements: Accepted HTTP status codes.
+        declared_json_kwargs: Request options forwarded to the HTTP client.
+
+    Returns:
+        Decoded JSON body, or an empty mapping for an empty response.
     """
     http_response_payload = await http_client_session.request(declared_json_method, declared_json_url, **declared_json_kwargs)
     if http_response_payload.status_code not in expected_outcome_measurement_measurements:
@@ -171,12 +185,15 @@ async def parse_http_json_response(http_client_session: httpx.AsyncClient, decla
 
 
 async def wait_for_import_completion(http_client_session: httpx.AsyncClient, base_reference_record: str, wait_import_operation_id: int) -> dict:
-    """Wait for import completion.
+    """Poll one import operation until it reaches a terminal status.
 
     Args:
-        http_client_session: Value supplied as HTTP client session.
-        base_reference_record: Value supplied as base reference record.
-        wait_import_operation_id: Value supplied as wait import operation id.
+        http_client_session: Async HTTP client polling the import receipt.
+        base_reference_record: Base HTTP API URL for the isolated host.
+        wait_import_operation_id: Durable import operation identifier to poll.
+
+    Returns:
+        Terminal import receipt payload.
     """
     wait_import_deadline = time.monotonic() + 120
     while True:
@@ -189,12 +206,15 @@ async def wait_for_import_completion(http_client_session: httpx.AsyncClient, bas
 
 
 async def wait_for_operation_completion(http_client_session: httpx.AsyncClient, base_reference_record: str, wait_operation_id: int) -> dict:
-    """Wait for operation completion.
+    """Poll one storage operation until it reaches a terminal status.
 
     Args:
-        http_client_session: Value supplied as HTTP client session.
-        base_reference_record: Value supplied as base reference record.
-        wait_operation_id: Value supplied as wait operation id.
+        http_client_session: Async HTTP client polling the operation detail.
+        base_reference_record: Base HTTP API URL for the isolated host.
+        wait_operation_id: Durable storage operation identifier to poll.
+
+    Returns:
+        Terminal storage operation detail payload.
     """
     wait_operation_deadline = time.monotonic() + 120
     while True:
@@ -207,12 +227,15 @@ async def wait_for_operation_completion(http_client_session: httpx.AsyncClient, 
 
 
 async def verify_media_capabilities(http_client_session: httpx.AsyncClient, base_reference_record: str, declared_capabilities_headers: dict[str, str]) -> list[str]:
-    """Verify media capabilities.
+    """Verify supported and unsupported media conversion capabilities.
 
     Args:
-        http_client_session: Value supplied as HTTP client session.
-        base_reference_record: Value supplied as base reference record.
-        declared_capabilities_headers: Value supplied as declared capabilities headers.
+        http_client_session: Async HTTP client querying capability endpoints.
+        base_reference_record: Base HTTP API URL for the isolated host.
+        declared_capabilities_headers: Authorized request headers for capability queries.
+
+    Returns:
+        Expanded RAW format codes accepted as conditional imports.
     """
     serialized_payload_data = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/media/capabilities", {200}, headers=declared_capabilities_headers)
     recorded_item_values_mapping = {(recorded_entry_measurement["source_format"], recorded_entry_measurement["media_type"]): recorded_entry_measurement for recorded_entry_measurement in serialized_payload_data["items"]}
@@ -225,14 +248,14 @@ async def verify_media_capabilities(http_client_session: httpx.AsyncClient, base
 
 
 async def delete_asset_records(http_client_session: httpx.AsyncClient, base_reference_record: str, declared_asset_headers: dict[str, str], serialized_payload_data: dict, registry_entry_record: dict) -> None:
-    """Delete asset records.
+    """Delete one created asset and verify its managed directory removal.
 
     Args:
-        http_client_session: Value supplied as HTTP client session.
-        base_reference_record: Value supplied as base reference record.
-        declared_asset_headers: Value supplied as declared asset headers.
-        serialized_payload_data: Value supplied as serialized payload data.
-        registry_entry_record: Value supplied as registry entry record.
+        http_client_session: Async HTTP client performing deletion.
+        base_reference_record: Base HTTP API URL for the isolated host.
+        declared_asset_headers: Authorized headers for deletion and impact requests.
+        serialized_payload_data: Host activation metadata containing the storage root.
+        registry_entry_record: Imported asset metadata to delete.
     """
     asset_id_record = int(registry_entry_record["asset_id"])
     asset_impact_record = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/assets/{asset_id_record}/deletion-impact", {200}, headers=declared_asset_headers)
@@ -258,15 +281,15 @@ async def delete_asset_records(http_client_session: httpx.AsyncClient, base_refe
 
 
 async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_data: dict, benchmark_report_payload: dict) -> None:
-    """Verify isolated imports.
+    """Verify isolated import conversion, negative cases, and cleanup.
 
     Args:
-        benchmark_run_path: Value supplied as benchmark run path.
-        serialized_payload_data: Value supplied as serialized payload data.
-        benchmark_report_payload: Value supplied as benchmark report payload.
+        benchmark_run_path: Isolated artifact directory hosting import samples.
+        serialized_payload_data: Activation metadata for the isolated host.
+        benchmark_report_payload: Shared report mapping receiving verification evidence.
     """
-    base_reference_record, isolated_headers_record = endpoint(serialized_payload_data), {**target(serialized_payload_data), "Sec-Fetch-Site": "same-origin"}
-    isolated_created_record_values: list[dict] = []
+    base_reference_record, isolated_headers_record = build_http_endpoint_url(serialized_payload_data), {**build_target_headers(serialized_payload_data), "Sec-Fetch-Site": "same-origin"}
+    isolated_created_assets: list[dict] = []
     raised_error_value: BaseException | None = None
     async with httpx.AsyncClient(trust_env=False, timeout=60, headers=isolated_headers_record) as http_client_session:
         try:
@@ -306,7 +329,7 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
                 assert isolated_receipt_record["status"] == "completed", isolated_receipt_record
                 assert isolated_receipt_record["created_count"] == 1 and isolated_receipt_record["failed_count"] == 0, isolated_receipt_record
                 isolated_asset_id = int(isolated_receipt_record["created"][0]["asset_id"])
-                isolated_created_record_values.append({"asset_id": isolated_asset_id, "asset_name": isolated_asset_name})
+                isolated_created_assets.append({"asset_id": isolated_asset_id, "asset_name": isolated_asset_name})
                 isolated_detail_record = await parse_http_json_response(http_client_session, "GET", f"{base_reference_record}/assets/{isolated_asset_id}", {200}, headers=isolated_headers_record)
                 assert isolated_detail_record["name"] == isolated_asset_name and isolated_detail_record["media_type"] == "image", isolated_detail_record
                 managed_file_records = await parse_http_json_response(
@@ -333,7 +356,7 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
                 with fits.open(artifact_output_path, memmap=False) as isolated_hdus_record:
                     assert len(isolated_hdus_record) == 1 and "COMMENT" not in isolated_hdus_record[0].header
                     assert not set(isolated_sample_record["forbidden"]) & set(isolated_hdus_record[0].header)
-                    np.testing.assert_array_equal(isolated_hdus_record[0].data, isolated_sample_record["pixels"])
+                    numpy.testing.assert_array_equal(isolated_hdus_record[0].data, isolated_sample_record["pixels"])
                 operation_result_records.append(
                     {
                         "slug": isolated_sample_record["slug"],
@@ -344,27 +367,27 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
                     }
                 )
 
-            isolated_fake_raw = benchmark_run_path / "sources" / "fake.x3f"
-            isolated_fake_raw.write_bytes(b"not a decodable raw")
+            isolated_fake_raw_path = benchmark_run_path / "sources" / "fake.x3f"
+            isolated_fake_raw_path.write_bytes(b"not a decodable raw")
             isolated_raw_plan = await parse_http_json_response(
                 http_client_session,
                 "POST",
                 f"{base_reference_record}/asset-imports/preview",
                 {200},
                 headers=isolated_headers_record,
-                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(isolated_fake_raw)]}},
+                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(isolated_fake_raw_path)]}},
             )
             assert isolated_raw_plan["allowed"] is False and "raw_not_supported" in isolated_raw_plan["items"][0]["blockers"], isolated_raw_plan
             await parse_http_json_response(http_client_session, "DELETE", f"{base_reference_record}/asset-imports/preview/{isolated_raw_plan['preview_id']}", {204}, headers=isolated_headers_record)
-            isolated_fake_heic = benchmark_run_path / "sources" / "fake.heic"
-            isolated_fake_heic.write_bytes(b"not a supported heic")
+            isolated_fake_heic_path = benchmark_run_path / "sources" / "fake.heic"
+            isolated_fake_heic_path.write_bytes(b"not a supported heic")
             isolated_heic_plan = await parse_http_json_response(
                 http_client_session,
                 "POST",
                 f"{base_reference_record}/asset-imports/preview",
                 {200},
                 headers=isolated_headers_record,
-                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(isolated_fake_heic)]}},
+                json={"media_type": "image", "source": {"kind": "host_paths", "paths": [str(isolated_fake_heic_path)]}},
             )
             assert isolated_heic_plan["allowed"] is False and "heif_decoder_not_installed" in isolated_heic_plan["items"][0]["blockers"], isolated_heic_plan
             await parse_http_json_response(http_client_session, "DELETE", f"{base_reference_record}/asset-imports/preview/{isolated_heic_plan['preview_id']}", {204}, headers=isolated_headers_record)
@@ -376,7 +399,7 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
             raised_error_value = handled_exception_value
         finally:
             isolated_cleanup_errors = []
-            for registry_entry_record in reversed(isolated_created_record_values):
+            for registry_entry_record in reversed(isolated_created_assets):
                 try:
                     await delete_asset_records(http_client_session, base_reference_record, isolated_headers_record, serialized_payload_data, registry_entry_record)
                 except Exception as handled_exception_value:
@@ -391,16 +414,16 @@ async def verify_isolated_imports(benchmark_run_path: Path, serialized_payload_d
 
 
 async def verify_production_imports(http_client_session: httpx.AsyncClient, benchmark_report_payload: dict) -> None:
-    """Verify production imports.
+    """Verify production import capabilities remain read-only.
 
     Args:
-        http_client_session: Value supplied as HTTP client session.
-        benchmark_report_payload: Value supplied as benchmark report payload.
+        http_client_session: Async HTTP client querying the production host.
+        benchmark_report_payload: Shared report mapping receiving production evidence.
     """
     production_ports_record = (8188, 8765)
-    production_pid_record = owner(production_ports_record)
-    production_identity_record = database(REPOSITORY_ROOT_PATH / ".artifact/dev-home/.astrophoto", is_declared_database_formal=True)
-    base_reference_record = f"http://127.0.0.1:8188{PREFIX}"
+    production_pid_record = resolve_port_owner_process(production_ports_record)
+    production_identity_record = read_database_identity(REPOSITORY_ROOT_PATH / ".artifact/dev-home/.astrophoto", is_declared_database_formal=True)
+    base_reference_record = f"http://127.0.0.1:8188{HTTP_API_PREFIX}"
     operation_status_value = (await http_client_session.get(base_reference_record + "/status", headers=LOCAL_AUTHENTICATION_HEADERS)).raise_for_status().json()
     assert operation_status_value["status"] == "ready" and operation_status_value["mcp"]["status"] == "running"
     assert operation_status_value["storage"] == {"status": "ready", "instance_id": production_identity_record}
@@ -420,30 +443,30 @@ async def verify_production_imports(http_client_session: httpx.AsyncClient, benc
         formats=await verify_media_capabilities(http_client_session, base_reference_record, production_headers_record),
         writes="disabled in production mode",
     )
-    assert owner(production_ports_record) == production_pid_record
+    assert resolve_port_owner_process(production_ports_record) == production_pid_record
 
 
 async def verify_media_import_modes(benchmark_run_path: Path, benchmark_mode_name: str, benchmark_report_payload: dict) -> None:
-    """Verify media import modes.
+    """Dispatch isolated or production media import verification.
 
     Args:
-        benchmark_run_path: Value supplied as benchmark run path.
-        benchmark_mode_name: Value supplied as benchmark mode name.
-        benchmark_report_payload: Value supplied as benchmark report payload.
+        benchmark_run_path: Isolated artifact directory hosting the scenario.
+        benchmark_mode_name: Scenario selecting isolated or production verification.
+        benchmark_report_payload: Shared report mapping receiving verification evidence.
     """
     if benchmark_mode_name == "production":
         async with httpx.AsyncClient(trust_env=False, timeout=30) as http_client_session:
             await verify_production_imports(http_client_session, benchmark_report_payload)
         return
-    prepared_record_value = prepare_isolated_host_fixture(benchmark_run_path, "media-imports")
-    with host(benchmark_run_path, "media-imports", prepared_record_value, benchmark_report_payload) as serialized_payload_data:
+    prepared_host_fixture = prepare_isolated_host_fixture(benchmark_run_path, "media-imports")
+    with open_isolated_host(benchmark_run_path, "media-imports", prepared_host_fixture, benchmark_report_payload) as serialized_payload_data:
         await verify_isolated_imports(benchmark_run_path, serialized_payload_data, benchmark_report_payload)
 
 
 if __name__ == "__main__":
-    parser_record_value = argparse.ArgumentParser()
-    parser_record_value.add_argument("mode", choices=("isolated", "production"))
-    benchmark_mode_name = parser_record_value.parse_args().mode
+    command_argument_parser = argparse.ArgumentParser()
+    command_argument_parser.add_argument("mode", choices=("isolated", "production"))
+    benchmark_mode_name = command_argument_parser.parse_args().mode
     if not __debug__:
         raise RuntimeError("Acceptance requires assertions")
     benchmark_run_record = END_TO_END_ARTIFACT_ROOT / f"media-imports-{benchmark_mode_name}-{uuid4().hex[:10]}"

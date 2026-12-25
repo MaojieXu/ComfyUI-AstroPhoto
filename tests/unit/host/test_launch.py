@@ -7,8 +7,8 @@ from tests.support.host import verify_lifecycle as host_lifecycle_verifier
 
 
 def test_isolated_data_uses_original_host_environment(tmp_path, monkeypatch):
-    monkeypatch.setattr(host_lifecycle_verifier, "E2E", tmp_path)
-    monkeypatch.setattr(host_lifecycle_verifier, "check_port", lambda: None)
+    monkeypatch.setattr(host_lifecycle_verifier, "END_TO_END_ARTIFACT_ROOT", tmp_path)
+    monkeypatch.setattr(host_lifecycle_verifier, "validate_loopback_port_available", lambda: None)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "other"))
 
@@ -24,7 +24,7 @@ def test_isolated_data_uses_original_host_environment(tmp_path, monkeypatch):
         """
         working_directory_path = process_keyword_options["cwd"]
         process_environment_variables = process_keyword_options["env"]
-        virtual_environment_path = host_lifecycle_verifier.PROJECT.parents[1] / ".venv"
+        virtual_environment_path = host_lifecycle_verifier.REPOSITORY_ROOT_PATH.parents[1] / ".venv"
         assert child_process_command[0] == virtual_environment_path / "Scripts/python.exe"
         assert Path(process_environment_variables["VIRTUAL_ENV"]) == virtual_environment_path
         assert "-I" in child_process_command
@@ -36,4 +36,4 @@ def test_isolated_data_uses_original_host_environment(tmp_path, monkeypatch):
         status_file_path.write_text("{}", encoding="utf-8")
 
     monkeypatch.setattr(host_lifecycle_verifier.subprocess, "run", capture_subprocess_call)
-        host_lifecycle_verifier.verify_host_lifecycle("status")
+    host_lifecycle_verifier.verify_host_lifecycle("status")

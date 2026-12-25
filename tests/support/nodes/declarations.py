@@ -1,36 +1,44 @@
 """Pure declaration fixtures that do not load file formats or host modules."""
 
 from astrophoto.nodes import (
-    Batch,
-    Input,
-    NodeDefinition,
-    Output,
-    Parameter,
-    Preview,
-    Slider,
-    SoftwareBundle,
-    Text,
+    BatchExecutionPolicy,
+    HostNodeDefinition,
+    LocalizedTextValue,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    SliderControlComponent,
+    SoftwareBundleDefinition,
 )
 
-DECLARATION_IMAGE_INPUT = Input.image("image", label=Text("Image", "图像"))
-DECLARATION_SOURCE_OUTPUT = Output.image("source", label=Text("Source", "源图"))
-DECLARATION_RESULT_OUTPUT = Output.image("result", label=Text("Result", "结果"))
-DECLARATION_LEVEL_PARAMETER = Parameter.integer(
-    "level",
-    label=Text("Level", "亮度"),
-    default=2,
-    min=1,
-    max=10,
-    description=Text("Offset added to the generated image.", "生成图像时增加的偏移。"),
+DECLARATION_IMAGE_INPUT = NodeInputPort.create_image_input(
+    "image", port_display_label=LocalizedTextValue("Image", "图像")
 )
-DECLARATION_FACTOR_PARAMETER = Parameter.float(
+DECLARATION_SOURCE_OUTPUT = NodeOutputPort.create_image_output(
+    "source", port_display_label=LocalizedTextValue("Source", "源图")
+)
+DECLARATION_RESULT_OUTPUT = NodeOutputPort.create_image_output(
+    "result", port_display_label=LocalizedTextValue("Result", "结果")
+)
+DECLARATION_LEVEL_PARAMETER = NodeParameterDescriptor.create_integer_parameter(
+    "level",
+    parameter_display_label=LocalizedTextValue("Level", "亮度"),
+    default_parameter_value=2,
+    minimum_allowed_value=1,
+    maximum_allowed_value=10,
+    parameter_description_text=LocalizedTextValue("Offset added to the generated image.", "生成图像时增加的偏移。"),
+)
+DECLARATION_FACTOR_PARAMETER = NodeParameterDescriptor.create_float_parameter(
     "factor",
-    label=Text("Factor", "系数"),
-    default=2.0,
-    min=0.0,
-    max=10.0,
-    step=0.1,
-    description=Text("Scale applied to the input image.", "应用于输入图像的缩放系数。"),
+    parameter_display_label=LocalizedTextValue("Factor", "系数"),
+    default_parameter_value=2.0,
+    minimum_allowed_value=0.0,
+    maximum_allowed_value=10.0,
+    parameter_step_increment=0.1,
+    parameter_description_text=LocalizedTextValue(
+        "Scale applied to the input image.", "应用于输入图像的缩放系数。"
+    ),
 )
 
 
@@ -44,34 +52,45 @@ def calculate_declared_image(node_execution_context):
     return None
 
 
-DECLARATION_SOURCE_DEFINITION = NodeDefinition(
+DECLARATION_SOURCE_DEFINITION = HostNodeDefinition(
     "AstroPhotoDeclarationSource",
-    Text("Declaration Source", "声明源"),
+    LocalizedTextValue("Declaration Source", "声明源"),
     (DECLARATION_SOURCE_OUTPUT,),
     generate_declaration_source,
-    description=Text("Generate a pure declaration fixture result.", "生成纯声明夹具结果。"),
-    parameters=(DECLARATION_LEVEL_PARAMETER,),
-    components=(Slider(DECLARATION_LEVEL_PARAMETER), Preview(DECLARATION_SOURCE_OUTPUT)),
+    display_description_text=LocalizedTextValue(
+        "Generate a pure declaration fixture result.", "生成纯声明夹具结果。"
+    ),
+    declared_parameter_descriptors=(DECLARATION_LEVEL_PARAMETER,),
+    declared_component_descriptors=(
+        SliderControlComponent(DECLARATION_LEVEL_PARAMETER),
+        NodePreviewComponent(DECLARATION_SOURCE_OUTPUT),
+    ),
 )
 
-DECLARATION_TRANSFORM_DEFINITION = NodeDefinition(
+DECLARATION_TRANSFORM_DEFINITION = HostNodeDefinition(
     "AstroPhotoDeclarationTransform",
-    Text("Declaration Transform", "声明变换"),
+    LocalizedTextValue("Declaration Transform", "声明变换"),
     (DECLARATION_RESULT_OUTPUT,),
     calculate_declared_image,
-    description=Text("Scale a pure declaration fixture input.", "缩放纯声明夹具输入。"),
-    inputs=(DECLARATION_IMAGE_INPUT,),
-    parameters=(DECLARATION_FACTOR_PARAMETER,),
-    components=(
-        Slider(DECLARATION_FACTOR_PARAMETER),
-        Preview(DECLARATION_IMAGE_INPUT, DECLARATION_RESULT_OUTPUT, default=DECLARATION_RESULT_OUTPUT),
+    display_description_text=LocalizedTextValue(
+        "Scale a pure declaration fixture input.", "缩放纯声明夹具输入。"
     ),
-    execution=Batch(DECLARATION_IMAGE_INPUT),
+    declared_input_ports=(DECLARATION_IMAGE_INPUT,),
+    declared_parameter_descriptors=(DECLARATION_FACTOR_PARAMETER,),
+    declared_component_descriptors=(
+        SliderControlComponent(DECLARATION_FACTOR_PARAMETER),
+        NodePreviewComponent(
+            DECLARATION_IMAGE_INPUT,
+            DECLARATION_RESULT_OUTPUT,
+            default_preview_port=DECLARATION_RESULT_OUTPUT,
+        ),
+    ),
+    batch_execution_policy=BatchExecutionPolicy(DECLARATION_IMAGE_INPUT),
 )
 
-DECLARATION_EXAMPLE_BUNDLE = SoftwareBundle(
+DECLARATION_EXAMPLE_BUNDLE = SoftwareBundleDefinition(
     "declaration_fixture",
-    Text("Declaration Fixture", "声明夹具"),
-    Text("Pure node declaration examples.", "纯节点声明示例。"),
+    LocalizedTextValue("Declaration Fixture", "声明夹具"),
+    LocalizedTextValue("Pure node declaration examples.", "纯节点声明示例。"),
     (DECLARATION_SOURCE_DEFINITION, DECLARATION_TRANSFORM_DEFINITION),
 )

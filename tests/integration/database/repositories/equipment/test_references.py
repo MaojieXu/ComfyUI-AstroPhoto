@@ -107,4 +107,4 @@ def test_broken_reference_query_is_not_an_empty_result(isolated_transaction_mana
         isolated_transaction_manager.open_read_session() as database_read_session,
     ):
         get_setup_reference_count(database_read_session, 99999)
-    assert raised_application_error.value.code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH
+    assert raised_application_error.value.application_error_code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH

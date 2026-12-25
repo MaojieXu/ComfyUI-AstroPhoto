@@ -9,7 +9,7 @@ from sqlalchemy import select
 from ...database.models.assets import ManagedFileRecord, MediaAssetRecord
 from ...database.repositories.assets import list_asset_references
 from ...domain.assets import AssetMediaType
-from ...schemas.assets import AssetReference
+from ...schemas.assets import AssetReferenceRecord
 from ...storage.media import MediaFileIdentity
 from ...storage.media import reading as media_file_reading
 from ..assets.occupancy import is_asset_operation_active
@@ -63,7 +63,7 @@ class _AssetDeletionState:
     missing_file_ids: tuple[int, ...]
     changed_file_ids: tuple[int, ...]
     unregistered_file_names: tuple[str, ...]
-    referenced_result_records: tuple[AssetReference, ...]
+    referenced_result_records: tuple[AssetReferenceRecord, ...]
     affected_result_ids: tuple[int, ...]
     asset_manifest_blockers: tuple[str, ...]
 
@@ -196,10 +196,16 @@ def _read_asset_deletion_state(
         "derived_result",
         maximum_item_count=media_runtime_service.media_runtime_settings.max_plan_items,
     )
-    affected_result_ids = tuple(operation_item_record.media_asset_id for operation_item_record in reference_page_result.page_item_records)
+    affected_result_ids = tuple(
+        referenced_asset_record.media_asset_id for referenced_asset_record in reference_page_result.page_item_records
+    )
     referenced_result_records = tuple(
-        AssetReference(relation="derived_result", id=operation_item_record.media_asset_id, name=operation_item_record.media_asset_name)
-        for operation_item_record in reference_page_result.page_item_records
+        AssetReferenceRecord(
+            asset_relationship_kind="derived_result",
+            asset_record_identifier=referenced_asset_record.media_asset_id,
+            asset_display_name=referenced_asset_record.media_asset_name,
+        )
+        for referenced_asset_record in reference_page_result.page_item_records
     )
     if reference_page_result.next_page_cursor is not None:
         asset_manifest_blockers.append("reference_limit_exceeded")
@@ -255,6 +261,9 @@ def _build_asset_deletion_scope(asset_deletion_state: _AssetDeletionState) -> tu
         asset_deletion_state.changed_file_ids,
         asset_deletion_state.unregistered_file_names,
         asset_deletion_state.affected_result_ids,
-        [asset_reference_entry.model_dump() for asset_reference_entry in asset_deletion_state.referenced_result_records],
+        [
+            asset_reference_entry.model_dump(by_alias=True)
+            for asset_reference_entry in asset_deletion_state.referenced_result_records
+        ],
         asset_deletion_state.asset_manifest_blockers,
     )

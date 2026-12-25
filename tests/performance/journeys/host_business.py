@@ -9,14 +9,17 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 
 REPOSITORY_ROOT_PATH = Path(__file__).resolve().parents[3]
 ARTIFACT_OUTPUT_ROOT_PATH = (REPOSITORY_ROOT_PATH / ".artifact").resolve()
 
 
 def _run_host_journey(
-    benchmark_scenario_context: ScenarioContext,
+    benchmark_scenario_context: BenchmarkScenarioContext,
     *,
     journey_script_name: str,
     report_label_prefix: str,
@@ -47,7 +50,7 @@ def _run_host_journey(
                     / journey_script_name
                 ),
                 "--runs",
-                str(benchmark_scenario_context.runs),
+                str(benchmark_scenario_context.formal_trial_count),
                 "--output",
                 str(journey_output_path),
             ],
@@ -58,7 +61,7 @@ def _run_host_journey(
         decoded_journey_report = json.loads(
             journey_output_path.read_text(encoding="utf8")
         )
-        benchmark_scenario_context.environment["journey"] = decoded_journey_report.get(
+        benchmark_scenario_context.environment_metadata_mapping["journey"] = decoded_journey_report.get(
             "environment",
             {},
         )
@@ -79,13 +82,13 @@ def _run_host_journey(
                     and not isinstance(result_field_value, bool)
                 ):
                     mapped_journey_row[result_field_name] = result_field_value
-            benchmark_scenario_context.rows.append(mapped_journey_row)
-        benchmark_scenario_context.checks.append(
+            benchmark_scenario_context.measurement_row_records.append(mapped_journey_row)
+        benchmark_scenario_context.validation_check_descriptions.append(
             f"{report_label_prefix}: isolated host HTTP/MCP journey passed and cleaned up"
         )
 
 
-def run_equipment_journey(benchmark_scenario_context: ScenarioContext) -> None:
+def run_equipment_journey(benchmark_scenario_context: BenchmarkScenarioContext) -> None:
     """Run the isolated equipment host journey."""
     _run_host_journey(
         benchmark_scenario_context,
@@ -94,7 +97,7 @@ def run_equipment_journey(benchmark_scenario_context: ScenarioContext) -> None:
     )
 
 
-def run_media_journey(benchmark_scenario_context: ScenarioContext) -> None:
+def run_media_journey(benchmark_scenario_context: BenchmarkScenarioContext) -> None:
     """Run the isolated media host journey."""
     _run_host_journey(
         benchmark_scenario_context,
@@ -104,30 +107,30 @@ def run_media_journey(benchmark_scenario_context: ScenarioContext) -> None:
 
 
 JOURNEY_HOST_SCENARIOS = (
-    Scenario(
-        id="journeys.equipment_host",
-        layer="journeys",
-        business="equipment",
-        title="Isolated real host equipment journey",
-        description="HTTP/MCP equipment create, list, update, readback and cleanup on dedicated isolated ComfyUI ports.",
-        owner="tests/performance/journeys",
-        entry="tests/performance/journeys/equipment_host.py",
-        runner=run_equipment_journey,
-        scales={"smoke": {}, "standard": {}},
-        modes=("benchmark",),
-        tags=("journey", "host", "http", "mcp", "equipment"),
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="journeys.equipment_host",
+        scenario_layer_name="journeys",
+        business_domain_name="equipment",
+        scenario_display_title="Isolated real host equipment journey",
+        scenario_description_text="HTTP/MCP equipment create, list, update, readback and cleanup on dedicated isolated ComfyUI ports.",
+        scenario_owner_name="tests/performance/journeys",
+        scenario_entry_file_path="tests/performance/journeys/equipment_host.py",
+        scenario_runner_callback=run_equipment_journey,
+        scale_definitions_by_name={"smoke": {}, "standard": {}},
+        supported_execution_modes=("benchmark",),
+        search_tag_names=("journey", "host", "http", "mcp", "equipment"),
     ),
-    Scenario(
-        id="journeys.media_host",
-        layer="journeys",
-        business="media_import",
-        title="Isolated real host media lifecycle journey",
-        description="HTTP import preview/commit/receipt, MCP readback, preview, export and cleanup.",
-        owner="tests/performance/journeys",
-        entry="tests/performance/journeys/media_host.py",
-        runner=run_media_journey,
-        scales={"smoke": {}, "standard": {}},
-        modes=("benchmark",),
-        tags=("journey", "host", "http", "mcp", "import", "export", "preview"),
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="journeys.media_host",
+        scenario_layer_name="journeys",
+        business_domain_name="media_import",
+        scenario_display_title="Isolated real host media lifecycle journey",
+        scenario_description_text="HTTP import preview/commit/receipt, MCP readback, preview, export and cleanup.",
+        scenario_owner_name="tests/performance/journeys",
+        scenario_entry_file_path="tests/performance/journeys/media_host.py",
+        scenario_runner_callback=run_media_journey,
+        scale_definitions_by_name={"smoke": {}, "standard": {}},
+        supported_execution_modes=("benchmark",),
+        search_tag_names=("journey", "host", "http", "mcp", "import", "export", "preview"),
     ),
 )

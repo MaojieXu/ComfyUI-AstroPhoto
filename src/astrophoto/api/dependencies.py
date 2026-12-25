@@ -68,14 +68,17 @@ def bind_request_storage_scope(
         return
     with application_runtime_context.storage_binding_request_callback() as active_storage_binding:
         if active_storage_binding is None and request_storage_scope == RequestStorageScope.STORAGE:
-            raise AstroPhotoError(ApplicationErrorCode.STORAGE_NOT_OPEN, diagnostic=OperationFailureEvidence("bind_storage", "not_ready"))
+            raise AstroPhotoError(
+                ApplicationErrorCode.STORAGE_NOT_OPEN,
+                failure_diagnostic_evidence=OperationFailureEvidence("bind_storage", "not_ready"),
+            )
         if request_caller_identity.expected_instance_identifier is not None and (
             active_storage_binding is None
             or active_storage_binding.library_instance_identifier != request_caller_identity.expected_instance_identifier
         ):
             raise AstroPhotoError(
                 ApplicationErrorCode.TARGET_INSTANCE_MISMATCH,
-                diagnostic=OperationFailureEvidence("check_instance", "workspace_identity_mismatch"),
+                failure_diagnostic_evidence=OperationFailureEvidence("check_instance", "workspace_identity_mismatch"),
             )
         yield HttpRequestContext(
             request_correlation_id,

@@ -49,7 +49,7 @@ def test_schema_drift_is_not_repaired(
         for _ in range(2):
             with pytest.raises(AstroPhotoError) as schema_validation_failure:
                 validate_database_schema(read_only_engine, "first")
-            assert schema_validation_failure.value.code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH
+            assert schema_validation_failure.value.application_error_code == ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH
     finally:
         admin_database_engine.dispose()
         read_only_engine.dispose()
@@ -58,5 +58,5 @@ def test_schema_drift_is_not_repaired(
 def test_identity_must_match(application_database_engine):
     with pytest.raises(AstroPhotoError) as identity_validation_failure:
         validate_database_schema(application_database_engine, "other")
-    assert identity_validation_failure.value.code == ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH
+    assert identity_validation_failure.value.application_error_code == ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH
     validate_database_schema(application_database_engine, "first")

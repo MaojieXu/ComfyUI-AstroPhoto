@@ -6,72 +6,99 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, Literal
 
-from .locales import Text
+from .locales import LocalizedTextValue
 
 type DisplayRangeValue = tuple[float, float]
 type DisplayRangeDescriptor = DisplayRangeValue | Callable[[Any], DisplayRangeValue | None]
 
 
 @dataclass(frozen=True, eq=False)
-class Input[T]:
+class NodeInputPort[T]:
     """Declare a typed argument supplied by an upstream node."""
 
-    id: str
-    kind: Literal["image", "sequence", "folder"]
-    label: Text
-    prefix: str | None = None
-    optional: bool = False
+    node_port_identifier: str
+    port_media_kind: Literal["image", "sequence", "folder"]
+    port_display_label: LocalizedTextValue
+    dynamic_port_prefix: str | None = None
+    is_port_optional: bool = False
 
     @staticmethod
-    def image(id: str, *, label: Text) -> "Input[Path]":
+    def create_image_input(declared_port_identifier: str, *, port_display_label: LocalizedTextValue) -> "NodeInputPort[Path]":
         """Declare a required working image."""
-        return Input(id, "image", label)
+        return NodeInputPort(declared_port_identifier, "image", port_display_label)
 
     @staticmethod
-    def optional_image(id: str, *, label: Text) -> "Input[Path | None]":
+    def create_optional_image_input(
+        declared_port_identifier: str,
+        *,
+        port_display_label: LocalizedTextValue,
+    ) -> "NodeInputPort[Path | None]":
         """Allow the image port to remain disconnected."""
-        return Input(id, "image", label, optional=True)
+        return NodeInputPort(declared_port_identifier, "image", port_display_label, is_port_optional=True)
 
     @staticmethod
-    def sequence(id: str, *, label: Text) -> "Input[tuple[Path, ...]]":
+    def create_sequence_input(declared_port_identifier: str, *, port_display_label: LocalizedTextValue) -> "NodeInputPort[tuple[Path, ...]]":
         """Declare an ordered sequence of working images."""
-        return Input(id, "sequence", label)
+        return NodeInputPort(declared_port_identifier, "sequence", port_display_label)
 
 
 @dataclass(frozen=True, eq=False)
-class Output:
+class NodeOutputPort:
     """Declare a named result and its optional display policy."""
 
-    id: str
-    label: Text
-    kind: Literal["image", "sequence", "folder"] = "image"
+    node_port_identifier: str
+    port_display_label: LocalizedTextValue
+    port_media_kind: Literal["image", "sequence", "folder"] = "image"
 
-    members: int = 1
-    display_range: DisplayRangeDescriptor | None = None
+    sequence_member_count: int = 1
+    declared_display_range: DisplayRangeDescriptor | None = None
 
     def __post_init__(self) -> None:
         """Validate static display bounds before execution."""
-        if self.display_range is not None and not callable(self.display_range):
-            validate_display_range(self.display_range, self.id)
+        if self.declared_display_range is not None and not callable(self.declared_display_range):
+            validate_display_range(self.declared_display_range, self.node_port_identifier)
 
     @classmethod
-    def sequence(cls, id: str, *, label: Text, members: int, display_range: DisplayRangeDescriptor | None = None) -> "Output":
+    def create_sequence_output(
+        cls,
+        declared_port_identifier: str,
+        *,
+        port_display_label: LocalizedTextValue,
+        sequence_member_count: int,
+        declared_display_range: DisplayRangeDescriptor | None = None,
+    ) -> "NodeOutputPort":
         """Declare an ordered result with a fixed member count.
 
         Args:
-            id: Stable output port identifier.
-            label: Bilingual port label.
-            members: Number of sequence members produced by the node.
-            display_range: Optional static or context-dependent display bounds.
+            declared_port_identifier: Stable output port identifier.
+            port_display_label: Bilingual port label.
+            sequence_member_count: Number of sequence members produced by the node.
+            declared_display_range: Optional static or context-dependent display bounds.
         """
-        if members < 1:
-            raise ValueError(id)
-        return cls(id, label, "sequence", members, display_range)
+        if sequence_member_count < 1:
+            raise ValueError(declared_port_identifier)
+        return cls(
+            declared_port_identifier,
+            port_display_label,
+            "sequence",
+            sequence_member_count,
+            declared_display_range,
+        )
 
     @classmethod
-    def image(cls, id: str, *, label: Text, display_range: DisplayRangeDescriptor | None = None) -> "Output":
+    def create_image_output(
+        cls,
+        declared_port_identifier: str,
+        *,
+        port_display_label: LocalizedTextValue,
+        declared_display_range: DisplayRangeDescriptor | None = None,
+    ) -> "NodeOutputPort":
         """Declare one image result."""
-        return cls(id, label, display_range=display_range)
+        return cls(
+            declared_port_identifier,
+            port_display_label,
+            declared_display_range=declared_display_range,
+        )
 
 
 def validate_display_range(display_range_value: DisplayRangeValue, display_port_identifier: str) -> DisplayRangeValue:

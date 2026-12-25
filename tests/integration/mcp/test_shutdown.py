@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 from filelock import FileLock, Timeout
-from tests.support.listener import find_available_loopback_port, bind_exclusive_loopback_port
+from tests.support.listener import bind_exclusive_loopback_port, find_available_loopback_port
 from tests.support.probe import IsolatedProbeService
 from tests.support.probe_adapters import build_probe_operation_catalog
 
@@ -84,7 +84,10 @@ def test_coalesced_retry_waiter_cancellation_and_shutdown(
         with pytest.raises(asyncio.CancelledError):
             await first_retry_task
         assert not second_retry_task.done()
-        assert listener_controller_fixture.read_listener_details().url is None
+        assert (
+            listener_controller_fixture.read_listener_details().listener_service_url
+            is None
+        )
         await asyncio.gather(
             listener_controller_fixture.close_listener_controller(),
             listener_controller_fixture.close_listener_controller(),
@@ -93,7 +96,10 @@ def test_coalesced_retry_waiter_cancellation_and_shutdown(
         await listener_controller_fixture.retry_listener_startup()
         assert listener_build_attempts == ["entered"]
         assert lifespan_released_event.is_set()
-        assert listener_controller_fixture.read_listener_summary().status == "stopped"
+        assert (
+            listener_controller_fixture.read_listener_summary().listener_lifecycle_status
+            == "stopped"
+        )
         with bind_exclusive_loopback_port(mcp_listener_port):
             pass
 
@@ -107,9 +113,14 @@ def test_startup_system_exit_does_not_escape(
 ):
     async def dispatch_system_exit(
         embedded_server_instance,
-        sockets=None,
+        **listener_keyword_options,
     ):
-        """Raise SystemExit to simulate a fatal Uvicorn startup failure."""
+        """Raise SystemExit to simulate a fatal Uvicorn startup failure.
+
+        Args:
+            embedded_server_instance: Server whose startup method is under test.
+            listener_keyword_options: Optional listener sockets supplied by Uvicorn.
+        """
         raise SystemExit(3)
 
     async def verify_startup_system_exit_handling():
@@ -123,8 +134,15 @@ def test_startup_system_exit_does_not_escape(
             listener_controller_fixture.retry_listener_startup(),
             5,
         )
-        assert listener_controller_fixture.read_listener_details().error.code == "STARTUP_FAILED"
-        assert listener_controller_fixture.read_listener_details().url is None
+        assert (
+            listener_controller_fixture.read_listener_details()
+            .listener_startup_error.listener_error_code
+            == "STARTUP_FAILED"
+        )
+        assert (
+            listener_controller_fixture.read_listener_details().listener_service_url
+            is None
+        )
         with bind_exclusive_loopback_port(mcp_listener_port):
             pass
         await listener_controller_fixture.close_listener_controller()
@@ -156,13 +174,23 @@ def test_abnormal_listener_exit_withdraws_address(
             run_failing_main_loop,
         )
         await listener_controller_fixture.retry_listener_startup()
-        assert listener_controller_fixture.read_listener_details().url
+        assert listener_controller_fixture.read_listener_details().listener_service_url
         stop_listener_event.set()
         async with asyncio.timeout(5):
-            while listener_controller_fixture.read_listener_summary().status != "failed":
+            while (
+                listener_controller_fixture.read_listener_summary().listener_lifecycle_status
+                != "failed"
+            ):
                 await asyncio.sleep(0.01)
-        assert listener_controller_fixture.read_listener_details().url is None
-        assert listener_controller_fixture.read_listener_details().error.code == "LISTENER_EXITED"
+        assert (
+            listener_controller_fixture.read_listener_details().listener_service_url
+            is None
+        )
+        assert (
+            listener_controller_fixture.read_listener_details()
+            .listener_startup_error.listener_error_code
+            == "LISTENER_EXITED"
+        )
         with bind_exclusive_loopback_port(mcp_listener_port):
             pass
         await listener_controller_fixture.close_listener_controller()
@@ -175,7 +203,7 @@ def test_shutdown_does_not_repeat_uvicorn_drain_after_timeout(monkeypatch):
         """Verify abnormal exit closes sockets without repeating a stalled drain."""
         embedded_server_instance = server.EmbeddedMcpServer(
             None,
-            RuntimeMcpSettings(port=18766),
+            RuntimeMcpSettings.model_validate({"ASTROPHOTO_MCP_PORT": 18766}),
             lambda: None,
         )
         tcp_listener_server = await asyncio.start_server(
@@ -191,13 +219,13 @@ def test_shutdown_does_not_repeat_uvicorn_drain_after_timeout(monkeypatch):
 
         async def run_timed_out_shutdown(
             embedded_server_instance,
-            sockets=None,
+            optional_listener_sockets=None,
         ):
             """Close the listener server and reproduce Uvicorn's bounded drain.
 
             Args:
                 embedded_server_instance: Server whose serve method is under test.
-                sockets: Optional pre-bound server sockets.
+                optional_listener_sockets: Optional pre-bound server sockets.
             """
             tcp_listener_server.close()
             with pytest.raises(TimeoutError):
@@ -267,14 +295,19 @@ def test_graceful_shutdown_drains_accepted_http(
         await listener_controller_fixture.retry_listener_startup()
         async with httpx.AsyncClient(trust_env=False) as http_protocol_client:
             accepted_http_request_task = asyncio.create_task(
-                http_protocol_client.post(listener_controller_fixture.read_listener_details().url)
+                http_protocol_client.post(
+                    listener_controller_fixture.read_listener_details().listener_service_url
+                )
             )
             try:
                 await asyncio.wait_for(request_started_event.wait(), 3)
                 listener_closing_task = asyncio.create_task(listener_controller_fixture.close_listener_controller())
                 await asyncio.sleep(0.25)
                 assert not listener_closing_task.done()
-                assert listener_controller_fixture.read_listener_details().url is None
+                assert (
+                    listener_controller_fixture.read_listener_details().listener_service_url
+                    is None
+                )
             finally:
                 request_release_event.set()
             assert (await accepted_http_request_task).text == "complete"
@@ -299,7 +332,7 @@ def test_closing_boundary_refuses_new_http_even_before_socket_closes():
 
         embedded_server_instance = server.EmbeddedMcpServer(
             process_unexpected_mcp_request,
-            RuntimeMcpSettings(port=18766),
+            RuntimeMcpSettings.model_validate({"ASTROPHOTO_MCP_PORT": 18766}),
             lambda: None,
         )
         embedded_server_instance.stop_accepting_requests()
@@ -345,7 +378,7 @@ def test_registered_tool_cancellation_waits_for_lease_and_late_failure(tmp_path,
 
     async def verify_registered_tool_cancellation():
         """Verify cancellation waits for an in-flight worker and its storage lease."""
-        runtime_application_settings = RuntimeAppSettings(data_home=tmp_path)
+        runtime_application_settings = RuntimeAppSettings(library_root_path=tmp_path)
         isolated_application_context = AstroPhotoApplication(
             runtime_application_settings,
             is_trusted_local_host=True,

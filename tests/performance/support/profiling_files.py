@@ -37,7 +37,7 @@ def install_file_operation_probes(
         patched_attribute_name,
         primitive_operation_name,
     ) in PRIMITIVE_FILE_OPERATION_CATALOG.items():
-        active_benchmark_profiler.patch_attribute(
+        active_benchmark_profiler.install_attribute_patch(
             exit_stack_manager,
             os,
             patched_attribute_name,
@@ -48,7 +48,7 @@ def install_file_operation_probes(
                 "operation": primitive_operation_name,
             },
         )
-    active_benchmark_profiler.patch_attribute(
+    active_benchmark_profiler.install_attribute_patch(
         exit_stack_manager,
         io,
         "open",
@@ -56,7 +56,7 @@ def install_file_operation_probes(
         patch_attribute_category="file",
         patch_attribute_static_attributes={"io_primitive": True, "operation": "open"},
     )
-    active_benchmark_profiler.patch_attribute(
+    active_benchmark_profiler.install_attribute_patch(
         exit_stack_manager,
         builtins,
         "open",
@@ -72,14 +72,14 @@ def _resolve_file_operation_stage(recorded_profile_span: Any) -> str:
     Args:
         recorded_profile_span: Recorded span whose attributes and name are classified.
     """
-    resolved_operation_stage = recorded_profile_span.attributes.get("stage")
+    resolved_operation_stage = recorded_profile_span.span_attribute_mapping.get("stage")
     if isinstance(resolved_operation_stage, str) and resolved_operation_stage:
         return resolved_operation_stage
-    if recorded_profile_span.name.startswith(
+    if recorded_profile_span.declared_span_name.startswith(
         ("file.os.", "file.io.", "file.builtins.")
     ):
         return "unspecified_primitive"
-    if recorded_profile_span.name.startswith(
+    if recorded_profile_span.declared_span_name.startswith(
         (
             "file.file_identity",
             "file.regular_file",
@@ -88,11 +88,11 @@ def _resolve_file_operation_stage(recorded_profile_span: Any) -> str:
         )
     ):
         return "metadata"
-    if recorded_profile_span.name.startswith(
+    if recorded_profile_span.declared_span_name.startswith(
         ("file.rename", "file.move", "file.publish")
     ):
         return "final"
-    if recorded_profile_span.name.startswith(("file.write_", "file.stage_")):
+    if recorded_profile_span.declared_span_name.startswith(("file.write_", "file.stage_")):
         return "staging"
     return "unspecified"
 
@@ -114,14 +114,14 @@ def build_file_operation_summary(
     )
     file_operation_metrics_by_span_name: dict[str, dict[str, Any]] = {}
     for recorded_file_span in recorded_file_spans:
-        if recorded_file_span.category != "file":
+        if recorded_file_span.span_category_name != "file":
             continue
         resolved_file_stage = _resolve_file_operation_stage(
             recorded_file_span
         )
         recording_measurement_kind = (
             "primitive"
-            if recorded_file_span.attributes.get("io_primitive")
+            if recorded_file_span.span_attribute_mapping.get("io_primitive")
             else "boundary"
         )
         collection_bucket_name = (
@@ -130,8 +130,8 @@ def build_file_operation_summary(
             else "boundaries"
         )
         primitive_operation_name = str(
-            recorded_file_span.attributes.get("operation")
-            or recorded_file_span.name.split("file.", 1)[-1]
+            recorded_file_span.span_attribute_mapping.get("operation")
+            or recorded_file_span.declared_span_name.split("file.", 1)[-1]
         )
         operation_metric_bucket = file_stage_metrics_by_stage_name[
             resolved_file_stage
@@ -147,17 +147,17 @@ def build_file_operation_summary(
                 "logical_bytes": 0,
             },
         )
-        computed_duration_ms = recorded_file_span.duration_ns / 1_000_000
+        computed_duration_ms = recorded_file_span.span_duration_ns / 1_000_000
         operation_metric_bucket["calls"] += 1
         operation_metric_bucket["errors"] += int(
-            recorded_file_span.error is not None
+            recorded_file_span.failure_message_text is not None
         )
         operation_metric_bucket["total_ms"] += computed_duration_ms
         operation_metric_bucket["max_ms"] = max(
             operation_metric_bucket["max_ms"],
             computed_duration_ms,
         )
-        logical_file_bytes = recorded_file_span.attributes.get("logical_bytes")
+        logical_file_bytes = recorded_file_span.span_attribute_mapping.get("logical_bytes")
         if isinstance(logical_file_bytes, (int, float)):
             operation_metric_bucket["logical_bytes"] += int(logical_file_bytes)
             if recording_measurement_kind == "boundary":
@@ -170,7 +170,7 @@ def build_file_operation_summary(
                     + int(logical_file_bytes)
                 )
         aggregate_operation_metrics = file_operation_metrics_by_span_name.setdefault(
-            recorded_file_span.name,
+            recorded_file_span.declared_span_name,
             {
                 "stage": resolved_file_stage,
                 "measurement": recording_measurement_kind,
@@ -183,7 +183,7 @@ def build_file_operation_summary(
         )
         aggregate_operation_metrics["calls"] += 1
         aggregate_operation_metrics["errors"] += int(
-            recorded_file_span.error is not None
+            recorded_file_span.failure_message_text is not None
         )
         aggregate_operation_metrics["total_ms"] += computed_duration_ms
         aggregate_operation_metrics["max_ms"] = max(

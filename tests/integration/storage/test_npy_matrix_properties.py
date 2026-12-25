@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from hypothesis import example, given, settings, strategies
 
@@ -35,9 +35,11 @@ def test_matrix_roundtrip_preserves_channels_axes_and_source_precision(
     uses_floating_pixels,
     starting_pixel_value,
 ):
-    generated_ramp_values = (np.arange(frame_height_pixels * frame_width_pixels * matrix_channel_count) + starting_pixel_value) % 65536
+    generated_ramp_values = (numpy.arange(frame_height_pixels * frame_width_pixels * matrix_channel_count) + starting_pixel_value) % 65536
     expected_pixel_values = (
-        (generated_ramp_values.astype(np.float32) - 2) / 4 if uses_floating_pixels else generated_ramp_values.astype(np.uint16)
+        (generated_ramp_values.astype(numpy.float32) - 2) / 4
+        if uses_floating_pixels
+        else generated_ramp_values.astype(numpy.uint16)
     )
     expected_output_matrix = expected_pixel_values.reshape(
         1,
@@ -46,7 +48,7 @@ def test_matrix_roundtrip_preserves_channels_axes_and_source_precision(
         matrix_channel_count,
     )
     source_matrix_pixels = (
-        expected_output_matrix[0, :, :, 0] if matrix_channel_count == 1 else np.moveaxis(expected_output_matrix[0], -1, 0)
+        expected_output_matrix[0, :, :, 0] if matrix_channel_count == 1 else numpy.moveaxis(expected_output_matrix[0], -1, 0)
     )
     binary_output_stream = BytesIO()
     with TemporaryDirectory() as temporary_storage_directory:
@@ -60,4 +62,4 @@ def test_matrix_roundtrip_preserves_channels_axes_and_source_precision(
 
     assert written_media_facts.media_file_size_bytes == len(binary_output_stream.getbuffer())
     assert actual_loaded_matrix.dtype == expected_output_matrix.dtype
-    np.testing.assert_array_equal(actual_loaded_matrix, expected_output_matrix)
+    numpy.testing.assert_array_equal(actual_loaded_matrix, expected_output_matrix)

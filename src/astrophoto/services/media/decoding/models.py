@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-import numpy as np
+import numpy
 
 from ....domain.assets import AssetMediaType, PixelRepresentationKind
 
@@ -40,7 +40,7 @@ class MediaProbeFactsRecord:
         ):
             return None
         try:
-            sample_byte_count = np.dtype(self.sample_data_type).itemsize
+            sample_byte_count = numpy.dtype(self.sample_data_type).itemsize
         except TypeError:
             return None
         return (

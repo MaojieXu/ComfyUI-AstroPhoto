@@ -15,11 +15,11 @@ from typing import Any
 
 import psutil
 
-from .benchmark_metrics import environment, percentile
+from .benchmark_metrics import calculate_percentile_value, capture_environment_metadata
 
-SCHEMA_VERSION = 1
-REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_METRICS = (
+BENCHMARK_REPORT_SCHEMA_VERSION = 1
+REPOSITORY_ROOT_PATH = Path(__file__).resolve().parents[3]
+DEFAULT_BENCHMARK_METRICS = (
     "wall_ms",
     "cpu_ms",
     "rss_delta_bytes",
@@ -41,15 +41,15 @@ _NON_METRIC_ROW_FIELDS = {
 
 
 def invoke_git_command(*parsed_argument_values: str) -> str:
-    """Invoke git command.
+    """Run one read-only Git command in the repository and return decoded stdout.
 
     Args:
-        parsed_argument_values: Value supplied as parsed argument values.
+        parsed_argument_values: Git subcommand and arguments passed without shell expansion.
     """
     try:
         git_completed_record = subprocess.run(
             ["git", *parsed_argument_values],
-            cwd=REPO_ROOT,
+            cwd=REPOSITORY_ROOT_PATH,
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -60,10 +60,10 @@ def invoke_git_command(*parsed_argument_values: str) -> str:
 
 
 def resolve_git_identity_for_paths(identity_paths_record: tuple[str, ...]) -> dict[str, Any]:
-    """Resolve git identity for paths.
+    """Capture commit, dirty state and worktree fingerprint for selected source paths.
 
     Args:
-        identity_paths_record: Value supplied as identity paths record.
+        identity_paths_record: Repository-relative files and directories contributing to identity.
     """
     identity_paths_commit = invoke_git_command("rev-parse", "HEAD").strip() or None
     identity_paths_digest = hashlib.sha256()
@@ -89,7 +89,7 @@ def resolve_git_identity_for_paths(identity_paths_record: tuple[str, ...]) -> di
     for identity_paths_relative in sorted(recorded_entry_measurement for recorded_entry_measurement in identity_paths_untracked.split("\0") if recorded_entry_measurement):
         if Path(identity_paths_relative).suffix.casefold() not in identity_paths_code_suffixes:
             continue
-        artifact_file_path = REPO_ROOT / identity_paths_relative
+        artifact_file_path = REPOSITORY_ROOT_PATH / identity_paths_relative
         try:
             identity_paths_info = artifact_file_path.stat()
         except OSError:
@@ -103,8 +103,8 @@ def resolve_git_identity_for_paths(identity_paths_record: tuple[str, ...]) -> di
     }
 
 
-def git_identity() -> dict[str, Any]:
-    """Git identity.
+def collect_git_identity() -> dict[str, Any]:
+    """Collect benchmark code identity for production and performance source trees.
     """
     return resolve_git_identity_for_paths(("src", "tests/performance"))
 
@@ -134,24 +134,26 @@ _REPORTING_LAYER_FILE_PATHS = {
 }
 
 
-def scenario_code_identity(code_identity_layer: str) -> dict[str, Any]:
+def collect_scenario_code_identity(code_identity_layer: str) -> dict[str, Any]:
     """Include the shared module runner and each layer's fixtures in report provenance.
 
     Args:
-        code_identity_layer: Value supplied as code identity layer.
+        code_identity_layer: Benchmark layer whose source and fixture paths define identity.
     """
     code_identity_paths = _REPORTING_LAYER_FILE_PATHS.get(code_identity_layer, ("src", "tests/performance"))
     return resolve_git_identity_for_paths((*code_identity_paths, "tests/performance/__main__.py", "tests/performance/__init__.py"))
 
 
-def system_environment(*system_environment_packages: str, destination_target_path: Path | None = None) -> dict[str, Any]:
-    """System environment.
+def capture_system_environment(
+    *system_environment_packages: str, destination_target_path: Path | None = None
+) -> dict[str, Any]:
+    """Capture Python packages, host platform and destination disk capacity for a report.
 
     Args:
-        system_environment_packages: Value supplied as system environment packages.
-        destination_target_path: Value supplied as destination target path.
+        system_environment_packages: Distribution package names whose installed versions are recorded.
+        destination_target_path: Filesystem path whose free and total disk bytes are reported.
     """
-    recorded_measurement_values = environment(*system_environment_packages)
+    recorded_measurement_values = capture_environment_metadata(*system_environment_packages)
     recorded_measurement_values.update(
         {
             "cpu_count": os.cpu_count(),
@@ -160,7 +162,7 @@ def system_environment(*system_environment_packages: str, destination_target_pat
             "version": platform.version(),
         }
     )
-    destination_target_path = destination_target_path or REPO_ROOT
+    destination_target_path = destination_target_path or REPOSITORY_ROOT_PATH
     try:
         system_environment_usage = psutil.disk_usage(str(destination_target_path))
     except OSError:
@@ -170,8 +172,8 @@ def system_environment(*system_environment_packages: str, destination_target_pat
     return recorded_measurement_values
 
 
-def process_io() -> dict[str, int | None]:
-    """Process io.
+def read_process_io_counters() -> dict[str, int | None]:
+    """Read cumulative process read and write byte and operation counters.
     """
     try:
         io_counters_record = psutil.Process().io_counters()
@@ -185,109 +187,139 @@ def process_io() -> dict[str, int | None]:
     }
 
 
-def convert_report_paths(recorded_measurement_value: Any, paths_record_values: Iterable[Path]) -> Any:
-    """Convert report paths.
+def convert_report_paths(
+    report_payload_value: Any, replacement_file_paths: Iterable[Path]
+) -> Any:
+    """Replace absolute filesystem paths in a report payload with stable placeholders.
 
     Args:
-        recorded_measurement_value: Value supplied as recorded measurement value.
-        paths_record_values: Value supplied as paths record values.
+        report_payload_value: String, path, mapping or sequence recursively sanitized for reports.
+        replacement_file_paths: Absolute paths replaced by their basename placeholders.
     """
-    if isinstance(recorded_measurement_value, str):
-        for artifact_file_path in paths_record_values:
+    if isinstance(report_payload_value, str):
+        for artifact_file_path in replacement_file_paths:
             paths_rendered_record = str(artifact_file_path)
-            if paths_rendered_record and paths_rendered_record in recorded_measurement_value:
-                recorded_measurement_value = recorded_measurement_value.replace(paths_rendered_record, f"<{artifact_file_path.name or 'path'}>")
-        return recorded_measurement_value
-    if isinstance(recorded_measurement_value, Path):
-        return convert_report_paths(str(recorded_measurement_value), paths_record_values)
-    if isinstance(recorded_measurement_value, dict):
-        return {lookup_key_name: convert_report_paths(recorded_entry_measurement, paths_record_values) for lookup_key_name, recorded_entry_measurement in recorded_measurement_value.items()}
-    if isinstance(recorded_measurement_value, (list, tuple)):
-        return [convert_report_paths(recorded_entry_measurement, paths_record_values) for recorded_entry_measurement in recorded_measurement_value]
-    return recorded_measurement_value
+            if paths_rendered_record and paths_rendered_record in report_payload_value:
+                report_payload_value = report_payload_value.replace(
+                    paths_rendered_record, f"<{artifact_file_path.name or 'path'}>"
+                )
+        return report_payload_value
+    if isinstance(report_payload_value, Path):
+        return convert_report_paths(str(report_payload_value), replacement_file_paths)
+    if isinstance(report_payload_value, dict):
+        return {
+            lookup_key_name: convert_report_paths(
+                recorded_entry_measurement, replacement_file_paths
+            )
+            for lookup_key_name, recorded_entry_measurement in report_payload_value.items()
+        }
+    if isinstance(report_payload_value, (list, tuple)):
+        return [
+            convert_report_paths(recorded_entry_measurement, replacement_file_paths)
+            for recorded_entry_measurement in report_payload_value
+        ]
+    return report_payload_value
 
 
-def redact_paths(recorded_measurement_value: Any, *redact_paths_path: Path) -> Any:
+def sanitize_report_file_paths(report_payload_value: Any, *private_file_paths: Path) -> Any:
     """Remove absolute benchmark and repository paths from emitted reports.
 
     Args:
-        recorded_measurement_value: Value supplied as recorded measurement value.
-        redact_paths_path: Value supplied as redact paths path.
+        report_payload_value: Benchmark report payload whose absolute paths are replaced.
+        private_file_paths: Additional workspace paths that must not appear in emitted artifacts.
     """
-    redact_paths_candidates = [REPO_ROOT, *redact_paths_path]
-    redact_paths_candidates.extend((Path.home(), Path.cwd()))
-    redact_paths_unique = tuple(dict.fromkeys(artifact_file_path.expanduser().resolve() for artifact_file_path in redact_paths_candidates if str(artifact_file_path)))
-    return convert_report_paths(recorded_measurement_value, redact_paths_unique)
+    candidate_file_paths = [REPOSITORY_ROOT_PATH, *private_file_paths]
+    candidate_file_paths.extend((Path.home(), Path.cwd()))
+    unique_file_paths = tuple(
+        dict.fromkeys(
+            artifact_file_path.expanduser().resolve()
+            for artifact_file_path in candidate_file_paths
+            if str(artifact_file_path)
+        )
+    )
+    return convert_report_paths(report_payload_value, unique_file_paths)
 
 
-def json_safe(recorded_measurement_value: Any) -> Any:
-    """JSON safe.
+def convert_json_safe_payload(report_payload_value: Any) -> Any:
+    """Convert paths and non-finite floats into JSON-safe report values.
 
     Args:
-        recorded_measurement_value: Value supplied as recorded measurement value.
+        report_payload_value: Value recursively normalized before JSON serialization.
     """
-    if isinstance(recorded_measurement_value, float) and not math.isfinite(recorded_measurement_value):
+    if isinstance(report_payload_value, float) and not math.isfinite(report_payload_value):
         return None
-    if isinstance(recorded_measurement_value, Path):
-        return recorded_measurement_value.name
-    if isinstance(recorded_measurement_value, dict):
-        return {str(lookup_key_name): json_safe(recorded_entry_measurement) for lookup_key_name, recorded_entry_measurement in recorded_measurement_value.items()}
-    if isinstance(recorded_measurement_value, (list, tuple, set)):
-        return [json_safe(recorded_entry_measurement) for recorded_entry_measurement in recorded_measurement_value]
-    return recorded_measurement_value
+    if isinstance(report_payload_value, Path):
+        return report_payload_value.name
+    if isinstance(report_payload_value, dict):
+        return {
+            str(lookup_key_name): convert_json_safe_payload(recorded_entry_measurement)
+            for lookup_key_name, recorded_entry_measurement in report_payload_value.items()
+        }
+    if isinstance(report_payload_value, (list, tuple, set)):
+        return [
+            convert_json_safe_payload(recorded_entry_measurement)
+            for recorded_entry_measurement in report_payload_value
+        ]
+    return report_payload_value
 
 
-def write_json(artifact_file_path: Path, recorded_measurement_value: Any) -> None:
-    """Write JSON.
+def write_json_report_file(artifact_file_path: Path, report_payload_value: Any) -> None:
+    """Write one normalized JSON report artifact with deterministic formatting.
 
     Args:
-        artifact_file_path: Value supplied as artifact file path.
-        recorded_measurement_value: Value supplied as recorded measurement value.
+        artifact_file_path: Destination JSON path whose parent directories are created.
+        report_payload_value: Complete report payload serialized as UTF-8 JSON.
     """
     artifact_file_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_file_path.write_text(
-        json.dumps(json_safe(recorded_measurement_value), ensure_ascii=False, indent=2, allow_nan=False),
+        json.dumps(
+            convert_json_safe_payload(report_payload_value),
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False,
+        ),
         encoding="utf8",
     )
 
 
-def summarize_values(recorded_measurement_values: list[float]) -> dict[str, Any]:
-    """Summarize values.
+def calculate_value_summary(recorded_measurement_values: list[float]) -> dict[str, Any]:
+    """Calculate count, median, p95, minimum, maximum and mean for one metric.
 
     Args:
-        recorded_measurement_values: Value supplied as recorded measurement values.
+        recorded_measurement_values: Formal metric samples expressed in one consistent unit.
     """
     if not recorded_measurement_values:
         return {"count": 0}
     return {
         "count": len(recorded_measurement_values),
         "median": round(statistics.median(recorded_measurement_values), 6),
-        "p95": round(percentile(recorded_measurement_values, 0.95), 6) if len(recorded_measurement_values) >= 5 else None,
+        "p95": round(calculate_percentile_value(recorded_measurement_values, 0.95), 6)
+        if len(recorded_measurement_values) >= 5
+        else None,
         "min": round(min(recorded_measurement_values), 6),
         "max": round(max(recorded_measurement_values), 6),
         "mean": round(statistics.fmean(recorded_measurement_values), 6),
     }
 
 
-def summarize_rows(
+def calculate_row_summaries(
     measurement_row_records: list[dict[str, Any]],
-    collected_metric_records: Iterable[str] = DEFAULT_METRICS,
+    collected_metric_records: Iterable[str] = DEFAULT_BENCHMARK_METRICS,
 ) -> list[dict[str, Any]]:
-    """Summarize rows.
+    """Group measurement rows by label and load, then summarize each numeric metric.
 
     Args:
-        measurement_row_records: Value supplied as measurement row records.
-        collected_metric_records: Value supplied as collected metric records.
+        measurement_row_records: Formal and warmup trial rows emitted by scenario contexts.
+        collected_metric_records: Explicit metric names added to automatically discovered numeric columns.
     """
     grouped_result_records_mapping: dict[str, dict[str, Any]] = {}
-    rows_metric_names = tuple(collected_metric_records)
-    rows_auto_record_values = set(rows_metric_names)
+    discovered_metric_names = set(collected_metric_records)
     for measurement_row_record in measurement_row_records:
         for lookup_key_name, recorded_measurement_value in measurement_row_record.items():
             if lookup_key_name in _NON_METRIC_ROW_FIELDS or lookup_key_name in {"label", "load", "input_bytes"}:
                 continue
             if isinstance(recorded_measurement_value, (int, float)) and not isinstance(recorded_measurement_value, bool):
-                rows_auto_record_values.add(lookup_key_name)
+                discovered_metric_names.add(lookup_key_name)
     for measurement_row_record in measurement_row_records:
         rows_label_record = str(measurement_row_record.get("label", ""))
         rows_load_record = measurement_row_record.get("load") if isinstance(measurement_row_record.get("load"), dict) else {}
@@ -309,29 +341,38 @@ def summarize_rows(
         grouped_result_record["samples"] += 1
         if measurement_row_record.get("failed") or measurement_row_record.get("validation_passed") is False:
             grouped_result_record["failures"] += 1
-    rows_formal_record_values = [measurement_row_record for measurement_row_record in measurement_row_records if not measurement_row_record.get("warmup")]
+    formal_measurement_rows = [
+        measurement_row_record
+        for measurement_row_record in measurement_row_records
+        if not measurement_row_record.get("warmup")
+    ]
     for rows_identity_record, grouped_result_record in grouped_result_records_mapping.items():
         del rows_identity_record
-        rows_samples_record_values = [
+        matching_measurement_rows = [
             measurement_row_record
-            for measurement_row_record in rows_formal_record_values
+            for measurement_row_record in formal_measurement_rows
             if str(measurement_row_record.get("label", "")) == grouped_result_record["label"]
             and (measurement_row_record.get("load") if isinstance(measurement_row_record.get("load"), dict) else {}) == grouped_result_record["load"]
         ]
-        for selected_metric_record in sorted(rows_auto_record_values):
+        for selected_metric_record in sorted(discovered_metric_names):
             recorded_measurement_values = [
-                float(measurement_row_record[selected_metric_record]) for measurement_row_record in rows_samples_record_values if isinstance(measurement_row_record.get(selected_metric_record), (int, float)) and not isinstance(measurement_row_record.get(selected_metric_record), bool)
+                float(measurement_row_record[selected_metric_record])
+                for measurement_row_record in matching_measurement_rows
+                if isinstance(measurement_row_record.get(selected_metric_record), (int, float))
+                and not isinstance(measurement_row_record.get(selected_metric_record), bool)
             ]
             if recorded_measurement_values:
-                grouped_result_record["metrics"][selected_metric_record] = summarize_values(recorded_measurement_values)
+                grouped_result_record["metrics"][selected_metric_record] = (
+                    calculate_value_summary(recorded_measurement_values)
+                )
     return sorted(grouped_result_records_mapping.values(), key=lambda recorded_entry_measurement: (recorded_entry_measurement["label"], json.dumps(recorded_entry_measurement["load"], sort_keys=True)))
 
 
-def summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
-    """Summary markdown.
+def render_summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
+    """Render validation, aggregate metrics and profile views as Markdown.
 
     Args:
-        benchmark_report_payload: Value supplied as benchmark report payload.
+        benchmark_report_payload: Complete scenario report produced by one benchmark run.
     """
     source_line_texts = [
         f"# {benchmark_report_payload.get('title') or benchmark_report_payload.get('scenario')}",
@@ -374,12 +415,12 @@ def summary_markdown(benchmark_report_payload: dict[str, Any]) -> str:
 
 
 def _append_profile_view(source_line_texts: list[str], profile_view_key: str, profiler_snapshot_record: dict[str, Any]) -> None:
-    """Append profile view.
+    """Append database, hotspot, file-operation and future sections for one profiler snapshot.
 
     Args:
-        source_line_texts: Value supplied as source line texts.
-        profile_view_key: Value supplied as profile view key.
-        profiler_snapshot_record: Value supplied as profiler snapshot record.
+        source_line_texts: Accumulated Markdown lines receiving the rendered profile view.
+        profile_view_key: Label and workload identity heading for the profile view.
+        profiler_snapshot_record: Structured profiler summary containing views and hotspots.
     """
     profile_view_functions = profiler_snapshot_record.get("functions", {})
     source_line_texts.extend(
@@ -509,10 +550,10 @@ def _append_profile_view(source_line_texts: list[str], profile_view_key: str, pr
 
 
 def format_display_path(recorded_measurement_value: Any) -> str:
-    """Format display path.
+    """Format a nullable report metric for a Markdown table cell.
 
     Args:
-        recorded_measurement_value: Value supplied as recorded measurement value.
+        recorded_measurement_value: Numeric metric, text value or missing sample to render.
     """
     if recorded_measurement_value is None:
         return "-"
@@ -521,38 +562,42 @@ def format_display_path(recorded_measurement_value: Any) -> str:
     return str(recorded_measurement_value)
 
 
-def compare_reports(declared_reports_baseline: dict[str, Any], declared_reports_candidate: dict[str, Any]) -> dict[str, Any]:
-    """Compare reports.
+def compare_benchmark_reports(
+    declared_reports_baseline: dict[str, Any], declared_reports_candidate: dict[str, Any]
+) -> dict[str, Any]:
+    """Compare two benchmark reports and calculate median deltas for matching workloads.
 
     Args:
-        declared_reports_baseline: Value supplied as declared reports baseline.
-        declared_reports_candidate: Value supplied as declared reports candidate.
+        declared_reports_baseline: Reference report whose workload metrics form the denominator.
+        declared_reports_candidate: Candidate report measured under comparable protocol settings.
     """
-    reports_reasons_record_values: list[str] = []
-    reports_warnings_record_values: list[str] = []
+    comparison_incompatibility_reasons: list[str] = []
+    comparison_warning_messages: list[str] = []
     if declared_reports_baseline.get("scenario") != declared_reports_candidate.get("scenario"):
-        reports_reasons_record_values.append("scenario differs")
+        comparison_incompatibility_reasons.append("scenario differs")
     if declared_reports_baseline.get("layer") != declared_reports_candidate.get("layer"):
-        reports_reasons_record_values.append("layer differs")
+        comparison_incompatibility_reasons.append("layer differs")
     if declared_reports_baseline.get("scale") != declared_reports_candidate.get("scale"):
-        reports_reasons_record_values.append("scale differs")
+        comparison_incompatibility_reasons.append("scale differs")
     if declared_reports_baseline.get("mode") != declared_reports_candidate.get("mode"):
-        reports_reasons_record_values.append("mode differs (instrumentation overhead comparison only)")
+        comparison_incompatibility_reasons.append(
+            "mode differs (instrumentation overhead comparison only)"
+        )
     if declared_reports_baseline.get("code") != declared_reports_candidate.get("code"):
-        reports_warnings_record_values.append("code identity differs")
+        comparison_warning_messages.append("code identity differs")
     if declared_reports_baseline.get("environment", {}).get("os") != declared_reports_candidate.get("environment", {}).get("os"):
-        reports_warnings_record_values.append("operating system differs")
+        comparison_warning_messages.append("operating system differs")
     if declared_reports_baseline.get("environment", {}).get("cpu") != declared_reports_candidate.get("environment", {}).get("cpu"):
-        reports_warnings_record_values.append("CPU differs")
+        comparison_warning_messages.append("CPU differs")
     if declared_reports_baseline.get("protocol", {}).get("rounds") != declared_reports_candidate.get("protocol", {}).get("rounds"):
-        reports_warnings_record_values.append("round count differs")
+        comparison_warning_messages.append("round count differs")
     if declared_reports_baseline.get("protocol", {}).get("cache_state") != declared_reports_candidate.get("protocol", {}).get("cache_state"):
-        reports_warnings_record_values.append("cache state differs")
+        comparison_warning_messages.append("cache state differs")
 
     reports_base_groups_mapping = {(grouped_result_record.get("label"), json.dumps(grouped_result_record.get("load", {}), sort_keys=True)): grouped_result_record for grouped_result_record in declared_reports_baseline.get("summary", [])}
     reports_cand_groups_mapping = {(grouped_result_record.get("label"), json.dumps(grouped_result_record.get("load", {}), sort_keys=True)): grouped_result_record for grouped_result_record in declared_reports_candidate.get("summary", [])}
     if set(reports_base_groups_mapping) != set(reports_cand_groups_mapping):
-        reports_reasons_record_values.append("measured groups differ")
+        comparison_incompatibility_reasons.append("measured groups differ")
     collected_metric_records: list[dict[str, Any]] = []
     for lookup_key_name in sorted(set(reports_base_groups_mapping).intersection(reports_cand_groups_mapping)):
         reports_base_metrics = reports_base_groups_mapping[lookup_key_name].get("metrics", {})
@@ -575,23 +620,23 @@ def compare_reports(declared_reports_baseline: dict[str, Any], declared_reports_
                     "candidate_median": reports_cand_median,
                     "ratio": round(reports_ratio_record, 6) if reports_ratio_record is not None else None,
                     "delta_pct": round(reports_delta_pct, 3) if reports_delta_pct is not None else None,
-                    "comparable": not reports_reasons_record_values,
+                    "comparable": not comparison_incompatibility_reasons,
                 }
             )
     return {
-        "schema_version": SCHEMA_VERSION,
-        "compatible": not reports_reasons_record_values,
-        "reasons": reports_reasons_record_values,
-        "warnings": reports_warnings_record_values,
+        "schema_version": BENCHMARK_REPORT_SCHEMA_VERSION,
+        "compatible": not comparison_incompatibility_reasons,
+        "reasons": comparison_incompatibility_reasons,
+        "warnings": comparison_warning_messages,
         "metrics": collected_metric_records,
     }
 
 
-def comparison_markdown(benchmark_report_payload: dict[str, Any]) -> str:
-    """Comparison markdown.
+def render_comparison_markdown(benchmark_report_payload: dict[str, Any]) -> str:
+    """Render benchmark comparison compatibility, warnings and metric deltas as Markdown.
 
     Args:
-        benchmark_report_payload: Value supplied as benchmark report payload.
+        benchmark_report_payload: Comparison report returned by compare_benchmark_reports.
     """
     source_line_texts = [
         "# Benchmark comparison",

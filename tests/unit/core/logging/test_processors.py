@@ -18,8 +18,8 @@ def render_warning_event(**warning_event_fields: object) -> bytes | None:
 def test_warning_retains_utc_timestamp_and_safe_failure_fields():
     invalid_request_error = AstroPhotoError(
         ApplicationErrorCode.INVALID_REQUEST,
-        details={"password": "private"},
-        diagnostic=OperationFailureEvidence("copy_asset", "write_failed", {"path": "private"}),
+        public_error_details={"password": "private"},
+        failure_diagnostic_evidence=OperationFailureEvidence("copy_asset", "write_failed", {"path": "private"}),
     )
     encoded_event_bytes = render_warning_event(
         error=invalid_request_error,

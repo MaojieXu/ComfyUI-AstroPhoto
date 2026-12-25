@@ -38,12 +38,12 @@ def format_tool_error(
     public_error_payload = build_public_error(application_failure_error, public_field_names)
     public_error_details = public_error_payload.get("details")
     public_error_facts = public_error_details if isinstance(public_error_details, dict) else {}
-    if application_failure_error.code == ApplicationErrorCode.INVALID_REQUEST:
+    if application_failure_error.application_error_code == ApplicationErrorCode.INVALID_REQUEST:
         public_error_payload["message"] = INPUT_FAILURE_RECOVERY_HINTS.get(
             public_error_facts.get("validation_type", ""),
             "Check the inputSchema and correct the arguments.",
         )
-    elif application_failure_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+    elif application_failure_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED:
         write_outcome_message = (
             "Write committed but receipt unavailable."
             if public_error_payload.get("reason_code") == "receipt_invalid"
@@ -56,17 +56,17 @@ def format_tool_error(
         public_error_payload["message"] = (
             f"{write_outcome_message} {write_verification_instruction} on the original instance. Do not replay the write."
         )
-    elif application_failure_error.code == ApplicationErrorCode.ASSET_FILE_UNAVAILABLE:
+    elif application_failure_error.application_error_code == ApplicationErrorCode.ASSET_FILE_UNAVAILABLE:
         public_error_payload["message"] = (
             "Read asset_files to check the affected file. Do not infer a path or attempt repair without approval."
         )
-    elif application_failure_error.code == ApplicationErrorCode.REVISION_CONFLICT:
+    elif application_failure_error.application_error_code == ApplicationErrorCode.REVISION_CONFLICT:
         public_error_payload["message"] = "Read the latest version and reconcile the user's edits before writing."
 
     if public_operation_name.startswith("equipment_"):
         equipment_operation_family = "equipment_setup" if public_operation_name.startswith("equipment_setup_") else "equipment"
         recovery_hint_text = build_equipment_recovery_hint(
-            application_failure_error.code,
+            application_failure_error.application_error_code,
             equipment_operation_family,
             public_error_facts,
         )

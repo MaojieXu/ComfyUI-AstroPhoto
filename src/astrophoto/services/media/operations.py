@@ -21,7 +21,7 @@ from ...database.repositories.media_operations import (
     update_media_operation_item,
 )
 from ...domain.operations import MediaOperationKind, OperationCallerScope, OperationPhaseKind, OperationStatusKind
-from ...schemas.media import CancelReceipt
+from ...schemas.media import OperationCancellationReceipt
 from ...storage.media import MediaFileIdentity
 from .runtime import MediaLibraryService
 
@@ -59,7 +59,7 @@ def cancel_media_operation(
     *,
     operation_caller_scope: OperationCallerScope,
     media_operation_kind: MediaOperationKind | None = None,
-) -> CancelReceipt:
+) -> OperationCancellationReceipt:
     """Request cancellation of an owned import or export operation.
 
     Args:
@@ -79,17 +79,23 @@ def cancel_media_operation(
         if media_operation_kind is not None and media_operation_record.media_operation_kind != media_operation_kind:
             raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
         if media_operation_record.media_operation_kind == "export" and media_operation_record.media_operation_phase == "verifying":
-            raise AstroPhotoError(ApplicationErrorCode.INVALID_REQUEST, details={"reason": "operation_not_cancellable"})
+            raise AstroPhotoError(
+                ApplicationErrorCode.INVALID_REQUEST, public_error_details={"reason": "operation_not_cancellable"}
+            )
         if media_operation_record.media_operation_status not in ("queued", "running"):
-            return CancelReceipt(
-                operation_id=media_operation_record.media_operation_id,
-                status=media_operation_record.media_operation_status,
-                cancel_requested=media_operation_record.is_cancellation_requested,
+            return OperationCancellationReceipt(
+                media_operation_identifier=media_operation_record.media_operation_id,
+                operation_status_kind=media_operation_record.media_operation_status,
+                is_cancellation_requested=media_operation_record.is_cancellation_requested,
             )
         media_operation_record.is_cancellation_requested = True
         media_operation_status = media_operation_record.media_operation_status
     media_runtime_service.media_operation_runner.request_operation_cancel(media_operation_id)
-    return CancelReceipt(operation_id=media_operation_id, status=media_operation_status, cancel_requested=True)
+    return OperationCancellationReceipt(
+        media_operation_identifier=media_operation_id,
+        operation_status_kind=media_operation_status,
+        is_cancellation_requested=True,
+    )
 
 
 def _list_all_operation_items(
@@ -256,14 +262,14 @@ def _set_operation_item(
         operation_item_intent: Intent fields merged into one operation item.
         operation_result_payload: Result payload merged into an operation or item receipt.
     """
-    media_operation_row = database_write_session.get(MediaOperationItemRecord, (media_operation_id, operation_item_index))
-    if media_operation_row is None:
+    media_operation_item_row = database_write_session.get(MediaOperationItemRecord, (media_operation_id, operation_item_index))
+    if media_operation_item_row is None:
         raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
     database_field_changes = {"stage": operation_item_stage}
     if operation_item_intent is not None:
         database_field_changes["intent"] = operation_item_intent
     if operation_result_payload is not None:
-        database_field_changes["result"] = {**(media_operation_row.operation_item_receipt or {}), **operation_result_payload}
+        database_field_changes["result"] = {**(media_operation_item_row.operation_item_receipt or {}), **operation_result_payload}
     update_media_operation_item(database_write_session, media_operation_id, operation_item_index, database_field_changes)
 
 

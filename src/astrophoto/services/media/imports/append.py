@@ -270,7 +270,10 @@ def _append_sequence_unit(
             database_write_transaction.register_change_scope(DatabaseChangeScope.LIBRARY)
         return append_receipt_result
     except BaseException as raised_operation_error:
-        if isinstance(raised_operation_error, AstroPhotoError) and raised_operation_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+        if (
+            isinstance(raised_operation_error, AstroPhotoError)
+            and raised_operation_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
+        ):
             _update_operation_state(
                 media_runtime_service,
                 media_operation_id,
@@ -332,7 +335,9 @@ def _verify_append_target(media_runtime_service: MediaLibraryService, import_pla
         )
     )
     if actual_managed_manifest != dict(import_plan_snapshot.target_append_manifest):
-        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_files_changed"}
+        )
 
 
 def _verify_append_directory(
@@ -364,4 +369,6 @@ def _verify_append_directory(
         )
     )
     if actual_managed_manifest != expected_file_identity:
-        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_files_changed"})
+        raise AstroPhotoError(
+            ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "managed_files_changed"}
+        )

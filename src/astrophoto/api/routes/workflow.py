@@ -2,7 +2,7 @@
 
 from typing import cast
 
-from ...schemas.workflow import Browser, Reply
+from ...schemas.workflow import WorkflowBrowserClient, WorkflowReplyDocument
 from ...services.workflow import WorkflowClientRouterService
 from ..dependencies import HttpRequestContext, RequestStorageScope
 from ..middleware.security import BrowserTargetKind, RequestAccessPolicy
@@ -31,9 +31,9 @@ def build_workflow_routes(
         """Register one browser workflow client on the host loop."""
         workflow_client_bridge.register_workflow_client(
             cast(
-                Browser,
+                WorkflowBrowserClient,
                 validated_http_input.validated_body_input,
-            ).client_id
+            ).browser_client_identifier
         )
 
     async def receive_workflow_reply(
@@ -41,7 +41,7 @@ def build_workflow_routes(
         validated_http_input: ValidatedHttpInput,
     ) -> None:
         """Deliver one browser workflow reply to the owning service."""
-        workflow_client_bridge.receive_workflow_reply(cast(Reply, validated_http_input.validated_body_input))
+        workflow_client_bridge.receive_workflow_reply(cast(WorkflowReplyDocument, validated_http_input.validated_body_input))
 
     return [
         JsonHttpRouteDefinition(
@@ -51,7 +51,7 @@ def build_workflow_routes(
             browser_target_kind=BrowserTargetKind.RUNTIME,
             storage_request_scope=RequestStorageScope.RUNTIME,
             route_action_callback=register_workflow_client,
-            body_input_model=Browser,
+            body_input_model=WorkflowBrowserClient,
             is_body_required=True,
             success_status_code=204,
             response_output_model=None,
@@ -63,7 +63,7 @@ def build_workflow_routes(
             browser_target_kind=BrowserTargetKind.RUNTIME,
             storage_request_scope=RequestStorageScope.RUNTIME,
             route_action_callback=receive_workflow_reply,
-            body_input_model=Reply,
+            body_input_model=WorkflowReplyDocument,
             is_body_required=True,
             success_status_code=204,
             response_output_model=None,

@@ -58,7 +58,8 @@ def verify_database_identity(database_schema_connection: Connection, library_ins
     database_identity_query = select(LibraryIdentityRecord.library_instance_id).where(LibraryIdentityRecord.library_identity_id == 1)
     if database_schema_connection.scalar(database_identity_query) != library_instance_id:
         raise AstroPhotoError(
-            ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH, diagnostic=OperationFailureEvidence(operation_stage_name, "identity_mismatch")
+            ApplicationErrorCode.DATABASE_IDENTITY_MISMATCH,
+            failure_diagnostic_evidence=OperationFailureEvidence(operation_stage_name, "identity_mismatch"),
         )
 
 
@@ -79,7 +80,8 @@ def validate_database_schema(database_schema_engine: Engine, library_instance_id
             DatabaseMappingBase.metadata.tables
         ) or stored_catalog_snapshot != _read_catalog_snapshot(database_schema_connection):
             raise AstroPhotoError(
-                ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH, diagnostic=OperationFailureEvidence("validate_database", "structure")
+                ApplicationErrorCode.DATABASE_SCHEMA_MISMATCH,
+                failure_diagnostic_evidence=OperationFailureEvidence("validate_database", "structure"),
             )
 
 

@@ -68,10 +68,10 @@ def configure_runtime_logging(runtime_app_settings: RuntimeAppSettings, applicat
     """Attach exactly one handler to the private application logger.
 
     Args:
-        runtime_app_settings: Runtime settings providing the data home and logging policy.
+        runtime_app_settings: Runtime settings providing the library root and logging policy.
         application_runtime_id: Runtime identifier parsed once into the UUID used by the session handler.
     """
-    runtime_log_dir = runtime_app_settings.data_home / "logs"
+    runtime_log_dir = runtime_app_settings.library_root_path / "logs"
     application_runtime_uuid = UUID(application_runtime_id)
     with _logger_setup_lock:
         previous_log_handler = _get_attached_log_handler()
@@ -84,7 +84,7 @@ def configure_runtime_logging(runtime_app_settings: RuntimeAppSettings, applicat
         replacement_log_handler = RuntimeLogHandler(
             runtime_log_dir,
             application_runtime_uuid,
-            session_log_settings=runtime_app_settings.runtime_system_settings.logging,
+            session_log_settings=runtime_app_settings.runtime_system_settings.runtime_logging_settings,
             parent_session_logger=_runtime_session_logger,
         )
         if previous_log_handler and previous_log_handler.is_session_available and not replacement_log_handler.is_session_available:

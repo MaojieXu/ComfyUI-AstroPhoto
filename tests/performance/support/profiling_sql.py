@@ -15,53 +15,85 @@ from sqlalchemy import event
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
-_WHITESPACE = re.compile(r"\s+")
-_INTEGER_LITERAL = re.compile(r"\b\d+\b")
-_IN_PLACEHOLDERS = re.compile(r"\bIN\s*\(\s*\?(?:\s*,\s*\?)*\s*\)", re.IGNORECASE)
-_TABLE = r'["`\[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?'
-_INSERT = re.compile(rf"^\s*(?:INSERT|REPLACE)\b(?:\s+OR\s+\w+)?\s+INTO\s+{_TABLE}", re.IGNORECASE)
-_UPDATE = re.compile(rf"^\s*UPDATE\b(?:\s+OR\s+\w+)?\s+{_TABLE}", re.IGNORECASE)
-_DELETE = re.compile(rf"^\s*DELETE\b(?:\s+FROM\s+)?{_TABLE}", re.IGNORECASE)
-_FROM_JOIN = re.compile(
-    rf"\b(?:FROM|JOIN)\s+{_TABLE}(?:\s+(?:AS\s+)?[A-Za-z_][A-Za-z0-9_]*)?",
+_SQL_WHITESPACE_PATTERN = re.compile(r"\s+")
+_SQL_INTEGER_LITERAL_PATTERN = re.compile(r"\b\d+\b")
+_SQL_IN_PLACEHOLDER_PATTERN = re.compile(r"\bIN\s*\(\s*\?(?:\s*,\s*\?)*\s*\)", re.IGNORECASE)
+_SQL_TABLE_CAPTURE_PATTERN = r'["`\[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?'
+_SQL_INSERT_STATEMENT_PATTERN = re.compile(
+    rf"^\s*(?:INSERT|REPLACE)\b(?:\s+OR\s+\w+)?\s+INTO\s+{_SQL_TABLE_CAPTURE_PATTERN}",
     re.IGNORECASE,
+)
+_SQL_UPDATE_STATEMENT_PATTERN = re.compile(
+    rf"^\s*UPDATE\b(?:\s+OR\s+\w+)?\s+{_SQL_TABLE_CAPTURE_PATTERN}", re.IGNORECASE
+)
+_SQL_DELETE_STATEMENT_PATTERN = re.compile(
+    rf"^\s*DELETE\b(?:\s+FROM\s+)?{_SQL_TABLE_CAPTURE_PATTERN}", re.IGNORECASE
+)
+_SQL_FROM_JOIN_PATTERN = re.compile(
+    rf"\b(?:FROM|JOIN)\s+{_SQL_TABLE_CAPTURE_PATTERN}(?:\s+(?:AS\s+)?[A-Za-z_][A-Za-z0-9_]*)?",
+    re.IGNORECASE,
+)
+_SQL_RESULT_CONSUMPTION_METHODS = frozenset(
+    {
+        "all",
+        "fetchall",
+        "fetchone",
+        "fetchmany",
+        "first",
+        "one",
+        "one_or_none",
+        "scalar",
+        "scalar_one",
+        "scalar_one_or_none",
+        "yield_per",
+    }
 )
 
 
-def sql_fingerprint(sql_fingerprint_statement: str, page_size_limit_value: int = 240) -> str:
+def calculate_sql_fingerprint(
+    sql_statement_text: str, maximum_fingerprint_characters: int = 240
+) -> str:
     """Normalize SQL without parameters so reports never retain bound values.
 
     Args:
-        sql_fingerprint_statement: Value supplied as SQL fingerprint statement.
-        page_size_limit_value: Value supplied as page size limit value.
+        sql_statement_text: SQL statement whose whitespace and numeric literals are normalized.
+        maximum_fingerprint_characters: Maximum number of normalized characters retained.
     """
-    sql_fingerprint_text = _WHITESPACE.sub(" ", sql_fingerprint_statement).strip()
-    sql_fingerprint_text = _INTEGER_LITERAL.sub("?", sql_fingerprint_text)
-    sql_fingerprint_text = _IN_PLACEHOLDERS.sub("IN (?)", sql_fingerprint_text)
-    return sql_fingerprint_text[:page_size_limit_value]
+    sql_fingerprint_text = _SQL_WHITESPACE_PATTERN.sub(" ", sql_statement_text).strip()
+    sql_fingerprint_text = _SQL_INTEGER_LITERAL_PATTERN.sub("?", sql_fingerprint_text)
+    sql_fingerprint_text = _SQL_IN_PLACEHOLDER_PATTERN.sub("IN (?)", sql_fingerprint_text)
+    return sql_fingerprint_text[:maximum_fingerprint_characters]
 
 
-def sql_shape(sql_shape_statement: str) -> dict[str, Any]:
-    """SQL shape.
+def parse_sql_shape(sql_statement_text: str) -> dict[str, Any]:
+    """Classify a SQL statement by action, referenced tables and target table.
 
     Args:
-        sql_shape_statement: Value supplied as SQL shape statement.
+        sql_statement_text: SQL statement to classify for benchmark summaries.
     """
-    sql_shape_normalized = _WHITESPACE.sub(" ", sql_shape_statement).strip()
+    sql_shape_normalized = _SQL_WHITESPACE_PATTERN.sub(" ", sql_statement_text).strip()
     operation_action_name = sql_shape_normalized.split(" ", 1)[0].upper() if sql_shape_normalized else "UNKNOWN"
     database_table_names: set[str] = set()
     sql_shape_target_table: str | None = None
-    for sql_shape_pattern in (_INSERT, _UPDATE, _DELETE):
+    for sql_shape_pattern in (
+        _SQL_INSERT_STATEMENT_PATTERN,
+        _SQL_UPDATE_STATEMENT_PATTERN,
+        _SQL_DELETE_STATEMENT_PATTERN,
+    ):
         sql_shape_match = sql_shape_pattern.match(sql_shape_normalized)
         if sql_shape_match:
             sql_shape_target_table = sql_shape_match.group(1)
             database_table_names.add(sql_shape_target_table)
             break
     if operation_action_name == "SELECT":
-        for sql_shape_match in _FROM_JOIN.finditer(sql_shape_normalized):
+        for sql_shape_match in _SQL_FROM_JOIN_PATTERN.finditer(sql_shape_normalized):
             database_table_names.add(sql_shape_match.group(1))
     if operation_action_name in {"CREATE", "DROP", "ALTER"}:
-        sql_shape_match = re.search(rf"\bTABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?{_TABLE}", sql_shape_normalized, re.IGNORECASE)
+        sql_shape_match = re.search(
+            rf"\bTABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?{_SQL_TABLE_CAPTURE_PATTERN}",
+            sql_shape_normalized,
+            re.IGNORECASE,
+        )
         if sql_shape_match:
             database_table_names.add(sql_shape_match.group(1))
     return {
@@ -72,90 +104,116 @@ def sql_shape(sql_shape_statement: str) -> dict[str, Any]:
     }
 
 
-def resolve_parameter_groups(parameter_groups_parameters: Any, is_parameter_groups_executemany: bool) -> int:
-    """Resolve parameter groups.
+def resolve_parameter_group_count(execution_parameter_values: Any, is_executemany_execution: bool) -> int:
+    """Count parameter groups represented by one SQLAlchemy execution call.
 
     Args:
-        parameter_groups_parameters: Value supplied as parameter groups parameters.
-        is_parameter_groups_executemany: Whether parameter groups executemany.
+        execution_parameter_values: Bound values supplied to the database execution.
+        is_executemany_execution: Whether the execution sends multiple parameter groups.
     """
-    if parameter_groups_parameters is None:
+    if execution_parameter_values is None:
         return 0
-    if is_parameter_groups_executemany:
+    if is_executemany_execution:
         try:
-            return len(parameter_groups_parameters)
+            return len(execution_parameter_values)
         except TypeError:
             return 1
-    if isinstance(parameter_groups_parameters, (tuple, list, dict)) and len(parameter_groups_parameters) == 0:
+    if isinstance(execution_parameter_values, (tuple, list, dict)) and len(execution_parameter_values) == 0:
         return 0
     return 1
 
 
-class SQLInstrumentation:
+class DatabaseQueryInstrumentationEngine:
     """Attach profiler callbacks to the isolated benchmark process only."""
 
     def __init__(self, benchmark_profiler_instance: Any) -> None:
-        """Initialize the fixture instance.
+        """Bind SQLAlchemy event capture to one benchmark profiler.
 
         Args:
-            benchmark_profiler_instance: Value supplied as benchmark profiler instance.
+            benchmark_profiler_instance: Profiler receiving database query and transaction spans.
         """
-        self.profiler = benchmark_profiler_instance
-        self._engines: list[tuple[Any, str | None]] = []
-        self._local = threading.local()
+        self.benchmark_profiler_engine = benchmark_profiler_instance
+        self._attached_database_engines: list[tuple[Any, str | None]] = []
+        self._thread_local_state = threading.local()
 
-    def attach_engine(self, attach_engine_record: Any, attach_engine_role: str | None = None) -> None:
-        """Attach engine.
+    def attach_database_engine(
+        self, database_engine_instance: Any, database_engine_role: str | None = None
+    ) -> None:
+        """Register SQLAlchemy listeners on one benchmark database engine.
 
         Args:
-            attach_engine_record: Value supplied as attach engine record.
-            attach_engine_role: Value supplied as attach engine role.
+            database_engine_instance: SQLAlchemy engine receiving reversible event listeners.
+            database_engine_role: Transaction role such as read or write used in summaries.
         """
-        for attach_engine_existing, attach_engine_existing_role in self._engines:
-            if attach_engine_existing is attach_engine_record:
+        for existing_database_engine, _existing_database_engine_role in self._attached_database_engines:
+            if existing_database_engine is database_engine_instance:
                 return
-        event.listen(attach_engine_record, "before_cursor_execute", self._before_cursor_execute)
-        event.listen(attach_engine_record, "after_cursor_execute", self._after_cursor_execute)
-        event.listen(attach_engine_record, "handle_error", self._handle_sql_error)
-        self._engines.append((attach_engine_record, attach_engine_role))
+        event.listen(
+            database_engine_instance,
+            "before_cursor_execute",
+            self.record_sql_before_cursor_execute,
+        )
+        event.listen(
+            database_engine_instance,
+            "after_cursor_execute",
+            self.record_sql_after_cursor_execute,
+        )
+        event.listen(
+            database_engine_instance,
+            "handle_error",
+            self.record_sql_execution_failure,
+        )
+        self._attached_database_engines.append((database_engine_instance, database_engine_role))
 
-    def detach_engines(self) -> None:
-        """Detach engines.
+    def detach_database_engines(self) -> None:
+        """Remove every listener registered by this instrumentation engine.
         """
-        for detach_engines_engine, detach_engines_role in self._engines:
-            event.remove(detach_engines_engine, "before_cursor_execute", self._before_cursor_execute)
-            event.remove(detach_engines_engine, "after_cursor_execute", self._after_cursor_execute)
-            event.remove(detach_engines_engine, "handle_error", self._handle_sql_error)
-        self._engines.clear()
-        self._local.__dict__.clear()
+        for attached_database_engine, _attached_database_engine_role in self._attached_database_engines:
+            event.remove(
+                attached_database_engine,
+                "before_cursor_execute",
+                self.record_sql_before_cursor_execute,
+            )
+            event.remove(
+                attached_database_engine,
+                "after_cursor_execute",
+                self.record_sql_after_cursor_execute,
+            )
+            event.remove(
+                attached_database_engine,
+                "handle_error",
+                self.record_sql_execution_failure,
+            )
+        self._attached_database_engines.clear()
+        self._thread_local_state.__dict__.clear()
 
-    def _role_for(self, declared_role_connection: Any) -> str | None:
-        """Role for.
+    def resolve_engine_transaction_role(self, sqlalchemy_connection_record: Any) -> str | None:
+        """Resolve the configured read or write role for one SQLAlchemy connection.
 
         Args:
-            declared_role_connection: Value supplied as declared role connection.
+            sqlalchemy_connection_record: Connection whose engine is matched to an attached engine.
         """
-        role_engine_record = getattr(declared_role_connection, "engine", None)
-        for role_candidate_record, measurement_role_record in self._engines:
-            if role_candidate_record is role_engine_record:
-                return measurement_role_record
+        connection_engine_record = getattr(sqlalchemy_connection_record, "engine", None)
+        for candidate_database_engine, database_engine_role in self._attached_database_engines:
+            if candidate_database_engine is connection_engine_record:
+                return database_engine_role
         return None
 
-    def _stack(self) -> list[tuple[int, Any]]:
-        """Stack.
+    def get_thread_span_stack(self) -> list[tuple[int, Any]]:
+        """Return the active SQL cursor span stack for the current thread.
         """
-        stack_record_values = getattr(self._local, "stack", None)
-        if stack_record_values is None:
-            stack_record_values = []
-            self._local.stack = stack_record_values
-        return stack_record_values
+        thread_span_stack_records = getattr(self._thread_local_state, "span_stack", None)
+        if thread_span_stack_records is None:
+            thread_span_stack_records = []
+            self._thread_local_state.span_stack = thread_span_stack_records
+        return thread_span_stack_records
 
-    def last_fingerprint(self) -> str | None:
-        """Last fingerprint.
+    def read_last_sql_fingerprint(self) -> str | None:
+        """Return the most recently executed SQL fingerprint for the current thread.
         """
-        return getattr(self._local, "last", None)
+        return getattr(self._thread_local_state, "last_sql_fingerprint", None)
 
-    def _before_cursor_execute(
+    def record_sql_before_cursor_execute(
         self,
         cursor_execute_connection: Any,
         cursor_execute_cursor: Any,
@@ -164,19 +222,19 @@ class SQLInstrumentation:
         cursor_execute_context: Any,
         is_cursor_execute_executemany: bool,
     ) -> None:
-        """Before cursor execute.
+        """Start one SQL execution span before SQLAlchemy sends a cursor statement.
 
         Args:
-            cursor_execute_connection: Value supplied as cursor execute connection.
-            cursor_execute_cursor: Value supplied as cursor execute cursor.
-            cursor_execute_statement: Value supplied as cursor execute statement.
-            cursor_execute_parameters: Value supplied as cursor execute parameters.
-            cursor_execute_context: Value supplied as cursor execute context.
-            is_cursor_execute_executemany: Whether cursor execute executemany.
+            cursor_execute_connection: SQLAlchemy connection issuing the statement.
+            cursor_execute_cursor: Driver cursor that will execute the statement.
+            cursor_execute_statement: SQL text sent to the database driver.
+            cursor_execute_parameters: Bound parameters supplied to the driver.
+            cursor_execute_context: SQLAlchemy execution context for the statement.
+            is_cursor_execute_executemany: Whether the driver call sends multiple parameter groups.
         """
-        cursor_execute_fingerprint = sql_fingerprint(cursor_execute_statement)
-        cursor_execute_shape = sql_shape(cursor_execute_statement)
-        recorded_profile_span = self.profiler.start_span(
+        cursor_execute_fingerprint = calculate_sql_fingerprint(cursor_execute_statement)
+        cursor_execute_shape = parse_sql_shape(cursor_execute_statement)
+        recorded_profile_span = self.benchmark_profiler_engine.start_profile_span(
             "db.sql",
             declared_span_category="db",
             declared_span_attributes={
@@ -186,327 +244,394 @@ class SQLInstrumentation:
                 "target_table": cursor_execute_shape["target_table"],
                 "unclassified": cursor_execute_shape["unclassified"],
                 "executemany": bool(is_cursor_execute_executemany),
-                "parameter_groups": resolve_parameter_groups(cursor_execute_parameters, is_cursor_execute_executemany),
-                "transaction_role": self._role_for(cursor_execute_connection),
+                "parameter_groups": resolve_parameter_group_count(
+                    cursor_execute_parameters, is_cursor_execute_executemany
+                ),
+                "transaction_role": self.resolve_engine_transaction_role(
+                    cursor_execute_connection
+                ),
             },
         )
-        self._stack().append((id(cursor_execute_cursor), recorded_profile_span))
+        self.get_thread_span_stack().append((id(cursor_execute_cursor), recorded_profile_span))
 
-    def _after_cursor_execute(self, cursor_execute_connection: Any, cursor_execute_cursor: Any, cursor_execute_statement: str, *cursor_execute_args: Any) -> None:
-        """After cursor execute.
+    def record_sql_after_cursor_execute(
+        self,
+        cursor_execute_connection: Any,
+        cursor_execute_cursor: Any,
+        cursor_execute_statement: str,
+        *cursor_execute_args: Any,
+    ) -> None:
+        """Finish the matching SQL span and record the driver-reported row count.
 
         Args:
-            cursor_execute_connection: Value supplied as cursor execute connection.
-            cursor_execute_cursor: Value supplied as cursor execute cursor.
-            cursor_execute_statement: Value supplied as cursor execute statement.
-            cursor_execute_args: Value supplied as cursor execute args.
+            cursor_execute_connection: SQLAlchemy connection that executed the statement.
+            cursor_execute_cursor: Driver cursor whose completed call is reported.
+            cursor_execute_statement: SQL text executed by the cursor.
+            cursor_execute_args: Additional SQLAlchemy event arguments passed after the statement.
         """
-        self._local.last = sql_fingerprint(cursor_execute_statement)
-        cursor_execute_stack = self._stack()
+        self._thread_local_state.last_sql_fingerprint = calculate_sql_fingerprint(
+            cursor_execute_statement
+        )
+        cursor_execute_stack = self.get_thread_span_stack()
         for item_position_index in range(len(cursor_execute_stack) - 1, -1, -1):
             cursor_execute_cursor_id, recorded_profile_span = cursor_execute_stack[item_position_index]
             if cursor_execute_cursor_id == id(cursor_execute_cursor):
                 cursor_execute_stack.pop(item_position_index)
                 cursor_execute_rowcount = getattr(cursor_execute_cursor, "rowcount", -1)
-                self.profiler.finish_span(
+                self.benchmark_profiler_engine.finish_profile_span(
                     recorded_profile_span,
-                    finish_span_attributes={"rowcount": cursor_execute_rowcount if isinstance(cursor_execute_rowcount, int) and cursor_execute_rowcount >= 0 else None},
+                    finish_span_attributes={
+                        "rowcount": cursor_execute_rowcount
+                        if isinstance(cursor_execute_rowcount, int) and cursor_execute_rowcount >= 0
+                        else None
+                    },
                 )
                 return
 
-    def _handle_sql_error(self, sql_error_exception_context: Any) -> None:
-        """Handle SQL error.
+    def record_sql_execution_failure(self, sql_error_exception_context: Any) -> None:
+        """Finish the active SQL span with the driver exception reported by SQLAlchemy.
 
         Args:
-            sql_error_exception_context: Value supplied as SQL error exception context.
+            sql_error_exception_context: SQLAlchemy exception context carrying the original error.
         """
-        sql_error_stack = self._stack()
+        sql_error_stack = self.get_thread_span_stack()
         if sql_error_stack:
             sql_error_cursor_id, recorded_profile_span = sql_error_stack.pop()
-            self.profiler.finish_span(recorded_profile_span, getattr(sql_error_exception_context, "original_exception", None))
+            self.benchmark_profiler_engine.finish_profile_span(
+                recorded_profile_span,
+                getattr(sql_error_exception_context, "original_exception", None),
+            )
 
-    def _fingerprint_statement(self, fingerprint_statement_record: Any) -> str:
+    def calculate_statement_sql_fingerprint(self, sql_statement_record: Any) -> str:
         """Normalize PostgreSQL statements for aggregation without retaining bound values.
 
         Args:
-            fingerprint_statement_record: Value supplied as fingerprint statement record.
+            sql_statement_record: Compilable SQLAlchemy statement or statement string.
         """
         try:
-            fingerprint_statement_compiled = fingerprint_statement_record.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": False})
+            fingerprint_statement_compiled = sql_statement_record.compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": False},
+            )
             fingerprint_statement_text = str(fingerprint_statement_compiled)
         except Exception:
-            fingerprint_statement_text = str(fingerprint_statement_record)
-        return sql_fingerprint(fingerprint_statement_text)
+            fingerprint_statement_text = str(sql_statement_record)
+        return calculate_sql_fingerprint(fingerprint_statement_text)
 
-    def _result_proxy(self, result_proxy_inner: Any, result_proxy_fingerprint: str | None):
-        """Result proxy.
+    def create_profiled_result_adapter(
+        self, query_result_proxy: Any, result_fingerprint_text: str | None
+    ):
+        """Wrap one SQLAlchemy result so row consumption is recorded under the call span.
 
         Args:
-            result_proxy_inner: Value supplied as result proxy inner.
-            result_proxy_fingerprint: Value supplied as result proxy fingerprint.
+            query_result_proxy: SQLAlchemy Result or ScalarResult returned by the session call.
+            result_fingerprint_text: Normalized SQL fingerprint associated with the result.
         """
-        benchmark_profiler_instance = self.profiler
+        benchmark_profiler_instance = self.benchmark_profiler_engine
 
-        class ProfiledResult:
-            """Represent one profiled result.
-            """
-            def __init__(self, recorded_measurement_value: Any) -> None:
-                """Initialize the fixture instance.
+        class ProfiledResultAdapter:
+            """Adapt one SQLAlchemy result while recording row-consumption spans."""
 
-                Args:
-                    recorded_measurement_value: Value supplied as recorded measurement value.
-                """
-                self._inner = recorded_measurement_value
-
-            def _consume(self, operation_name_text: str, declared_consume_call) -> Any:
-                """Consume.
+            def __init__(self, recorded_result_proxy: Any) -> None:
+                """Store the SQLAlchemy result whose method calls are instrumented.
 
                 Args:
-                    operation_name_text: Value supplied as operation name text.
-                    declared_consume_call: Value supplied as declared consume call.
+                    recorded_result_proxy: Underlying SQLAlchemy result or scalar result.
                 """
-                with benchmark_profiler_instance.span(
+                self._wrapped_result_proxy = recorded_result_proxy
+
+            def record_result_consumption(
+                self, result_operation_name: str, result_operation_callback
+            ) -> Any:
+                """Record one result-consumption call and wrap a returned nested result.
+
+                Args:
+                    result_operation_name: SQLAlchemy result method name shown in the span.
+                    result_operation_callback: Bound operation that returns rows or another result.
+                """
+                with benchmark_profiler_instance.record_profile_span(
                     "db.sql.consume",
                     declared_span_category="db",
-                    declared_span_attributes={"operation": operation_name_text, "fingerprint": result_proxy_fingerprint},
+                    declared_span_attributes={
+                        "operation": result_operation_name,
+                        "fingerprint": result_fingerprint_text,
+                    },
                 ) as consume_current_record:
-                    recorded_measurement_value = declared_consume_call()
+                    recorded_measurement_value = result_operation_callback()
                     if isinstance(recorded_measurement_value, (list, tuple)):
-                        consume_current_record.attributes["rows_consumed"] = len(recorded_measurement_value)
+                        consume_current_record.span_attribute_mapping["rows_consumed"] = len(
+                            recorded_measurement_value
+                        )
                     elif recorded_measurement_value is not None:
-                        consume_current_record.attributes["rows_consumed"] = 1
-                if _is_result_like(recorded_measurement_value):
-                    return ProfiledResult(recorded_measurement_value)
+                        consume_current_record.span_attribute_mapping["rows_consumed"] = 1
+                if is_query_result_proxy(recorded_measurement_value):
+                    return ProfiledResultAdapter(recorded_measurement_value)
                 return recorded_measurement_value
 
-            def __getattr__(self, descriptive_name_text: str) -> Any:
-                """Getattr.
+            def __getattr__(self, result_attribute_name: str) -> Any:
+                """Expose the wrapped SQLAlchemy API while profiling row-consuming methods.
 
                 Args:
-                    descriptive_name_text: Value supplied as descriptive name text.
+                    result_attribute_name: Attribute or SQLAlchemy result method requested by a caller.
                 """
-                recorded_measurement_value = getattr(self._inner, descriptive_name_text)
-                if callable(recorded_measurement_value) and descriptive_name_text != "close":
+                recorded_measurement_value = getattr(
+                    self._wrapped_result_proxy, result_attribute_name
+                )
+                if callable(recorded_measurement_value) and result_attribute_name == "close":
 
-                    def delegated(*parsed_argument_values: Any, **declared_delegated_kwargs: Any) -> Any:
-                        """Delegated.
+                    def close_profiled_result(
+                        *close_call_arguments: Any, **close_keyword_arguments: Any
+                    ) -> Any:
+                        """Close the wrapped result and record the closing span.
 
                         Args:
-                            parsed_argument_values: Value supplied as parsed argument values.
-                            declared_delegated_kwargs: Value supplied as declared delegated kwargs.
+                            close_call_arguments: Positional arguments forwarded to the result close method.
+                            close_keyword_arguments: Keyword arguments forwarded to the result close method.
                         """
-                        operation_result_record = recorded_measurement_value(*parsed_argument_values, **declared_delegated_kwargs)
-                        if descriptive_name_text in {"scalars", "mappings", "tuples", "unique"}:
-                            return ProfiledResult(operation_result_record)
+                        with benchmark_profiler_instance.record_profile_span(
+                            "db.sql.result_close",
+                            declared_span_category="db",
+                            declared_span_attributes={"fingerprint": result_fingerprint_text},
+                        ):
+                            return recorded_measurement_value(
+                                *close_call_arguments, **close_keyword_arguments
+                            )
+
+                    return close_profiled_result
+                if callable(recorded_measurement_value):
+                    if result_attribute_name in _SQL_RESULT_CONSUMPTION_METHODS:
+
+                        def record_result_method_call(
+                            *positional_argument_values: Any,
+                            **method_keyword_arguments: Any,
+                        ) -> Any:
+                            """Record consumption when the wrapped SQLAlchemy result method is called.
+
+                            Args:
+                                positional_argument_values: Positional arguments forwarded to the result method.
+                                method_keyword_arguments: Keyword arguments forwarded to the result method.
+                            """
+                            return self.record_result_consumption(
+                                result_attribute_name,
+                                lambda: recorded_measurement_value(
+                                    *positional_argument_values, **method_keyword_arguments
+                                ),
+                            )
+
+                        return record_result_method_call
+
+                    def invoke_result_method(
+                        *positional_argument_values: Any,
+                        **method_keyword_arguments: Any,
+                    ) -> Any:
+                        """Invoke a non-consuming result method and wrap nested result objects.
+
+                        Args:
+                            positional_argument_values: Positional arguments forwarded to the result method.
+                            method_keyword_arguments: Keyword arguments forwarded to the result method.
+                        """
+                        operation_result_record = recorded_measurement_value(
+                            *positional_argument_values, **method_keyword_arguments
+                        )
+                        if result_attribute_name in {"scalars", "mappings", "tuples", "unique"}:
+                            return ProfiledResultAdapter(operation_result_record)
                         return operation_result_record
 
-                    return delegated
+                    return invoke_result_method
                 return recorded_measurement_value
 
             def __iter__(self) -> Iterator[Any]:
-                """Iter.
+                """Iterate rows while recording one span for each fetched row.
                 """
-                iter_iterator_record = iter(self._inner)
+                iter_iterator_record = iter(self._wrapped_result_proxy)
 
-                def measured() -> Iterator[Any]:
-                    """Measured.
+                def generate_measured_rows() -> Iterator[Any]:
+                    """Yield rows from the wrapped iterator and record each consumed row.
                     """
                     while True:
                         try:
-                            with benchmark_profiler_instance.span(
+                            with benchmark_profiler_instance.record_profile_span(
                                 "db.sql.consume",
                                 declared_span_category="db",
-                                declared_span_attributes={"operation": "next", "fingerprint": result_proxy_fingerprint},
+                                declared_span_attributes={
+                                    "operation": "next",
+                                    "fingerprint": result_fingerprint_text,
+                                },
                             ) as measured_current_record:
                                 measurement_row_record = next(iter_iterator_record)
-                                measured_current_record.attributes["rows_consumed"] = 1
+                                measured_current_record.span_attribute_mapping[
+                                    "rows_consumed"
+                                ] = 1
                         except StopIteration:
                             return
                         yield measurement_row_record
 
-                return measured()
+                return generate_measured_rows()
 
             def __enter__(self):
-                """Enter.
+                """Enter the wrapped result context manager and return this adapter.
                 """
-                self._inner.__enter__()
+                self._wrapped_result_proxy.__enter__()
                 return self
 
             def __exit__(self, *parsed_argument_values: Any) -> Any:
-                """Exit.
+                """Exit the wrapped result context manager with the original exception state.
 
                 Args:
-                    parsed_argument_values: Value supplied as parsed argument values.
+                    parsed_argument_values: Exception type, value and traceback forwarded to SQLAlchemy.
                 """
-                return self._inner.__exit__(*parsed_argument_values)
+                return self._wrapped_result_proxy.__exit__(*parsed_argument_values)
 
-            def close(self) -> Any:
-                """Close.
-                """
-                with benchmark_profiler_instance.span("db.sql.result_close", declared_span_category="db", declared_span_attributes={"fingerprint": result_proxy_fingerprint}):
-                    return self._inner.close()
-
-            def all(self) -> Any:
-                """All.
-                """
-                return self._consume("all", self._inner.all)
-
-            def fetchall(self) -> Any:
-                """Fetchall.
-                """
-                return self._consume("fetchall", self._inner.fetchall)
-
-            def fetchone(self) -> Any:
-                """Fetchone.
-                """
-                return self._consume("fetchone", self._inner.fetchone)
-
-            def fetchmany(self, *parsed_argument_values: Any, **declared_fetchmany_kwargs: Any) -> Any:
-                """Fetchmany.
-
-                Args:
-                    parsed_argument_values: Value supplied as parsed argument values.
-                    declared_fetchmany_kwargs: Value supplied as declared fetchmany kwargs.
-                """
-                return self._consume("fetchmany", lambda: self._inner.fetchmany(*parsed_argument_values, **declared_fetchmany_kwargs))
-
-            def first(self) -> Any:
-                """First.
-                """
-                return self._consume("first", self._inner.first)
-
-            def one(self) -> Any:
-                """One.
-                """
-                return self._consume("one", self._inner.one)
-
-            def one_or_none(self) -> Any:
-                """One or none.
-                """
-                return self._consume("one_or_none", self._inner.one_or_none)
-
-            def scalar(self) -> Any:
-                """Scalar.
-                """
-                return self._consume("scalar", self._inner.scalar)
-
-            def scalar_one(self) -> Any:
-                """Scalar one.
-                """
-                return self._consume("scalar_one", self._inner.scalar_one)
-
-            def scalar_one_or_none(self) -> Any:
-                """Scalar one or none.
-                """
-                return self._consume("scalar_one_or_none", self._inner.scalar_one_or_none)
-
-            def yield_per(self, *parsed_argument_values: Any, **yield_per_kwargs: Any) -> Any:
-                """Yield per.
-
-                Args:
-                    parsed_argument_values: Value supplied as parsed argument values.
-                    yield_per_kwargs: Value supplied as yield per kwargs.
-                """
-                return self._consume("yield_per", lambda: self._inner.yield_per(*parsed_argument_values, **yield_per_kwargs))
-
-        return ProfiledResult(result_proxy_inner)
+        return ProfiledResultAdapter(query_result_proxy)
 
     @contextmanager
-    def active(self, declared_active_database: Any | None = None) -> Iterator[None]:
+    def activate_database_instrumentation(
+        self, declared_active_database: Any | None = None
+    ) -> Iterator[None]:
         """Track database activity only during the measured interval.
 
         Args:
-            declared_active_database: Value supplied as declared active database.
+            declared_active_database: Optional benchmark database manager with read and write engines.
         """
         if declared_active_database is not None:
-            self.attach_engine(declared_active_database._database_read_engine, "read")
-            self.attach_engine(declared_active_database._database_write_engine, "write")
+            self.attach_database_engine(declared_active_database._database_read_engine, "read")
+            self.attach_database_engine(declared_active_database._database_write_engine, "write")
         active_original_callback = getattr(declared_active_database, "_database_change_listener", None) if declared_active_database is not None else None
         if declared_active_database is not None and active_original_callback is not None:
 
-            def profiled_callback(activation_scope_value: Any) -> Any:
-                """Profiled callback.
+            def notify_profiled_change_scope(activation_scope_value: Any) -> Any:
+                """Record the published database change scope while forwarding the notification.
 
                 Args:
-                    activation_scope_value: Value supplied as activation scope value.
+                    activation_scope_value: Change scope emitted by the benchmark database manager.
                 """
-                with self.profiler.span(
+                with self.benchmark_profiler_engine.record_profile_span(
                     "db.notify",
                     declared_span_category="db",
                     declared_span_attributes={"scope": getattr(activation_scope_value, "value", str(activation_scope_value))},
                 ):
                     return active_original_callback(activation_scope_value)
 
-            declared_active_database._database_change_listener = profiled_callback
+            declared_active_database._database_change_listener = notify_profiled_change_scope
         active_original_execute = Session.execute
         active_original_scalars = Session.scalars
         active_original_flush = Session.flush
         active_original_commit = Session.commit
         active_original_rollback = Session.rollback
 
-        def execute(declared_execute_session: Session, *parsed_argument_values: Any, **declared_execute_kwargs: Any) -> Any:
-            """Execute.
+        def invoke_instrumented_session_execute(
+            declared_execute_session: Session,
+            *parsed_argument_values: Any,
+            **declared_execute_kwargs: Any,
+        ) -> Any:
+            """Record a Session.execute span and wrap its returned result proxy.
 
             Args:
-                declared_execute_session: Value supplied as declared execute session.
-                parsed_argument_values: Value supplied as parsed argument values.
-                declared_execute_kwargs: Value supplied as declared execute kwargs.
+                declared_execute_session: SQLAlchemy session receiving the execute call.
+                parsed_argument_values: Statement and positional parameters forwarded to SQLAlchemy.
+                declared_execute_kwargs: Keyword arguments forwarded to Session.execute.
             """
-            execute_fingerprint_record = self._fingerprint_statement(parsed_argument_values[0]) if parsed_argument_values else None
-            with self.profiler.span("db.session.execute", declared_span_category="db", declared_span_attributes={"fingerprint": execute_fingerprint_record}):
+            execute_fingerprint_record = (
+                self.calculate_statement_sql_fingerprint(parsed_argument_values[0])
+                if parsed_argument_values
+                else None
+            )
+            with self.benchmark_profiler_engine.record_profile_span(
+                "db.session.execute",
+                declared_span_category="db",
+                declared_span_attributes={"fingerprint": execute_fingerprint_record},
+            ):
                 recorded_measurement_value = active_original_execute(declared_execute_session, *parsed_argument_values, **declared_execute_kwargs)
-            return self._result_proxy(recorded_measurement_value, execute_fingerprint_record or self.last_fingerprint())
+            return self.create_profiled_result_adapter(
+                recorded_measurement_value,
+                execute_fingerprint_record or self.read_last_sql_fingerprint(),
+            )
 
-        def scalars(declared_scalars_session: Session, *parsed_argument_values: Any, **declared_scalars_kwargs: Any) -> Any:
-            """Scalars.
+        def invoke_instrumented_session_scalars(
+            declared_scalars_session: Session,
+            *parsed_argument_values: Any,
+            **declared_scalars_kwargs: Any,
+        ) -> Any:
+            """Record a Session.scalars span and wrap its returned scalar result.
 
             Args:
-                declared_scalars_session: Value supplied as declared scalars session.
-                parsed_argument_values: Value supplied as parsed argument values.
-                declared_scalars_kwargs: Value supplied as declared scalars kwargs.
+                declared_scalars_session: SQLAlchemy session receiving the scalars call.
+                parsed_argument_values: Statement and positional parameters forwarded to SQLAlchemy.
+                declared_scalars_kwargs: Keyword arguments forwarded to Session.scalars.
             """
-            scalars_fingerprint_record = self._fingerprint_statement(parsed_argument_values[0]) if parsed_argument_values else None
-            with self.profiler.span("db.session.scalars", declared_span_category="db", declared_span_attributes={"fingerprint": scalars_fingerprint_record}):
+            scalars_fingerprint_record = (
+                self.calculate_statement_sql_fingerprint(parsed_argument_values[0])
+                if parsed_argument_values
+                else None
+            )
+            with self.benchmark_profiler_engine.record_profile_span(
+                "db.session.scalars",
+                declared_span_category="db",
+                declared_span_attributes={"fingerprint": scalars_fingerprint_record},
+            ):
                 recorded_measurement_value = active_original_scalars(declared_scalars_session, *parsed_argument_values, **declared_scalars_kwargs)
-            return self._result_proxy(recorded_measurement_value, scalars_fingerprint_record or self.last_fingerprint())
+            return self.create_profiled_result_adapter(
+                recorded_measurement_value,
+                scalars_fingerprint_record or self.read_last_sql_fingerprint(),
+            )
 
-        def flush(declared_flush_session: Session, *parsed_argument_values: Any, **declared_flush_kwargs: Any) -> Any:
-            """Flush.
+        def flush_instrumented_session(
+            declared_flush_session: Session,
+            *parsed_argument_values: Any,
+            **declared_flush_kwargs: Any,
+        ) -> Any:
+            """Record a Session.flush span while preserving the ORM flush result.
 
             Args:
-                declared_flush_session: Value supplied as declared flush session.
-                parsed_argument_values: Value supplied as parsed argument values.
-                declared_flush_kwargs: Value supplied as declared flush kwargs.
+                declared_flush_session: SQLAlchemy session receiving the flush call.
+                parsed_argument_values: Positional arguments forwarded to Session.flush.
+                declared_flush_kwargs: Keyword arguments forwarded to Session.flush.
             """
-            with self.profiler.span("db.orm_flush", declared_span_category="db"):
+            with self.benchmark_profiler_engine.record_profile_span(
+                "db.orm_flush", declared_span_category="db"
+            ):
                 return active_original_flush(declared_flush_session, *parsed_argument_values, **declared_flush_kwargs)
 
-        def commit(declared_commit_session: Session) -> Any:
-            """Commit.
+        def commit_instrumented_session(declared_commit_session: Session) -> Any:
+            """Record a transaction commit span while forwarding the session commit.
 
             Args:
-                declared_commit_session: Value supplied as declared commit session.
+                declared_commit_session: SQLAlchemy session whose transaction is committed.
             """
-            with self.profiler.span("db.session_commit", declared_span_category="db"):
+            with self.benchmark_profiler_engine.record_profile_span(
+                "db.session_commit", declared_span_category="db"
+            ):
                 return active_original_commit(declared_commit_session)
 
-        def rollback(declared_rollback_session: Session) -> Any:
-            """Rollback.
+        def rollback_instrumented_session(declared_rollback_session: Session) -> Any:
+            """Record a transaction rollback span while forwarding the session rollback.
 
             Args:
-                declared_rollback_session: Value supplied as declared rollback session.
+                declared_rollback_session: SQLAlchemy session whose transaction is rolled back.
             """
-            with self.profiler.span("db.session_rollback", declared_span_category="db"):
+            with self.benchmark_profiler_engine.record_profile_span(
+                "db.session_rollback", declared_span_category="db"
+            ):
                 return active_original_rollback(declared_rollback_session)
 
         try:
             with ExitStack() as active_stack_record:
-                active_stack_record.enter_context(patch.object(Session, "execute", execute))
-                active_stack_record.enter_context(patch.object(Session, "scalars", scalars))
-                active_stack_record.enter_context(patch.object(Session, "flush", flush))
-                active_stack_record.enter_context(patch.object(Session, "commit", commit))
-                active_stack_record.enter_context(patch.object(Session, "rollback", rollback))
-                self.profiler.patch_attribute(
+                active_stack_record.enter_context(
+                    patch.object(Session, "execute", invoke_instrumented_session_execute)
+                )
+                active_stack_record.enter_context(
+                    patch.object(Session, "scalars", invoke_instrumented_session_scalars)
+                )
+                active_stack_record.enter_context(
+                    patch.object(Session, "flush", flush_instrumented_session)
+                )
+                active_stack_record.enter_context(
+                    patch.object(Session, "commit", commit_instrumented_session)
+                )
+                active_stack_record.enter_context(
+                    patch.object(Session, "rollback", rollback_instrumented_session)
+                )
+                self.benchmark_profiler_engine.install_attribute_patch(
                     active_stack_record,
                     psycopg,
                     "connect",
@@ -517,23 +642,23 @@ class SQLInstrumentation:
         finally:
             if declared_active_database is not None and active_original_callback is not None:
                 declared_active_database._database_change_listener = active_original_callback
-            self.detach_engines()
+            self.detach_database_engines()
 
 
-def _is_result_like(recorded_measurement_value: Any) -> bool:
-    """Is result like.
+def is_query_result_proxy(recorded_measurement_value: Any) -> bool:
+    """Return whether a value exposes SQLAlchemy Result methods that need wrapping.
 
     Args:
-        recorded_measurement_value: Value supplied as recorded measurement value.
+        recorded_measurement_value: Value returned by a SQLAlchemy session or result method.
     """
     return all(hasattr(recorded_measurement_value, result_like_attribute) for result_like_attribute in ("all", "first")) and not isinstance(recorded_measurement_value, (list, tuple, dict, str, bytes))
 
 
-def collect_database_statistics(recorded_measurement_values: list[float]) -> dict[str, Any]:
-    """Collect database statistics.
+def calculate_database_statistics(recorded_measurement_values: list[float]) -> dict[str, Any]:
+    """Calculate count, total, average, maximum and p95 latency in milliseconds.
 
     Args:
-        recorded_measurement_values: Value supplied as recorded measurement values.
+        recorded_measurement_values: Recorded SQL or transaction durations in milliseconds.
     """
     if not recorded_measurement_values:
         return {"samples": 0}
@@ -551,11 +676,11 @@ def collect_database_statistics(recorded_measurement_values: list[float]) -> dic
     }
 
 
-def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
-    """Build M02 views from recorded spans without issuing any extra SQL.
+def build_database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
+    """Build database report views from recorded spans without issuing any extra SQL.
 
     Args:
-        recorded_profile_spans: Value supplied as recorded profile spans.
+        recorded_profile_spans: Profiler spans containing SQL and transaction observations.
     """
     database_summary_sql_groups_mapping: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     database_summary_multi_table_mapping: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -569,17 +694,17 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
     database_summary_returned_rows_mapping: dict[str, list[int]] = defaultdict(lambda: [0, 0])
 
     for recorded_profile_span in recorded_profile_spans:
-        if recorded_profile_span.name == "db.sql":
-            database_summary_attrs = recorded_profile_span.attributes
+        if recorded_profile_span.declared_span_name == "db.sql":
+            database_summary_attrs = recorded_profile_span.span_attribute_mapping
             operation_action_name = str(database_summary_attrs.get("sql_operation", "UNKNOWN"))
             database_summary_fingerprint = str(database_summary_attrs.get("fingerprint", ""))
             database_summary_role = str(database_summary_attrs.get("transaction_role") or "unknown")
             database_table_names_mapping = tuple(database_summary_attrs.get("tables") or ())
             database_summary_actions[operation_action_name] += 1
-            destination_target_path = database_summary_attrs.get("target_table")
-            elapsed_duration_seconds = recorded_profile_span.duration_ns / 1_000_000
+            target_table_name = database_summary_attrs.get("target_table")
+            elapsed_duration_seconds = recorded_profile_span.span_duration_ns / 1_000_000
             database_summary_rowcount = database_summary_attrs.get("rowcount")
-            database_summary_errors = 1 if recorded_profile_span.error else 0
+            database_summary_errors = 1 if recorded_profile_span.failure_message_text else 0
             database_summary_parameter_groups = int(database_summary_attrs.get("parameter_groups") or 0)
             database_summary_batch = 1 if database_summary_attrs.get("executemany") or database_summary_parameter_groups > 1 else 0
             if operation_action_name in {"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"}:
@@ -627,7 +752,10 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 database_summary_bucket["errors"] += database_summary_errors
                 database_summary_bucket["_latencies"].append(elapsed_duration_seconds)
                 continue
-            database_table_name = str(destination_target_path or (database_table_names_mapping[0] if database_table_names_mapping else "unknown"))
+            database_table_name = str(
+                target_table_name
+                or (database_table_names_mapping[0] if database_table_names_mapping else "unknown")
+            )
             lookup_key_name = (database_table_name, operation_action_name, database_summary_fingerprint, database_summary_role)
             database_summary_bucket = database_summary_sql_groups_mapping.setdefault(
                 lookup_key_name,
@@ -649,13 +777,18 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 database_summary_bucket["rowcount_total"] += database_summary_rowcount
             database_summary_bucket["errors"] += database_summary_errors
             database_summary_bucket["_latencies"].append(elapsed_duration_seconds)
-        elif recorded_profile_span.name in {"db.transaction.read", "db.transaction.write"}:
-            record_kind_name = recorded_profile_span.name.rsplit(".", 1)[-1]
+        elif recorded_profile_span.declared_span_name in {
+            "db.transaction.read",
+            "db.transaction.write",
+        }:
+            record_kind_name = recorded_profile_span.declared_span_name.rsplit(".", 1)[-1]
             database_summary_transaction_attempts[record_kind_name] += 1
-            if recorded_profile_span.error:
+            if recorded_profile_span.failure_message_text:
                 database_summary_transaction_errors[record_kind_name] += 1
-            database_summary_phase_mapping[recorded_profile_span.name].append(recorded_profile_span)
-        elif recorded_profile_span.name in {
+            database_summary_phase_mapping[recorded_profile_span.declared_span_name].append(
+                recorded_profile_span
+            )
+        elif recorded_profile_span.declared_span_name in {
             "db.connection.connect",
             "db.identity_verify",
             "db.orm_flush",
@@ -665,15 +798,23 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
             "db.publish_changes",
             "db.sql.consume",
         }:
-            database_summary_phase_mapping[recorded_profile_span.name].append(recorded_profile_span)
-            if recorded_profile_span.name == "db.sql.consume":
-                database_summary_fingerprint = str(recorded_profile_span.attributes.get("fingerprint") or "")
-                measurement_row_records = recorded_profile_span.attributes.get("rows_consumed")
+            database_summary_phase_mapping[recorded_profile_span.declared_span_name].append(
+                recorded_profile_span
+            )
+            if recorded_profile_span.declared_span_name == "db.sql.consume":
+                database_summary_fingerprint = str(
+                    recorded_profile_span.span_attribute_mapping.get("fingerprint") or ""
+                )
+                measurement_row_records = recorded_profile_span.span_attribute_mapping.get(
+                    "rows_consumed"
+                )
                 if database_summary_fingerprint and isinstance(measurement_row_records, int):
                     database_summary_returned_rows_mapping[database_summary_fingerprint][0] += 1
                     database_summary_returned_rows_mapping[database_summary_fingerprint][1] += measurement_row_records
-        elif recorded_profile_span.name == "db.notify":
-            activation_scope_value = str(recorded_profile_span.attributes.get("scope") or "unknown")
+        elif recorded_profile_span.declared_span_name == "db.notify":
+            activation_scope_value = str(
+                recorded_profile_span.span_attribute_mapping.get("scope") or "unknown"
+            )
             database_summary_notifications[activation_scope_value] += 1
             database_summary_phase_mapping["db.notify"].append(recorded_profile_span)
 
@@ -688,7 +829,7 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 **database_summary_bucket,
                 "returned_rows_known": database_summary_returned[0],
                 "returned_rows_total": database_summary_returned[1],
-                "latency_ms": collect_database_statistics(database_summary_latencies),
+                "latency_ms": calculate_database_statistics(database_summary_latencies),
             }
         )
     database_summary_multi_values = []
@@ -703,7 +844,7 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 **database_summary_bucket,
                 "returned_rows_known": database_summary_returned[0],
                 "returned_rows_total": database_summary_returned[1],
-                "latency_ms": collect_database_statistics(database_summary_latencies),
+                "latency_ms": calculate_database_statistics(database_summary_latencies),
                 "reason": "statement_references_multiple_tables",
             }
         )
@@ -716,14 +857,23 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
                 "action": operation_action_name,
                 "fingerprint": database_summary_fingerprint,
                 **database_summary_bucket,
-                "latency_ms": collect_database_statistics(database_summary_latencies),
+                "latency_ms": calculate_database_statistics(database_summary_latencies),
             }
         )
     database_summary_phase_summary_mapping = {
         descriptive_name_text: {
             "calls": len(recorded_measurement_values),
-            "errors": sum(1 for recorded_measurement_value in recorded_measurement_values if recorded_measurement_value.error),
-            **collect_database_statistics([recorded_measurement_value.duration_ns / 1_000_000 for recorded_measurement_value in recorded_measurement_values]),
+            "errors": sum(
+                1
+                for recorded_measurement_value in recorded_measurement_values
+                if recorded_measurement_value.failure_message_text
+            ),
+            **calculate_database_statistics(
+                [
+                    recorded_measurement_value.span_duration_ns / 1_000_000
+                    for recorded_measurement_value in recorded_measurement_values
+                ]
+            ),
         }
         for descriptive_name_text, recorded_measurement_values in sorted(database_summary_phase_mapping.items())
     }
@@ -737,15 +887,42 @@ def database_summary(recorded_profile_spans: list[Any]) -> dict[str, Any]:
             "read": {
                 "attempted": database_summary_transaction_attempts.get("read", 0),
                 "failed_or_rolled_back": database_summary_transaction_errors.get("read", 0),
-                **collect_database_statistics([recorded_measurement_value.duration_ns / 1_000_000 for recorded_measurement_value in database_summary_phase_mapping["db.transaction.read"]]),
+                **calculate_database_statistics(
+                    [
+                        recorded_measurement_value.span_duration_ns / 1_000_000
+                        for recorded_measurement_value in database_summary_phase_mapping[
+                            "db.transaction.read"
+                        ]
+                    ]
+                ),
             },
             "write": {
                 "attempted": database_summary_transaction_attempts.get("write", 0),
                 "failed_or_rolled_back": database_summary_transaction_errors.get("write", 0),
-                **collect_database_statistics([recorded_measurement_value.duration_ns / 1_000_000 for recorded_measurement_value in database_summary_phase_mapping["db.transaction.write"]]),
+                **calculate_database_statistics(
+                    [
+                        recorded_measurement_value.span_duration_ns / 1_000_000
+                        for recorded_measurement_value in database_summary_phase_mapping[
+                            "db.transaction.write"
+                        ]
+                    ]
+                ),
             },
-            "commits": len(database_summary_phase_mapping["db.session_commit"]) - sum(1 for recorded_measurement_value in database_summary_phase_mapping["db.session_commit"] if recorded_measurement_value.error),
-            "commit_errors": sum(1 for recorded_measurement_value in database_summary_phase_mapping["db.session_commit"] if recorded_measurement_value.error),
+            "commits": len(database_summary_phase_mapping["db.session_commit"])
+            - sum(
+                1
+                for recorded_measurement_value in database_summary_phase_mapping[
+                    "db.session_commit"
+                ]
+                if recorded_measurement_value.failure_message_text
+            ),
+            "commit_errors": sum(
+                1
+                for recorded_measurement_value in database_summary_phase_mapping[
+                    "db.session_commit"
+                ]
+                if recorded_measurement_value.failure_message_text
+            ),
             "rollbacks": len(database_summary_phase_mapping["db.session_rollback"]),
             "notifications": dict(sorted(database_summary_notifications.items())),
         },

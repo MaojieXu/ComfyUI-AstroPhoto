@@ -5,10 +5,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import imagecodecs
-import numpy as np
+import numpy
 from numpy.typing import NDArray
 
-from ....schemas.node_preview import ComparePreview, CropPreview, FullPreview, InspectPreview, PreviewImage
+from ....schemas.node_preview import (
+    ComparisonPreviewRequest,
+    CroppedPreviewRequest,
+    FullPreviewRequest,
+    RenderedPreviewImageRecord,
+    TiledPreviewRequest,
+)
 from ..results import (
     NodePublicationKind,
     NodeResultStore,
@@ -121,8 +127,8 @@ class ObservedPreviewFrameRecord:
 def render_published_preview(
     node_result_store: NodeResultStore,
     published_result_references: list[PublishedNodeReference],
-    preview_comparison_request: FullPreview | ComparePreview,
-) -> tuple[bytes, list[PreviewImage]]:
+    preview_comparison_request: FullPreviewRequest | ComparisonPreviewRequest,
+) -> tuple[bytes, list[RenderedPreviewImageRecord]]:
     """Render one display-only PNG view and panel metadata for published results.
 
     Args:
@@ -155,15 +161,15 @@ def render_published_preview(
     return encode_preview_png(rendered_panel_image), preview_panel_metadata
 
 
-def encode_preview_png(rendered_image_pixels: NDArray[np.uint16] | NDArray[np.uint8]) -> bytes:
+def encode_preview_png(rendered_image_pixels: NDArray[numpy.uint16] | NDArray[numpy.uint8]) -> bytes:
     """Encode preview pixels as a level-one unfiltered PNG."""
     return imagecodecs.png_encode(rendered_image_pixels, level=1, filter=imagecodecs.PNG.FILTER.NONE)
 
 
 def _render_observed_preview(
     observed_preview_frames: list[ObservedPreviewFrameRecord],
-    preview_comparison_request: FullPreview | ComparePreview,
-) -> tuple[NDArray[np.uint16] | NDArray[np.uint8], list[PreviewImage]]:
+    preview_comparison_request: FullPreviewRequest | ComparisonPreviewRequest,
+) -> tuple[NDArray[numpy.uint16] | NDArray[numpy.uint8], list[RenderedPreviewImageRecord]]:
     """Compose panel tiles and metadata for one observed preview request.
 
     Args:
@@ -174,14 +180,16 @@ def _render_observed_preview(
         Composite preview image and ordered panel metadata.
     """
     first_observed_frame = observed_preview_frames[0]
-    target_midtone_level = PREVIEW_STRETCH_TARGETS.get(preview_comparison_request.stretch)
-    has_shared_curves = preview_comparison_request.stretch_scope == "shared"
+    target_midtone_level = PREVIEW_STRETCH_TARGETS.get(preview_comparison_request.stretch_correction_mode)
+    has_shared_curves = preview_comparison_request.stretch_pairing_scope == "shared"
     requested_scale_mode = (
-        preview_comparison_request.scale if isinstance(preview_comparison_request, (ComparePreview, CropPreview)) else None
+        preview_comparison_request.pixel_scale_mode
+        if isinstance(preview_comparison_request, (ComparisonPreviewRequest, CroppedPreviewRequest))
+        else None
     )
     # Each region carries its origin in display-oriented cache coordinates.
     preview_panel_specifications: list[tuple[ObservedPreviewFrameRecord, PixelRectangleFields, ImagePixelPair, str, ImagePixelPair]] = []
-    if isinstance(preview_comparison_request, ComparePreview):
+    if isinstance(preview_comparison_request, ComparisonPreviewRequest):
         second_observed_frame = observed_preview_frames[1]
         if requested_scale_mode == "matched":
             if (
@@ -192,17 +200,20 @@ def _render_observed_preview(
                 raise ValueError("PREVIEW_GEOMETRY_MISMATCH")
             left_crop_rectangle = right_crop_rectangle = calculate_crop_rectangle(
                 first_observed_frame.image_pixel_dimensions,
-                preview_comparison_request.center,
-                preview_comparison_request.size,
+                preview_comparison_request.normalized_region_center,
+                preview_comparison_request.region_size_pixels,
             )
-            fitted_pixel_dimensions = compute_fitted_pixel_size(left_crop_rectangle[2:], preview_comparison_request.max_edge)
+            fitted_pixel_dimensions = compute_fitted_pixel_size(
+                left_crop_rectangle[2:],
+                preview_comparison_request.preview_maximum_edge_pixels,
+            )
             panel_pixel_dimensions = fitted_pixel_dimensions, fitted_pixel_dimensions
         else:
             left_crop_rectangle, right_crop_rectangle = (
                 calculate_crop_rectangle(
                     observed_preview_frame.image_pixel_dimensions,
-                    preview_comparison_request.center,
-                    preview_comparison_request.size,
+                    preview_comparison_request.normalized_region_center,
+                    preview_comparison_request.region_size_pixels,
                 )
                 for observed_preview_frame in observed_preview_frames
             )
@@ -220,7 +231,7 @@ def _render_observed_preview(
                 (panel_pixel_dimensions[0][0], 0),
             ),
         ]
-    elif isinstance(preview_comparison_request, InspectPreview):
+    elif isinstance(preview_comparison_request, TiledPreviewRequest):
         corner_relative_points = [
             (horizontal_normalized_value, vertical_normalized_value)
             for vertical_normalized_value in (0.0, 0.5, 1.0)
@@ -237,12 +248,14 @@ def _render_observed_preview(
             "bottom",
             "bottom_right",
         ]
-        selected_point_indexes = (0, 2, 4, 6, 8) if preview_comparison_request.layout == "corners_center" else range(9)
+        selected_point_indexes = (
+            (0, 2, 4, 6, 8) if preview_comparison_request.inspection_grid_layout == "corners_center" else range(9)
+        )
         for panel_ordinal_index, corner_point_index in enumerate(selected_point_indexes):
             tile_crop_rectangle = calculate_crop_rectangle(
                 first_observed_frame.image_pixel_dimensions,
                 list(corner_relative_points[corner_point_index]),
-                [preview_comparison_request.tile_size] * 2,
+                [preview_comparison_request.inspection_tile_edge_pixels] * 2,
             )
             tile_pixel_dimensions = tile_crop_rectangle[2:]
             preview_panel_specifications.append(
@@ -257,11 +270,11 @@ def _render_observed_preview(
                     ),
                 )
             )
-        if preview_comparison_request.layout == "corners_center":
+        if preview_comparison_request.inspection_grid_layout == "corners_center":
             overview_crop_rectangle = (0, 0, *first_observed_frame.image_pixel_dimensions)
             overview_pixel_dimensions = compute_fitted_pixel_size(
                 first_observed_frame.image_pixel_dimensions,
-                preview_comparison_request.tile_size,
+                preview_comparison_request.inspection_tile_edge_pixels,
             )
             preview_panel_specifications.append(
                 (
@@ -275,20 +288,26 @@ def _render_observed_preview(
                     ),
                 )
             )
-    elif isinstance(preview_comparison_request, CropPreview):
+    elif isinstance(preview_comparison_request, CroppedPreviewRequest):
         preview_crop_rectangle = calculate_crop_rectangle(
             first_observed_frame.image_pixel_dimensions,
-            preview_comparison_request.center,
-            preview_comparison_request.size,
+            preview_comparison_request.normalized_region_center,
+            preview_comparison_request.region_size_pixels,
         )
         crop_pixel_dimensions = (
-            compute_fitted_pixel_size(preview_crop_rectangle[2:], preview_comparison_request.max_edge)
+            compute_fitted_pixel_size(
+                preview_crop_rectangle[2:],
+                preview_comparison_request.preview_maximum_edge_pixels,
+            )
             if requested_scale_mode == "matched"
             else preview_crop_rectangle[2:]
         )
         preview_panel_specifications = [(first_observed_frame, preview_crop_rectangle, crop_pixel_dimensions, "image", (0, 0))]
     else:
-        full_pixel_dimensions = compute_fitted_pixel_size(first_observed_frame.image_pixel_dimensions, preview_comparison_request.max_edge)
+        full_pixel_dimensions = compute_fitted_pixel_size(
+            first_observed_frame.image_pixel_dimensions,
+            preview_comparison_request.preview_maximum_edge_pixels,
+        )
         preview_panel_specifications = [
             (
                 first_observed_frame,
@@ -307,10 +326,10 @@ def _render_observed_preview(
                 _read_fits_header(first_observed_frame.opened_fits_image_hdu),
                 first_observed_frame.resolve_display_value_bounds(),
             ),
-            preview_comparison_request.linked,
+            preview_comparison_request.is_display_pair_linked,
             target_midtone_level,
         )
-        if not preview_comparison_request.linked and any(
+        if not preview_comparison_request.is_display_pair_linked and any(
             len(_read_image_shape(observed_preview_frame.opened_fits_image_hdu))
             != len(_read_image_shape(first_observed_frame.opened_fits_image_hdu))
             for observed_preview_frame in observed_preview_frames
@@ -328,11 +347,11 @@ def _render_observed_preview(
         for _, _, panel_pixel_dimensions, _, panel_offset_position in preview_panel_specifications
     )
     is_matrix_output = isinstance(first_observed_frame.opened_fits_image_hdu, PublishedMatrixFrameRecord)
-    rendered_panel_image = np.zeros(
+    rendered_panel_image = numpy.zeros(
         (canvas_height_pixels, canvas_width_pixels, 3) if has_rgb_channels else (canvas_height_pixels, canvas_width_pixels),
-        dtype=np.uint8 if is_matrix_output else np.uint16,
+        dtype=numpy.uint8 if is_matrix_output else numpy.uint16,
     )
-    preview_image_metadata: list[PreviewImage] = []
+    preview_image_metadata: list[RenderedPreviewImageRecord] = []
     local_channel_curves_by_frame_id: dict[int, tuple[ChannelStretchParameters, ...]] = {}
     for (
         observed_preview_frame,
@@ -365,7 +384,7 @@ def _render_observed_preview(
             local_channel_curves_by_frame_id[id(observed_preview_frame)] = _resolve_channel_curves(
                 observed_preview_frame.opened_fits_image_hdu,
                 sample_scale_value,
-                preview_comparison_request.linked,
+                preview_comparison_request.is_display_pair_linked,
                 target_midtone_level,
             )
         computed_channel_curves = shared_channel_curves or local_channel_curves_by_frame_id[id(observed_preview_frame)]
@@ -403,18 +422,22 @@ def _render_observed_preview(
             observed_preview_frame.node_result_reference.output_port_identifier.rpartition(".")
         )
         preview_image_metadata.append(
-            PreviewImage(
-                node_id=int(observed_preview_frame.node_result_reference.canvas_node_identifier),
-                port=(port_stem_text if sequence_separator_text else observed_preview_frame.node_result_reference.output_port_identifier),
-                frame=int(frame_index_text) if sequence_separator_text else 0,
-                generation=observed_preview_frame.node_result_reference.result_publication_generation,
-                kind=observed_preview_frame.cached_publication_kind,
-                original_size=observed_preview_frame.image_pixel_dimensions,
-                source_size=observed_preview_frame.image_pixel_dimensions,
-                region=panel_crop_rectangle,
-                image_size=panel_pixel_dimensions,
-                panel=panel_display_label,
-                position=panel_offset_position,
+            RenderedPreviewImageRecord(
+                canvas_node_identifier=int(observed_preview_frame.node_result_reference.canvas_node_identifier),
+                output_port_name=(
+                    port_stem_text
+                    if sequence_separator_text
+                    else observed_preview_frame.node_result_reference.output_port_identifier
+                ),
+                output_frame_index=int(frame_index_text) if sequence_separator_text else 0,
+                result_generation_identifier=observed_preview_frame.node_result_reference.result_publication_generation,
+                image_publication_kind=observed_preview_frame.cached_publication_kind,
+                original_pixel_dimensions=observed_preview_frame.image_pixel_dimensions,
+                source_pixel_dimensions=observed_preview_frame.image_pixel_dimensions,
+                render_region_bounds=panel_crop_rectangle,
+                rendered_image_dimensions=panel_pixel_dimensions,
+                comparison_panel_name=panel_display_label,
+                rendered_image_position=panel_offset_position,
             )
         )
     return rendered_panel_image, preview_image_metadata

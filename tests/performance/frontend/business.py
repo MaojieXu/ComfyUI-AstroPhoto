@@ -11,7 +11,10 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 
 REPOSITORY_ROOT_PATH = Path(__file__).resolve().parents[3]
 ARTIFACT_OUTPUT_ROOT_PATH = (REPOSITORY_ROOT_PATH / ".artifact").resolve()
@@ -26,7 +29,7 @@ def _resolve_pnpm_executable() -> str:
 
 
 def _run_node_benchmark(
-    benchmark_scenario_context: ScenarioContext,
+    benchmark_scenario_context: BenchmarkScenarioContext,
     *,
     node_benchmark_filename: str,
     report_label_prefix: str,
@@ -44,15 +47,17 @@ def _run_node_benchmark(
         dir=ARTIFACT_OUTPUT_ROOT_PATH,
     ) as temporary_directory_path:
         node_report_output_path = Path(temporary_directory_path) / "raw.json"
-        configured_item_sizes = benchmark_scenario_context.scale_parameters[
+        configured_item_sizes = benchmark_scenario_context.scale_parameter_mapping[
             "items"
         ]
         child_process_environment = {
             **os.environ,
             "ASTROPHOTO_BENCH_FILE": node_benchmark_filename,
             "ASTROPHOTO_BENCH_SIZES": json.dumps(configured_item_sizes),
-            "ASTROPHOTO_BENCH_RUNS": str(benchmark_scenario_context.runs),
-            "ASTROPHOTO_BENCH_WARMUP": str(benchmark_scenario_context.warmup),
+            "ASTROPHOTO_BENCH_RUNS": str(benchmark_scenario_context.formal_trial_count),
+            "ASTROPHOTO_BENCH_WARMUP": str(
+                benchmark_scenario_context.warmup_trial_count
+            ),
             "ASTROPHOTO_BENCH_OUTPUT": str(node_report_output_path),
         }
         subprocess.run(
@@ -76,7 +81,7 @@ def _run_node_benchmark(
         decoded_node_report = json.loads(
             node_report_output_path.read_text(encoding="utf8")
         )
-        benchmark_scenario_context.environment["node"] = decoded_node_report.get(
+        benchmark_scenario_context.environment_metadata_mapping["node"] = decoded_node_report.get(
             "environment",
             {},
         )
@@ -101,20 +106,20 @@ def _run_node_benchmark(
                 "failed": False,
                 "validation_passed": True,
             }
-            benchmark_scenario_context.rows.append(
+            benchmark_scenario_context.measurement_row_records.append(
                 {
                     result_field_name: result_field_value
                     for result_field_name, result_field_value in mapped_node_row.items()
                     if result_field_value is not None
                 }
             )
-        benchmark_scenario_context.checks.append(
+        benchmark_scenario_context.validation_check_descriptions.append(
             f"{report_label_prefix}: Node report parsed and schema/group assertions passed"
         )
 
 
 def run_equipment_node_benchmark(
-    benchmark_scenario_context: ScenarioContext,
+    benchmark_scenario_context: BenchmarkScenarioContext,
 ) -> None:
     """Run the frontend equipment-list Node benchmark."""
     _run_node_benchmark(
@@ -125,7 +130,7 @@ def run_equipment_node_benchmark(
 
 
 def run_assets_node_benchmark(
-    benchmark_scenario_context: ScenarioContext,
+    benchmark_scenario_context: BenchmarkScenarioContext,
 ) -> None:
     """Run the frontend asset-library Node benchmark."""
     _run_node_benchmark(
@@ -136,7 +141,7 @@ def run_assets_node_benchmark(
 
 
 def run_browser_workspace_benchmark(
-    benchmark_scenario_context: ScenarioContext,
+    benchmark_scenario_context: BenchmarkScenarioContext,
 ) -> None:
     """Run the Chromium workspace benchmark and collect browser report rows.
 
@@ -164,7 +169,7 @@ def run_browser_workspace_benchmark(
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
 
-        def log_message(self, _format, *_args):
+        def log_message(self, log_format_string, *log_format_arguments):
             """Suppress default HTTP server request logging."""
             return
 
@@ -179,10 +184,10 @@ def run_browser_workspace_benchmark(
     report_server_thread.start()
     child_process_environment = {
         **os.environ,
-        "VITE_ASTROPHOTO_BENCH_TREE_SIZES": benchmark_scenario_context.scale_parameters[
+        "VITE_ASTROPHOTO_BENCH_TREE_SIZES": benchmark_scenario_context.scale_parameter_mapping[
             "tree_sizes"
         ],
-        "VITE_ASTROPHOTO_BENCH_SIDEBAR_SIZES": benchmark_scenario_context.scale_parameters[
+        "VITE_ASTROPHOTO_BENCH_SIDEBAR_SIZES": benchmark_scenario_context.scale_parameter_mapping[
             "sidebar_sizes"
         ],
         "VITE_ASTROPHOTO_BENCH_REPORT_URL": f"http://127.0.0.1:{benchmark_report_server.server_port}/report",
@@ -223,66 +228,66 @@ def run_browser_workspace_benchmark(
         raise RuntimeError(
             f"Browser benchmark failed ({completed_browser_benchmark.returncode}): {completed_browser_benchmark.stdout[-2000:]}"
         )
-    benchmark_scenario_context.environment["browser"] = {
+    benchmark_scenario_context.environment_metadata_mapping["browser"] = {
         "engine": "chromium",
         "mode": "headless",
     }
-    benchmark_scenario_context.rows.extend(received_browser_rows)
-    benchmark_scenario_context.checks.append(
+    benchmark_scenario_context.measurement_row_records.extend(received_browser_rows)
+    benchmark_scenario_context.validation_check_descriptions.append(
         "browser-workspace: DOM virtualization, interaction readiness, long tasks and cleanup passed"
     )
 
 
 FRONTEND_BUSINESS_SCENARIOS = (
-    Scenario(
-        id="frontend.equipment_list",
-        layer="frontend",
-        business="equipment",
-        title="Frontend equipment response parsing and tree construction",
-        description="Node/Vitest benchmark of production JSON parsing, Schema validation and equipment tree construction.",
-        owner="tests/performance/frontend",
-        entry="src/frontend/tests/performance/equipment_list.bench.ts",
-        runner=run_equipment_node_benchmark,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="frontend.equipment_list",
+        scenario_layer_name="frontend",
+        business_domain_name="equipment",
+        scenario_display_title="Frontend equipment response parsing and tree construction",
+        scenario_description_text="Node/Vitest benchmark of production JSON parsing, Schema validation and equipment tree construction.",
+        scenario_owner_name="tests/performance/frontend",
+        scenario_entry_file_path="src/frontend/tests/performance/equipment_list.bench.ts",
+        scenario_runner_callback=run_equipment_node_benchmark,
+        scale_definitions_by_name={
             "smoke": {"items": [1, 10, 100]},
             "standard": {"items": [1, 10, 100, 1000]},
             "large": {"items": [1000, 10000]},
         },
-        modes=("benchmark",),
-        tags=("frontend", "parser", "equipment"),
+        supported_execution_modes=("benchmark",),
+        search_tag_names=("frontend", "parser", "equipment"),
     ),
-    Scenario(
-        id="frontend.asset_library",
-        layer="frontend",
-        business="asset_library",
-        title="Frontend asset response parsing and grouping",
-        description="Node/Vitest benchmark of production asset JSON parsing, Schema validation and organization grouping.",
-        owner="tests/performance/frontend",
-        entry="src/frontend/tests/performance/asset_library.bench.ts",
-        runner=run_assets_node_benchmark,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="frontend.asset_library",
+        scenario_layer_name="frontend",
+        business_domain_name="asset_library",
+        scenario_display_title="Frontend asset response parsing and grouping",
+        scenario_description_text="Node/Vitest benchmark of production asset JSON parsing, Schema validation and organization grouping.",
+        scenario_owner_name="tests/performance/frontend",
+        scenario_entry_file_path="src/frontend/tests/performance/asset_library.bench.ts",
+        scenario_runner_callback=run_assets_node_benchmark,
+        scale_definitions_by_name={
             "smoke": {"items": [10, 100]},
             "standard": {"items": [100, 1000]},
             "large": {"items": [1000, 10000]},
         },
-        modes=("benchmark",),
-        tags=("frontend", "parser", "assets"),
+        supported_execution_modes=("benchmark",),
+        search_tag_names=("frontend", "parser", "assets"),
     ),
-    Scenario(
-        id="frontend.browser_workspace",
-        layer="frontend",
-        business="workspace_ui",
-        title="Chromium workspace virtualization and interaction readiness",
-        description="Headless Chromium mount/readiness/scroll/search/remount for the real tree and equipment sidebar components.",
-        owner="tests/performance/frontend",
-        entry="src/frontend/tests/performance/browser_workspace.browser.bench.ts",
-        runner=run_browser_workspace_benchmark,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="frontend.browser_workspace",
+        scenario_layer_name="frontend",
+        business_domain_name="workspace_ui",
+        scenario_display_title="Chromium workspace virtualization and interaction readiness",
+        scenario_description_text="Headless Chromium mount/readiness/scroll/search/remount for the real tree and equipment sidebar components.",
+        scenario_owner_name="tests/performance/frontend",
+        scenario_entry_file_path="src/frontend/tests/performance/browser_workspace.browser.bench.ts",
+        scenario_runner_callback=run_browser_workspace_benchmark,
+        scale_definitions_by_name={
             "smoke": {"tree_sizes": "100,1000", "sidebar_sizes": "100"},
             "standard": {"tree_sizes": "100,1000,10000", "sidebar_sizes": "100,1000"},
             "large": {"tree_sizes": "1000,10000", "sidebar_sizes": "1000"},
         },
-        modes=("benchmark",),
-        tags=("frontend", "browser", "chromium", "render", "virtualization"),
+        supported_execution_modes=("benchmark",),
+        search_tag_names=("frontend", "browser", "chromium", "render", "virtualization"),
     ),
 )

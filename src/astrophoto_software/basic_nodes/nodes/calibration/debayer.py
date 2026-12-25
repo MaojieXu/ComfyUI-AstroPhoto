@@ -1,62 +1,121 @@
 """Demosaic a floating point Bayer mosaic without applying a display transform."""
 
-import numpy as np
+import numpy
 
-from astrophoto.nodes import Batch, Input, NodeContext, NodeDefinition, Output, Parameter, Preview, Select, load_i18n
+from astrophoto.nodes import (
+    BatchExecutionPolicy,
+    ChoiceSelectControl,
+    HostNodeDefinition,
+    NodeExecutionContext,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    load_localized_node_catalog,
+)
 
-from ...environment import require_finite
+from ...environment import validate_finite_pixels
 
-node_locale_catalog = load_i18n(__file__)
+node_locale_catalog = load_localized_node_catalog(__file__)
 
-IMAGE = Input.image("image", label=node_locale_catalog.inputs.image)
-RESULT = Output.image("result", label=node_locale_catalog.outputs.result)
-PATTERNS = ("RGGB", "BGGR", "GRBG", "GBRG")
-PATTERN = Parameter.choice(
+SOURCE_IMAGE_INPUT = NodeInputPort.create_image_input(
+    "image", port_display_label=node_locale_catalog.inputs.image
+)
+DEBAYER_RGB_OUTPUT = NodeOutputPort.create_image_output(
+    "result", port_display_label=node_locale_catalog.outputs.result
+)
+HEADER_PATTERN_OPTION = "header"
+BAYER_PATTERN_OPTIONS = ("RGGB", "BGGR", "GRBG", "GBRG")
+MINIMUM_BAYER_IMAGE_SIDE_PIXELS = 2
+MALVAR_FILTER_CONTEXT_ROWS = 2
+RGB_CHANNEL_COUNT = 3
+DEBAYER_TILE_HEIGHT_PIXELS = 256
+FITS_CHANNEL_AXIS_KEYWORD = "CTYPE3"
+RGB_CHANNEL_TYPE_VALUE = "RGB"
+BAYER_PATTERN_PARAMETER = NodeParameterDescriptor.create_choice_parameter(
     "pattern",
     localized_help_record=node_locale_catalog.parameters.pattern,
-    default="header",
-    options=("header", *PATTERNS),
+    default_parameter_value=HEADER_PATTERN_OPTION,
+    choice_option_values=(HEADER_PATTERN_OPTION, *BAYER_PATTERN_OPTIONS),
 )
 
 
-def execute(ctx: NodeContext) -> None:
-    pixels, header = ctx.env.load(ctx[IMAGE])
-    if pixels.ndim != 2 or min(pixels.shape) < 2:
+def run_debayer_node(node_execution_context: NodeExecutionContext) -> None:
+    """Demosaic a Bayer mosaic into an RGB working image using row tiles.
+
+    Args:
+        node_execution_context: Active node execution context with resolved inputs and outputs.
+
+    Raises:
+        ValueError: The image is not a two-dimensional Bayer mosaic, the selected pattern is unsupported, or pixels are non-finite.
+    """
+    source_image_pixels, source_fits_header = node_execution_context.software_environment_context.load_working_image(
+        node_execution_context[SOURCE_IMAGE_INPUT]
+    )
+    if (
+        source_image_pixels.ndim != 2
+        or min(source_image_pixels.shape) < MINIMUM_BAYER_IMAGE_SIDE_PIXELS
+    ):
         raise ValueError("Debayer requires a two-dimensional Bayer mosaic of at least 2 x 2 pixels")
-    stored = str(header.get("BAYERPAT", "")).strip().upper()
-    pattern = stored if ctx[PATTERN] == "header" else ctx[PATTERN]
-    if pattern not in PATTERNS:
+    stored_bayer_pattern = str(source_fits_header.get("BAYERPAT", "")).strip().upper()
+    requested_bayer_pattern = node_execution_context[BAYER_PATTERN_PARAMETER]
+    effective_bayer_pattern = (
+        stored_bayer_pattern if requested_bayer_pattern == HEADER_PATTERN_OPTION else requested_bayer_pattern
+    )
+    if effective_bayer_pattern not in BAYER_PATTERN_OPTIONS:
         raise ValueError("Select the Bayer pattern of the first stored pixel")
-    require_finite(pixels)
+    validate_finite_pixels(source_image_pixels)
     from colour_demosaicing import demosaicing_CFA_Bayer_Malvar2004
 
     # The 5x5 filters need two context rows. Even offsets retain the CFA phase.
-    height, width = pixels.shape
-    rgb = np.empty((3, height, width), dtype=np.float32)
-    for start in range(0, height, 256):
-        ctx.checkpoint()
-        stop = min(start + 256, height)
-        top = max(start - 2, 0)
-        tile = demosaicing_CFA_Bayer_Malvar2004(pixels[top : stop + 2], pattern)
-        rgb[:, start:stop] = np.moveaxis(tile[start - top : stop - top], -1, 0)
-    for key in ("BAYERPAT", "XBAYROFF", "YBAYROFF"):
-        header.pop(key, None)
-    header["CTYPE3"] = "RGB"
-    ctx.env.save(rgb, header, ctx.output_path(RESULT))
+    image_height_pixels, image_width_pixels = source_image_pixels.shape
+    debayered_rgb_image = numpy.empty(
+        (RGB_CHANNEL_COUNT, image_height_pixels, image_width_pixels),
+        dtype=numpy.float32,
+    )
+    for tile_start_row in range(0, image_height_pixels, DEBAYER_TILE_HEIGHT_PIXELS):
+        node_execution_context.execution_checkpoint_callback()
+        tile_stop_row = min(tile_start_row + DEBAYER_TILE_HEIGHT_PIXELS, image_height_pixels)
+        tile_top_row = max(tile_start_row - MALVAR_FILTER_CONTEXT_ROWS, 0)
+        demosaiced_rgb_tile = demosaicing_CFA_Bayer_Malvar2004(
+            source_image_pixels[
+                tile_top_row : tile_stop_row + MALVAR_FILTER_CONTEXT_ROWS
+            ],
+            effective_bayer_pattern,
+        )
+        debayered_rgb_image[:, tile_start_row:tile_stop_row] = numpy.moveaxis(
+            demosaiced_rgb_tile[
+                tile_start_row - tile_top_row : tile_stop_row - tile_top_row
+            ],
+            -1,
+            0,
+        )
+    for header_keyword_name in ("BAYERPAT", "XBAYROFF", "YBAYROFF"):
+        source_fits_header.pop(header_keyword_name, None)
+    source_fits_header[FITS_CHANNEL_AXIS_KEYWORD] = RGB_CHANNEL_TYPE_VALUE
+    node_execution_context.software_environment_context.save_float32_result(
+        debayered_rgb_image,
+        source_fits_header,
+        node_execution_context.get_output_path(DEBAYER_RGB_OUTPUT),
+    )
 
 
-NODE = NodeDefinition(
-    node_id="AstroPhotoDebayer",
-    title=node_locale_catalog.title,
-    category=node_locale_catalog.category,
-    description=node_locale_catalog.description,
-    inputs=(IMAGE,),
-    outputs=(RESULT,),
-    parameters=(PATTERN,),
-    components=(
-        Select(PATTERN),
-        Preview(IMAGE, RESULT, default=RESULT),
+DEBAYER_NODE_DEFINITION = HostNodeDefinition(
+    node_type_identifier="AstroPhotoDebayer",
+    display_title_text=node_locale_catalog.title,
+    category_label_text=node_locale_catalog.category,
+    display_description_text=node_locale_catalog.description,
+    declared_input_ports=(SOURCE_IMAGE_INPUT,),
+    declared_output_ports=(DEBAYER_RGB_OUTPUT,),
+    declared_parameter_descriptors=(BAYER_PATTERN_PARAMETER,),
+    declared_component_descriptors=(
+        ChoiceSelectControl(BAYER_PATTERN_PARAMETER),
+        NodePreviewComponent(
+            SOURCE_IMAGE_INPUT,
+            DEBAYER_RGB_OUTPUT,
+            default_preview_port=DEBAYER_RGB_OUTPUT,
+        ),
     ),
-    execution=Batch(IMAGE),
-    backend=execute,
+    batch_execution_policy=BatchExecutionPolicy(SOURCE_IMAGE_INPUT),
+    execution_backend_callback=run_debayer_node,
 )

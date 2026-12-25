@@ -24,7 +24,7 @@ from ...database.repositories.media_operations import (
 )
 from ...domain.assets import AssetMediaType
 from ...domain.operations import OperationCallerScope
-from ...schemas.assets import AssetDeletionImpact, DeleteInput, DeleteReceipt
+from ...schemas.assets import AssetDeletionImpactRecord, AssetDeletionInput, AssetDeletionReceiptRecord
 from ...storage.media import MediaFileIdentity, StagedAssetRemovalRecord
 from ...storage.media import deletions as media_deletion_storage
 from .manifest import _build_asset_deletion_scope, _read_asset_deletion_state
@@ -44,7 +44,7 @@ from .runtime import MediaLibraryService
 
 def read_asset_deletion_impact(
     media_runtime_service: MediaLibraryService, media_asset_id: int, *, operation_caller_scope: OperationCallerScope = "workbench"
-) -> AssetDeletionImpact:
+) -> AssetDeletionImpactRecord:
     """Preview deletion blockers and issue confirmation for the current asset snapshot.
 
     Args:
@@ -68,27 +68,27 @@ def read_asset_deletion_impact(
         if is_deletion_allowed
         else MISSING
     )
-    return AssetDeletionImpact(
-        asset_id=asset_deletion_state.media_asset_id,
-        row_version=asset_deletion_state.asset_row_version,
-        allowed=is_deletion_allowed,
+    return AssetDeletionImpactRecord(
+        asset_record_identifier=asset_deletion_state.media_asset_id,
+        asset_row_version=asset_deletion_state.asset_row_version,
+        is_deletion_allowed=is_deletion_allowed,
         managed_file_count=asset_deletion_state.asset_file_count,
-        estimated_bytes=asset_deletion_state.estimated_asset_bytes,
-        blockers=list(asset_deletion_state.asset_manifest_blockers),
-        affected_results=list(asset_deletion_state.affected_result_ids),
-        references=list(asset_deletion_state.referenced_result_records),
+        estimated_release_bytes=asset_deletion_state.estimated_asset_bytes,
+        deletion_blocker_reasons=list(asset_deletion_state.asset_manifest_blockers),
+        affected_result_identifiers=list(asset_deletion_state.affected_result_ids),
+        asset_reference_records=list(asset_deletion_state.referenced_result_records),
         missing_file_ids=list(asset_deletion_state.missing_file_ids),
-        confirmation=operation_confirmation_token,
+        deletion_confirmation_token=operation_confirmation_token,
     )
 
 
 def delete_managed_asset(
     media_runtime_service: MediaLibraryService,
     media_asset_id: int,
-    operation_request_payload: DeleteInput,
+    operation_request_payload: AssetDeletionInput,
     *,
     operation_caller_scope: OperationCallerScope = "workbench",
-) -> DeleteReceipt:
+) -> AssetDeletionReceiptRecord:
     """Queue or replay one confirmed deletion of a managed asset.
 
     Args:
@@ -106,28 +106,37 @@ def delete_managed_asset(
     operation_request_digest = _compute_request_digest(
         {
             "asset_id": media_asset_id,
-            "expected_version": operation_request_payload.expected_version,
-            "confirmation": hashlib.sha256(operation_request_payload.confirmation.encode("utf-8")).hexdigest(),
+            "expected_version": operation_request_payload.expected_asset_version,
+            "confirmation": hashlib.sha256(
+                operation_request_payload.deletion_confirmation_token.encode("utf-8")
+            ).hexdigest(),
         }
     )
     with media_runtime_service.database_transaction_manager.open_read_session() as database_access_session:
         existing_operation_record = find_media_operation(
-            database_access_session, "delete", operation_caller_scope, operation_request_payload.idempotency_key
+            database_access_session, "delete", operation_caller_scope, operation_request_payload.operation_idempotency_key
         )
         if existing_operation_record is not None:
             if existing_operation_record.media_operation_request_digest != operation_request_digest:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "idempotency_key_conflict"}
+                )
             if not _is_queue_unavailable(existing_operation_record):
                 return _build_asset_delete_receipt(existing_operation_record)
 
     should_schedule_operation = False
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         existing_operation_record = find_media_operation(
-            database_write_transaction.database_write_session, "delete", operation_caller_scope, operation_request_payload.idempotency_key
+            database_write_transaction.database_write_session,
+            "delete",
+            operation_caller_scope,
+            operation_request_payload.operation_idempotency_key,
         )
         if existing_operation_record is not None:
             if existing_operation_record.media_operation_request_digest != operation_request_digest:
-                raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "idempotency_key_conflict"})
+                raise AstroPhotoError(
+                    ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "idempotency_key_conflict"}
+                )
             media_operation_id = existing_operation_record.media_operation_id
             if _is_queue_unavailable(existing_operation_record):
                 update_media_operation(
@@ -140,7 +149,7 @@ def delete_managed_asset(
             media_asset_record = get_asset_record(database_write_transaction.database_write_session, media_asset_id)
             if media_asset_record is None:
                 raise AstroPhotoError(ApplicationErrorCode.RESOURCE_NOT_FOUND)
-            if media_asset_record.asset_row_version != operation_request_payload.expected_version:
+            if media_asset_record.asset_row_version != operation_request_payload.expected_asset_version:
                 raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT)
             asset_deletion_state = _read_asset_deletion_state(
                 media_runtime_service, database_write_transaction.database_write_session, media_asset_record
@@ -148,11 +157,16 @@ def delete_managed_asset(
             if asset_deletion_state.asset_manifest_blockers:
                 raise AstroPhotoError(
                     ApplicationErrorCode.REVISION_CONFLICT,
-                    details={"reason": "asset_delete_blocked", "blockers": list(asset_deletion_state.asset_manifest_blockers)},
+                    public_error_details={
+                        "reason": "asset_delete_blocked",
+                        "blockers": list(asset_deletion_state.asset_manifest_blockers),
+                    },
                 )
             deletion_confirmation_scope = (operation_caller_scope, *_build_asset_deletion_scope(asset_deletion_state))
             media_runtime_service.asset_record_service.asset_token_manager.verify_confirmation_token(
-                "asset_delete", deletion_confirmation_scope, operation_request_payload.confirmation
+                "asset_delete",
+                deletion_confirmation_scope,
+                operation_request_payload.deletion_confirmation_token,
             )
             asset_directory_key = (
                 media_runtime_service.managed_media_paths.resolve_asset_directory(
@@ -201,7 +215,7 @@ def delete_managed_asset(
                 MediaOperationInput(
                     media_operation_kind="delete",
                     media_operation_caller_scope=operation_caller_scope,
-                    media_operation_idempotency_key=operation_request_payload.idempotency_key,
+                    media_operation_idempotency_key=operation_request_payload.operation_idempotency_key,
                     media_operation_request_digest=operation_request_digest,
                     target_asset_id=media_asset_record.media_asset_id,
                     total_item_count=asset_deletion_state.asset_file_count,
@@ -230,7 +244,7 @@ def delete_managed_asset(
                     media_runtime_service,
                     media_operation_id,
                     media_asset_id,
-                    operation_request_payload.expected_version,
+                    operation_request_payload.expected_asset_version,
                     operation_caller_scope,
                     operation_control_handle,
                 ),
@@ -244,7 +258,7 @@ def delete_managed_asset(
         return _build_asset_delete_receipt(media_operation_record)
 
 
-def _build_asset_delete_receipt(media_operation_record: MediaOperationRecord) -> DeleteReceipt:
+def _build_asset_delete_receipt(media_operation_record: MediaOperationRecord) -> AssetDeletionReceiptRecord:
     """Project a deletion receipt from persisted operation progress.
 
     Args:
@@ -255,13 +269,14 @@ def _build_asset_delete_receipt(media_operation_record: MediaOperationRecord) ->
     """
     operation_result_payload = media_operation_record.media_operation_receipt or {}
     released_byte_count = operation_result_payload.get("released_bytes")
-    return DeleteReceipt(
-        operation_id=media_operation_record.media_operation_id,
-        id=media_operation_record.target_asset_id or int(operation_result_payload.get("id", 0)),
-        deleted=bool(operation_result_payload.get("deleted", False)),
+    return AssetDeletionReceiptRecord(
+        media_operation_identifier=media_operation_record.media_operation_id,
+        asset_record_identifier=media_operation_record.target_asset_id or int(operation_result_payload.get("id", 0)),
+        is_asset_deleted=bool(operation_result_payload.get("deleted", False)),
         managed_file_count=int(operation_result_payload.get("managed_file_count", 0)),
-        cleanup_pending=media_operation_record.is_cleanup_pending or bool(operation_result_payload.get("cleanup_pending", False)),
-        released_bytes=int(released_byte_count)
+        is_cleanup_pending=media_operation_record.is_cleanup_pending
+        or bool(operation_result_payload.get("cleanup_pending", False)),
+        released_storage_bytes=int(released_byte_count)
         if isinstance(released_byte_count, int) and not isinstance(released_byte_count, bool)
         else MISSING,
     )
@@ -318,14 +333,19 @@ def _run_asset_delete(
                 if asset_deletion_state.asset_manifest_blockers:
                     raise AstroPhotoError(
                         ApplicationErrorCode.REVISION_CONFLICT,
-                        details={"reason": "asset_delete_blocked", "blockers": list(asset_deletion_state.asset_manifest_blockers)},
+                        public_error_details={
+                            "reason": "asset_delete_blocked",
+                            "blockers": list(asset_deletion_state.asset_manifest_blockers),
+                        },
                     )
                 media_asset_name, asset_media_type = media_asset_record.media_asset_name, media_asset_record.asset_media_type
                 confirmed_scope_digest = (media_operation_record.media_operation_receipt or {}).get("confirmed_scope")
                 if confirmed_scope_digest != _compute_request_digest(
                     {"scope": (operation_caller_scope, *_build_asset_deletion_scope(asset_deletion_state))}
                 ):
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "delete_plan_changed"})
+                    raise AstroPhotoError(
+                        ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "delete_plan_changed"}
+                    )
                 expected_file_identity_mapping = dict(asset_deletion_state.actual_file_entry_pairs)
                 media_operation_items = list(_list_all_operation_items(media_runtime_service, database_access_session, media_operation_id))
                 operation_item_index_lookup = {
@@ -390,7 +410,10 @@ def _run_asset_delete(
                 if state_after_move.asset_manifest_blockers:
                     raise AstroPhotoError(
                         ApplicationErrorCode.REVISION_CONFLICT,
-                        details={"reason": "asset_delete_blocked", "blockers": list(state_after_move.asset_manifest_blockers)},
+                        public_error_details={
+                            "reason": "asset_delete_blocked",
+                            "blockers": list(state_after_move.asset_manifest_blockers),
+                        },
                     )
                 planned_result_ids = tuple(
                     int(stored_field_value)
@@ -400,7 +423,9 @@ def _run_asset_delete(
                     state_after_move.affected_result_ids != planned_result_ids
                     or state_after_move.referenced_result_records != asset_deletion_state.referenced_result_records
                 ):
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "asset_references_changed"})
+                    raise AstroPhotoError(
+                        ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "asset_references_changed"}
+                    )
                 current_file_rows = list(
                     database_write_transaction.database_write_session.scalars(
                         select(ManagedFileRecord)
@@ -419,12 +444,17 @@ def _run_asset_delete(
                     for asset_file_state in asset_deletion_state.asset_file_states
                     if asset_file_state.media_file_identity is not None
                 }:
-                    raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "managed_file_records_changed"})
+                    raise AstroPhotoError(
+                        ApplicationErrorCode.REVISION_CONFLICT,
+                        public_error_details={"reason": "managed_file_records_changed"},
+                    )
                 mark_source_deleted(database_write_transaction.database_write_session, media_asset_id)
                 for managed_file_record in current_file_rows:
                     operation_item_index = operation_item_index_lookup.get(managed_file_record.managed_file_id)
                     if operation_item_index is None:
-                        raise AstroPhotoError(ApplicationErrorCode.REVISION_CONFLICT, details={"reason": "delete_plan_changed"})
+                        raise AstroPhotoError(
+                            ApplicationErrorCode.REVISION_CONFLICT, public_error_details={"reason": "delete_plan_changed"}
+                        )
                     update_media_operation_item(
                         database_write_transaction.database_write_session, media_operation_id, operation_item_index, {"stage": "committed"}
                     )
@@ -468,13 +498,13 @@ def _run_asset_delete(
         if (
             staged_media_record is not None
             and not is_database_transaction_committed
-            and caught_operation_failure.code != ApplicationErrorCode.WRITE_UNCONFIRMED
+            and caught_operation_failure.application_error_code != ApplicationErrorCode.WRITE_UNCONFIRMED
         ):
             try:
                 media_deletion_storage.restore_asset_removal(media_runtime_service.managed_media_paths, staged_media_record)
             except Exception:
                 _mark_cleanup_pending(media_runtime_service, media_operation_id)
-        if caught_operation_failure.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+        if caught_operation_failure.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED:
             _update_operation_state(
                 media_runtime_service, media_operation_id, media_operation_status="unconfirmed", media_operation_phase="committing"
             )
@@ -487,9 +517,9 @@ def _run_asset_delete(
                 media_operation_status="failed",
                 operation_result_payload=None,
                 operation_error_payload={
-                    "code": caught_operation_failure.code.value,
+                    "code": caught_operation_failure.application_error_code.value,
                     "stage": "delete",
-                    "reason_code": str((caught_operation_failure.details or {}).get("reason", "delete_failed")),
+                    "reason_code": str((caught_operation_failure.public_error_details or {}).get("reason", "delete_failed")),
                     "request_id": None,
                 },
             )

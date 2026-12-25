@@ -5,7 +5,7 @@ import json
 from tests.support.probe import ProbeRecordOutput
 
 from astrophoto.mcp.discovery import PublicOperationDefinition
-from astrophoto.schemas.schema_models import Empty
+from astrophoto.schemas.schema_models import EmptyInputModel
 
 
 async def fetch_category_definitions(
@@ -71,7 +71,7 @@ def build_sample_operation(
         public_operation_name=public_operation_name,
         operation_category_name=operation_category_name,
         operation_description_text=f"Run {public_operation_name}",
-        operation_input_model=Empty,
+        operation_input_model=EmptyInputModel,
         operation_output_model=ProbeRecordOutput,
         operation_execution_callback=operation_execution_callback
         if operation_execution_callback is not None

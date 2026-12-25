@@ -3,7 +3,7 @@
 import re
 from collections.abc import Mapping
 
-from pydantic import BaseModel, ValidationError
+from pydantic import AliasChoices, AliasPath, BaseModel, ValidationError
 
 from ..i18n import translate_public_message
 from .catalog import ApplicationErrorCategory, ApplicationErrorCode
@@ -14,16 +14,44 @@ _DIAGNOSTIC_LABEL_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _MAX_PUBLIC_SESSION_CANDIDATE_COUNT = 10
 
 
+def _collect_declared_public_field_names(validation_input_model: type[BaseModel]) -> frozenset[str]:
+    """Return Python field names and declared input aliases for one validation model.
+
+    Args:
+        validation_input_model: Input model whose public names may appear in validation errors.
+
+    Returns:
+        Declared Python field names plus simple validation aliases and alias-path roots.
+    """
+    declared_public_field_names = set(validation_input_model.model_fields)
+    for model_field_definition in validation_input_model.model_fields.values():
+        if isinstance(model_field_definition.alias, str):
+            declared_public_field_names.add(model_field_definition.alias)
+        field_validation_alias = model_field_definition.validation_alias
+        validation_alias_options = (
+            field_validation_alias.choices if isinstance(field_validation_alias, AliasChoices) else (field_validation_alias,)
+        )
+        for validation_alias_option in validation_alias_options:
+            if isinstance(validation_alias_option, str):
+                declared_public_field_names.add(validation_alias_option)
+            elif isinstance(validation_alias_option, AliasPath) and validation_alias_option.path:
+                alias_path_root = validation_alias_option.path[0]
+                if isinstance(alias_path_root, str):
+                    declared_public_field_names.add(alias_path_root)
+    return frozenset(declared_public_field_names)
+
+
 def build_validation_failure(
     validation_input_model: type[BaseModel], application_input_error: ValidationError, *, validation_field_location: str | None = None
 ) -> AstroPhotoError:
-    """Retain declared field names only. Never copy Pydantic's message, input or arbitrary context.
+    """Retain declared public field names only. Never copy Pydantic's message, input or arbitrary context.
 
     Args:
-        validation_input_model: Input model whose declared field names may be exposed.
+        validation_input_model: Input model whose declared field names and input aliases may be exposed.
         application_input_error: Validation failure whose first issue supplies the safe reason code.
         validation_field_location: Optional public location label for the failed input value.
     """
+    declared_public_field_names = _collect_declared_public_field_names(validation_input_model)
     first_validation_issue = application_input_error.errors(include_input=False, include_url=False)[0]
     validation_reason_code = first_validation_issue["type"]
     public_error_details: dict[str, object] = {"validation_type": validation_reason_code}
@@ -31,7 +59,7 @@ def build_validation_failure(
         public_error_details["location"] = validation_field_location
     if first_validation_issue["loc"]:
         error_field_name = first_validation_issue["loc"][0]
-        if isinstance(error_field_name, str) and error_field_name in validation_input_model.model_fields:
+        if isinstance(error_field_name, str) and error_field_name in declared_public_field_names:
             public_error_details["field"] = error_field_name
     else:
         related_field_names = first_validation_issue.get("ctx", {}).get("related_fields")
@@ -39,15 +67,15 @@ def build_validation_failure(
             isinstance(related_field_names, tuple)
             and len(related_field_names) == 2
             and all(
-                isinstance(related_field_name, str) and related_field_name in validation_input_model.model_fields
+                isinstance(related_field_name, str) and related_field_name in declared_public_field_names
                 for related_field_name in related_field_names
             )
         ):
             public_error_details["related_fields"] = related_field_names
     return AstroPhotoError(
         ApplicationErrorCode.INVALID_REQUEST,
-        details=public_error_details,
-        diagnostic=OperationFailureEvidence("validate_input", validation_reason_code),
+        public_error_details=public_error_details,
+        failure_diagnostic_evidence=OperationFailureEvidence("validate_input", validation_reason_code),
     )
 
 
@@ -96,9 +124,10 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
         application_input_error: Application failure whose code and details determine allowed output.
         public_field_names: Field names approved by the public request contract.
     """
-    public_error_details = application_input_error.details or {}
+    public_error_details = application_input_error.public_error_details or {}
+    application_error_code = application_input_error.application_error_code
     error_detail_reason = public_error_details.get("reason")
-    if application_input_error.code == ApplicationErrorCode.ASSET_FILE_UNAVAILABLE and error_detail_reason in (
+    if application_error_code == ApplicationErrorCode.ASSET_FILE_UNAVAILABLE and error_detail_reason in (
         "missing",
         "unavailable",
         "changed",
@@ -107,20 +136,20 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
         if type(unavailable_file_id) is int and unavailable_file_id > 0:
             return {"reason": error_detail_reason, "file_id": unavailable_file_id}
     if (
-        application_input_error.code == ApplicationErrorCode.EQUIPMENT_CONFLICT
+        application_error_code == ApplicationErrorCode.EQUIPMENT_CONFLICT
         and isinstance(error_detail_reason, str)
         and error_detail_reason in _EQUIPMENT_CONFLICT_REASONS
     ):
         return {"reason": error_detail_reason}
-    if application_input_error.code == ApplicationErrorCode.REVISION_CONFLICT and error_detail_reason in (
+    if application_error_code == ApplicationErrorCode.REVISION_CONFLICT and error_detail_reason in (
         "save_as_required",
         "import_settings_changed",
     ):
         return {"reason": error_detail_reason}
-    if application_input_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED:
+    if application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED:
         return _project_write_lookup_reference(public_error_details)
     validation_field_errors = public_error_details.get("fields")
-    if application_input_error.code.public_error_category == ApplicationErrorCategory.VALIDATION and isinstance(
+    if application_error_code.public_error_category == ApplicationErrorCategory.VALIDATION and isinstance(
         validation_field_errors, Mapping
     ):
         validation_errors_by_field = {
@@ -132,7 +161,7 @@ def _select_public_details(application_input_error: AstroPhotoError, public_fiel
         }
         if validation_errors_by_field:
             return {"fields": validation_errors_by_field}
-    if application_input_error.code == ApplicationErrorCode.INVALID_REQUEST:
+    if application_error_code == ApplicationErrorCode.INVALID_REQUEST:
         filtered_public_details: dict[str, object] = {}
         if error_detail_reason == "ambiguous_session" and isinstance(
             observing_session_candidates := public_error_details.get("candidates"), list
@@ -182,19 +211,21 @@ def build_public_error(
         Protocol-safe payload with stable identifiers and localized message text.
     """
     public_error_response: dict[str, object] = {
-        "code": application_input_error.code.value,
-        "message": translate_public_message(f"errors.{application_input_error.code.value}", public_message_locale),
+        "code": application_input_error.application_error_code.value,
+        "message": translate_public_message(
+            f"errors.{application_input_error.application_error_code.value}", public_message_locale
+        ),
     }
     if public_error_details := _select_public_details(application_input_error, public_field_names):
         public_error_response["details"] = public_error_details
-    if operation_failure_evidence := application_input_error.diagnostic:
-        if failure_stage_label := filter_diagnostic_label(operation_failure_evidence.stage):
+    if operation_failure_evidence := application_input_error.failure_diagnostic_evidence:
+        if failure_stage_label := filter_diagnostic_label(operation_failure_evidence.failure_observation_stage):
             public_error_response["stage"] = failure_stage_label
-        if diagnostic_reason_code := filter_diagnostic_label(operation_failure_evidence.reason_code):
+        if diagnostic_reason_code := filter_diagnostic_label(operation_failure_evidence.failure_reason_code):
             public_error_response["reason_code"] = diagnostic_reason_code
         if (
-            application_input_error.code == ApplicationErrorCode.WRITE_UNCONFIRMED
-            and operation_failure_evidence.reason_code == "receipt_invalid"
+            application_input_error.application_error_code == ApplicationErrorCode.WRITE_UNCONFIRMED
+            and operation_failure_evidence.failure_reason_code == "receipt_invalid"
         ):
             public_error_response["message"] = translate_public_message("errors.WRITE_UNCONFIRMED_RECEIPT_INVALID", public_message_locale)
     return public_error_response

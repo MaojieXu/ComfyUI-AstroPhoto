@@ -4,7 +4,7 @@ from sqlalchemy import ColumnElement, Select, func, or_, tuple_
 from sqlalchemy.orm import Session
 
 from ....domain.equipment import EquipmentSortField, ProfileStatusKind
-from ....schemas.schema_models import SortDirection
+from ....schemas.schema_models import SortDirectionValue
 from ...models import EquipmentProfileRecord, EquipmentSetupRecord
 from ..pagination import RepositoryPageResult
 
@@ -37,7 +37,7 @@ def load_profile_page[T: (EquipmentProfileRecord, EquipmentSetupRecord)](
     *,
     profile_status_filter: ProfileStatusKind | None,
     profile_sort_field: EquipmentSortField,
-    profile_sort_direction: SortDirection,
+    profile_sort_direction: SortDirectionValue,
     after_page_cursor: EquipmentPageCursor | None,
     requested_page_item_count: int,
 ) -> RepositoryPageResult[T, EquipmentPageCursor]:

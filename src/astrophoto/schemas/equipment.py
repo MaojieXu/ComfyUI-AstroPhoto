@@ -2,97 +2,126 @@
 
 from typing import Literal, Self
 
-from pydantic import MISSING, model_validator
+from pydantic import MISSING, Field, model_validator
 from pydantic_core import PydanticCustomError
 
 from ..domain.equipment import EquipmentTypeKind, ProfileStatusKind
-from .schema_models import InputModel, OutputModel
-from .equipment_common import ListInput, NamedProfile, Notes, Page, ProductName, ProfileDetails, ProfileName, ProfileSummary, RowVersion
+from .equipment_common import (
+    CursorPageResponse,
+    EquipmentListQueryInput,
+    EquipmentNotesValue,
+    EquipmentProductNameValue,
+    EquipmentProfileDetailsRecord,
+    EquipmentProfileNameValue,
+    NamedProfileReference,
+    RecordRowVersionValue,
+    StoredProfileSummaryRecord,
+)
+from .schema_models import ProtocolInputModel, ProtocolOutputModel
 
-CfaPattern = Literal["Mono", "RGGB", "BGGR", "GRBG", "GBRG", "X-Trans", "other"]
+type ColorFilterArrayPatternValue = Literal["Mono", "RGGB", "BGGR", "GRBG", "GBRG", "X-Trans", "other"]
 
 
-class EquipmentListInput(ListInput):
+class EquipmentListInput(EquipmentListQueryInput):
     """List equipment profiles with an optional equipment-type filter."""
 
-    type: EquipmentTypeKind | MISSING = MISSING
+    equipment_type_filter: EquipmentTypeKind | MISSING = Field(default=MISSING, alias="type")
 
 
-class SpecificationsInput(InputModel):
+class CameraSpecificationsInput(ProtocolInputModel):
     """Accept optional camera sensor specifications."""
 
-    cfa_pattern: CfaPattern | MISSING = MISSING
+    color_filter_array_pattern: ColorFilterArrayPatternValue | MISSING = Field(
+        default=MISSING,
+        alias="cfa_pattern",
+    )
 
 
-class EquipmentSpecificationsPatch(InputModel):
+class EquipmentSpecificationsPatch(ProtocolInputModel):
     """Accept an explicit equipment-specification update."""
 
-    cfa_pattern: CfaPattern | None | MISSING = MISSING
+    color_filter_array_pattern: ColorFilterArrayPatternValue | None | MISSING = Field(
+        default=MISSING,
+        alias="cfa_pattern",
+    )
 
 
-class EquipmentSpecifications(OutputModel):
+class EquipmentSpecificationsRecord(ProtocolOutputModel):
     """Expose known camera sensor specifications."""
 
-    cfa_pattern: CfaPattern | MISSING = MISSING
+    color_filter_array_pattern: ColorFilterArrayPatternValue | MISSING = Field(
+        default=MISSING,
+        alias="cfa_pattern",
+    )
 
 
-class EquipmentCreate(InputModel):
+class EquipmentProfileCreateInput(ProtocolInputModel):
     """Validate a new equipment profile request."""
 
-    equipment_type: EquipmentTypeKind
-    name: ProfileName
-    product_name: ProductName
-    notes: Notes = None
-    specifications: SpecificationsInput | MISSING = MISSING
+    equipment_type_kind: EquipmentTypeKind = Field(alias="equipment_type")
+    profile_display_name: EquipmentProfileNameValue = Field(alias="name")
+    product_name_text: EquipmentProductNameValue = Field(alias="product_name")
+    profile_notes_text: EquipmentNotesValue = Field(default=None, alias="notes")
+    camera_specifications_input: CameraSpecificationsInput | MISSING = Field(
+        default=MISSING,
+        alias="specifications",
+    )
 
     @model_validator(mode="after")
     def validate_equipment_specifications(self) -> Self:
         """Reject specifications on non-camera equipment."""
-        if self.equipment_type != "camera" and self.specifications is not MISSING:
+        if self.equipment_type_kind != "camera" and self.camera_specifications_input is not MISSING:
             raise PydanticCustomError(
                 "camera_only", "Only cameras accept specifications", {"related_fields": ("equipment_type", "specifications")}
             )
         return self
 
 
-class EquipmentPatch(InputModel):
+class EquipmentProfilePatchInput(ProtocolInputModel):
     """Validate an equipment profile patch with revision protection."""
 
-    expected_version: RowVersion
-    equipment_type: EquipmentTypeKind | MISSING = MISSING
-    name: ProfileName | MISSING = MISSING
-    product_name: ProductName | MISSING = MISSING
-    notes: Notes | MISSING = MISSING
-    status: ProfileStatusKind | MISSING = MISSING
-    specifications: EquipmentSpecificationsPatch | MISSING = MISSING
+    expected_profile_version: RecordRowVersionValue = Field(alias="expected_version")
+    equipment_type_kind: EquipmentTypeKind | MISSING = Field(default=MISSING, alias="equipment_type")
+    profile_display_name: EquipmentProfileNameValue | MISSING = Field(default=MISSING, alias="name")
+    product_name_text: EquipmentProductNameValue | MISSING = Field(default=MISSING, alias="product_name")
+    profile_notes_text: EquipmentNotesValue | MISSING = Field(default=MISSING, alias="notes")
+    profile_status_kind: ProfileStatusKind | MISSING = Field(default=MISSING, alias="status")
+    camera_specifications_patch: EquipmentSpecificationsPatch | MISSING = Field(
+        default=MISSING,
+        alias="specifications",
+    )
 
     @model_validator(mode="after")
     def validate_equipment_change(self) -> Self:
         """Reject patches that contain no declared business change."""
         # Only declared business fields count, even when MCP adds a target ID.
         declared_business_change_fields = self.model_fields_set.intersection(
-            EquipmentPatch.model_fields
-        ) - {"expected_version"}
-        if self.specifications is not MISSING and self.specifications.cfa_pattern is MISSING:
-            declared_business_change_fields.discard("specifications")
+            EquipmentProfilePatchInput.model_fields
+        ) - {"expected_profile_version"}
+        if (
+            self.camera_specifications_patch is not MISSING
+            and self.camera_specifications_patch.color_filter_array_pattern is MISSING
+        ):
+            declared_business_change_fields.discard("camera_specifications_patch")
         if not declared_business_change_fields:
             raise PydanticCustomError("empty_patch", "Provide an equipment change")
         return self
 
 
-class EquipmentSummary(ProfileSummary):
+class EquipmentProfileSummaryRecord(StoredProfileSummaryRecord):
     """Summarize one equipment profile."""
 
-    equipment_type: EquipmentTypeKind
-    product_name: ProductName
+    equipment_type_kind: EquipmentTypeKind = Field(alias="equipment_type")
+    product_name_text: EquipmentProductNameValue = Field(alias="product_name")
 
 
-class EquipmentDetail(EquipmentSummary, ProfileDetails):
+class EquipmentProfileDetailRecord(EquipmentProfileSummaryRecord, EquipmentProfileDetailsRecord):
     """Expose full equipment details and usage relationships."""
 
-    specifications: EquipmentSpecifications
-    type_change_allowed: bool
-    usage_summary: list[NamedProfile]
+    equipment_specifications_record: EquipmentSpecificationsRecord = Field(alias="specifications")
+    is_equipment_type_change_allowed: bool = Field(alias="type_change_allowed")
+    equipment_usage_references: list[NamedProfileReference] = Field(alias="usage_summary")
 
 
-EquipmentPage = Page[EquipmentSummary]
+class EquipmentPageResponse(CursorPageResponse[EquipmentProfileSummaryRecord]):
+    """Return one cursor-paginated page of equipment profile summaries."""

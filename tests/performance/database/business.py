@@ -10,9 +10,16 @@ from pathlib import Path
 from threading import Event, Thread
 
 from sqlalchemy import func, select, text
-from tests.performance.support.equipment import build_scenarios, seed_equipment, validate_page
+from tests.performance.support.equipment import (
+    build_equipment_query_scenarios,
+    create_benchmark_equipment_profiles,
+    validate_equipment_page,
+)
 from tests.performance.support.postgres import BenchmarkDatabaseManager
-from tests.performance.support.scenario import Scenario, ScenarioContext
+from tests.performance.support.scenario import (
+    BenchmarkScenarioContext,
+    BenchmarkScenarioDefinition,
+)
 
 from astrophoto.core.config import RuntimeDatabaseSettings
 from astrophoto.core.errors.catalog import ApplicationErrorCode
@@ -30,14 +37,21 @@ from astrophoto.database.models import (
 )
 from astrophoto.domain.equipment import normalize_search_name_key
 from astrophoto.schemas.assets import (
-    AssetQuery,
-    AssetStatisticsQuery,
-    FileQuery,
-    SourceQuery,
+    AssetFilePageQueryInput,
+    AssetPageQueryInput,
+    AssetSourcePageQueryInput,
+    AssetStatisticsQueryInput,
 )
-from astrophoto.schemas.equipment import EquipmentCreate, EquipmentListInput, EquipmentPatch
-from astrophoto.schemas.equipment_common import EquipmentUsageInput, PageInput
-from astrophoto.schemas.equipment_setup import SetupListInput, SetupUsageInput
+from astrophoto.schemas.equipment import (
+    EquipmentListInput,
+    EquipmentProfileCreateInput,
+    EquipmentProfilePatchInput,
+)
+from astrophoto.schemas.equipment_common import CursorPageInput, EquipmentUsageInput
+from astrophoto.schemas.equipment_setup import (
+    EquipmentSetupListInput,
+    EquipmentSetupUsageInput,
+)
 from astrophoto.services.assets import AssetLibraryService, AssetTokenManager
 from astrophoto.services.equipment.devices import EquipmentProfileService
 from astrophoto.services.equipment.setups import EquipmentSetupService
@@ -52,9 +66,11 @@ def _open_scenario_profiler_span(benchmark_trial_context):
     Args:
         benchmark_trial_context: Trial context that may provide an active profiler.
     """
-    if benchmark_trial_context.profiler is None:
+    if benchmark_trial_context.benchmark_profiler_engine is None:
         return nullcontext()
-    return benchmark_trial_context.profiler.span("scenario.total", declared_span_category="scenario")
+    return benchmark_trial_context.benchmark_profiler_engine.record_profile_span(
+        "scenario.total", declared_span_category="scenario"
+    )
 
 
 def _create_benchmark_database(
@@ -133,14 +149,18 @@ def _read_equipment_profile_snapshots(
     return [(equipment_profile_name, int(profile_row_version)) for equipment_profile_name, profile_row_version in equipment_profile_rows]
 
 
-def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> None:
+def run_database_transactions(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure transaction outcomes within the selected benchmark scope.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and output collector.
     """
-    row_seed_count = int(benchmark_scenario_context.scale_parameters["rows"])
-    batch_record_count = int(benchmark_scenario_context.scale_parameters["batch"])
+    row_seed_count = int(benchmark_scenario_context.scale_parameter_mapping["rows"])
+    batch_record_count = int(
+        benchmark_scenario_context.scale_parameter_mapping["batch"]
+    )
     batch_record_sizes = tuple(dict.fromkeys((1, 8, min(32, batch_record_count), batch_record_count)))
     transaction_case_labels = (
         "create-reopen-read",
@@ -151,19 +171,24 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
         "lock-timeout-busy",
         "version-conflict",
     )
-    if benchmark_scenario_context.mode == "trace":
+    if benchmark_scenario_context.execution_mode_name == "trace":
         transaction_case_labels = ("lock-hold",)
     artifact_directory_path = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
     artifact_directory_path.mkdir(parents=True, exist_ok=True)
     for transaction_case_label in transaction_case_labels:
-        for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-            is_warmup_trial = benchmark_trial_index < benchmark_scenario_context.warmup
+        for benchmark_trial_index in range(
+            benchmark_scenario_context.warmup_trial_count
+            + benchmark_scenario_context.formal_trial_count
+        ):
+            is_warmup_trial = (
+                benchmark_trial_index < benchmark_scenario_context.warmup_trial_count
+            )
             with tempfile.TemporaryDirectory(
                 prefix="db-tx-bench-",
                 dir=artifact_directory_path,
             ):
                 if transaction_case_label == "create-reopen-read":
-                    benchmark_trial_context = benchmark_scenario_context.trial(
+                    benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                         transaction_case_label,
                         benchmark_trial_index,
                         is_declared_trial_warmup=is_warmup_trial,
@@ -200,18 +225,18 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                         )
                         cluster_create_finished_at = time.perf_counter()
                         measured_phase_timings["create_ms"] = (cluster_create_finished_at - create_started_at) * 1000
-                        if benchmark_trial_context.profiler is not None:
-                            benchmark_trial_context.profiler.attach_engine(created_database_manager._database_read_engine)
-                            benchmark_trial_context.profiler.attach_engine(created_database_manager._database_write_engine)
+                        if benchmark_trial_context.benchmark_profiler_engine is not None:
+                            benchmark_trial_context.benchmark_profiler_engine.attach_database_engine(created_database_manager._database_read_engine)
+                            benchmark_trial_context.benchmark_profiler_engine.attach_database_engine(created_database_manager._database_write_engine)
                         database_open_finished_at = time.perf_counter()
                         with created_database_manager.open_read_session() as first_read_session:
                             assert first_read_session.scalar(text("SELECT 1")) == 1
                         first_read_finished_at = time.perf_counter()
                         created_database_manager.close_database_server()
                         reopened_database_manager = created_database_manager.open_database_cluster()
-                        if benchmark_trial_context.profiler is not None:
-                            benchmark_trial_context.profiler.attach_engine(reopened_database_manager._database_read_engine)
-                            benchmark_trial_context.profiler.attach_engine(reopened_database_manager._database_write_engine)
+                        if benchmark_trial_context.benchmark_profiler_engine is not None:
+                            benchmark_trial_context.benchmark_profiler_engine.attach_database_engine(reopened_database_manager._database_read_engine)
+                            benchmark_trial_context.benchmark_profiler_engine.attach_database_engine(reopened_database_manager._database_write_engine)
                         database_reopen_finished_at = time.perf_counter()
                         with reopened_database_manager.open_read_session() as second_read_session:
                             assert second_read_session.scalar(text("SELECT 1")) == 1
@@ -253,7 +278,7 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                         )
 
                     try:
-                        benchmark_trial_context.measure(
+                        benchmark_trial_context.measure_operation_call(
                             run_reopen_lifecycle_probe,
                             validate_record_value_callback=validate_reopen_lifecycle_probe,
                             declared_check_record="create, read, close and reopen preserve storage identity",
@@ -289,7 +314,7 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                             EquipmentTokenCodec("bench", "bench"),
                         )
                         existing_equipment_profile = equipment_device_service.create_equipment_profile(
-                            EquipmentCreate(
+                            EquipmentProfileCreateInput(
                                 name="Versioned",
                                 product_name="ASI 2600",
                                 equipment_type="camera",
@@ -303,7 +328,7 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                             library_instance_id=benchmark_database_manager.library_instance_id,
                             database_runtime_settings=RuntimeDatabaseSettings(lock_timeout_seconds=transaction_timeout_seconds),
                         )
-                    benchmark_trial_context = benchmark_scenario_context.trial(
+                    benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                         transaction_case_label,
                         benchmark_trial_index,
                         is_declared_trial_warmup=is_warmup_trial,
@@ -366,15 +391,15 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                             if transaction_case_label == "version-conflict":
                                 try:
                                     equipment_device_service.update_equipment_profile(
-                                        existing_equipment_profile.id,
-                                        EquipmentPatch(
-                                            expected_version=existing_equipment_profile.row_version + 10,
+                                        existing_equipment_profile.equipment_profile_identifier,
+                                        EquipmentProfilePatchInput(
+                                            expected_version=existing_equipment_profile.profile_row_version + 10,
                                             notes="stale",
                                         ),
                                     )
                                 except AstroPhotoError as version_conflict_failure:
                                     measured_phase_timings["error_code"] = 0
-                                    return version_conflict_failure.code
+                                    return version_conflict_failure.application_error_code
                                 raise AssertionError("stale version was accepted")
                             waiter_timing_metrics: dict[str, object] = {}
                             waiter_transaction_errors: list[BaseException] = []
@@ -408,9 +433,9 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                                     waiter_finished_event.set()
 
                             lock_hold_duration_ms = 10.0 if transaction_case_label == "lock-hold" else 150.0
-                            if benchmark_trial_context.profiler is not None and contending_database_manager is not None:
-                                benchmark_trial_context.profiler.attach_engine(contending_database_manager._database_read_engine)
-                                benchmark_trial_context.profiler.attach_engine(contending_database_manager._database_write_engine)
+                            if benchmark_trial_context.benchmark_profiler_engine is not None and contending_database_manager is not None:
+                                benchmark_trial_context.benchmark_profiler_engine.attach_database_engine(contending_database_manager._database_read_engine)
+                                benchmark_trial_context.benchmark_profiler_engine.attach_database_engine(contending_database_manager._database_write_engine)
                             with benchmark_database_manager.open_write_transaction() as database_write_transaction:
                                 database_write_transaction.database_write_session.add(_build_equipment_record(6000 + benchmark_trial_index))
                                 waiter_worker_thread = Thread(
@@ -451,7 +476,7 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                             expected_profile_snapshots = [("Versioned", 1)]
                         elif transaction_case_label == "lock-timeout-busy":
                             assert isinstance(transaction_probe_result, AstroPhotoError)
-                            assert transaction_probe_result.code is ApplicationErrorCode.DATABASE_BUSY
+                            assert transaction_probe_result.application_error_code is ApplicationErrorCode.DATABASE_BUSY
                             expected_profile_snapshots = [
                                 ("Transaction Device 00000", 1),
                                 (
@@ -509,7 +534,7 @@ def run_database_transactions(benchmark_scenario_context: ScenarioContext) -> No
                             benchmark_database_manager.library_instance_id,
                         )
 
-                    benchmark_trial_context.measure(
+                    benchmark_trial_context.measure_operation_call(
                         run_transaction_probe,
                         validate_record_value_callback=validate_transaction_outcome,
                         declared_check_record=f"{transaction_case_label}: identity, rows and transaction outcome are correct",
@@ -527,8 +552,11 @@ def _calculate_setup_fingerprint(equipment_setup_page) -> tuple[object, ...]:
     """Return the stable count and identifier fingerprint for a setup page."""
     return (
         "setup",
-        equipment_setup_page.total,
-        tuple(setup_summary_entry.id for setup_summary_entry in equipment_setup_page.items),
+        equipment_setup_page.total_item_count,
+        tuple(
+            setup_summary_entry.equipment_profile_identifier
+            for setup_summary_entry in equipment_setup_page.page_item_records
+        ),
     )
 
 
@@ -543,23 +571,25 @@ def _find_last_page_cursor(list_page_operation) -> str | None:
     """
     last_page_cursor = None
     while True:
-        page_query_input = PageInput(
+        page_query_input = CursorPageInput(
             limit=50,
             **({"after": last_page_cursor} if last_page_cursor is not None else {}),
         )
         setup_page_result = list_page_operation(page_query_input)
-        if setup_page_result.next_cursor is None:
+        if setup_page_result.next_page_cursor is None:
             return last_page_cursor
-        last_page_cursor = setup_page_result.next_cursor
+        last_page_cursor = setup_page_result.next_page_cursor
 
 
-def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
+def run_equipment_queries(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure equipment and setup query behavior against persisted rows.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and output collector.
     """
-    row_seed_count = int(benchmark_scenario_context.scale_parameters["rows"])
+    row_seed_count = int(benchmark_scenario_context.scale_parameter_mapping["rows"])
     artifact_directory_path = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
     artifact_directory_path.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -568,7 +598,7 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
     ):
         benchmark_database_manager, _ = _create_benchmark_database()
         try:
-            seed_equipment(benchmark_database_manager, row_seed_count)
+            create_benchmark_equipment_profiles(benchmark_database_manager, row_seed_count)
             equipment_access_tokens = EquipmentTokenCodec("bench", "bench")
             equipment_device_service = EquipmentProfileService(
                 benchmark_database_manager,
@@ -626,38 +656,42 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
             assert stored_link_count == setup_record_count
 
             equipment_query_cases: list[tuple[str, object, object]] = []
-            for equipment_scenario_definition in build_scenarios(
+            for equipment_scenario_definition in build_equipment_query_scenarios(
                 equipment_device_service,
                 50,
             ):
-                equipment_query_input = EquipmentListInput.model_validate(equipment_scenario_definition.params)
+                equipment_query_input = EquipmentListInput.model_validate(
+                    equipment_scenario_definition.query_parameter_mapping
+                )
                 equipment_query_cases.append(
                     (
-                        f"device-{equipment_scenario_definition.name}",
+                        f"device-{equipment_scenario_definition.query_case_name}",
                         lambda equipment_query_input=equipment_query_input: equipment_device_service.list_equipment_profiles(
                             equipment_query_input
                         ),
-                        lambda equipment_page_result, equipment_scenario_definition=equipment_scenario_definition: validate_page(
+                        lambda equipment_page_result, equipment_scenario_definition=equipment_scenario_definition: validate_equipment_page(
                             equipment_page_result,
                             equipment_scenario_definition,
                         ),
                     )
                 )
-            setup_query_cases: list[tuple[str, SetupListInput]] = [
-                ("setup-default", SetupListInput(limit=50)),
-                ("setup-q-hit", SetupListInput(limit=50, q="Setup")),
-                ("setup-q-miss", SetupListInput(limit=50, q="NoSuchSetup")),
-                ("setup-status-all", SetupListInput(limit=50, status="all")),
+            setup_query_cases: list[tuple[str, EquipmentSetupListInput]] = [
+                ("setup-default", EquipmentSetupListInput(limit=50)),
+                ("setup-q-hit", EquipmentSetupListInput(limit=50, q="Setup")),
+                ("setup-q-miss", EquipmentSetupListInput(limit=50, q="NoSuchSetup")),
+                ("setup-status-all", EquipmentSetupListInput(limit=50, status="all")),
                 (
                     "setup-sort-name",
-                    SetupListInput(limit=50, sort="name", direction="asc"),
+                    EquipmentSetupListInput(limit=50, sort="name", direction="asc"),
                 ),
             ]
             last_page_cursor = _find_last_page_cursor(
-                lambda setup_query_input: equipment_setup_service.list_setup_profiles(SetupListInput(**setup_query_input.model_dump()))
+                lambda setup_query_input: equipment_setup_service.list_setup_profiles(
+                    EquipmentSetupListInput(**setup_query_input.model_dump(by_alias=True))
+                )
             )
             if last_page_cursor is not None:
-                setup_query_cases.append(("setup-last-page", SetupListInput(limit=50, after=last_page_cursor)))
+                setup_query_cases.append(("setup-last-page", EquipmentSetupListInput(limit=50, after=last_page_cursor)))
             for setup_query_label, setup_query_input in setup_query_cases:
                 equipment_query_cases.append(
                     (
@@ -668,19 +702,21 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                 )
             first_setup_record = next(
                 equipment_setup_summary
-                for equipment_setup_summary in equipment_setup_service.list_setup_profiles(SetupListInput(limit=1)).items
+                for equipment_setup_summary in equipment_setup_service.list_setup_profiles(
+                    EquipmentSetupListInput(limit=1)
+                ).page_item_records
             )
             equipment_query_cases.extend(
                 [
                     (
                         "device-get-id",
                         lambda: equipment_device_service.get_equipment_profile(first_device_identifier),
-                        lambda equipment_detail_result: equipment_detail_result.id,
+                        lambda equipment_detail_result: equipment_detail_result.equipment_profile_identifier,
                     ),
                     (
                         "device-get-name",
                         lambda: equipment_device_service.get_equipment_profile(first_device_name),
-                        lambda equipment_detail_result: equipment_detail_result.id,
+                        lambda equipment_detail_result: equipment_detail_result.equipment_profile_identifier,
                     ),
                     (
                         "device-usage",
@@ -689,32 +725,42 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                             EquipmentUsageInput(limit=50),
                         ),
                         lambda usage_page_result: (
-                            usage_page_result.counts,
-                            tuple(usage_summary_entry.id for usage_summary_entry in usage_page_result.items),
+                            usage_page_result.usage_counts_by_relation,
+                            tuple(
+                                usage_summary_entry.referencing_resource_identifier
+                                for usage_summary_entry in usage_page_result.usage_item_records
+                            ),
                         ),
                     ),
                     (
                         "setup-get-id",
-                        lambda: equipment_setup_service.get_setup_profile(first_setup_record.id),
+                        lambda: equipment_setup_service.get_setup_profile(
+                            first_setup_record.equipment_profile_identifier
+                        ),
                         lambda setup_detail_result: (
-                            setup_detail_result.id,
-                            setup_detail_result.row_version,
+                            setup_detail_result.equipment_profile_identifier,
+                            setup_detail_result.profile_row_version,
                         ),
                     ),
                     (
                         "setup-get-name",
-                        lambda: equipment_setup_service.get_setup_profile(first_setup_record.name),
-                        lambda setup_detail_result: setup_detail_result.id,
+                        lambda: equipment_setup_service.get_setup_profile(
+                            first_setup_record.profile_display_name
+                        ),
+                        lambda setup_detail_result: setup_detail_result.equipment_profile_identifier,
                     ),
                     (
                         "setup-usage",
                         lambda: equipment_setup_service.list_setup_usage_assets(
-                            first_setup_record.id,
-                            SetupUsageInput(limit=50),
+                            first_setup_record.equipment_profile_identifier,
+                            EquipmentSetupUsageInput(limit=50),
                         ),
                         lambda usage_page_result: (
-                            usage_page_result.counts,
-                            tuple(usage_summary_entry.id for usage_summary_entry in usage_page_result.items),
+                            usage_page_result.usage_counts_by_relation,
+                            tuple(
+                                usage_summary_entry.referencing_resource_identifier
+                                for usage_summary_entry in usage_page_result.usage_item_records
+                            ),
                         ),
                     ),
                 ]
@@ -725,11 +771,15 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                 query_case_fingerprint,
             ) in equipment_query_cases:
                 expected_query_fingerprint = query_case_fingerprint(query_case_operation())
-                for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                    benchmark_trial_context = benchmark_scenario_context.trial(
+                for benchmark_trial_index in range(
+                    benchmark_scenario_context.warmup_trial_count
+                    + benchmark_scenario_context.formal_trial_count
+                ):
+                    benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                         query_case_label,
                         benchmark_trial_index,
-                        is_declared_trial_warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
+                        is_declared_trial_warmup=benchmark_trial_index
+                        < benchmark_scenario_context.warmup_trial_count,
                         declared_trial_load={"rows": row_seed_count},
                         declared_trial_database=benchmark_database_manager,
                     )
@@ -754,11 +804,15 @@ def run_equipment_queries(benchmark_scenario_context: ScenarioContext) -> None:
                         with _open_scenario_profiler_span(benchmark_trial_context):
                             equipment_query_result = equipment_query_operation()
                         measured_trial_metrics["result_rows"] = (
-                            len(equipment_query_result.items) if hasattr(equipment_query_result, "items") else 1
+                            len(equipment_query_result.page_item_records)
+                            if hasattr(equipment_query_result, "page_item_records")
+                            else len(equipment_query_result.usage_item_records)
+                            if hasattr(equipment_query_result, "usage_item_records")
+                            else 1
                         )
                         return equipment_query_result
 
-                    benchmark_trial_context.measure(
+                    benchmark_trial_context.measure_operation_call(
                         run_equipment_query,
                         validate_record_value_callback=lambda equipment_query_result, query_case_fingerprint=query_case_fingerprint, expected_query_fingerprint=expected_query_fingerprint: (
                             _verify_matching_values(
@@ -1026,7 +1080,7 @@ def create_asset_library_fixture(
     first_sequence_record = asset_library_service.read_asset_detail(first_sequence_asset_id)
     first_sequence_directory_path = managed_media_files.resolve_asset_directory(
         "sequence",
-        first_sequence_record.name,
+        first_sequence_record.asset_display_name,
     )
     first_sequence_directory_path.mkdir(parents=True, exist_ok=True)
     with database_transaction_manager.open_read_session() as database_read_session:
@@ -1086,13 +1140,15 @@ def _load_asset_media_types(
         ]
 
 
-def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> None:
+def run_asset_library_queries(
+    benchmark_scenario_context: BenchmarkScenarioContext,
+) -> None:
     """Measure asset-library list, detail, provenance and statistics queries.
 
     Args:
         benchmark_scenario_context: Scenario configuration, trial factory and output collector.
     """
-    row_seed_count = int(benchmark_scenario_context.scale_parameters["rows"])
+    row_seed_count = int(benchmark_scenario_context.scale_parameter_mapping["rows"])
     artifact_directory_path = (Path(__file__).resolve().parents[3] / ".artifact").resolve()
     artifact_directory_path.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -1111,43 +1167,47 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
             first_asset_record = seeded_library_state["first_asset"]
             combo_asset_record = seeded_library_state["combo_asset"]
             first_sequence_record = seeded_library_state["first_sequence"]
-            initial_asset_query = AssetQuery(limit=50)
+            initial_asset_query = AssetPageQueryInput(limit=50)
             last_page_cursor = None
             cursor_asset_query = initial_asset_query
             while True:
                 asset_page_result = asset_library_service.list_asset_summaries(cursor_asset_query)
-                if asset_page_result.next_cursor is None:
-                    last_page_cursor = cursor_asset_query.after if cursor_asset_query.after is not None else None
+                if asset_page_result.next_page_cursor is None:
+                    last_page_cursor = (
+                        cursor_asset_query.after_page_cursor
+                        if cursor_asset_query.after_page_cursor is not None
+                        else None
+                    )
                     break
-                cursor_asset_query = AssetQuery(
+                cursor_asset_query = AssetPageQueryInput(
                     limit=50,
-                    after=asset_page_result.next_cursor,
+                    after=asset_page_result.next_page_cursor,
                 )
             asset_queries_by_label = {
                 "default": initial_asset_query,
-                "q-unicode-hit": AssetQuery(limit=50, q="北京"),
-                "q-miss": AssetQuery(limit=50, q="不存在目标"),
-                "media-image": AssetQuery(limit=50, media_type=["image"]),
-                "frame-light": AssetQuery(limit=50, frame_type=["light"]),
-                "role-capture": AssetQuery(limit=50, role=["capture"]),
-                "calibration-calibrated": AssetQuery(
+                "q-unicode-hit": AssetPageQueryInput(limit=50, q="北京"),
+                "q-miss": AssetPageQueryInput(limit=50, q="不存在目标"),
+                "media-image": AssetPageQueryInput(limit=50, media_type=["image"]),
+                "frame-light": AssetPageQueryInput(limit=50, frame_type=["light"]),
+                "role-capture": AssetPageQueryInput(limit=50, role=["capture"]),
+                "calibration-calibrated": AssetPageQueryInput(
                     limit=50,
                     calibration_state=["calibrated"],
                 ),
-                "camera-filter-combo": AssetQuery(
+                "camera-filter-combo": AssetPageQueryInput(
                     limit=50,
-                    camera_id=combo_asset_record.camera_id,
-                    filter_id=[combo_asset_record.filter_id],
+                    camera_id=combo_asset_record.camera_profile_identifier,
+                    filter_id=[combo_asset_record.filter_profile_identifier],
                 ),
-                "captured-range": AssetQuery(
+                "captured-range": AssetPageQueryInput(
                     limit=50,
                     captured_from="2026-12-19T00:00:00Z",
                     captured_before="2026-12-19T00:10:00Z",
                 ),
-                "sort-name": AssetQuery(limit=50, sort="name", direction="asc"),
+                "sort-name": AssetPageQueryInput(limit=50, sort="name", direction="asc"),
             }
             if last_page_cursor is not None:
-                asset_queries_by_label["last-page"] = AssetQuery(
+                asset_queries_by_label["last-page"] = AssetPageQueryInput(
                     limit=50,
                     after=last_page_cursor,
                 )
@@ -1157,7 +1217,8 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                 selected_asset_query,
             ) in asset_queries_by_label.items():
                 if query_case_label == "camera-filter-combo" and (
-                    selected_asset_query.camera_id is None or not selected_asset_query.filter_id
+                    selected_asset_query.camera_profile_identifier is None
+                    or not selected_asset_query.filter_profile_identifiers
                 ):
                     continue
                 library_query_cases.append(
@@ -1165,8 +1226,11 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                         query_case_label,
                         lambda selected_asset_query=selected_asset_query: asset_library_service.list_asset_summaries(selected_asset_query),
                         lambda asset_page_result: (
-                            asset_page_result.total,
-                            tuple(asset_summary_entry.id for asset_summary_entry in asset_page_result.items),
+                            asset_page_result.total_item_count,
+                            tuple(
+                                asset_summary_entry.asset_record_identifier
+                                for asset_summary_entry in asset_page_result.page_item_records
+                            ),
                         ),
                     )
                 )
@@ -1174,88 +1238,99 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                 [
                     (
                         "get-detail",
-                        lambda: asset_library_service.read_asset_detail(first_asset_record.id),
+                        lambda: asset_library_service.read_asset_detail(
+                            first_asset_record.asset_record_identifier
+                        ),
                         lambda asset_detail_result: (
-                            asset_detail_result.id,
-                            asset_detail_result.file_count,
-                            asset_detail_result.size_bytes,
+                            asset_detail_result.asset_record_identifier,
+                            asset_detail_result.asset_file_count,
+                            asset_detail_result.total_size_bytes,
                         ),
                     ),
                     (
                         "get-by-name",
-                        lambda: asset_library_service.read_asset_detail(first_asset_record.name),
-                        lambda asset_detail_result: asset_detail_result.id,
+                        lambda: asset_library_service.read_asset_detail(
+                            first_asset_record.asset_display_name
+                        ),
+                        lambda asset_detail_result: asset_detail_result.asset_record_identifier,
                     ),
                     (
                         "files-first-page",
                         lambda: asset_library_service.read_asset_file_page(
-                            first_sequence_record.id,
-                            FileQuery(
-                                expected_version=first_sequence_record.row_version,
+                            first_sequence_record.asset_record_identifier,
+                            AssetFilePageQueryInput(
+                                expected_version=first_sequence_record.asset_row_version,
                                 limit=50,
                             ),
                         ),
                         lambda file_page_result: (
-                            file_page_result.total,
-                            file_page_result.excluded_count,
-                            tuple(managed_file_entry.file_id for managed_file_entry in file_page_result.items),
+                            file_page_result.total_file_count,
+                            file_page_result.excluded_file_count,
+                            tuple(
+                                managed_file_entry.managed_file_identifier
+                                for managed_file_entry in file_page_result.managed_file_records
+                            ),
                         ),
                     ),
                     (
                         "files-sparse-position",
                         lambda: asset_library_service.read_asset_file_page(
-                            first_sequence_record.id,
-                            FileQuery(
-                                expected_version=first_sequence_record.row_version,
+                            first_sequence_record.asset_record_identifier,
+                            AssetFilePageQueryInput(
+                                expected_version=first_sequence_record.asset_row_version,
                                 start_position=3,
                                 limit=50,
                             ),
                         ),
                         lambda sparse_file_page_result: tuple(
-                            managed_file_entry.position for managed_file_entry in sparse_file_page_result.items
+                            managed_file_entry.file_position_index
+                            for managed_file_entry in sparse_file_page_result.managed_file_records
                         ),
                     ),
                     (
                         "provenance",
                         lambda: asset_library_service.read_asset_provenance(
                             seeded_library_state["result_id"],
-                            SourceQuery(limit=50),
+                            AssetSourcePageQueryInput(limit=50),
                         ),
                         lambda source_page_result: (
-                            source_page_result.total,
-                            tuple(asset_source_entry.source_asset_id for asset_source_entry in source_page_result.items),
+                            source_page_result.total_source_count,
+                            tuple(
+                                asset_source_entry.source_asset_id
+                                for asset_source_entry in source_page_result.asset_source_records
+                            ),
                         ),
                     ),
                     (
                         "statistics-total",
-                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQuery()),
+                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQueryInput()),
                         lambda asset_statistics_result: (
-                            asset_statistics_result.totals.asset_count,
-                            asset_statistics_result.totals.file_count,
-                            asset_statistics_result.totals.size_bytes,
+                            asset_statistics_result.statistics_totals_record.registered_asset_count,
+                            asset_statistics_result.statistics_totals_record.managed_file_count,
+                            asset_statistics_result.statistics_totals_record.total_size_bytes,
                         ),
                     ),
                     (
                         "statistics-filter",
-                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQuery(group_by="filter")),
+                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQueryInput(group_by="filter")),
                         lambda filter_statistics_result: tuple(
                             (
-                                statistics_group_entry.filter_id,
-                                statistics_group_entry.asset_count,
+                                statistics_group_entry.filter_profile_identifier,
+                                statistics_group_entry.registered_asset_count,
                             )
-                            for statistics_group_entry in filter_statistics_result.groups
+                            for statistics_group_entry in filter_statistics_result.statistics_group_records
                         ),
                     ),
                     (
                         "statistics-frame-role",
-                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQuery(group_by="frame_type_role")),
+                        lambda: asset_library_service.report_asset_statistics(AssetStatisticsQueryInput(group_by="frame_type_role")),
                         lambda frame_role_statistics_result: tuple(
                             (
-                                statistics_group_entry.frame_type,
-                                statistics_group_entry.role,
-                                statistics_group_entry.asset_count,
+                                statistics_group_entry.asset_frame_type,
+                                statistics_group_entry.asset_role_kind,
+                                statistics_group_entry.registered_asset_count,
                             )
-                            for statistics_group_entry in frame_role_statistics_result.groups
+                            for statistics_group_entry in frame_role_statistics_result.statistics_group_records
                         ),
                     ),
                 ]
@@ -1266,7 +1341,7 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                 try:
                     asset_library_service.read_asset_detail("Duplicate Name")
                 except AstroPhotoError as asset_lookup_failure:
-                    return asset_lookup_failure.code
+                    return asset_lookup_failure.application_error_code
                 raise AssertionError("Duplicate name was not rejected")
 
             library_query_cases.append(
@@ -1282,11 +1357,15 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                 query_case_fingerprint,
             ) in library_query_cases:
                 expected_query_fingerprint = query_case_fingerprint(query_case_operation())
-                for benchmark_trial_index in range(benchmark_scenario_context.warmup + benchmark_scenario_context.runs):
-                    benchmark_trial_context = benchmark_scenario_context.trial(
+                for benchmark_trial_index in range(
+                    benchmark_scenario_context.warmup_trial_count
+                    + benchmark_scenario_context.formal_trial_count
+                ):
+                    benchmark_trial_context = benchmark_scenario_context.create_trial_context(
                         query_case_label,
                         benchmark_trial_index,
-                        is_declared_trial_warmup=benchmark_trial_index < benchmark_scenario_context.warmup,
+                        is_declared_trial_warmup=benchmark_trial_index
+                        < benchmark_scenario_context.warmup_trial_count,
                         declared_trial_load={"rows": row_seed_count, "label": query_case_label},
                         declared_trial_database=benchmark_database_manager,
                     )
@@ -1310,10 +1389,18 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
                         """
                         with _open_scenario_profiler_span(benchmark_trial_context):
                             asset_query_result = library_query_operation()
-                        measured_trial_metrics["result_rows"] = len(asset_query_result.items) if hasattr(asset_query_result, "items") else 1
+                        measured_trial_metrics["result_rows"] = (
+                            len(asset_query_result.page_item_records)
+                            if hasattr(asset_query_result, "page_item_records")
+                            else len(asset_query_result.managed_file_records)
+                            if hasattr(asset_query_result, "managed_file_records")
+                            else len(asset_query_result.asset_source_records)
+                            if hasattr(asset_query_result, "asset_source_records")
+                            else 1
+                        )
                         return asset_query_result
 
-                    benchmark_trial_context.measure(
+                    benchmark_trial_context.measure_operation_call(
                         run_library_query,
                         validate_record_value_callback=lambda asset_query_result, query_case_fingerprint=query_case_fingerprint, expected_query_fingerprint=expected_query_fingerprint: (
                             _verify_matching_values(
@@ -1329,52 +1416,52 @@ def run_asset_library_queries(benchmark_scenario_context: ScenarioContext) -> No
 
 
 DATABASE_BENCHMARK_SCENARIOS = (
-    Scenario(
-        id="database.transactions",
-        layer="database",
-        business="postgresql_transactions",
-        title="PostgreSQL lifecycle, transactions, batching and lock contention",
-        description="Create/reopen identity, read/write transactions, batch insert windows, lock wait, busy timeout and version conflicts.",
-        owner="tests/performance/database",
-        entry="tests/performance/database/business.py",
-        runner=run_database_transactions,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="database.transactions",
+        scenario_layer_name="database",
+        business_domain_name="postgresql_transactions",
+        scenario_display_title="PostgreSQL lifecycle, transactions, batching and lock contention",
+        scenario_description_text="Create/reopen identity, read/write transactions, batch insert windows, lock wait, busy timeout and version conflicts.",
+        scenario_owner_name="tests/performance/database",
+        scenario_entry_file_path="tests/performance/database/business.py",
+        scenario_runner_callback=run_database_transactions,
+        scale_definitions_by_name={
             "smoke": {"rows": 100, "batch": 16},
             "standard": {"rows": 5000, "batch": 128},
             "large": {"rows": 50000, "batch": 128},
         },
-        tags=("v02", "v05", "v08", "v09", "postgresql", "lock", "transaction"),
+        search_tag_names=("v02", "v05", "v08", "v09", "postgresql", "lock", "transaction"),
     ),
-    Scenario(
-        id="database.equipment",
-        layer="database",
-        business="equipment",
-        title="Equipment and setup repository queries",
-        description="Device and setup pagination, Unicode search, exact names, status, sorting, last-page cursors, details and usage references.",
-        owner="tests/performance/database",
-        entry="tests/performance/database/business.py",
-        runner=run_equipment_queries,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="database.equipment",
+        scenario_layer_name="database",
+        business_domain_name="equipment",
+        scenario_display_title="Equipment and setup repository queries",
+        scenario_description_text="Device and setup pagination, Unicode search, exact names, status, sorting, last-page cursors, details and usage references.",
+        scenario_owner_name="tests/performance/database",
+        scenario_entry_file_path="tests/performance/database/business.py",
+        scenario_runner_callback=run_equipment_queries,
+        scale_definitions_by_name={
             "smoke": {"rows": 100},
             "standard": {"rows": 5000},
             "large": {"rows": 50000},
         },
-        tags=("equipment", "setup", "pagination", "sql"),
+        search_tag_names=("equipment", "setup", "pagination", "sql"),
     ),
-    Scenario(
-        id="database.library",
-        layer="database",
-        business="asset_library",
-        title="Asset library, organization and statistics queries",
-        description="Unicode/multi-filter search, detail, sparse frame positions, provenance, references and statistics.",
-        owner="tests/performance/database",
-        entry="tests/performance/database/business.py",
-        runner=run_asset_library_queries,
-        scales={
+    BenchmarkScenarioDefinition(
+        benchmark_scenario_identifier="database.library",
+        scenario_layer_name="database",
+        business_domain_name="asset_library",
+        scenario_display_title="Asset library, organization and statistics queries",
+        scenario_description_text="Unicode/multi-filter search, detail, sparse frame positions, provenance, references and statistics.",
+        scenario_owner_name="tests/performance/database",
+        scenario_entry_file_path="tests/performance/database/business.py",
+        scenario_runner_callback=run_asset_library_queries,
+        scale_definitions_by_name={
             "smoke": {"rows": 100},
             "standard": {"rows": 10000},
             "large": {"rows": 100000},
         },
-        tags=("assets", "organization", "sql"),
+        search_tag_names=("assets", "organization", "sql"),
     ),
 )

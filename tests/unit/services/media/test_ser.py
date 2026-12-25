@@ -4,7 +4,7 @@ import io
 import struct
 
 import av
-import numpy as np
+import numpy
 import pytest
 
 from astrophoto.services.media.decoding import probe_media_input
@@ -43,7 +43,7 @@ def convert_test_video(media_file_path):
 def test_ser_roundtrip_preserves_layout_and_timestamps(tmp_path, sample_bit_depth, color_model_identifier, byte_endian_mode):
     media_file_path = tmp_path / "input.ser"
     image_channel_count = 3 if color_model_identifier >= 100 else 1
-    sample_pixel_array = np.arange(3 * 4 * 6 * image_channel_count, dtype="u1" if sample_bit_depth == 8 else "<u2").reshape(
+    sample_pixel_array = numpy.arange(3 * 4 * 6 * image_channel_count, dtype="u1" if sample_bit_depth == 8 else "<u2").reshape(
         3, 4, 6, image_channel_count
     )
     sample_pixel_array[0, 0, 0, 0] = (1 << sample_bit_depth) - 1
@@ -88,7 +88,7 @@ def test_video_tracks_convert_to_standard_ser(tmp_path, media_filename_suffix, v
         source_stream_handle = media_container_reader.add_stream(video_codec_name, rate=10)
         source_stream_handle.width, source_stream_handle.height, source_stream_handle.pix_fmt = 48, 32, video_pixel_format
         for i in range(4):
-            sample_pixel_array = np.arange(32 * 48, dtype=np.uint16).reshape(32, 48) * 31 + i
+            sample_pixel_array = numpy.arange(32 * 48, dtype=numpy.uint16).reshape(32, 48) * 31 + i
             for encoded_video_packet in source_stream_handle.encode(av.VideoFrame.from_ndarray(sample_pixel_array, format="gray16le")):
                 media_container_reader.mux(encoded_video_packet)
         for encoded_video_packet in source_stream_handle.encode():

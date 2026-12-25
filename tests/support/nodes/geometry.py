@@ -5,44 +5,48 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from astropy.io.fits.header import Header
 from numpy.typing import NDArray
 
 from astrophoto.nodes import (
-    Input,
-    NodeContext,
-    NodeDefinition,
-    Output,
-    Parameter,
-    PointsSelector,
-    Preview,
-    RectSelector,
-    SoftwareBundle,
-    Text,
+    HostNodeDefinition,
+    LocalizedTextValue,
+    NodeExecutionContext,
+    NodeInputPort,
+    NodeOutputPort,
+    NodeParameterDescriptor,
+    NodePreviewComponent,
+    PointSelectorControl,
+    RectangleSelectorControl,
+    SoftwareBundleDefinition,
 )
 
-type PixelMatrixArray = NDArray[np.number[Any]]
+type PixelMatrixArray = NDArray[numpy.number[Any]]
 
 
 _read_fixture_fits_reader: Callable[[Path], tuple[PixelMatrixArray, Header]] = partial(fits.getdata, header=True)
 _write_fixture_fits_writer: Callable[[Path, PixelMatrixArray, Header], None] = fits.writeto
 
-_FIXTURE_IMAGE_INPUT = Input.image("image", label=Text("Image", "图像"))
-_FIXTURE_RESULT_OUTPUT = Output.image("result", label=Text("Result", "结果"))
-_FIXTURE_AREA_PARAMETER = Parameter.rect(
+_FIXTURE_IMAGE_INPUT = NodeInputPort.create_image_input(
+    "image", port_display_label=LocalizedTextValue("Image", "图像")
+)
+_FIXTURE_RESULT_OUTPUT = NodeOutputPort.create_image_output(
+    "result", port_display_label=LocalizedTextValue("Result", "结果")
+)
+_FIXTURE_AREA_PARAMETER = NodeParameterDescriptor.create_rectangle_parameter(
     "area",
-    label=Text("Crop area", "裁剪区域"),
-    relative_to=_FIXTURE_IMAGE_INPUT,
+    parameter_display_label=LocalizedTextValue("Crop area", "裁剪区域"),
+    relative_input_port=_FIXTURE_IMAGE_INPUT,
 )
-_FIXTURE_SAMPLES_PARAMETER = Parameter.points(
+_FIXTURE_SAMPLES_PARAMETER = NodeParameterDescriptor.create_points_parameter(
     "sample_points",
-    label=Text("Sample points", "采样点"),
-    relative_to=_FIXTURE_IMAGE_INPUT,
+    parameter_display_label=LocalizedTextValue("Sample points", "采样点"),
+    relative_input_port=_FIXTURE_IMAGE_INPUT,
 )
-fixture_crop_preview = Preview(_FIXTURE_IMAGE_INPUT, _FIXTURE_RESULT_OUTPUT)
-fixture_points_preview = Preview(_FIXTURE_IMAGE_INPUT, _FIXTURE_RESULT_OUTPUT)
+fixture_crop_preview = NodePreviewComponent(_FIXTURE_IMAGE_INPUT, _FIXTURE_RESULT_OUTPUT)
+fixture_points_preview = NodePreviewComponent(_FIXTURE_IMAGE_INPUT, _FIXTURE_RESULT_OUTPUT)
 
 
 def _is_header_top_down(fits_header_record: Header) -> bool:
@@ -53,7 +57,7 @@ def _is_header_top_down(fits_header_record: Header) -> bool:
     )
 
 
-def _crop_selected_region(node_execution_context: NodeContext) -> None:
+def _crop_selected_region(node_execution_context: NodeExecutionContext) -> None:
     """Select the requested rectangle in source row order.
 
     Args:
@@ -93,14 +97,14 @@ def _crop_selected_region(node_execution_context: NodeContext) -> None:
                     - coordinate_offset_value
                 )
     _write_fixture_fits_writer(
-        node_execution_context.output_path(_FIXTURE_RESULT_OUTPUT),
+        node_execution_context.get_output_path(_FIXTURE_RESULT_OUTPUT),
         source_pixel_values,
         source_fits_header,
     )
 
 
 def _apply_sample_point_subtraction(
-    node_execution_context: NodeContext,
+    node_execution_context: NodeExecutionContext,
 ) -> None:
     """Apply the fixture transform at the selected image coordinates.
 
@@ -134,45 +138,50 @@ def _apply_sample_point_subtraction(
             None,
         ]
     _write_fixture_fits_writer(
-        node_execution_context.output_path(_FIXTURE_RESULT_OUTPUT),
+        node_execution_context.get_output_path(_FIXTURE_RESULT_OUTPUT),
         source_pixel_values,
         source_fits_header,
     )
 
 
-SDK_GEOMETRY_BUNDLE = SoftwareBundle(
-    id="sdk_geometry",
-    name=Text("SDK", "SDK"),
-    description=Text("Development geometry examples", "开发几何示例"),
-    nodes=(
-        NodeDefinition(
+SDK_GEOMETRY_BUNDLE = SoftwareBundleDefinition(
+    registered_software_identifier="sdk_geometry",
+    software_display_name=LocalizedTextValue("SDK", "SDK"),
+    software_description_text=LocalizedTextValue("Development geometry examples", "开发几何示例"),
+    declared_node_definitions=(
+        HostNodeDefinition(
             "AstroPhotoSdkCrop",
-            Text("SDK Crop", "SDK 裁剪"),
+            LocalizedTextValue("SDK Crop", "SDK 裁剪"),
             (_FIXTURE_RESULT_OUTPUT,),
             _crop_selected_region,
-            description=Text("Keep the selected rectangle.", "保留所选矩形区域。"),
-            inputs=(_FIXTURE_IMAGE_INPUT,),
-            parameters=(_FIXTURE_AREA_PARAMETER,),
-            components=(
+            display_description_text=LocalizedTextValue(
+                "Keep the selected rectangle.", "保留所选矩形区域。"
+            ),
+            declared_input_ports=(_FIXTURE_IMAGE_INPUT,),
+            declared_parameter_descriptors=(_FIXTURE_AREA_PARAMETER,),
+            declared_component_descriptors=(
                 fixture_crop_preview,
-                RectSelector(
+                RectangleSelectorControl(
                     fixture_crop_preview,
                     _FIXTURE_AREA_PARAMETER,
-                    crop_output=_FIXTURE_RESULT_OUTPUT,
+                    crop_output_port=_FIXTURE_RESULT_OUTPUT,
                 ),
             ),
         ),
-        NodeDefinition(
+        HostNodeDefinition(
             "AstroPhotoSdkPoints",
-            Text("SDK Subtract Sample Mean", "SDK 减去采样均值"),
+            LocalizedTextValue("SDK Subtract Sample Mean", "SDK 减去采样均值"),
             (_FIXTURE_RESULT_OUTPUT,),
             _apply_sample_point_subtraction,
-            description=Text("Subtract the selected sample mean from each channel.", "从每个通道减去该通道的采样点均值。"),
-            inputs=(_FIXTURE_IMAGE_INPUT,),
-            parameters=(_FIXTURE_SAMPLES_PARAMETER,),
-            components=(
+            display_description_text=LocalizedTextValue(
+                "Subtract the selected sample mean from each channel.",
+                "从每个通道减去该通道的采样点均值。",
+            ),
+            declared_input_ports=(_FIXTURE_IMAGE_INPUT,),
+            declared_parameter_descriptors=(_FIXTURE_SAMPLES_PARAMETER,),
+            declared_component_descriptors=(
                 fixture_points_preview,
-                PointsSelector(
+                PointSelectorControl(
                     fixture_points_preview,
                     _FIXTURE_SAMPLES_PARAMETER,
                 ),

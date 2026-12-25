@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Any
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from astropy.io.fits.header import Header
 from numpy.typing import NDArray
 
-from ...nodes import Points, Rect
+from ...nodes import RectangleGeometryValue, SamplingPointValues
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +21,7 @@ class FitsSampleScaleProcessor:
     sample_zero_offset: float
     sample_blank_value: int | None
 
-    def apply_sample_scale(self, stored_sample_pixels: NDArray[np.generic]) -> NDArray[np.float64]:
+    def apply_sample_scale(self, stored_sample_pixels: NDArray[numpy.generic]) -> NDArray[numpy.float64]:
         """Apply the sample transform using double precision.
 
         Args:
@@ -30,16 +30,16 @@ class FitsSampleScaleProcessor:
         Returns:
             Double-precision samples with FITS invalid markers converted to NaN.
         """
-        converted_sample_values = stored_sample_pixels.astype(np.float64)
+        converted_sample_values = stored_sample_pixels.astype(numpy.float64)
         if self.sample_scale_factor != 1.0 or self.sample_zero_offset != 0.0:
-            with np.errstate(invalid="ignore", over="ignore"):
+            with numpy.errstate(invalid="ignore", over="ignore"):
                 converted_sample_values *= self.sample_scale_factor
                 converted_sample_values += self.sample_zero_offset
         if self.sample_blank_value is not None:
-            converted_sample_values[stored_sample_pixels == self.sample_blank_value] = np.nan
+            converted_sample_values[stored_sample_pixels == self.sample_blank_value] = numpy.nan
         return converted_sample_values
 
-    def convert_working_pixels(self, stored_sample_pixels: NDArray[np.generic]) -> NDArray[np.float32]:
+    def convert_working_pixels(self, stored_sample_pixels: NDArray[numpy.generic]) -> NDArray[numpy.float32]:
         """Limit float64 scratch space while preparing full-resolution working pixels.
 
         Args:
@@ -49,8 +49,8 @@ class FitsSampleScaleProcessor:
             Float32 working pixels in the original array shape.
         """
         if self.sample_scale_factor == 1 and self.sample_zero_offset == 0 and self.sample_blank_value is None:
-            return stored_sample_pixels.astype(np.float32, copy=False)
-        converted_float_pixels = np.empty(stored_sample_pixels.shape, dtype=np.float32)
+            return stored_sample_pixels.astype(numpy.float32, copy=False)
+        converted_float_pixels = numpy.empty(stored_sample_pixels.shape, dtype=numpy.float32)
         working_row_count = max(
             1,
             (16 << 20) // (8 * stored_sample_pixels.shape[-1] * (stored_sample_pixels.shape[0] if stored_sample_pixels.ndim == 3 else 1)),
@@ -86,10 +86,10 @@ def select_primary_image_hdu(opened_fits_hdus: Iterable[Any]) -> Any:
 
 
 def translate_display_rectangle(
-    display_rectangle_bounds: Rect | None,
+    display_rectangle_bounds: RectangleGeometryValue | None,
     image_height_pixels: int,
     fits_header_values: Header,
-) -> Rect | None:
+) -> RectangleGeometryValue | None:
     """Translate a displayed rectangle to storage rows using FITS row order.
 
     Args:
@@ -117,10 +117,10 @@ def translate_display_rectangle(
 
 
 def translate_display_points(
-    display_point_values: Points | None,
+    display_point_values: SamplingPointValues | None,
     image_height_pixels: int,
     fits_header_values: Header,
-) -> Points | None:
+) -> SamplingPointValues | None:
     """Translate displayed points to storage rows using FITS row order.
 
     Args:

@@ -106,7 +106,7 @@ def test_nested_software_help_requires_pair_with_independent_list_lengths(
     [
         ("astrophoto/dialog.py", 'pick_source("file", "Select a file")'),
         ("astrophoto/dialog.py", 'message = "文案" if language == "zh" else "Copy"'),
-        ("astrophoto_software/example/node.py", 'label = Text("Value", "值")'),
+        ("astrophoto_software/example/node.py", 'label = LocalizedTextValue("Value", "值")'),
         ("frontend/src/notice.ts", "notify('Choose an image')"),
         ("frontend/src/notice.ts", "const name = zh ? '选择' : 'Select'"),
         ("frontend/src/label.vue", '<input placeholder="Search">'),
@@ -136,7 +136,7 @@ def test_same_file_baseline_does_not_allow_extra_or_changed_copy(
     isolated_repository_root,
 ):
     source_file_path = isolated_repository_root / "src/astrophoto/dialog.py"
-    baseline_source_line = 'label = Text("Value", "值")\n'
+    baseline_source_line = 'label = LocalizedTextValue("Value", "值")\n'
     source_file_path.write_text(baseline_source_line, encoding="utf-8")
     baseline_copy_signature = re.search(
         r"\[(\w+)\]$",
@@ -186,7 +186,7 @@ def test_resource_coverage_rejects_missing_node_mirror(tmp_path):
     source_file_path = tmp_path / "src/astrophoto_software/example/nodes/stretch/example.py"
     source_file_path.parent.mkdir(parents=True)
     source_file_path.write_text(
-        "from astrophoto.nodes import NodeDefinition\nNODE = NodeDefinition('Example')\n",
+        "from astrophoto.nodes import HostNodeDefinition\nEXAMPLE_NODE_DEFINITION = HostNodeDefinition('Example')\n",
         encoding="utf-8",
     )
 
@@ -201,7 +201,7 @@ def test_resource_coverage_accepts_matching_bilingual_mirror(tmp_path):
     source_file_path = tmp_path / "src/astrophoto_software/example/nodes/stretch/example.py"
     source_file_path.parent.mkdir(parents=True)
     source_file_path.write_text(
-        "from astrophoto.nodes import NodeDefinition\nNODE = NodeDefinition('Example')\n",
+        "from astrophoto.nodes import HostNodeDefinition\nEXAMPLE_NODE_DEFINITION = HostNodeDefinition('Example')\n",
         encoding="utf-8",
     )
     for language_directory_name in ("en", "zh-CN"):

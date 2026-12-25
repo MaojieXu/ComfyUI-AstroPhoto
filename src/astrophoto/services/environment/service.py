@@ -6,11 +6,20 @@ from pathlib import Path
 from sqlalchemy.exc import SQLAlchemyError
 
 from ...core.config import RuntimeSettingsManager
-from ...core.config.preferences import RuntimePreferenceFile, RuntimePreferenceSettings
+from ...core.config.preferences import (
+    RuntimePreferenceFile,
+    RuntimePreferenceSettings,
+    resolve_preference_field_name,
+    resolve_preference_wire_name,
+)
 from ...core.errors.exceptions import AstroPhotoError
 from ...database.repositories.assets.queries import read_registered_size_bytes
 from ...database.repositories.diagnostics import read_database_diagnostics
-from ...schemas.environment import EnvironmentDetails, EnvironmentPatch, EnvironmentResult
+from ...schemas.environment import (
+    EnvironmentDiagnosticResponse,
+    EnvironmentPreferencePatch,
+    EnvironmentPreferencesResponse,
+)
 from ...storage.library.layout import LibraryStorageLayout, can_initialize_library
 from ...storage.library.postgres import validate_library_postgres_layout
 from ..media.runtime import MediaLibraryService
@@ -53,7 +62,10 @@ class EnvironmentSettingsService:
             replacement_home_validator=validate_library_replacement_root,
         )
 
-    def build_environment_snapshot(self, saved_preference_file: RuntimePreferenceFile | None = None) -> EnvironmentResult:
+    def build_environment_snapshot(
+        self,
+        saved_preference_file: RuntimePreferenceFile | None = None,
+    ) -> EnvironmentPreferencesResponse:
         """Report one revision with saved, external and startup-effective values.
 
         Args:
@@ -65,39 +77,60 @@ class EnvironmentSettingsService:
         runtime_settings_manager = self.runtime_settings_manager
         saved_preference_file = saved_preference_file or runtime_settings_manager.current_saved_environment
         saved_preference_values = saved_preference_file.saved_preference_values
-        resolved_preference_values = saved_preference_values.model_copy(update=dict(runtime_settings_manager.external_process_overrides))
+        external_preference_updates = {}
+        for preference_wire_name, process_override_value in runtime_settings_manager.external_process_overrides.items():
+            preference_field_name = resolve_preference_field_name(preference_wire_name)
+            if preference_field_name is None:
+                raise ValueError(f"Unknown process preference: {preference_wire_name}")
+            external_preference_updates[preference_field_name] = process_override_value
+        resolved_preference_values = saved_preference_values.model_copy(update=external_preference_updates)
+        restart_preference_updates = {}
+        for restart_wire_name in runtime_settings_manager.restart_required_field_names:
+            restart_field_name = resolve_preference_field_name(restart_wire_name)
+            if restart_field_name is None:
+                raise ValueError(f"Unknown restart preference: {restart_wire_name}")
+            restart_preference_updates[restart_field_name] = getattr(
+                runtime_settings_manager.startup_preference_values, restart_field_name
+            )
         active_preference_values = resolved_preference_values.model_copy(
-            update={
-                preference_field_name: getattr(runtime_settings_manager.startup_preference_values, preference_field_name)
-                for preference_field_name in runtime_settings_manager.restart_required_field_names
-            }
+            update=restart_preference_updates
         )
         effective_media_settings = resolved_preference_values.resolve_media_settings(
-            runtime_settings_manager.get_runtime_settings().runtime_system_settings.media
+            runtime_settings_manager.get_runtime_settings().runtime_system_settings.media_runtime_limits
         )
-        return EnvironmentResult(
-            revision=saved_preference_file.revision,
-            values=resolved_preference_values,
-            defaults=runtime_settings_manager.default_preference_values,
-            choices=RuntimePreferenceSettings.allowed_preference_field_values,
-            effective=active_preference_values,
-            sources={
-                preference_field_name: "external"
-                if preference_field_name in runtime_settings_manager.external_process_overrides
+        return EnvironmentPreferencesResponse(
+            preference_document_revision=saved_preference_file.preference_document_revision,
+            resolved_preference_values=resolved_preference_values,
+            default_preference_values=runtime_settings_manager.default_preference_values,
+            allowed_values_by_field_name={
+                resolve_preference_wire_name(preference_field_name): list(allowed_field_values)
+                for preference_field_name, allowed_field_values in RuntimePreferenceSettings.allowed_preference_field_values.items()
+            },
+            effective_preference_values=active_preference_values,
+            preference_sources_by_field_name={
+                resolve_preference_wire_name(preference_field_name): "external"
+                if resolve_preference_wire_name(preference_field_name) in runtime_settings_manager.external_process_overrides
                 else "user"
                 if saved_field_value != getattr(runtime_settings_manager.default_preference_values, preference_field_name)
                 else "default"
                 for preference_field_name, saved_field_value in saved_preference_values
             },
-            restart_required=[
-                restart_field_name
-                for restart_field_name in runtime_settings_manager.restart_required_field_names
-                if getattr(resolved_preference_values, restart_field_name) != getattr(active_preference_values, restart_field_name)
+            restart_required_field_names=[
+                restart_wire_name
+                for restart_wire_name in runtime_settings_manager.restart_required_field_names
+                if (
+                    (restart_field_name := resolve_preference_field_name(restart_wire_name)) is not None
+                    and getattr(resolved_preference_values, restart_field_name)
+                    != getattr(active_preference_values, restart_field_name)
+                )
             ],
-            pixel_limit=min(effective_media_settings.max_decoded_bytes, effective_media_settings.import_pixel_budget_bytes),
+            decoded_pixel_limit_bytes=min(
+                effective_media_settings.max_decoded_bytes,
+                effective_media_settings.import_pixel_budget_bytes,
+            ),
         )
 
-    def read_environment_details(self, library_media_runtime: MediaLibraryService | None) -> EnvironmentDetails:
+    def read_environment_details(self, library_media_runtime: MediaLibraryService | None) -> EnvironmentDiagnosticResponse:
         """Read the current library independently of pending folder changes.
 
         Args:
@@ -119,17 +152,21 @@ class EnvironmentSettingsService:
             library_media_runtime.managed_media_paths.library_storage_layout if library_media_runtime else None,
             postgres_server_metrics=postgres_server_metrics,
         )
-        return EnvironmentDetails(
+        return EnvironmentDiagnosticResponse(
             **dict(self.build_environment_snapshot()),
-            storage=library_storage_totals,
-            diagnostics=storage_dependency_report,
-            preference_schema=self.runtime_settings_manager.build_preferences_schema(),
+            library_storage_totals=library_storage_totals,
+            storage_dependency_report=storage_dependency_report,
+            preference_schema_by_field_name=self.runtime_settings_manager.build_preferences_schema(),
         )
 
-    def save_environment_preferences(self, environment_preference_patch: EnvironmentPatch) -> EnvironmentResult:
+    def save_environment_preferences(
+        self,
+        environment_preference_patch: EnvironmentPreferencePatch,
+    ) -> EnvironmentPreferencesResponse:
         """Return the exact revision committed by this request."""
         return self.build_environment_snapshot(
             self.runtime_settings_manager.update_preference_changes(
-                environment_preference_patch.changes, environment_preference_patch.expected_revision
+                environment_preference_patch.preference_field_changes,
+                environment_preference_patch.expected_preference_revision,
             )
         )

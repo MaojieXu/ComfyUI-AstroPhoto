@@ -14,7 +14,7 @@ from astrophoto.database import DatabaseTransactionManager
 from astrophoto.database.models.assets import ManagedFileRecord, MediaAssetRecord
 from astrophoto.database.models.equipment import EquipmentProfileRecord
 from astrophoto.domain.equipment import normalize_search_name_key
-from astrophoto.schemas.assets import AssetPatch, AssetQuery
+from astrophoto.schemas.assets import AssetMetadataPatchInput, AssetPageQueryInput
 from astrophoto.services.assets.service import AssetLibraryService
 from astrophoto.services.assets.tokens import AssetTokenManager
 from astrophoto.storage.library.layout import LibraryStorageLayout
@@ -41,7 +41,7 @@ def test_asset_detail_preserves_media_type_and_file_count(asset_record_service, 
         asset_record_service.read_asset_detail(created_asset_identifier) for created_asset_identifier in created_asset_identifiers
     ]
 
-    assert [(asset_detail_record.media_type, asset_detail_record.file_count) for asset_detail_record in asset_detail_results] == [
+    assert [(asset_detail_record.asset_media_type, asset_detail_record.asset_file_count) for asset_detail_record in asset_detail_results] == [
         ("image", 1),
         ("sequence", 3),
         ("video", 1),
@@ -76,10 +76,10 @@ def test_camera_filter_returns_only_assets_with_selected_camera(isolated_transac
     )
     asset_record_factory(requested_asset_name="Unspecified")
 
-    camera_filter_page = asset_record_service.list_asset_summaries(AssetQuery(camera_id=first_camera_identifier))
+    camera_filter_page = asset_record_service.list_asset_summaries(AssetPageQueryInput(camera_id=first_camera_identifier))
 
-    assert camera_filter_page.total == 1
-    assert [asset_summary_record.id for asset_summary_record in camera_filter_page.items] == [selected_asset_identifier]
+    assert camera_filter_page.total_item_count == 1
+    assert [asset_summary_record.asset_record_identifier for asset_summary_record in camera_filter_page.page_item_records] == [selected_asset_identifier]
 
 
 def test_stale_metadata_update_preserves_first_commit(asset_record_service, asset_record_factory):
@@ -87,20 +87,20 @@ def test_stale_metadata_update_preserves_first_commit(asset_record_service, asse
 
     committed_write_receipt = asset_record_service.update_asset_details(
         target_asset_identifier,
-        AssetPatch(expected_version=1, notes="First writer"),
+        AssetMetadataPatchInput(expected_version=1, notes="First writer"),
     )
     with pytest.raises(AstroPhotoError) as stale_version_error:
         asset_record_service.update_asset_details(
             target_asset_identifier,
-            AssetPatch(expected_version=1, notes="Stale writer"),
+            AssetMetadataPatchInput(expected_version=1, notes="Stale writer"),
         )
 
     current_asset_detail = asset_record_service.read_asset_detail(target_asset_identifier)
     assert isinstance(committed_write_receipt, CommittedWriteReceipt)
-    assert committed_write_receipt.confirmed_write_result.row_version == 2
-    assert stale_version_error.value.code is ApplicationErrorCode.REVISION_CONFLICT
-    assert current_asset_detail.row_version == 2
-    assert current_asset_detail.notes == "First writer"
+    assert committed_write_receipt.confirmed_write_result.asset_row_version == 2
+    assert stale_version_error.value.application_error_code is ApplicationErrorCode.REVISION_CONFLICT
+    assert current_asset_detail.asset_row_version == 2
+    assert current_asset_detail.asset_notes_text == "First writer"
 
 
 def test_simultaneous_same_version_updates_commit_once(application_database_endpoint, tmp_path):
@@ -172,7 +172,7 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
             try:
                 return asset_library_service.update_asset_details(
                     created_asset_identifier,
-                    AssetPatch(expected_version=1, notes=submitted_notes_text),
+                    AssetMetadataPatchInput(expected_version=1, notes=submitted_notes_text),
                 )
             except AstroPhotoError as business_error_result:
                 return business_error_result
@@ -187,9 +187,9 @@ def test_simultaneous_same_version_updates_commit_once(application_database_endp
             write_attempt_result for write_attempt_result in asset_write_results if isinstance(write_attempt_result, AstroPhotoError)
         ]
         assert len(committed_write_results) == len(rejected_error_results) == 1
-        assert rejected_error_results[0].code is ApplicationErrorCode.REVISION_CONFLICT
+        assert rejected_error_results[0].application_error_code is ApplicationErrorCode.REVISION_CONFLICT
         current_asset_detail = asset_library_service.read_asset_detail(created_asset_identifier)
-        assert current_asset_detail.row_version == committed_write_results[0].confirmed_write_result.row_version == 2
-        assert current_asset_detail.notes == committed_write_results[0].confirmed_write_result.notes
+        assert current_asset_detail.asset_row_version == committed_write_results[0].confirmed_write_result.asset_row_version == 2
+        assert current_asset_detail.asset_notes_text == committed_write_results[0].confirmed_write_result.asset_notes_text
     finally:
         database_transaction_manager.close_database_engines()

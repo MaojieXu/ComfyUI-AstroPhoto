@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
-import numpy as np
+import numpy
 import pytest
 from pydantic import ValidationError
 from tests.support.nodes.examples import SDK_EXAMPLE_BUNDLE, SDK_FRAMES_OUTPUT
@@ -17,19 +17,29 @@ from astrophoto.host.nodes.identifiers import (
     convert_execution_to_cache_node_identifier,
 )
 from astrophoto.host.nodes.views import build_execution_receipt
-from astrophoto.nodes import Input, NodeDefinition, Output, Preview, SoftwareBundle, Text, register
-from astrophoto.schemas.node_preview import NodeResultReference
+from astrophoto.nodes import (
+    HostNodeDefinition,
+    LocalizedTextValue,
+    NodeInputPort,
+    NodeOutputPort,
+    NodePreviewComponent,
+    SoftwareBundleDefinition,
+    register_software_bundles,
+)
+from astrophoto.schemas.node_preview import PublishedResultReference
 from astrophoto.services.nodes.execution import run_node_operation
 from astrophoto.services.nodes.results import NodeResultStore, PublishedResultMetadata
 
-IMPORT_TEST_OUTPUT = Output.image("file_path", label=Text("File", "文件"))
-IMPORT_TEST_DEFINITION = NodeDefinition(
+IMPORT_TEST_OUTPUT = NodeOutputPort.create_image_output(
+    "file_path", port_display_label=LocalizedTextValue("File", "文件")
+)
+IMPORT_TEST_DEFINITION = HostNodeDefinition(
     "AstroPhotoSdkImportFixture",
-    Text("Import", "导入"),
+    LocalizedTextValue("Import", "导入"),
     (IMPORT_TEST_OUTPUT,),
     None,
-    components=(Preview(IMPORT_TEST_OUTPUT),),
-    resource="file",
+    declared_component_descriptors=(NodePreviewComponent(IMPORT_TEST_OUTPUT),),
+    resource_action_kind="file",
 )
 
 
@@ -84,7 +94,7 @@ def provide_fake_comfy_modules(monkeypatch):
     fake_comfy_model_management.throw_exception_if_processing_interrupted = lambda: None
     fake_torch_module = ModuleType("torch")
     fake_torch_module.Tensor = SimpleNamespace
-    fake_torch_module.float32 = np.float32
+    fake_torch_module.float32 = numpy.float32
     fake_torch_module.from_numpy = build_fake_native_tensor
     host_node_module_names = (
         "astrophoto.host.nodes.image",
@@ -163,21 +173,31 @@ def build_native_test_registration(node_identifier_text, display_title_text):
             input_pixel_values: Float32 native IMAGE pixels to return unchanged.
             backend_keyword_options: Source reference, cancellation, and parameter options.
         """
-        return np.asarray(input_pixel_values, dtype=np.float32)
+        return numpy.asarray(input_pixel_values, dtype=numpy.float32)
 
-    return register(
-        SoftwareBundle(
+    return register_software_bundles(
+        SoftwareBundleDefinition(
             f"bundle-{node_identifier_text}",
-            Text(display_title_text, display_title_text),
-            Text(display_title_text, display_title_text),
+            LocalizedTextValue(display_title_text, display_title_text),
+            LocalizedTextValue(display_title_text, display_title_text),
             (
-                NodeDefinition(
+                HostNodeDefinition(
                     node_identifier_text,
-                    Text(display_title_text, display_title_text),
-                    (Output.image("image", label=Text("Image", "图像")),),
+                    LocalizedTextValue(display_title_text, display_title_text),
+                    (
+                        NodeOutputPort.create_image_output(
+                            "image",
+                            port_display_label=LocalizedTextValue("Image", "图像"),
+                        ),
+                    ),
                     None,
-                    inputs=(Input.image("image", label=Text("Image", "图像")),),
-                    image_backend=return_input_pixels,
+                    declared_input_ports=(
+                        NodeInputPort.create_image_input(
+                            "image",
+                            port_display_label=LocalizedTextValue("Image", "图像"),
+                        ),
+                    ),
+                    image_backend_callback=return_input_pixels,
                 ),
             ),
         )
@@ -238,18 +258,18 @@ def test_node_fingerprint_stores_cache_identity_for_subgraph(
 ):
     from astrophoto.host.nodes.factory import build_host_node_adapter
 
-    source_node_registration = register(SDK_EXAMPLE_BUNDLE)[0]
+    source_node_registration = register_software_bundles(SDK_EXAMPLE_BUNDLE)[0]
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     attach_test_node_cache(
         node_result_store,
         1,
         cache_node_identifier,
         tmp_path,
-        source_node_registration.node.node_id,
+        source_node_registration.declared_node_definition.node_type_identifier,
     )
     host_node_adapter = build_host_node_adapter(
         SimpleNamespace(
-            node_cache=SimpleNamespace(node_result_store=node_result_store),
+            canvas_result_cache=SimpleNamespace(node_result_store=node_result_store),
         ),
         source_node_registration,
     )
@@ -287,14 +307,14 @@ def test_non_native_host_execution_separates_prompt_and_cache_identifiers(
 ):
     from astrophoto.host.nodes.factory import build_host_node_adapter
 
-    source_node_registration = register(SDK_EXAMPLE_BUNDLE)[0]
+    source_node_registration = register_software_bundles(SDK_EXAMPLE_BUNDLE)[0]
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     attach_test_node_cache(
         node_result_store,
         1,
         cache_node_identifier,
         tmp_path,
-        source_node_registration.node.node_id,
+        source_node_registration.declared_node_definition.node_type_identifier,
     )
     library_service_binding = SimpleNamespace(
         active_library_services=SimpleNamespace(
@@ -303,9 +323,9 @@ def test_non_native_host_execution_separates_prompt_and_cache_identifiers(
         )
     )
     bound_application_instance = SimpleNamespace(
-        software=SimpleNamespace(is_software_enabled=lambda node_software_bundle: True),
+        software_registry_service=SimpleNamespace(is_software_enabled=lambda node_software_bundle: True),
         application_runtime_context=SimpleNamespace(is_trusted_local_host=True),
-        storage=SimpleNamespace(
+        library_storage_manager=SimpleNamespace(
             acquire_library_service_binding=lambda: nullcontext(library_service_binding),
         ),
     )
@@ -326,7 +346,10 @@ def test_non_native_host_execution_separates_prompt_and_cache_identifiers(
     execution_receipt_payload = executed_node_output.ui["astrophoto_result"][0]
 
     assert execution_receipt_payload["node_id"] == execution_node_identifier
-    assert execution_receipt_payload["type"] == source_node_registration.node.node_id
+    assert (
+        execution_receipt_payload["type"]
+        == source_node_registration.declared_node_definition.node_type_identifier
+    )
     assert (1, cache_node_identifier) in node_result_store.node_states_by_identifier
     if cache_node_identifier != execution_node_identifier:
         assert (1, execution_node_identifier) not in node_result_store.node_states_by_identifier
@@ -348,7 +371,7 @@ def test_non_native_receipt_preserves_execution_parents_and_cache_storage(
     source_cache_node_identifier,
     source_execution_node_identifier,
 ):
-    source_node_registration, _, batch_node_registration = register(SDK_EXAMPLE_BUNDLE)
+    source_node_registration, _, batch_node_registration = register_software_bundles(SDK_EXAMPLE_BUNDLE)
     node_result_store = NodeResultStore(RuntimeCacheSettings(minimum_free_bytes=0))
     for cache_node_id, node_registration_entry in (
         (source_cache_node_identifier, source_node_registration),
@@ -359,7 +382,7 @@ def test_non_native_receipt_preserves_execution_parents_and_cache_storage(
             1,
             cache_node_id,
             tmp_path,
-            node_registration_entry.node.node_id,
+            node_registration_entry.declared_node_definition.node_type_identifier,
         )
     source_node_publication = run_node_operation(
         source_node_registration,
@@ -425,21 +448,21 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
         1,
         source_cache_node_identifier,
         tmp_path,
-        source_node_registration.node.node_id,
+        source_node_registration.declared_node_definition.node_type_identifier,
     )
     attach_test_node_cache(
         node_result_store,
         1,
         cache_node_identifier,
         tmp_path,
-        target_node_registration.node.node_id,
+        target_node_registration.declared_node_definition.node_type_identifier,
     )
-    input_image_tensor = build_fake_native_tensor(np.ones((1, 2, 2, 1), dtype=np.float32))
+    input_image_tensor = build_fake_native_tensor(numpy.ones((1, 2, 2, 1), dtype=numpy.float32))
     published_source_reference = publish_native_tensor(
         node_result_store,
         1,
         source_cache_node_identifier,
-        source_node_registration.node.node_id,
+        source_node_registration.declared_node_definition.node_type_identifier,
         input_image_tensor,
     )
     software_program_stub = SimpleNamespace(
@@ -447,10 +470,15 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
         is_program_current=lambda: True,
     )
     bound_application_instance = SimpleNamespace(
-        software=SimpleNamespace(
+        software_registry_service=SimpleNamespace(
             get_software_program=lambda node_software_bundle: software_program_stub,
         ),
-        node_types=frozenset({source_node_registration.node.node_id, target_node_registration.node.node_id}),
+        registered_node_types=frozenset(
+            {
+                source_node_registration.declared_node_definition.node_type_identifier,
+                target_node_registration.declared_node_definition.node_type_identifier,
+            }
+        ),
     )
     active_library_services = SimpleNamespace(
         canvas_result_cache=SimpleNamespace(node_result_store=node_result_store),
@@ -458,10 +486,12 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
     )
     execution_prompt_workflow = {
         execution_node_identifier: {
-            "class_type": target_node_registration.node.node_id,
+            "class_type": target_node_registration.declared_node_definition.node_type_identifier,
             "inputs": {"image": [source_execution_node_identifier, 0]},
         },
-        source_execution_node_identifier: {"class_type": source_node_registration.node.node_id},
+        source_execution_node_identifier: {
+            "class_type": source_node_registration.declared_node_definition.node_type_identifier
+        },
     }
     native_node_output = run_native_image_operation(
         bound_application_instance,
@@ -482,7 +512,7 @@ def test_native_image_execution_uses_execution_prompt_and_cache_storage(
         published_source_reference.result_publication_generation,
         "image",
     ]
-    assert np.array_equal(
+    assert numpy.array_equal(
         native_node_output.values[0].numpy(),
         input_image_tensor.numpy(),
     )
@@ -514,7 +544,7 @@ def test_preview_target_resolves_execution_prompt_to_cache_reference(
         tmp_path,
         registered_node_type,
     )
-    input_image_tensor = build_fake_native_tensor(np.ones((1, 2, 2, 1), dtype=np.float32))
+    input_image_tensor = build_fake_native_tensor(numpy.ones((1, 2, 2, 1), dtype=numpy.float32))
     published_source_reference = publish_native_tensor(
         node_result_store,
         target_canvas_identifier,
@@ -522,7 +552,9 @@ def test_preview_target_resolves_execution_prompt_to_cache_reference(
         registered_node_type,
         input_image_tensor,
     )
-    preview_target_node = build_preview_target_node(SimpleNamespace(node_cache=SimpleNamespace(node_result_store=node_result_store)))
+    preview_target_node = build_preview_target_node(
+        SimpleNamespace(canvas_result_cache=SimpleNamespace(node_result_store=node_result_store))
+    )
     monkeypatch.setattr(
         preview_target_node,
         "hidden",
@@ -558,11 +590,18 @@ def test_http_node_result_reference_accepts_cache_node_identifier(
         "generation": 1,
         "port": "image",
     }
-    node_result_reference_model = NodeResultReference.model_validate(node_result_reference_payload)
-    assert node_result_reference_model.node_id == cache_node_identifier
+    node_result_reference_model = PublishedResultReference.model_validate(
+        node_result_reference_payload
+    )
+    assert node_result_reference_model.canvas_node_identifier == cache_node_identifier
     if cache_node_identifier != execution_node_identifier:
         with pytest.raises(ValidationError):
-            NodeResultReference.model_validate({**node_result_reference_payload, "node_id": execution_node_identifier})
+            PublishedResultReference.model_validate(
+                {
+                    **node_result_reference_payload,
+                    "node_id": execution_node_identifier,
+                }
+            )
 
 
 @pytest.mark.parametrize(
@@ -577,11 +616,11 @@ def test_import_task_event_uses_frontend_cache_node_identifier(
 ):
     import astrophoto.host.nodes.factory as host_factory_module
 
-    resource_node_registration = register(
-        SoftwareBundle(
+    resource_node_registration = register_software_bundles(
+        SoftwareBundleDefinition(
             "resource-fixture",
-            Text("Resource", "资源"),
-            Text("Resource", "资源"),
+            LocalizedTextValue("Resource", "资源"),
+            LocalizedTextValue("Resource", "资源"),
             (IMPORT_TEST_DEFINITION,),
         )
     )[0]
@@ -598,9 +637,9 @@ def test_import_task_event_uses_frontend_cache_node_identifier(
         )
     )
     bound_application_instance = SimpleNamespace(
-        software=SimpleNamespace(is_software_enabled=lambda node_software_bundle: True),
+        software_registry_service=SimpleNamespace(is_software_enabled=lambda node_software_bundle: True),
         application_runtime_context=SimpleNamespace(is_trusted_local_host=True),
-        storage=SimpleNamespace(
+        library_storage_manager=SimpleNamespace(
             acquire_library_service_binding=lambda: nullcontext(service_binding_stub),
         ),
     )

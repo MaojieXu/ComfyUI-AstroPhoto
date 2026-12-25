@@ -48,14 +48,16 @@ class RuntimeChoicePreferences(RuntimeSettingsBase):
     """Share the exact same option sets between TOML sections and HTTP fields."""
 
     allowed_preference_field_values: ClassVar[dict[str, list[int]]] = {
-        "conversion_workers": list(range(1, 9)),
+        "conversion_worker_count": list(range(1, 9)),
         "conversion_memory_bytes": [memory_budget_gib_count * 1024**3 for memory_budget_gib_count in (1, 2, 4, 8, 16)],
         "max_decoded_bytes": [
             decoded_limit_mib_count * _RUNTIME_PREFERENCE_MIB_IN_BYTES for decoded_limit_mib_count in (256, 512, 1024, 2048)
         ],
         "hover_delay_ms": [0, 120, 300, 500],
-        "max_edge": [256, 512, 1024, 2048, 4096, 8192, 0],
-        "cache_bytes": [cache_capacity_mib_count * _RUNTIME_PREFERENCE_MIB_IN_BYTES for cache_capacity_mib_count in (32, 64, 128, 256)],
+        "preview_edge_limit_pixels": [256, 512, 1024, 2048, 4096, 8192, 0],
+        "preview_cache_capacity_bytes": [
+            cache_capacity_mib_count * _RUNTIME_PREFERENCE_MIB_IN_BYTES for cache_capacity_mib_count in (32, 64, 128, 256)
+        ],
     }
 
     @field_validator("*")
@@ -76,31 +78,39 @@ class RuntimeChoicePreferences(RuntimeSettingsBase):
 class RuntimePreviewPreferences(RuntimeChoicePreferences):
     """User-adjustable display and preview settings."""
 
-    hover_enabled: bool = Field(default=True, description="Show previews when hovering over library items.")
-    node_auto_preview: bool = Field(default=True, description="Automatically run node previews after parameter edits.")
+    is_hover_preview_enabled: bool = Field(
+        default=True, alias="hover_enabled", description="Show previews when hovering over library items."
+    )
+    is_node_auto_preview_enabled: bool = Field(
+        default=True, alias="node_auto_preview", description="Automatically run node previews after parameter edits."
+    )
     hover_delay_ms: int = Field(default=120, description="Hover delay in milliseconds (0, 120, 300 or 500).")
-    max_edge: int = Field(
+    preview_edge_limit_pixels: int = Field(
         default=_RUNTIME_DEFAULT_PREVIEW_SETTINGS.preview_edge_limit_pixels,
+        alias="max_edge",
         description="Preview edge in pixels (0, 256, 512, 1024, 2048, 4096 or 8192).",
     )
-    cache_bytes: int = Field(
+    preview_cache_capacity_bytes: int = Field(
         default=_RUNTIME_DEFAULT_PREVIEW_SETTINGS.preview_cache_capacity_bytes,
+        alias="cache_bytes",
         description="Preview cache in bytes (32, 64, 128 or 256 MiB).",
     )
 
     def project_preview_settings(self) -> RuntimePreviewSettings:
         """Project active display budgets for the preview service."""
         return RuntimePreviewSettings(
-            preview_edge_limit_pixels=self.max_edge,
-            preview_cache_capacity_bytes=self.cache_bytes,
+            preview_edge_limit_pixels=self.preview_edge_limit_pixels,
+            preview_cache_capacity_bytes=self.preview_cache_capacity_bytes,
         )
 
 
 class RuntimeMediaPreferences(RuntimeChoicePreferences):
     """Conversion budgets adjustable from the workbench."""
 
-    conversion_workers: int = Field(
-        default=_RUNTIME_DEFAULT_MEDIA_SETTINGS.conversion_workers, description="Parallel image conversions (1 to 8)."
+    conversion_worker_count: int = Field(
+        default=_RUNTIME_DEFAULT_MEDIA_SETTINGS.conversion_worker_count,
+        alias="conversion_workers",
+        description="Parallel image conversions (1 to 8).",
     )
     conversion_memory_bytes: int = Field(
         default=_RUNTIME_DEFAULT_MEDIA_SETTINGS.conversion_memory_bytes,
@@ -129,12 +139,13 @@ class RuntimeMediaPreferences(RuntimeChoicePreferences):
 class RuntimeApplicationPreferences(RuntimeSettingsBase):
     """Library selection independent of the settings directory."""
 
-    data_home: str = Field(
+    library_root_path: str = Field(
         default_factory=lambda: str(resolve_runtime_home_path()),
+        alias="data_home",
         description="Absolute library path after restart. Does not relocate settings.",
     )
 
-    @field_validator("data_home")
+    @field_validator("library_root_path")
     @classmethod
     def validate_library_directory_path(cls, library_directory_path: str) -> str:
         """Check the saved path without resolving it relative to the host.
@@ -149,40 +160,51 @@ class RuntimeApplicationPreferences(RuntimeSettingsBase):
 class RuntimeMcpPreferences(RuntimeSettingsBase):
     """User-selected listener port."""
 
-    port: int = Field(
-        default=DEFAULT_MCP_PORT, ge=1, le=MAX_MCP_PORT_NUMBER, description="Local MCP port after restart (1 to 65535, distinct from HTTP)."
+    mcp_listener_port: int = Field(
+        default=DEFAULT_MCP_PORT,
+        ge=1,
+        le=MAX_MCP_PORT_NUMBER,
+        alias="port",
+        description="Local MCP port after restart (1 to 65535, distinct from HTTP).",
     )
 
 
 class RuntimeSoftwarePreferences(RuntimeSettingsBase):
     """Optional overrides per installed software identifier."""
 
-    enabled: bool | None = Field(default=None, description="Enable this software bundle.")
-    path: str | None = Field(default=None, description="Absolute executable path. Leave empty for automatic detection.")
+    is_software_enabled: bool | None = Field(default=None, alias="enabled", description="Enable this software bundle.")
+    executable_file_path: str | None = Field(
+        default=None, alias="path", description="Absolute executable path. Leave empty for automatic detection."
+    )
 
 
 class RuntimePreferenceSettings(RuntimePreviewPreferences, RuntimeMediaPreferences, RuntimeApplicationPreferences):
     """Validate the fields exposed through the environment endpoint."""
 
-    mcp_port: int = Field(
+    mcp_listener_port: int = Field(
         default=DEFAULT_MCP_PORT,
         ge=1,
         le=MAX_MCP_PORT_NUMBER,
-        description=RuntimeMcpPreferences.model_fields["port"].description,
+        alias="mcp_port",
+        description=RuntimeMcpPreferences.model_fields["mcp_listener_port"].description,
     )
 
 
 class RuntimePreferenceFile(RuntimeSettingsBase):
     """On-disk preferences grouped by responsibility."""
 
-    revision: int = Field(default=0, ge=0, description="Managed preference revision for conflict detection. Do not edit.")
-    application: RuntimeApplicationPreferences = Field(default_factory=RuntimeApplicationPreferences)
-    preview: RuntimePreviewPreferences = RuntimePreviewPreferences()
-    media: RuntimeMediaPreferences = RuntimeMediaPreferences()
-    mcp: RuntimeMcpPreferences = RuntimeMcpPreferences()
-    software: Mapping[str, RuntimeSoftwarePreferences] = Field(default_factory=dict)
+    preference_document_revision: int = Field(
+        default=0, ge=0, alias="revision", description="Managed preference revision for conflict detection. Do not edit."
+    )
+    runtime_application_preferences: RuntimeApplicationPreferences = Field(
+        default_factory=RuntimeApplicationPreferences, alias="application"
+    )
+    runtime_preview_preferences: RuntimePreviewPreferences = Field(default=RuntimePreviewPreferences(), alias="preview")
+    runtime_media_preferences: RuntimeMediaPreferences = Field(default=RuntimeMediaPreferences(), alias="media")
+    runtime_mcp_preferences: RuntimeMcpPreferences = Field(default=RuntimeMcpPreferences(), alias="mcp")
+    software_preferences_by_identifier: Mapping[str, RuntimeSoftwarePreferences] = Field(default_factory=dict, alias="software")
 
-    @field_validator("software")
+    @field_validator("software_preferences_by_identifier")
     @classmethod
     def wrap_software_preferences(
         cls, software_preferences_by_identifier: dict[str, RuntimeSoftwarePreferences]
@@ -190,7 +212,7 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
         """Freeze the freshly validated mapping as well as its frozen entries."""
         return MappingProxyType(software_preferences_by_identifier)
 
-    @field_serializer("software", mode="wrap")
+    @field_serializer("software_preferences_by_identifier", mode="wrap")
     def serialize_software_preferences(
         self,
         software_preferences_by_identifier: Mapping[str, RuntimeSoftwarePreferences],
@@ -203,7 +225,10 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
     def saved_preference_values(self) -> RuntimePreferenceSettings:
         """Flatten saved sections for startup overrides and the environment API without applying overrides."""
         return RuntimePreferenceSettings.model_construct(
-            **self.application.model_dump(), **self.preview.model_dump(), **self.media.model_dump(), mcp_port=self.mcp.port
+            **self.runtime_application_preferences.model_dump(),
+            **self.runtime_preview_preferences.model_dump(),
+            **self.runtime_media_preferences.model_dump(),
+            mcp_listener_port=self.runtime_mcp_preferences.mcp_listener_port,
         )
 
     def is_software_enabled(self, software_bundle_identifier: str, is_default_software_enabled: bool) -> bool:
@@ -213,10 +238,10 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
             software_bundle_identifier: Software registration to inspect.
             is_default_software_enabled: Default when there is no saved switch.
         """
-        software_bundle_preferences = self.software.get(software_bundle_identifier)
-        if software_bundle_preferences is None or software_bundle_preferences.enabled is None:
+        software_bundle_preferences = self.software_preferences_by_identifier.get(software_bundle_identifier)
+        if software_bundle_preferences is None or software_bundle_preferences.is_software_enabled is None:
             return is_default_software_enabled
-        return software_bundle_preferences.enabled
+        return software_bundle_preferences.is_software_enabled
 
     def complete_preference_document(
         self,
@@ -226,31 +251,39 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
         """Fill the selected library and installed bundle defaults without running detection.
 
         Args:
-            configuration_root_directory: Default library only when the document omits data_home.
+            configuration_root_directory: Default library only when the document omits the library root path.
             software_bundle_preferences_by_identifier: Installed defaults keyed by bundle identifier.
         """
-        completed_application_preferences = self.application
-        if "data_home" not in completed_application_preferences.model_fields_set:
-            completed_application_preferences = RuntimeApplicationPreferences(data_home=str(configuration_root_directory))
+        completed_application_preferences = self.runtime_application_preferences
+        if "library_root_path" not in completed_application_preferences.model_fields_set:
+            completed_application_preferences = RuntimeApplicationPreferences.model_validate(
+                {"data_home": str(configuration_root_directory)}
+            )
         if not software_bundle_preferences_by_identifier:
-            if completed_application_preferences is self.application:
+            if completed_application_preferences is self.runtime_application_preferences:
                 return self
-            return self.model_copy(update={"application": completed_application_preferences})
-        completed_software_preferences = dict(self.software)
+            return self.model_copy(update={"runtime_application_preferences": completed_application_preferences})
+        completed_software_preferences = dict(self.software_preferences_by_identifier)
         for (
             software_bundle_identifier,
             default_software_preferences,
         ) in software_bundle_preferences_by_identifier.items():
-            saved_software_preferences = self.software.get(software_bundle_identifier)
+            saved_software_preferences = self.software_preferences_by_identifier.get(software_bundle_identifier)
             completed_software_preferences[software_bundle_identifier] = (
                 default_software_preferences.model_copy(update=saved_software_preferences.model_dump(exclude_none=True))
                 if saved_software_preferences
                 else default_software_preferences
             )
-        if completed_application_preferences is self.application and completed_software_preferences == self.software:
+        if (
+            completed_application_preferences is self.runtime_application_preferences
+            and completed_software_preferences == self.software_preferences_by_identifier
+        ):
             return self
         return self.model_copy(
-            update={"application": completed_application_preferences, "software": MappingProxyType(completed_software_preferences)}
+            update={
+                "runtime_application_preferences": completed_application_preferences,
+                "software_preferences_by_identifier": MappingProxyType(completed_software_preferences),
+            }
         )
 
     def apply_preference_changes(self, preference_changes_by_name: dict[str, object]) -> Self:
@@ -260,18 +293,58 @@ class RuntimePreferenceFile(RuntimeSettingsBase):
             preference_changes_by_name: Editable fields with resets resolved to their defaults.
         """
         updated_sections_by_name = {}
-        for preference_section_name in ("application", "preview", "media"):
+        for preference_section_name in (
+            "runtime_application_preferences",
+            "runtime_preview_preferences",
+            "runtime_media_preferences",
+        ):
             saved_preference_section = getattr(self, preference_section_name)
             preference_section_type = type(saved_preference_section)
             updated_field_names = preference_section_type.model_fields.keys() & preference_changes_by_name.keys()
             if updated_field_names:
-                updated_sections_by_name[preference_section_name] = preference_section_type.model_validate(
-                    saved_preference_section.model_dump()
-                    | {
-                        preference_field_name: preference_changes_by_name[preference_field_name]
-                        for preference_field_name in updated_field_names
-                    }
-                )
-        if "mcp_port" in preference_changes_by_name:
-            updated_sections_by_name["mcp"] = RuntimeMcpPreferences.model_validate({"port": preference_changes_by_name["mcp_port"]})
+                updated_section_values = saved_preference_section.model_dump(by_alias=True)
+                for preference_field_name in updated_field_names:
+                    model_field_definition = preference_section_type.model_fields[preference_field_name]
+                    document_field_name = (
+                        model_field_definition.alias
+                        if isinstance(model_field_definition.alias, str)
+                        else preference_field_name
+                    )
+                    updated_section_values[document_field_name] = preference_changes_by_name[preference_field_name]
+                updated_sections_by_name[preference_section_name] = preference_section_type.model_validate(updated_section_values)
+        if "mcp_listener_port" in preference_changes_by_name:
+            updated_sections_by_name["runtime_mcp_preferences"] = RuntimeMcpPreferences.model_validate(
+                {"port": preference_changes_by_name["mcp_listener_port"]}
+            )
         return self.model_copy(update=updated_sections_by_name)
+
+
+def resolve_preference_wire_name(preference_field_name: str) -> str:
+    """Return the persisted or HTTP wire name for one Python preference field.
+
+    Args:
+        preference_field_name: Python preference field declared on the settings model.
+
+    Returns:
+        The existing persisted or HTTP field name for that preference.
+    """
+    model_field_definition = RuntimePreferenceSettings.model_fields[preference_field_name]
+    return model_field_definition.alias if isinstance(model_field_definition.alias, str) else preference_field_name
+
+
+def resolve_preference_field_name(preference_wire_name: str) -> str | None:
+    """Return the Python preference field declaring a persisted or HTTP wire name.
+
+    Args:
+        preference_wire_name: Persisted or HTTP preference name accepted at the boundary.
+
+    Returns:
+        The matching Python preference field, or None when the name is undeclared.
+    """
+    for preference_field_name, model_field_definition in RuntimePreferenceSettings.model_fields.items():
+        declared_wire_name = (
+            model_field_definition.alias if isinstance(model_field_definition.alias, str) else preference_field_name
+        )
+        if declared_wire_name == preference_wire_name:
+            return preference_field_name
+    return None

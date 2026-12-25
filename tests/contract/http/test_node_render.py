@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable
 from pathlib import Path
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from numpy.typing import NDArray
 from tests.support.application import (
@@ -25,14 +25,14 @@ from astrophoto.services.nodes.cache import CanvasCacheNodeRecord, CanvasCacheSn
 from astrophoto.services.nodes.results import NodePublicationKind, NodeResultStore, PublishedNodeReference, PublishedResultMetadata
 
 NODE_RENDER_PATH = "/nodes/render"
-write_fits_file_callback: Callable[[Path, NDArray[np.float32]], None] = fits.writeto
+write_fits_file_callback: Callable[[Path, NDArray[numpy.float32]], None] = fits.writeto
 
 
 def _publish_node_result(
     node_result_store: NodeResultStore,
     scope_canvas_identifier: int,
     publication_kind_value: NodePublicationKind,
-    result_array_values: NDArray[np.float32],
+    result_array_values: NDArray[numpy.float32],
     published_result_metadata: PublishedResultMetadata | None = None,
 ) -> PublishedNodeReference:
     """Publish one renderable result fixture to the node result store.
@@ -70,7 +70,7 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
     async def verify_node_render_http_contract() -> None:
         """Exercise preview, monochrome, formal, and invalid node-render requests."""
         runtime_application_settings = RuntimeAppSettings(
-            data_home=tmp_path,
+            library_root_path=tmp_path,
             runtime_system_settings=RuntimeSystemSettings(cache=RuntimeCacheSettings(minimum_free_bytes=0)),
         )
         bound_application_instance = AstroPhotoApplication[LibraryServiceRegistry](
@@ -89,12 +89,12 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
             )
             assert canvas_result_scope.scope_canvas_identifier is not None
             scope_canvas_identifier = canvas_result_scope.scope_canvas_identifier
-            source_pixel_matrix = np.arange(1200 * 600, dtype=np.float32).reshape(600, 1200)
+            source_pixel_matrix = numpy.arange(1200 * 600, dtype=numpy.float32).reshape(600, 1200)
             baseline_published_reference = _publish_node_result(
                 canvas_result_cache.node_result_store,
                 scope_canvas_identifier,
                 "output",
-                np.stack(
+                numpy.stack(
                     [
                         source_pixel_matrix,
                         source_pixel_matrix,
@@ -156,7 +156,7 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     preview_response_bytes = await preview_http_response.read()
                     assert preview_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
                     assert len(preview_response_bytes) == 1200 * 600 * 2
-                    decoded_pixel_array = np.frombuffer(preview_response_bytes, dtype="<u2").reshape(600, 1200)
+                    decoded_pixel_array = numpy.frombuffer(preview_response_bytes, dtype="<u2").reshape(600, 1200)
                     assert decoded_pixel_array[0, 0] > decoded_pixel_array[-1, 0]
 
                 monochrome_render_payload = {
@@ -181,10 +181,10 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     monochrome_response_bytes = await monochrome_http_response.read()
                     assert monochrome_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
                     assert len(monochrome_response_bytes) == 1200 * 600 * 2
-                    monochrome_pixel_array = np.frombuffer(monochrome_response_bytes, dtype="<u2").reshape(600, 1200)
-                    np.testing.assert_array_equal(monochrome_pixel_array[0], 65535)
+                    monochrome_pixel_array = numpy.frombuffer(monochrome_response_bytes, dtype="<u2").reshape(600, 1200)
+                    numpy.testing.assert_array_equal(monochrome_pixel_array[0], 65535)
                     assert monochrome_pixel_array[-1, 0] == 0
-                    np.testing.assert_array_equal(monochrome_pixel_array[-1, 1:], 65535)
+                    numpy.testing.assert_array_equal(monochrome_pixel_array[-1, 1:], 65535)
 
                 formal_render_payload = {
                     "source": baseline_reference_payload,
@@ -208,21 +208,21 @@ def test_node_render_exact_preview_and_formal_baseline(tmp_path: Path) -> None:
                     formal_response_bytes = await formal_http_response.read()
                     assert formal_http_response.headers["X-AstroPhoto-Pixel-Format"] == "uint16le"
                     assert len(formal_response_bytes) == 1200 * 600 * 2 * 3
-                    formal_pixel_array = np.frombuffer(formal_response_bytes, dtype="<u2").reshape(600, 1200, 3)
-                    np.testing.assert_array_equal(
+                    formal_pixel_array = numpy.frombuffer(formal_response_bytes, dtype="<u2").reshape(600, 1200, 3)
+                    numpy.testing.assert_array_equal(
                         formal_pixel_array[0, 0],
                         [65535, 65535, 65535],
                     )
-                    np.testing.assert_array_equal(formal_pixel_array[-1, 0], [0, 0, 0])
-                    np.testing.assert_array_equal(
+                    numpy.testing.assert_array_equal(formal_pixel_array[-1, 0], [0, 0, 0])
+                    numpy.testing.assert_array_equal(
                         formal_pixel_array[-1, 1],
                         [65535, 65535, 65535],
                     )
-                    np.testing.assert_array_equal(
+                    numpy.testing.assert_array_equal(
                         formal_pixel_array[:, :, 0],
                         formal_pixel_array[:, :, 1],
                     )
-                    np.testing.assert_array_equal(
+                    numpy.testing.assert_array_equal(
                         formal_pixel_array[:, :, 0],
                         formal_pixel_array[:, :, 2],
                     )

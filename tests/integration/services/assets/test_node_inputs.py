@@ -38,13 +38,13 @@ def test_managed_node_inputs(media_runtime_factory):
                 )
             },
         )
-    assert stale_version_error.value.code == "REVISION_CONFLICT"
+    assert stale_version_error.value.application_error_code == "REVISION_CONFLICT"
     with media_runtime_service.database_transaction_manager.open_write_transaction() as database_write_transaction:
         database_write_transaction.database_write_session.get(ManagedFileRecord, first_file_identifier).is_file_excluded = True
     with pytest.raises(AstroPhotoError) as excluded_file_error:
         resolve_managed_member_paths(media_runtime_service, {first_asset_member})
-    assert excluded_file_error.value.code == "INVALID_REQUEST"
+    assert excluded_file_error.value.application_error_code == "INVALID_REQUEST"
     second_frame_path.write_bytes(b"changed")
     with pytest.raises(AstroPhotoError) as changed_file_error:
         resolve_managed_member_paths(media_runtime_service, {second_asset_member})
-    assert changed_file_error.value.code == "ASSET_FILE_UNAVAILABLE"
+    assert changed_file_error.value.application_error_code == "ASSET_FILE_UNAVAILABLE"

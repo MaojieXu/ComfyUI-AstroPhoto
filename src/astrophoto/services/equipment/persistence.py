@@ -61,6 +61,6 @@ def flush_equipment_profile(
         ):
             raise AstroPhotoError(
                 ApplicationErrorCode.EQUIPMENT_CONFLICT,
-                details={"reason": "name_taken"},
+                public_error_details={"reason": "name_taken"},
             ) from database_integrity_error
         raise

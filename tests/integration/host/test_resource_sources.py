@@ -2,7 +2,7 @@
 
 import asyncio
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from sqlalchemy import select
@@ -52,28 +52,33 @@ def test_video_asset_resolves_as_single_file_node_source(tmp_path):
                 scheduled_import_jobs = []
                 committed_import_operation = commit_import_plan(
                     media_library_runtime,
-                    import_preview_plan.preview_id,
+                    import_preview_plan.import_preview_identifier,
                     "video-source",
                     operation_scheduled_callback=scheduled_import_jobs.append,
                 )
                 await asyncio.wrap_future(scheduled_import_jobs[0])
                 completed_import_outcome = read_import_receipt(
                     media_library_runtime,
-                    committed_import_operation.operation_id,
+                    committed_import_operation.media_operation_identifier,
                 )
-                assert completed_import_outcome.status == "completed"
+                assert completed_import_outcome.operation_status_kind == "completed"
                 imported_asset_record = media_library_runtime.asset_record_service.read_asset_detail(
-                    completed_import_outcome.created[0].asset_id
+                    completed_import_outcome.created_unit_results[
+                        0
+                    ].created_asset_identifier
                 )
                 selected_source_record = resolve_asset_node_source(
                     media_library_runtime,
-                    imported_asset_record.id,
+                    imported_asset_record.asset_record_identifier,
                     None,
                 )
                 assert (
                     selected_source_record.registered_node_type,
                     selected_source_record.source_display_title,
-                ) == ("AstroPhotoFileSource", imported_asset_record.name)
+                ) == (
+                    "AstroPhotoFileSource",
+                    imported_asset_record.asset_display_name,
+                )
                 source_input_locator = selected_source_record.source_input_locator
                 run_fixture_node, node_result_store, *_ = bind_resource_canvas_nodes(
                     resource_host_application,
@@ -95,7 +100,7 @@ def test_video_asset_resolves_as_single_file_node_source(tmp_path):
                     assert stored_managed_path == (
                         media_library_runtime.managed_media_paths.resolve_asset_directory(
                             "video",
-                            imported_asset_record.name,
+                            imported_asset_record.asset_display_name,
                         )
                         / "capture.ser"
                     )
@@ -120,7 +125,7 @@ def test_video_asset_resolves_as_single_file_node_source(tmp_path):
                         second_import_jobs = []
                         second_import_operation = commit_import_plan(
                             second_media_runtime,
-                            second_import_plan.preview_id,
+                            second_import_plan.import_preview_identifier,
                             "same-id",
                             operation_scheduled_callback=second_import_jobs.append,
                         )
@@ -128,11 +133,11 @@ def test_video_asset_resolves_as_single_file_node_source(tmp_path):
                         assert (
                             read_import_receipt(
                                 second_media_runtime,
-                                second_import_operation.operation_id,
+                                second_import_operation.media_operation_identifier,
                             )
-                            .created[0]
-                            .asset_id
-                            == imported_asset_record.id
+                            .created_unit_results[0]
+                            .created_asset_identifier
+                            == imported_asset_record.asset_record_identifier
                         )
                         with pytest.raises(AstroPhotoError) as changed_source_error:
                             list_source_file_members(
@@ -140,10 +145,10 @@ def test_video_asset_resolves_as_single_file_node_source(tmp_path):
                                 source_input_locator,
                                 False,
                             )
-                        assert changed_source_error.value.details == {"reason": "reselect_source"}
+                        assert changed_source_error.value.public_error_details == {"reason": "reselect_source"}
                 with pytest.raises(AstroPhotoError) as rejected_folder_error:
                     run_fixture_node("TestFolderSource", source=source_input_locator)
-                assert rejected_folder_error.value.details == {"reason": "reselect_source"}
+                assert rejected_folder_error.value.public_error_details == {"reason": "reselect_source"}
         finally:
             await resource_host_application.close_application_lifecycle()
 
@@ -178,17 +183,21 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
                 scheduled_import_jobs = []
                 committed_import_operation = commit_import_plan(
                     media_library_runtime,
-                    import_preview_plan.preview_id,
+                    import_preview_plan.import_preview_identifier,
                     "sequence-member",
                     operation_scheduled_callback=scheduled_import_jobs.append,
                 )
                 await asyncio.wrap_future(scheduled_import_jobs[0])
                 completed_import_outcome = read_import_receipt(
                     media_library_runtime,
-                    committed_import_operation.operation_id,
+                    committed_import_operation.media_operation_identifier,
                 )
-                assert completed_import_outcome.status == "completed"
-                imported_asset_identifier = completed_import_outcome.created[0].asset_id
+                assert completed_import_outcome.operation_status_kind == "completed"
+                imported_asset_identifier = (
+                    completed_import_outcome.created_unit_results[
+                        0
+                    ].created_asset_identifier
+                )
                 with media_library_runtime.database_transaction_manager.open_read_session() as database_read_session:
                     managed_file_records = list(
                         database_read_session.scalars(
@@ -250,7 +259,7 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
                             published_member_result.execution_result_references[0],
                             is_formal_lease=not is_trial_execution,
                         ) as leased_member_path:
-                            assert np.all(fits.getdata(leased_member_path) == expected_pixel_value)
+                            assert numpy.all(fits.getdata(leased_member_path) == expected_pixel_value)
                 with media_library_runtime.database_transaction_manager.open_write_transaction() as database_write_transaction:
                     database_write_transaction.database_write_session.get_one(
                         ManagedFileRecord,
@@ -262,7 +271,7 @@ def test_file_source_resolves_the_selected_sequence_member(tmp_path):
                         imported_asset_identifier,
                         first_managed_file_id,
                     )
-                assert rejected_source_error.value.code == "RESOURCE_NOT_FOUND"
+                assert rejected_source_error.value.application_error_code == "RESOURCE_NOT_FOUND"
                 with pytest.raises(AstroPhotoError):
                     run_fixture_node(
                         "TestFileSource",

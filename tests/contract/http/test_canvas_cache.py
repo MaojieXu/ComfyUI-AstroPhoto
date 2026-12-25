@@ -32,7 +32,7 @@ async def open_canvas_cache_http(temporary_home_root):
         HTTP test client and authorized browser request headers.
     """
     bound_application_instance = AstroPhotoApplication(
-        RuntimeAppSettings(data_home=temporary_home_root),
+        RuntimeAppSettings(library_root_path=temporary_home_root),
         is_trusted_local_host=True,
     )
     bound_application_instance.registered_node_types = frozenset({"Registered"})

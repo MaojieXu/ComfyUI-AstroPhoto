@@ -4,7 +4,7 @@ import asyncio
 import time
 from pathlib import Path
 
-import numpy as np
+import numpy
 from astropy.io import fits
 from fastmcp import Client
 from tests.support.http import (
@@ -353,7 +353,7 @@ def test_http_imported_asset_is_queryable_and_readable_through_mcp(tmp_path):
     async def verify_cross_protocol_exchange():
         """Import an image over HTTP and read it back as an agent."""
         source_file_path = tmp_path / "cross-protocol.fit"
-        fits.writeto(source_file_path, np.full((3, 5), 17, dtype=np.int16))
+        fits.writeto(source_file_path, numpy.full((3, 5), 17, dtype=numpy.int16))
         asset_display_name = "Cross Protocol M31"
 
         async with open_isolated_application(
@@ -366,7 +366,9 @@ def test_http_imported_asset_is_queryable_and_readable_through_mcp(tmp_path):
             }
             mcp_listener_instance = running_application_instance.mcp_listener_controller
             assert mcp_listener_instance is not None
-            mcp_listener_url = mcp_listener_instance.read_listener_details().url
+            mcp_listener_url = (
+                mcp_listener_instance.read_listener_details().listener_service_url
+            )
             assert mcp_listener_url is not None
             async with (
                 create_route_test_client(

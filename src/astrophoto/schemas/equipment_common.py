@@ -7,7 +7,7 @@ from pydantic_core import PydanticCustomError
 
 from ..core.constants import DEFAULT_PAGE_ITEM_COUNT, MAX_PAGE_ITEM_COUNT
 from ..domain.equipment import EquipmentSortField, ProfileStatusKind
-from .schema_models import InputModel, OutputModel, ResourceId, SortDirection
+from .schema_models import ProtocolInputModel, ProtocolOutputModel, ResourceIdentifierValue, SortDirectionValue
 
 
 def _validate_single_line_text(declared_text_value: str) -> str:
@@ -21,124 +21,142 @@ def _validate_single_line_text(declared_text_value: str) -> str:
     return declared_text_value
 
 
-ProfileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128), AfterValidator(_validate_single_line_text)]
-ProductName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256), AfterValidator(_validate_single_line_text)]
-Notes = Annotated[
+type EquipmentProfileNameValue = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=128),
+    AfterValidator(_validate_single_line_text),
+]
+type EquipmentProductNameValue = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=256),
+    AfterValidator(_validate_single_line_text),
+]
+type EquipmentNotesValue = Annotated[
     Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None,
     AfterValidator(lambda declared_optional_text: declared_optional_text or None),
 ]
-SearchText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=256)]
-OpaqueToken = Annotated[str, Field(pattern=r"\S")]
-UtcTimestamp = Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$")]
-RowVersion = PositiveInt
-Relation = Literal["equipment_setup"]
-UsageCounts = dict[Literal["equipment_setup", "asset"], NonNegativeInt]
-DeletionBlocker = Literal["equipment_setup", "asset"]
+type EquipmentSearchTextValue = Annotated[str, StringConstraints(strip_whitespace=True, max_length=256)]
+type OpaqueCursorTokenValue = Annotated[str, Field(pattern=r"\S")]
+type UtcTimestampValue = Annotated[
+    str,
+    Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$"),
+]
+type RecordRowVersionValue = PositiveInt
+type UsageRelationKind = Literal["equipment_setup"]
+type UsageCountsByRelationKind = dict[Literal["equipment_setup", "asset"], NonNegativeInt]
+type DeletionBlockerKind = Literal["equipment_setup", "asset"]
 
 
-class PageInput(InputModel):
+class CursorPageInput(ProtocolInputModel):
     """Accept cursor-based pagination parameters."""
 
-    after: OpaqueToken | MISSING = MISSING
-    limit: int = Field(default=DEFAULT_PAGE_ITEM_COUNT, ge=1, le=MAX_PAGE_ITEM_COUNT)
+    after_page_cursor: OpaqueCursorTokenValue | MISSING = Field(default=MISSING, alias="after")
+    maximum_item_count: int = Field(
+        default=DEFAULT_PAGE_ITEM_COUNT,
+        ge=1,
+        le=MAX_PAGE_ITEM_COUNT,
+        alias="limit",
+    )
 
 
-class ListInput(PageInput):
+class EquipmentListQueryInput(CursorPageInput):
     """Accept shared equipment-list search and ordering parameters."""
 
-    q: SearchText = ""
-    exact_name: ProfileName | MISSING = MISSING
-    status: ProfileStatusKind | Literal["all"] = "active"
-    sort: EquipmentSortField = "created"
-    direction: SortDirection = "desc"
+    search_query_text: EquipmentSearchTextValue = Field(default="", alias="q")
+    exact_profile_name: EquipmentProfileNameValue | MISSING = Field(default=MISSING, alias="exact_name")
+    profile_status_filter: ProfileStatusKind | Literal["all"] = Field(default="active", alias="status")
+    sort_field_name: EquipmentSortField = Field(default="created", alias="sort")
+    sort_direction_value: SortDirectionValue = Field(default="desc", alias="direction")
 
     @model_validator(mode="after")
     def validate_exclusive_search(self) -> Self:
         """Reject simultaneous substring and exact-name filters."""
-        if self.q and self.exact_name is not MISSING:
+        if self.search_query_text and self.exact_profile_name is not MISSING:
             raise PydanticCustomError("search_exclusive", "Choose q or exact_name", {"related_fields": ("q", "exact_name")})
         return self
 
 
-class EquipmentUsageInput(PageInput):
+class EquipmentUsageInput(CursorPageInput):
     """Accept pagination for one equipment relationship kind."""
 
-    relation: Relation | MISSING = MISSING
+    usage_relation_kind: UsageRelationKind | MISSING = Field(default=MISSING, alias="relation")
 
 
-class Page[T: OutputModel](OutputModel):
+class CursorPageResponse[T: ProtocolOutputModel](ProtocolOutputModel):
     """Return one cursor-paginated page of public output items."""
 
-    items: list[T]
-    total: NonNegativeInt
-    next_cursor: OpaqueToken | None
+    page_item_records: list[T] = Field(alias="items")
+    total_item_count: NonNegativeInt = Field(alias="total")
+    next_page_cursor: OpaqueCursorTokenValue | None = Field(alias="next_cursor")
 
 
-class NamedProfile(OutputModel):
+class NamedProfileReference(ProtocolOutputModel):
     """Identify a named profile by stable ID and display name."""
 
-    id: ResourceId
-    name: ProfileName
+    equipment_profile_identifier: ResourceIdentifierValue = Field(alias="id")
+    profile_display_name: EquipmentProfileNameValue = Field(alias="name")
 
 
-class ProfileSummary(NamedProfile):
+class StoredProfileSummaryRecord(NamedProfileReference):
     """Summarize a profile together with status and revision."""
 
-    status: ProfileStatusKind
-    row_version: RowVersion
+    profile_status_kind: ProfileStatusKind = Field(alias="status")
+    profile_row_version: RecordRowVersionValue = Field(alias="row_version")
 
 
-class ProfileDetails(OutputModel):
+class EquipmentProfileDetailsRecord(ProtocolOutputModel):
     """Expose profile notes, timestamps, and capture-reference state."""
 
-    notes: Notes
-    created_at_utc: UtcTimestamp
-    updated_at_utc: UtcTimestamp
+    profile_notes_text: EquipmentNotesValue = Field(alias="notes")
+    created_at_utc: UtcTimestampValue
+    updated_at_utc: UtcTimestampValue
     has_capture_references: bool
 
 
-class UsageItem(OutputModel):
+class EquipmentUsageRecord(ProtocolOutputModel):
     """Describe one resource that references an equipment profile."""
 
-    id: ResourceId
-    name: Annotated[str, StringConstraints(min_length=1, max_length=256)]
-    relation: Literal["equipment_setup", "asset"]
+    referencing_resource_identifier: ResourceIdentifierValue = Field(alias="id")
+    referencing_resource_name: Annotated[str, StringConstraints(min_length=1, max_length=256)] = Field(alias="name")
+    usage_relationship_kind: Literal["equipment_setup", "asset"] = Field(alias="relation")
 
 
-class UsagePage(OutputModel):
+class EquipmentUsagePage(ProtocolOutputModel):
     """Return grouped usage counts and one page of usage items."""
 
-    counts: UsageCounts
-    items: list[UsageItem]
-    next_cursor: OpaqueToken | None
+    usage_counts_by_relation: UsageCountsByRelationKind = Field(alias="counts")
+    usage_item_records: list[EquipmentUsageRecord] = Field(alias="items")
+    next_page_cursor: OpaqueCursorTokenValue | None = Field(alias="next_cursor")
 
 
-class DeleteInput(InputModel):
+class EquipmentDeletionInput(ProtocolInputModel):
     """Confirm deletion of one versioned equipment resource."""
 
-    expected_version: RowVersion
-    confirmation: OpaqueToken
+    expected_profile_version: RecordRowVersionValue = Field(alias="expected_version")
+    deletion_confirmation_token: OpaqueCursorTokenValue = Field(alias="confirmation")
 
 
-class DeletedResource(OutputModel):
+class DeletedEquipmentResource(ProtocolOutputModel):
     """Identify one successfully deleted resource."""
 
-    id: ResourceId
+    deleted_resource_identifier: ResourceIdentifierValue = Field(alias="id")
 
 
-class DeletionImpact(OutputModel):
+class EquipmentDeletionImpactRecord(ProtocolOutputModel):
     """Report deletion blockers, usage counts, and confirmation state."""
 
-    id: ResourceId
-    row_version: RowVersion
-    allowed: bool
-    blockers: list[DeletionBlocker]
-    counts: UsageCounts
-    confirmation: OpaqueToken | MISSING = MISSING
+    target_resource_identifier: ResourceIdentifierValue = Field(alias="id")
+    resource_row_version: RecordRowVersionValue = Field(alias="row_version")
+    is_deletion_allowed: bool = Field(alias="allowed")
+    deletion_blocker_kinds: list[DeletionBlockerKind] = Field(alias="blockers")
+    usage_counts_by_relation: UsageCountsByRelationKind = Field(alias="counts")
+    deletion_confirmation_token: OpaqueCursorTokenValue | MISSING = Field(default=MISSING, alias="confirmation")
 
     @model_validator(mode="after")
     def validate_deletion_confirmation(self) -> Self:
         """Require confirmation exactly when deletion is allowed."""
-        if self.allowed != (self.confirmation is not MISSING) or self.allowed == bool(self.blockers):
+        if self.is_deletion_allowed != (self.deletion_confirmation_token is not MISSING) or self.is_deletion_allowed == bool(
+            self.deletion_blocker_kinds
+        ):
             raise ValueError("Deletion eligibility, blockers and confirmation disagree")
         return self

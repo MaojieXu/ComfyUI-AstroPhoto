@@ -54,7 +54,7 @@ def test_blocked_failure_log_does_not_stall_http(
     async def verify_nonblocking_failure_logging():
         """Verify a blocked logging worker does not stall HTTP status routing."""
         isolated_application_context = AstroPhotoApplication(
-            RuntimeAppSettings(data_home=tmp_path),
+            RuntimeAppSettings(library_root_path=tmp_path),
             is_trusted_local_host=True,
         )
         await isolated_application_context.start_application_lifecycle()
@@ -122,7 +122,7 @@ def test_logging_exception_preserves_write_receipt(monkeypatch, capsys):
             validated_write_input: Validated empty write-operation input.
         """
         request_id_attempt_records.append(get_current_request_id())
-        raise WriteUnconfirmedError(details={"record_id": 12})
+        raise WriteUnconfirmedError(public_error_details={"record_id": 12})
 
     async def verify_write_receipt_logging_failure():
         """Verify a logging exception preserves the write failure and request ID."""

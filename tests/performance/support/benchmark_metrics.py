@@ -16,14 +16,14 @@ from typing import Any
 import psutil
 
 
-def package_versions(names: Iterable[str]) -> dict[str, str | None]:
+def collect_package_versions(distribution_package_names: Iterable[str]) -> dict[str, str | None]:
     """Look up installed distribution versions by package name.
 
     Args:
-        names: Distribution names reported in the benchmark environment.
+        distribution_package_names: Distribution names reported in the benchmark environment.
     """
     package_versions_by_name: dict[str, str | None] = {}
-    for distribution_package_name in names:
+    for distribution_package_name in distribution_package_names:
         try:
             package_versions_by_name[distribution_package_name] = version(
                 distribution_package_name
@@ -33,11 +33,11 @@ def package_versions(names: Iterable[str]) -> dict[str, str | None]:
     return package_versions_by_name
 
 
-def environment(*packages: str) -> dict[str, Any]:
+def capture_environment_metadata(*distribution_package_names: str) -> dict[str, Any]:
     """Capture platform, memory, and dependency versions for a benchmark report.
 
     Args:
-        packages: Distribution names whose versions are recorded.
+        distribution_package_names: Distribution names whose versions are recorded.
     """
     return {
         "os": platform.platform(),
@@ -45,17 +45,17 @@ def environment(*packages: str) -> dict[str, Any]:
         "machine": platform.machine(),
         "python": platform.python_version(),
         "ram_bytes": psutil.virtual_memory().total,
-        "packages": package_versions(packages),
+        "packages": collect_package_versions(distribution_package_names),
     }
 
 
-def prepare_output(path: Path) -> Path:
+def prepare_benchmark_output_path(report_output_path: Path) -> Path:
     """Resolve a fresh benchmark output path and create its parent directory.
 
     Args:
-        path: Caller-selected benchmark output path.
+        report_output_path: Caller-selected benchmark output path.
     """
-    resolved_output_path = path.expanduser().resolve()
+    resolved_output_path = report_output_path.expanduser().resolve()
     if resolved_output_path.exists():
         raise ValueError(
             f"Choose a fresh benchmark output path: {resolved_output_path}"
@@ -64,22 +64,25 @@ def prepare_output(path: Path) -> Path:
     return resolved_output_path
 
 
-def write_report(path: Path, report: dict[str, Any]) -> None:
+def write_benchmark_report(report_output_path: Path, benchmark_report_payload: dict[str, Any]) -> None:
     """Write one benchmark report as readable UTF-8 JSON.
 
     Args:
-        path: Destination report file path.
-        report: Structured benchmark report to serialize.
+        report_output_path: Destination report file path.
+        benchmark_report_payload: Structured benchmark report to serialize.
     """
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf8")
+    report_output_path.write_text(
+        json.dumps(benchmark_report_payload, ensure_ascii=False, indent=2, default=str),
+        encoding="utf8",
+    )
 
 
 @contextmanager
-def memory_sampler(interval_s: float = 0.01):
+def measure_memory_usage(sampling_interval_seconds: float = 0.01):
     """Sample resident memory usage for a benchmark code block.
 
     Args:
-        interval_s: Delay in seconds between resident-memory samples.
+        sampling_interval_seconds: Delay in seconds between resident-memory samples.
     """
     benchmark_process_handle = psutil.Process()
     sampling_stop_event = threading.Event()
@@ -88,7 +91,7 @@ def memory_sampler(interval_s: float = 0.01):
 
     def capture_resident_memory_usage() -> None:
         """Append resident memory samples until sampling is stopped."""
-        while not sampling_stop_event.wait(interval_s):
+        while not sampling_stop_event.wait(sampling_interval_seconds):
             resident_memory_samples.append(
                 benchmark_process_handle.memory_info().rss
             )
@@ -111,17 +114,19 @@ def memory_sampler(interval_s: float = 0.01):
         memory_sample_result["rss_peak"] = max(resident_memory_samples)
 
 
-def percentile(values: Iterable[float], value: float) -> float:
+def calculate_percentile_value(
+    measured_sample_values: Iterable[float], requested_percentile_fraction: float
+) -> float:
     """Calculate one linearly interpolated percentile from sample values.
 
     Args:
-        values: Sample values to order and summarize.
-        value: Fractional percentile position between zero and one.
+        measured_sample_values: Sample values to order and summarize.
+        requested_percentile_fraction: Fractional percentile position between zero and one.
     """
-    ordered_sample_values = sorted(values)
+    ordered_sample_values = sorted(measured_sample_values)
     if not ordered_sample_values:
         raise ValueError("Cannot summarize an empty sample")
-    fractional_sample_position = (len(ordered_sample_values) - 1) * value
+    fractional_sample_position = (len(ordered_sample_values) - 1) * requested_percentile_fraction
     lower_sample_index = int(fractional_sample_position)
     upper_sample_index = min(
         lower_sample_index + 1,
@@ -140,32 +145,34 @@ def percentile(values: Iterable[float], value: float) -> float:
     )
 
 
-def summarize(rows: list[dict[str, Any]], metric: str) -> dict[str, float]:
+def calculate_metric_summary(
+    benchmark_measurement_rows: list[dict[str, Any]], selected_metric_name: str
+) -> dict[str, float]:
     """Summarize one numeric metric across benchmark measurement rows.
 
     Args:
-        rows: Benchmark measurement rows to inspect.
-        metric: Metric field selected from each row.
+        benchmark_measurement_rows: Benchmark measurement rows to inspect.
+        selected_metric_name: Metric field selected from each row.
     """
     selected_metric_values = [
-        float(measurement_row_result[metric])
-        for measurement_row_result in rows
-        if metric in measurement_row_result
-        and measurement_row_result[metric] is not None
+        float(measurement_row_result[selected_metric_name])
+        for measurement_row_result in benchmark_measurement_rows
+        if selected_metric_name in measurement_row_result
+        and measurement_row_result[selected_metric_name] is not None
     ]
     if not selected_metric_values:
         return {}
     return {
         "count": len(selected_metric_values),
         "median": statistics.median(selected_metric_values),
-        "p95": percentile(selected_metric_values, 0.95),
+        "p95": calculate_percentile_value(selected_metric_values, 0.95),
         "min": min(selected_metric_values),
         "max": max(selected_metric_values),
     }
 
 
 @contextmanager
-def timed():
+def measure_elapsed_time():
     """Measure wall-clock and process CPU elapsed seconds for a code block."""
     wall_clock_start_seconds = time.perf_counter()
     cpu_clock_start_seconds = time.process_time()

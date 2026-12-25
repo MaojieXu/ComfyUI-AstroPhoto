@@ -1,60 +1,114 @@
 """Check Gaussian spatial filtering, input parameters, and execution guards."""
 
-import numpy as np
+import numpy
 import pytest
 from scipy.ndimage import gaussian_filter
 
 from astrophoto_software.basic_nodes.nodes.detail import gaussian_denoise
-from astrophoto_software.basic_nodes.nodes.detail.gaussian_denoise import process
+from astrophoto_software.basic_nodes.nodes.detail.gaussian_denoise import (
+    denoise_gaussian_image,
+)
 
 
 def test_gaussian_matches_independent_spatial_kernel():
-    pixels = np.zeros((9, 9), dtype=np.float32)
-    pixels[4, 4] = 4.0
-    offsets = np.arange(-3, 4)
-    weights = np.exp(-0.5 * (offsets / 0.8) ** 2)
-    weights /= weights.sum()
-    expected = np.zeros_like(pixels)
-    expected[1:8, 1:8] = 4.0 * np.outer(weights, weights)
+    """Match an independently computed separable Gaussian impulse response."""
+    source_image_pixels = numpy.zeros((9, 9), dtype=numpy.float32)
+    source_image_pixels[4, 4] = 4.0
+    kernel_pixel_offsets = numpy.arange(-3, 4)
+    gaussian_kernel_weights = numpy.exp(
+        -0.5 * (kernel_pixel_offsets / 0.8) ** 2
+    )
+    gaussian_kernel_weights /= gaussian_kernel_weights.sum()
+    expected_image_pixels = numpy.zeros_like(source_image_pixels)
+    expected_image_pixels[1:8, 1:8] = 4.0 * numpy.outer(
+        gaussian_kernel_weights, gaussian_kernel_weights
+    )
 
-    actual = process(pixels, 0.8)
+    actual_image_pixels = denoise_gaussian_image(
+        source_image_pixels, 0.8
+    )
 
-    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
-    assert actual.dtype == np.float32
+    numpy.testing.assert_allclose(
+        actual_image_pixels, expected_image_pixels, rtol=0, atol=1e-6
+    )
+    assert actual_image_pixels.dtype == numpy.float32
 
 
 def test_gaussian_filters_rgb_planes_independently_without_clipping():
-    pixels = np.empty((3, 9, 9), dtype=np.float32)
-    pixels[0] = -3.0
-    pixels[1] = 0.0
-    pixels[2] = 7.0
-    pixels[:, 4, 4] += 4.0
+    """Filter RGB planes independently without clipping signed or high values."""
+    source_image_pixels = numpy.empty((3, 9, 9), dtype=numpy.float32)
+    source_image_pixels[0] = -3.0
+    source_image_pixels[1] = 0.0
+    source_image_pixels[2] = 7.0
+    source_image_pixels[:, 4, 4] += 4.0
 
-    actual = process(pixels, 0.8)
-    expected = np.stack([gaussian_filter(channel, sigma=0.8, mode="reflect") for channel in pixels])
+    actual_image_pixels = denoise_gaussian_image(
+        source_image_pixels, 0.8
+    )
+    expected_image_pixels = numpy.stack(
+        [
+            gaussian_filter(
+                source_channel_pixels, sigma=0.8, mode="reflect"
+            )
+            for source_channel_pixels in source_image_pixels
+        ]
+    )
 
-    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
-    assert actual[0, 0, 0] == -3.0
-    assert actual[2, 4, 4] > 7.0
+    numpy.testing.assert_allclose(
+        actual_image_pixels, expected_image_pixels, rtol=0, atol=1e-6
+    )
+    assert actual_image_pixels[0, 0, 0] == -3.0
+    assert actual_image_pixels[2, 4, 4] > 7.0
 
 
-def test_execute_preserves_gaussian_parameter(run_detail):
-    pixels = np.random.default_rng(7).normal(size=(11, 11)).astype(np.float32)
+def test_execute_preserves_gaussian_parameter(detail_node_runner):
+    """Pass the Gaussian sigma parameter through node execution.
 
-    actual = run_detail(gaussian_denoise, pixels, sigma=2.0)
+    Args:
+        detail_node_runner: Fixture that executes one detail node with overrides.
+    """
+    source_image_pixels = numpy.random.default_rng(7).normal(
+        size=(11, 11)
+    ).astype(numpy.float32)
 
-    np.testing.assert_allclose(actual, process(pixels, 2.0), rtol=0, atol=1e-6)
-    assert not np.allclose(actual, process(pixels, 1.0))
+    actual_image_pixels = detail_node_runner(
+        gaussian_denoise, source_image_pixels, sigma=2.0
+    )
+
+    numpy.testing.assert_allclose(
+        actual_image_pixels,
+        denoise_gaussian_image(source_image_pixels, 2.0),
+        rtol=0,
+        atol=1e-6,
+    )
+    assert not numpy.allclose(
+        actual_image_pixels,
+        denoise_gaussian_image(source_image_pixels, 1.0),
+    )
 
 
-def test_execute_rejects_nonfinite_pixels(run_detail):
-    pixels = np.zeros((5, 5), dtype=np.float32)
-    pixels[2, 2] = np.nan
+def test_execute_rejects_nonfinite_pixels(detail_node_runner):
+    """Reject NaN source pixels before Gaussian filtering.
+
+    Args:
+        detail_node_runner: Fixture that executes one detail node with overrides.
+    """
+    source_image_pixels = numpy.zeros((5, 5), dtype=numpy.float32)
+    source_image_pixels[2, 2] = numpy.nan
 
     with pytest.raises(ValueError, match="finite"):
-        run_detail(gaussian_denoise, pixels)
+        detail_node_runner(gaussian_denoise, source_image_pixels)
 
 
-def test_execute_rejects_bayer_mosaic(run_detail):
+def test_execute_rejects_bayer_mosaic(detail_node_runner):
+    """Reject an undebayered Bayer mosaic before Gaussian filtering.
+
+    Args:
+        detail_node_runner: Fixture that executes one detail node with overrides.
+    """
     with pytest.raises(ValueError, match="Bayer"):
-        run_detail(gaussian_denoise, np.zeros((5, 5), dtype=np.float32), header={"BAYERPAT": "RGGB"})
+        detail_node_runner(
+            gaussian_denoise,
+            numpy.zeros((5, 5), dtype=numpy.float32),
+            fits_header_values={"BAYERPAT": "RGGB"},
+        )

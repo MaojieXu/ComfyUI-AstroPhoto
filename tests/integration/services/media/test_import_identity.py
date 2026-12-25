@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 
-import numpy as np
+import numpy
 from PIL import Image
 
 from astrophoto.schemas.media import HostPathsSource, MediaImportInput
@@ -21,8 +21,8 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
     source_media_path = tmp_path / "capture.bmp"
     replacement_media_path = tmp_path / "replacement.bmp"
     source_backup_path = tmp_path / "capture.backup"
-    expected_image_pixels = np.full((4, 5, 3), 11, dtype=np.uint8)
-    replacement_image_pixels = np.full((4, 5, 3), 99, dtype=np.uint8)
+    expected_image_pixels = numpy.full((4, 5, 3), 11, dtype=numpy.uint8)
+    replacement_image_pixels = numpy.full((4, 5, 3), 99, dtype=numpy.uint8)
     Image.fromarray(expected_image_pixels).save(source_media_path)
     Image.fromarray(replacement_image_pixels).save(replacement_media_path)
     import_plan_snapshot = build_import_preview(
@@ -32,8 +32,13 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
             source=HostPathsSource(kind="host_paths", paths=[str(source_media_path)]),
         ),
     )
-    assert import_plan_snapshot.allowed and import_plan_snapshot.items[0].action == "to_fits"
-    accepted_operation_receipt = commit_import_plan(library_media_runtime, import_plan_snapshot.preview_id, "identity-swap")
+    assert (
+        import_plan_snapshot.is_import_allowed
+        and import_plan_snapshot.import_plan_item_records[0].planned_action_kind == "to_fits"
+    )
+    accepted_operation_receipt = commit_import_plan(
+        library_media_runtime, import_plan_snapshot.import_preview_identifier, "identity-swap"
+    )
     original_path_open = Path.open
     is_source_swapped = False
 
@@ -72,13 +77,17 @@ def test_import_rejects_raster_open_identity_swap(media_runtime_factory, tmp_pat
 
     monkeypatch.setattr(Path, "open", open_replaced_source_path)
     # Act: run the admission-bound converter while the opened path and its final path disagree.
-    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.operation_id](MediaOperationControlState(Event(), Event()))
-    media_operation_receipt = read_import_receipt(library_media_runtime, accepted_operation_receipt.operation_id)
+    media_operation_runner.media_jobs_by_id[accepted_operation_receipt.media_operation_identifier](
+        MediaOperationControlState(Event(), Event())
+    )
+    media_operation_receipt = read_import_receipt(
+        library_media_runtime, accepted_operation_receipt.media_operation_identifier
+    )
 
     # Assert: the replacement file remains intact and the unverified conversion never commits.
     assert is_source_swapped
     with original_path_open(source_media_path, "rb") as source_image_stream:
         with Image.open(source_image_stream) as restored_source_image:
-            np.testing.assert_array_equal(np.asarray(restored_source_image), expected_image_pixels)
-    assert media_operation_receipt.status == "failed"
-    assert media_operation_receipt.created_count == 0
+            numpy.testing.assert_array_equal(numpy.asarray(restored_source_image), expected_image_pixels)
+    assert media_operation_receipt.operation_status_kind == "failed"
+    assert media_operation_receipt.created_asset_count == 0

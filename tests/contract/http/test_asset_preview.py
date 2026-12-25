@@ -2,7 +2,7 @@
 
 import asyncio
 
-import numpy as np
+import numpy
 import pytest
 from astropy.io import fits
 from tests.support.application import (
@@ -29,11 +29,11 @@ from astrophoto.storage.media.reading import read_managed_file_identity
 )
 def test_display_preserves_faint_detail_and_channel_order(tmp_path, source_channel_count, expected_preview_channels):
     """Preserve faint display detail and expected RGB channel ordering."""
-    source_plane_values = np.tile(np.arange(1024, dtype=np.uint16) // 16 + 30000, (400, 1))
+    source_plane_values = numpy.tile(numpy.arange(1024, dtype=numpy.uint16) // 16 + 30000, (400, 1))
     source_image_data = (
         source_plane_values
         if source_channel_count == 1
-        else np.stack([source_plane_values + channel_level_offset * 16 for channel_level_offset in range(source_channel_count)])
+        else numpy.stack([source_plane_values + channel_level_offset * 16 for channel_level_offset in range(source_channel_count)])
     )
     temporary_fits_path = tmp_path / "input.fits"
     fits.writeto(temporary_fits_path, source_image_data)
@@ -47,7 +47,7 @@ def test_display_preserves_faint_detail_and_channel_order(tmp_path, source_chann
     assert len(preview_pixel_frame.packed_pixel_bytes) == (
         preview_pixel_frame.image_width_pixels * preview_pixel_frame.image_height_pixels * preview_pixel_frame.image_channel_count
     )
-    preview_pixel_image = np.frombuffer(preview_pixel_frame.packed_pixel_bytes, dtype=np.uint8).reshape(
+    preview_pixel_image = numpy.frombuffer(preview_pixel_frame.packed_pixel_bytes, dtype=numpy.uint8).reshape(
         preview_pixel_frame.image_height_pixels,
         preview_pixel_frame.image_width_pixels,
         preview_pixel_frame.image_channel_count,
@@ -67,7 +67,7 @@ def test_packed_gray_and_interleaved_rgb(tmp_path):
     gray_fits_path = tmp_path / "gray.fits"
     fits.writeto(
         gray_fits_path,
-        np.array([[0, 0, 0], [200, 200, 200]], dtype=np.uint16),
+        numpy.array([[0, 0, 0], [200, 200, 200]], dtype=numpy.uint16),
     )
     with gray_fits_path.open("rb") as opened_gray_stream:
         grayscale_preview_frame = render_asset_preview(opened_gray_stream, RuntimePreviewSettings())
@@ -79,7 +79,7 @@ def test_packed_gray_and_interleaved_rgb(tmp_path):
     assert grayscale_preview_frame.packed_pixel_bytes == b"\x00\x00\x00\xff\xff\xff"
 
     rgb_fits_path = tmp_path / "rgb.fits"
-    rgb_image_data = np.stack([np.full((2, 3), channel_level_value, dtype=np.uint16) for channel_level_value in (10, 100, 200)])
+    rgb_image_data = numpy.stack([numpy.full((2, 3), channel_level_value, dtype=numpy.uint16) for channel_level_value in (10, 100, 200)])
     fits.writeto(rgb_fits_path, rgb_image_data)
     with rgb_fits_path.open("rb") as opened_rgb_stream:
         color_preview_frame = render_asset_preview(opened_rgb_stream, RuntimePreviewSettings())
@@ -96,7 +96,7 @@ def test_packed_gray_and_interleaved_rgb(tmp_path):
 def test_constant_and_nonfinite_inputs_render_finite_previews(tmp_path):
     """Reject non-finite input and render constant finite images uniformly."""
     float_fits_path = tmp_path / "float.fits"
-    float_image_data = np.full((20, 30), np.nan, dtype=np.float32)
+    float_image_data = numpy.full((20, 30), numpy.nan, dtype=numpy.float32)
     fits.writeto(float_fits_path, float_image_data)
     with float_fits_path.open("rb") as opened_float_stream, pytest.raises(ValueError, match="finite"):
         render_asset_preview(opened_float_stream, RuntimePreviewSettings())
@@ -153,7 +153,7 @@ def test_preview_identity_cache_and_http_contract(tmp_path, monkeypatch):
                 source_fits_path = managed_media_paths.resolve_asset_directory("image", "Source") / "source.fit"
                 fits.writeto(
                     source_fits_path,
-                    np.arange(4096, dtype=np.uint16).reshape(64, 64),
+                    numpy.arange(4096, dtype=numpy.uint16).reshape(64, 64),
                     overwrite=True,
                 )
                 registered_file_identity = read_managed_file_identity(
@@ -258,7 +258,7 @@ def test_asset_preview_http_returns_interleaved_rgb(tmp_path):
                     asset_display_name="Color",
                 )
                 source_fits_path = managed_media_paths.resolve_asset_directory("image", "Color") / "source.fit"
-                rgb_image_data = np.stack([np.full((2, 3), channel_level_value, dtype=np.uint16) for channel_level_value in (10, 100, 200)])
+                rgb_image_data = numpy.stack([numpy.full((2, 3), channel_level_value, dtype=numpy.uint16) for channel_level_value in (10, 100, 200)])
                 fits.writeto(source_fits_path, rgb_image_data, overwrite=True)
                 registered_file_identity = read_managed_file_identity(
                     managed_media_paths,

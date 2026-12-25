@@ -46,12 +46,12 @@ def test_current_locations_are_independent_of_capture_history(has_capture_histor
     )
     setup_reference_records = [SetupReferenceRecord(SETUP_PROFILE_ID, "Night")] if has_setup_reference else []
     equipment_detail_result = project_equipment_detail(camera_profile_record, setup_reference_records)
-    assert equipment_detail_result.type_change_allowed == (not has_capture_history and not has_setup_reference)
+    assert equipment_detail_result.is_equipment_type_change_allowed == (not has_capture_history and not has_setup_reference)
     assert equipment_detail_result.has_capture_references == has_capture_history
-    assert [usage_summary_item.id for usage_summary_item in equipment_detail_result.usage_summary] == (
+    assert [usage_summary_item.equipment_profile_identifier for usage_summary_item in equipment_detail_result.equipment_usage_references] == (
         [SETUP_PROFILE_ID] if has_setup_reference else []
     )
-    assert equipment_detail_result.specifications.cfa_pattern == "Mono"
+    assert equipment_detail_result.equipment_specifications_record.color_filter_array_pattern == "Mono"
     assert not {"name_key", "first_used_at_utc"}.intersection(equipment_detail_result.model_dump())
 
 
@@ -63,19 +63,22 @@ def test_details_keep_member_identity_and_current_status_without_changing_parent
         equipment_profile_name="Night",
         first_used_at_utc=PROFILE_RECORD_TIMESTAMP,
     )
-    assert project_setup_summary(setup_profile_record, [CAMERA_MEMBER_ROW]).availability.available
+    assert project_setup_summary(setup_profile_record, [CAMERA_MEMBER_ROW]).setup_availability_report.is_setup_available
     setup_detail_result = project_setup_detail(
         setup_profile_record,
         [replace(CAMERA_MEMBER_ROW, member_profile_status="inactive")],
     )
-    assert setup_detail_result.status == "active"
-    assert setup_detail_result.row_version == 2
+    assert setup_detail_result.profile_status_kind == "active"
+    assert setup_detail_result.profile_row_version == 2
     assert setup_detail_result.has_capture_references
-    assert setup_detail_result.summary.camera == "Main"
-    assert setup_detail_result.summary.primary_optics is None
-    assert setup_detail_result.components[0].equipment.id == CAMERA_PROFILE_ID
-    assert setup_detail_result.components[0].equipment.row_version == 3
-    assert setup_detail_result.availability.blockers[0].code == "camera_inactive"
+    assert setup_detail_result.member_name_summary.camera_profile_name == "Main"
+    assert setup_detail_result.member_name_summary.primary_optics_profile_name is None
+    assert setup_detail_result.ordered_setup_components[0].equipment_profile_summary.equipment_profile_identifier == CAMERA_PROFILE_ID
+    assert setup_detail_result.ordered_setup_components[0].equipment_profile_summary.profile_row_version == 3
+    assert (
+        setup_detail_result.setup_availability_report.equipment_setup_blockers[0].blocker_reason_code
+        == "camera_inactive"
+    )
 
 
 @pytest.mark.parametrize(
@@ -99,4 +102,4 @@ def test_invalid_stored_membership_cannot_be_advertised_as_available(
             ),
             invalid_member_rows,
         )
-    assert raised_projection_error.value.code is ApplicationErrorCode.DATABASE_INVALID
+    assert raised_projection_error.value.application_error_code is ApplicationErrorCode.DATABASE_INVALID
