@@ -50,6 +50,9 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 ### 代码质量
 
+- Python 命名和 Docstring 本地与 CI 全量检查，任一违规即失败。禁止历史抵扣、项目符号豁免、批量脚本改名或借改名调整检查器。逐文件核实语义、魔法值和副作用。主 Chat 对照源码和测试复核，包括无需修改的文件。
+
+- 存量治理临时入口为[业务命名整改](.agents/skills/semantic-rename/SKILL.md#执行模式)。默认 Serial，明确授权后使用 Parallel。移除临时 Skill 时一并删除本条。
 - 源码命名、类型和职责说明按[命名规范](docs/standards/naming.md)执行，并用 `uv run --no-sync python scripts/check_standards.py` 检查。需要调用关系或 AST 非行数指标时使用[代码结构分析](.agents/skills/code-structure-analysis/SKILL.md)，不以行数或词数门槛裁决。
 - 按[增量探查](docs/development.md#增量探查)读完整相关上下文。局部改动读目标、依赖和调用方，整体重构读完整目标，高风险追完整业务与失败链。共享文件写前重核差异，未变证据复用。用户指定范围优先。
 - 合并独立查询与同文件改动。先返回命中、差异或失败断言，信息充分即停。状态未变不重复输出日志。源码和测试英文，界面中英文，文档中文，代码与提交不用表情。遵循[开发规范](docs/development.md)。
@@ -69,6 +72,7 @@ AstroPhoto 是单用户、本地运行的 ComfyUI 天文摄影工作台。围绕
 
 ### Windows 命令执行规范
 
+- **Windows 命名任务**（含子代理）先从扩展根执行 `.\scripts\check_semantic_rename.ps1 -Check Environment`。Python 检查和测试统一走[受保护入口](docs/development.md#命名任务的-windows-入口)，优先于通用 uv 示例。环境异常停止相关命令并报告。禁用其他 Shell 重试，禁止清理、重建或同步 `.venv`。获准的环境恢复由主 Chat 单独执行。
 - Shell 固定使用原生 PowerShell，遵循当前版本语法。禁止混用 Bash、CMD、WSL 语法，禁止未经确认使用版本限定特性。
 - 使用完整 PowerShell 命令名，不使用别名。代码检索优先用 rg，文件操作优先用专用工具。禁止假定 GNU/Linux 工具可用。
 - 优先执行简短、独立、可验证的命令。避免复杂管道、嵌套引号、多层转义、命令拼接及嵌套启动 Shell。

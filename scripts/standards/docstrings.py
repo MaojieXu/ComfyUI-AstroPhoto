@@ -5,7 +5,7 @@ Rules are DOC001 for missing summaries, DOC002 for missing parameter
 descriptions, DOC003 for parameter-name mismatches, DOC004 for duplicate Args
 entries, DOC005 for return-value section conflicts, DOC006 for generator
 Returns sections, DOC007 for Google formatting, and DOC008 for non-English
-prose.
+prose. DOC009, DOC010 and DOC015 assess the information in otherwise valid prose.
 """
 
 from __future__ import annotations
@@ -80,6 +80,7 @@ class _Entry:
     name: str
     line: int
     described: bool
+    description: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,6 +434,7 @@ def _parse_section(
                     current[1],
                     current[0].number,
                     bool(current[2] or any(part.strip() for part in current[3])),
+                    " ".join([current[2], *current[3]]).strip(),
                 )
             )
             current = None
@@ -458,6 +460,7 @@ def _parse_section(
                 current[1],
                 current[0].number,
                 bool(current[2] or any(part.strip() for part in current[3])),
+                " ".join([current[2], *current[3]]).strip(),
             )
         )
     if section.heading != "Args":
@@ -895,6 +898,38 @@ def _check_return_sections(
         )
 
 
+def _normalized_prose(text):
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _check_prose(path, symbol, lines, sections, diagnostics):
+    """Detect empty templates without rating writing style."""
+
+    def report(line, rule, message, level="E0"):
+        diagnostics.append(Diagnostic(path, line, rule, symbol, message, level))
+
+    summary = _normalized_prose(lines[0].text)
+    if summary in {"process the given data", "handle the specified operation", "perform the operation", "do the work"}:
+        report(lines[0].number, "DOC015", "Describe the operation and observable outcome")
+    for result in sections:
+        if not result.valid:
+            continue
+        if result.section.heading == "Returns":
+            description = _normalized_prose(" ".join(line.text for line in result.section.content))
+            if description in {"the requested result", "the corresponding object", "the result"}:
+                report(result.section.header.number, "DOC015", "Explain the returned representation and meaning")
+        if result.section.heading != "Args":
+            continue
+        for entry in result.entries:
+            prose = _normalized_prose(entry.description)
+            if not prose:
+                continue
+            if prose.startswith("value supplied as ") or prose in {"the provided value", "the input parameter", "the corresponding object"}:
+                report(entry.line, "DOC010", f"Replace the boilerplate for {entry.name} with its purpose")
+            elif prose == _normalized_prose(entry.name):
+                report(entry.line, "DOC009", f"Explain how {entry.name} is used")
+
+
 def _check_function_sections(
     path: str,
     symbol: str,
@@ -1035,6 +1070,7 @@ def _check_function(
         return
     _check_summary_format(path, symbol, lines, diagnostics)
     sections = _collect_sections(path, symbol, lines, diagnostics)
+    _check_prose(path, symbol, lines, sections, diagnostics)
     _check_function_sections(
         path,
         symbol,
@@ -1129,7 +1165,7 @@ def _walk_definitions(
 
 
 def check_docstrings(path: str, tree: ast.Module) -> list[Diagnostic]:
-    """Return DOC001-DOC008 diagnostics for one parsed Python module.
+    """Return DOC001-DOC015 diagnostics for one parsed Python module.
 
     Args:
         path: Repository-relative POSIX path used in diagnostics.

@@ -34,6 +34,38 @@ def _resource_pairs(root: Path):
             yield folder / "en" / name, folder / "zh-CN" / name
 
 
+def _check_resource_coverage(root: Path):
+    """Require one bilingual resource mirror for every production node and bundle."""
+    software_root = root / "src/astrophoto_software"
+    if not software_root.is_dir():
+        return
+    for software_directory in sorted(path for path in software_root.iterdir() if path.is_dir()):
+        nodes_directory = software_directory / "nodes"
+        source_files = []
+        if (software_directory / "bundle.py").is_file():
+            source_files.append((software_directory / "bundle.py", Path("bundle.json")))
+        if nodes_directory.is_dir():
+            for source_file in sorted(nodes_directory.rglob("*.py")):
+                relative_parts = source_file.relative_to(nodes_directory).parts
+                if source_file.name == "__init__.py" or "tests" in relative_parts or "__pycache__" in relative_parts:
+                    continue
+                source_text = source_file.read_text(encoding="utf-8")
+                if not (
+                    re.search(r"(?m)^NODE\s*=\s*NodeDefinition\(", source_text)
+                    or re.search(r"(?m)^[a-z_]+\s*=\s*SoftwareBundle\(", source_text)
+                ):
+                    continue
+                source_files.append((source_file, source_file.relative_to(nodes_directory).with_suffix(".json")))
+        for source_file, relative_resource in source_files:
+            for locale in ("en", "zh-CN"):
+                resource_path = software_directory / "i18n" / locale / relative_resource
+                if not resource_path.is_file():
+                    yield (
+                        f"I18N001 {resource_path.relative_to(root).as_posix()}:1: "
+                        f"missing resource mirror for {source_file.relative_to(root).as_posix()}"
+                    )
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """Reject duplicates before the JSON decoder can overwrite an earlier key."""
     result = {}
@@ -46,7 +78,10 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _message_signatures(value: object, key: str = ""):
     """Compare named placeholders and message types without fixing translated list lengths."""
-    if isinstance(value, dict) and value:
+    if isinstance(value, dict):
+        if not value:
+            yield key, ("dict", frozenset())
+            return
         for name, child in value.items():
             yield from _message_signatures(child, f"{key}.{name}" if key else name)
         return
@@ -94,7 +129,7 @@ def _python_copy(tree: ast.AST):
         name = getattr(tree.func, "id", None) or getattr(tree.func, "attr", None)
         if name in {"debug", "info", "warning", "error", "exception", "critical", "print"}:
             return
-        if name in {"Text", "pick_source"}:
+        if name in {"Text", "pick_source", "select_host_source_path"}:
             args = tree.args if name == "Text" else tree.args[1:]
             literals = [*args, *(kw.value for kw in tree.keywords if kw.arg in {"en", "zh", "title"})]
             values = [arg.value for arg in literals if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
@@ -147,7 +182,7 @@ def check_i18n(root: Path = ROOT) -> list[str]:
     """Check all resource pairs and new inline copy, including untracked source."""
     path = root / BASELINE
     baseline = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object) if path.is_file() else {}
-    return [*_check_resources(root), *_check_source(root, baseline)]
+    return [*_check_resource_coverage(root), *_check_resources(root), *_check_source(root, baseline)]
 
 
 def main() -> int:

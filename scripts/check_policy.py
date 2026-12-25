@@ -27,20 +27,20 @@ from scripts.standards.diagnostics import Diagnostic
 ROOT = Path(__file__).resolve().parents[1]
 MAINTENANCE_LABEL = "standards-maintenance"
 I18N_BASELINE = "scripts/i18n_baseline.json"
-PYTHON_BASELINE = "scripts/standards/baseline.json"
 FRONTEND_BASELINE = "src/frontend/eslint/naming-baseline.json"
 FRONTEND_BASELINE_ROOT = "src/frontend/"
 BASELINES = {
     I18N_BASELINE: "space_tokens",
-    PYTHON_BASELINE: "list",
     FRONTEND_BASELINE: "list",
 }
 PROTECTED_FILES = frozenset(
     {
         ".github/CODEOWNERS",
         "AGENTS.md",
+        ".agents/skills/semantic-rename/SKILL.md",
         "scripts/check_policy.py",
         "scripts/check_standards.py",
+        "scripts/check_semantic_rename.ps1",
         "scripts/check_architecture.py",
         "scripts/check_i18n.py",
         "scripts/ci_tests.py",
@@ -49,6 +49,7 @@ PROTECTED_FILES = frozenset(
         "src/astrophoto/AGENTS.md",
         "src/frontend/AGENTS.md",
         "src/frontend/eslint.config.mjs",
+        "src/frontend/tests/integration/namingRules.test.ts",
     }
 )
 PROTECTED_PREFIXES = (

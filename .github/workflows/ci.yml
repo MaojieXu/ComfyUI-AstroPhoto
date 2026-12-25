@@ -53,8 +53,12 @@ jobs:
       - run: uv run --frozen ruff format --check src/astrophoto src/astrophoto_software tests
       - run: uv run --frozen python scripts/check_architecture.py
       - run: uv run --frozen python scripts/check_i18n.py
-      - run: uv run --frozen python scripts/check_standards.py
-      - run: uv run --frozen python scripts/check_policy.py
+      - name: Check all Python names and docstrings
+        if: ${{ !cancelled() }}
+        run: uv run --frozen python scripts/check_standards.py
+      - name: Verify policy independently of naming failures
+        if: ${{ !cancelled() }}
+        run: uv run --frozen python scripts/check_policy.py
       - run: uv run --frozen python scripts/release.py check
       - if: github.ref_type == 'tag'
         run: uv run --frozen python scripts/release.py check --tag "$env:GITHUB_REF_NAME"

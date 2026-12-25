@@ -1,11 +1,42 @@
 """Check the semantic parts of identifiers independently from their spelling."""
 
+import json
 import re
-import tomllib
 from pathlib import Path
 
-POLICY = tomllib.loads(Path(__file__).with_name("rules.toml").read_text(encoding="utf-8"))
-TERMS = {key: frozenset(value.lower().split()) for key, value in POLICY["naming"].items()}
+from .inference import RESOURCES
+
+ACTIONS = frozenset(
+    """
+acquire activate add allocate append apply archive assert attach await begin bind build cache calculate cancel capture change check choose classify
+clear close collect commit compare complete compute configure connect construct convert copy create crop decode delete denoise describe detach detect
+dispatch download drop emit encode ensure enter estimate evaluate expand export extract fetch filter finalize find finish flush format generate get
+group import initialize inspect install join launch link list load locate lock log lookup make map mark measure merge migrate move normalize notify
+invoke open parse plan prepare probe process project prune publish query raise read receive record recover register release remove rename render replace report
+request reset resolve restore retain retry return rollback rotate run sanitize save scan schedule select send serialize set shutdown sort split stage
+start stop store stream stretch submit subscribe sync translate try unpack update validate verify wait watch wrap write
+""".split()
+)
+PREDICATES = frozenset("is has can should".split())
+PLACEHOLDERS = frozenset(
+    "stuff something anything misc general common helper helpers utils util blah foo bar baz xxx abc tmp temp obj flag dummy whatever some logic thing".split()
+)
+ROLES = frozenset(
+    """
+extension action adapter agent application array base binding block buffer builder cache callback catalog change client code codec command component config
+configuration connection context contract control controller cursor data database decoder definition descriptor document driver encoder engine entry
+environment error event evidence exception executor factory failure field file filter form handler header hint identity image index info input inspector
+instance interface item job key layout limit limits listener loader location lock log manager map matrix metadata mixin mode model name node object
+operation options output page parameters parser patch path paths payload plan policy pool port preferences preview probe processor profile program
+protocol provider queue reader receipt record reference registry renderer repository request resource response result runner scheduler schema scope
+selector serializer server service session settings snapshot source spec state status storage store stream target tensor token transaction type validator
+value version viewer worker wrapper writer
+""".split()
+)
+ABBREVIATIONS = frozenset(
+    "mgr cfg ctx req resp res db tmp str num cnt btn val params dirent fn func arg obj exc err idx src dst msg".split()
+)
+VOCABULARY = json.loads(Path(__file__).with_name("vocabulary.json").read_text(encoding="utf-8"))
 SNAKE = re.compile(r"_?[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 UPPER = re.compile(r"_?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")
 PASCAL = re.compile(r"_?[A-Z][A-Za-z0-9]*")
@@ -16,7 +47,7 @@ GENERIC = frozenset("data value object result logic stuff things task info items
 PATH_ENDINGS = frozenset("path paths dir root directory".split())
 UNIT_WORDS = frozenset("timeout duration elapsed latency delay interval".split())
 AMBIGUOUS = frozenset("handle process run execute do manage".split())
-TIME_UNITS = TERMS["units"] & {"seconds", "ms", "ns"}
+TIME_UNITS = {"seconds", "ms", "ns"}
 
 
 def split_identifier_words(name: str) -> list[str]:
@@ -29,11 +60,11 @@ def check_word_quality(words: list[str]):
     """Reject filler, unexplained numeric suffixes and repeated roles."""
     if not words or not words[-1]:
         return "NAM023", "Missing object"
-    if set(words) & TERMS["placeholders"] or any(re.fullmatch(r"(data|temp|obj|tmp|value|var|item|result)\d+", word) for word in words):
+    if set(words) & PLACEHOLDERS or any(re.fullmatch(r"(data|temp|obj|tmp|value|var|item|result)\d+", word) for word in words):
         return "NAM025", "Replace placeholder with the actual subject or purpose"
     if any(a == b for a, b in zip(words, words[1:], strict=False)):
         return "NAM026", "Repeated domain or role"
-    if set(words) & TERMS["abbreviations"] or any(len(word) == 1 and word not in {"x", "y", "z", "r", "g", "b"} for word in words):
+    if set(words) & ABBREVIATIONS or any(len(word) == 1 and word not in {"x", "y", "z", "r", "g", "b"} for word in words):
         return "NAM027", "Spell out the abbreviated business term"
     return None
 
@@ -50,11 +81,11 @@ def check_callable_name(name: str, *, method: bool = False, test: bool = False, 
     if problem := check_word_quality(words):
         return problem
     action = words[0]
-    predicate = action in TERMS["predicates"]
+    predicate = action in PREDICATES
     if action in AMBIGUOUS and words[-1] in GENERIC:
         return "NAM025", "Use a concrete action and a business object"
-    if action not in TERMS["actions"] and not predicate:
-        return ("NAM021" if action in TERMS["roles"] else "NAM024"), "Expected a registered action or predicate"
+    if action not in ACTIONS and not predicate:
+        return ("NAM021" if action in ROLES else "NAM024"), "Expected a registered action or predicate"
     if len(words) < 3:
         return ("NAM028" if name.startswith("_") else "NAM023" if len(words) == 1 else "NAM022"), "Use action + qualifier + object"
     if words[1] in GENERIC and words[-1] in GENERIC or words[-1] in {"stuff", "logic", "something"}:
@@ -118,7 +149,7 @@ def check_type_name(name: str, kind: str):
         "direction",
     }:
         return "NAM010", "Enum must name the dimension it classifies"
-    if kind == "alias" and words[-1] not in TERMS["roles"] | {
+    if kind == "alias" and words[-1] not in ROLES | {
         "id",
         "bytes",
         "index",
@@ -131,7 +162,7 @@ def check_type_name(name: str, kind: str):
         "values",
     }:
         return "NAM013", "Describe the aliased representation"
-    if kind not in {"alias", "enum", "entity", "record"} and words[-1] not in TERMS["roles"]:
+    if kind not in {"alias", "enum", "entity", "record"} and words[-1] not in ROLES:
         return "NAM006", "Class must name its role"
     if kind == "interface" and words[-1] in {"manager", "object", "data", "model"}:
         return "NAM032", "Name a specific capability or protocol"
@@ -172,7 +203,7 @@ def check_binding_name(name: str, kind: str, hint: str = ""):
         return "NAM043", "Disambiguate the direction of this binding"
     if words[-1] in GENERIC and words[-2] in GENERIC:
         return "NAM025", "Specify the actual representation or operation"
-    if hint == "bool" and words[0] not in TERMS["predicates"]:
+    if hint == "bool" and words[0] not in PREDICATES:
         return "NAM009", "Use is/has/can/should + subject + condition"
     if hint in {"Path", "PurePath", "WindowsPath", "PosixPath", "PathLike"} and words[-1] not in PATH_ENDINGS:
         return "NAM040", "Distinguish a filesystem path, dir or root from a relative key"
@@ -230,3 +261,34 @@ def check_binding_name(name: str, kind: str, hint: str = ""):
     if kind == "node" and words[-1] not in {"parameter", "input", "output", "definition", "spec", "port", "control"}:
         return rule, "Name the declared node port, parameter or definition"
     return None
+
+
+def word_issues(name):
+    """Reject filler and repeated phrases regardless of declaration kind."""
+    words = split_identifier_words(name)
+    spelling = "_".join(words)
+    if any(spelling == term or spelling.endswith("_" + term) for term in VOCABULARY["fillerEndings"]):
+        yield "SEM001", "Replace filler with a concrete quantity, representation or role"
+    elif len(words) >= 2 and set(words[-2:]) <= GENERIC:
+        yield "SEM002", "Two generic roles do not identify the business object"
+    if len(words) >= 4 and words[:2] == words[2:4]:
+        yield "SEM004", "Repeated subject and qualifier"
+
+
+def binding_issues(name, fact):
+    """Report only explicit representation and unit contradictions."""
+    suffix = split_identifier_words(name)[-1]
+    role = fact.role
+    if role in RESOURCES.values():
+        conflict = suffix != role and not (role == "stream" and suffix == "handle")
+    elif role.startswith("list:"):
+        conflict = role[5:] in RESOURCES.values() and suffix not in {role[5:] + "s", "list", "queue", "group"}
+    else:
+        conflict = (role == "path" and suffix not in PATH_ENDINGS) or (
+            role in {"array", "tensor"} and suffix in {"record", "path", "handle", "stream", "count"}
+        )
+    if conflict:
+        yield "SEM003", f"{fact.origin} supplies {role}, inconsistent with '{suffix}'", "E1"
+    units = VOCABULARY["units"]
+    if fact.unit in units and suffix in units and suffix != fact.unit:
+        yield "UNT001", f"{fact.origin} returns {fact.unit}, not {suffix}", "E1"

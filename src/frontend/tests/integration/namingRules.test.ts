@@ -45,6 +45,19 @@ function hasNamingCode(
 }
 
 describe('frontend semantic naming rule', () => {
+  it('distinguishes filler from a measured width and preserves transport keys', async () => {
+    const namingMessages = await collectNamingMessages({
+      code: [
+        'const widthRecordValue = 10',
+        'const sourceImageWidthPixels = 10',
+        'const previewRequestPayload = { width_record_value: sourceImageWidthPixels }',
+      ].join('\n'),
+    })
+    expect(hasNamingCode(namingMessages, 'semantic-filler', 'widthRecordValue')).toBe(true)
+    expect(hasNamingCode(namingMessages, 'semantic-filler', 'sourceImageWidthPixels')).toBe(false)
+    expect(hasNamingCode(namingMessages, 'semantic-filler', 'width_record_value')).toBe(false)
+  })
+
   it('rejects vague actions and bare generic roles', async () => {
     const namingMessages = await collectNamingMessages({
       code: [

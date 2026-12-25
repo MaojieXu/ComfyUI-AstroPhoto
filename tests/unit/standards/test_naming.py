@@ -92,7 +92,7 @@ def test_invalid_identifier_reports_rule(python_source_text, expected_rule_code)
         "MAX_DOCUMENT_BYTES = 65_536",
         "asset_upload_timeout_seconds: float",
         "ASSET_IMAGE_INPUT = Input.image('image')",
-        "class RuntimeLogHandler(logging.Handler):\n    def emit(self,record): pass",
+        "import logging\nclass RuntimeLogHandler(logging.Handler):\n    def emit(self,record): pass",
         "from typing import override\nfrom io import BytesIO\nclass AssetImageReader(BytesIO):\n    @override\n    def read(self): pass",
         "def save_asset_image():\n    for x,y in coordinates: pass",
     ],
@@ -101,11 +101,86 @@ def test_valid_identifier_passes_rules(python_source_text):
     assert collect_naming_codes(python_source_text) == []
 
 
-def test_node_entry_requires_registration():
+@pytest.mark.parametrize(
+    "python_source_text",
+    [
+        (
+            "from comfy_api.latest import io\n"
+            "class AssetImportNode(io.ComfyNode):\n"
+            "    def define_schema(self): pass\n"
+            "    def fingerprint_inputs(self): pass\n"
+            "    def execute(self): pass\n"
+        ),
+        ("from fastmcp.server.middleware import Middleware\nclass AssetImportFilter(Middleware):\n    def on_call_tool(self): pass\n"),
+        ("from fastmcp.tools import Tool\nclass AssetImportProvider(Tool):\n    def run(self): pass\n"),
+        ("import uvicorn\nclass AssetImportConfig(uvicorn.Config):\n    def configure_logging(self): pass\n"),
+        (
+            "import uvicorn\n"
+            "class AssetImportServer(uvicorn.Server):\n"
+            "    def startup(self): pass\n"
+            "    def serve(self): pass\n"
+            "    def capture_signals(self): pass\n"
+        ),
+    ],
+)
+def test_registered_framework_methods_bypass_naming_rules(python_source_text):
+    assert collect_naming_codes(python_source_text) == []
+
+
+@pytest.mark.parametrize(
+    ("registered_method_name", "expected_rule_code"),
+    [
+        ("define_schema", "NAM024"),
+        ("fingerprint_inputs", "NAM024"),
+        ("execute", "NAM024"),
+        ("on_call_tool", "NAM024"),
+        ("run", "NAM023"),
+        ("configure_logging", "NAM022"),
+        ("startup", "NAM024"),
+        ("serve", "NAM024"),
+        ("capture_signals", "NAM022"),
+    ],
+)
+def test_nonmatching_base_rejects_registered_method_names(registered_method_name, expected_rule_code):
+    python_source_text = f"class AssetImportProcessor(object):\n    def {registered_method_name}(self): pass\n"
+    assert collect_naming_codes(python_source_text) == [expected_rule_code]
+
+
+def test_registered_interface_methods_do_not_exempt_other_members():
+    python_source_text = (
+        "import uvicorn\n"
+        "class AssetImportServer(uvicorn.Server):\n"
+        "    def startup(self): pass\n"
+        "    def stop_accepting(self): pass\n"
+        "    def build(self, session): pass\n"
+    )
+    assert collect_naming_codes(python_source_text) == ["NAM022", "NAM023", "NAM004"]
+
+
+def test_registered_interface_methods_do_not_exempt_class_names():
+    python_source_text = "from fastmcp.tools import Tool\nclass AssetHandler(Tool):\n    def run(self): pass\n"
+    assert collect_naming_codes(python_source_text) == ["NAM006"]
+
+
+def test_project_callback_registration_preserves_checks():
     node_module_path = "src/astrophoto_software/siril/nodes/stretch.py"
     node_source_text = "def execute(): pass"
     assert collect_naming_codes(node_source_text, node_module_path)
-    assert collect_naming_codes(node_source_text + "\nAUTO_STRETCH_DEFINITION=NodeDefinition(backend=execute)", node_module_path) == []
+    assert collect_naming_codes(node_source_text + "\nAUTO_STRETCH_DEFINITION=NodeDefinition(backend=execute)", node_module_path) == [
+        "NAM024"
+    ]
+
+
+def test_external_override_checks_user_bindings():
+    python_source_text = (
+        "from io import BufferedWriter as AssetStreamWriter\n"
+        "class PreviewStreamWriter(AssetStreamWriter):\n"
+        "    def write(self, data):\n"
+        "        session = connect()\n"
+    )
+    assert collect_naming_codes(python_source_text) == ["NAM004", "NAM003"]
+    shadowed_class_source = python_source_text.replace("class Preview", "AssetStreamWriter = fake\nclass Preview")
+    assert "NAM023" in collect_naming_codes(shadowed_class_source)
 
 
 def test_fixture_name_requires_context():

@@ -13,7 +13,6 @@ from scripts.check_policy import (
     FRONTEND_BASELINE,
     I18N_BASELINE,
     MAINTENANCE_LABEL,
-    PYTHON_BASELINE,
     _git_result,
     check_repository,
     main,
@@ -141,7 +140,7 @@ def test_i18n_baseline_rejects_same_count_replacement(policy_repository_root: Pa
     assert "adds or replaces" in detected_policy_violations[0].message
 
 
-@pytest.mark.parametrize("baseline_policy_path", [PYTHON_BASELINE, FRONTEND_BASELINE])
+@pytest.mark.parametrize("baseline_policy_path", [FRONTEND_BASELINE])
 @pytest.mark.parametrize(
     ("previous_baseline_fingerprints", "updated_baseline_fingerprints"),
     [
@@ -156,7 +155,7 @@ def test_list_baselines_reject_growth_and_same_count_replacement(
     previous_baseline_fingerprints: list[str],
     updated_baseline_fingerprints: list[str],
 ) -> None:
-    """Both naming baselines compare exact multisets instead of lengths."""
+    """Frontend naming checks compare exact multisets instead of lengths."""
     _write_fixture_file(policy_repository_root, "src/example.py", "VALUE = 1\n")
     _write_fixture_file(
         policy_repository_root,
@@ -183,7 +182,6 @@ def test_list_baselines_reject_growth_and_same_count_replacement(
     ("baseline_policy_path", "previous_baseline_mapping", "updated_baseline_mapping"),
     [
         (I18N_BASELINE, {"src/app.py": "1111111111111111 2222222222222222"}, {"src/app.py": "1111111111111111"}),
-        (PYTHON_BASELINE, {"src/app.py": ["old", "second"]}, {"src/app.py": ["old"]}),
         (FRONTEND_BASELINE, {"src/app.py": ["old", "second"]}, {"src/app.py": ["old"]}),
     ],
 )
@@ -224,8 +222,8 @@ def test_new_baseline_requires_maintenance_approval(policy_repository_root: Path
     trusted_base_commit = _commit_fixture_files(policy_repository_root, "scripts/check_policy.py", "src/app.py")
     _write_fixture_file(
         policy_repository_root,
-        PYTHON_BASELINE,
-        _serialize_fixture_json({"src/app.py": ["legacy"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({"src/app.py": "legacy"}),
     )
 
     ordinary_change_violations = check_repository(policy_repository_root, base=trusted_base_commit, maintenance=False)
@@ -237,7 +235,7 @@ def test_new_baseline_requires_maintenance_approval(policy_repository_root: Path
 
     assert [
         (detected_policy_violation.rule, detected_policy_violation.path) for detected_policy_violation in ordinary_change_violations
-    ] == [("POLICY007", PYTHON_BASELINE)]
+    ] == [("POLICY007", I18N_BASELINE)]
     assert approved_maintenance_violations == []
 
 
@@ -288,8 +286,8 @@ def test_initial_baseline_allows_git_detected_rename_without_mutating_git(
     _write_fixture_file(policy_repository_root, "scripts/check_policy.py", "# checker\n")
     _write_fixture_file(
         policy_repository_root,
-        PYTHON_BASELINE,
-        _serialize_fixture_json({renamed_source_path: ["legacy"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({renamed_source_path: "legacy"}),
     )
     _write_fixture_file(policy_repository_root, "untracked_noise.txt", "unknown artifact\n")
 
@@ -345,8 +343,8 @@ def test_initial_baseline_rejects_unrelated_new_path_after_deletion(
     _write_fixture_file(policy_repository_root, "scripts/check_policy.py", "# checker\n")
     _write_fixture_file(
         policy_repository_root,
-        PYTHON_BASELINE,
-        _serialize_fixture_json({unrelated_new_path: ["legacy"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({unrelated_new_path: "legacy"}),
     )
 
     detected_policy_violations = check_repository(
@@ -357,7 +355,7 @@ def test_initial_baseline_rejects_unrelated_new_path_after_deletion(
 
     assert [
         (detected_policy_violation.rule, detected_policy_violation.path) for detected_policy_violation in detected_policy_violations
-    ] == [("POLICY001", PYTHON_BASELINE)]
+    ] == [("POLICY001", I18N_BASELINE)]
     assert "unrelated_feature.py" in detected_policy_violations[0].message
     assert "new path" in detected_policy_violations[0].message
 
@@ -370,8 +368,8 @@ def test_first_enablement_allows_mixed_change_only_with_maintenance(policy_repos
     _write_fixture_file(policy_repository_root, "scripts/check_standards.py", "# standards\n")
     _write_fixture_file(
         policy_repository_root,
-        PYTHON_BASELINE,
-        _serialize_fixture_json({"src/app.py": ["legacy"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({"src/app.py": "legacy"}),
     )
     _write_fixture_file(policy_repository_root, "src/app.py", "VALUE = 2\n")
 
@@ -385,7 +383,7 @@ def test_first_enablement_allows_mixed_change_only_with_maintenance(policy_repos
     assert ("POLICY002", "scripts/check_policy.py") in {
         (detected_policy_violation.rule, detected_policy_violation.path) for detected_policy_violation in ordinary_change_violations
     }
-    assert ("POLICY007", PYTHON_BASELINE) in {
+    assert ("POLICY007", I18N_BASELINE) in {
         (detected_policy_violation.rule, detected_policy_violation.path) for detected_policy_violation in ordinary_change_violations
     }
     assert approved_maintenance_violations == []
@@ -400,15 +398,15 @@ def test_initial_baseline_cannot_cover_new_path_even_on_first_enablement(policy_
     _write_fixture_file(policy_repository_root, "src/new.py", "VALUE = 3\n")
     _write_fixture_file(
         policy_repository_root,
-        PYTHON_BASELINE,
-        _serialize_fixture_json({"src/app.py": ["legacy"], "src/new.py": ["new"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({"src/app.py": "legacy", "src/new.py": "new"}),
     )
 
     detected_policy_violations = check_repository(policy_repository_root, base=trusted_base_commit, maintenance=True)
 
     assert [
         (detected_policy_violation.rule, detected_policy_violation.path) for detected_policy_violation in detected_policy_violations
-    ] == [("POLICY001", PYTHON_BASELINE)]
+    ] == [("POLICY001", I18N_BASELINE)]
     assert "src/new.py" in detected_policy_violations[0].message
 
 
@@ -418,38 +416,38 @@ def test_deleted_or_malformed_baseline_fails_closed(policy_repository_root: Path
     _write_fixture_file(policy_repository_root, "src/app.py", "VALUE = 1\n")
     _write_fixture_file(
         policy_repository_root,
-        PYTHON_BASELINE,
-        _serialize_fixture_json({"src/app.py": ["legacy"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({"src/app.py": "legacy"}),
     )
     trusted_base_commit = _commit_fixture_files(
         policy_repository_root,
         "scripts/check_policy.py",
         "src/app.py",
-        PYTHON_BASELINE,
+        I18N_BASELINE,
     )
 
-    (policy_repository_root / PYTHON_BASELINE).unlink()
+    (policy_repository_root / I18N_BASELINE).unlink()
     deleted_baseline_violations = check_repository(policy_repository_root, base=trusted_base_commit)
     _write_fixture_file(
         policy_repository_root,
-        PYTHON_BASELINE,
-        '{"src/app.py": ["legacy"], "src/app.py": ["other"]}\n',
+        I18N_BASELINE,
+        '{"src/app.py": "legacy", "src/app.py": "other"}\n',
     )
     duplicated_baseline_violations = check_repository(policy_repository_root, base=trusted_base_commit)
 
     assert [
         (detected_policy_violation.rule, detected_policy_violation.path) for detected_policy_violation in deleted_baseline_violations
-    ] == [("POLICY005", PYTHON_BASELINE)]
+    ] == [("POLICY005", I18N_BASELINE)]
     assert [
         (detected_policy_violation.rule, detected_policy_violation.path) for detected_policy_violation in duplicated_baseline_violations
-    ] == [("POLICY006", PYTHON_BASELINE)]
+    ] == [("POLICY006", I18N_BASELINE)]
 
 
 @pytest.mark.parametrize(
     ("baseline_policy_path", "invalid_baseline_content"),
     [
         (I18N_BASELINE, _serialize_fixture_json({"src/app.py": ["wrong-type"]})),
-        (PYTHON_BASELINE, _serialize_fixture_json({"src/app.py": "wrong-type"})),
+        (FRONTEND_BASELINE, _serialize_fixture_json({"src/app.py": "wrong-type"})),
         (FRONTEND_BASELINE, _serialize_fixture_json({"../escape.py": ["bad-path"]})),
     ],
 )
@@ -516,6 +514,9 @@ def test_protected_governance_changes_require_maintenance(policy_repository_root
         _serialize_fixture_json({"scripts": {"lint": "true", "test": "vitest run"}}),
     )
     _write_fixture_file(policy_repository_root, "ruff.toml", "lint.select = []\n")
+    _write_fixture_file(policy_repository_root, ".agents/skills/semantic-rename/SKILL.md", "# Naming\n")
+    _write_fixture_file(policy_repository_root, "scripts/check_semantic_rename.ps1", "# Local checks\n")
+    _write_fixture_file(policy_repository_root, "src/frontend/tests/integration/namingRules.test.ts", "// Naming\n")
     _write_fixture_file(policy_repository_root, "pytest.ini", "[pytest]\naddopts = -k nothing\n")
 
     detected_policy_violations = check_repository(policy_repository_root, base=trusted_base_commit)
@@ -524,6 +525,9 @@ def test_protected_governance_changes_require_maintenance(policy_repository_root
     }
 
     expected_protected_paths = {
+        ".agents/skills/semantic-rename/SKILL.md",
+        "scripts/check_semantic_rename.ps1",
+        "src/frontend/tests/integration/namingRules.test.ts",
         ".github/workflows/ci.yml",
         "pyproject.toml",
         "pytest.ini",
@@ -575,20 +579,20 @@ def test_maintenance_change_must_be_isolated_after_enablement(policy_repository_
     """After bootstrap, policy maintenance cannot carry product edits."""
     _write_fixture_file(policy_repository_root, "scripts/check_policy.py", "# checker\n")
     _write_fixture_file(policy_repository_root, "scripts/check_standards.py", "# standards\n")
-    _write_fixture_file(policy_repository_root, "scripts/standards/baseline.json", "{}\n")
+    _write_fixture_file(policy_repository_root, I18N_BASELINE, "{}\n")
     _write_fixture_file(policy_repository_root, "src/app.py", "VALUE = 1\n")
     trusted_base_commit = _commit_fixture_files(
         policy_repository_root,
         "scripts/check_policy.py",
         "scripts/check_standards.py",
-        "scripts/standards/baseline.json",
+        I18N_BASELINE,
         "src/app.py",
     )
     _write_fixture_file(policy_repository_root, "scripts/check_standards.py", "# updated standards\n")
     _write_fixture_file(
         policy_repository_root,
-        "scripts/standards/baseline.json",
-        _serialize_fixture_json({"src/app.py": ["legacy"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({"src/app.py": "legacy"}),
     )
     _write_fixture_file(policy_repository_root, "src/app.py", "VALUE = 2\n")
 
@@ -603,20 +607,20 @@ def test_maintenance_only_change_is_allowed(policy_repository_root: Path) -> Non
     """Dedicated maintenance may update policy, baselines, tests, and docs."""
     _write_fixture_file(policy_repository_root, "scripts/check_policy.py", "# checker\n")
     _write_fixture_file(policy_repository_root, "scripts/check_standards.py", "# standards\n")
-    _write_fixture_file(policy_repository_root, "scripts/standards/baseline.json", "{}\n")
+    _write_fixture_file(policy_repository_root, I18N_BASELINE, "{}\n")
     _write_fixture_file(policy_repository_root, "src/app.py", "VALUE = 1\n")
     trusted_base_commit = _commit_fixture_files(
         policy_repository_root,
         "scripts/check_policy.py",
         "scripts/check_standards.py",
-        "scripts/standards/baseline.json",
+        I18N_BASELINE,
         "src/app.py",
     )
     _write_fixture_file(policy_repository_root, "scripts/check_standards.py", "# updated standards\n")
     _write_fixture_file(
         policy_repository_root,
-        "scripts/standards/baseline.json",
-        _serialize_fixture_json({"src/app.py": ["legacy"]}),
+        I18N_BASELINE,
+        _serialize_fixture_json({"src/app.py": "legacy"}),
     )
     _write_fixture_file(
         policy_repository_root,

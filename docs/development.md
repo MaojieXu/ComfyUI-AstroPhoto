@@ -87,6 +87,14 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 
 宿主解释器在其他位置时替换 `--python` 后的路径。只向宿主安装扩展的运行依赖，开发工具留在项目环境中。隔离测试也复用原 ComfyUI 的 `.venv`，隔离的是数据和测试扩展。不要复制运行依赖到临时 deps/，也不要将项目开发环境的 site-packages 注入宿主。
 
+### 命名任务的 Windows 入口
+
+在原生 PowerShell、扩展根目录使用 [check_semantic_rename.ps1](../scripts/check_semantic_rename.ps1)。首次执行、恢复上下文、更换终端或工作目录后先运行 `-Check Environment`，核对输出的根目录、独立 uv、解释器及依赖结果。不要根据工具名或 PATH 首项猜测运行环境。
+
+脚本仅用 `$HOME\.local\bin\uv.exe` 和本扩展 `.venv\Scripts` 下的 Python 3.12、Ruff。预检拒绝 WSL、MSYS、外部虚拟环境、解释器覆盖及缺失的环境文件。检查时通过 `uv run --no-project --offline --no-python-downloads` 指定现有解释器和可执行文件，避免自动同步。pytest、Ruff 仍从仓库根读取项目配置。检查参数见[脚本入口](../scripts/check_semantic_rename.ps1)，协作按[契约与分工](#契约与分工)执行。
+
+`ENV_BLOCKED` 时记录失败命令、退出码及缺失项，停止本次环境相关验证，不尝试修复。脚本只约束经它调用的命令，无法保护从其他终端直接执行的命令。依赖恢复仍按[环境初始化](#环境初始化)另行授权。
+
 ## CodeGraph 索引
 
 从仓库根目录使用可选的 CodeGraph。[codegraph.json](../codegraph.json) 只额外排除根目录的前端构建产物 `/js/`。已由 Git 忽略的开发产物无需重复列出。
@@ -126,7 +134,7 @@ uv pip install --python ..\..\.venv\Scripts\python.exe -r requirements.txt
 | 新版正式开发、展示与联调 | [8188](http://127.0.0.1:8188/) / 8765 | src/astrophoto | src/frontend → js | .artifact/dev-home/.astrophoto |
 | 自动化验证 | 显式选择空闲测试端口 | 按需注入夹具 | 对应测试构建 | .artifact/tests/e2e/ 下各次独立目录 |
 
-原 ComfyUI 从 custom_nodes 加载[扩展根入口](../__init__.py)。入口调用 astrophoto.host.extension.load_extension，WEB_DIRECTORY 固定为 ./js。无需 ASTROPHOTO_FRONTEND 或额外扩展副本。未迁移的节点和业务暂不可用。Probe 仅供隔离测试。
+原 ComfyUI 从 custom_nodes 加载[扩展根入口](../__init__.py)。入口调用 `astrophoto.host.extension.load_host_extension`，WEB_DIRECTORY 固定为 ./js。无需 ASTROPHOTO_FRONTEND 或额外扩展副本。未迁移的节点和业务暂不可用。Probe 仅供隔离测试。
 
 [启动脚本](../scripts/start_astrophoto_dev_host.ps1)直接运行原宿主 main.py，沿用宿主自身的工作目录、用户配置及模型路径。脚本只为子进程设置扩展数据根和 MCP 端口，不建立第二个宿主、复制 Python 包或生成额外的宿主重定向日志。
 

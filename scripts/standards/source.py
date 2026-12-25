@@ -5,9 +5,40 @@ import re
 from pathlib import PurePosixPath
 
 from .diagnostics import Diagnostic
-from .naming import POLICY, SNAKE, check_binding_name, check_callable_name, check_type_name, split_identifier_words
+from .inference import UNKNOWN, Fact, ScopeFacts
+from .naming import SNAKE, binding_issues, check_binding_name, check_callable_name, check_type_name, split_identifier_words, word_issues
 
-CLASS_PROTOCOLS = POLICY["interfaces"]
+# Only imported external owners qualify. Values are externally named keyword parameters.
+EXTERNAL_METHODS = {
+    "logging.Handler": {"emit": ("record",), "close": ()},
+    "io.BufferedWriter": {"write": (), "seek": ()},
+    "io.BytesIO": {"read": ()},
+    "threading.Event": {"set": ()},
+    "concurrent.futures.ThreadPoolExecutor": {"submit": ()},
+    "http.server.BaseHTTPRequestHandler": {"do_POST": (), "log_message": ("format",)},
+    "comfy_api.latest.ComfyExtension": {"on_load": (), "get_node_list": ()},
+    "comfy_api.latest.io.ComfyNode": {"define_schema": (), "validate_inputs": (), "fingerprint_inputs": (), "execute": ()},
+    "fastmcp.server.middleware.Middleware": {"on_call_tool": ("context", "call_next")},
+    "fastmcp.tools.Tool": {"run": ("arguments",)},
+    "uvicorn.Config": {"configure_logging": ()},
+    "uvicorn.Server": {"startup": ("sockets",), "serve": ("sockets",), "capture_signals": ()},
+}
+SPECIAL_METHODS = {name for base in (object, list, dict, int, type) for name in dir(base) if name.startswith("__")} | {
+    "__post_init__",
+    "__enter__",
+    "__exit__",
+    "__aenter__",
+    "__aexit__",
+    "__await__",
+    "__next__",
+    "__aiter__",
+    "__anext__",
+    "__getattr__",
+    "__get__",
+    "__set__",
+    "__delete__",
+    "__set_name__",
+}
 FILENAME_PLACEHOLDERS = {"misc", "utils", "common", "stuff", "helpers", "general"}
 RESOURCE_ENDINGS = {
     "Lock": "lock",
@@ -85,36 +116,49 @@ def check_source_path(path):
 
 
 class SourceInspector(ast.NodeVisitor):
-    """Preserve lexical owners to match protocol exceptions and precise legacy signatures."""
+    """Track the owner of each declaration without importing application code."""
 
     def __init__(self, path, tree):
         self.path = path
         self.stack = []
+        self.facts = ScopeFacts()
+        self.methods = {}
         self.diagnostics = list(check_source_path(path))
         self.testing = "tests" in PurePosixPath(path).parts
-        self.node_entries = set()
         self.parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
-        self.known_fields = POLICY.get("contracts", {}).get(path, {})
-        self.imported_types = {
-            alias.asname or alias.name: f"{statement.module}.{alias.name}"
-            for statement in tree.body
-            if isinstance(statement, ast.ImportFrom) and statement.module and not statement.level
-            for alias in statement.names
-        }
-        for statement in tree.body:
-            if not isinstance(statement, (ast.Assign, ast.AnnAssign)):
-                continue
-            call = statement.value
-            if isinstance(call, ast.Call) and leaf(call) == "NodeDefinition":
-                for keyword in call.keywords:
-                    if keyword.arg in {"backend", "image_backend"} and isinstance(keyword.value, ast.Name):
-                        self.node_entries.add(keyword.value.id)
 
     def report(self, node, name, issue):
         if issue:
-            code, message = issue
-            symbol = ".".join([owner.name for owner in self.stack] + [name])
-            self.diagnostics.append(Diagnostic(self.path, node.lineno, code, symbol, message))
+            code, message, *level = issue
+            symbol = ".".join([owner.name for owner in self.stack] + ([name] if name else []))
+            self.diagnostics.append(Diagnostic(self.path, node.lineno, code, symbol or "<module>", message, *level))
+
+    def visit_Import(self, node):
+        for alias in node.names:
+            root = alias.name.split(".")[0]
+            self.facts.bind(alias.asname or root, Fact("import", origin=alias.name if alias.asname else root))
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node):
+        for alias in node.names:
+            target = f"{node.module}.{alias.name}" if not node.level else ""
+            self.facts.bind(alias.asname or alias.name, Fact("import", origin=target))
+        self.generic_visit(node)
+
+    def visit_If(self, node):
+        """Keep facts after a branch only if both paths agree on their source."""
+        self.visit(node.test)
+        original = self.facts.scopes[-1].copy()
+        for statement in node.body:
+            self.visit(statement)
+        positive = self.facts.scopes[-1]
+        self.facts.scopes[-1] = original
+        for statement in node.orelse:
+            self.visit(statement)
+        negative = self.facts.scopes[-1]
+        for name in positive.keys() | negative.keys():
+            if positive.get(name) != negative.get(name):
+                negative[name] = UNKNOWN
 
     def check_type_parameters(self, node):
         for param in node.type_params:
@@ -123,7 +167,7 @@ class SourceInspector(ast.NodeVisitor):
     def visit_alias(self, node):
         """Check local import names while leaving upstream public spellings intact."""
         local = node.asname
-        if not local or local == node.name or POLICY.get("imports", {}).get(node.name) == local:
+        if not local or local == node.name:
             return
         if local.lstrip("_").istitle() or local.lstrip("_")[:1].isupper() and not local.isupper():
             problem = check_type_name(local, "class")
@@ -145,79 +189,76 @@ class SourceInspector(ast.NodeVisitor):
             kind = "interface"
         elif any(isinstance(child, ast.Assign) and any(leaf(t) == "__tablename__" for t in child.targets) for child in node.body):
             kind = "entity"
+        methods = {}
+        for base in node.bases:
+            target = base.value if isinstance(base, ast.Subscript) else base
+            root = expression_name(target).split(".")[0]
+            if self.facts.lookup(root).role == "import":
+                methods.update(EXTERNAL_METHODS.get(self.facts.qualified(target), {}))
+        self.facts.bind(node.name, UNKNOWN)
+        self.methods[node] = methods
         self.report(node, node.name, check_type_name(node.name, kind))
+        for issue in word_issues(node.name):
+            self.report(node, node.name, issue)
         self.stack.append(node)
+        self.facts.scopes.append({})
         self.check_type_parameters(node)
         self.generic_visit(node)
+        self.facts.scopes.pop()
         self.stack.pop()
 
     def visit_TypeAlias(self, node):
-        self.report(node, leaf(node.name), check_type_name(leaf(node.name), "alias"))
+        alias_name = leaf(node.name)
+        self.report(node, alias_name, check_type_name(alias_name, "alias"))
+        for issue in word_issues(alias_name):
+            self.report(node, alias_name, issue)
         self.check_type_parameters(node)
         self.generic_visit(node)
 
     def visit_FunctionDef(self, node):
         name = node.name
+        self.facts.bind(name, UNKNOWN)
         parent = self.stack[-1] if self.stack else None
         method = isinstance(parent, ast.ClassDef)
-        bases = {expression_name(base) for base in parent.bases} if method else set()
         decorations = {leaf(decorator) for decorator in node.decorator_list}
         fixture = self.testing and "fixture" in decorations
         test = self.testing and name.startswith("test_") and not fixture
-        host = (
-            method
-            and name in {"INPUT_TYPES", "IS_CHANGED", "VALIDATE_INPUTS", "VALIDATE_CLASS", "RETURN_TYPES"}
-            and ("host/" in self.path or "astrophoto_software/" in self.path)
-            and (
-                any(base.split(".")[-1] in {"ComfyNode", "ComfyExtension"} for base in bases)
-                or any(isinstance(item, ast.Assign) and any(leaf(target) == "FUNCTION" for target in item.targets) for item in parent.body)
-            )
-        )
-        override = method and any(
-            name in CLASS_PROTOCOLS.get(base, ()) or name in CLASS_PROTOCOLS.get(self.imported_types.get(base), ()) for base in bases
-        )
-        reserved = (
-            method
-            and (
-                name in dir(object)
-                or name
-                in {
-                    "__enter__",
-                    "__exit__",
-                    "__iter__",
-                    "__next__",
-                    "__len__",
-                    "__getitem__",
-                    "__aenter__",
-                    "__aexit__",
-                    "__call__",
-                    "__bool__",
-                    "__setitem__",
-                    "__contains__",
-                    "__getattr__",
-                    "__class_getitem__",
-                    "__await__",
-                }
-            )
-        ) or (not method and name in {"__getattr__", "__dir__"})
-        entry = not self.stack and name in self.node_entries and name == "execute" and "astrophoto_software/" in self.path
-        hook = self.testing and name.startswith("pytest_") and self.path.endswith("conftest.py")
-        if self.path == "__init__.py" and not self.stack and name == "comfy_entrypoint":
-            entry = True
+        external = self.methods.get(parent, {}).get(name)
+        reserved = name in SPECIAL_METHODS if method else not self.stack and name in {"__getattr__", "__dir__"}
+        entry = self.path == "__init__.py" and not self.stack and name == "comfy_entrypoint"
+        hook = self.testing and self.path.endswith("conftest.py") and not self.stack
+        if hook:
+            external = {
+                "pytest_configure": ("config",),
+                "pytest_collection_modifyitems": ("session", "config", "items"),
+                "pytest_addoption": ("parser", "pluginmanager"),
+                "pytest_sessionfinish": ("session", "exitstatus"),
+                "pytest_sessionstart": ("session",),
+            }.get(name)
         if fixture:
             self.report(node, name, check_binding_name(name, "fixture"))
         elif method and {"property", "setter", "cached_property", "deleter"} & decorations:
             self.check_binding(node, name, "member", node.returns, None)
-        elif not (entry or override or reserved or host or hook):
+        elif external is None and not (entry or reserved):
             self.report(node, name, check_callable_name(name, method=method, test=test, returns=binding_hint(node.returns, None)))
+            if not test:
+                for issue in word_issues(name):
+                    self.report(node, name, issue)
         self.stack.append(node)
+        self.facts.scopes.append({})
         self.check_type_parameters(node)
         args = node.args
         arguments = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
         defaults = dict(zip([*args.posonlyargs, *args.args][::-1], args.defaults[::-1], strict=False))
         defaults.update(zip(args.kwonlyargs, args.kw_defaults, strict=True))
         for index, arg in enumerate(arguments):
-            if not arg or (method and not index and arg.arg in {"self", "cls"}) or override or hook or host:
+            if arg:
+                self.facts.bind(arg.arg, self.facts.annotation(arg.annotation))
+            if (
+                not arg
+                or (method and not index and arg.arg in {"self", "cls"})
+                or (external and arg.arg in external and arg not in args.posonlyargs)
+            ):
                 continue
             if (
                 self.testing
@@ -228,23 +269,32 @@ class SourceInspector(ast.NodeVisitor):
                 continue
             self.check_binding(arg, arg.arg, "parameter", arg.annotation, defaults.get(arg))
         self.generic_visit(node)
+        self.facts.scopes.pop()
         self.stack.pop()
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def check_binding(self, node, name, kind, annotation, value):
+    def check_binding(self, node, name, kind, annotation, value, owner=None):
         if self.path == "__init__.py" and not self.stack and name == "WEB_DIRECTORY":
             return
-        if name == "_" or name in IGNORED_BUILTINS or (self.testing and not self.stack and name == "pytestmark"):
+        if (
+            name == "_"
+            or (name in IGNORED_BUILTINS and (not self.stack or isinstance(self.stack[-1], ast.ClassDef)))
+            or (self.testing and not self.stack and name == "pytestmark")
+        ):
             return
-        qualified = ".".join([obj.name for obj in self.stack] + [name])
-        if kind in {"member", "parameter"} and qualified in self.known_fields.get("fields", ()):
-            return
+        fact = self.facts.infer(value)
+        if annotation and (fact == UNKNOWN or fact.origin == "literal"):
+            fact = self.facts.annotation(annotation)
+        if kind in {"variable", "constant"} and owner is None:
+            self.facts.bind(name, fact)
         hint = binding_hint(annotation, value)
         if isinstance(value, ast.Lambda):
             hint = "Callable"
         if hint == "TypeAlias":
             self.report(node, name, check_type_name(name, "alias"))
+            for issue in word_issues(name):
+                self.report(node, name, issue)
             return
         if hint in {"TypeVar", "ParamSpec", "TypeVarTuple"}:
             self.report(node, name, check_type_name(name, "generic"))
@@ -252,6 +302,9 @@ class SourceInspector(ast.NodeVisitor):
         if kind == "enum_member":
             self.report(node, name, check_binding_name(name, kind))
             return
+        for issues in (word_issues(name), binding_issues(name, fact)):
+            for issue in issues:
+                self.report(node, name, issue)
         if isinstance(value, ast.Call):
             target = expression_name(value)
             if target.split(".")[0] in {"Parameter", "Input", "Output"} or hint == "NodeDefinition":
@@ -277,8 +330,6 @@ class SourceInspector(ast.NodeVisitor):
         elif hint == "Event":
             kind = "event"
         if kind == "node" or name.isupper() and kind in {"collection", "mapping", "callback", "event"}:
-            if kind == "node" and name in self.known_fields.get("ports", ()):
-                return
             name_to_check = name.lower()
         else:
             name_to_check = name
@@ -292,7 +343,7 @@ class SourceInspector(ast.NodeVisitor):
             isinstance(key, ast.Constant)
             and isinstance(key.value, str)
             and not re.fullmatch("ASTROPHOTO_[A-Z][A-Z0-9_]*", key.value)
-            and key.value not in POLICY.get("environment", {}).get("external", ())
+            and key.value != "LOCALAPPDATA"
         ):
             self.report(node, key.value, ("NAM020", "Use ASTROPHOTO_ for extension environment variables"))
 
@@ -313,10 +364,26 @@ class SourceInspector(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Lambda(self, node):
+        self.facts.scopes.append({})
         for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs, node.args.vararg, node.args.kwarg):
             if arg:
+                self.facts.bind(arg.arg, self.facts.annotation(arg.annotation))
                 self.check_binding(arg, arg.arg, "parameter", arg.annotation, None)
         self.generic_visit(node)
+        self.facts.scopes.pop()
+
+    def visit_comprehension_scope(self, node):
+        self.facts.scopes.append({})
+        for generator in node.generators:
+            self.visit(generator)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.facts.scopes.pop()
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_comprehension_scope
 
     def visit_MatchAs(self, node):
         if node.name:
@@ -344,6 +411,11 @@ class SourceInspector(ast.NodeVisitor):
             return
         if isinstance(target, ast.Attribute):
             if expression_name(target.value) not in {"self", "cls"}:
+                return
+            for index in reversed(range(len(self.stack))):
+                if not isinstance(self.stack[index], ast.ClassDef):
+                    continue
+                self.check_binding(target, leaf(target), "member", annotation, value, self.stack[: index + 1])
                 return
             kind = "member"
         elif isinstance(target, ast.Name):
@@ -382,6 +454,11 @@ class SourceInspector(ast.NodeVisitor):
             if not isinstance(parent, (ast.Assign, ast.AnnAssign)):
                 if len(node.id) == 1 and node.id in {"i", "j", "k", "x", "y", "z"} and isinstance(parent, (ast.For, ast.comprehension)):
                     return
+                if isinstance(parent, ast.withitem) and parent.optional_vars is node:
+                    context = parent.context_expr
+                    if self.facts.infer(context).role in {"stream", "session"}:
+                        self.visit_target(node, value=context)
+                        return
                 self.visit_target(node)
 
     def visit_MatchMapping(self, node):

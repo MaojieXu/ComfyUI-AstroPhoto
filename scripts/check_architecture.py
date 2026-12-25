@@ -112,6 +112,40 @@ _RULES = {
         ("socket", "sqlalchemy", "psycopg", "embedded_postgres", "zarr", "numcodecs"),
         "move driver options and runtime probes to the owning database or storage adapter",
     ),
+    "ARCH010": (
+        "src/astrophoto/nodes/",
+        (
+            "astrophoto.api",
+            "astrophoto.database",
+            "astrophoto.host",
+            "astrophoto.mcp",
+            "astrophoto.services",
+            "astrophoto.storage",
+            "astropy",
+            "comfy_api",
+            "torch",
+        ),
+        "move runtime, host, storage, Software and external image-library imports out of the public node SDK",
+    ),
+    "ARCH011": (
+        "software",
+        (
+            "astrophoto.api",
+            "astrophoto.app",
+            "astrophoto.domain",
+            "astrophoto.mcp",
+            "astrophoto.runtime",
+            "astrophoto.schemas",
+            "astrophoto.services",
+            "astrophoto.storage",
+        ),
+        "Software production code must use astrophoto.nodes instead of framework internals",
+    ),
+    "ARCH012": (
+        "src/astrophoto/nodes/",
+        ("_winapi", "ctypes", "msvcrt", "ntpath", "winreg"),
+        "move platform-specific imports to the owning execution or Software adapter",
+    ),
 }
 
 

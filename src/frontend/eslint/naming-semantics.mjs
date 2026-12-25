@@ -1,3 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { URL } from 'node:url'
+
+const vocabulary = JSON.parse(readFileSync(new URL('../../../scripts/standards/vocabulary.json', import.meta.url), 'utf8'))
+const fillerEndings = new Set(vocabulary.fillerEndings)
 export const NAMING_RULE_ID = 'astrophotoNaming/naming'
 
 export function validateNamingBaseline(rawBaseline) {
@@ -120,6 +125,7 @@ const CALLBACK_ROLE_WORDS = new Set([
 ])
 
 const TIME_UNIT_WORDS = new Set([
+  ...vocabulary.units.seconds, ...vocabulary.units.ms, ...vocabulary.units.ns,
   'ms', 'millisecond', 'milliseconds', 's', 'sec', 'secs', 'second', 'seconds',
   'minute', 'minutes', 'min', 'mins', 'hour', 'hours', 'tick', 'ticks',
 ])
@@ -135,6 +141,7 @@ const CAPACITY_WORDS = new Set([
 ])
 
 const BYTE_UNIT_WORDS = new Set([
+  ...vocabulary.units.bytes, ...vocabulary.units.mib, ...vocabulary.units.gib,
   'byte', 'bytes', 'kb', 'kib', 'mb', 'mib', 'gb', 'gib', 'tb', 'tib',
 ])
 
@@ -347,6 +354,8 @@ export function checkIdentifierName(identifier, kind, options = {}) {
     return null
   const context = options.context ?? { domainTokens: [] }
   const facets = options.facets ?? {}
+  if (fillerEndings.has(tokens.slice(-2).join('_')) || fillerEndings.has(tokens.slice(-3).join('_')))
+    return { code: 'semantic-filler', message: 'Name the quantity or business role instead of appending a generic suffix.' }
 
   if (kind === 'typeParameter') {
     if (isPascalCase(clearingName))

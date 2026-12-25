@@ -12,7 +12,8 @@ class Diagnostic:
     rule: str
     symbol: str
     message: str
+    evidence: str = "E0"
 
     def __str__(self) -> str:
         """Render a clickable source position."""
-        return f"{self.path}:{self.line}: {self.rule} {self.symbol} - {self.message}"
+        return f"{self.path}:{self.line}: {self.rule} [{self.evidence}] {self.symbol} - {self.message}"
